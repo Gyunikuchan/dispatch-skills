@@ -206,6 +206,13 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
         ? ruling.data["rationale"]
         : "";
 
+    // Each alternate is its own indented line, so a long question line never hides a remedy.
+    const alternates = Array.isArray(finding["alternateFixes"])
+      ? finding["alternateFixes"].filter(
+          (fix): fix is string => typeof fix === "string"
+        )
+      : [];
+
     questions.push(
       clipBytes(
         safeText(
@@ -213,7 +220,13 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
             ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(rationale)}`
         ),
         400
-      )
+      ) +
+        alternates
+          .map(
+            (fix) =>
+              `\n${clipBytes(safeText(`  - Alternate fix: ${line(fix)}`), 400)}`
+          )
+          .join("")
     );
   }
 

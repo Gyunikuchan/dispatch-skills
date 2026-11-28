@@ -695,6 +695,36 @@ test("findings file: renders Markdown in severity order with neutralized text an
   assert.deepEqual(rulingsTemplate("plan-work.plan", 1, []), []);
 });
 
+test("findings file: alternate fixes render after the proposed fix only when present", () => {
+  const rendered = renderFindingsFile([
+    {
+      ...ratedFinding,
+      alternateFixes: ["Use an atomic rename", "Journal each update"],
+    },
+    ratedFinding,
+  ]).split("\n");
+
+  assert.deepEqual(
+    rendered.filter((item) => item.startsWith("- Proposed fix:")).length,
+    2
+  );
+  assert.deepEqual(
+    rendered.slice(
+      rendered.indexOf("- Proposed fix: Apply under lock"),
+      rendered.indexOf("- Proposed fix: Apply under lock") + 3
+    ),
+    [
+      "- Proposed fix: Apply under lock",
+      "- Alternate fixes: Use an atomic rename; Journal each update",
+      "- Sources: agy[0], claude[0]",
+    ]
+  );
+  assert.equal(
+    rendered.filter((item) => item.startsWith("- Alternate fixes:")).length,
+    1
+  );
+});
+
 test("rulings template: the step-back outcome skeleton follows the findings only for a marked round", () => {
   const review = "plan-work.plan";
   const plain = rulingsTemplate(review, 2, [ratedFinding]);

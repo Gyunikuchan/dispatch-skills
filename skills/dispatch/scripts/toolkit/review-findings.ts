@@ -321,6 +321,9 @@ export const renderFindingsFile = (findings: readonly Finding[]) => {
         `- Locus: ${field(finding.locus)}`,
         `- Defect: ${field(finding.defect)}`,
         `- Proposed fix: ${field(finding.proposedFix)}`,
+        ...((finding.alternateFixes ?? []).length > 0
+          ? [`- Alternate fixes: ${field(finding.alternateFixes?.join("; "))}`]
+          : []),
         `- Sources: ${field(finding.sources?.join(", "))}`,
       ].join("\n")
     )

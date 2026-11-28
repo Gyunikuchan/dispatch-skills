@@ -17,6 +17,7 @@ import type {
 import { structuralLines } from "./domain/markdown-structure.ts";
 import {
   collectFindings,
+  identityKey,
   isUnresolvedLocus,
   matchFinding,
   parseReport,
@@ -78,12 +79,6 @@ export interface FindingsValue {
 }
 
 export type Finalized = FindingsValue & { escalations: RecordInput[] };
-
-const key = (finding: Finding) => ({
-  locus: finding.locus,
-  category: finding.category,
-  text: `${finding.defect} ${finding.proposedFix}`,
-});
 
 // oxlint-disable-next-line eslint/complexity -- finalization branches per reply state, report parse outcome, and confirmation class.
 export const finalizeRound = (input: {
@@ -231,7 +226,9 @@ export const finalizeRound = (input: {
       .flatMap((round) =>
         round.findings.map((value) => ({ round: round.round, value }))
       )
-      .find((prior) => matchFinding(key(prior.value), key(finding)));
+      .find((prior) =>
+        matchFinding(identityKey(prior.value), identityKey(finding))
+      );
 
     if (!previous) {
       continue;

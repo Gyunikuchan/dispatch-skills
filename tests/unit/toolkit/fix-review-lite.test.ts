@@ -1153,6 +1153,144 @@ test("fix-review-lite questions: list only accepted findings and neutralize revi
   }
 });
 
+const singleReviewReply = (proposedFix: string) =>
+  JSON.stringify({
+    status: "FINDINGS",
+    findings: [
+      {
+        impact: "degrades",
+        trigger: "realistic",
+        tag: "reliability",
+        locus: "§ Work",
+        defect: "Writes are lost",
+        proposedFix,
+      },
+    ],
+  });
+
+test("fix-review-lite questions: alternate fixes from two reviewers follow the accepted question line", async () => {
+  const f = await fixture();
+
+  try {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = (provider) =>
+      Promise.resolve({
+        outcome: {
+          status: "ok",
+          text: singleReviewReply(
+            provider === "agy"
+              ? "Use an atomic rename"
+              : "Serialize all writes with a queue"
+          ),
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      });
+    const callResult = await f.call();
+
+    assert.equal(callResult.exit, 0);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Applied",
+    });
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+
+    assert.equal(exit, 0);
+    const lines = text.split("\n");
+    const question = lines.findIndex((line) => line.startsWith("- R1-F001 "));
+    assert.notEqual(question, -1);
+    assert.match(lines[question] ?? "", /Proposed fix: Serialize all writes/u);
+    assert.equal(
+      lines[question + 1],
+      "  - Alternate fix: Use an atomic rename"
+    );
+    assert.equal(
+      lines.filter((line) => line.startsWith("- R1-F001 ")).length,
+      1
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite questions: alternate fixes keep every line when the question clips and the alternates exceed 400 bytes", async () => {
+  const f = await fixture();
+
+  try {
+    const alpha = `Alpha fix ${"a".repeat(240)}`;
+    const beta = `Beta fix ${"b".repeat(240)}`;
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () =>
+      Promise.resolve({
+        outcome: {
+          status: "ok",
+          text: JSON.stringify({
+            status: "FINDINGS",
+            findings: [
+              {
+                impact: "degrades",
+                trigger: "realistic",
+                tag: "reliability",
+                locus: "§ Work",
+                defect: "Writes are lost",
+                proposedFix: "Serialize all writes with a queue",
+              },
+              {
+                impact: "degrades",
+                trigger: "realistic",
+                tag: "reliability",
+                locus: "§ Work",
+                defect: "Writes are lost",
+                proposedFix: alpha,
+              },
+              {
+                impact: "degrades",
+                trigger: "realistic",
+                tag: "reliability",
+                locus: "§ Work",
+                defect: "Writes are lost",
+                proposedFix: beta,
+              },
+            ],
+          }),
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      });
+    const callResult = await f.call();
+
+    assert.equal(callResult.exit, 0);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Long ruling ".concat("r".repeat(450)),
+    });
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+
+    assert.equal(exit, 0);
+    const lines = text.split("\n");
+    const question = lines.findIndex((line) => line.startsWith("- R1-F001 "));
+    assert.notEqual(question, -1);
+    assert.ok(Buffer.byteLength(lines[question] ?? "", "utf-8") <= 400);
+    assert.equal(lines[question + 1], `  - Alternate fix: ${alpha}`);
+    assert.equal(lines[question + 2], `  - Alternate fix: ${beta}`);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("fix-review-lite repeat: a repeat after a further edit diffs from the same round input with the same note key", async () => {
   const f = await fixture();
 

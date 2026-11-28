@@ -34,6 +34,8 @@ export interface Finding {
   originalTag?: string;
   /** Whether an earlier fix caused the defect; absent on findings stored before origin existed. */
   origin?: FindingOrigin;
+  /** Other distinct proposed fixes from merged duplicates, in source order; absent when none. */
+  alternateFixes?: readonly string[];
 }
 
 /** A parsed finding before the round assigns its id. */

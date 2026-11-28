@@ -555,11 +555,25 @@ const parseFinding = (
     resolved ? normalizedLocus : locus,
     draft.category,
     draft.defect,
-    draft.proposedFix,
     known ? null : normalizedTag,
   ]);
 
   return { ok: true, value: { draft, dedupKey } };
+};
+
+/** Adds each fix that differs from the survivor's fix, in source order and without repeats; the field stays absent when none. */
+const addAlternateFixes = (
+  survivor: Pick<Finding, "proposedFix" | "alternateFixes">,
+  fixes: readonly string[]
+) => {
+  const alternates = new Set([
+    ...(survivor.alternateFixes ?? []),
+    ...fixes.filter((fix) => fix !== survivor.proposedFix),
+  ]);
+
+  if (alternates.size > 0) {
+    survivor.alternateFixes = [...alternates];
+  }
 };
 
 const unparsedFailure = (
@@ -711,6 +725,8 @@ export const parseReport = (input: ReportInput): ReportResult => {
         kept.origin = merged;
       }
 
+      addAlternateFixes(kept, [draft.proposedFix]);
+
       continue;
     }
 
@@ -830,6 +846,15 @@ interface MatchKey {
   text: string;
 }
 
+/** Defect identity for merges and recurrence; proposed fixes never decide it. */
+export const identityKey = (
+  finding: Pick<Finding, "locus" | "category" | "defect">
+) => ({
+  locus: finding.locus,
+  category: finding.category,
+  text: finding.defect,
+});
+
 const codeLocation = (locus: string) =>
   /^(?<cap1>.+?):L(?<cap2>\d+)/u.exec(locus.trim());
 
@@ -889,32 +914,23 @@ export const collectFindings = (
 
   for (const [index, draft] of drafts.entries()) {
     const id = findingId(round, firstOrdinal + index);
-
-    const key: MatchKey = {
-      locus: draft.locus,
-      category: draft.category,
-      text: `${draft.defect} ${draft.proposedFix}`,
-    };
+    const key = identityKey(draft);
 
     // Round 1 has no earlier fix; later rounds keep a reviewer's known value and mark every other reply `unknown`.
     const origin: FindingOrigin = originOf(round, draft.origin);
 
     const first = out.find(
       (prior) =>
-        prior.dupOf === undefined &&
-        matchFinding(
-          {
-            locus: prior.locus,
-            category: prior.category,
-            text: `${prior.defect} ${prior.proposedFix}`,
-          },
-          key
-        )
+        prior.dupOf === undefined && matchFinding(identityKey(prior), key)
     );
 
     if (first) {
       first.sources = [...new Set([...first.sources, ...draft.sources])];
       first.origin = mergeOrigin(first.origin, origin) ?? "unknown";
+      addAlternateFixes(first, [
+        draft.proposedFix,
+        ...(draft.alternateFixes ?? []),
+      ]);
       out.push({ ...draft, id, origin, dupOf: first.id });
     } else {
       out.push({ ...draft, id, origin });

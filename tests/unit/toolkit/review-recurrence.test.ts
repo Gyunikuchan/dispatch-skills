@@ -183,6 +183,79 @@ test("review recurrence recovers durable boundaries and resolves superseded esca
   }
 });
 
+const reworkedFixReply = (proposedFix: string) => ({
+  outcome: {
+    status: "ok" as const,
+    text: JSON.stringify({
+      status: "FINDINGS",
+      findings: [
+        {
+          impact: "degrades",
+          trigger: "realistic",
+          tag: "reliability",
+          locus: "§ Work",
+          defect: "Writes are lost",
+          proposedFix,
+        },
+      ],
+    }),
+    resume: null,
+    sessionId: null,
+  },
+  invocations: [],
+});
+
+test("review recurrence matches on defect text across a reworded proposed fix", async () => {
+  for (const variant of ["accepted", "unchanged"]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve(reworkedFixReply("Serialize all writes with a queue"));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await f.call();
+
+      assert.equal(first.exit, 0);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.add("ruling", {
+        subject: "review:plan-work.plan:R1-F001",
+        ruling: "accepted",
+        rationale: "Resolution",
+        fix: "proposed",
+      });
+
+      if (variant === "accepted") {
+        fs.appendFileSync(f.plan, "\n## Fixed\nChanged.\n");
+      }
+
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve(
+          reworkedFixReply("Journal each update before applying")
+        );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await f.call();
+
+      assert.equal(second.exit, 0);
+
+      const [finding] = narrow(
+        f.read(2, "findings.json"),
+        withFields({ findings: listOf(jsonObject) })
+      ).findings;
+
+      assert.deepEqual(
+        finding?.[variant === "accepted" ? "recurrence" : "unresolved"],
+        { of: "R1-F001" }
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("review recurrence refuses changed bound spec before recovering pending findings", async () => {
   const f = await fixture();
 

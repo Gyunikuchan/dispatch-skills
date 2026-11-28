@@ -1156,6 +1156,177 @@ test("finding collection dedups findings and preserves unknown tags", () => {
   }
 });
 
+const draftsFrom = (
+  source: "codex[0]" | "claude[0]" | "agy[0]",
+  items: unknown[]
+) => {
+  const result = parseReport({ kind: "code", source, text: report(items) });
+  assert.ok(result.ok, result.ok ? "" : result.failure.detail);
+
+  return result.findings;
+};
+
+test("same-reply defect identity: a repeat that differs only in proposedFix merges and keeps its fix as an alternate", () => {
+  const parsed = parseReport({
+    kind: "code",
+    source: "codex[0]",
+    text: report([
+      finding({ proposedFix: "bound the retry loop with a counter" }),
+      finding({ proposedFix: "stop retrying after the first failure" }),
+    ]),
+  });
+
+  assert.ok(parsed.ok);
+  assert.equal(parsed.findings.length, 1);
+  assert.equal(
+    parsed.findings[0]?.proposedFix,
+    "bound the retry loop with a counter"
+  );
+  assert.deepEqual(parsed.findings[0]?.alternateFixes, [
+    "stop retrying after the first failure",
+  ]);
+});
+
+test("same-reply defect identity: repeats with different severities stay apart in parseReport and merge on defect in collectFindings", () => {
+  const parsed = parseReport({
+    kind: "code",
+    source: "codex[0]",
+    text: report([
+      finding({
+        impact: "blocks",
+        proposedFix: "bound the retry loop with a counter",
+      }),
+      finding({
+        impact: "degrades",
+        proposedFix: "stop retrying after the first failure",
+      }),
+    ]),
+  });
+
+  assert.ok(parsed.ok);
+  assert.deepEqual(
+    parsed.findings.map((item) => item.severity),
+    ["MUST", "SHOULD"]
+  );
+
+  const findings = collectFindings(1, parsed.findings);
+  assert.deepEqual(
+    findings.map((item) => [item.severity, item.dupOf ?? null]),
+    [
+      ["MUST", null],
+      ["SHOULD", "R1-F001"],
+    ]
+  );
+  assert.deepEqual(findings[0]?.alternateFixes, [
+    "stop retrying after the first failure",
+  ]);
+});
+
+test("cross-reviewer defect identity: one defect with two fixes from two sources merges and keeps the other fix", () => {
+  const findings = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({
+        defect: "Writes are lost",
+        proposedFix: "Serialize all writes with a queue",
+      }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({
+        defect: "Writes are lost",
+        proposedFix: "Use an atomic rename",
+      }),
+    ]),
+  ]);
+
+  assert.deepEqual(
+    findings.map((item) => [item.id, item.dupOf ?? null]),
+    [
+      ["R1-F001", null],
+      ["R1-F002", "R1-F001"],
+    ]
+  );
+  assert.deepEqual(findings[0]?.sources, ["codex[0]", "claude[0]"]);
+  assert.deepEqual(findings[0]?.alternateFixes, ["Use an atomic rename"]);
+});
+
+test("cross-reviewer defect identity: identical fixes add no alternates and unmerged findings have no alternateFixes", () => {
+  const same = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({
+        defect: "Writes are lost",
+        proposedFix: "Serialize all writes with a queue",
+      }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({
+        defect: "Writes are lost",
+        proposedFix: "Serialize all writes with a queue",
+      }),
+    ]),
+  ]);
+
+  assert.equal(same[1]?.dupOf, "R1-F001");
+  assert.ok(!("alternateFixes" in (same[0] ?? {})));
+
+  const unmerged = collectFindings(
+    1,
+    draftsFrom("codex[0]", [
+      finding({
+        locus: "src/other.ts:L3",
+        defect: "Quadratic scan",
+        proposedFix: "Index lookups",
+      }),
+    ])
+  );
+
+  assert.ok(!("alternateFixes" in (unmerged[0] ?? {})));
+});
+
+test("cross-reviewer defect identity: a chain of partly shared fixes keeps every distinct fix in source order", () => {
+  const findings = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ defect: "Writes are lost", proposedFix: "A1" }),
+      finding({ defect: "Writes are lost", proposedFix: "A2" }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({ defect: "Writes are lost", proposedFix: "A2" }),
+      finding({ defect: "Writes are lost", proposedFix: "B1" }),
+    ]),
+    ...draftsFrom("agy[0]", [
+      finding({ defect: "Writes are lost", proposedFix: "B1" }),
+      finding({ defect: "Writes are lost", proposedFix: "C1" }),
+    ]),
+  ]);
+
+  const survivors = findings.filter((item) => item.dupOf === undefined);
+  assert.deepEqual(
+    survivors.map((item) => [item.proposedFix, item.alternateFixes]),
+    [["A1", ["A2", "B1", "C1"]]]
+  );
+});
+
+test("cross-reviewer defect identity: dissimilar defects that share one fix stay separate", () => {
+  const findings = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({
+        defect: "Writes are lost",
+        proposedFix: "Serialize all writes with a queue and bound the backlog",
+      }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({
+        defect: "The retry loop never terminates",
+        proposedFix: "Serialize all writes with a queue and bound the backlog",
+      }),
+    ]),
+  ]);
+
+  assert.deepEqual(
+    findings.map((item) => item.dupOf ?? null),
+    [null, null]
+  );
+});
+
 test("review-sanitization: report text is sanitized before relay", () => {
   const result = parseReport({
     kind: "code",
