@@ -5,7 +5,13 @@ import path from "node:path";
 import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
-import { artifactHash, artifactKind, readArtifact } from "./artifacts.ts";
+import {
+  artifactHash,
+  artifactKind,
+  readArtifact,
+  readSpec,
+  repositoryFile,
+} from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
 import { safeRelativePath } from "./domain/context.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
@@ -28,9 +34,16 @@ import {
   parseClaimDocument,
   storedTable,
   tableData,
+  uncoveredReqs,
   validateRecord,
 } from "./records.ts";
-import type { ClaimDocument, LedgerRecord, RecordInput } from "./records.ts";
+import type {
+  ClaimDocument,
+  ClaimRow,
+  ClaimTable,
+  LedgerRecord,
+  RecordInput,
+} from "./records.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
@@ -195,7 +208,9 @@ export const currentHashes = (root: string, bind: unknown) =>
 const isVerification = (record: RecordInput | LedgerRecord) =>
   record.kind === "integrate" && record.data["phase"] === "verification";
 
-// Dedupe compares input fields only: the append adds `rows` and `limits` to a stored verification record.
+// Dedupe compares input fields only: the append adds these fields to a stored verification record.
+const APPENDED = new Set(["rows", "limits", "specHash", "gaps", "concerns"]);
+
 const content = (record: RecordInput | LedgerRecord) =>
   stableValue({
     kind: record.kind,
@@ -203,9 +218,7 @@ const content = (record: RecordInput | LedgerRecord) =>
     ...(record.quote !== undefined && { quote: record.quote }),
     data: isVerification(record)
       ? Object.fromEntries(
-          Object.entries(record.data).filter(
-            ([key]) => key !== "rows" && key !== "limits"
-          )
+          Object.entries(record.data).filter(([key]) => !APPENDED.has(key))
         )
       : record.data,
   });
@@ -496,22 +509,109 @@ const refuseRecord = (message: string): never => {
   throw new ToolError(1, "invalid-record", message);
 };
 
-/** The real path of a session-contained regular file; the refusal names the field and the path. */
-const sessionFile = (session: string, field: string, relative: string) => {
+/** The real path of a session-contained regular file, or undefined for a missing, escaping or unreadable path. */
+export const sessionRegularFile = (session: string, relative: string) => {
+  let regular: string | undefined;
+
   try {
     const file = containedSessionPath(session, relative);
 
     if (fs.statSync(file).isFile()) {
-      return file;
+      regular = file;
     }
   } catch {
-    void 0;
-    /* A missing, escaping or unreadable path fails the one test below. */
+    /* A missing, escaping or unreadable path leaves `regular` unset. */
   }
 
-  return refuseRecord(
+  return regular;
+};
+
+/** The real path of a session-contained regular file; the refusal names the field and the path. */
+const sessionFile = (session: string, field: string, relative: string) =>
+  sessionRegularFile(session, relative) ??
+  refuseRecord(
     `${field} must name an existing file in the session: ${relative}`
   );
+
+/** The stored spec identity: `specHash` when the spec reads, `gaps` when it lists REQs and the record is not no-op. */
+const specIdentity = (
+  session: string,
+  spec: string,
+  computeGaps: boolean,
+  rows: readonly ClaimRow[],
+  warnings: string[]
+) => {
+  const read = readSpec(readManifest(session).repositoryRoot, spec);
+
+  if (read === null) {
+    warnings.push(`spec ${spec} cannot be read; REQ gaps not computed`);
+
+    return {};
+  }
+
+  if (read.reqIds === undefined) {
+    warnings.push(
+      `spec ${spec} has no readable REQ list; REQ gaps not computed`
+    );
+
+    return { specHash: read.hash };
+  }
+
+  if (!computeGaps) {
+    return { specHash: read.hash };
+  }
+
+  const gaps = uncoveredReqs(
+    read.reqIds,
+    rows.map(({ req }) => req)
+  );
+
+  if (gaps.length > 0) {
+    warnings.push(`REQ gaps: ${gaps.join(", ")}`);
+  }
+
+  return { specHash: read.hash, gaps };
+};
+
+const CONCERN_SUBJECT = /^concern:(?<cycle>[1-9]\d*):(?<id>C[1-9]\d*)$/u;
+
+const CONCERN_RULINGS = new Set([
+  "accepted",
+  "rejected",
+  "duplicate",
+  "deferred",
+]);
+
+/** Warnings for a `concern:` ruling: no gate reads it, so the append only reports a dangling subject or an unknown value. */
+const concernRulingWarnings = (fold: Fold, data: RecordInput["data"]) => {
+  const { subject, ruling } = data;
+
+  if (typeof subject !== "string" || !subject.startsWith("concern:")) {
+    return [];
+  }
+
+  const { cycle, id } = CONCERN_SUBJECT.exec(subject)?.groups ?? {};
+  const warnings: string[] = [];
+
+  if (
+    !fold.records.some(
+      (row) =>
+        isVerification(row) &&
+        storedTable(row.data).concerns.some(
+          (concern) => concern.cycle === Number(cycle) && concern.id === id
+        )
+    )
+  ) {
+    warnings.push(`concern subject ${subject} matches no stored concern`);
+  }
+
+  if (typeof ruling === "string" && !CONCERN_RULINGS.has(ruling)) {
+    warnings.push(
+      `concern ruling ${ruling} is not accepted, rejected, duplicate or deferred`
+    );
+  }
+
+  return warnings;
 };
 
 // HTTPS links pass unchanged; nothing is fetched.
@@ -599,7 +699,32 @@ const readVerificationFiles = (
   return { documents, correctionsDocument };
 };
 
-// The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, then the open and report rules.
+/** The fields the append adds: the table when the record stores one, and the spec identity. */
+const appendedFields = (
+  session: string,
+  data: RecordInput["data"],
+  derived: string,
+  named: boolean,
+  table: ClaimTable,
+  warnings: string[]
+) => {
+  const stores =
+    derived !== "no-op" &&
+    (named ||
+      table.rows.length > 0 ||
+      table.limits.length > 0 ||
+      table.concerns.length > 0);
+
+  const { spec } = data;
+
+  return {
+    ...(stores && tableData(table)),
+    ...(typeof spec === "string" &&
+      specIdentity(session, spec, derived !== "no-op", table.rows, warnings)),
+  };
+};
+
+// The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, the open and report rules, then the spec.
 const prepareVerification = (
   session: string,
   fold: Fold,
@@ -637,7 +762,7 @@ const prepareVerification = (
     : undefined;
 
   const { table, warnings } = assembleTable(
-    source ? storedTable(source.data) : { rows: [], limits: [] },
+    source ? storedTable(source.data) : { rows: [], limits: [], concerns: [] },
     documents,
     correctionsDocument,
     cycle
@@ -668,12 +793,11 @@ const prepareVerification = (
     warnings.push(`cycle ${cycle} holds no claim row of its own`);
   }
 
-  const stores =
-    derived !== "no-op" &&
-    (named || table.rows.length > 0 || table.limits.length > 0);
-
   return {
-    data: stores ? { ...data, ...tableData(table) } : data,
+    data: {
+      ...data,
+      ...appendedFields(session, data, derived, named, table, warnings),
+    },
     warnings,
   };
 };
@@ -701,11 +825,15 @@ const prepareRecord = (
     return { seq: existing.seq, deduped: true };
   }
 
-  const unchanged: string[] = [];
-
   const prepared = isVerification(record)
     ? prepareVerification(session, fold, record)
-    : { data: record.data, warnings: unchanged };
+    : {
+        data: record.data,
+        warnings:
+          record.kind === "ruling"
+            ? concernRulingWarnings(fold, record.data)
+            : [],
+      };
 
   if (record.kind === "ruling") {
     checkCorrection(session, fold, record.data);
@@ -715,8 +843,6 @@ const prepareRecord = (
   const bind = latest(fold, "bind");
 
   if (record.kind === "bind") {
-    const realRoot = fs.realpathSync(root);
-
     for (const [kind, file] of Object.entries(record.data)) {
       const relative = textValue(file);
 
@@ -728,26 +854,11 @@ const prepareRecord = (
         );
       }
 
-      let contained = false;
-
-      try {
-        const target = fs.realpathSync(path.resolve(root, relative));
-        const remainder = path.relative(realRoot, target);
-        contained =
-          remainder !== ".." &&
-          !remainder.startsWith(`..${path.sep}`) &&
-          !path.isAbsolute(remainder) &&
-          fs.statSync(target).isFile();
-      } catch {
-        void 0;
-        /* Missing or unreadable targets fail the same bind check. */
-      }
-
       if (
         path.isAbsolute(relative) ||
         path.win32.isAbsolute(relative) ||
         relative.split(/[\\/]/u).includes("..") ||
-        !contained
+        repositoryFile(root, relative) === undefined
       ) {
         throw new ToolError(
           1,

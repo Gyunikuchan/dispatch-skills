@@ -1199,7 +1199,7 @@ test("malformed data errors include the kind allowed field withFields within 102
           open: ["2:V1"],
         },
       },
-      /; allowed for integrate: an object with phase, cycle, outcome, head, reason, open, report\?, artifacts\?, dirty\?, target\?, claims\?, corrections\?$/u,
+      /; allowed for integrate: an object with phase, cycle, outcome, head, reason, open, report\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?$/u,
     ],
   ];
 
@@ -1245,7 +1245,7 @@ test("malformed data errors include the kind allowed field withFields within 102
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome,head,reason,open,report?,artifacts?,dirty?,target?,claims?,corrections?), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), deliver-started(mode,dest,from,source), delivered(mode,dest,from,source,noop?), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), deliver-started(mode,dest,from,source), delivered(mode,dest,from,source,noop?), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;
@@ -1778,4 +1778,66 @@ test("a repeated step-back outcome for one round is recorded under a suffixed ke
   } finally {
     f.cleanup();
   }
+});
+
+const openVerification = (data: JsonObject) => ({
+  kind: "integrate",
+  by: "orchestrator",
+  key: "verification",
+  data: {
+    phase: "verification",
+    cycle: 1,
+    outcome: "partial",
+    head: "a".repeat(40),
+    reason: "open",
+    open: ["1:V1"],
+    report: "reports/a.md",
+    ...data,
+  },
+});
+
+test("a verification record input refuses the fields that only the append stores", () => {
+  const stored: JsonObject = {
+    specHash: `sha256:${"a".repeat(64)}`,
+    gaps: ["REQ-1"],
+    concerns: [
+      {
+        id: "C1",
+        cycle: 1,
+        questions: "q",
+        evidence: "e",
+        alternative: "a",
+        reported: "C1",
+      },
+    ],
+  };
+
+  assert.doesNotThrow(() =>
+    validateRecord(openVerification({ spec: "docs/a.spec.md" }))
+  );
+
+  for (const [field, value] of Object.entries(stored)) {
+    assert.throws(
+      () => validateRecord(openVerification({ [field]: value })),
+      // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
+      (error) => {
+        const failure = narrow(error, toolFailure);
+        assert.equal(failure.reason, "invalid-record");
+        assert.ok(failure.message.startsWith(`data.${field} `), field);
+
+        return true;
+      }
+    );
+  }
+
+  assert.doesNotThrow(() =>
+    validateRecord(
+      {
+        ...openVerification({ ...stored, spec: "docs/a.spec.md" }),
+        seq: 1,
+        at: "2026-01-01T00:00:00.000Z",
+      },
+      true
+    )
+  );
 });

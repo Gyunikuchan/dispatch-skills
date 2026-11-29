@@ -1847,7 +1847,10 @@ interface VerificationInput {
 }
 
 /** Resumes a session whose checks pass and whose ledger holds the given verification records. */
-const resumeWithVerification = async (records: VerificationInput[]) => {
+const resumeWithVerification = async (
+  records: VerificationInput[],
+  rulings: { subject: string; ruling: string }[] = []
+) => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2062,6 +2065,20 @@ const resumeWithVerification = async (records: VerificationInput[]) => {
       );
     }
 
+    for (const { subject, ruling } of rulings) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
+      await appendRecord(
+        f.session,
+        {
+          kind: "ruling",
+          key: `ruling:${subject}`,
+          by: "orchestrator",
+          data: { subject, ruling, rationale: "checked against the evidence" },
+        },
+        f.deps
+      );
+    }
+
     await main(
       ["ledger", "append", "-", "--cleanup", "skip", "--session", f.session],
       { ...f.deps, readStdin: () => JSON.stringify({ head }) }
@@ -2103,6 +2120,7 @@ test("resume filters review-class criteria so automated verification reaches rev
 const verificationGateCases: {
   name: string;
   records: VerificationInput[];
+  rulings?: { subject: string; ruling: string }[];
   reason: string;
 }[] = [
   {
@@ -2145,11 +2163,17 @@ const verificationGateCases: {
     ],
     reason: "review-pending",
   },
+  {
+    name: "accepted concern ruling after integration proof leaves proof in place",
+    records: [{ cycle: 1, outcome: "proved", claims: true }],
+    rulings: [{ subject: "concern:1:C1", ruling: "accepted" }],
+    reason: "review-pending",
+  },
 ];
 
 for (const item of verificationGateCases) {
   test(`resume verification gate: ${item.name}`, async () => {
-    const next = await resumeWithVerification(item.records);
+    const next = await resumeWithVerification(item.records, item.rulings);
 
     assert.equal(
       narrow(next, withFields({ reason: text })).reason,

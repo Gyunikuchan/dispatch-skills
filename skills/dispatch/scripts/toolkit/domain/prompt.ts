@@ -322,11 +322,11 @@ export const qualitySections = {
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
 const REQUIRED_TAGGED = {
-  code: 8,
-  writer: 7,
-  plan: 8,
-  design: 7,
-  cleanup: 7,
+  code: 9,
+  writer: 8,
+  plan: 9,
+  design: 8,
+  cleanup: 8,
   verifier: 4,
   explorer: 5,
 } as const satisfies Record<QualityConsumer, number>;
@@ -436,7 +436,12 @@ export const qualityCriteria = (
         throw new Error(`Empty quality section: ${section}`);
       }
 
-      if (section === "shared" && consumer !== "explorer") {
+      // NOTE: the verifier and explorer slices carry no document layers bullet.
+      if (
+        section === "shared" &&
+        consumer !== "explorer" &&
+        consumer !== "verifier"
+      ) {
         if (!out.includes(DOCUMENT_LAYERS_LINK)) {
           throw new Error(`Missing document layers link in shared section`);
         }

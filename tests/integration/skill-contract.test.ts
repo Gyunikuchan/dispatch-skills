@@ -2041,6 +2041,78 @@ test("verification record guidance names claims, corrections, target, the derive
   assert.match(template, /When the host refuses the claims write/u);
 });
 
+test("verify guide sets the assignment file, row ID lifecycle, gap closure, claims recovery, warnings and concern rulings by step", () => {
+  const verify = read(`${root}references/verbs/verify.md`);
+
+  const step = (n: number) =>
+    verify.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
+
+  const step3 = step(3);
+  assert.match(step3, /<session>\/verification\/<n>\/assignment\.json/u);
+
+  for (const term of [
+    "`id`, `req`, `claim`",
+    "`uncovered`",
+    "`reason`",
+    "`assignmentPath`",
+    "carried row's ID",
+    "next `A<n>`",
+    "`A<cycle>.<k>`",
+    "`specPath`",
+    "assignment REQ coverage not checked",
+  ]) {
+    assert.ok(step3.includes(term), `step 3: ${term}`);
+  }
+
+  const step5 = step(5);
+
+  for (const term of [
+    "`concerns: <n>`",
+    "`added: true`",
+    "against governing intent",
+  ]) {
+    assert.ok(step5.includes(term), `step 5: ${term}`);
+  }
+
+  // Only an added claim that fails the check loses its grade.
+  assert.match(
+    step5,
+    /`added: true`[^\n]*against governing intent[^\n]*when an added claim is wrong or its grade outruns its evidence, grade it `not proved` in the corrections file/u
+  );
+
+  const step6 = step(6);
+
+  for (const term of [
+    "`spec`",
+    "`uncovered` REQ",
+    "assigned claim ID",
+    "rebuild the corrections",
+    "REQ gaps",
+    "concern stored under a new ID",
+    "replaces a carried row",
+    "`concern:<cycle>:C<n>`",
+    "`ruling:concern:<cycle>:C<n>`",
+    "accepted, rejected, duplicate or deferred",
+    "does not block delivery or change current proof",
+  ]) {
+    assert.ok(step6.includes(term), `step 6: ${term}`);
+  }
+
+  assert.match(
+    step6,
+    /corrections `not proved` row[^\n]*each `uncovered` REQ that no row of the assembled table covers/u
+  );
+  assert.match(
+    step6,
+    /refuses a claims file[^\n]*continue the same verifier[^\n]*claims path/u
+  );
+
+  const implement = read(`${root}references/verbs/implement.md`);
+  const step9 = implement.split(/\n9\. /u)[1]?.split(/\n10\. /u)[0] ?? "";
+  assert.match(step9, /`partial` record naming `spec`/u);
+  assert.match(step9, /closing record names `spec`/u);
+});
+
 const firstSpan = (text: string) => /`(?<g1>[^`]+)`/u.exec(text)?.[1] ?? "-";
 
 test("call table lists every tool action, record kind and session command with its section argument form", () => {

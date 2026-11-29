@@ -83,7 +83,9 @@ function compliantBar() {
     "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
     "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
-    "- Untagged shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
+    "- Untagged shared.",
+    "<!-- for: code,plan,design,writer,cleanup -->",
+    "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
     "<!-- for: author -->",
     "- Author-only: never rendered.",
     "## spec",
@@ -168,7 +170,9 @@ function fencedBar() {
     "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
     "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
-    "- Untagged shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
+    "- Untagged shared.",
+    "<!-- for: code,plan,design,writer,cleanup -->",
+    "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
     "## code",
     "```markdown",
     "## code",
@@ -1193,6 +1197,14 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     /document layers/u
   );
 
+  // The verifier and explorer slices hold no layers bullet, so the link guard exempts them.
+  for (const consumer of ["verifier", "explorer"] as const) {
+    assert.doesNotThrow(
+      () => qualityCriteria(noLayers, consumer, 0, specStage),
+      consumer
+    );
+  }
+
   const dangling = criteriaBar.replace(
     "<!-- for: writer,cleanup,verifier -->\n- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: writer,cleanup,verifier -->"
@@ -1568,6 +1580,25 @@ test("writer quality criteria omit prune directive while code and plan keep it",
     /Run no Git write commands/u,
     "verifier omits non-verifier Git-write bullet"
   );
+  assert.doesNotMatch(
+    verifier,
+    /Altitude|document layers/u,
+    "verifier omits Altitude"
+  );
+
+  for (const consumer of [
+    "code",
+    "plan",
+    "design",
+    "writer",
+    "cleanup",
+  ] as const) {
+    assert.match(
+      qualityCriteria(bar, consumer, 0, specStage),
+      /^- Altitude: check document layers \(/mu,
+      `${consumer}: Altitude`
+    );
+  }
 
   for (const consumer of ["code", "plan", "cleanup"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage);

@@ -20,6 +20,7 @@ import {
 import { defined } from "../../helpers/guards.ts";
 import {
   anything,
+  listOf,
   nullable,
   numeric,
   optional,
@@ -2892,6 +2893,432 @@ test("test-cleanup brief requires cited surviving proof and forbids production m
       templateBeforeQuality,
       /Run\s*[>/]\s*File\s*[>/]\s*Test|format-pattern|boundary fake/iu
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: verifier assignment path
+
+const assignmentSpec = (count: number) =>
+  [
+    "# Spec",
+    "## At a Glance",
+    "- What: it works.",
+    "## Intent & Problem",
+    "- Users need it.",
+    "## Background",
+    "- Notes.",
+    "## Requirements",
+    ...Array.from({ length: count }, (_unused, index) => [
+      `### REQ-${index + 1} — Title ${index + 1}`,
+      "- Acceptance: it works.",
+    ]).flat(),
+    "## Non-goals",
+    "- None.",
+    "## Constraints",
+    "- None.",
+    "## Decisions",
+    "### DEC-1 — Choice",
+    "- Choice: yes.",
+    "## Discussion Record",
+    "- None.",
+    "## Open Questions",
+    "- None.",
+    "",
+  ].join("\n");
+
+const ASSIGNMENT_FILE = "verification/2/assignment.json";
+
+type Fixture = ReturnType<typeof sessionFixture>;
+
+const putAssignment = (f: Fixture, content: unknown) => {
+  const file = path.join(f.session, ASSIGNMENT_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+
+  fs.writeFileSync(
+    file,
+    typeof content === "string" ? content : JSON.stringify(content)
+  );
+
+  return file;
+};
+
+const verifierValueCheck = withFields({
+  briefPath: text,
+  warnings: optional(listOf(text)),
+});
+
+/** Runs `brief verifier` and returns the exit code, the one output line and, on success, the stored value. */
+const runVerifierBrief = async (
+  f: Fixture,
+  extra: Record<string, string> = {}
+) => {
+  const values = path.join(f.session, "values.json");
+
+  fs.writeFileSync(
+    values,
+    JSON.stringify({
+      checkoutPath: "checkout",
+      base: "base",
+      specPath: "spec.md",
+      focus: "Cycle 2. Re-check the proof. No test edits.",
+      ...extra,
+    })
+  );
+  f.lines.length = 0;
+
+  const exit = await main(
+    ["brief", "verifier", values, "--session", f.session, "--host", "codex"],
+    f.deps
+  );
+
+  const out = f.output();
+
+  return {
+    exit,
+    out,
+    value:
+      exit === 0 ? readJson(defined(out.path), verifierValueCheck) : undefined,
+  };
+};
+
+const assertNothingWritten = (f: Fixture) => {
+  assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
+
+  assert.equal(fs.existsSync(path.join(f.session, ".state", "briefs")), false);
+};
+
+test("assignment path refuses a missing file, an escaping path and a directory before any write", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    fs.writeFileSync(path.join(f.root, "outside.json"), "{}");
+    fs.writeFileSync(path.join(f.session, "outside.json"), "{}");
+    fs.mkdirSync(path.join(f.session, "dir.json"));
+
+    for (const assignmentPath of [
+      "verification/2/missing.json",
+      "../outside.json",
+      "../../../outside.json",
+      "dir.json",
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, out } = await runVerifierBrief(f, { assignmentPath });
+      assert.equal(exit, 1, assignmentPath);
+      assert.equal(out.ok, false);
+      assert.equal(out.reason, "invalid-input");
+
+      assert.ok(
+        out.summary.includes(
+          `assignmentPath must name an existing file in the session: ${assignmentPath}`
+        ),
+        out.summary
+      );
+      assertNothingWritten(f);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment path refuses a link that resolves outside the session before any write", async () => {
+  const f = sessionFixture();
+  const outside = sessionFixture();
+
+  try {
+    fs.writeFileSync(path.join(outside.session, "assignment.json"), "{}");
+
+    fs.symlinkSync(
+      outside.session,
+      path.join(f.session, "linked"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    const { exit, out } = await runVerifierBrief(f, {
+      assignmentPath: "linked/assignment.json",
+    });
+
+    assert.equal(exit, 1);
+    assert.equal(out.reason, "invalid-input");
+    assert.ok(out.summary.includes("assignmentPath"));
+    assert.ok(out.summary.includes("linked/assignment.json"));
+    assertNothingWritten(f);
+  } finally {
+    outside.cleanup();
+    f.cleanup();
+  }
+});
+
+test("assignment path renders its real path and no warnings for a valid assignment, and none without it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("coverage.spec.md", assignmentSpec(3));
+
+    const file = putAssignment(f, {
+      claims: [
+        { id: "A1", req: "REQ-1", claim: "first works" },
+        { id: "A2", req: "REQ-2, REQ-3", claim: "second works" },
+      ],
+    });
+
+    const { exit, value, out } = await runVerifierBrief(f, {
+      assignmentPath: ASSIGNMENT_FILE,
+      specPath: spec,
+    });
+
+    assert.equal(exit, 0, out.summary);
+    assert.ok(value);
+    assert.equal("warnings" in value, false);
+    assert.doesNotMatch(out.summary, /warning/u);
+
+    const brief = fs.readFileSync(value.briefPath, "utf-8");
+    assert.ok(brief.includes(`\`${fs.realpathSync(file)}\``), brief);
+
+    const bare = await runVerifierBrief(f);
+    assert.equal(bare.exit, 0);
+    assert.equal("warnings" in defined(bare.value), false);
+
+    assert.match(
+      fs.readFileSync(defined(bare.value).briefPath, "utf-8"),
+      /Assignment: none\b/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment path warns once and still renders the brief for an unparsable assignment", async () => {
+  const cases: readonly [string, unknown][] = [
+    ["not json", "{ not json"],
+    ["a non-object top level", "[]"],
+    ["claims missing", { uncovered: [] }],
+    ["claims not an array", { claims: {} }],
+    ["a claim without req", { claims: [{ id: "A1", claim: "works" }] }],
+    ["a blank claim", { claims: [{ id: "A1", req: "REQ-1", claim: " " }] }],
+    [
+      "a duplicate id",
+      {
+        claims: [
+          { id: "A1", req: "REQ-1", claim: "one" },
+          { id: "A1", req: "REQ-2", claim: "two" },
+        ],
+      },
+    ],
+    [
+      "an id with whitespace",
+      { claims: [{ id: "A 1", req: "REQ-1", claim: "works" }] },
+    ],
+    [
+      "uncovered not an array",
+      {
+        claims: [{ id: "A1", req: "REQ-1", claim: "works" }],
+        uncovered: "REQ-2",
+      },
+    ],
+    [
+      "an uncovered entry without reason",
+      {
+        claims: [{ id: "A1", req: "REQ-1", claim: "works" }],
+        uncovered: [{ req: "REQ-2" }],
+      },
+    ],
+  ];
+
+  for (const [label, content] of cases) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      putAssignment(f, content);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, value, out } = await runVerifierBrief(f, {
+        assignmentPath: ASSIGNMENT_FILE,
+      });
+
+      assert.equal(exit, 0, label);
+      assert.equal(defined(value).warnings?.length, 1, label);
+
+      assert.ok(
+        defined(value?.warnings?.[0]).startsWith(
+          `assignmentPath ${ASSIGNMENT_FILE} cannot be parsed: `
+        ),
+        `${label}: ${value?.warnings?.join("|")}`
+      );
+      assert.match(out.summary, /1 warning/u, label);
+      assert.ok(fs.existsSync(defined(value).briefPath), label);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("assignment path warns for each governing REQ that no claim or uncovered entry names", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("coverage.spec.md", assignmentSpec(12));
+
+    putAssignment(f, {
+      claims: [{ id: "A1", req: "REQ-1; REQ-10", claim: "first works" }],
+      uncovered: [{ req: "REQ-2, REQ-12", reason: "later" }],
+    });
+
+    const { value } = await runVerifierBrief(f, {
+      assignmentPath: ASSIGNMENT_FILE,
+      specPath: spec,
+    });
+
+    assert.deepEqual(defined(value).warnings, [
+      "assignment omits REQ-3, REQ-4, REQ-5, REQ-6, REQ-7, REQ-8, REQ-9, REQ-11",
+    ]);
+
+    putAssignment(f, {
+      claims: [{ id: "A1", req: "REQ-1", claim: "first works" }],
+      uncovered: [{ req: "REQ-2", reason: "later" }],
+    });
+
+    const three = f.artifact("three.spec.md", assignmentSpec(3));
+
+    const partial = await runVerifierBrief(f, {
+      assignmentPath: ASSIGNMENT_FILE,
+      specPath: three,
+    });
+
+    assert.deepEqual(defined(partial.value).warnings, [
+      "assignment omits REQ-3",
+    ]);
+    assert.match(partial.out.summary, /1 warning/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment path warns that coverage is not checked for an unreadable spec and for a spec without a REQ list", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    putAssignment(f, {
+      claims: [{ id: "A1", req: "REQ-1", claim: "first works" }],
+    });
+
+    const noList = f.artifact("plain.spec.md", "# Plain\nno requirements\n");
+
+    for (const specPath of ["missing.spec.md", noList]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, value } = await runVerifierBrief(f, {
+        assignmentPath: ASSIGNMENT_FILE,
+        specPath,
+      });
+
+      assert.equal(exit, 0, specPath);
+
+      assert.deepEqual(defined(value).warnings, [
+        `specPath ${specPath} cannot be read; assignment REQ coverage not checked`,
+      ]);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment path warns that the file cannot be read when the read fails after the path check", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    putAssignment(f, { claims: [] });
+    const real = fs.readFileSync;
+
+    t.mock.method(
+      fs,
+      "readFileSync",
+      (file: fs.PathOrFileDescriptor, options?: BufferEncoding | null) => {
+        if (typeof file === "string" && file.endsWith("assignment.json")) {
+          throw new Error("EIO");
+        }
+
+        return real(file, options);
+      }
+    );
+
+    const { exit, value } = await runVerifierBrief(f, {
+      assignmentPath: ASSIGNMENT_FILE,
+    });
+
+    assert.equal(exit, 0);
+
+    assert.deepEqual(defined(value).warnings, [
+      `assignmentPath ${ASSIGNMENT_FILE} cannot be parsed: cannot be read`,
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier brief states the assignment is read-only and asks for added rows, concerns and a concern count", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const file = putAssignment(f, {
+      claims: [{ id: "A1", req: "REQ-1", claim: "first works" }],
+    });
+
+    const { value } = await runVerifierBrief(f, {
+      assignmentPath: ASSIGNMENT_FILE,
+    });
+
+    const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
+
+    const scope = defined(
+      brief.split("\n\n").find((part) => part.includes("Your write scope"))
+    );
+
+    assert.ok(
+      scope.includes(
+        "gap-filling tests in dedicated test files that test cleanup may edit, never the read-only assignment."
+      ),
+      scope
+    );
+    assert.ok(brief.includes(`Assignment: \`${fs.realpathSync(file)}\``));
+
+    for (const pattern of [
+      /Grade each assigned claim under its `id`, `req` and unchanged `claim` text/u,
+      /with `none`, choose claims that cover each spec REQ/u,
+      /`A<cycle>\.<k>`/u,
+      /`"added": true`/u,
+      /`<k>` starts at 1 and continues within the cycle/u,
+      /A concern questions the assignment \(claim list, scope, method or outcome\)/u,
+      /not an issue or a limit/u,
+      /`concerns`[^\n]*`C<n>`[^\n]*`questions`[^\n]*`evidence`[^\n]*`alternative`/u,
+      /report[^\n]*each concern as in `concerns`/u,
+      /Add no other keys but `added`/u,
+      /`concerns: <n>`/u,
+      /"rows":\[\{"id":"A1"/u,
+    ]) {
+      assert.match(brief, pattern);
+    }
+
+    assert.doesNotMatch(brief, /"id":"C1","req"/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier brief quality slice drops the document layers bullet that the verifier does not judge", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { value } = await runVerifierBrief(f);
+    const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
+
+    const quality = defined(
+      defined(brief.split("## Quality")[1]).split("## Report")[0]
+    );
+
+    assert.doesNotMatch(quality, /Altitude/u);
+    assert.doesNotMatch(quality, /document layers/u);
+    assert.match(quality, /\*\*correctness\*\*/u);
   } finally {
     f.cleanup();
   }

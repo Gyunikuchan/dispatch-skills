@@ -32,6 +32,10 @@ const sampleField = (
   phase: string | undefined,
   field: string
 ) => {
+  if (kind === "integrate" && field === "spec") {
+    return "docs/verified.spec.md";
+  }
+
   if (field === "spec" || field === "plan" || field === "design") {
     return kind === "bind" ? `${field}.md` : HASH;
   }
@@ -381,13 +385,18 @@ describe("contracts and help call table", () => {
       ...verification.optional,
     ]);
 
-    for (const field of ["target", "claims", "corrections"]) {
+    for (const field of ["target", "spec", "claims", "corrections"]) {
       assert.ok(fields.has(field), field);
     }
 
-    assert.ok(!fields.has("rows"));
-    assert.ok(!fields.has("limits"));
-    assert.doesNotMatch(renderCallTable(), /\brows\b|\blimits\b/u);
+    for (const field of ["rows", "limits", "specHash", "gaps", "concerns"]) {
+      assert.ok(!fields.has(field), field);
+    }
+
+    assert.doesNotMatch(
+      renderCallTable(),
+      /\brows\b|\blimits\b|\bspecHash\b|\bgaps\b|\bconcerns\b/u
+    );
   });
 
   test("ACTION_CONTRACTS and SESSION_CONTRACTS match CLI action registries", () => {

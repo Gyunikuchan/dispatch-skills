@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
   appendRecord,
   appendRecords,
@@ -628,7 +629,10 @@ test("carried table applies a corrections file and warns on an unmatched retire"
       f.deps
     );
 
-    assert.deepEqual(result.warnings, ["retire id C99 matches no row"]);
+    assert.deepEqual(result.warnings, [
+      "row C1 replaces a carried row of REQ-1: login reaches dashboard",
+      "retire id C99 matches no row",
+    ]);
 
     const { data } = lastRecord(f);
     assert.equal(data["outcome"], "partial");
@@ -916,5 +920,786 @@ test("derived outcome warns when a record holds no row of its own cycle", async 
 
     assert.equal(second.warnings?.length, 1);
     assert.match(second.warnings?.[0] ?? "", /cycle 2/u);
+  });
+});
+
+// SECTION: spec identity, REQ gaps, concerns and dispositions
+const SPEC_PATH = "docs/verified.spec.md";
+
+// A spec needs REQ identifiers in sequence, so REQ-12 means twelve requirements.
+const specSource = (count: number) =>
+  [
+    "# Spec",
+    "## At a Glance",
+    "- What: it works.",
+    "## Intent & Problem",
+    "- Users need it.",
+    "## Background",
+    "- Notes.",
+    "## Requirements",
+    ...Array.from({ length: count }, (_unused, index) => [
+      `### REQ-${index + 1} — Title ${index + 1}`,
+      "- Acceptance: it works.",
+    ]).flat(),
+    "## Non-goals",
+    "- None.",
+    "## Constraints",
+    "- None.",
+    "## Decisions",
+    "### DEC-1 — Choice",
+    "- Choice: yes.",
+    "## Discussion Record",
+    "- None.",
+    "## Open Questions",
+    "- None.",
+    "",
+  ].join("\n");
+
+const putRoot = (f: Fixture, relative: string, body: string) => {
+  const file = path.join(f.root, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+};
+
+const claim = (id: string, req: string, extra: JsonObject = {}) =>
+  Object.fromEntries(
+    Object.entries({
+      id,
+      req,
+      claim: `claim ${id}`,
+      grade: "inspected",
+      source: ["docs/a.md"],
+      ...extra,
+    }).filter(([, value]) => value !== undefined)
+  );
+
+const notProved = (id: string, req: string, reason: string) =>
+  claim(id, req, { grade: "not proved", source: undefined, reason });
+
+const warned = async (f: Fixture, data: JsonObject = {}) => {
+  const result = await appendRecords(f.session, verification(data), f.deps);
+
+  return result.warnings;
+};
+
+const observedRow = (id: string, req: string, extra: JsonObject = {}) => ({
+  ...SAMPLE.observed,
+  id,
+  req,
+  ...extra,
+});
+
+const specFields = (f: Fixture) => {
+  const { data } = lastRecord(f);
+
+  return {
+    spec: data["spec"],
+    specHash: data["specHash"],
+    gaps: data["gaps"],
+  };
+};
+
+const CONCERN = {
+  id: "C1",
+  questions: "claim A2 cannot fail",
+  evidence: "verification/1/check.json shows it passes on the base revision",
+  alternative: "grade A2 against the CLI exit code",
+};
+
+test("spec identity stores the governed hash of a bound spec and of a session-authored spec", async () => {
+  await withFixture(async (f) => {
+    const bound = ".scratch/dispatch-skills/20261023T0000Z-other/bound.spec.md";
+
+    const authored = `${path
+      .relative(f.root, f.session)
+      .split(path.sep)
+      .join("/")}/authored.spec.md`;
+
+    putRoot(f, bound, specSource(3));
+    putRoot(f, authored, specSource(2));
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/2/claims.json", claims(claim("A2", "REQ-2")));
+
+    await append(f, { spec: bound });
+    assert.deepEqual(specFields(f), {
+      spec: bound,
+      specHash: artifactHash("spec", specSource(3)),
+      gaps: ["REQ-2", "REQ-3"],
+    });
+
+    await append(f, {
+      cycle: 2,
+      spec: authored,
+      claims: ["verification/2/claims.json"],
+    });
+    assert.deepEqual(specFields(f), {
+      spec: authored,
+      specHash: artifactHash("spec", specSource(2)),
+      gaps: [],
+    });
+  });
+});
+
+test("spec identity warns and stores only the path for a missing spec and for a directory", async () => {
+  for (const spec of ["docs/missing.spec.md", "docs"]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
+      put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+      assert.deepEqual(await warned(f, { spec }), [
+        `spec ${spec} cannot be read; REQ gaps not computed`,
+      ]);
+      assert.deepEqual(specFields(f), {
+        spec,
+        specHash: undefined,
+        gaps: undefined,
+      });
+    });
+  }
+});
+
+test("spec identity warns for a link that resolves outside the repository root", async () => {
+  await withFixture(async (f) => {
+    const outside = sessionFixture();
+
+    try {
+      fs.writeFileSync(path.join(outside.root, "out.spec.md"), specSource(1));
+      fs.symlinkSync(
+        outside.root,
+        path.join(f.root, "linked"),
+        process.platform === "win32" ? "junction" : "dir"
+      );
+      put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+      assert.deepEqual(await warned(f, { spec: "linked/out.spec.md" }), [
+        "spec linked/out.spec.md cannot be read; REQ gaps not computed",
+      ]);
+      assert.equal(specFields(f).specHash, undefined);
+    } finally {
+      outside.cleanup();
+    }
+  }, false);
+});
+
+test("spec identity stores the hash and no gaps for a spec without a readable REQ list", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, "# Not a spec\n");
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
+      `spec ${SPEC_PATH} has no readable REQ list; REQ gaps not computed`,
+    ]);
+    assert.deepEqual(specFields(f), {
+      spec: SPEC_PATH,
+      specHash: artifactHash("spec", "# Not a spec\n"),
+      gaps: undefined,
+    });
+  });
+});
+
+test("spec identity stores the hash and no gaps or table for a no-op record", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(3));
+
+    assert.equal(
+      await warned(f, {
+        outcome: "no-op",
+        claims: undefined,
+        report: undefined,
+        spec: SPEC_PATH,
+      }),
+      undefined
+    );
+    assert.deepEqual(specFields(f), {
+      spec: SPEC_PATH,
+      specHash: artifactHash("spec", specSource(3)),
+      gaps: undefined,
+    });
+    assert.equal(lastRecord(f).data["rows"], undefined);
+  });
+});
+
+test("spec identity refuses an unsafe spec path naming data.spec", async () => {
+  const unsafe = [
+    "",
+    "/etc/x.spec.md",
+    "C:/x.spec.md",
+    "../x.spec.md",
+    "docs/../x.spec.md",
+    "docs\\x.spec.md",
+    "https://spec.md",
+    "spec:foo",
+  ];
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+    for (const spec of unsafe) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await refused(
+        f,
+        { spec },
+        "invalid-record",
+        "data.spec",
+        "repository-relative path"
+      ).catch((error: unknown) => {
+        throw new Error(`${spec}: ${String(error)}`, { cause: error });
+      });
+    }
+  });
+});
+
+test("spec identity dedupes an exact retry although the stored record holds the spec fields and concerns", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(3));
+    put(f, "verification/1/claims.json", {
+      rows: [claim("A1", "REQ-1")],
+      concerns: [CONCERN],
+    });
+
+    const first = await append(f, { spec: SPEC_PATH });
+    const retry = await append(f, { spec: SPEC_PATH });
+
+    assert.deepEqual(retry, { seq: first.seq, deduped: true });
+    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-2", "REQ-3"]);
+    assert.equal(verifications(f).length, 1);
+  });
+});
+
+// The matcher compares whole tokens: the filler row names every REQ but 1, 3 and 12.
+const FILLER = "REQ-2 REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9 REQ-10 REQ-11";
+
+const storedGaps = async (f: Fixture, reqs: string[]) => {
+  putRoot(f, SPEC_PATH, specSource(12));
+  put(
+    f,
+    "verification/1/claims.json",
+    claims(
+      claim("F1", FILLER),
+      ...reqs.map((req, index) => claim(`A${index + 1}`, req))
+    )
+  );
+  await append(f, { spec: SPEC_PATH });
+
+  return lastRecord(f).data["gaps"];
+};
+
+test("REQ gaps match whole identifiers only", async () => {
+  const all = ["REQ-1", "REQ-3", "REQ-12"];
+
+  const cases: [string, string[], string[]][] = [
+    ["a list in one row", ["REQ-1", "REQ-2, REQ-12"], ["REQ-3"]],
+    ["REQ-12 alone", ["REQ-12"], ["REQ-1", "REQ-3"]],
+    ["REQ-10 does not cover REQ-1", ["REQ-10"], all],
+    ["a prefix", ["XREQ-1"], all],
+    ["a suffix", ["REQ-1a"], all],
+    ["lower case", ["req-1"], all],
+    ["semicolon list", ["REQ-1;REQ-3"], ["REQ-12"]],
+    ["slash list", ["REQ-1 / REQ-3 / REQ-12"], []],
+  ];
+
+  for (const [label, reqs, gaps] of cases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      assert.deepEqual(await storedGaps(f, reqs), gaps, label);
+    });
+  }
+});
+
+test("REQ gaps are warned with the derived outcome and never refuse the append", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(12));
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(
+        claim("F1", "REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9 REQ-10 REQ-11"),
+        claim("A1", "REQ-1"),
+        claim("A2", "REQ-2, REQ-12")
+      )
+    );
+
+    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), ["REQ gaps: REQ-3"]);
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+  });
+});
+
+test("REQ gaps close with a not proved corrections row", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(12));
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("F1", FILLER), claim("A1", "REQ-1 REQ-12"))
+    );
+    put(f, "verification/1/corrections.json", {
+      rows: [notProved("A9", "REQ-3", "lanes arrive later")],
+    });
+
+    assert.equal(
+      await warned(f, {
+        spec: SPEC_PATH,
+        corrections: "verification/1/corrections.json",
+      }),
+      undefined
+    );
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
+  });
+});
+
+test("REQ gaps close with a verifier-added observed row and keep the proved outcome", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(12));
+
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(
+        observedRow("A1", "REQ-1 REQ-2 REQ-4 REQ-5 REQ-6 REQ-7 REQ-8 REQ-9"),
+        observedRow("A1.1", "REQ-10 REQ-11 REQ-12", { added: true }),
+        observedRow("A1.2", "REQ-3", { added: true })
+      )
+    );
+    await append(f, { spec: SPEC_PATH, outcome: "proved" });
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.equal(lastRecord(f).data["outcome"], "proved");
+  });
+});
+
+test("REQ gaps count a carried row of an earlier cycle and read the placeholder table", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(3));
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("A1", "REQ-1"), claim("A2", "REQ-2"))
+    );
+    put(f, "verification/2/claims.json", claims(claim("A3", "REQ-3")));
+
+    await append(f, { spec: SPEC_PATH });
+    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+
+    // The implement placeholder: partial, one open issue, the spec and no file.
+    await append(f, {
+      cycle: 2,
+      outcome: "partial",
+      open: ["2:V0"],
+      claims: undefined,
+      spec: SPEC_PATH,
+    });
+    assert.deepEqual(lastRecord(f).data["gaps"], ["REQ-3"]);
+    assert.equal(storedTable(lastRecord(f).data).rows.length, 2);
+
+    await append(f, {
+      cycle: 2,
+      spec: SPEC_PATH,
+      claims: ["verification/2/claims.json"],
+    });
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.equal(storedTable(lastRecord(f).data).rows.length, 3);
+  });
+});
+
+test("REQ gaps keep carried rows through the row ID lifecycle of later cycles", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(
+        claim("A1", "REQ-1"),
+        claim("A2", "REQ-2"),
+        claim("A1.1", "REQ-1", { added: true })
+      )
+    );
+    await append(f);
+
+    put(
+      f,
+      "verification/2/claims.json",
+      claims(
+        claim("A1", "REQ-1", {
+          grade: "tested",
+          source: undefined,
+          evidence: ["verification/1/check.json"],
+        }),
+        claim("A3", "REQ-3"),
+        claim("A2.1", "REQ-2", { added: true })
+      )
+    );
+    assert.equal(
+      await warned(f, { cycle: 2, claims: ["verification/2/claims.json"] }),
+      undefined
+    );
+
+    const ids = () =>
+      storedTable(lastRecord(f).data).rows.map(
+        ({ id, cycle }) => `${id}@${cycle}`
+      );
+
+    assert.deepEqual(ids(), ["A1@2", "A2@1", "A1.1@1", "A3@2", "A2.1@2"]);
+
+    // A re-check in the same cycle continues the added-row numbering.
+    put(
+      f,
+      "verification/2/recheck.json",
+      claims(claim("A2.2", "REQ-2", { added: true }))
+    );
+    await append(f, { cycle: 2, claims: ["verification/2/recheck.json"] });
+    assert.deepEqual(ids().slice(3), ["A3@2", "A2.1@2", "A2.2@2"]);
+
+    // Without an assignment every verifier row takes the cycle form and no flag.
+    put(
+      f,
+      "verification/3/claims.json",
+      claims(claim("A3.1", "REQ-3"), claim("A3.2", "REQ-1"))
+    );
+    await append(f, { cycle: 3, claims: ["verification/3/claims.json"] });
+    assert.equal(ids().length, 8);
+    assert.deepEqual(ids().slice(6), ["A3.1@3", "A3.2@3"]);
+  });
+});
+
+test("REQ gaps warn when a reused row ID replaces a different carried claim", async () => {
+  const replaced = ["row A1 replaces a carried row of REQ-1: claim A1"];
+
+  const second = async (
+    rows: unknown[],
+    expected: string[] | undefined,
+    corrections?: unknown[]
+  ) => {
+    await withFixture(async (f) => {
+      put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+      await append(f);
+      put(f, "verification/2/claims.json", claims(...rows));
+
+      if (corrections) {
+        put(f, "verification/2/corrections.json", { rows: corrections });
+      }
+
+      assert.deepEqual(
+        await warned(f, {
+          cycle: 2,
+          claims: ["verification/2/claims.json"],
+          ...(corrections && {
+            corrections: "verification/2/corrections.json",
+          }),
+        }),
+        expected
+      );
+    });
+  };
+
+  await second([claim("A1", "REQ-2", { claim: "claim A1" })], replaced);
+  await second([claim("A1", "REQ-1", { claim: "another claim" })], replaced);
+  await second(
+    [
+      claim("A1", "REQ-1", {
+        grade: "tested",
+        source: undefined,
+        evidence: ["verification/1/check.json"],
+      }),
+    ],
+    undefined
+  );
+  await second([claim("A2", "REQ-2")], replaced, [
+    notProved("A1", "REQ-3", "re-check declined"),
+  ]);
+  // A same-claim re-grade first does not hide a later replacement; each ID warns once.
+  await second([claim("A1", "REQ-1")], replaced, [
+    notProved("A1", "REQ-3", "re-check declined"),
+  ]);
+  await second([claim("A1", "REQ-2")], replaced, [
+    notProved("A1", "REQ-3", "re-check declined"),
+  ]);
+});
+
+test("row contract names the grade of a row that lacks a field", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(omit(SAMPLE.observed, "action"))
+    );
+    await refused(
+      f,
+      {},
+      "invalid-record",
+      "field action",
+      "for grade observed"
+    );
+  });
+});
+
+test("concern contract stores concerns with the record cycle in file order", async () => {
+  await withFixture(async (f) => {
+    const second = { ...CONCERN, id: "C2", questions: "lane shares a port" };
+
+    put(f, "verification/1/claims.json", {
+      rows: [claim("A1", "REQ-1")],
+      concerns: [CONCERN, second],
+    });
+    await append(f);
+
+    assert.deepEqual(lastRecord(f).data["concerns"], [
+      { ...CONCERN, cycle: 1 },
+      { ...second, cycle: 1 },
+    ]);
+  });
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", { concerns: [CONCERN] });
+    await append(f);
+
+    assert.deepEqual(lastRecord(f).data["rows"], []);
+    assert.deepEqual(lastRecord(f).data["concerns"], [
+      { ...CONCERN, cycle: 1 },
+    ]);
+  });
+});
+
+test("concern contract refuses a malformed concern naming the file, index and key", async () => {
+  const cases: [string, unknown, string[]][] = [
+    [
+      "no alternative",
+      [omit(CONCERN, "alternative")],
+      ["concern 0", "alternative"],
+    ],
+    [
+      "blank questions",
+      [{ ...CONCERN, questions: " " }],
+      ["concern 0", "questions"],
+    ],
+    ["no evidence", [omit(CONCERN, "evidence")], ["concern 0", "evidence"]],
+    ["id X1", [CONCERN, { ...CONCERN, id: "X1" }], ["concern 1", "key id"]],
+    ["id C0", [{ ...CONCERN, id: "C0" }], ["concern 0", "key id"]],
+    ["id C01", [{ ...CONCERN, id: "C01" }], ["concern 0", "key id"]],
+    [
+      "unknown key",
+      [{ ...CONCERN, extra: "x" }],
+      ["concern 0", "unknown key extra"],
+    ],
+    ["not an object", ["C1"], ["concern 0", "an object"]],
+    ["not an array", { id: "C1" }, ["key concerns", "array"]],
+    ["null", null, ["key concerns", "array"]],
+  ];
+
+  for (const [label, concerns, parts] of cases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      put(f, "verification/1/claims.json", {
+        rows: [claim("A1", "REQ-1")],
+        concerns,
+      });
+      await refused(
+        f,
+        {},
+        "invalid-input",
+        "data.claims.0",
+        "verification/1/claims.json",
+        ...parts
+      ).catch((error: unknown) => {
+        throw new Error(`${label}: ${String(error)}`, { cause: error });
+      });
+    });
+  }
+});
+
+test("concern contract refuses concerns and added rows in a corrections file", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/1/corrections.json", { concerns: [CONCERN] });
+    await refused(
+      f,
+      { corrections: "verification/1/corrections.json" },
+      "invalid-input",
+      "data.corrections",
+      "verification/1/corrections.json",
+      "unknown key concerns"
+    );
+
+    put(f, "verification/1/corrections.json", {
+      rows: [{ ...SAMPLE.notProved, id: "A9", added: true }],
+    });
+    await refused(
+      f,
+      { corrections: "verification/1/corrections.json" },
+      "invalid-record",
+      "verification/1/corrections.json",
+      "id A9",
+      "field added",
+      "no such field"
+    );
+  });
+});
+
+test("concern contract stores an added row and carries it, and refuses a non-boolean flag", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("A1.1", "REQ-1", { added: true }), claim("A1.2", "REQ-2"))
+    );
+    await append(f);
+
+    const rowsOf = () => storedTable(lastRecord(f).data).rows;
+    assert.equal(rowsOf()[0]?.added, true);
+    assert.equal(rowsOf()[1]?.added, undefined);
+
+    put(f, "verification/2/claims.json", claims(claim("A3", "REQ-3")));
+    await append(f, { cycle: 2, claims: ["verification/2/claims.json"] });
+    assert.deepEqual(
+      rowsOf().map(({ id, added }) => `${id}:${String(added)}`),
+      ["A1.1:true", "A1.2:undefined", "A3:undefined"]
+    );
+
+    put(
+      f,
+      "verification/3/claims.json",
+      claims(claim("A3.1", "REQ-3", { added: "yes" }))
+    );
+    await refused(
+      f,
+      { cycle: 3, claims: ["verification/3/claims.json"] },
+      "invalid-record",
+      "id A3.1",
+      "field added",
+      "a boolean"
+    );
+  });
+});
+
+const concernsOf = (f: Fixture) =>
+  storedTable(lastRecord(f).data).concerns.map(
+    ({ id, reported, cycle }) =>
+      `${cycle}:${id}${reported === undefined ? "" : `<${reported}`}`
+  );
+
+test("concern carry keeps earlier concerns unchanged before the record's own", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", {
+      rows: [claim("A1", "REQ-1")],
+      concerns: [CONCERN],
+    });
+    await append(f);
+
+    put(f, "verification/2/claims.json", {
+      rows: [claim("A2", "REQ-2")],
+      concerns: [{ ...CONCERN, questions: "the cycle 2 question" }],
+    });
+    assert.equal(
+      await warned(f, { cycle: 2, claims: ["verification/2/claims.json"] }),
+      undefined
+    );
+    assert.deepEqual(lastRecord(f).data["concerns"], [
+      { ...CONCERN, cycle: 1 },
+      { ...CONCERN, cycle: 2, questions: "the cycle 2 question" },
+    ]);
+
+    // A record of another target carries no concern.
+    put(f, "verification/3/claims.json", claims(claim("A3", "REQ-3")));
+    await append(f, {
+      cycle: 3,
+      target: "other",
+      claims: ["verification/3/claims.json"],
+    });
+    assert.equal(lastRecord(f).data["concerns"], undefined);
+  });
+});
+
+test("concern carry renumbers a repeated ID inside one record and across records of one cycle", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", {
+      rows: [claim("A1", "REQ-1")],
+      concerns: [CONCERN],
+    });
+    put(f, "verification/1/second.json", {
+      concerns: [{ ...CONCERN, questions: "from the second file" }],
+    });
+
+    assert.deepEqual(
+      await warned(f, {
+        claims: ["verification/1/claims.json", "verification/1/second.json"],
+      }),
+      ["concern 1:C1 stored as 1:C2"]
+    );
+    assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1"]);
+
+    // A re-check record of the same cycle reports C1 again.
+    put(f, "verification/1/recheck.json", { concerns: [CONCERN] });
+    assert.deepEqual(
+      await warned(f, { claims: ["verification/1/recheck.json"] }),
+      ["concern 1:C1 stored as 1:C3"]
+    );
+    assert.deepEqual(concernsOf(f), ["1:C1", "1:C2<C1", "1:C3<C1"]);
+
+    // An ID above the safe integer range still renumbers exactly.
+    const big = { ...CONCERN, id: "C9007199254740993" };
+    put(f, "verification/1/big.json", { concerns: [big, big] });
+    assert.deepEqual(await warned(f, { claims: ["verification/1/big.json"] }), [
+      "concern 1:C9007199254740993 stored as 1:C9007199254740994",
+    ]);
+  });
+});
+
+const ruling = (subject: string, value: string) => ({
+  kind: "ruling",
+  by: "orchestrator",
+  key: `ruling:${subject}:${value}`,
+  data: { subject, ruling: value, rationale: "checked against the evidence" },
+});
+
+test("concern ruling appends silently for a stored ID and warns for an unmatched subject or an unknown value", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", {
+      rows: [claim("A1", "REQ-1")],
+      concerns: [CONCERN, CONCERN],
+    });
+    await append(f);
+
+    const rule = async (subject: string, value: string) => {
+      const result = await appendRecords(
+        f.session,
+        ruling(subject, value),
+        f.deps
+      );
+
+      assert.equal(result.deduped, false);
+
+      return result.warnings;
+    };
+
+    assert.equal(await rule("concern:1:C2", "accepted"), undefined);
+    assert.equal(await rule("concern:1:C1", "deferred"), undefined);
+    assert.deepEqual(await rule("concern:1:C3", "accepted"), [
+      "concern subject concern:1:C3 matches no stored concern",
+    ]);
+    assert.deepEqual(await rule("concern:2:C1", "rejected"), [
+      "concern subject concern:2:C1 matches no stored concern",
+    ]);
+    assert.deepEqual(await rule("concern:C1", "accepted"), [
+      "concern subject concern:C1 matches no stored concern",
+    ]);
+    assert.deepEqual(await rule("concern:1:C1", "unaffected"), [
+      "concern ruling unaffected is not accepted, rejected, duplicate or deferred",
+    ]);
+    assert.equal(
+      foldLedger(f.session).records.filter((row) => row.kind === "ruling")
+        .length,
+      6
+    );
+  });
+});
+
+test("concern ruling leaves rulings of other subjects without a concern warning", async () => {
+  await withFixture(async (f) => {
+    const result = await appendRecords(
+      f.session,
+      ruling("verification:1:V1", "accepted"),
+      f.deps
+    );
+
+    assert.equal(result.warnings, undefined);
   });
 });

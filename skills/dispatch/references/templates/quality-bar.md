@@ -23,6 +23,9 @@
 <!-- for: all -->
 
 - Evidence: For external formats, limit claims to the sample inspected against the population and state its uncertainty. For absence claims, check the search method's exclusions (ignored paths, file types, generated output, dynamic dispatch) and cite direct evidence the host supports (index query, reference lookup, or exhaustive listing); else mark it unverified.
+
+<!-- for: code,plan,design,writer,cleanup -->
+
 - Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.
 
 <!-- for: code,plan,design,explorer -->

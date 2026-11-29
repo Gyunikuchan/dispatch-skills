@@ -268,6 +268,16 @@ const isEvidencePath = (value: unknown): value is string => {
   return value.includes("/") || /\.[^/.]+$/u.test(value);
 };
 
+/** A plain repository path: relative, forward slashes, no `..` or empty segment, no scheme or drive. */
+const isPlainPath = (file: string) =>
+  !/[\\:\0]/u.test(file) &&
+  !file.split("/").some((segment) => !segment.trim() || segment === "..");
+
+const specPath = check(
+  "a repository-relative path with forward slashes, no `..` segment and no scheme",
+  (value) => typeof value === "string" && isPlainPath(value)
+);
+
 const focusEvidence = check(
   "an HTTPS URL or relative file path without whitespace or a root prefix",
   isEvidencePath
@@ -365,6 +375,7 @@ const integrations: PhaseRules = {
     }),
     dirty: bool,
     target: choice("integration", "other"),
+    spec: specPath,
     claims: array,
     corrections: text,
   },
@@ -442,6 +453,7 @@ const PHASE_OPTIONAL: Readonly<
       "artifacts",
       "dirty",
       "target",
+      "spec",
       "claims",
       "corrections",
     ],
@@ -536,6 +548,7 @@ export interface ClaimRow {
   observed?: string;
   reason?: string;
   issue?: string;
+  added?: true;
 }
 
 export interface LimitEntry {
@@ -543,15 +556,31 @@ export interface LimitEntry {
   text: string;
 }
 
+/** A verifier concern as a claims file reports it. */
+export interface ReportedConcern {
+  id: string;
+  questions: string;
+  evidence: string;
+  alternative: string;
+}
+
+/** A stored concern; `reported` keeps the ID that the claims file gave when the append renumbered it. */
+export interface Concern extends ReportedConcern {
+  cycle: number;
+  reported?: string;
+}
+
 export interface ClaimTable {
   rows: ClaimRow[];
   limits: LimitEntry[];
+  concerns: Concern[];
 }
 
 export interface ClaimDocument {
   rows: ClaimRow[];
   limits: string[];
   retire: string[];
+  concerns: ReportedConcern[];
 }
 
 const listOf = (item: Rule, shape: string): Rule =>
@@ -581,8 +610,9 @@ const storedRows = listOf(
       observed: text,
       reason: text,
       issue: text,
+      added: bool,
     },
-    ["action", "observed", "reason", "issue"]
+    ["action", "observed", "reason", "issue", "added"]
   ),
   "an array of claim rows"
 );
@@ -591,6 +621,51 @@ const storedLimits = listOf(
   nested({ cycle: positive, text }),
   "an array of {cycle, text} limits"
 );
+
+const CONCERN_ID = /^C[1-9]\d*$/u;
+const CONCERN_TEXT_KEYS = ["questions", "evidence", "alternative"] as const;
+
+const storedConcerns = listOf(
+  nested(
+    {
+      id: check(
+        "a concern ID C<n>",
+        (value) => typeof value === "string" && CONCERN_ID.test(value)
+      ),
+      cycle: positive,
+      questions: text,
+      evidence: text,
+      alternative: text,
+      reported: text,
+    },
+    ["reported"]
+  ),
+  "an array of concerns"
+);
+
+/** The stored-only fields of a verification record: the append builds them, input never holds them. */
+const VERIFICATION_STORED = {
+  rows: storedRows,
+  limits: storedLimits,
+  specHash: hash,
+  gaps: array,
+  concerns: storedConcerns,
+};
+
+// Governing REQ identifiers are whole tokens: `REQ-12` does not cover `REQ-1`, and a lowercase or prefixed form covers nothing.
+const REQ_TOKEN = /(?<![A-Za-z0-9_-])REQ-\d+(?![A-Za-z0-9_])/gu;
+
+/** The governing REQ identifiers that no `req` field names, in spec order. */
+export const uncoveredReqs = (
+  reqIds: readonly string[],
+  reqFields: Iterable<string>
+) => {
+  const covered = new Set(
+    [...reqFields].flatMap((field) => field.match(REQ_TOKEN) ?? [])
+  );
+
+  return reqIds.filter((id) => !covered.has(id));
+};
 
 const ROW_KEYS = [
   "id",
@@ -618,8 +693,7 @@ const isCitation = (value: unknown): value is string => {
 
   return (
     file !== undefined &&
-    !/[\\:\0]/u.test(file) &&
-    !file.split("/").some((segment) => !segment.trim() || segment === "..") &&
+    isPlainPath(file) &&
     (to === undefined || Number(to) >= Number(from))
   );
 };
@@ -719,6 +793,21 @@ const rowCore = (given: JsonObject, correction: boolean, refuse: Refuse) => {
   return { req, claim, grade, evidence, source };
 };
 
+// Only a verifier adds a row beyond the assigned list, so a corrections row never holds `added`.
+const refuseUnknownKeys = (
+  given: JsonObject,
+  correction: boolean,
+  refuse: Refuse
+) => {
+  const allowed = correction ? ROW_KEYS : [...ROW_KEYS, "added"];
+
+  for (const key of Object.keys(given)) {
+    if (!allowed.includes(key)) {
+      refuse(key, `no such field; allowed: ${allowed.join(", ")}`);
+    }
+  }
+};
+
 const parseRow = (
   file: string,
   index: number,
@@ -737,11 +826,7 @@ const parseRow = (
     refuse("row", "an object");
   }
 
-  for (const key of Object.keys(given)) {
-    if (!ROW_KEYS.includes(key)) {
-      refuse(key, `no such field; allowed: ${ROW_KEYS.join(", ")}`);
-    }
-  }
+  refuseUnknownKeys(given, correction, refuse);
 
   if (typeof rawId !== "string" || !/^\S+$/u.test(rawId)) {
     refuse("id", "a non-blank string without whitespace");
@@ -761,10 +846,14 @@ const parseRow = (
     }
   }
 
+  if (given["added"] !== undefined && typeof given["added"] !== "boolean") {
+    refuse("added", "a boolean");
+  }
+
   const gap = gradeGap(core.grade, { ...given, ...core }, cycle);
 
   if (gap) {
-    refuse(gap[0], `${gap[1]} for a ${core.grade} row`);
+    refuse(gap[0], `${gap[1]} for grade ${core.grade}`);
   }
 
   const { action, observed, reason, issue } = given;
@@ -777,7 +866,57 @@ const parseRow = (
     ...(isText(observed) && { observed }),
     ...(isText(reason) && { reason }),
     ...(isText(issue) && { issue }),
+    ...(given["added"] === true && { added: true as const }),
   };
+};
+
+/** The concerns of a claims file; every refusal names the concern index and the key. */
+const parseConcerns = (
+  list: unknown,
+  refuse: (problem: string) => never
+): ReportedConcern[] => {
+  if (!Array.isArray(list)) {
+    return refuse("key concerns must be an array of concern objects");
+  }
+
+  return list.map((entry: unknown, index) => {
+    const label = `concern ${index}`;
+
+    if (!isRecord(entry)) {
+      return refuse(`${label} must be an object`);
+    }
+
+    for (const key of Object.keys(entry)) {
+      if (key !== "id" && !CONCERN_TEXT_KEYS.some((name) => name === key)) {
+        refuse(
+          `${label} unknown key ${key}; allowed: id, ${CONCERN_TEXT_KEYS.join(", ")}`
+        );
+      }
+    }
+
+    const { id } = entry;
+
+    if (typeof id !== "string" || !CONCERN_ID.test(id)) {
+      return refuse(
+        `${label} key id must be C<n>, n from 1 without a leading zero`
+      );
+    }
+
+    const need = (key: (typeof CONCERN_TEXT_KEYS)[number]) => {
+      const value = entry[key];
+
+      return isText(value)
+        ? value
+        : refuse(`${label} key ${key} must be a non-blank string`);
+    };
+
+    return {
+      id,
+      questions: need("questions"),
+      evidence: need("evidence"),
+      alternative: need("alternative"),
+    };
+  });
 };
 
 /** Reads one claims or corrections file; every refusal names the record field and the file path. */
@@ -808,7 +947,9 @@ export const parseClaimDocument = (
   }
 
   const allowed =
-    kind === "claims" ? ["rows", "limits"] : ["rows", "retire", "limits"];
+    kind === "claims"
+      ? ["rows", "limits", "concerns"]
+      : ["rows", "retire", "limits"];
 
   for (const key of Object.keys(parsed)) {
     if (!allowed.includes(key)) {
@@ -839,7 +980,47 @@ export const parseClaimDocument = (
     ),
     limits: textList("limits"),
     retire: textList("retire"),
+    concerns: parseConcerns(
+      Object.hasOwn(parsed, "concerns") ? parsed["concerns"] : [],
+      refuse
+    ),
   };
+};
+
+/** Stores one reported concern after those stored before it; a repeated cycle and ID takes the next number of the cycle. */
+const storeConcern = (
+  stored: Concern[],
+  reported: ReportedConcern,
+  cycle: number,
+  warnings: string[]
+) => {
+  const repeated = stored.some(
+    (entry) => entry.cycle === cycle && entry.id === reported.id
+  );
+
+  // NOTE: BigInt keeps the next C<n> exact for any accepted digit count.
+  let highest = 0n;
+
+  for (const entry of stored) {
+    const n = BigInt(entry.id.slice(1));
+
+    if (entry.cycle === cycle && n > highest) {
+      highest = n;
+    }
+  }
+
+  const id = repeated ? `C${highest + 1n}` : reported.id;
+
+  if (repeated) {
+    warnings.push(`concern ${cycle}:${reported.id} stored as ${cycle}:${id}`);
+  }
+
+  stored.push({
+    ...reported,
+    id,
+    cycle,
+    ...(repeated && { reported: reported.id }),
+  });
 };
 
 /** Merges carried content, then the claims files, then the corrections file (a same-id row replaces). */
@@ -850,7 +1031,9 @@ export const assembleTable = (
   cycle: number
 ) => {
   const rows = new Map(carried.rows.map((row) => [row.id, row]));
+  const carriedRows = new Map(rows);
   const limits = [...carried.limits];
+  const concerns = [...carried.concerns];
   const warnings: string[] = [];
 
   for (const document of [
@@ -858,7 +1041,21 @@ export const assembleTable = (
     ...(corrections ? [corrections] : []),
   ]) {
     for (const row of document.rows) {
+      const prior = carriedRows.get(row.id);
+
+      // NOTE: a reused ID still replaces the carried row; one warning per ID shows that a different claim now holds it.
+      if (prior && (prior.req !== row.req || prior.claim !== row.claim)) {
+        warnings.push(
+          `row ${row.id} replaces a carried row of ${prior.req}: ${prior.claim}`
+        );
+        carriedRows.delete(row.id);
+      }
+
       rows.set(row.id, row);
+    }
+
+    for (const reported of document.concerns) {
+      storeConcern(concerns, reported, cycle, warnings);
     }
 
     for (const id of document.retire) {
@@ -876,7 +1073,7 @@ export const assembleTable = (
     }
   }
 
-  return { table: { rows: [...rows.values()], limits }, warnings };
+  return { table: { rows: [...rows.values()], limits, concerns }, warnings };
 };
 
 /** The one total function from open issues, named files and rows to the outcome. */
@@ -904,7 +1101,7 @@ const storedRow = (item: Json): ClaimRow[] => {
   }
 
   const { id, req, claim, grade, cycle, evidence, source } = item;
-  const { action, observed, reason, issue } = item;
+  const { action, observed, reason, issue, added } = item;
 
   return isText(id) &&
     isText(req) &&
@@ -926,6 +1123,7 @@ const storedRow = (item: Json): ClaimRow[] => {
           ...(isText(observed) && { observed }),
           ...(isText(reason) && { reason }),
           ...(isText(issue) && { issue }),
+          ...(added === true && { added }),
         },
       ]
     : [];
@@ -936,17 +1134,57 @@ const storedLimit = (item: Json): LimitEntry[] =>
     ? [{ cycle: item["cycle"], text: item["text"] }]
     : [];
 
-/** The stored form of a table: plain JSON objects. */
-export const tableData = ({ rows, limits }: ClaimTable): JsonObject => ({
+const storedConcern = (item: Json): Concern[] => {
+  if (!isRecord(item)) {
+    return [];
+  }
+
+  const { id, cycle, questions, evidence, alternative, reported } = item;
+
+  return typeof id === "string" &&
+    CONCERN_ID.test(id) &&
+    typeof cycle === "number" &&
+    isText(questions) &&
+    isText(evidence) &&
+    isText(alternative)
+    ? [
+        {
+          id,
+          cycle,
+          questions,
+          evidence,
+          alternative,
+          ...(isText(reported) && { reported }),
+        },
+      ]
+    : [];
+};
+
+/** The stored form of a table: plain JSON objects; `concerns` appears only when the table holds one. */
+export const tableData = ({
+  rows,
+  limits,
+  concerns,
+}: ClaimTable): JsonObject => ({
   rows: rows.map((row) => ({ ...row })),
   limits: limits.map((limit) => ({ ...limit })),
+  ...(concerns.length > 0 && {
+    concerns: concerns.map((concern) => ({ ...concern })),
+  }),
 });
 
-/** The rows and limits that an earlier verification record stored; absent fields read as empty. */
-export const storedTable = ({ rows, limits }: JsonObject): ClaimTable => ({
+/** The rows, limits and concerns that an earlier verification record stored; absent fields read as empty. */
+export const storedTable = ({
+  rows,
+  limits,
+  concerns,
+}: JsonObject): ClaimTable => ({
   rows: Array.isArray(rows) ? rows.flatMap((row) => storedRow(row)) : [],
   limits: Array.isArray(limits)
     ? limits.flatMap((limit) => storedLimit(limit))
+    : [],
+  concerns: Array.isArray(concerns)
+    ? concerns.flatMap((concern) => storedConcern(concern))
     : [],
 });
 
@@ -1055,10 +1293,10 @@ export function validateRecord(
     fields = { phase: choice(...Object.keys(phases)), ...phases[phase] };
     optional = phaseOptional(value.kind, phase);
 
-    // The append builds `rows` and `limits`; only a stored record may hold them.
+    // The append builds these fields; only a stored record may hold them.
     if (stored && value.kind === "integrate" && phase === "verification") {
-      fields = { ...fields, rows: storedRows, limits: storedLimits };
-      optional = [...optional, "rows", "limits"];
+      fields = { ...fields, ...VERIFICATION_STORED };
+      optional = [...optional, ...Object.keys(VERIFICATION_STORED)];
     }
   }
 

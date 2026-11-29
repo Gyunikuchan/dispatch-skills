@@ -1363,42 +1363,43 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The step-back procedure (new `### Step-back procedure` section in `review-rules.md`, the `stepBack` and step-back outcome text in `toolkit.md`, the `user` outcome paragraph in `decision-frame.md`) is a new rule reached through the `recur` link and step 7. Measured with the section in place: `design` 84,165, `review` 54,841, `plan` 74,829, `implement` 79,491, `verify` 30,203; `ask` stays 30,037. Every verb stays below `BASELINE`.
 // NOTE: The shared quality-bar `Fix bar` and `New-mechanism bar` lines raise `design` 84,165 -> 84,475, `review` 54,841 -> 55,151, `plan` 74,829 -> 75,139 and `implement` 79,491 -> 79,801 (+310 B each in `distinct` and `workload`); `ask` and `verify` stay unchanged. Every verb stays below `BASELINE`.
 // NOTE: The graded verification claim table (new `verification` record fields and the `ledger append` rules in `toolkit.md` and the call table, the verifier brief grades and claims file, the `maintainability` quality-bar tag, and the verify guides) is re-measured against `c3262f08`. Deltas in `distinct` and `workload`: `ask` +32 (`30,037` -> `30,069`, the call-table row), `design` +250 (`84,475` -> `84,725`), `review` +80 (`55,151` -> `55,231`), `verify` +891 (`30,203` -> `31,094`), `plan` +80 (`75,139` -> `75,219`), `implement` +1,109 (`79,801` -> `80,910`). Deltas in `editableDistinct` and `editableWorkload`: `ask` +32 (`29,274` -> `29,306`), `design` +87 (`71,290` -> `71,377`), `review` -83 (`34,536` -> `34,453`), `verify` +891 (`26,597` -> `27,488`), `plan` -83 (`57,341` -> `57,258`), `implement` +946 (`62,579` -> `63,525`). Every verb stays below `BASELINE`.
+// NOTE: The assignment file, spec identity, REQ gaps and concerns are re-measured against the graded claim table figures above. Deltas in `distinct` and `workload`: `ask` +7 (`30,069` -> `30,076`, the `spec?` call-table cell), `design` +80 (`84,725` -> `84,805`), `review` +55 (`55,231` -> `55,286`), `plan` +55 (`75,219` -> `75,274`; the `spec?` cell plus the 48 B audience tag that moves the quality-bar `Altitude` bullet), `verify` +2,013 (`31,094` -> `33,107`) and `implement` +2,086 (`80,910` -> `82,996`; the verify guide gains the assignment file, row ID lifecycle, gap closure, concern and warning rules after this task cut 384 B of its wording to stay below the `verify` baseline). Deltas in `editableDistinct` and `editableWorkload`: `ask` +7, `design` +32, `review` +7, `plan` +7, `verify` +2,013 and `implement` +2,038. Code review fixes change `verify` by -43 B (`33,107` -> `33,064`, editable `29,501` -> `29,458`) and `implement` by -43 B (`82,996` -> `82,953`, editable `65,563` -> `65,520`): the step-6 restore and spec warnings and the step-5 added-row check, after cutting step-2 wording (including the `checks passed` sentence that step 3 states) and claims-path wording. Every verb stays below `BASELINE`.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_069,
-    workload: 30_069,
-    editableDistinct: 29_306,
-    editableWorkload: 29_306,
+    distinct: 30_076,
+    workload: 30_076,
+    editableDistinct: 29_313,
+    editableWorkload: 29_313,
   },
   design: {
-    distinct: 84_725,
-    workload: 84_725,
-    editableDistinct: 71_377,
-    editableWorkload: 71_377,
+    distinct: 84_805,
+    workload: 84_805,
+    editableDistinct: 71_409,
+    editableWorkload: 71_409,
   },
   review: {
-    distinct: 55_231,
-    workload: 55_231,
-    editableDistinct: 34_453,
-    editableWorkload: 34_453,
+    distinct: 55_286,
+    workload: 55_286,
+    editableDistinct: 34_460,
+    editableWorkload: 34_460,
   },
   verify: {
-    distinct: 31_094,
-    workload: 31_094,
-    editableDistinct: 27_488,
-    editableWorkload: 27_488,
+    distinct: 33_064,
+    workload: 33_064,
+    editableDistinct: 29_458,
+    editableWorkload: 29_458,
   },
   plan: {
-    distinct: 75_219,
-    workload: 75_219,
-    editableDistinct: 57_258,
-    editableWorkload: 57_258,
+    distinct: 75_274,
+    workload: 75_274,
+    editableDistinct: 57_265,
+    editableWorkload: 57_265,
   },
   implement: {
-    distinct: 80_910,
-    workload: 80_910,
-    editableDistinct: 63_525,
-    editableWorkload: 63_525,
+    distinct: 82_953,
+    workload: 82_953,
+    editableDistinct: 65_520,
+    editableWorkload: 65_520,
   },
 };
 

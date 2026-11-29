@@ -10,6 +10,7 @@ import {
   resolveUtility,
 } from "../policy/roster.ts";
 import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
+import { readSpec } from "./artifacts.ts";
 import type { HandlerContext } from "./cli.ts";
 import {
   DEFAULT_MAP_BUDGET,
@@ -25,6 +26,7 @@ import {
   foldLedger,
   gate,
   latest,
+  sessionRegularFile,
   withLedger,
 } from "./ledger.ts";
 import {
@@ -34,8 +36,14 @@ import {
   present,
   textValue,
 } from "./narrow.ts";
-import { capSummary, clipBytes, ToolError } from "./output.ts";
+import {
+  capSummary,
+  clipBytes,
+  summaryWithItems,
+  ToolError,
+} from "./output.ts";
 import { checks } from "./plan-view.ts";
+import { uncoveredReqs } from "./records.ts";
 import type { Level } from "./types.ts";
 import { launches } from "./writers.ts";
 
@@ -465,7 +473,8 @@ const publishUtilityBrief = (
   kind: string,
   text: string,
   details: Record<string, string | number | null>,
-  launchNote = ""
+  launchNote = "",
+  warnings: readonly string[] = []
 ) => {
   const file = nextBriefPath(directory, kind);
   fs.writeFileSync(file, text);
@@ -481,14 +490,22 @@ const publishUtilityBrief = (
     ...details,
     ...launch,
     launchAs: launch.launchAs === null ? null : `${launch.launchAs}${note}`,
+    ...(warnings.length > 0 && { warnings }),
   };
+
+  const counted = warnings.length
+    ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+    : "";
 
   return {
     ok: true,
     exit: 0,
     value,
     summary: capSummary(
-      `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${note}`
+      summaryWithItems(
+        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${note}${counted}`,
+        warnings
+      )
     ),
   };
 };
@@ -904,26 +921,145 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
 };
 
 const VERIFIER_VALUES = ["checkoutPath", "base", "specPath", "focus"] as const;
+const VERIFIER_OPTIONAL_VALUES = ["assignmentPath"] as const;
+
+// SECTION: Assignment file warnings
+
+const textFields =
+  <const Key extends string>(keys: readonly Key[]) =>
+  (entry: unknown): entry is Record<Key, string> =>
+    isRecord(entry) &&
+    keys.every((key) => {
+      const value = entry[key];
+
+      return typeof value === "string" && value.trim() !== "";
+    });
+
+const isClaim = textFields(["id", "req", "claim"]);
+const isUncovered = textFields(["req", "reason"]);
+
+/** The first reason an assignment is unusable, else the `req` fields of its claims and uncovered entries. */
+const readAssignment = (bytes: Buffer) => {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    );
+  } catch {
+    return { problem: "is not UTF-8 JSON" };
+  }
+
+  if (!isRecord(parsed)) {
+    return { problem: "top level is not an object" };
+  }
+
+  const { claims, uncovered = [] } = parsed;
+
+  if (!Array.isArray(claims) || !claims.every(isClaim)) {
+    return {
+      problem: "claims is not an array of objects with id, req and claim",
+    };
+  }
+
+  const ids = new Set<string>();
+
+  for (const { id } of claims) {
+    if (/\s/u.test(id)) {
+      return { problem: `claim id ${id} holds whitespace` };
+    }
+
+    if (ids.has(id)) {
+      return { problem: `claim id ${id} is not unique` };
+    }
+
+    ids.add(id);
+  }
+
+  if (!Array.isArray(uncovered) || !uncovered.every(isUncovered)) {
+    return {
+      problem: "uncovered is not an array of objects with req and reason",
+    };
+  }
+
+  return { reqs: [...claims, ...uncovered].map(({ req }) => req) };
+};
+
+/** Warnings for one assignment file: its parse problem, or the spec REQs it leaves out. */
+const assignmentWarnings = (
+  repositoryRoot: string,
+  file: string,
+  assignmentPath: string,
+  specPath: string
+) => {
+  let bytes: Buffer;
+
+  try {
+    bytes = fs.readFileSync(file);
+  } catch {
+    return [
+      `assignmentPath ${assignmentPath} cannot be parsed: cannot be read`,
+    ];
+  }
+
+  const assignment = readAssignment(bytes);
+
+  if (assignment.reqs === undefined) {
+    return [
+      `assignmentPath ${assignmentPath} cannot be parsed: ${assignment.problem}`,
+    ];
+  }
+
+  const spec = readSpec(repositoryRoot, specPath);
+
+  if (spec?.reqIds === undefined) {
+    return [
+      `specPath ${specPath} cannot be read; assignment REQ coverage not checked`,
+    ];
+  }
+
+  const omitted = uncoveredReqs(spec.reqIds, assignment.reqs);
+
+  return omitted.length > 0 ? [`assignment omits ${omitted.join(", ")}`] : [];
+};
+
+const refuseAssignment = (assignmentPath: string): never => {
+  throw new ToolError(
+    1,
+    "invalid-input",
+    `assignmentPath must name an existing file in the session: ${assignmentPath}`
+  );
+};
 
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const values = validateValues(
+  const { assignmentPath, ...values } = validateValues(
     readJsonPayload(ctx, {
       positional: "values",
       inlineFlag: "json",
       label: "verifier values",
     }),
-    VERIFIER_VALUES
+    VERIFIER_VALUES,
+    VERIFIER_OPTIONAL_VALUES
   );
 
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
   const evidenceDir = path.join(ctx.session, "verification");
+
+  // The path check runs before the first write, so a refusal leaves the session untouched.
+  const assignmentFile =
+    assignmentPath === undefined
+      ? undefined
+      : (sessionRegularFile(ctx.session, assignmentPath) ??
+        refuseAssignment(assignmentPath));
 
   const text = fillSlots(
     "verifier",
     fs.readFileSync(path.join(templates, "verifier-brief.md"), "utf-8"),
     {
       ...values,
+      assignment:
+        assignmentFile === undefined ? "none" : `\`${assignmentFile}\``,
       evidenceDir,
       checkEvidenceDir: path.join(ctx.session, ".state", "evidence"),
       quality: briefQuality(ctx.deps.skillRoot, "verifier"),
@@ -931,8 +1067,27 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   );
 
   assertFilled("verifier", text);
+
+  const warnings =
+    assignmentFile === undefined || assignmentPath === undefined
+      ? []
+      : assignmentWarnings(
+          ctx.manifest.repositoryRoot,
+          assignmentFile,
+          assignmentPath,
+          values.specPath
+        );
+
   const directory = prepareBriefDirectory(ctx.session);
   fs.mkdirSync(evidenceDir, { recursive: true });
 
-  return publishUtilityBrief(ctx, directory, "verifier", text, { evidenceDir });
+  return publishUtilityBrief(
+    ctx,
+    directory,
+    "verifier",
+    text,
+    { evidenceDir },
+    "",
+    warnings
+  );
 };

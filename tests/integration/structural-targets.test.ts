@@ -60,7 +60,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Fix choices (the `fix` sub-lines and the defect sub-line for an `alternative` choice in the brief), the shared `Fix bar` and `New-mechanism bar` lookups (`barLine`) and the one `isAlternativeFix` classifier add 11 net lines over 62409 after consolidation (the shared `strings` list guard and the inline ruling rationale), reaching 62420. Budget 62425 holds with 5 lines of headroom.
   // NOTE: The verification claim table (row contract, claims and corrections parsing, carry, merge, derived outcome, session-path existence and append warnings in `records.ts`, `ledger.ts` and the `ledger append` summary) adds 710 net lines over 62420, reaching 63130. Budget 63146 keeps 16 lines of headroom.
   // NOTE: The integration-only proof gate (`isIntegrationTarget`, the no-op pass-over and the cycle-target ruling filter in `currentRuntimeVerification`, plus the walkthrough proof filter in `report.ts`) adds 30 net lines, reaching 63161. Budget 63177 keeps 16 lines of headroom.
-  const driverLocBudget = 63_177;
+  // NOTE: Spec identity, REQ gaps and concerns in the verification record (`spec` path, `specHash`, `gaps`, merged `concerns`, the `added` row flag, concern renumbering and ruling warnings, carried-row replacement warning, and the shared `sessionRegularFile`, `repositoryFile`, `readSpec` and `uncoveredReqs` helpers in `records.ts`, `ledger.ts` and `artifacts.ts`) add 401 net lines over 63161, reaching 63562. Budget 63578 keeps 16 lines of headroom.
+  // NOTE: The `brief verifier` assignment path (the session-path check before any write, the assignment parser and its REQ-coverage warnings, and the optional warnings on `publishUtilityBrief`) adds 160 net lines over 63562, reaching 63722. Budget 63738 keeps 16 lines of headroom.
+  const driverLocBudget = 63_738;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -380,17 +382,18 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   );
   const verifierBrief = templateBytes("verifier-brief.md");
   // NOTE: 4453 (+1171 B over 3282 B) holds the five grades, the claims file, the check-evidence directory and the method rules; the quality drop below keeps the pack at its 10047 ceiling.
-  assert.ok(verifierBrief <= 4453, "verifier brief exceeds 4453 bytes");
-  // NOTE: 5593 (-1172 B from 6765) drops the maintainability bullet, which the verifier does not judge; 10047 stays the pack pin.
+  // NOTE: 5072 (+619 B over 4453) holds the assignment path and its read-only write scope, the grade-under-assigned-id and `none` claim rule with the `A<cycle>.<k>` row ID, the `added` row flag, the concern definition with its `concerns` fields, the concern list in the report, the `concerns: <n>` reply count and the `concerns` claims example; cuts: the repeated host-rule discovery sentence and the "rerunning passing tests" sentence that the `tested` grade states.
+  assert.ok(verifierBrief <= 5072, "verifier brief exceeds 5072 bytes");
+  // NOTE: 5220 (-373 B from 5593) drops the document layers `Altitude` bullet, which the verifier does not judge; every other consumer's quality text is byte-identical. The pack pin 10292 rises 245 B over 10047 (template +619 B, quality -373 B, 1 B of earlier headroom) because the cuts do not fund the new assignment and concern rules.
   const verifierQuality = qualityBytes("verifier");
   assert.ok(
-    verifierQuality <= 5593,
-    `verifier rendered quality ${verifierQuality} exceeds 5593 budget`
+    verifierQuality <= 5220,
+    `verifier rendered quality ${verifierQuality} exceeds 5220 budget`
   );
   const verifier = verifierBrief + verifierQuality;
   assert.ok(
-    verifier <= 10_047,
-    `verifier pack ${verifier} exceeds 10047 budget`
+    verifier <= 10_292,
+    `verifier pack ${verifier} exceeds 10292 budget`
   );
   const cleanupBrief = templateBytes("test-cleanup-brief.md");
   // NOTE: 2426 and 10390 reflect test-cleanup-brief.md compression (2711 -> 2426 B, -285 B; net +183 B over 2243 B baseline) with cited-proof, keep-on-doubt, no-production-mutation, defect-concern, and Prune-aligned rules paired with cleanup quality (7964 B).
