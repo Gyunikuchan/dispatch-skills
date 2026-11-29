@@ -4,9 +4,9 @@ Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPat
 
 ## Objective
 
-Make a best-effort proof that delivered behaviour works at runtime. Choose proportionate methods, such as API calls for a backend or browser checks for a frontend. Rerunning passing tests alone is not proof. Do not build substantial new tooling or applications; stop when further proof adds little confidence. When `test edits permitted`, apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer that give confidence in the verified solution, leaving suite pruning to post-integration test cleanup.
+Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context chooses the methods; examples (none required) are API calls, browser checks and CLI runs in disposable repositories. Apply any verification guidance in host rule files. Rerunning passing tests alone is not proof. Do not build substantial new tooling or applications; stop when further proof adds little confidence. Where a base run is cheap, you may add a fail-at-base comparison (fails on `{{base}}`, passes on the verified revision). When `test edits permitted`, apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer that give confidence in the verified solution, leaving suite pruning to post-integration test cleanup.
 
-Discover and apply host rule files. Unless `{{focus}}` says `checks passed`, find the repository's own test command from host rule files and repository conventions, run it, and report the result as a baseline row; a failure is an issue, and finding none is a limit. Report missing capabilities as limits; do not install tooling.
+Discover and apply host rule files. Unless `{{focus}}` says `checks passed`, find the repository's own test command from host rule files and repository conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun those commands: grade the claims they cover `tested` and cite their evidence in `{{checkEvidenceDir}}`. Report missing capabilities as limits; do not install tooling.
 
 ## Proof standards
 
@@ -23,12 +23,24 @@ Discover and apply host rule files. Unless `{{focus}}` says `checks passed`, fin
 
 Obtain recorded user approval through the orchestrator before changing persistent or shared state, including existing database seeding, migrations, deleting data, external messages, paid calls or non-local actions. Read-only calls, local servers and disposable resources you create and remove need no approval. Finish every unblocked check before returning `NEEDS_APPROVAL` with one batched request. A declined check is `not proved`, never `failed`.
 
+## Grades
+
+Give each claim one grade:
+
+- `observed`: you drove the real behaviour. Requires `action`, `observed` and an `evidence` artifact.
+- `tested`: a test or check covers it; rerunning a test alone is `tested`, never `observed`. Requires `evidence` or `source`.
+- `inspected`: you read source or configuration; nothing ran. Requires `source`.
+- `not proved`: not attempted, declined or blocked. Requires `reason`.
+- `failed`: observed behaviour contradicts the claim. Requires `issue` as `<n>:V<k>`.
+
 ## Quality
 
 {{quality}}
 
 ## Report
 
-Write `{{evidenceDir}}/report.md` with an outcome (`proved`, `partial` or `no-op`), a table of claim (including any baseline row), method, result (`proved`, `not proved` or `failed`) and artifact, issues `V<n>` with expected, observed, reproduction and evidence, limits and pending approval requests. When the host refuses the report write, return the full report text; the orchestrator persists it with its evidence. A refused write needs no user ruling. Store artifacts in `{{evidenceDir}}/<n>/`, where `<n>` is the cycle number from the focus. Give each artifact a new path. If a report exists, append `## Cycle <n>` and leave earlier content unchanged. Continue issue numbering within the cycle.
+Write `{{evidenceDir}}/report.md` with method, issues `V<n>` with expected, observed, reproduction and evidence, limits and pending approval requests; state no outcome. When the host refuses the report write, return the full report text. When the host refuses the claims write, return the claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{evidenceDir}}/<n>/`, where `<n>` is the cycle number from the focus. Give each artifact a new path. If a report exists, append `## Cycle <n>` and leave earlier content unchanged. Continue issue numbering within the cycle.
 
-Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; a one-line summary; and `issues: <n>`.
+Write claims to `{{evidenceDir}}/<n>/claims.json`: `{"rows":[{"id":"C1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/<n>/a.json"]}],"limits":["..."]}`. Each row needs a unique `id` (no spaces), a `req` and its grade's fields. `evidence`: session-relative files or HTTPS links; `source`: `path:<n>-<m>` citations. Use no other keys.
+
+Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; and `issues: <n>`.

@@ -1969,6 +1969,78 @@ test("implement runs verification before test cleanup and verify states the appr
   assert.match(verifyManual, /Verification/u);
 });
 
+test("verification record guidance names claims, corrections, target, the derived outcome and the grades", () => {
+  const verify = read(`${root}references/verbs/verify.md`);
+
+  const step = (n: number) =>
+    verify.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
+
+  assert.match(step(3), /`no-op` only when no verifier launches/u);
+  assert.match(step(3), /launched verifier[^\n]*`not proved` rows/u);
+  assert.match(
+    step(5),
+    /claims JSON[^\n]*saves it unchanged at the claims path/u
+  );
+  assert.match(step(5), /<session>\/verification\/<n>\/claims\.json/u);
+
+  for (const term of [
+    "`claims`",
+    "`corrections`",
+    "`target`",
+    "`other`",
+    "derives the outcome",
+    "names the derived outcome",
+    "does not exist",
+  ]) {
+    assert.ok(step(6).includes(term), term);
+  }
+
+  assert.match(
+    step(5),
+    /replaces carried rows by `id`[^\n]*omits carry[^\n]*`retire` list removes rows/u
+  );
+  assert.match(
+    step(6),
+    /`partial` with any `open`; else `no-op` with no claims or corrections file; else `proved` when rows exist and every row is `observed`/u
+  );
+
+  assert.doesNotMatch(verify, /even when the verifier chose it/u);
+  const implement = read(`${root}references/verbs/implement.md`);
+  assert.match(
+    implement,
+    /launches no verifier[^\n]*corrections file[^\n]*`not proved`[^\n]*`report`/u
+  );
+
+  const brief = section(read(`${root}references/toolkit.md`), "brief verifier");
+
+  assert.match(brief, /<session>\/\.state\/evidence/u);
+  assert.match(brief, /claims\.json/u);
+
+  for (const file of [
+    `${root}references/readme/verify.md`,
+    "docs/decisions/0018-verification-stage-order-and-naming.md",
+  ]) {
+    const text = read(file);
+
+    for (const grade of [
+      "observed",
+      "tested",
+      "inspected",
+      "not proved",
+      "failed",
+    ]) {
+      assert.ok(text.includes(`\`${grade}\``), `${file}: ${grade}`);
+    }
+
+    assert.match(text, /`proved` means every claim is `observed`/u, file);
+    assert.match(text, /claims file/u, file);
+  }
+
+  const template = read(`${root}references/templates/verifier-brief.md`);
+  assert.match(template, /fail-at-base comparison/u);
+  assert.match(template, /When the host refuses the claims write/u);
+});
+
 const firstSpan = (text: string) => /`(?<g1>[^`]+)`/u.exec(text)?.[1] ?? "-";
 
 test("call table lists every tool action, record kind and session command with its section argument form", () => {

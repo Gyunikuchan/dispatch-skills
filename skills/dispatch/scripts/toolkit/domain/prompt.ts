@@ -322,11 +322,11 @@ export const qualitySections = {
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
 const REQUIRED_TAGGED = {
-  code: 7,
-  writer: 6,
-  plan: 7,
-  design: 6,
-  cleanup: 6,
+  code: 8,
+  writer: 7,
+  plan: 8,
+  design: 7,
+  cleanup: 7,
   verifier: 4,
   explorer: 5,
 } as const satisfies Record<QualityConsumer, number>;

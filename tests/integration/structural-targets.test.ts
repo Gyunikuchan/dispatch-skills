@@ -58,7 +58,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Judged review fixes add 371 net lines over 62004 (29f0dd35), reaching 62375: the `review run` stale-findings preflight (target resolution now precedes the note append), the `ruling` fix choice, the step-back marker with its summary clause, skeleton, `step-back:` validation and `ledger append` refusal, and the diagnostics review choices with the `Fix choices` and `Step-backs` bullets. Budget 62391 keeps 16 lines of headroom.
   // NOTE: Alternate fixes and defect-keyed identity (the `alternateFixes` field, its merge helper, the shared `identityKey` that replaces the two inline merge keys and `findings.ts` `key()`, and the `findings.md` and brief alternate lines) add 31 net lines over 62378 (ba8c7c60), reaching 62409. Budget 62425 keeps 16 lines of headroom.
   // NOTE: Fix choices (the `fix` sub-lines and the defect sub-line for an `alternative` choice in the brief), the shared `Fix bar` and `New-mechanism bar` lookups (`barLine`) and the one `isAlternativeFix` classifier add 11 net lines over 62409 after consolidation (the shared `strings` list guard and the inline ruling rationale), reaching 62420. Budget 62425 holds with 5 lines of headroom.
-  const driverLocBudget = 62_425;
+  // NOTE: The verification claim table (row contract, claims and corrections parsing, carry, merge, derived outcome, session-path existence and append warnings in `records.ts`, `ledger.ts` and the `ledger append` summary) adds 710 net lines over 62420, reaching 63130. Budget 63146 keeps 16 lines of headroom.
+  // NOTE: The integration-only proof gate (`isIntegrationTarget`, the no-op pass-over and the cycle-target ruling filter in `currentRuntimeVerification`, plus the walkthrough proof filter in `report.ts`) adds 30 net lines, reaching 63161. Budget 63177 keeps 16 lines of headroom.
+  const driverLocBudget = 63_177;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -377,12 +379,13 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     `test-cleanup rendered quality ${cleanupQuality} exceeds 7964 budget`
   );
   const verifierBrief = templateBytes("verifier-brief.md");
-  assert.ok(verifierBrief <= 4096, "verifier brief exceeds 4096 bytes");
-  // NOTE: 6765 and 10047 reflect shared compression (-299 B net after "partial failures and updates" restoration) offset by Shape test-design/amortization additions (+313 B in verifier's shared + testing subset without Prune or Writer focus).
+  // NOTE: 4453 (+1171 B over 3282 B) holds the five grades, the claims file, the check-evidence directory and the method rules; the quality drop below keeps the pack at its 10047 ceiling.
+  assert.ok(verifierBrief <= 4453, "verifier brief exceeds 4453 bytes");
+  // NOTE: 5593 (-1172 B from 6765) drops the maintainability bullet, which the verifier does not judge; 10047 stays the pack pin.
   const verifierQuality = qualityBytes("verifier");
   assert.ok(
-    verifierQuality <= 6765,
-    `verifier rendered quality ${verifierQuality} exceeds 6765 budget`
+    verifierQuality <= 5593,
+    `verifier rendered quality ${verifierQuality} exceeds 5593 budget`
   );
   const verifier = verifierBrief + verifierQuality;
   assert.ok(

@@ -2655,6 +2655,7 @@ describe("deliver coverage gate", () => {
         failed: [slotA],
       });
 
+      writeSessionFile(r.session, "verification/report.md", "# Report");
       await appendRecord(
         r.session,
         {
@@ -2699,39 +2700,28 @@ it("deliver verification gate refuses an absent outcome before caller writes", a
   }
 });
 
-it("deliver verification gate follows latest outcome and later rulings", async () => {
-  const { r } = await prepared();
+const writeSessionFile = (session: string, relative: string, body: string) => {
+  fs.mkdirSync(path.join(session, path.dirname(relative)), { recursive: true });
+  fs.writeFileSync(path.join(session, relative), body);
+};
 
-  try {
-    let n = 0;
+// Appends verification records and rulings for gate tests; each record gets a unique key.
+const verificationDriver = (r: Repo) => {
+  let n = 0;
 
-    const head = r.git(["rev-parse", "HEAD"], r.integration);
+  const head = r.git(["rev-parse", "HEAD"], r.integration);
 
-    const proof = async (cycle: number, outcome: string, open: string[]) => {
-      const key = `proof-${n}`;
+  const proof = async (
+    cycle: number,
+    outcome: string,
+    open: string[],
+    target?: "other"
+  ) => {
+    const key = `proof-${n}`;
 
-      n += 1;
+    n += 1;
 
-      if (outcome === "no-op") {
-        return await appendRecord(
-          r.session,
-          {
-            kind: "integrate",
-            by: "orchestrator",
-            key,
-            data: {
-              phase: "verification",
-              cycle,
-              outcome,
-              head,
-              reason: "test",
-              open,
-            },
-          },
-          r.deps
-        );
-      }
-
+    if (outcome === "no-op") {
       return await appendRecord(
         r.session,
         {
@@ -2745,43 +2735,106 @@ it("deliver verification gate follows latest outcome and later rulings", async (
             head,
             reason: "test",
             open,
-            report: "verification/report.md",
+            ...(target && { target }),
           },
         },
         r.deps
       );
-    };
+    }
 
-    const ruling = async () => {
-      const key = `ruling-${n}`;
+    // A record without open issues names a claims file whose rows imply its outcome.
+    const claims = `verification/claims-${key}.json`;
 
-      n += 1;
+    writeSessionFile(r.session, "verification/report.md", "# Report");
+    writeSessionFile(
+      r.session,
+      claims,
+      JSON.stringify({
+        rows: [
+          outcome === "proved"
+            ? {
+                id: `C${cycle}`,
+                req: "REQ-1",
+                claim: "behaviour works",
+                grade: "observed",
+                action: "ran it",
+                observed: "it worked",
+                evidence: ["verification/report.md"],
+              }
+            : {
+                id: `C${cycle}`,
+                req: "REQ-1",
+                claim: "behaviour works",
+                grade: "not proved",
+                reason: "no browser",
+              },
+        ],
+      })
+    );
 
-      return await appendRecord(
-        r.session,
-        {
-          kind: "ruling",
-          by: "orchestrator",
-          key,
-          data: {
-            subject: "verification:2:V1",
-            ruling: "accepted",
-            rationale: "valid",
-          },
+    return await appendRecord(
+      r.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        key,
+        data: {
+          phase: "verification",
+          cycle,
+          outcome,
+          head,
+          reason: "test",
+          open,
+          report: "verification/report.md",
+          ...(open.length === 0 && { claims: [claims] }),
+          ...(target && { target }),
         },
-        r.deps
-      );
-    };
+      },
+      r.deps
+    );
+  };
 
-    const refuse = async () => {
-      const before = caller(r);
+  const ruling = async (subject = "verification:2:V1") => {
+    const key = `ruling-${n}`;
 
-      const result = await r.run(["worktree", "deliver"], undefined, false);
+    n += 1;
 
-      assert.equal(result.output.reason, "verification-required");
-      assert.deepEqual(caller(r), before);
-      assert.equal(rows(r, "deliver-started").length, 0);
-    };
+    return await appendRecord(
+      r.session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key,
+        data: { subject, ruling: "accepted", rationale: "valid" },
+      },
+      r.deps
+    );
+  };
+
+  const refuse = async () => {
+    const before = caller(r);
+
+    const result = await r.run(["worktree", "deliver"], undefined, false);
+
+    assert.equal(result.output.reason, "verification-required");
+    assert.deepEqual(caller(r), before);
+    assert.equal(rows(r, "deliver-started").length, 0);
+  };
+
+  const deliver = async () => {
+    const result = await r.run(["worktree", "deliver"], undefined, false);
+
+    assert.equal(result.exit, 0, JSON.stringify(result));
+  };
+
+  return { proof, ruling, refuse, deliver };
+};
+
+it("deliver verification gate follows latest outcome and later rulings", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, ruling, refuse, deliver } = verificationDriver(r);
 
     await proof(1, "proved", []);
     await proof(2, "partial", ["2:V1"]);
@@ -2792,10 +2845,75 @@ it("deliver verification gate follows latest outcome and later rulings", async (
     await proof(3, "partial", ["3:V0"]);
     await refuse();
     await proof(3, "partial", []);
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
 
-    const delivered = await r.run(["worktree", "deliver"], undefined, false);
+it("integration-target proof: other-target records leave integration proof in place", async () => {
+  const { r } = await prepared();
 
-    assert.equal(delivered.exit, 0);
+  try {
+    const { proof, ruling, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+    await proof(2, "partial", [], "other");
+    await proof(3, "partial", ["3:V1"], "other");
+    // Cycle 3 holds only an other-target record, so its ruling leaves integration proof alone.
+    await ruling("verification:3:V1");
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("integration-target proof: a no-op record after proof leaves proof in place", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+    await proof(2, "no-op", []);
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("integration-target proof: a no-op record or a cross-target ruling does not restore withdrawn proof", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, ruling, refuse, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+    await proof(2, "partial", ["2:V1"]);
+    await refuse();
+    await proof(3, "no-op", []);
+    await refuse();
+
+    // A ruling that invalidated proof stays withdrawn when a no-op record follows.
+    await proof(4, "proved", []);
+    await ruling("verification:4:V1");
+    await refuse();
+    await proof(5, "no-op", []);
+    await refuse();
+
+    // A ruling about a cycle without a record yet invalidates proof.
+    await proof(6, "proved", []);
+    await ruling("verification:7:V1");
+    await refuse();
+
+    // A ruling about a cycle with records of both targets invalidates proof.
+    await proof(8, "proved", []);
+    await proof(8, "partial", [], "other");
+    await ruling("verification:8:V1");
+    await refuse();
+
+    await proof(9, "proved", []);
+    await deliver();
   } finally {
     r.cleanup();
   }

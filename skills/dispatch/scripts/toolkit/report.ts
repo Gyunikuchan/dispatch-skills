@@ -23,7 +23,7 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
-import { integrationRecord } from "./integration-state.ts";
+import { integrationRecord, isIntegrationTarget } from "./integration-state.ts";
 import { currentHashes, foldLedger, latest, withLedger } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { present, stringList, stringMap, textValue } from "./narrow.ts";
@@ -788,7 +788,8 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     (r) =>
       r.seq > integrationSeq &&
       r.kind === "integrate" &&
-      r.data["phase"] === "verification"
+      r.data["phase"] === "verification" &&
+      isIntegrationTarget(r)
   );
 
   const proof = proofRecords.at(-1);

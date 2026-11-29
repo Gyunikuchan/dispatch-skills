@@ -79,6 +79,8 @@ function compliantBar() {
     "- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: code,plan,design -->",
     "- Exclude host-rule/brief conflicts from findings.",
+    "<!-- for: code,plan,design,writer,cleanup -->",
+    "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
     "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
     "- Untagged shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
@@ -162,6 +164,8 @@ function fencedBar() {
     "- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: code,plan,design -->",
     "- Exclude host-rule/brief conflicts from findings.",
+    "<!-- for: code,plan,design,writer,cleanup -->",
+    "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
     "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
     "- Untagged shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
@@ -1339,6 +1343,28 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
       qualityCriteria(realBar, consumer, 0, specStage),
       /<!--/u,
       `${consumer}: real bar hides tags`
+    );
+  }
+
+  for (const consumer of [
+    "code",
+    "writer",
+    "plan",
+    "design",
+    "cleanup",
+  ] as const) {
+    assert.match(
+      qualityCriteria(realBar, consumer, 0, specStage),
+      /\*\*maintainability\*\*/u,
+      `${consumer}: real bar keeps maintainability`
+    );
+  }
+
+  for (const consumer of ["verifier", "explorer"] as const) {
+    assert.doesNotMatch(
+      qualityCriteria(realBar, consumer, 0, specStage),
+      /\*\*maintainability\*\*/u,
+      `${consumer}: real bar drops maintainability`
     );
   }
 

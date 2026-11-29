@@ -581,6 +581,28 @@ test("integrate verification records validate outcomes and cycle identity", asyn
         f.deps
       );
 
+    fs.mkdirSync(path.join(f.session, "verification"));
+    fs.writeFileSync(
+      path.join(f.session, "verification/report.md"),
+      "# Report\n"
+    );
+    fs.writeFileSync(
+      path.join(f.session, "verification/claims.json"),
+      JSON.stringify({
+        rows: [
+          {
+            id: "C1",
+            req: "REQ-1",
+            claim: "flow works",
+            grade: "observed",
+            action: "ran the flow",
+            observed: "it worked",
+            evidence: ["verification/report.md"],
+          },
+        ],
+      })
+    );
+
     const valid = {
       phase: "verification",
       cycle: 1,
@@ -589,6 +611,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
       reason: "exercised",
       open: [],
       report: "verification/report.md",
+      claims: ["verification/claims.json"],
     };
 
     await add("integrate", valid);

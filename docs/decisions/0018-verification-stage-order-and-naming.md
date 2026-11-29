@@ -39,7 +39,7 @@ The [implement procedure](../../skills/dispatch/references/verbs/implement.md#pr
 
 Standalone `verify` runs `check run` first only when `status show` reports both a bound plan and a session integration (passing `checks passed` in the verifier focus). Otherwise, the verifier discovers the repository's own test command from host rule files and repository conventions, runs it, and reports it as a baseline row (a failure is an issue; finding none is a limit), keeping the stage stack-neutral without requiring a named host section or tool.
 
-The verifier brief embeds ten stack-neutral proof standards inline with no external URL or host-layout assumption.
+The verifier brief embeds ten stack-neutral proof standards inline with no external URL or host-layout assumption. The verifier grades each claim `observed`, `tested`, `inspected`, `not proved` or `failed` in a claims file; the toolkit derives the recorded outcome from the grades. `proved` means every claim is `observed`; any other grade gives `partial`, and `no-op` stays for a stage with no verifier launch.
 
 ### Command deduplication and opt-in `--reuse` boundary
 

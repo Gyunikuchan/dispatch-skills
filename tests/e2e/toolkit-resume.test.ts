@@ -4,7 +4,11 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
-import { appendRecord } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecord,
+  foldLedger,
+} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { storedTable } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
   isString,
@@ -270,21 +274,75 @@ describe("status show --resume across implementation phases", () => {
         cleanup: "unbound",
       });
 
-      await appendRecord(
-        r.session,
-        {
-          kind: "integrate",
-          by: "orchestrator",
-          data: {
-            phase: "verification",
-            cycle: 1,
-            outcome: "no-op",
-            head: r.git(["rev-parse", "HEAD"], r.integration),
-            reason: "verified",
-            open: [],
+      // Two verification cycles store their rows; routing reads the latest record as before.
+      const head = r.git(["rev-parse", "HEAD"], r.integration);
+      fs.mkdirSync(path.join(r.session, "verification"), { recursive: true });
+
+      for (const [name, body] of [
+        ["report.md", "# Report"],
+        [
+          "claims-1.json",
+          JSON.stringify({
+            rows: [
+              {
+                id: "C1",
+                req: "REQ-1",
+                claim: "file works",
+                grade: "inspected",
+                source: ["src/file.ts"],
+              },
+            ],
+          }),
+        ],
+        [
+          "claims-2.json",
+          JSON.stringify({
+            rows: [
+              {
+                id: "C2",
+                req: "REQ-2",
+                claim: "other works",
+                grade: "tested",
+                source: ["src/other.ts"],
+              },
+            ],
+          }),
+        ],
+      ] as const) {
+        fs.writeFileSync(path.join(r.session, "verification", name), body);
+      }
+
+      for (const cycle of [1, 2]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- cycle two carries the stored table of cycle one
+        await appendRecord(
+          r.session,
+          {
+            kind: "integrate",
+            by: "orchestrator",
+            data: {
+              phase: "verification",
+              cycle,
+              outcome: "partial",
+              head,
+              reason: "verified",
+              open: [],
+              report: "verification/report.md",
+              claims: [`verification/claims-${cycle}.json`],
+            },
           },
-        },
-        r.deps
+          r.deps
+        );
+      }
+
+      const stored = defined(
+        foldLedger(r.session).records.findLast(
+          (row) => row.data["phase"] === "verification"
+        )
+      );
+
+      assert.deepEqual(
+        storedTable(stored.data).rows.map(({ id, cycle }) => `${id}@${cycle}`),
+        ["C1@1", "C2@2"]
       );
       assert.deepEqual(await resume(r), {
         next: "continue",

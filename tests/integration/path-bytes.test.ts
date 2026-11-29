@@ -1362,42 +1362,43 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The `ruling` fix choice adds the judging criteria in step 2 of `review-rules.md`, the `fix` text in `toolkit.md` and `, fix?` in the call table. `design` (`81,809` -> `82,160`), `review` (`52,775` -> `53,126`), `plan` (`72,495` -> `72,846`) and `implement` (`77,425` -> `77,776`) rise by 351 B; `ask` (`30,031` -> `30,037`) and `verify` (`29,907` -> `29,913`) by 6 B. Every verb stays below `BASELINE`.
 // NOTE: The step-back procedure (new `### Step-back procedure` section in `review-rules.md`, the `stepBack` and step-back outcome text in `toolkit.md`, the `user` outcome paragraph in `decision-frame.md`) is a new rule reached through the `recur` link and step 7. Measured with the section in place: `design` 84,165, `review` 54,841, `plan` 74,829, `implement` 79,491, `verify` 30,203; `ask` stays 30,037. Every verb stays below `BASELINE`.
 // NOTE: The shared quality-bar `Fix bar` and `New-mechanism bar` lines raise `design` 84,165 -> 84,475, `review` 54,841 -> 55,151, `plan` 74,829 -> 75,139 and `implement` 79,491 -> 79,801 (+310 B each in `distinct` and `workload`); `ask` and `verify` stay unchanged. Every verb stays below `BASELINE`.
+// NOTE: The graded verification claim table (new `verification` record fields and the `ledger append` rules in `toolkit.md` and the call table, the verifier brief grades and claims file, the `maintainability` quality-bar tag, and the verify guides) is re-measured against `c3262f08`. Deltas in `distinct` and `workload`: `ask` +32 (`30,037` -> `30,069`, the call-table row), `design` +250 (`84,475` -> `84,725`), `review` +80 (`55,151` -> `55,231`), `verify` +891 (`30,203` -> `31,094`), `plan` +80 (`75,139` -> `75,219`), `implement` +1,109 (`79,801` -> `80,910`). Deltas in `editableDistinct` and `editableWorkload`: `ask` +32 (`29,274` -> `29,306`), `design` +87 (`71,290` -> `71,377`), `review` -83 (`34,536` -> `34,453`), `verify` +891 (`26,597` -> `27,488`), `plan` -83 (`57,341` -> `57,258`), `implement` +946 (`62,579` -> `63,525`). Every verb stays below `BASELINE`.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_037,
-    workload: 30_037,
-    editableDistinct: 29_274,
-    editableWorkload: 29_274,
+    distinct: 30_069,
+    workload: 30_069,
+    editableDistinct: 29_306,
+    editableWorkload: 29_306,
   },
   design: {
-    distinct: 84_475,
-    workload: 84_475,
-    editableDistinct: 71_290,
-    editableWorkload: 71_290,
+    distinct: 84_725,
+    workload: 84_725,
+    editableDistinct: 71_377,
+    editableWorkload: 71_377,
   },
   review: {
-    distinct: 55_151,
-    workload: 55_151,
-    editableDistinct: 34_536,
-    editableWorkload: 34_536,
+    distinct: 55_231,
+    workload: 55_231,
+    editableDistinct: 34_453,
+    editableWorkload: 34_453,
   },
   verify: {
-    distinct: 30_203,
-    workload: 30_203,
-    editableDistinct: 26_597,
-    editableWorkload: 26_597,
+    distinct: 31_094,
+    workload: 31_094,
+    editableDistinct: 27_488,
+    editableWorkload: 27_488,
   },
   plan: {
-    distinct: 75_139,
-    workload: 75_139,
-    editableDistinct: 57_341,
-    editableWorkload: 57_341,
+    distinct: 75_219,
+    workload: 75_219,
+    editableDistinct: 57_258,
+    editableWorkload: 57_258,
   },
   implement: {
-    distinct: 79_801,
-    workload: 79_801,
-    editableDistinct: 62_579,
-    editableWorkload: 62_579,
+    distinct: 80_910,
+    workload: 80_910,
+    editableDistinct: 63_525,
+    editableWorkload: 63_525,
   },
 };
 

@@ -925,6 +925,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     {
       ...values,
       evidenceDir,
+      checkEvidenceDir: path.join(ctx.session, ".state", "evidence"),
       quality: briefQuality(ctx.deps.skillRoot, "verifier"),
     }
   );

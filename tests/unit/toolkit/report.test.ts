@@ -1623,6 +1623,43 @@ test("report render shows runtime proof", async () => {
         f.deps
       );
 
+    const put = (relative: string, body: unknown) => {
+      fs.mkdirSync(path.join(f.session, path.dirname(relative)), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(f.session, relative),
+        typeof body === "string" ? body : JSON.stringify(body)
+      );
+    };
+
+    put("verification/report.md", "# Report\n");
+    put("verification/proof.png", "png");
+    put("verification/1/claims.json", {
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "flow works",
+          grade: "observed",
+          action: "ran the flow",
+          observed: "it worked",
+          evidence: ["verification/proof.png"],
+        },
+      ],
+    });
+    put("verification/2/claims.json", {
+      rows: [
+        {
+          id: "C2",
+          req: "REQ-2",
+          claim: "limited proof",
+          grade: "not proved",
+          reason: "no browser",
+        },
+      ],
+    });
+
     await add({
       phase: "verification",
       cycle: 1,
@@ -1632,6 +1669,7 @@ test("report render shows runtime proof", async () => {
       open: [],
       report: "verification/report.md",
       artifacts: ["verification/proof.png"],
+      claims: ["verification/1/claims.json"],
       dirty: true,
     });
     const invokeResult = await invoke(f, "report", "render");
@@ -1675,6 +1713,7 @@ test("report render shows runtime proof", async () => {
       reason: "limited",
       open: [],
       report: "verification/report.md",
+      claims: ["verification/2/claims.json"],
     });
     const invokeResult2 = await invoke(f, "report", "render");
 
@@ -1698,6 +1737,93 @@ test("report render shows runtime proof", async () => {
       )
     );
     assert.ok(!text.includes(cleanupCommit));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render reads integration proof past an other-target record", async () => {
+  const f = await fixture();
+
+  try {
+    await completeFixture(f);
+
+    const add = async (data: JsonObject) =>
+      await appendRecord(
+        f.session,
+        { kind: "integrate", by: "orchestrator", data },
+        f.deps
+      );
+
+    const put = (relative: string, body: string) => {
+      fs.mkdirSync(path.join(f.session, path.dirname(relative)), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(f.session, relative), body);
+    };
+
+    put("verification/report.md", "# Report\n");
+    put("verification/proof.png", "png");
+    put("verification/other.md", "# Named revision\n");
+    put(
+      "verification/1/claims.json",
+      JSON.stringify({
+        rows: [
+          {
+            id: "C1",
+            req: "REQ-1",
+            claim: "flow works",
+            grade: "observed",
+            action: "ran the flow",
+            observed: "it worked",
+            evidence: ["verification/proof.png"],
+          },
+        ],
+      })
+    );
+    await add({
+      phase: "verification",
+      cycle: 1,
+      outcome: "proved",
+      head: HEAD,
+      reason: "exercised",
+      open: [],
+      report: "verification/report.md",
+      artifacts: ["verification/proof.png"],
+      claims: ["verification/1/claims.json"],
+    });
+    await add({ phase: "fix", commit: TREE, reason: "repair" });
+    await add({
+      phase: "verification",
+      cycle: 2,
+      outcome: "partial",
+      head: TREE,
+      reason: "named revision",
+      open: ["2:V1"],
+      report: "verification/other.md",
+      target: "other",
+    });
+    const rendered = await invoke(f, "report", "render");
+
+    assert.equal(rendered.exit, 0);
+
+    const text = fs.readFileSync(
+      path.join(f.session, "report.walkthrough.md"),
+      "utf-8"
+    );
+
+    assert.ok(text.includes("- **Outcome:** proved"));
+    assert.ok(text.includes(`- **HEAD:** \`${HEAD}\``));
+    assert.ok(text.includes("- **Reason:** exercised"));
+    assert.ok(
+      text.includes("- [verification/report.md](verification/report.md)")
+    );
+    assert.ok(
+      text.includes("- [verification/proof.png](verification/proof.png)")
+    );
+    assert.ok(!text.includes("verification/other.md"));
+    assert.ok(text.includes(`- Fix \`${TREE}\`: repair`));
+    assert.ok(!text.includes("before latest re-check"));
   } finally {
     f.cleanup();
   }

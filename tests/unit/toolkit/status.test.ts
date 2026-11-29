@@ -1837,7 +1837,17 @@ test("compact status rejects missing integration worktree and missing or unparsa
   }
 });
 
-test("resume filters review-class criteria so automated verification reaches review-pending", async () => {
+interface VerificationInput {
+  cycle: number;
+  outcome: string;
+  open?: string[];
+  report?: string;
+  claims?: boolean;
+  target?: "other";
+}
+
+/** Resumes a session whose checks pass and whose ledger holds the given verification records. */
+const resumeWithVerification = async (records: VerificationInput[]) => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2007,23 +2017,51 @@ test("resume filters review-class criteria so automated verification reaches rev
       );
     }
 
-    await appendRecord(
-      f.session,
-      {
-        kind: "integrate",
-        key: "verification",
-        by: "orchestrator",
-        data: {
-          phase: "verification",
-          cycle: 1,
-          outcome: "no-op",
-          head,
-          reason: "verified",
-          open: [],
+    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+    fs.writeFileSync(path.join(f.session, "verification/report.md"), "# R\n");
+
+    for (const [index, { claims, open, ...rest }] of records.entries()) {
+      const file = `verification/claims-${index}.json`;
+
+      fs.writeFileSync(
+        path.join(f.session, file),
+        JSON.stringify({
+          rows: [
+            {
+              id: "C1",
+              req: "REQ-1",
+              claim: "it works",
+              grade: "observed",
+              action: "ran it",
+              observed: "it worked",
+              evidence: ["verification/report.md"],
+            },
+          ],
+        })
+      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
+      await appendRecord(
+        f.session,
+        {
+          kind: "integrate",
+          key: `verification-${index}`,
+          by: "orchestrator",
+          data: {
+            phase: "verification",
+            head,
+            reason: "verified",
+            open: open ?? [],
+            ...(claims === true && {
+              report: "verification/report.md",
+              claims: [file],
+            }),
+            ...rest,
+          },
         },
-      },
-      f.deps
-    );
+        f.deps
+      );
+    }
+
     await main(
       ["ledger", "append", "-", "--cleanup", "skip", "--session", f.session],
       { ...f.deps, readStdin: () => JSON.stringify({ head }) }
@@ -2037,19 +2075,88 @@ test("resume filters review-class criteria so automated verification reaches rev
       ),
       0
     );
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
-      {
-        next: "review",
-        reason: "review-pending",
-        action: "review run",
-        cleanup: "checkpoint",
-      }
+
+    const output: unknown = JSON.parse(
+      fs.readFileSync(defined(f.output().path), "utf-8")
     );
+
+    return output;
   } finally {
     f.cleanup();
   }
+};
+
+const REVIEW_PENDING = {
+  next: "review",
+  reason: "review-pending",
+  action: "review run",
+  cleanup: "checkpoint",
+};
+
+test("resume filters review-class criteria so automated verification reaches review-pending", async () => {
+  assert.deepEqual(
+    await resumeWithVerification([{ cycle: 1, outcome: "no-op" }]),
+    REVIEW_PENDING
+  );
 });
+
+const verificationGateCases: {
+  name: string;
+  records: VerificationInput[];
+  reason: string;
+}[] = [
+  {
+    name: "other-target records alone are no integration proof",
+    records: [{ cycle: 1, outcome: "no-op", target: "other" }],
+    reason: "verification-pending",
+  },
+  {
+    name: "other-target record with open items leaves integration proof",
+    records: [
+      { cycle: 1, outcome: "proved", claims: true },
+      {
+        cycle: 2,
+        outcome: "partial",
+        open: ["2:V1"],
+        report: "verification/report.md",
+        target: "other",
+      },
+    ],
+    reason: "review-pending",
+  },
+  {
+    name: "no-op record after open items leaves verification pending",
+    records: [
+      {
+        cycle: 1,
+        outcome: "partial",
+        open: ["1:V1"],
+        report: "verification/report.md",
+      },
+      { cycle: 2, outcome: "no-op" },
+    ],
+    reason: "verification-pending",
+  },
+  {
+    name: "no-op record after integration proof leaves proof in place",
+    records: [
+      { cycle: 1, outcome: "proved", claims: true },
+      { cycle: 2, outcome: "no-op" },
+    ],
+    reason: "review-pending",
+  },
+];
+
+for (const item of verificationGateCases) {
+  test(`resume verification gate: ${item.name}`, async () => {
+    const next = await resumeWithVerification(item.records);
+
+    assert.equal(
+      narrow(next, withFields({ reason: text })).reason,
+      item.reason
+    );
+  });
+}
 
 const checkEscapingWriterPath = async (
   kind: "absolute" | "traversing" | "symlink"

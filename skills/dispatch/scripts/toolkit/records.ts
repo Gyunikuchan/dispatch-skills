@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
-import type { JsonObject } from "../lib/config.ts";
+import type { JsonObject, JsonValue } from "../lib/config.ts";
 import { IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
@@ -244,31 +244,33 @@ const reviewFix = nested({
   from: git,
 });
 
+const isEvidencePath = (value: unknown): value is string => {
+  if (typeof value !== "string" || !value || /\s/u.test(value)) {
+    return false;
+  }
+
+  if (/^https:\/\//iu.test(value)) {
+    try {
+      return new URL(value).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
+  if (
+    /^[a-z][a-z\d+.-]*:/iu.test(value) ||
+    /^[\\/]/u.test(value) ||
+    value.includes("\\")
+  ) {
+    return false;
+  }
+
+  return value.includes("/") || /\.[^/.]+$/u.test(value);
+};
+
 const focusEvidence = check(
   "an HTTPS URL or relative file path without whitespace or a root prefix",
-  (value) => {
-    if (typeof value !== "string" || !value || /\s/u.test(value)) {
-      return false;
-    }
-
-    if (/^https:\/\//iu.test(value)) {
-      try {
-        return new URL(value).protocol === "https:";
-      } catch {
-        return false;
-      }
-    }
-
-    if (
-      /^[a-z][a-z\d+.-]*:/iu.test(value) ||
-      /^[\\/]/u.test(value) ||
-      value.includes("\\")
-    ) {
-      return false;
-    }
-
-    return value.includes("/") || /\.[^/.]+$/u.test(value);
-  }
+  isEvidencePath
 );
 
 const focusBullet = nested({ text, evidence: focusEvidence });
@@ -362,6 +364,9 @@ const integrations: PhaseRules = {
       }
     }),
     dirty: bool,
+    target: choice("integration", "other"),
+    claims: array,
+    corrections: text,
   },
   "test-cleanup": {
     from: git,
@@ -432,7 +437,14 @@ const PHASE_OPTIONAL: Readonly<
 > = {
   writer: {},
   integrate: {
-    verification: ["report", "artifacts", "dirty"],
+    verification: [
+      "report",
+      "artifacts",
+      "dirty",
+      "target",
+      "claims",
+      "corrections",
+    ],
     delivered: ["noop"],
     committed: ["differing"],
     fix: ["reviewFix"],
@@ -499,6 +511,457 @@ export const recordSchemas = (): readonly RecordSchema[] =>
       ...splitFields(shapes[kind], FLAT_OPTIONAL[kind] ?? []),
     };
   });
+
+// SECTION: Claim table
+// Pure contract of the verification claim table; `ledger.ts` owns the file reads, carry and warnings.
+export const GRADES = [
+  "observed",
+  "tested",
+  "inspected",
+  "not proved",
+  "failed",
+] as const;
+
+type Grade = (typeof GRADES)[number];
+
+export interface ClaimRow {
+  id: string;
+  req: string;
+  claim: string;
+  grade: Grade;
+  cycle: number;
+  evidence: string[];
+  source: string[];
+  action?: string;
+  observed?: string;
+  reason?: string;
+  issue?: string;
+}
+
+export interface LimitEntry {
+  cycle: number;
+  text: string;
+}
+
+export interface ClaimTable {
+  rows: ClaimRow[];
+  limits: LimitEntry[];
+}
+
+export interface ClaimDocument {
+  rows: ClaimRow[];
+  limits: string[];
+  retire: string[];
+}
+
+const listOf = (item: Rule, shape: string): Rule =>
+  shaped(shape, (value, field) => {
+    if (!Array.isArray(value)) {
+      invalid(field, shape);
+    }
+
+    // SAFETY: the Array.isArray guard above narrows value to an array; unknown[] adds no element claim.
+    for (const [index, entry] of (value as unknown[]).entries()) {
+      item(entry, `${field}.${index}`);
+    }
+  });
+
+// Stored rows validate by shape only: a carried `failed` row keeps the issue ID of its own earlier cycle.
+const storedRows = listOf(
+  nested(
+    {
+      id: text,
+      req: text,
+      claim: text,
+      grade: choice(...GRADES),
+      cycle: positive,
+      evidence: array,
+      source: array,
+      action: text,
+      observed: text,
+      reason: text,
+      issue: text,
+    },
+    ["action", "observed", "reason", "issue"]
+  ),
+  "an array of claim rows"
+);
+
+const storedLimits = listOf(
+  nested({ cycle: positive, text }),
+  "an array of {cycle, text} limits"
+);
+
+const ROW_KEYS = [
+  "id",
+  "req",
+  "claim",
+  "grade",
+  "evidence",
+  "source",
+  "action",
+  "observed",
+  "reason",
+  "issue",
+  "cycle",
+];
+
+const ROW_TEXT_KEYS = ["action", "observed", "reason", "issue"] as const;
+
+const CITATION = /^(?<file>.+?)(?::(?<from>[1-9]\d*)(?:-(?<to>[1-9]\d*))?)?$/u;
+
+/** A repository citation: `path`, `path:<n>` or `path:<n>-<m>`; relative, forward slashes, no `..`, no scheme. */
+const isCitation = (value: unknown): value is string => {
+  const { file, from, to } =
+    (typeof value === "string" ? CITATION.exec(value)?.groups : undefined) ??
+    {};
+
+  return (
+    file !== undefined &&
+    !/[\\:\0]/u.test(file) &&
+    !file.split("/").some((segment) => !segment.trim() || segment === "..") &&
+    (to === undefined || Number(to) >= Number(from))
+  );
+};
+
+type Json = JsonValue | undefined;
+
+const isText = (value: Json): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+const isGrade = (value: Json): value is Grade =>
+  GRADES.some((grade) => grade === value);
+
+const isTextList = (
+  value: Json,
+  ok: (item: Json) => item is string
+): value is string[] => Array.isArray(value) && value.every(ok);
+
+type GradeFields = Pick<ClaimRow, "evidence" | "source"> &
+  Partial<Record<(typeof ROW_TEXT_KEYS)[number], Json>>;
+
+/** The first field that a row of this grade lacks, with what it needs; undefined when the row states enough. */
+const gradeGap = (
+  grade: Grade,
+  { evidence, source, action, observed, reason, issue }: GradeFields,
+  cycle: number
+): [string, string] | undefined => {
+  const blank = "a non-blank string";
+
+  if (grade === "observed") {
+    if (!isText(action)) {
+      return ["action", blank];
+    }
+
+    if (!isText(observed)) {
+      return ["observed", blank];
+    }
+
+    return evidence.length > 0 ? undefined : ["evidence", "at least one entry"];
+  }
+
+  if (grade === "tested") {
+    return evidence.length + source.length > 0
+      ? undefined
+      : ["evidence", "at least one evidence or source entry"];
+  }
+
+  if (grade === "inspected") {
+    return source.length > 0 ? undefined : ["source", "at least one entry"];
+  }
+
+  if (grade === "not proved") {
+    return isText(reason) ? undefined : ["reason", blank];
+  }
+
+  return typeof issue === "string" &&
+    new RegExp(`^${cycle}:V[0-9]+$`, "u").test(issue)
+    ? undefined
+    : ["issue", `an issue ID ${cycle}:V<n>`];
+};
+
+type Refuse = (field: string, expected: string) => never;
+
+const rowRefuser =
+  (file: string, index: number, label: string): Refuse =>
+  (field, expected) => {
+    throw new ToolError(
+      1,
+      "invalid-record",
+      `${file} row ${index} id ${label} field ${field} is invalid; expected ${expected}`
+    );
+  };
+
+/** The typed core of a row: the fields every grade shares, plus the evidence and source lists. */
+const rowCore = (given: JsonObject, correction: boolean, refuse: Refuse) => {
+  const { req, claim, grade, evidence = [], source = [] } = given;
+
+  if (!isText(req)) {
+    refuse("req", "a non-blank string");
+  }
+
+  if (!isText(claim)) {
+    refuse("claim", "a non-blank string");
+  }
+
+  if (!isGrade(grade) || (correction && grade !== "not proved")) {
+    refuse("grade", correction ? "not proved" : `one of ${GRADES.join(", ")}`);
+  }
+
+  if (!isTextList(evidence, isEvidencePath)) {
+    refuse("evidence", "an array of session file paths or HTTPS links");
+  }
+
+  if (!isTextList(source, isCitation)) {
+    refuse("source", "an array of path, path:<n> or path:<n>-<m> citations");
+  }
+
+  return { req, claim, grade, evidence, source };
+};
+
+const parseRow = (
+  file: string,
+  index: number,
+  raw: unknown,
+  cycle: number,
+  seen: Set<string>,
+  correction: boolean
+): ClaimRow => {
+  const given: JsonObject = isRecord(raw) ? raw : {};
+  const rawId = given["id"];
+  const label = isText(rawId) ? rawId : "(no id)";
+
+  const refuse: Refuse = rowRefuser(file, index, label);
+
+  if (!isRecord(raw)) {
+    refuse("row", "an object");
+  }
+
+  for (const key of Object.keys(given)) {
+    if (!ROW_KEYS.includes(key)) {
+      refuse(key, `no such field; allowed: ${ROW_KEYS.join(", ")}`);
+    }
+  }
+
+  if (typeof rawId !== "string" || !/^\S+$/u.test(rawId)) {
+    refuse("id", "a non-blank string without whitespace");
+  }
+
+  if (seen.has(rawId)) {
+    refuse("id", "an id not used by another row of the record's files");
+  }
+
+  seen.add(rawId);
+
+  const core = rowCore(given, correction, refuse);
+
+  for (const key of ROW_TEXT_KEYS) {
+    if (given[key] !== undefined && !isText(given[key])) {
+      refuse(key, "a non-blank string");
+    }
+  }
+
+  const gap = gradeGap(core.grade, { ...given, ...core }, cycle);
+
+  if (gap) {
+    refuse(gap[0], `${gap[1]} for a ${core.grade} row`);
+  }
+
+  const { action, observed, reason, issue } = given;
+
+  return {
+    id: rawId,
+    ...core,
+    cycle,
+    ...(isText(action) && { action }),
+    ...(isText(observed) && { observed }),
+    ...(isText(reason) && { reason }),
+    ...(isText(issue) && { issue }),
+  };
+};
+
+/** Reads one claims or corrections file; every refusal names the record field and the file path. */
+export const parseClaimDocument = (
+  kind: "claims" | "corrections",
+  field: string,
+  file: string,
+  bytes: Uint8Array,
+  cycle: number,
+  seen: Set<string>
+): ClaimDocument => {
+  const refuse: (problem: string) => never = (problem) => {
+    throw new ToolError(1, "invalid-input", `${field} ${file}: ${problem}`);
+  };
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    );
+  } catch {
+    refuse("is not UTF-8 JSON");
+  }
+
+  if (!isRecord(parsed)) {
+    refuse("must hold a JSON object at the top level");
+  }
+
+  const allowed =
+    kind === "claims" ? ["rows", "limits"] : ["rows", "retire", "limits"];
+
+  for (const key of Object.keys(parsed)) {
+    if (!allowed.includes(key)) {
+      refuse(`unknown key ${key}; allowed: ${allowed.join(", ")}`);
+    }
+  }
+
+  const { rows = [] } = parsed;
+
+  if (!Array.isArray(rows) || !rows.every((row) => isRecord(row))) {
+    refuse("key rows must be an array of objects");
+  }
+
+  const textList = (key: "limits" | "retire") => {
+    // An explicit null is a wrong value, not an absent key; only absence defaults to [].
+    const list = Object.hasOwn(parsed, key) ? parsed[key] : [];
+
+    if (!isTextList(list, isText)) {
+      refuse(`key ${key} must be an array of non-blank strings`);
+    }
+
+    return list;
+  };
+
+  return {
+    rows: rows.map((row, index) =>
+      parseRow(file, index, row, cycle, seen, kind === "corrections")
+    ),
+    limits: textList("limits"),
+    retire: textList("retire"),
+  };
+};
+
+/** Merges carried content, then the claims files, then the corrections file (a same-id row replaces). */
+export const assembleTable = (
+  carried: ClaimTable,
+  documents: readonly ClaimDocument[],
+  corrections: ClaimDocument | undefined,
+  cycle: number
+) => {
+  const rows = new Map(carried.rows.map((row) => [row.id, row]));
+  const limits = [...carried.limits];
+  const warnings: string[] = [];
+
+  for (const document of [
+    ...documents,
+    ...(corrections ? [corrections] : []),
+  ]) {
+    for (const row of document.rows) {
+      rows.set(row.id, row);
+    }
+
+    for (const id of document.retire) {
+      if (!rows.delete(id)) {
+        warnings.push(`retire id ${id} matches no row`);
+      }
+    }
+
+    for (const limit of document.limits) {
+      if (
+        !limits.some((entry) => entry.cycle === cycle && entry.text === limit)
+      ) {
+        limits.push({ cycle, text: limit });
+      }
+    }
+  }
+
+  return { table: { rows: [...rows.values()], limits }, warnings };
+};
+
+/** The one total function from open issues, named files and rows to the outcome. */
+export const deriveOutcome = (
+  open: readonly string[],
+  named: boolean,
+  rows: readonly ClaimRow[]
+) => {
+  if (open.length > 0) {
+    return "partial";
+  }
+
+  if (!named) {
+    return "no-op";
+  }
+
+  return rows.length > 0 && rows.every((row) => row.grade === "observed")
+    ? "proved"
+    : "partial";
+};
+
+const storedRow = (item: Json): ClaimRow[] => {
+  if (!isRecord(item)) {
+    return [];
+  }
+
+  const { id, req, claim, grade, cycle, evidence, source } = item;
+  const { action, observed, reason, issue } = item;
+
+  return isText(id) &&
+    isText(req) &&
+    isText(claim) &&
+    isGrade(grade) &&
+    typeof cycle === "number" &&
+    isTextList(evidence, isText) &&
+    isTextList(source, isText)
+    ? [
+        {
+          id,
+          req,
+          claim,
+          grade,
+          cycle,
+          evidence,
+          source,
+          ...(isText(action) && { action }),
+          ...(isText(observed) && { observed }),
+          ...(isText(reason) && { reason }),
+          ...(isText(issue) && { issue }),
+        },
+      ]
+    : [];
+};
+
+const storedLimit = (item: Json): LimitEntry[] =>
+  isRecord(item) && typeof item["cycle"] === "number" && isText(item["text"])
+    ? [{ cycle: item["cycle"], text: item["text"] }]
+    : [];
+
+/** The stored form of a table: plain JSON objects. */
+export const tableData = ({ rows, limits }: ClaimTable): JsonObject => ({
+  rows: rows.map((row) => ({ ...row })),
+  limits: limits.map((limit) => ({ ...limit })),
+});
+
+/** The rows and limits that an earlier verification record stored; absent fields read as empty. */
+export const storedTable = ({ rows, limits }: JsonObject): ClaimTable => ({
+  rows: Array.isArray(rows) ? rows.flatMap((row) => storedRow(row)) : [],
+  limits: Array.isArray(limits)
+    ? limits.flatMap((limit) => storedLimit(limit))
+    : [],
+});
+
+/** The `open`-empty and `report` rules; stored records keep them in `validateRecord`, appends run them after the outcome check. */
+export const assertVerificationClosure = (data: JsonObject) => {
+  const { open, outcome, report } = data;
+
+  if (outcome !== "partial" && Array.isArray(open) && open.length > 0) {
+    invalid("data.open", "empty for proved or no-op");
+  }
+
+  if (outcome !== "no-op" && (typeof report !== "string" || report === "")) {
+    invalid("data.report", "required for proved or partial");
+  }
+};
 
 // The envelope rules prove every field but `data`, which the per-kind rules check next.
 const assertEnvelope: (
@@ -591,6 +1054,12 @@ export function validateRecord(
 
     fields = { phase: choice(...Object.keys(phases)), ...phases[phase] };
     optional = phaseOptional(value.kind, phase);
+
+    // The append builds `rows` and `limits`; only a stored record may hold them.
+    if (stored && value.kind === "integrate" && phase === "verification") {
+      fields = { ...fields, rows: storedRows, limits: storedLimits };
+      optional = [...optional, "rows", "limits"];
+    }
   }
 
   if (!fields) {
@@ -625,19 +1094,9 @@ export function validateRecord(
         invalid("data.open", "issue IDs for the verification cycle");
       }
 
-      if (data["outcome"] !== "partial" && open.length) {
-        invalid("data.open", "empty for proved or no-op");
-      }
-
-      if (
-        data["outcome"] !== "no-op" &&
-        (data["report"] === undefined ||
-          data["report"] === null ||
-          data["report"] === false ||
-          data["report"] === "" ||
-          data["report"] === 0)
-      ) {
-        invalid("data.report", "required for proved or partial");
+      // Appends run these two rules after the derived-outcome check in `ledger.ts`.
+      if (stored) {
+        assertVerificationClosure(data);
       }
     }
 

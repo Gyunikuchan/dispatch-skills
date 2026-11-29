@@ -172,6 +172,18 @@ const sampleField = (
     return "reports/verify.md";
   }
 
+  if (field === "target") {
+    return "integration";
+  }
+
+  if (field === "claims") {
+    return ["verification/claims.json"];
+  }
+
+  if (field === "corrections") {
+    return "verification/corrections.json";
+  }
+
   return `${field}-value`;
 };
 
@@ -355,6 +367,27 @@ describe("contracts and help call table", () => {
         }
       }
     }
+  });
+
+  test("the verification schema lists the input fields and no stored-only field", () => {
+    const verification = recordSchemas()
+      .flatMap((schema) => (schema.phased ? schema.phases : []))
+      .find((phase) => phase.phase === "verification");
+
+    assert.ok(verification);
+
+    const fields = new Set([
+      ...verification.required,
+      ...verification.optional,
+    ]);
+
+    for (const field of ["target", "claims", "corrections"]) {
+      assert.ok(fields.has(field), field);
+    }
+
+    assert.ok(!fields.has("rows"));
+    assert.ok(!fields.has("limits"));
+    assert.doesNotMatch(renderCallTable(), /\brows\b|\blimits\b/u);
   });
 
   test("ACTION_CONTRACTS and SESSION_CONTRACTS match CLI action registries", () => {

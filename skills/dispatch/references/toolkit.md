@@ -56,7 +56,7 @@ Stdout is `{ok, summary, path, reason?}` (`hint` <=240 B on `ok: true`); `summar
 | record | writer (finished) | task, launch, candidate |
 | record | writer (abandoned) | task, launch, reason |
 | record | integrate (opened) | path, branch, base, dest |
-| record | integrate (verification) | cycle, outcome, head, reason, open, report?, artifacts?, dirty? |
+| record | integrate (verification) | cycle, outcome, head, reason, open, report?, artifacts?, dirty?, target?, claims?, corrections? |
 | record | integrate (test-cleanup) | from, fromTree, to, removed, deleted, merged, trees |
 | record | integrate (started) | task, candidate |
 | record | integrate (conflict) | task, paths |
@@ -237,7 +237,7 @@ Arguments: <!-- GENERATED: action:check-run -->`check run --session <session> [-
 
 ### brief verifier
 
-Arguments: <!-- GENERATED: action:brief-verifier -->`brief verifier [<values.json|->] [--json <json>] --session <session> --host <platform>`<!-- END GENERATED: action:brief-verifier -->; values (from file, stdin `-`, or `--json`) are `checkoutPath`, `base`, `specPath` and `focus`. Start `focus` with `Cycle <n>` from the verification stage. Add `checks passed` only when `check run` passed on the verified tree with `executed + reused > 0`; omit it when no bound integration is targeted or no command ran, so the verifier runs and reports the repository baseline. No plan binding is required. Result path: `briefPath`, `bytes`, `evidenceDir` and utility launch values. The evidence directory is `<session>/verification/`. Refusals: missing, blank or unknown values; no brief or evidence directory is written on invalid input.
+Arguments: <!-- GENERATED: action:brief-verifier -->`brief verifier [<values.json|->] [--json <json>] --session <session> --host <platform>`<!-- END GENERATED: action:brief-verifier -->; values (from file, stdin `-`, or `--json`) are `checkoutPath`, `base`, `specPath` and `focus`. Start `focus` with `Cycle <n>` from the verification stage. Add `checks passed` only when `check run` passed on the verified tree with `executed + reused > 0`; omit it when no bound integration is targeted or no command ran, so the verifier runs and reports the repository baseline. No plan binding is required. Result path: `briefPath`, `bytes`, `evidenceDir` and utility launch values. The evidence directory is `<session>/verification/`; the brief names the check-evidence directory `<session>/.state/evidence` and the claims file `<session>/verification/<n>/claims.json`. Refusals: missing, blank or unknown values; no brief or evidence directory is written on invalid input.
 
 ### ledger append
 
@@ -361,11 +361,15 @@ data includes `phase` and `task`. launched adds path and base {commit, taskSecti
 
 ### integrate
 
-data includes `phase`: opened {path, branch, base, `dest` {branch,path}}; started {task,candidate}; conflict {task,paths}; done {task,commit}; abandoned {task,candidate,reason}; fix {commit,reason,reviewFix?}; deliver-started {mode:'uncommitted',dest,from,source}; delivered {mode:'uncommitted',dest,from,source,noop?}; committed {commit,source,differing?} (tool only, from `worktree deliver --commit`); closed {reason}; test-cleanup {from,fromTree,to,removed,deleted,merged,trees}; verification {cycle,outcome,head,reason,open,report?,artifacts?,dirty?}.
+data includes `phase`: opened {path, branch, base, `dest` {branch,path}}; started {task,candidate}; conflict {task,paths}; done {task,commit}; abandoned {task,candidate,reason}; fix {commit,reason,reviewFix?}; deliver-started {mode:'uncommitted',dest,from,source}; delivered {mode:'uncommitted',dest,from,source,noop?}; committed {commit,source,differing?} (tool only, from `worktree deliver --commit`); closed {reason}; test-cleanup {from,fromTree,to,removed,deleted,merged,trees}; verification {cycle,outcome,head,reason,open,report?,artifacts?,dirty?,target?,claims?,corrections?}; the append stores `rows` and `limits` on it.
 
 - Verification has a positive cycle, outcome `proved`, `partial` or `no-op`, a full commit head, and open issue IDs `<cycle>:V<n>`; proved and no-op require an empty open list.
 - Proved and partial require report.
 - Report and artifacts follow the focus evidence path rule; dirty marks uncommitted changes.
+- Append checks that `report`, `artifacts`, `claims`, `corrections` and every row `evidence` entry exist as session files (HTTPS links pass for report, artifacts and evidence); a refusal names the field and path.
+- `target` is `integration` (default) or `other`. `claims` lists session claims files; `corrections` names one corrections file. Both hold JSON with `rows`, `limits` and (corrections only) `retire`; input holds no `rows` or `limits`.
+- A row has `id`, `req`, `claim`, `grade`, plus fields by grade: `observed` needs `action`, `observed` and `evidence`; `tested` needs `evidence` or `source`; `inspected` needs `source`; `not proved` needs `reason`; `failed` needs `issue` `<cycle>:V<n>`. `source` entries are `path`, `path:n` or `path:n-m`. Corrections rows are `not proved` only.
+- The append carries the table of the latest integration-target verification record that is not no-op, merges claims, applies corrections (rows replace by `id`; `retire` removes), then derives the outcome and refuses a different value: open issues give partial; no claims or corrections file gives no-op; a non-empty table of observed rows gives proved; otherwise partial. Warnings (no row of the record's cycle, unmatched `retire` ID) go in the append result and CLI summary.
 - Delivery fields `mode`, `from` and `source` have the meanings above; `from` and `source` are Git object IDs; `noop` is boolean.
 - Delivery records require this shape; missing mode, squash mode and unknown fields are invalid.
 - Older delivery records require a new session. operation is a stable snapshot digest; pre/final contain exact criterion identities, command arrays and commandDigest.

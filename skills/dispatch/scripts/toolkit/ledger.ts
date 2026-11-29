@@ -17,10 +17,20 @@ import { integrationRecord } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
 import { withLock } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
-import { present, textValue } from "./narrow.ts";
+import { present, strings, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { defaultKey, KINDS, validateRecord } from "./records.ts";
-import type { LedgerRecord, RecordInput } from "./records.ts";
+import {
+  assembleTable,
+  assertVerificationClosure,
+  defaultKey,
+  deriveOutcome,
+  KINDS,
+  parseClaimDocument,
+  storedTable,
+  tableData,
+  validateRecord,
+} from "./records.ts";
+import type { ClaimDocument, LedgerRecord, RecordInput } from "./records.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
@@ -182,12 +192,22 @@ export const currentSnapshot = (root: string, bind: unknown) => {
 export const currentHashes = (root: string, bind: unknown) =>
   currentSnapshot(root, bind).hashes;
 
+const isVerification = (record: RecordInput | LedgerRecord) =>
+  record.kind === "integrate" && record.data["phase"] === "verification";
+
+// Dedupe compares input fields only: the append adds `rows` and `limits` to a stored verification record.
 const content = (record: RecordInput | LedgerRecord) =>
   stableValue({
     kind: record.kind,
     by: record.by,
     ...(record.quote !== undefined && { quote: record.quote }),
-    data: record.data,
+    data: isVerification(record)
+      ? Object.fromEntries(
+          Object.entries(record.data).filter(
+            ([key]) => key !== "rows" && key !== "limits"
+          )
+        )
+      : record.data,
   });
 
 type ApprovalChainResult =
@@ -466,8 +486,197 @@ const checkStepBack = (
 };
 
 type PreparedRecord =
-  | { record: RecordInput; key: string }
+  | { record: RecordInput; key: string; warnings: string[] }
   | { seq: number; deduped: true };
+
+// SECTION: Verification claim table
+const HTTPS_LINK = /^https:\/\//iu;
+
+const refuseRecord = (message: string): never => {
+  throw new ToolError(1, "invalid-record", message);
+};
+
+/** The real path of a session-contained regular file; the refusal names the field and the path. */
+const sessionFile = (session: string, field: string, relative: string) => {
+  try {
+    const file = containedSessionPath(session, relative);
+
+    if (fs.statSync(file).isFile()) {
+      return file;
+    }
+  } catch {
+    void 0;
+    /* A missing, escaping or unreadable path fails the one test below. */
+  }
+
+  return refuseRecord(
+    `${field} must name an existing file in the session: ${relative}`
+  );
+};
+
+// HTTPS links pass unchanged; nothing is fetched.
+const checkReference = (session: string, field: string, relative: string) => {
+  if (!HTTPS_LINK.test(relative)) {
+    sessionFile(session, field, relative);
+  }
+};
+
+const claimDocument = (
+  kind: "claims" | "corrections",
+  field: string,
+  relative: string,
+  file: string,
+  cycle: number,
+  seen: Set<string>
+) => {
+  let bytes: Buffer;
+
+  try {
+    bytes = fs.readFileSync(file);
+  } catch {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `${field} ${relative}: cannot be read`
+    );
+  }
+
+  return parseClaimDocument(kind, field, relative, bytes, cycle, seen);
+};
+
+/** Existence of the named paths, then the parsed claims and corrections files. */
+const readVerificationFiles = (
+  session: string,
+  data: RecordInput["data"],
+  cycle: number
+) => {
+  const { report, corrections } = data;
+
+  if (typeof report === "string") {
+    checkReference(session, "data.report", report);
+  }
+
+  for (const [index, artifact] of strings(data, "artifacts").entries()) {
+    checkReference(session, `data.artifacts.${index}`, artifact);
+  }
+
+  const claimPaths = strings(data, "claims");
+
+  const claimFiles = claimPaths.map((relative, index) =>
+    sessionFile(session, `data.claims.${index}`, relative)
+  );
+
+  const correctionsFile =
+    typeof corrections === "string"
+      ? sessionFile(session, "data.corrections", corrections)
+      : undefined;
+
+  const seen = new Set<string>();
+
+  const documents: ClaimDocument[] = claimPaths.map((relative, index) =>
+    claimDocument(
+      "claims",
+      `data.claims.${index}`,
+      relative,
+      present(claimFiles[index], "a claims file"),
+      cycle,
+      seen
+    )
+  );
+
+  const correctionsDocument =
+    typeof corrections === "string" && correctionsFile !== undefined
+      ? claimDocument(
+          "corrections",
+          "data.corrections",
+          corrections,
+          correctionsFile,
+          cycle,
+          new Set<string>()
+        )
+      : undefined;
+
+  return { documents, correctionsDocument };
+};
+
+// The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, then the open and report rules.
+const prepareVerification = (
+  session: string,
+  fold: Fold,
+  record: RecordInput
+) => {
+  const { data } = record;
+  const cycle = Number(data["cycle"]);
+
+  const { documents, correctionsDocument } = readVerificationFiles(
+    session,
+    data,
+    cycle
+  );
+
+  const named = documents.length > 0 || correctionsDocument !== undefined;
+  const open = strings(data, "open");
+
+  if (data["outcome"] === "no-op" && named) {
+    refuseRecord("no-op names no claims file and holds no rows");
+  }
+
+  // SECTION: carry and merge
+  // The carry reads the records that the current-proof predicate reads: integration target, after the opening, not no-op.
+  const carries = data["target"] !== "other" && (named || open.length > 0);
+  const openingSeq = integrationRecord(fold)?.seq ?? 0;
+
+  const source = carries
+    ? fold.records.findLast(
+        (row) =>
+          row.seq > openingSeq &&
+          isVerification(row) &&
+          row.data["target"] !== "other" &&
+          row.data["outcome"] !== "no-op"
+      )
+    : undefined;
+
+  const { table, warnings } = assembleTable(
+    source ? storedTable(source.data) : { rows: [], limits: [] },
+    documents,
+    correctionsDocument,
+    cycle
+  );
+
+  for (const row of table.rows) {
+    for (const [index, evidence] of row.evidence.entries()) {
+      checkReference(
+        session,
+        `row ${row.id} field evidence.${index}`,
+        evidence
+      );
+    }
+  }
+
+  // SECTION: derived outcome
+  const derived = deriveOutcome(open, named, table.rows);
+
+  if (data["outcome"] !== derived) {
+    refuseRecord(
+      `data.outcome is invalid; expected "${derived}" (derived from the open issues and the claim grades)`
+    );
+  }
+
+  assertVerificationClosure(data);
+
+  if (derived !== "no-op" && !table.rows.some((row) => row.cycle === cycle)) {
+    warnings.push(`cycle ${cycle} holds no claim row of its own`);
+  }
+
+  const stores =
+    derived !== "no-op" &&
+    (named || table.rows.length > 0 || table.limits.length > 0);
+
+  return {
+    data: stores ? { ...data, ...tableData(table) } : data,
+    warnings,
+  };
+};
 
 // oxlint-disable-next-line eslint/complexity -- preparation branches per dedup hit, record kind, and artifact binding.
 const prepareRecord = (
@@ -491,6 +700,12 @@ const prepareRecord = (
 
     return { seq: existing.seq, deduped: true };
   }
+
+  const unchanged: string[] = [];
+
+  const prepared = isVerification(record)
+    ? prepareVerification(session, fold, record)
+    : { data: record.data, warnings: unchanged };
 
   if (record.kind === "ruling") {
     checkCorrection(session, fold, record.data);
@@ -596,7 +811,11 @@ const prepareRecord = (
     );
   }
 
-  return { record, key };
+  return {
+    record: { ...record, data: prepared.data },
+    key,
+    warnings: prepared.warnings,
+  };
 };
 
 // Reopen by path so a truncation made through a different descriptor is durable; directory sync is best effort.
@@ -756,17 +975,35 @@ export const appendRecord = async (
     throw new ToolError(1, "invalid-record", "record must be a JSON object");
   }
 
-  const { seq, deduped } = await appendRecords(session, input, deps, options);
+  const { seq, deduped, warnings } = await appendRecords(
+    session,
+    input,
+    deps,
+    options
+  );
 
-  return { seq, deduped };
+  return { seq, deduped, ...(warnings && { warnings }) };
 };
+
+interface AppendOutcome {
+  seq: number;
+  deduped: boolean;
+  warnings?: string[];
+}
+
+type AppendResult =
+  | (AppendOutcome & { count?: undefined; results?: undefined })
+  | (AppendOutcome & {
+      count: number;
+      results: { seq: number; deduped: boolean }[];
+    });
 
 export const appendRecords = async (
   session: string,
   input: unknown,
   deps: LockDeps,
   options?: AppendRecordsOptions
-) =>
+): Promise<AppendResult> =>
   // oxlint-disable-next-line eslint/require-await -- withLedger requires a promise-returning callback; this batch builds synchronously.
   await withLedger(session, "ledger append", deps, async ({ fold }) => {
     const items = Array.isArray(input) ? input : [input];
@@ -787,6 +1024,7 @@ export const appendRecords = async (
 
     const results: { seq: number; deduped: boolean }[] = [];
     const toWrite: LedgerRecord[] = [];
+    const warnings: string[] = [];
 
     for (const item of items) {
       const prepared = prepareRecord(session, working, item);
@@ -819,6 +1057,7 @@ export const appendRecords = async (
       working.lastSeq = stored.seq;
       toWrite.push(stored);
       results.push({ seq: stored.seq, deduped: false });
+      warnings.push(...prepared.warnings);
     }
 
     checkStepBack(session, working, toWrite);
@@ -832,14 +1071,18 @@ export const appendRecords = async (
     options?.onCommit?.(fold);
     const lastResult = present(results.at(-1), "an append result");
 
+    // Warnings appear only when a record raised one, so other results keep their shape.
+    const warned = warnings.length > 0 ? { warnings } : {};
+
     return Array.isArray(input)
       ? {
           seq: lastResult.seq,
           deduped: results.every((row) => row.deduped),
           count: items.length,
           results,
+          ...warned,
         }
-      : { seq: lastResult.seq, deduped: lastResult.deduped };
+      : { seq: lastResult.seq, deduped: lastResult.deduped, ...warned };
   });
 
 export const withPostFold = async <T extends object>(

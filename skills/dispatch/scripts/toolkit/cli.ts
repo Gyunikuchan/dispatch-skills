@@ -746,11 +746,20 @@ const handlers: HandlerTable = {
       }),
     };
 
-    const summary = Array.isArray(input)
+    const outcome = Array.isArray(input)
       ? `${appended.count} records (last seq ${appended.seq}${
           appended.deduped ? ", all deduped" : ""
         })`
       : `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`;
+
+    const warnings = appended.warnings ?? [];
+
+    const summary = summaryWithItems(
+      warnings.length
+        ? `${outcome}; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+        : outcome,
+      warnings
+    );
 
     return { ok: true, value, summary, exit: 0, ...(postFold && { postFold }) };
   },

@@ -2375,6 +2375,82 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
   }
 });
 
+test("verifier brief defines the five grades, the claims file and the check-evidence directory without the maintainability bullet", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const file = path.join(f.session, "values.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        checkoutPath: "checkout",
+        base: "base",
+        specPath: "spec.md",
+        focus: "Cycle 3. Re-check the proof. checks passed.",
+      })
+    );
+
+    assert.equal(
+      await main(
+        ["brief", "verifier", file, "--session", f.session, "--host", "codex"],
+        f.deps
+      ),
+      0,
+      JSON.stringify(f.lines)
+    );
+
+    const brief = fs.readFileSync(
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).briefPath,
+      "utf-8"
+    );
+
+    assert.ok(brief.includes(path.join(f.session, ".state", "evidence")));
+
+    assert.ok(
+      brief.includes(`${path.join(f.session, "verification")}/<n>/claims.json`)
+    );
+
+    const [grades = ""] = defined(brief.split("## Grades")[1]).split(
+      "## Quality"
+    );
+
+    for (const pattern of [
+      /`observed`[^\n]*`action`[^\n]*`observed`[^\n]*`evidence`/u,
+      /`tested`[^\n]*`evidence` or `source`/u,
+      /`inspected`[^\n]*`source`/u,
+      /`not proved`[^\n]*`reason`/u,
+      /`failed`[^\n]*`issue`/u,
+    ]) {
+      assert.match(grades, pattern);
+    }
+
+    for (const pattern of [
+      /rerunning a test alone is `tested`, never `observed`/iu,
+      /do not rerun those commands/iu,
+      /none required/iu,
+      /proportionate to risk and token cost/iu,
+      /stop when further proof adds little confidence/iu,
+      /host rule files?[^\n]*verification guidance|verification guidance[^\n]*host rule/iu,
+      /fail-at-base comparison/iu,
+      /state no outcome/iu,
+      /refuses the claims write, return the claims JSON inline/iu,
+      /`claimsPath`/u,
+    ]) {
+      assert.match(brief, pattern);
+    }
+
+    const quality = defined(
+      defined(brief.split("## Quality")[1]).split("## Report")[0]
+    );
+
+    assert.doesNotMatch(quality, /\*\*maintainability\*\*/u);
+    assert.match(quality, /\*\*correctness\*\*/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("rendered briefs state the git-write rule once and carry one host-rule precedence rule", async () => {
   const f = await fixture();
 

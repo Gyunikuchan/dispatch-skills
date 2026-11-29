@@ -1239,6 +1239,42 @@ test("cli ledger append formats array summary and refreshes findings for new and
       },
       { seq: 5, deduped: true }
     );
+
+    // A verification record without a row of its own cycle and with an unmatched retire ID warns.
+    fs.mkdirSync(path.join(f.session, "verification"));
+
+    for (const [name, body] of [
+      ["report.md", "# Report"],
+      ["claims.json", "{}"],
+      ["corrections.json", JSON.stringify({ retire: ["C9"] })],
+    ] as const) {
+      fs.writeFileSync(path.join(f.session, "verification", name), body);
+    }
+
+    const warned = await append("warned", {
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        outcome: "partial",
+        head: "a".repeat(40),
+        reason: "limited",
+        open: [],
+        report: "verification/report.md",
+        claims: ["verification/claims.json"],
+        corrections: "verification/corrections.json",
+      },
+    });
+
+    assert.equal(
+      warned.output.summary,
+      "seq 6 appended; 2 warnings; first 2: retire id C9 matches no row; cycle 1 holds no claim row of its own"
+    );
+    assert.deepEqual(defined(warned.value)["warnings"], [
+      "retire id C9 matches no row",
+      "cycle 1 holds no claim row of its own",
+    ]);
   } finally {
     restoreAtomicWrite();
     f.cleanup();

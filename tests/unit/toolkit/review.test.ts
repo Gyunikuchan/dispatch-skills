@@ -3568,16 +3568,48 @@ const openReviewIntegration = async (f: ReviewFixture) => {
 
 const recordReviewVerification = async (
   f: ReviewFixture,
-  open: string[] = []
+  open: string[] = [],
+  variant: { cycle?: number; target?: "other" } = {}
 ) => {
+  fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+  fs.writeFileSync(path.join(f.session, "verification.md"), "# Report\n");
+  fs.writeFileSync(
+    path.join(f.session, "verification/claims.json"),
+    JSON.stringify({
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "runtime checks pass",
+          grade: "observed",
+          action: "ran the checks",
+          observed: "they passed",
+          evidence: ["verification.md"],
+        },
+      ],
+    })
+  );
   await f.add("integrate", {
     phase: "verification",
-    cycle: 1,
+    cycle: variant.cycle ?? 1,
     outcome: open.length ? "partial" : "proved",
     head: INTEGRATION_HEAD,
     reason: "Runtime checks",
     open,
     report: "verification.md",
+    claims: ["verification/claims.json"],
+    ...(variant.target && { target: variant.target }),
+  });
+};
+
+const recordReviewNoop = async (f: ReviewFixture, cycle: number) => {
+  await f.add("integrate", {
+    phase: "verification",
+    cycle,
+    outcome: "no-op",
+    head: INTEGRATION_HEAD,
+    reason: "No verifier launched",
+    open: [],
   });
 };
 
@@ -3661,6 +3693,42 @@ const integrationWarningCases: {
       await recordCleanupSkip(f);
     },
     warning: NO_VERIFICATION,
+  },
+  {
+    name: "other-target verification with open items after integration proof",
+    arrange: async (f) => {
+      await recordReviewVerification(f);
+      await recordReviewVerification(f, ["2:V1"], {
+        cycle: 2,
+        target: "other",
+      });
+      await recordCleanupSkip(f);
+    },
+  },
+  {
+    name: "other-target verification without integration proof",
+    arrange: async (f) => {
+      await recordReviewVerification(f, [], { target: "other" });
+      await recordCleanupSkip(f);
+    },
+    warning: NO_VERIFICATION,
+  },
+  {
+    name: "no-op verification after open items",
+    arrange: async (f) => {
+      await recordReviewVerification(f, ["1:V1"]);
+      await recordReviewNoop(f, 2);
+      await recordCleanupSkip(f);
+    },
+    warning: NO_VERIFICATION,
+  },
+  {
+    name: "no-op verification after integration proof",
+    arrange: async (f) => {
+      await recordReviewVerification(f);
+      await recordReviewNoop(f, 2);
+      await recordCleanupSkip(f);
+    },
   },
   {
     name: "cleanup brief with no report",

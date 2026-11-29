@@ -13,7 +13,7 @@ flowchart TD
 
 - **Two layers:** Dispatch runs deterministic checks first (`check run` when a bound plan and session integration exist, or the repository's own test command as a baseline), then launches a verifier subagent for runtime verification.
 - **When it runs automatically:** `implement` runs verification after all tasks integrate and before test cleanup. After code review settles, it runs a targeted re-check if check-failure repairs or accepted review fixes changed proved behavior.
-- **Artifacts & limits:** Proof and logs live under the session's `verification/report.md` and `verification/`, linked from the walkthrough. If nothing runnable can be proved, Dispatch records a no-op explaining why. Missing tools are reported as limits—Dispatch does not install them.
+- **Artifacts & limits:** Proof and logs live under the session's `verification/report.md` and `verification/`, linked from the walkthrough. The verifier writes a claims file with one graded row per claim: `observed` (drove the real behavior), `tested` (a test or check covers it), `inspected` (read only), `not proved` (with a reason) or `failed` (with an issue). The recorded outcome follows the grades: `proved` means every claim is `observed`; any other grade gives `partial`, which still delivers. If no verifier launches, Dispatch records a no-op explaining why. Missing tools are reported as limits—Dispatch does not install them.
 
 For approval rules on actions that change persistent or shared state, send messages, incur charges, or use non-local environments, see [the verify guide](../verbs/verify.md).
 
