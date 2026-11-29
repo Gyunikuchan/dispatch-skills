@@ -57,6 +57,7 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Verified bug fixes add 552 net lines over 61439, reaching 61991: integrate conflict keys, lint review-lite target resolution, review-fix exclusivity and file hint, agy map launch hint, empty-output resume cap with the (provider, model) breaker and reprobe reset, closed-review escalation filter, recovery wave outcome emit, diagnostics aliasing and reserve attribution, and H11 thresholds. The lint-driven round timing helper extraction is included. Budget 62007 keeps 16 lines of headroom.
   // NOTE: Judged review fixes add 371 net lines over 62004 (29f0dd35), reaching 62375: the `review run` stale-findings preflight (target resolution now precedes the note append), the `ruling` fix choice, the step-back marker with its summary clause, skeleton, `step-back:` validation and `ledger append` refusal, and the diagnostics review choices with the `Fix choices` and `Step-backs` bullets. Budget 62391 keeps 16 lines of headroom.
   // NOTE: Alternate fixes and defect-keyed identity (the `alternateFixes` field, its merge helper, the shared `identityKey` that replaces the two inline merge keys and `findings.ts` `key()`, and the `findings.md` and brief alternate lines) add 31 net lines over 62378 (ba8c7c60), reaching 62409. Budget 62425 keeps 16 lines of headroom.
+  // NOTE: Fix choices (the `fix` sub-lines and the defect sub-line for an `alternative` choice in the brief), the shared `Fix bar` and `New-mechanism bar` lookups (`barLine`) and the one `isAlternativeFix` classifier add 11 net lines over 62409 after consolidation (the shared `strings` list guard and the inline ruling rationale), reaching 62420. Budget 62425 holds with 5 lines of headroom.
   const driverLocBudget = 62_425;
   assert.ok(
     lines <= driverLocBudget,
@@ -332,21 +333,22 @@ test("rendered packs stay within the per-actor byte budgets", () => {
 
   // NOTE: Pack budgets enforce totals and current component limits.
   // NOTE: The plan ceiling rose 17260 -> 17527 B for the quality-bar `Pins:` bullet (+267 B); `## plan` renders into neither the code prompt nor the writer pack.
+  // NOTE: The Fix bar and New-mechanism bar lines (+341 B in the code, plan and design prompts) raise code 16067 -> 16408, plan 17527 -> 17868 and design 12745 -> 12777 (measured 16407, 17867 and 12776).
   // NOTE: Code (16067) and plan (17260) ceilings reflect quality-bar.md compression (-299 B net in shared after restoring "partial failures and updates", +12 B), naming/comments and safe-DRY rules (+1174 B in code), and Shape/Prune updates (+280 B net in testing after restoring "for coverage", +24 B).
   assert.ok(
-    promptBytes("code") <= 16_067,
-    `code reviewer prompt exceeds 16067 budget`
+    promptBytes("code") <= 16_408,
+    `code reviewer prompt exceeds 16408 budget`
   );
   assert.ok(
-    promptBytes("plan") <= 17_527,
-    `plan reviewer prompt exceeds 17527 budget`
+    promptBytes("plan") <= 17_868,
+    `plan reviewer prompt exceeds 17868 budget`
   );
   // NOTE: 12734 covers the design altitude, severity, and advisory grounding-lead rules after consolidation.
   // NOTE: 12745 covers the design altitude, severity, and advisory grounding-lead rules after consolidation,
   // plus the quality-bar "requiring" restoration (+10 B over the formatter baseline).
   assert.ok(
-    promptBytes("design") <= 12_745,
-    `design reviewer prompt exceeds 12745 budget`
+    promptBytes("design") <= 12_777,
+    `design reviewer prompt exceeds 12777 budget`
   );
   const writer = templateBytes("writer-brief.md") + qualityBytes("writer");
   // NOTE: 11757 reflects writer-brief.md compression + post-GREEN self-clean (3048 -> 3138 B, +90 B) and quality-bar updates (-299 B net shared after "partial failures and updates" restoration, +1174 B code, +256 B net testing excluding Prune).

@@ -1125,9 +1125,9 @@ test("report prints the fixture identity, per-verb reading and every pack row on
     order.toSorted((a, b) => a - b)
   );
 
-  // NOTE: Ceiling on portable bytes (raw rendered bytes vary with temp roots and line endings); 2263 B covers the consumer-search sentence in the fix-review-lite objective (+140 B over 2123 B).
+  // NOTE: Ceiling on portable bytes (raw rendered bytes vary with temp roots and line endings); 2947 B covers the two bar slots (+341 B) and the fix-choice and Objective text (+343 B) over 2263 B.
   assert.ok(
-    rowFor(rows, "fix-review-lite brief").portable <= 2263,
+    rowFor(rows, "fix-review-lite brief").portable <= 2947,
     "fix-review-lite brief portable bytes stay within the ceiling"
   );
 
@@ -1361,6 +1361,7 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: I05 replaces `outside-review` in `implement.md`'s recovery table with phase-reason rows (inventory row 1) and trims recovery-table wording (+705 B net in `implement.md`; lines outside `## Interruption recovery` stay untouched per REQ-5), raising `design` (unconditional link) and `implement` by 705 B each vs I04 (`81,104` -> `81,809` and `76,720` -> `77,425`); `ask` (`30,031`) and `verify` (`29,907`) were already at those measured figures at `8054ac44` (removing the 6 B cushion left in I04's pin); `review` and `plan` are unchanged. Every verb stays below `BASELINE` (REQ-2 acceptance 2).
 // NOTE: The `ruling` fix choice adds the judging criteria in step 2 of `review-rules.md`, the `fix` text in `toolkit.md` and `, fix?` in the call table. `design` (`81,809` -> `82,160`), `review` (`52,775` -> `53,126`), `plan` (`72,495` -> `72,846`) and `implement` (`77,425` -> `77,776`) rise by 351 B; `ask` (`30,031` -> `30,037`) and `verify` (`29,907` -> `29,913`) by 6 B. Every verb stays below `BASELINE`.
 // NOTE: The step-back procedure (new `### Step-back procedure` section in `review-rules.md`, the `stepBack` and step-back outcome text in `toolkit.md`, the `user` outcome paragraph in `decision-frame.md`) is a new rule reached through the `recur` link and step 7. Measured with the section in place: `design` 84,165, `review` 54,841, `plan` 74,829, `implement` 79,491, `verify` 30,203; `ask` stays 30,037. Every verb stays below `BASELINE`.
+// NOTE: The shared quality-bar `Fix bar` and `New-mechanism bar` lines raise `design` 84,165 -> 84,475, `review` 54,841 -> 55,151, `plan` 74,829 -> 75,139 and `implement` 79,491 -> 79,801 (+310 B each in `distinct` and `workload`); `ask` and `verify` stay unchanged. Every verb stays below `BASELINE`.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
     distinct: 30_037,
@@ -1369,14 +1370,14 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 29_274,
   },
   design: {
-    distinct: 84_165,
-    workload: 84_165,
+    distinct: 84_475,
+    workload: 84_475,
     editableDistinct: 71_290,
     editableWorkload: 71_290,
   },
   review: {
-    distinct: 54_841,
-    workload: 54_841,
+    distinct: 55_151,
+    workload: 55_151,
     editableDistinct: 34_536,
     editableWorkload: 34_536,
   },
@@ -1387,14 +1388,14 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 26_597,
   },
   plan: {
-    distinct: 74_829,
-    workload: 74_829,
+    distinct: 75_139,
+    workload: 75_139,
     editableDistinct: 57_341,
     editableWorkload: 57_341,
   },
   implement: {
-    distinct: 79_491,
-    workload: 79_491,
+    distinct: 79_801,
+    workload: 79_801,
     editableDistinct: 62_579,
     editableWorkload: 62_579,
   },

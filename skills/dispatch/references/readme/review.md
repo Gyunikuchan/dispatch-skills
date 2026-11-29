@@ -12,7 +12,7 @@ In every review, your host agent adjudicates findings, applies accepted safe fix
 
 ### Proposed fixes and fix choices
 
-Each finding states the defect, and the reviewer's remedy appears as a **Proposed fix**. It is a proposal: your host may remove the defect another way. When your host accepts a finding, it records its fix choice with the ruling: `proposed` when the fix removes the cause for every failing state, is the smallest change that does so, sits at the right document layer and leaves each consumer holding, otherwise `alternative` with a reason. Dispatch refuses an accepted ruling without a fix choice and checks only that the choice is present. `diagnostics.md` counts the choices per review under Review health.
+Each finding states the defect, and the reviewer's remedy appears as a **Proposed fix**. It is a proposal: your host may remove the defect another way. When your host accepts a finding, it records its fix choice with the ruling: `proposed` when the fix meets the [fix bar](../templates/quality-bar.md#shared), otherwise `alternative` with a reason. Dispatch refuses an accepted ruling without a fix choice and checks only that the choice is present. `diagnostics.md` counts the choices per review under Review health.
 
 ### Stepping back when fixes keep causing findings
 

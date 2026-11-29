@@ -71,6 +71,10 @@ function compliantBar() {
     "- Precedence: precedence.",
     "<!-- for: all -->",
     "- Evidence: evidence.",
+    "<!-- for: code,plan,design,explorer -->",
+    "- Fix bar: fix bar.",
+    "<!-- for: code,plan,design,explorer -->",
+    "- New-mechanism bar: mechanism bar.",
     "<!-- for: writer,cleanup,verifier -->",
     "- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: code,plan,design -->",
@@ -150,6 +154,10 @@ function fencedBar() {
     "- Precedence: precedence.",
     "<!-- for: all -->",
     "- Evidence: evidence.",
+    "<!-- for: code,plan,design,explorer -->",
+    "- Fix bar: fix bar.",
+    "<!-- for: code,plan,design,explorer -->",
+    "- New-mechanism bar: mechanism bar.",
     "<!-- for: writer,cleanup,verifier -->",
     "- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: code,plan,design -->",
@@ -608,6 +616,32 @@ test("prompt: declared variables and body are extracted from the Markdown templa
 
   assert.deepEqual(variables, ["Name"]);
   assert.equal(fillTemplate(template, variables, { Name: "Ada" }), "Hi Ada");
+});
+
+test("fix bar: code, plan, design and explorer quality text carries both bar lines, and writer, cleanup and verifier text carries neither", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  const barLines = bar
+    .split("\n")
+    .filter((line) => /^- (?:Fix bar|New-mechanism bar):/u.test(line));
+
+  assert.equal(barLines.length, 2);
+
+  for (const consumer of ["code", "plan", "design", "explorer"] as const) {
+    const criteria = qualityCriteria(bar, consumer, 0, specStage).split("\n");
+
+    for (const line of barLines) {
+      assert.ok(criteria.includes(line), `${consumer} carries ${line}`);
+    }
+  }
+
+  for (const consumer of ["writer", "cleanup", "verifier"] as const) {
+    const criteria = qualityCriteria(bar, consumer, 0, specStage);
+
+    for (const line of barLines) {
+      assert.ok(!criteria.includes(line), `${consumer} omits ${line}`);
+    }
+  }
 });
 
 test("assembles prompt matching golden per review kind; design reviewer prompt asks contracts to name input producers", () => {

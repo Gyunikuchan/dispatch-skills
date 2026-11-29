@@ -2110,31 +2110,49 @@ test("review rules require governing evidence for a reversal", () => {
   );
 });
 
-test("review rules judge the proposed fix against four criteria, once, and leave mechanics to the fixer", () => {
+const shippedTexts = (directory: string): string[] =>
+  fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name);
+
+    return entry.isDirectory()
+      ? shippedTexts(file)
+      : [fs.readFileSync(file, "utf-8")];
+  });
+
+const occurrences = (texts: readonly string[], needle: string) =>
+  texts.reduce((total, text) => total + (text.split(needle).length - 1), 0);
+
+test("fix bar: review rules link the quality bar, and each fix-bar line and criterion phrase occurs once in it", () => {
   const rules = read(`${root}references/review-rules.md`);
   const scope = rules.split("## Rulings and fix scope")[1] ?? "";
 
   const step = scope.split("\n").find((line) => line.startsWith("2. "));
 
   assert.ok(step !== undefined, "step 2 exists");
-  assert.match(step, /proposed fix/u);
+  assert.match(step, /\[fix bar\]\(templates\/quality-bar\.md#shared\)/u);
   assert.match(step, /`fix: proposed`/u);
-  assert.match(step, /alternative: <reason>/u);
+  assert.match(step, /`fix: alternative: <reason>`/u);
   assert.match(step, /steps 4–6/u);
   assert.doesNotMatch(rules, /leave the fix shape to the fixer/u);
 
-  for (const criterion of [
-    /removes the cause for every failing state/gu,
-    /smallest change that does so/gu,
-    /right document layer/gu,
-    /each consumer of the touched text or code/gu,
-  ]) {
-    assert.equal(
-      [...rules.matchAll(criterion)].length,
-      1,
-      `${criterion.source} stated once in review-rules`
+  const bar = read(`${root}references/templates/quality-bar.md`);
+  const shipped = shippedTexts("skills");
+
+  for (const prefix of ["- Fix bar:", "- New-mechanism bar:"]) {
+    const line = defined(
+      bar.split("\n").find((text) => text.startsWith(prefix))
     );
-    assert.match(step, new RegExp(criterion.source, "u"));
+
+    assert.equal(occurrences(shipped, line), 1, `${prefix} line occurs once`);
+  }
+
+  for (const phrase of [
+    "removes the cause for every failing state",
+    "smallest change that does so",
+    "right document layer",
+    "each consumer of the touched text or code",
+  ]) {
+    assert.equal(occurrences(shipped, phrase), 1, `"${phrase}" occurs once`);
   }
 });
 

@@ -529,6 +529,10 @@ const assertEnvelope: (
   );
 };
 
+/** The one classifier of a ruling's `fix` choice; `validateRecord` alone checks its grammar. */
+export const isAlternativeFix = (fix: unknown): fix is string =>
+  typeof fix === "string" && fix.startsWith("alternative:");
+
 export function validateRecord(input: unknown, stored: true): LedgerRecord;
 export function validateRecord(
   input: unknown,

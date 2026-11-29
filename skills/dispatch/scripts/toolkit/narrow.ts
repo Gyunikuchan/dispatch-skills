@@ -76,3 +76,12 @@ export const stringMap = (value: unknown) => {
 
   return value;
 };
+
+/** The string items of an optional list field; a missing field or a non-string item drops out. */
+export const strings = (value: unknown, key: string) => {
+  const list: unknown = isRecord(value) ? value[key] : undefined;
+
+  return Array.isArray(list)
+    ? list.filter((item): item is string => typeof item === "string")
+    : [];
+};

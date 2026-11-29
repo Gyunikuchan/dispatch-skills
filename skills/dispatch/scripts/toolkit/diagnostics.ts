@@ -46,6 +46,7 @@ import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { isAlternativeFix } from "./records.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
@@ -272,10 +273,7 @@ const reviewChoiceFacts = (
   return [...reviews].flatMap(([review, { fixes, stepBacks }]) => {
     const choices = [...fixes.values()];
     const proposed = choices.filter((fix) => fix === "proposed").length;
-
-    const alternative = choices.filter(
-      (fix) => typeof fix === "string" && fix.startsWith("alternative:")
-    ).length;
+    const alternative = choices.filter(isAlternativeFix).length;
 
     return proposed + alternative + stepBacks.length
       ? [{ phase: keyOf(review), proposed, alternative, stepBacks }]

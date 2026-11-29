@@ -31,8 +31,9 @@ import type { Severity } from "./domain/types.ts";
 import { git, gitPaths } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import { safeRepoPath, within } from "./lint.ts";
-import { present } from "./narrow.ts";
+import { present, strings } from "./narrow.ts";
 import { clipBytes, ToolError } from "./output.ts";
+import { isAlternativeFix } from "./records.ts";
 import { line } from "./review-findings.ts";
 import {
   canonical,
@@ -99,6 +100,10 @@ const span = (citation: Citation) => {
 
 const list = (items: readonly string[]) =>
   items.length ? items.join("\n") : "- None.";
+
+// Each sub-line sits under its finding and clips on its own, so a long finding line never hides it.
+const subLine = (text: string, limit: number) =>
+  `\n${clipBytes(safeText(text), limit)}`;
 
 // Completed rounds of one review, newest first; a round without findings.json is still running.
 const completedRounds = (reviewDir: string) => {
@@ -201,32 +206,29 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       ? effectiveSeverity({ severity: stored }, history)
       : stored;
 
-    const rationale =
-      typeof ruling.data["rationale"] === "string"
-        ? ruling.data["rationale"]
-        : "";
+    // A nonblank fix choice is judged as text; only an alternative choice adds the whole defect.
+    const choice = ruling.data["fix"];
 
-    // Each alternate is its own indented line, so a long question line never hides a remedy.
-    const alternates = Array.isArray(finding["alternateFixes"])
-      ? finding["alternateFixes"].filter(
-          (fix): fix is string => typeof fix === "string"
-        )
-      : [];
+    const choiceLines =
+      typeof choice === "string" && choice.trim() !== ""
+        ? subLine(`  - Fix choice: ${line(choice)}`, 400) +
+          (isAlternativeFix(choice) && typeof finding["defect"] === "string"
+            ? subLine(`  - Defect: ${line(finding["defect"])}`, 1024)
+            : "")
+        : "";
 
     questions.push(
       clipBytes(
         safeText(
           `- ${line(id)} ${line(severity)} ${line(finding["locus"])}: ${line(finding["defect"])}` +
-            ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(rationale)}`
+            ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(ruling.data["rationale"])}`
         ),
         400
       ) +
-        alternates
-          .map(
-            (fix) =>
-              `\n${clipBytes(safeText(`  - Alternate fix: ${line(fix)}`), 400)}`
-          )
-          .join("")
+        strings(finding, "alternateFixes")
+          .map((fix) => subLine(`  - Alternate fix: ${line(fix)}`, 400))
+          .join("") +
+        choiceLines
     );
   }
 
@@ -509,7 +511,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       by: "orchestrator",
       key: noteKey,
       data: {
-        text: `kind ${kind}; raised <n>; confirmed <n>; rejected <id: evidence | none>; mode <explorer|inline>`,
+        text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>; mode <explorer|inline>`,
       },
     };
 
@@ -528,13 +530,17 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       "utf-8"
     );
 
-    const evidence = qualityCriteria(bar, "explorer", 0, specStage)
-      .split("\n")
-      .find((text) => text.startsWith("- Evidence:"));
+    const criteria = qualityCriteria(bar, "explorer", 0, specStage).split("\n");
 
-    if (evidence === undefined) {
-      throw new ToolError(2, "fault", "Quality bar has no Evidence line");
-    }
+    const barLine = (label: string) => {
+      const text = criteria.find((c) => c.startsWith(`- ${label}:`));
+
+      if (text === undefined) {
+        throw new ToolError(2, "fault", `Quality bar has no ${label} line`);
+      }
+
+      return text;
+    };
 
     const template = fs.readFileSync(
       path.join(
@@ -557,7 +563,9 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       withheld: list(withheld),
       consumerSearch,
       replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
-      evidence,
+      fixBar: barLine("Fix bar"),
+      mechanismBar: barLine("New-mechanism bar"),
+      evidence: barLine("Evidence"),
     };
 
     const text = fillSlots("fix-review-lite", template, slots);

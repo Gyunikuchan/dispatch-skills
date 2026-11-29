@@ -322,13 +322,13 @@ export const qualitySections = {
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
 const REQUIRED_TAGGED = {
-  code: 5,
+  code: 7,
   writer: 6,
-  plan: 5,
-  design: 4,
+  plan: 7,
+  design: 6,
   cleanup: 6,
   verifier: 4,
-  explorer: 3,
+  explorer: 5,
 } as const satisfies Record<QualityConsumer, number>;
 
 const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;

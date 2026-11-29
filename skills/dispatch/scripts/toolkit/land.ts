@@ -3,18 +3,10 @@ import { checkRun } from "./check.ts";
 import type { HandlerContext } from "./cli.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present, strings, textValue } from "./narrow.ts";
 import { stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import type { HandlerResult } from "./output.ts";
 import { completion, launches, submit, taskId } from "./writers.ts";
-
-const strings = (value: unknown, key: string) => {
-  const list: unknown = isRecord(value) ? value[key] : undefined;
-
-  return Array.isArray(list)
-    ? list.filter((item): item is string => typeof item === "string")
-    : [];
-};
 
 const checkRows = (value: unknown) => {
   const rows: unknown = isRecord(value) ? value["checks"] : undefined;

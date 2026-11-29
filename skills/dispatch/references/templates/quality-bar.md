@@ -24,6 +24,14 @@
 
 - Evidence: For external formats, limit claims to the sample inspected against the population and state its uncertainty. For absence claims, check the search method's exclusions (ignored paths, file types, generated output, dynamic dispatch) and cite direct evidence the host supports (index query, reference lookup, or exhaustive listing); else mark it unverified.
 - Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.
+
+<!-- for: code,plan,design,explorer -->
+
+- Fix bar: a fix removes the cause for every failing state, is the smallest change that does so, sits at the right document layer and leaves each consumer of the touched text or code holding.
+
+<!-- for: code,plan,design,explorer -->
+
+- New-mechanism bar: each state, branch, refusal, field or record a change adds states its failure, absent and unreadable states and their handling.
 - **intent** — Trace the ask to applicable REQs and DECs and verify each is served; map goals to requirements to changes, and state non-goals. Serve the requested users; catch misread asks, unmet needs, unstated assumptions, flawed premises, gold-plating, XY problems, conflicting constraints, and missing prerequisites without adding beyond the ask. Keep the existing format of rendered output unless a recorded user decision changes it. Route intent changes through the user gate.
 
 <!-- for: author -->
