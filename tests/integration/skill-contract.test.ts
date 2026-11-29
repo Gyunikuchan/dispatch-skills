@@ -2038,7 +2038,10 @@ test("verification record guidance names claims, corrections, target, the derive
 
   const template = read(`${root}references/templates/verifier-brief.md`);
   assert.match(template, /fail-at-base comparison/u);
-  assert.match(template, /When the host refuses the claims write/u);
+  assert.match(
+    template,
+    /When the host refuses the report or claims write, return the full report text or claims JSON inline/u
+  );
 });
 
 test("verify guide sets the assignment file, row ID lifecycle, gap closure, claims recovery, warnings and concern rulings by step", () => {
@@ -2451,9 +2454,8 @@ test("flow defect repairs state and verifier disposable and refused-write rules"
   );
   assert.match(
     brief,
-    /When the host refuses the report write, return the full report text/u
+    /When the host refuses the report or claims write, return the full report text or claims JSON inline\. A refused write needs no user ruling/u
   );
-  assert.match(brief, /A refused write needs no user ruling/u);
   const verify = read(`${root}references/verbs/verify.md`);
   assert.match(
     verify,
@@ -2732,6 +2734,56 @@ test("shipped SKILL.md and reference markdown name no retired verify spellings",
     hits,
     [],
     `retired verify spellings in shipped markdown: ${hits.join(", ")}`
+  );
+});
+
+const briefPart = (text: string, heading: string) =>
+  text.split(`\n## ${heading}\n`)[1]?.split(/\n## /u)[0] ?? "";
+
+test("verifier brief and verify prose cover screenshots, per-target claim IDs and the standalone summary", () => {
+  const brief = read(`${root}references/templates/verifier-brief.md`);
+
+  assert.match(
+    briefPart(brief, "Objective"),
+    /user-visible surface with screenshot tooling, save an image of each key state as its `evidence` \(several for distinct states\)\. Report missing capabilities, screenshot tooling and refused evidence writes included, as limits; install no tooling/u
+  );
+  assert.match(
+    briefPart(brief, "Grades"),
+    /written `evidence` artifact, else `not proved`/u
+  );
+  assert.match(briefPart(brief, "Report"), /no outcome and no claim table\./u);
+  assert.doesNotMatch(briefPart(brief, "Proof standards"), /screenshot/u);
+
+  const verify = read(`${root}references/verbs/verify.md`);
+
+  const step = (n: number) =>
+    verify.split(new RegExp(`\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
+
+  assert.match(
+    step(3),
+    /latest non-`no-op` verification record of the same target \(integration target: after the current opening\)\. A cycle of target `other` assigns all claims of that record again/u
+  );
+  assert.doesNotMatch(
+    step(3),
+    /latest integration-target verification record/u
+  );
+  assert.match(
+    step(5),
+    /rows it omits carry their grade \(integration target only\)/u
+  );
+  assert.match(
+    step(6),
+    /standalone run ends with `report render` \(another tree: `<session>\/verification-summary\.md`\)/u
+  );
+  assert.doesNotMatch(step(6), /\[[^\]]*report render[^\]]*\]\(/u);
+
+  const manual = read(`${root}references/readme/verify.md`);
+  assert.match(manual, /`Runtime Proof` section shows the claim table/u);
+  assert.match(manual, /embedded screenshots/u);
+  assert.match(manual, /`verification-summary\.md`/u);
+  assert.match(
+    manual,
+    /`report\.md` holds the verifier's notes and no outcome/u
   );
 });
 

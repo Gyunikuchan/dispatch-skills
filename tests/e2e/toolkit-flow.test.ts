@@ -7,6 +7,7 @@ import { describe, test } from "node:test";
 
 import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parsePlan } from "../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import {
@@ -1316,6 +1317,98 @@ test("CLI appends UTF-8 records from piped stdin", async () => {
       stored.map((row) => row.data),
       records.map((row) => row.data)
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("standalone verification summary renders through the CLI without a bound plan", async () => {
+  const f = await toolkitRepo();
+
+  try {
+    const located: unknown = initSession({
+      repositoryRoot: f.root,
+      sessionId: "standalone",
+      sessionTitle: "standalone",
+      now: new Date("2026-10-23T00:02:00Z"),
+    });
+
+    assert.ok(isRecord(located) && isString(located["path"]));
+
+    const session = located["path"];
+
+    const put = (relative: string, body: string) => {
+      fs.mkdirSync(path.dirname(path.join(session, relative)), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(session, relative), body);
+    };
+
+    put("verification/report.md", "# Report\n");
+    put("verification/1/login.png", "png");
+    put(
+      "verification/1/claims.json",
+      JSON.stringify({
+        rows: [
+          {
+            id: "A1",
+            req: "REQ-1",
+            claim: "login reaches dashboard",
+            grade: "observed",
+            action: "submitted the form",
+            observed: "dashboard shown",
+            evidence: ["verification/1/login.png"],
+          },
+        ],
+      })
+    );
+    await appendRecord(
+      session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification",
+          cycle: 1,
+          outcome: "proved",
+          head: "a".repeat(40),
+          reason: "named revision",
+          open: [],
+          report: "verification/report.md",
+          claims: ["verification/1/claims.json"],
+          target: "other",
+        },
+      },
+      f.deps
+    );
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.resolve("skills/dispatch/scripts/toolkit/cli.ts"),
+        "report",
+        "render",
+        "--session",
+        session,
+      ],
+      { encoding: "utf-8", windowsHide: true }
+    );
+
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+
+    const summary = fs.readFileSync(
+      path.join(session, "verification-summary.md"),
+      "utf-8"
+    );
+
+    assert.ok(summary.startsWith("# Verification summary\n"), summary);
+    assert.ok(
+      summary.includes(
+        "| A1 | REQ-1 | login reaches dashboard | observed | submitted the form → dashboard shown | 1 | ![login.png](verification/1/login.png) |  |"
+      ),
+      summary
+    );
+    assert.ok(fs.existsSync(path.join(session, "verification/1/login.png")));
   } finally {
     f.cleanup();
   }

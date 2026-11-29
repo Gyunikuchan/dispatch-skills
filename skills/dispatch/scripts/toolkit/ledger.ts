@@ -573,9 +573,9 @@ const specIdentity = (
   return { specHash: read.hash, gaps };
 };
 
-const CONCERN_SUBJECT = /^concern:(?<cycle>[1-9]\d*):(?<id>C[1-9]\d*)$/u;
+export const CONCERN_SUBJECT = /^concern:(?<cycle>[1-9]\d*):(?<id>C[1-9]\d*)$/u;
 
-const CONCERN_RULINGS = new Set([
+export const CONCERN_RULINGS = new Set([
   "accepted",
   "rejected",
   "duplicate",

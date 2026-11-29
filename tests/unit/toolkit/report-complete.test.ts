@@ -1016,3 +1016,108 @@ test("report complete warns on missing host retro only when diagnostics are enab
     f.cleanup();
   }
 });
+
+// SECTION: standalone summary
+const putSessionFile = (
+  f: ReturnType<typeof sessionFixture>,
+  relative: string,
+  body: string
+) => {
+  const file = path.join(f.session, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+};
+
+// A verification record of another tree with one inspected claim.
+const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
+  putSessionFile(f, "verification/report.md", "# Report\n");
+  putSessionFile(
+    f,
+    "verification/1/claims.json",
+    JSON.stringify({
+      rows: [
+        {
+          id: "B1",
+          req: "REQ-2",
+          claim: "named revision claim",
+          grade: "inspected",
+          source: ["docs/a.md"],
+        },
+      ],
+    })
+  );
+  await append(f, {
+    kind: "integrate",
+    by: "orchestrator",
+    data: {
+      phase: "verification",
+      cycle: 1,
+      outcome: "partial",
+      head: HEAD_A,
+      reason: "named revision",
+      open: [],
+      report: "verification/report.md",
+      claims: ["verification/1/claims.json"],
+      target: "other",
+    },
+  });
+};
+
+test("report complete standalone summary keeps its lint-errors refusal without a bound plan", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skillRoot = path.join(f.root, "isolated-skill");
+    fs.mkdirSync(skillRoot);
+    f.deps.skillRoot = skillRoot;
+    await appendOtherTree(f);
+
+    const result = await invoke(f, "report", "complete");
+    assert.equal(result.exit, 4);
+    assert.equal(result.output.reason, "lint-errors");
+    assert.equal(
+      fs.existsSync(path.join(f.session, "verification-summary.md")),
+      false
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report complete standalone summary writes the summary and returns summaryPath only with an other-tree record", async () => {
+  const f = await fixture(1);
+
+  try {
+    await integrate(f, gitState(f.session));
+    await evidenceForPlan(f, TREE_A);
+    await deliver(f, HEAD_A);
+
+    const summaryFile = path.join(f.session, "verification-summary.md");
+
+    const plain = await invoke(f, "report", "complete");
+    assert.equal(plain.exit, 0, plain.output.summary);
+    assert.equal(fs.existsSync(summaryFile), false);
+    assert.equal(
+      readJson(
+        defined(plain.output.path),
+        withFields({ summaryPath: optional(text) })
+      ).summaryPath,
+      undefined
+    );
+
+    await appendOtherTree(f);
+
+    const result = await invoke(f, "report", "complete");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.equal(
+      readJson(
+        defined(result.output.path),
+        withFields({ summaryPath: optional(text) })
+      ).summaryPath,
+      "verification-summary.md"
+    );
+    assert.ok(fs.readFileSync(summaryFile, "utf-8").includes("| B1 | REQ-2 |"));
+  } finally {
+    f.cleanup();
+  }
+});

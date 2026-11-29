@@ -67,7 +67,32 @@ See [plan visuals](<relative href>#at-a-glance).
 
 ## Runtime Proof
 
-Not recorded.
+- **Outcome:** <outcome> (cycle <n>)
+- **HEAD:** `<full HEAD>`[ plus uncommitted changes]
+- **Reason:** <reason>
+- **Spec:** `<spec path>` · <12-character hash>
+- **Report:** [<report>](<relative href>)
+
+| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| <ID> | <REQ> | <claim> | <grade> | <action → observed, reason or issue> | <n> | ![<name>](<relative href>) | `<citation>` |
+
+- **Limits:**
+  - cycle <n>: <limit>
+- **Concerns:**
+  - <ID> (cycle <n>): <questions>. Evidence: <evidence>. Alternative: <alternative>. Disposition: <ruling — rationale | none>
+- **Warnings:**
+  - <warning>
+- **Later no-op records:**
+  - cycle <n>: <reason>
+- Fix `<commit>`: <reason>
+
+<details>
+<summary>Artifacts (<n>)</summary>
+
+- [<artifact>](<relative href>)
+
+</details>
 
 ## Deviations & Follow-ups
 
@@ -130,7 +155,7 @@ Not recorded.
 - Review Focus: after Risk, list open escalations, deferred rulings and escalations, open findings, manual/waived/missing criteria, review fixes marked verified but not re-reviewed or not verified, unplanned paths, rejected MUST/SHOULD findings, downgraded findings, and intent-class edits as one-line pointers to their owning sections. Keep authored `focus` bullets with evidence links. When no derived item applies, state on the Risk line that delivery matched the plan and all criteria are verified.
 - Behaviour Changes: give each task its `### T<n> — <task title>` heading and one visible Task Map outcome linked to its plan task, followed by a label-free `<details>` block with compact `path · action` lines. Do not add per-file headings or repeat task titles. Put unplanned paths under Unplanned changes; omit empty entries.
 - Verification: show one status line. Keep Manual, Waived and Missing criteria visible outside `<details>`; omit empty subsections. Keep verified evidence in the Appendix.
-- Runtime Proof: list the outcome, proved HEAD, reason, evidence links and later fixes.
+- Runtime Proof: show the latest non-`no-op` integration verification record (else the latest record) with its claim table in stored order; embed image evidence and link other evidence. Write `- **Limits:** none` for no limits; omit empty Concerns, Warnings, Later no-op and Fix lines, and the Artifacts block when it holds none; `No claim rows recorded.` replaces a rowless table; `Not recorded.` replaces the section when no integration record exists. Records of another tree (`target: other`) give the same section in `<session>/verification-summary.md`, not here.
 - Deviations & Follow-ups: show open escalations, deferred rulings and deferred escalations first. Collapse recorded edits with diff references, unplanned paths, and review fixes with their status under Deviations when present. Use `None.` when both lists are empty.
 - Review Findings & Resolutions: show the summary and coverage outside details. Collapse rows and round links under Findings table when rows exist. With no rows, keep round links or the no-review message visible.
 - Appendix: keep verified evidence, user-attributed records and quotes, and provenance with linked spec, plan and bound design paths, 12-character hashes, and integration source/ref. Keep wrapper tags on separate lines with blank lines after the opening tag and before the closing tag.

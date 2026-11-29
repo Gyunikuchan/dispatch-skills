@@ -4,11 +4,11 @@ Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPat
 
 ## Objective
 
-Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context chooses the methods; examples (none required) are API calls, browser checks and CLI runs in disposable repositories. Apply any verification guidance in host rule files. Do not build substantial new tooling or applications; stop when further proof adds little confidence. Where a base run is cheap, you may add a fail-at-base comparison (fails on `{{base}}`, passes on the verified revision). When `test edits permitted`, apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer that give confidence in the verified solution, leaving suite pruning to post-integration test cleanup.
+Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context and verification guidance in host rule files choose the methods, for example API calls, browser checks and CLI runs. Build no substantial tooling or apps; stop when more proof adds little confidence. Where a base run is cheap, you may add a fail-at-base comparison (fails on `{{base}}`, passes on the verified revision). When `test edits permitted`, apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer, leaving suite pruning to post-integration test cleanup.
 
-Unless `{{focus}}` says `checks passed`, find the repository's own test command from host rule files and repository conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun those commands: grade the claims they cover `tested` and cite their evidence in `{{checkEvidenceDir}}`. Report missing capabilities as limits; do not install tooling.
+Unless `{{focus}}` says `checks passed`, find the repository's test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun them: grade the claims they cover `tested` and cite their evidence in `{{checkEvidenceDir}}`. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence` (several for distinct states). Report missing capabilities, screenshot tooling and refused evidence writes included, as limits; install no tooling.
 
-Grade each assigned claim under its `id`, `req` and unchanged `claim` text; with `none`, choose claims that cover each spec REQ and give each an `id` of `A<cycle>.<k>`, where `<k>` starts at 1 and continues within the cycle. Add a proportionate row beyond the assigned list with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome); it is not an issue or a limit. Report each in `concerns` with `id` `C<n>`, `questions`, `evidence` and `alternative`.
+Grade each assigned claim under its `id`, `req` and unchanged `claim` text; with `none`, choose claims that cover each spec REQ and give each an `id` of `A<cycle>.<k>`, where `<k>` counts from 1 within the cycle. Add a proportionate extra row with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome); it is not an issue or a limit. Report each in `concerns` with `id` `C<n>`, `questions`, `evidence` and `alternative`.
 
 ## Proof standards
 
@@ -29,7 +29,7 @@ Obtain recorded user approval through the orchestrator before changing persisten
 
 Give each claim one grade:
 
-- `observed`: you drove the real behaviour. Requires `action`, `observed` and an `evidence` artifact.
+- `observed`: you drove the real behaviour. Requires `action`, `observed` and a written `evidence` artifact, else `not proved`.
 - `tested`: a test or check covers it; rerunning a test alone is `tested`, never `observed`. Requires `evidence` or `source`.
 - `inspected`: you read source or configuration; nothing ran. Requires `source`.
 - `not proved`: not attempted, declined or blocked. Requires `reason`.
@@ -41,7 +41,7 @@ Give each claim one grade:
 
 ## Report
 
-Write `{{evidenceDir}}/report.md` with method, issues `V<n>` with expected, observed, reproduction and evidence, limits, each concern as in `concerns` and pending approval requests; state no outcome. When the host refuses the report write, return the full report text. When the host refuses the claims write, return the claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{evidenceDir}}/<n>/`, where `<n>` is the cycle number from the focus. Give each artifact a new path. If a report exists, append `## Cycle <n>` and leave earlier content unchanged. Continue issue numbering within the cycle.
+Write `{{evidenceDir}}/report.md` with method, issues `V<n>` with expected, observed, reproduction and evidence, limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{evidenceDir}}/<n>/`, `<n>` being the focus cycle. Give each artifact a new path. If a report exists, append `## Cycle <n>` and leave earlier content unchanged. Continue issue numbering within the cycle.
 
 Write claims to `{{evidenceDir}}/<n>/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/<n>/a.json"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, a `req` and its grade's fields. `evidence`: session-relative files or HTTPS links; `source`: `path:<n>-<m>` citations. Add no other keys but `added`.
 

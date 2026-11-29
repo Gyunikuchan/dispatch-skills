@@ -23,6 +23,7 @@ import {
   flag,
   listOf,
   nullable,
+  numeric,
   optional,
   parseJson,
   readJson,
@@ -843,7 +844,11 @@ test("review fix status: no current verification leaves the fix not verified", a
       defined(result.output.path),
       withFields({
         reviewFixes: listOf(
-          withFields({ commit: jsonText, metadata: anything, status: jsonText })
+          withFields({
+            commit: jsonText,
+            metadata: anything,
+            status: jsonText,
+          })
         ),
         reviewedCodeBaseline: optional(jsonText),
       })
@@ -1688,10 +1693,17 @@ test("report render shows runtime proof", async () => {
     );
     assert.ok(first.includes("- **Reason:** exercised"));
     assert.ok(
-      first.includes("- [verification/report.md](verification/report.md)")
+      first.includes(
+        "- **Report:** [verification/report.md](verification/report.md)"
+      )
     );
     assert.ok(
       first.includes("- [verification/proof.png](verification/proof.png)")
+    );
+    assert.ok(
+      first.includes(
+        "| C1 | REQ-1 | flow works | observed | ran the flow → it worked | 1 | ![proof.png](verification/proof.png) |  |"
+      )
     );
     const cleanupCommit = "f".repeat(40);
     await add({
@@ -1729,7 +1741,9 @@ test("report render shows runtime proof", async () => {
     assert.ok(text.includes(`- **HEAD:** \`${TREE}\``));
     assert.ok(text.includes("- **Reason:** limited"));
     assert.ok(
-      text.includes("- [verification/report.md](verification/report.md)")
+      text.includes(
+        "- **Report:** [verification/report.md](verification/report.md)"
+      )
     );
     assert.ok(
       text.includes(
@@ -1816,7 +1830,9 @@ test("report render reads integration proof past an other-target record", async 
     assert.ok(text.includes(`- **HEAD:** \`${HEAD}\``));
     assert.ok(text.includes("- **Reason:** exercised"));
     assert.ok(
-      text.includes("- [verification/report.md](verification/report.md)")
+      text.includes(
+        "- **Report:** [verification/report.md](verification/report.md)"
+      )
     );
     assert.ok(
       text.includes("- [verification/proof.png](verification/proof.png)")
@@ -2029,4 +2045,711 @@ test("reportFacts reports missing after a later failure on the same tree", async
   } finally {
     f.cleanup();
   }
+});
+
+// SECTION: proof section
+type ProofFixture = Awaited<ReturnType<typeof fixture>>;
+
+type Fixture = ReturnType<typeof sessionFixture>;
+
+const SPEC = "docs/verified.spec.md";
+
+// A spec needs REQ identifiers in sequence, so REQ-3 means three requirements.
+const specSource = (count: number) =>
+  [
+    "# Spec",
+    "## At a Glance",
+    "- What: it works.",
+    "## Intent & Problem",
+    "- Users need it.",
+    "## Background",
+    "- Notes.",
+    "## Requirements",
+    ...Array.from({ length: count }, (_unused, index) => [
+      `### REQ-${index + 1} — Title ${index + 1}`,
+      "- Acceptance: it works.",
+    ]).flat(),
+    "## Non-goals",
+    "- None.",
+    "## Constraints",
+    "- None.",
+    "## Decisions",
+    "### DEC-1 — Choice",
+    "- Choice: yes.",
+    "## Discussion Record",
+    "- None.",
+    "## Open Questions",
+    "- None.",
+    "",
+  ].join("\n");
+
+const putRoot = (f: Fixture, relative: string, body: string) => {
+  const file = path.join(f.root, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+};
+
+const putSession = (f: Fixture, relative: string, body: unknown = "x") => {
+  const file = path.join(f.session, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    typeof body === "string" ? body : JSON.stringify(body)
+  );
+};
+
+const inspectedRow = (id: string, req: string, extra: JsonObject = {}) => ({
+  id,
+  req,
+  claim: `claim ${id}`,
+  grade: "inspected",
+  source: ["docs/a.md"],
+  ...extra,
+});
+
+const notProvedRow = (id: string, req: string, extra: JsonObject = {}) => ({
+  id,
+  req,
+  claim: `claim ${id}`,
+  grade: "not proved",
+  reason: "declined by user",
+  ...extra,
+});
+
+const observedRow = (id: string, req: string) => ({
+  id,
+  req,
+  claim: `claim ${id}`,
+  grade: "observed",
+  action: "ran the flow",
+  observed: "it worked",
+  evidence: ["verification/proof.png"],
+});
+
+const CONCERN = {
+  id: "C1",
+  questions: "claim A2 cannot fail",
+  evidence: "check.json shows it passes",
+  alternative: "grade A2 against the exit code",
+};
+
+// The record names the claims document of its cycle when one is given.
+const addVerification = async (
+  f: Fixture,
+  cycle: number,
+  document: JsonObject | undefined,
+  data: JsonObject = {}
+) => {
+  if (document !== undefined) {
+    putSession(f, `verification/${cycle}/claims.json`, document);
+  }
+
+  return await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle,
+        outcome: "partial",
+        head: HEAD,
+        reason: `cycle ${cycle} reason`,
+        open: [],
+        report: "verification/report.md",
+        ...(document !== undefined && {
+          claims: [`verification/${cycle}/claims.json`],
+        }),
+        ...data,
+      },
+    },
+    f.deps
+  );
+};
+
+const addNoOp = async (f: Fixture, cycle: number, data: JsonObject = {}) =>
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle,
+        outcome: "no-op",
+        head: HEAD,
+        reason: `no verifier at cycle ${cycle}`,
+        open: [],
+        ...data,
+      },
+    },
+    f.deps
+  );
+
+const addOther = async (
+  f: Fixture,
+  cycle: number,
+  rows: JsonObject[] | undefined,
+  data: JsonObject = {}
+) =>
+  rows === undefined
+    ? await addNoOp(f, cycle, { target: "other", ...data })
+    : await addVerification(f, cycle, { rows }, { target: "other", ...data });
+
+const addRuling = async (
+  f: Fixture,
+  subject: string,
+  value: string,
+  rationale = "checked against the evidence"
+) =>
+  await appendRecord(
+    f.session,
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: `ruling:${subject}:${value}`,
+      data: { subject, ruling: value, rationale },
+    },
+    f.deps
+  );
+
+const withProof = async (body: (f: ProofFixture) => Promise<void>) => {
+  const f = await fixture();
+
+  try {
+    await completeFixture(f);
+    putSession(f, "verification/report.md", "# Report\n");
+    putSession(f, "verification/proof.png", "png");
+    await body(f);
+  } finally {
+    f.cleanup();
+  }
+};
+
+const readOutput = (f: Fixture, name: string) => {
+  const file = path.join(f.session, name);
+
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : undefined;
+};
+
+const renderReport = async (f: Fixture) => {
+  const result = await invoke(f, "report", "render");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  return {
+    result,
+    walkthrough: readOutput(f, "report.walkthrough.md"),
+    summary: readOutput(f, "verification-summary.md"),
+  };
+};
+
+const runtimeProofOf = (walkthrough: string | undefined) => {
+  const text = defined(walkthrough);
+
+  return text.slice(
+    text.indexOf("## Runtime Proof"),
+    text.indexOf("## Deviations & Follow-ups")
+  );
+};
+
+const renderedProof = async (f: Fixture) => {
+  const { walkthrough } = await renderReport(f);
+
+  return runtimeProofOf(walkthrough);
+};
+
+const warningLines = (rendered: string) => {
+  const lines = rendered.split("\n");
+  const start = lines.indexOf("- **Warnings:**");
+
+  if (start === -1) {
+    return [];
+  }
+
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((entry) => !entry.startsWith("  - "));
+
+  return rest
+    .slice(0, end === -1 ? undefined : end)
+    .map((entry) => entry.slice(4));
+};
+
+test("report render proof section shows the latest table past a later no-op record and an other-tree record", async () => {
+  await withProof(async (f) => {
+    await addVerification(f, 1, {
+      rows: [observedRow("A1", "REQ-1"), inspectedRow("A2", "REQ-3")],
+      limits: ["no browser"],
+    });
+    await addVerification(f, 2, {
+      rows: [notProvedRow("A2.1", "REQ-4", { added: true })],
+    });
+    await addNoOp(f, 3);
+
+    const proof = await renderedProof(f);
+
+    assert.ok(proof.includes("- **Outcome:** partial (cycle 2)"), proof);
+    assert.ok(!proof.includes("no-op (cycle"), proof);
+    assert.ok(
+      proof.includes(
+        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | ![proof.png](verification/proof.png) |  |"
+      ),
+      proof
+    );
+    assert.ok(
+      proof.includes(
+        "| A2 | REQ-3 | claim A2 | inspected |  | 1 |  | `docs/a.md` |"
+      ),
+      proof
+    );
+    assert.ok(
+      proof.includes(
+        "| A2.1 (added) | REQ-4 | claim A2.1 | not proved | declined by user | 2 |  |  |"
+      ),
+      proof
+    );
+    assert.ok(proof.includes("- **Limits:**\n  - cycle 1: no browser"), proof);
+    assert.ok(
+      proof.includes(
+        "- **Later no-op records:**\n  - cycle 3: no verifier at cycle 3"
+      ),
+      proof
+    );
+
+    await addVerification(
+      f,
+      4,
+      { rows: [observedRow("B1", "REQ-9")] },
+      { target: "other", outcome: "proved", reason: "named revision" }
+    );
+
+    assert.equal(await renderedProof(f), proof);
+  });
+});
+
+test("report render proof section marks no-op only and rowless records", async () => {
+  await withProof(async (f) => {
+    await addNoOp(f, 1);
+
+    const noOp = await renderedProof(f);
+    assert.ok(noOp.includes("- **Outcome:** no-op (cycle 1)"), noOp);
+    assert.ok(noOp.includes("\nNo claim rows recorded.\n"), noOp);
+    assert.ok(!noOp.includes("Later no-op records"), noOp);
+
+    await addVerification(f, 2, undefined, { open: ["2:V1"] });
+
+    const rowless = await renderedProof(f);
+    assert.ok(rowless.includes("- **Outcome:** partial (cycle 2)"), rowless);
+    assert.ok(rowless.includes("\nNo claim rows recorded.\n"), rowless);
+    assert.ok(
+      warningLines(rowless).includes("cycle 2 holds no claim row of its own"),
+      rowless
+    );
+  });
+});
+
+test("report render proof section keeps the report link and fix lines and groups artifact links in one details block", async () => {
+  await withProof(async (f) => {
+    putSession(f, "verification/2/a.json", "{}");
+    await addVerification(
+      f,
+      1,
+      { rows: [observedRow("A1", "REQ-1")] },
+      { outcome: "proved", artifacts: ["verification/2/a.json"] }
+    );
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        data: { phase: "fix", commit: TREE, reason: "repair" },
+      },
+      f.deps
+    );
+
+    const proof = await renderedProof(f);
+
+    assert.ok(
+      proof.includes(
+        "- **Report:** [verification/report.md](verification/report.md)"
+      ),
+      proof
+    );
+    assert.ok(
+      proof.includes(
+        "<details>\n<summary>Artifacts (1)</summary>\n\n- [verification/2/a.json](verification/2/a.json)\n\n</details>"
+      ),
+      proof
+    );
+    assert.ok(proof.includes(`- Fix \`${TREE}\`: repair`), proof);
+  });
+});
+
+// SECTION: proof warnings
+test("report render proof warnings list gaps, a reported concern and concern rulings with dispositions", async () => {
+  await withProof(async (f) => {
+    putRoot(f, SPEC, specSource(3));
+    await addVerification(
+      f,
+      1,
+      { rows: [inspectedRow("A1", "REQ-1")], concerns: [CONCERN, CONCERN] },
+      { spec: SPEC }
+    );
+    await addRuling(f, "concern:1:C1", "deferred", "later");
+    await addRuling(f, "concern:1:C1", "accepted", "agreed");
+    await addRuling(f, "concern:1:C2", "unaffected");
+    await addRuling(f, "concern:9:C1", "accepted");
+
+    const proof = await renderedProof(f);
+
+    assert.ok(
+      proof.includes("- **Spec:** `docs/verified.spec.md` · sha256:"),
+      proof
+    );
+    assert.deepEqual(warningLines(proof), [
+      "REQ-2 has no row (gap)",
+      "REQ-3 has no row (gap)",
+      "concern 1:C2 reported as C1",
+      "concern ruling unaffected on concern:1:C2 is not accepted, rejected, duplicate or deferred",
+      "concern subject concern:9:C1 matches no stored concern",
+    ]);
+
+    const text =
+      "claim A2 cannot fail. Evidence: check.json shows it passes. Alternative: grade A2 against the exit code.";
+
+    assert.ok(
+      proof.includes(
+        `  - C1 (cycle 1): ${text} Disposition: accepted — agreed`
+      ),
+      proof
+    );
+    assert.ok(
+      proof.includes(`  - C2 (cycle 1): ${text} Disposition: none`),
+      proof
+    );
+  });
+});
+
+test("report render proof warnings keep an accepted disposition after a later unlisted ruling", async () => {
+  await withProof(async (f) => {
+    await addVerification(f, 1, {
+      rows: [inspectedRow("A1", "REQ-1")],
+      concerns: [CONCERN],
+    });
+    await addRuling(f, "concern:1:C1", "accepted", "agreed");
+    await addRuling(f, "concern:1:C1", "unaffected");
+
+    const proof = await renderedProof(f);
+
+    assert.ok(proof.includes("Disposition: accepted — agreed"), proof);
+    assert.deepEqual(warningLines(proof), [
+      "no spec named; REQ gaps not computed",
+      "concern ruling unaffected on concern:1:C1 is not accepted, rejected, duplicate or deferred",
+    ]);
+  });
+});
+
+test("report render proof warnings name each spec form and stay silent for a no-op record that stores a spec hash only", async () => {
+  const warningsOf = async (data: JsonObject, noOp = false) => {
+    let warnings: string[] = [];
+
+    await withProof(async (f) => {
+      putRoot(f, SPEC, specSource(1));
+
+      await (noOp
+        ? addNoOp(f, 1, data)
+        : addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] }, data));
+
+      warnings = warningLines(await renderedProof(f));
+    });
+
+    return warnings;
+  };
+
+  assert.deepEqual(await warningsOf({}), [
+    "no spec named; REQ gaps not computed",
+  ]);
+  assert.deepEqual(await warningsOf({ spec: SPEC }), []);
+  assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }), [
+    "spec brief.spec.md has no readable REQ list; REQ gaps not computed",
+  ]);
+  assert.deepEqual(await warningsOf({ spec: "missing.spec.md" }), [
+    "spec missing.spec.md cannot be read; REQ gaps not computed",
+  ]);
+  assert.deepEqual(await warningsOf({ spec: "brief.spec.md" }, true), []);
+  assert.deepEqual(await warningsOf({ spec: "missing.spec.md" }, true), [
+    "spec missing.spec.md cannot be read; REQ gaps not computed",
+  ]);
+  assert.deepEqual(await warningsOf({}, true), [
+    "no spec named; REQ gaps not computed",
+  ]);
+});
+
+test("report render proof warnings judge concern rulings per output and join concerns of either target", async () => {
+  await withProof(async (f) => {
+    await addVerification(f, 1, {
+      rows: [inspectedRow("A1", "REQ-1")],
+      concerns: [CONCERN],
+    });
+    await addVerification(
+      f,
+      3,
+      { rows: [inspectedRow("B2", "REQ-1")], concerns: [CONCERN, CONCERN] },
+      { target: "other" }
+    );
+    await addOther(f, 4, [inspectedRow("B3", "REQ-1")]);
+    await addRuling(f, "concern:1:C1", "unaffected");
+    await addRuling(f, "concern:3:C1", "unaffected");
+    await addRuling(f, "concern:3:C2", "accepted", "agreed");
+    await addRuling(f, "concern:8:C1", "accepted");
+
+    const { walkthrough, summary } = await renderReport(f);
+
+    // A concern of either target is not unmatched in any output; an unlisted value warns only in the output of the kind that stores the concern.
+    assert.deepEqual(warningLines(runtimeProofOf(walkthrough)), [
+      "no spec named; REQ gaps not computed",
+      "concern ruling unaffected on concern:1:C1 is not accepted, rejected, duplicate or deferred",
+      "concern subject concern:8:C1 matches no stored concern",
+    ]);
+    // The concerns sit in an older record of the kind that the latest record does not show.
+    assert.deepEqual(warningLines(defined(summary)), [
+      "no spec named; REQ gaps not computed",
+      "concern 3:C2 reported as C1",
+      "concern ruling unaffected on concern:3:C1 is not accepted, rejected, duplicate or deferred",
+      "concern subject concern:8:C1 matches no stored concern",
+    ]);
+  });
+});
+
+// SECTION: standalone summary
+const unboundFixture = async (bind?: JsonObject) => {
+  const f = sessionFixture({ memory: true });
+  const skillRoot = path.join(f.root, "isolated-skill");
+  fs.mkdirSync(skillRoot);
+  f.deps.skillRoot = skillRoot;
+  putSession(f, "verification/report.md", "# Report\n");
+  putSession(f, "verification/proof.png", "png");
+
+  if (bind !== undefined) {
+    // A bind record names contained existing files.
+    for (const named of Object.values(bind)) {
+      if (typeof named === "string") {
+        putRoot(f, named, "# Named\n");
+      }
+    }
+
+    await appendRecord(
+      f.session,
+      { kind: "bind", by: "tool", key: "bind:unbound", data: bind },
+      f.deps
+    );
+  }
+
+  return f;
+};
+
+// Every relative destination in the file must resolve to an existing file from the session root.
+const assertLinksResolve = (f: Fixture, text: string) => {
+  const destinations = [
+    ...text.matchAll(/\]\((?<destination>[^)\s]+)\)/gu),
+  ].map((match) => defined(match.groups?.["destination"]));
+
+  assert.ok(destinations.length > 0);
+
+  for (const destination of destinations) {
+    if (!destination.startsWith("https://")) {
+      const relative = destination.split("/").map(decodeURIComponent);
+
+      assert.ok(
+        fs.existsSync(path.join(f.session, ...relative)),
+        `dangling ${destination}`
+      );
+    }
+  }
+};
+
+test("report render standalone summary writes only the summary without a bound plan", async () => {
+  const f = await unboundFixture();
+
+  try {
+    await addOther(f, 1, [observedRow("A1", "REQ-1")], {
+      outcome: "proved",
+      artifacts: ["verification/proof.png"],
+    });
+
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.deepEqual(
+      readJson(
+        defined(result.output.path),
+        withFields({
+          path: jsonText,
+          target: jsonText,
+          cycle: numeric,
+          outcome: jsonText,
+        })
+      ),
+      {
+        path: "verification-summary.md",
+        target: "other",
+        cycle: 1,
+        outcome: "proved",
+      }
+    );
+
+    const summary = defined(readOutput(f, "verification-summary.md"));
+
+    assert.ok(
+      summary.startsWith(
+        "# Verification summary\n\n- **Target:** other tree (working tree or named revision)\n"
+      ),
+      summary
+    );
+    assert.ok(
+      summary.includes(
+        "| A1 | REQ-1 | claim A1 | observed | ran the flow → it worked | 1 | ![proof.png](verification/proof.png) |  |"
+      ),
+      summary
+    );
+    assertLinksResolve(f, summary);
+    assert.deepEqual(
+      fs
+        .readdirSync(f.session)
+        .filter((name) => name.endsWith(".walkthrough.md")),
+      []
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render standalone summary lists later no-op records and shows a lone no-op without rows", async () => {
+  const f = await unboundFixture();
+
+  try {
+    await addOther(f, 1, undefined, { reason: "no launch" });
+    await invoke(f, "report", "render");
+
+    const only = defined(readOutput(f, "verification-summary.md"));
+    assert.ok(only.includes("- **Outcome:** no-op (cycle 1)"), only);
+    assert.ok(only.includes("\nNo claim rows recorded.\n"), only);
+    assert.ok(!only.includes("Later no-op records"), only);
+
+    await addOther(f, 2, [inspectedRow("A1", "REQ-1")]);
+    await addOther(f, 3, undefined, { reason: "skipped again" });
+    await invoke(f, "report", "render");
+
+    const later = defined(readOutput(f, "verification-summary.md"));
+    assert.ok(later.includes("- **Outcome:** partial (cycle 2)"), later);
+    assert.ok(later.includes("| A1 | REQ-1 | claim A1 |"), later);
+    assert.ok(
+      later.includes("- **Later no-op records:**\n  - cycle 3: skipped again"),
+      later
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render standalone summary refuses without a bound plan and without a record of another tree", async () => {
+  for (const withRecord of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await unboundFixture();
+
+    try {
+      if (withRecord) {
+        // A record without a target reads as an integration record and gives no summary.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await invoke(f, "report", "render");
+      assert.equal(result.exit, 4);
+      assert.equal(result.output.reason, "lint-errors");
+      assert.match(
+        result.output.summary,
+        /No bound plan and no verification record of another tree/u
+      );
+      assert.equal(readOutput(f, "verification-summary.md"), undefined);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("report render standalone summary treats a bind record without a plan as unbound", async () => {
+  const f = await unboundFixture({
+    spec: "brief.spec.md",
+    design: "brief.design.md",
+  });
+
+  try {
+    await addOther(f, 1, [inspectedRow("A1", "REQ-1")]);
+
+    const result = await invoke(f, "report", "render");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.ok(
+      defined(readOutput(f, "verification-summary.md")).includes("| A1 |")
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report render standalone summary writes both outputs in a bound session and returns summaryPath only with an other-tree record", async () => {
+  await withProof(async (f) => {
+    await addVerification(
+      f,
+      1,
+      { rows: [observedRow("A1", "REQ-1")] },
+      { outcome: "proved" }
+    );
+
+    const without = await renderReport(f);
+    assert.equal(without.summary, undefined);
+    assert.equal(
+      "summaryPath" in
+        readJson(defined(without.result.output.path), withFields({})),
+      false
+    );
+
+    await addOther(f, 2, [inspectedRow("B1", "REQ-2")], { reason: "named" });
+
+    const { result, walkthrough, summary } = await renderReport(f);
+    assert.ok(defined(walkthrough).includes("| A1 | REQ-1 |"));
+    assert.ok(!defined(walkthrough).includes("| B1 |"));
+    assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
+    assert.ok(!defined(summary).includes("| A1 |"));
+    assert.equal(
+      readJson(
+        defined(result.output.path),
+        withFields({ summaryPath: jsonText })
+      ).summaryPath,
+      "verification-summary.md"
+    );
+  });
+});
+
+test("report render standalone summary returns its write fault after the walkthrough and rewrites both on the next run", async () => {
+  await withProof(async (f) => {
+    await addOther(f, 1, [inspectedRow("B1", "REQ-2")]);
+
+    const target = path.join(f.session, "verification-summary.md");
+    fs.mkdirSync(target);
+
+    const failed = await invoke(f, "report", "render");
+    assert.notEqual(failed.exit, 0);
+    assert.ok(
+      defined(readOutput(f, "report.walkthrough.md")).includes(
+        "## Runtime Proof"
+      )
+    );
+
+    fs.rmSync(target, { recursive: true });
+    fs.rmSync(path.join(f.session, "report.walkthrough.md"));
+
+    const { walkthrough, summary } = await renderReport(f);
+    assert.ok(defined(walkthrough).includes("## Runtime Proof"));
+    assert.ok(defined(summary).includes("| B1 | REQ-2 |"));
+  });
 });

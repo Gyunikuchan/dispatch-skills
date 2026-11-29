@@ -290,6 +290,44 @@ test("readable artifact templates: human layout sections, callouts, details and 
     assert.deepEqual(boxLabels(template), []);
     assert.match(template, /\[review rules\]\(\.\.\/review-rules.md\)/u);
 
+    const proofSkeleton = skeleton.slice(
+      skeleton.indexOf("## Runtime Proof"),
+      skeleton.indexOf("## Deviations & Follow-ups")
+    );
+
+    for (const part of [
+      /^- \*\*Outcome:\*\* <outcome> \(cycle <n>\)$/mu,
+      /^- \*\*Spec:\*\*/mu,
+      /^- \*\*Report:\*\* \[/mu,
+      /^\| ID \| REQ \| Claim \| Grade \| Detail \| Cycle \| Evidence \| Source \|$/mu,
+      /^- \*\*Limits:\*\*$/mu,
+      /^- \*\*Concerns:\*\*$/mu,
+      /^- \*\*Warnings:\*\*$/mu,
+      /^- \*\*Later no-op records:\*\*$/mu,
+      /<details>\n<summary>Artifacts \(<n>\)<\/summary>/u,
+    ]) {
+      assert.match(proofSkeleton, part);
+    }
+
+    assert.match(template, /^- Runtime Proof: .*non-`no-op`/mu);
+    assert.match(template, /verification-summary\.md/u);
+
+    const toolkit = readFileSync(
+      new URL("../toolkit.md", root),
+      "utf-8"
+    ).replaceAll("\r\n", "\n");
+
+    const renderSection = toolkit.slice(
+      toolkit.indexOf("### report render"),
+      toolkit.indexOf("### report complete")
+    );
+
+    assert.match(renderSection, /verification-summary\.md/u);
+    assert.match(
+      renderSection,
+      /No bound plan and no verification record of another tree/u
+    );
+
     const rendered = renderWalkthrough({
       title: "Example",
       specPath: "example.spec.md",

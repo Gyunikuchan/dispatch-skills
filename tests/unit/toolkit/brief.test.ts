@@ -2337,7 +2337,7 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
     assert.ok(
       brief.includes(
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        `Store artifacts in \`${value.evidenceDir}/<n>/\`, where \`<n>\` is the cycle number from the focus.`
+        `Store artifacts in \`${value.evidenceDir}/<n>/\`, \`<n>\` being the focus cycle.`
       )
     );
 
@@ -2428,14 +2428,14 @@ test("verifier brief defines the five grades, the claims file and the check-evid
 
     for (const pattern of [
       /rerunning a test alone is `tested`, never `observed`/iu,
-      /do not rerun those commands/iu,
-      /none required/iu,
+      /do not rerun them/iu,
+      /choose the methods, for example API calls/iu,
       /proportionate to risk and token cost/iu,
-      /stop when further proof adds little confidence/iu,
+      /stop when more proof adds little confidence/iu,
       /host rule files?[^\n]*verification guidance|verification guidance[^\n]*host rule/iu,
       /fail-at-base comparison/iu,
-      /state no outcome/iu,
-      /refuses the claims write, return the claims JSON inline/iu,
+      /no outcome and no claim table/iu,
+      /refuses the report or claims write, return the full report text or claims JSON inline/iu,
       /`claimsPath`/u,
     ]) {
       assert.match(brief, pattern);
@@ -3287,7 +3287,7 @@ test("verifier brief states the assignment is read-only and asks for added rows,
       /with `none`, choose claims that cover each spec REQ/u,
       /`A<cycle>\.<k>`/u,
       /`"added": true`/u,
-      /`<k>` starts at 1 and continues within the cycle/u,
+      /`<k>` counts from 1 within the cycle/u,
       /A concern questions the assignment \(claim list, scope, method or outcome\)/u,
       /not an issue or a limit/u,
       /`concerns`[^\n]*`C<n>`[^\n]*`questions`[^\n]*`evidence`[^\n]*`alternative`/u,

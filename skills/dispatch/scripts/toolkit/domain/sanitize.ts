@@ -15,6 +15,9 @@ const OSC = String.raw`${ESC}\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)`;
 const OTHER_CONTROLS = String.raw`[\u0000-\u0008\u000b-\u001f\u007f-\u009f]`;
 const CONTROL = new RegExp(`${CSI}|${OSC}|${OTHER_CONTROLS}`, "gu");
 
+/** Drops ANSI CSI/OSC sequences and C0/C1 controls other than tab and newline. */
+export const stripControls = (text: string) => text.replaceAll(CONTROL, "");
+
 /** Replaces HTML comment delimiters with inert entities so rendered Markdown never hides text. */
 export const neutralizeComments = (text: string) =>
   text.replaceAll("<!--", "&lt;!--").replaceAll(/--!?>/gu, "--&gt;");
@@ -27,8 +30,7 @@ export const sanitizeText = (text: string) => {
   const kept: string[] = [];
   let fence: string | null = null;
 
-  for (const line of text
-    .replaceAll(CONTROL, "")
+  for (const line of stripControls(text)
     .replaceAll(/\r\n?/gu, "\n")
     .split("\n")) {
     const marker = /^\s*(?<cap1>`{3,}|~{3,})/u.exec(line)?.[1];

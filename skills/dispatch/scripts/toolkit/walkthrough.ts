@@ -5,9 +5,10 @@ import {
   RESOLUTION_HEADING,
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
-import { neutralizeComments } from "./domain/sanitize.ts";
+import { neutralizeComments, stripControls } from "./domain/sanitize.ts";
 import { criterionStatusCounts } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
+import type { ClaimRow, LimitEntry } from "./records.ts";
 import type { ReviewFixReport } from "./report.ts";
 import { renderFindingsSection } from "./review-findings.ts";
 import type { RoundLink } from "./review-findings.ts";
@@ -17,6 +18,33 @@ type Status = CriterionStatus;
 interface Owner {
   id: string;
   title: string;
+}
+
+export interface ProofConcern {
+  id: string;
+  cycle: number;
+  questions: string;
+  evidence: string;
+  alternative: string;
+  disposition?: { ruling: string; rationale: string };
+}
+
+/** The selected verification record of one target kind, as ledger records give it; the renderer reads no file. */
+export interface ProofView {
+  outcome: string;
+  cycle: number;
+  head: string;
+  reason: string;
+  dirty?: boolean;
+  spec?: { path: string; hash?: string };
+  report?: string;
+  artifacts: string[];
+  rows: ClaimRow[];
+  limits: LimitEntry[];
+  concerns: ProofConcern[];
+  warnings: string[];
+  laterNoOps: { cycle: number; reason: string }[];
+  fixes: { commit: string; reason: string; beforeLatest: boolean }[];
 }
 
 export interface WalkthroughView {
@@ -92,15 +120,7 @@ export interface WalkthroughView {
   reviewFixes?: readonly ReviewFixReport[];
   coverage?: CoverageState | "unreadable";
   reviewedCodeBaseline?: string;
-  runtimeProof?: {
-    outcome: string;
-    head: string;
-    reason: string;
-    report?: string;
-    artifacts?: string[];
-    dirty?: boolean;
-    fixes: { commit: string; reason: string; beforeLatest: boolean }[];
-  };
+  runtimeProof?: ProofView;
   /** Criteria whose tests the cleanup commit removed keep evidence at their recorded `trees` entry. */
   testCleanup?: {
     from: string;
@@ -161,6 +181,173 @@ const hashPrefix = (value: string | undefined) => {
 
   return `sha256:${hex.slice(0, 12)}`;
 };
+
+// SECTION: proof section
+// Record-derived text is plain text: it adds no image, Markdown link or HTML element.
+const plain = (value: unknown) =>
+  line(
+    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
+    stripControls(String(value ?? "")).replaceAll(
+      /[\\`*_[\]!<>&~]/gu,
+      String.raw`\$&`
+    )
+  );
+
+// Record-derived code text drops terminal controls like plain text; other sections keep `code` as is.
+const proofCode = (value: string) => code(stripControls(value));
+
+const cellText = (text: string) => text.replaceAll("|", String.raw`\|`);
+
+const IMAGE_EXTENSION = /\.(?:png|jpe?g|gif|webp|svg)$/iu;
+const HTTPS_ENTRY = /^https:\/\//iu;
+
+// oxlint-disable-next-line eslint/no-control-regex -- C0, DEL and C1 controls are escaped too, so a stored URL cannot break the Markdown destination.
+const HTTPS_UNSAFE = /[\u0000-\u001F\u007F-\u009F()<>|\\]/gu;
+
+// UTF-8 escapes for characters encodeURIComponent encodes, so a decoded destination equals the stored text.
+const percentEncode = (text: string, unsafe: RegExp) =>
+  text.replaceAll(unsafe, (char) => {
+    const encoded = encodeURIComponent(char);
+
+    return encoded === char
+      ? `%${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(2, "0")}`
+      : encoded;
+  });
+
+// encodeURIComponent throws on a lone surrogate, which a stored path can hold.
+const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
+
+// A session path encodes per segment; an HTTPS entry keeps its text, so the decoded destination equals the stored URL.
+const destination = (entry: string) =>
+  HTTPS_ENTRY.test(entry)
+    ? percentEncode(entry, HTTPS_UNSAFE).replaceAll("&", "&amp;")
+    : entry
+        .split("/")
+        .map((segment) =>
+          percentEncode(
+            encodeURIComponent(segment.replaceAll(LONE_SURROGATE, "\uFFFD")),
+            /[!'()*]/gu
+          )
+        )
+        .join("/");
+
+const link = (entry: string, label: string, image = false) =>
+  `${image ? "!" : ""}[${plain(label)}](${destination(entry)})`;
+
+const evidenceLink = (entry: string) => {
+  const https = HTTPS_ENTRY.test(entry);
+
+  return link(
+    entry,
+    https ? entry : (entry.split("/").at(-1) ?? entry),
+    !https && IMAGE_EXTENSION.test(entry)
+  );
+};
+
+const claimDetail = (row: ClaimRow) => {
+  if (row.grade === "observed") {
+    return [row.action, row.observed]
+      .filter((part) => part !== undefined && part !== "")
+      .join(" → ");
+  }
+
+  if (row.grade === "not proved") {
+    return row.reason;
+  }
+
+  return row.grade === "failed" ? row.issue : "";
+};
+
+const claimTable = (rows: readonly ClaimRow[]) => [
+  "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
+  "| --- | --- | --- | --- | --- | --- | --- | --- |",
+  ...rows.map(
+    (row) =>
+      `| ${[
+        cellText(plain(row.id)) + (row.added === true ? " (added)" : ""),
+        cellText(plain(row.req)),
+        cellText(plain(row.claim)),
+        cellText(plain(row.grade)),
+        cellText(plain(claimDetail(row))),
+        row.cycle,
+        row.evidence.map((entry) => cellText(evidenceLink(entry))).join(" "),
+        row.source.map((entry) => cellText(proofCode(entry))).join(" "),
+      ].join(" | ")} |`
+  ),
+];
+
+const bulletList = (label: string, items: readonly string[]) =>
+  items.length
+    ? [`- **${label}:**`, ...items.map((item) => `  - ${item}`)]
+    : [];
+
+/** The section body of one proof view; the walkthrough and the summary file share it. */
+const proofSection = (proof: ProofView) => [
+  `- **Outcome:** ${plain(proof.outcome)} (cycle ${proof.cycle})`,
+  `- **HEAD:** ${proofCode(proof.head)}${proof.dirty === true ? " plus uncommitted changes" : ""}`,
+  `- **Reason:** ${plain(proof.reason)}`,
+  ...(proof.spec
+    ? [
+        `- **Spec:** ${proofCode(proof.spec.path)}${proof.spec.hash === undefined ? "" : ` · ${hashPrefix(proof.spec.hash)}`}`,
+      ]
+    : []),
+  ...(proof.report === undefined
+    ? []
+    : [`- **Report:** ${link(proof.report, proof.report)}`]),
+  "",
+  ...(proof.rows.length ? claimTable(proof.rows) : ["No claim rows recorded."]),
+  "",
+  ...(proof.limits.length
+    ? bulletList(
+        "Limits",
+        proof.limits.map(
+          (limit) => `cycle ${limit.cycle}: ${plain(limit.text)}`
+        )
+      )
+    : ["- **Limits:** none"]),
+  ...bulletList(
+    "Concerns",
+    proof.concerns.map(
+      (concern) =>
+        `${plain(concern.id)} (cycle ${concern.cycle}): ${plain(concern.questions)}. Evidence: ${plain(concern.evidence)}. Alternative: ${plain(concern.alternative)}. Disposition: ${
+          concern.disposition
+            ? `${plain(concern.disposition.ruling)} — ${plain(concern.disposition.rationale)}`
+            : "none"
+        }`
+    )
+  ),
+  ...bulletList("Warnings", proof.warnings.map(plain)),
+  ...bulletList(
+    "Later no-op records",
+    proof.laterNoOps.map(
+      (record) => `cycle ${record.cycle}: ${plain(record.reason)}`
+    )
+  ),
+  ...proof.fixes.map(
+    (fix) =>
+      `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)}${fix.beforeLatest ? " (before latest re-check; see report)" : ""}`
+  ),
+  ...(proof.artifacts.length
+    ? [
+        "",
+        "<details>",
+        `<summary>Artifacts (${proof.artifacts.length})</summary>`,
+        "",
+        ...proof.artifacts.map((artifact) => `- ${link(artifact, artifact)}`),
+        "",
+        "</details>",
+      ]
+    : []),
+];
+
+/** The standalone file for records of another tree. */
+export const renderVerificationSummary = (proof: ProofView) =>
+  `${[
+    "# Verification summary",
+    "",
+    "- **Target:** other tree (working tree or named revision)",
+    ...proofSection(proof),
+  ].join("\n")}\n`;
 
 const reviewFixFindings = (fix: ReviewFixReport) =>
   fix.metadata.findings.length
@@ -550,33 +737,12 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     ...exceptionSection(statuses, "waived"),
     ...exceptionSection(statuses, "missing"),
     "## Runtime Proof",
+    "",
+    ...(view.runtimeProof
+      ? proofSection(view.runtimeProof)
+      : ["Not recorded."]),
     ""
   );
-
-  if (view.runtimeProof) {
-    const proof = view.runtimeProof;
-    out.push(
-      `- **Outcome:** ${line(proof.outcome)}`,
-      `- **HEAD:** ${code(proof.head)}${proof.dirty === true ? " plus uncommitted changes" : ""}`,
-      `- **Reason:** ${line(proof.reason)}`
-    );
-
-    for (const link of [proof.report, ...(proof.artifacts ?? [])]) {
-      if (link !== undefined && link !== "") {
-        out.push(`- [${line(link)}](${link})`);
-      }
-    }
-
-    for (const fix of proof.fixes) {
-      out.push(
-        `- Fix ${code(fix.commit)}: ${line(fix.reason)}${fix.beforeLatest ? " (before latest re-check; see report)" : ""}`
-      );
-    }
-
-    out.push("");
-  } else {
-    out.push("Not recorded.", "");
-  }
 
   const deviations = view.edits.map(
     (edit) =>

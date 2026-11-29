@@ -24,12 +24,19 @@ import {
 import type { CriterionStatus } from "./evidence.ts";
 import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
 import { integrationRecord, isIntegrationTarget } from "./integration-state.ts";
-import { currentHashes, foldLedger, latest, withLedger } from "./ledger.ts";
+import {
+  CONCERN_RULINGS,
+  CONCERN_SUBJECT,
+  currentHashes,
+  foldLedger,
+  latest,
+  withLedger,
+} from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { present, stringList, stringMap, textValue } from "./narrow.ts";
 import { ToolError, writePrivateOutput } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
-import { validateReviewFix } from "./records.ts";
+import { storedTable, validateReviewFix } from "./records.ts";
 import type { LedgerRecord, ReviewFix } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
 import { reviewIdentity } from "./review-identity.ts";
@@ -41,8 +48,8 @@ import {
   reviewGenerationDirectory,
   reviewRoundNumber,
 } from "./review-state.ts";
-import { renderWalkthrough } from "./walkthrough.ts";
-import type { WalkthroughView } from "./walkthrough.ts";
+import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
+import type { ProofView, WalkthroughView } from "./walkthrough.ts";
 import { deliveredSourceRef } from "./writers.ts";
 
 interface Current {
@@ -90,7 +97,9 @@ interface Snapshot {
   testCleanup: WalkthroughView["testCleanup"];
 }
 
-type ReportFacts = Snapshot & { view: WalkthroughView };
+type ReportFacts = Snapshot & { view: WalkthroughView; otherProof?: ProofView };
+
+const SUMMARY_FILE = "verification-summary.md";
 
 const isDirectory = (directory: string) => {
   try {
@@ -543,36 +552,177 @@ const focusBulletsOf = (record: LedgerRecord | undefined) => {
   return bullets;
 };
 
-const runtimeProofView = (
+// SECTION: proof view
+type ProofKind = "integration" | "other";
+
+const verificationRecord = (record: LedgerRecord) =>
+  record.kind === "integrate" && record.data["phase"] === "verification";
+
+const concernKey = (concern: { cycle: number; id: string }) =>
+  `concern:${concern.cycle}:${concern.id}`;
+
+const storedConcerns = (list: readonly LedgerRecord[]) =>
+  list.flatMap((record) => storedTable(record.data).concerns);
+
+/** Spec, REQ gap, cycle-row, renumbered-concern and concern-ruling warnings, re-derived from stored fields. */
+const proofWarnings = (
   fold: Fold,
-  proof: LedgerRecord,
-  settled: LedgerRecord | undefined
+  records: readonly LedgerRecord[],
+  proof: LedgerRecord
 ) => {
-  const report: unknown = proof.data["report"];
-  const artifacts: unknown = proof.data["artifacts"];
-  const dirty: unknown = proof.data["dirty"];
+  const warnings: string[] = [];
+  const { spec, specHash, gaps } = proof.data;
+
+  if (typeof spec !== "string") {
+    warnings.push("no spec named; REQ gaps not computed");
+  } else if (typeof specHash !== "string") {
+    warnings.push(`spec ${spec} cannot be read; REQ gaps not computed`);
+  } else if (Array.isArray(gaps)) {
+    warnings.push(...stringList(gaps).map((gap) => `${gap} has no row (gap)`));
+  } else if (proof.data["outcome"] !== "no-op") {
+    warnings.push(
+      `spec ${spec} has no readable REQ list; REQ gaps not computed`
+    );
+  }
+
+  for (const record of records) {
+    const cycle = Number(record.data["cycle"]);
+
+    if (
+      record.data["outcome"] !== "no-op" &&
+      !storedTable(record.data).rows.some((row) => row.cycle === cycle)
+    ) {
+      warnings.push(`cycle ${cycle} holds no claim row of its own`);
+    }
+  }
+
+  for (const concern of storedConcerns(records)) {
+    if (concern.reported !== undefined) {
+      warnings.push(
+        `concern ${concern.cycle}:${concern.id} reported as ${concern.reported}`
+      );
+    }
+  }
+
+  const ofKind = new Set(storedConcerns(records).map(concernKey));
+
+  const ofAny = new Set(
+    storedConcerns(fold.records.filter(verificationRecord)).map(concernKey)
+  );
+
+  for (const ruling of fold.records) {
+    const subject = ruling.kind === "ruling" ? ruling.data["subject"] : "";
+    const value = ruling.data["ruling"];
+
+    if (typeof subject !== "string" || !subject.startsWith("concern:")) {
+      continue;
+    }
+
+    if (!CONCERN_SUBJECT.test(subject) || !ofAny.has(subject)) {
+      warnings.push(`concern subject ${subject} matches no stored concern`);
+    } else if (
+      ofKind.has(subject) &&
+      typeof value === "string" &&
+      !CONCERN_RULINGS.has(value)
+    ) {
+      warnings.push(
+        `concern ruling ${value} on ${subject} is not accepted, rejected, duplicate or deferred`
+      );
+    }
+  }
+
+  return [...new Set(warnings)];
+};
+
+/** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
+const proofView = (
+  fold: Fold,
+  kind: ProofKind,
+  openingSeq: number
+): ProofView | undefined => {
+  const records = fold.records.filter(
+    (record) =>
+      verificationRecord(record) &&
+      (kind === "integration"
+        ? record.seq > openingSeq && isIntegrationTarget(record)
+        : !isIntegrationTarget(record))
+  );
+
+  const proof =
+    records.findLast((record) => record.data["outcome"] !== "no-op") ??
+    records.at(-1);
+
+  if (!proof) {
+    return undefined;
+  }
+
+  const { spec, specHash, report, dirty, artifacts } = proof.data;
+  const table = storedTable(proof.data);
+
+  const settled = records.find((record) => {
+    const open: unknown = record.data["open"];
+
+    return Array.isArray(open) && open.length === 0;
+  });
+
+  const rulings = fold.records.filter((record) => record.kind === "ruling");
 
   return {
     outcome: textValue(proof.data["outcome"]),
+    cycle: Number(proof.data["cycle"]),
     head: textValue(proof.data["head"]),
     reason: textValue(proof.data["reason"]),
-    ...(report !== undefined && { report: textValue(report) }),
-    ...(artifacts !== undefined && { artifacts: stringList(artifacts) }),
-    ...(typeof dirty === "boolean" && { dirty }),
-    fixes: settled
-      ? fold.records
-          .filter(
-            (r) =>
-              r.seq > settled.seq &&
-              r.kind === "integrate" &&
-              r.data["phase"] === "fix"
-          )
-          .map((r) => ({
-            commit: textValue(r.data["commit"]),
-            reason: textValue(r.data["reason"]),
-            beforeLatest: r.seq < proof.seq,
-          }))
-      : [],
+    ...(dirty === true && { dirty }),
+    ...(typeof spec === "string" && {
+      spec: {
+        path: spec,
+        ...(typeof specHash === "string" && { hash: specHash }),
+      },
+    }),
+    ...(typeof report === "string" && { report }),
+    artifacts: Array.isArray(artifacts) ? stringList(artifacts) : [],
+    rows: table.rows,
+    limits: table.limits,
+    concerns: table.concerns.map((concern) => {
+      const ruling = rulings.findLast(
+        (record) =>
+          record.data["subject"] === concernKey(concern) &&
+          CONCERN_RULINGS.has(textValue(record.data["ruling"]))
+      );
+
+      return {
+        ...concern,
+        ...(ruling && {
+          disposition: {
+            ruling: textValue(ruling.data["ruling"]),
+            rationale: textValue(ruling.data["rationale"]),
+          },
+        }),
+      };
+    }),
+    warnings: proofWarnings(fold, records, proof),
+    laterNoOps: records
+      .filter((record) => record.seq > proof.seq)
+      .map((record) => ({
+        cycle: Number(record.data["cycle"]),
+        reason: textValue(record.data["reason"]),
+      })),
+    // The late-fix states belong to a later increment; the fix lines keep their settled rule.
+    fixes:
+      kind === "integration" && settled
+        ? fold.records
+            .filter(
+              (r) =>
+                r.seq > settled.seq &&
+                r.kind === "integrate" &&
+                r.data["phase"] === "fix"
+            )
+            .map((r) => ({
+              commit: textValue(r.data["commit"]),
+              reason: textValue(r.data["reason"]),
+              beforeLatest: r.seq < proof.seq,
+            }))
+        : [],
   };
 };
 
@@ -782,27 +932,11 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     }
   }
 
-  const integrationSeq = snapshot.integration?.seq ?? 0;
-
-  const proofRecords = snapshot.fold.records.filter(
-    (r) =>
-      r.seq > integrationSeq &&
-      r.kind === "integrate" &&
-      r.data["phase"] === "verification" &&
-      isIntegrationTarget(r)
+  const runtimeProof = proofView(
+    snapshot.fold,
+    "integration",
+    snapshot.integration?.seq ?? 0
   );
-
-  const proof = proofRecords.at(-1);
-
-  const settled = proofRecords.find((r) => {
-    const open: unknown = r.data["open"];
-
-    return Array.isArray(open) && open.length === 0;
-  });
-
-  const runtimeProof = proof
-    ? runtimeProofView(snapshot.fold, proof, settled)
-    : undefined;
 
   const source: unknown = snapshot.delivered?.data["source"] ?? null;
 
@@ -862,7 +996,9 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     ...(snapshot.testCleanup && { testCleanup: snapshot.testCleanup }),
   };
 
-  return { ...snapshot, view };
+  const otherProof = proofView(snapshot.fold, "other", 0);
+
+  return { ...snapshot, view, ...(otherProof && { otherProof }) };
 };
 
 const resultValue = (facts: ReportFacts, relativePath: string) => ({
@@ -899,6 +1035,14 @@ const publishReport = (
     walkthroughPath,
     renderWalkthrough(facts.view, ctx.session)
   );
+
+  // The walkthrough is written first; a failed summary write leaves it in place, and the next run rewrites both from the ledger.
+  if (facts.otherProof) {
+    writePrivateOutput(
+      path.join(ctx.session, SUMMARY_FILE),
+      renderVerificationSummary(facts.otherProof)
+    );
+  }
 
   const diagnosticsPath = diagnostics
     ? optionalDiagnostics(ctx.session, facts.fold, outcome, {
@@ -939,11 +1083,43 @@ const publishReport = (
       (warning === undefined || warning === "" ? "" : `; ${warning}`),
     value: {
       ...resultValue(facts, relative),
+      ...(facts.otherProof && { summaryPath: SUMMARY_FILE }),
       ...(diagnosticsPath !== undefined &&
         diagnosticsPath !== "" && { diagnostics: diagnosticsPath }),
       ...(warning !== undefined && warning !== "" && { warning }),
     },
     postFold: facts.fold,
+  };
+};
+
+/** Without a bound plan, only the standalone summary of a record of another tree can render. */
+const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
+  const proof = proofView(fold, "other", 0);
+
+  if (!proof) {
+    throw new ToolError(
+      4,
+      "lint-errors",
+      "No bound plan and no verification record of another tree"
+    );
+  }
+
+  writePrivateOutput(
+    path.join(ctx.session, SUMMARY_FILE),
+    renderVerificationSummary(proof)
+  );
+
+  return {
+    ok: true,
+    exit: 0,
+    summary: `verification summary ${SUMMARY_FILE}; target other; cycle ${proof.cycle}; outcome ${proof.outcome}`,
+    value: {
+      path: SUMMARY_FILE,
+      target: "other",
+      cycle: proof.cycle,
+      outcome: proof.outcome,
+    },
+    postFold: fold,
   };
 };
 
@@ -956,12 +1132,15 @@ export const reportRender = async (ctx: HandlerContext) => {
     );
   }
 
-  const diagnostics = diagnosticsEnabled(ctx.deps.skillRoot);
+  const fold = foldLedger(ctx.session);
+  const plan: unknown = latest(fold, "bind")?.data["plan"];
 
-  const facts = await materialize(
-    ctx,
-    await capture(ctx, foldLedger(ctx.session))
-  );
+  if (typeof plan !== "string" || plan === "") {
+    return unboundSummary(ctx, fold);
+  }
+
+  const diagnostics = diagnosticsEnabled(ctx.deps.skillRoot);
+  const facts = await materialize(ctx, await capture(ctx, fold));
 
   return publishReport(ctx, facts, "rendered", diagnostics);
 };
