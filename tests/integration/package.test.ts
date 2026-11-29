@@ -8,10 +8,12 @@ import { REPO_ROOT } from "./scan.ts";
 // The cutover adds no dependency; native stripping defines the approved engine range.
 // Escalation approved: commitlint tooling for conventional commits.
 // Approved Oxc rollout adds formatting, type-aware linting and Ultracite presets.
+// Escalation approved: local CodeGraph CLI so MCP and index sync need no global install.
 export const EXPECTED = {
   // SAFETY: test fixture pins the concrete shape asserted below.
   dependencies: [] as string[],
   devDependencies: [
+    "@colbymchenry/codegraph",
     "@commitlint/cli",
     "@commitlint/config-conventional",
     "@interfere/landmines",

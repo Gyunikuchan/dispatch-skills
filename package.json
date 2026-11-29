@@ -55,6 +55,7 @@
     "test:all": "npm test && npm run test:e2e"
   },
   "devDependencies": {
+    "@colbymchenry/codegraph": "1.6.5",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "@interfere/landmines": "^0.1.1",

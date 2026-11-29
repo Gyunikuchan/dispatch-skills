@@ -3,3 +3,8 @@ approvals_reviewer = "auto_review"
 sandbox_mode = "danger-full-access"
 model_context_window = 400000
 model_auto_compact_token_limit = 300000
+
+# CodeGraph runs from the local devDependency; `--no` refuses a registry download.
+[mcp_servers.codegraph]
+command = "npx"
+args = ["--no", "codegraph", "serve", "--mcp", "--no-telemetry"]
