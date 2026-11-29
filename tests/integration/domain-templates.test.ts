@@ -304,6 +304,9 @@ test("readable artifact templates: human layout sections, callouts, details and 
       /^- \*\*Concerns:\*\*$/mu,
       /^- \*\*Warnings:\*\*$/mu,
       /^- \*\*Later no-op records:\*\*$/mu,
+      /^- Fix `<commit>`: <reason> — re-checked in cycle <n>$/mu,
+      /^- Fix `<commit>`: <reason> — unaffected: <rationale>$/mu,
+      /^- Fix `<commit>`: <reason> — unaddressed$/mu,
       /<details>\n<summary>Artifacts \(<n>\)<\/summary>/u,
     ]) {
       assert.match(proofSkeleton, part);

@@ -1062,8 +1062,13 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       ],
       limits: [{ cycle: 1, text: "no browser tooling for REQ-5" }],
       fixes: [
-        { commit: "f".repeat(40), reason: "repair", beforeLatest: true },
-        { commit: "e".repeat(40), reason: "late", beforeLatest: false },
+        {
+          commit: "f".repeat(40),
+          reason: "repair",
+          state: "re-checked",
+          cycle: 2,
+        },
+        { commit: "e".repeat(40), reason: "late", state: "unaddressed" },
       ],
     })
   );
@@ -1088,8 +1093,8 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "",
       "- **Limits:**",
       "  - cycle 1: no browser tooling for REQ-5",
-      `- Fix \`${"f".repeat(40)}\`: repair (before latest re-check; see report)`,
-      `- Fix \`${"e".repeat(40)}\`: late`,
+      `- Fix \`${"f".repeat(40)}\`: repair — re-checked in cycle 2`,
+      `- Fix \`${"e".repeat(40)}\`: late — unaddressed`,
       "",
       "<details>",
       "<summary>Artifacts (1)</summary>",
@@ -1101,6 +1106,37 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "",
     ].join("\n")
   );
+});
+
+test("proof section renders each late fix state and escapes its reason and rationale", () => {
+  const rendered = proofSection(
+    proof({
+      fixes: [
+        {
+          commit: "a".repeat(40),
+          reason: "see [x](https://example.com) | cell",
+          state: "unaffected",
+          rationale: "docs only [y](https://example.com) | cell",
+        },
+        { commit: "b".repeat(40), reason: "repair", state: "unaddressed" },
+        {
+          commit: "c".repeat(40),
+          reason: "repair",
+          state: "re-checked",
+          cycle: 3,
+        },
+      ],
+    })
+  );
+
+  const lines = rendered.split("\n").filter((text) => text.startsWith("- Fix"));
+
+  assert.deepEqual(lines.slice(1), [
+    `- Fix \`${"b".repeat(40)}\`: repair — unaddressed`,
+    `- Fix \`${"c".repeat(40)}\`: repair — re-checked in cycle 3`,
+  ]);
+  assert.match(lines[0] ?? "", /^- Fix `a{40}`: .+ — unaffected: .+$/u);
+  assert.doesNotMatch(rendered, /(?<!\\)\]\(https:/u);
 });
 
 test("proof section shows none for empty limits, a no-rows line and Not recorded", () => {

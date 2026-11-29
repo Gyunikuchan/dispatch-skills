@@ -1275,6 +1275,42 @@ test("cli ledger append formats array summary and refreshes findings for new and
       "retire id C9 matches no row",
       "cycle 1 holds no claim row of its own",
     ]);
+
+    // A covers entry that names no late fix adds its warning to the summary.
+    const covers = "c".repeat(40);
+
+    await append("opened", {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "dispatch/test/integration",
+        base: "a".repeat(40),
+        dest: { path: f.root, branch: "main" },
+      },
+    });
+
+    const lateFix = await append("late-fix", {
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 2,
+        outcome: "partial",
+        head: "a".repeat(40),
+        reason: "limited",
+        open: [],
+        report: "verification/report.md",
+        claims: ["verification/claims.json"],
+        covers: [covers],
+      },
+    });
+
+    assert.equal(
+      lateFix.output.summary,
+      `seq 8 appended; 2 warnings; first 2: cycle 2 holds no claim row of its own; covers ${covers} in cycle 2 matches no late fix`
+    );
   } finally {
     restoreAtomicWrite();
     f.cleanup();

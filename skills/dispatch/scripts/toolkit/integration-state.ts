@@ -77,3 +77,178 @@ export const currentRuntimeVerification = (fold: Fold, openingSeq: number) => {
 
   return invalidated ? undefined : proof;
 };
+
+// SECTION: Late fixes
+export interface LateFix {
+  commit: string;
+  reason: string;
+  seq: number;
+  state: "re-checked" | "unaffected" | "unaddressed";
+  cycle?: number;
+  rationale?: string;
+}
+
+export interface LateFixes {
+  fixes: LateFix[];
+  warnings: { integration: string[]; other: string[] };
+}
+
+const isVerification = (row: LedgerRecord) =>
+  row.kind === "integrate" && row.data["phase"] === "verification";
+
+const emptyOpen = (row: LedgerRecord) => {
+  const { open } = row.data;
+
+  return Array.isArray(open) && open.length === 0;
+};
+
+const coversOf = (row: LedgerRecord) => {
+  const { covers } = row.data;
+
+  return Array.isArray(covers)
+    ? covers.filter((entry) => typeof entry === "string")
+    : [];
+};
+
+const LATE_FIX_PREFIX = "late-fix:";
+
+/** Fix commits after the first proof of the integration, each with its state; the proof gate never reads them. */
+export const lateFixes = (fold: Fold): LateFixes => {
+  const warnings = new Set<string>();
+  const otherWarnings: string[] = [];
+
+  const latestOther = fold.records.findLast(
+    (row) => isVerification(row) && !isIntegrationTarget(row)
+  );
+
+  if (latestOther && coversOf(latestOther).length > 0) {
+    otherWarnings.push(
+      `covers in cycle ${Number(latestOther.data["cycle"])} re-checks nothing (record of another tree)`
+    );
+  }
+
+  const opening = integrationRecord(fold);
+
+  if (!opening) {
+    return { fixes: [], warnings: { integration: [], other: otherWarnings } };
+  }
+
+  const rows = fold.records.filter((row) => row.seq > opening.seq);
+
+  const verifications = rows.filter(
+    (row) => isVerification(row) && isIntegrationTarget(row)
+  );
+
+  // The window opens like the proof gate reads: a no-op record counts only when no other record has an empty open list.
+  const proofs = verifications.filter((row) => emptyOpen(row));
+
+  const start =
+    proofs.find((row) => row.data["outcome"] !== "no-op") ?? proofs.at(0);
+
+  // A zero-count cleanup rewrite is no fix: its checkpoint note follows it with no verification between.
+  const isRewrite = (fix: LedgerRecord) => {
+    const key = `test-cleanup:zero:${opening.seq}:${textValue(fix.data["commit"])}`;
+    const note = rows.find((row) => row.seq > fix.seq && row.key === key);
+
+    return (
+      note !== undefined &&
+      !verifications.some((row) => row.seq > fix.seq && row.seq < note.seq)
+    );
+  };
+
+  const fixes = rows
+    .filter(
+      (row) =>
+        start !== undefined &&
+        row.seq > start.seq &&
+        row.kind === "integrate" &&
+        row.data["phase"] === "fix" &&
+        !isRewrite(row)
+    )
+    .map((fix): LateFix => {
+      const commit = textValue(fix.data["commit"]);
+
+      const known = {
+        commit,
+        reason: textValue(fix.data["reason"]),
+        seq: fix.seq,
+      };
+
+      const recheck = verifications.find(
+        (row) =>
+          row.seq > fix.seq &&
+          row.data["outcome"] !== "no-op" &&
+          coversOf(row).includes(commit)
+      );
+
+      if (recheck) {
+        return {
+          ...known,
+          state: "re-checked",
+          cycle: Number(recheck.data["cycle"]),
+        };
+      }
+
+      const unaffected = rows.findLast(
+        (row) =>
+          row.seq > fix.seq &&
+          row.kind === "ruling" &&
+          row.data["subject"] === `${LATE_FIX_PREFIX}${commit}` &&
+          row.data["ruling"] === "unaffected"
+      );
+
+      return unaffected
+        ? {
+            ...known,
+            state: "unaffected",
+            rationale: textValue(unaffected.data["rationale"]),
+          }
+        : { ...known, state: "unaddressed" };
+    });
+
+  const isLate = (commit: string, before: number) =>
+    fixes.some((fix) => fix.commit === commit && fix.seq < before);
+
+  for (const row of verifications) {
+    const cycle = Number(row.data["cycle"]);
+
+    if (row.data["outcome"] === "no-op") {
+      if (coversOf(row).length > 0) {
+        warnings.add(
+          `covers in cycle ${cycle} re-checks nothing (no-op record)`
+        );
+      }
+
+      continue;
+    }
+
+    for (const commit of coversOf(row)) {
+      if (!isLate(commit, row.seq)) {
+        warnings.add(`covers ${commit} in cycle ${cycle} matches no late fix`);
+      }
+    }
+  }
+
+  for (const row of rows) {
+    const subject = row.kind === "ruling" ? textValue(row.data["subject"]) : "";
+
+    if (!subject.startsWith(LATE_FIX_PREFIX)) {
+      continue;
+    }
+
+    if (!isLate(subject.slice(LATE_FIX_PREFIX.length), row.seq)) {
+      warnings.add(`late-fix subject ${subject} matches no late fix`);
+    }
+
+    if (row.data["ruling"] !== "unaffected") {
+      warnings.add(
+        `late-fix ruling ${textValue(row.data["ruling"])} on ${subject} is not unaffected`
+      );
+    }
+  }
+
+  return {
+    fixes,
+    warnings: { integration: [...warnings], other: otherWarnings },
+  };
+};

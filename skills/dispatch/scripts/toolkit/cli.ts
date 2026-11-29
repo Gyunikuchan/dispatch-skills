@@ -570,6 +570,14 @@ interface HandlerTable {
   ) => Promise<HandlerResult>;
 }
 
+const warnedSummary = (outcome: string, warnings: string[]) =>
+  summaryWithItems(
+    warnings.length
+      ? `${outcome}; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+      : outcome,
+    warnings
+  );
+
 const handlers: HandlerTable = {
   "ask run": askRun,
   "review run": reviewRun,
@@ -654,7 +662,10 @@ const handlers: HandlerTable = {
       return {
         ok: true,
         value,
-        summary: `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`,
+        summary: warnedSummary(
+          `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`,
+          value.warnings ?? []
+        ),
         exit: 0,
         postFold,
       };
@@ -752,14 +763,7 @@ const handlers: HandlerTable = {
         })`
       : `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`;
 
-    const warnings = appended.warnings ?? [];
-
-    const summary = summaryWithItems(
-      warnings.length
-        ? `${outcome}; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
-        : outcome,
-      warnings
-    );
+    const summary = warnedSummary(outcome, appended.warnings ?? []);
 
     return { ok: true, value, summary, exit: 0, ...(postFold && { postFold }) };
   },

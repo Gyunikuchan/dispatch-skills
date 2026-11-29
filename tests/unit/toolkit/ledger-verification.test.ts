@@ -3,9 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type {
+  JsonObject,
+  JsonValue,
+} from "../../../skills/dispatch/scripts/lib/config.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
+  currentRuntimeVerification,
+  lateFixes,
+} from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import {
+  appendCleanupCheckpoint,
   appendRecord,
   appendRecords,
   foldLedger,
@@ -1701,5 +1709,309 @@ test("concern ruling leaves rulings of other subjects without a concern warning"
     );
 
     assert.equal(result.warnings, undefined);
+  });
+});
+
+// SECTION: covers and late-fix warnings
+const FIX_A = "1".repeat(40);
+const FIX_B = "2".repeat(40);
+
+const appendOpened = async (f: Fixture) =>
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "dispatch/test/integration",
+        base: HEAD,
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+const appendFix = async (f: Fixture, commit: string) =>
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: { phase: "fix", commit, reason: "repair" },
+    },
+    f.deps
+  );
+
+// Observed rows prove, tested rows give partial, and no claims file gives no-op.
+const appendCycle = async (
+  f: Fixture,
+  cycle: number,
+  outcome: "proved" | "partial" | "no-op",
+  data: JsonObject = {}
+) => {
+  if (outcome !== "no-op") {
+    put(f, `verification/${cycle}/claims.json`, {
+      rows: [outcome === "proved" ? SAMPLE.observed : SAMPLE.tested],
+    });
+  }
+
+  return await appendRecord(
+    f.session,
+    verification({
+      cycle,
+      outcome,
+      claims:
+        outcome === "no-op" ? undefined : [`verification/${cycle}/claims.json`],
+      ...data,
+    }),
+    f.deps
+  );
+};
+
+const appendRuling = async (f: Fixture, subject: string, value: string) =>
+  await appendRecords(f.session, ruling(subject, value), f.deps);
+
+const rulingWarnings = async (f: Fixture, subject: string, value: string) => {
+  const result = await appendRuling(f, subject, value);
+
+  return result.warnings;
+};
+
+test("covers validation stores full object IDs as given and reads an empty list as absent", async () => {
+  await withFixture(async (f) => {
+    await appendOpened(f);
+    put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
+    const long = "f".repeat(64);
+    const result = await append(f, { covers: [FIX_A, long] });
+
+    assert.deepEqual(lastRecord(f).data["covers"], [FIX_A, long]);
+    assert.deepEqual(result.warnings, [
+      `covers ${FIX_A} in cycle 1 matches no late fix`,
+      `covers ${long} in cycle 1 matches no late fix`,
+    ]);
+  });
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
+    const result = await append(f, { covers: [] });
+
+    assert.deepEqual(lastRecord(f).data["covers"], []);
+    assert.equal(result.warnings, undefined);
+  });
+});
+
+test("covers validation refuses a malformed list naming the field and the entry", async () => {
+  await withFixture(async (f) => {
+    const cases: [JsonValue, string][] = [
+      [[FIX_A, "abc123"], "data.covers.1"],
+      [["A".repeat(40)], "data.covers.0"],
+      [[5], "data.covers.0"],
+      [FIX_A, "data.covers"],
+      [{ commit: FIX_A }, "data.covers"],
+    ];
+
+    for (const [covers, field] of cases) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await refused(f, { covers }, "invalid-record", field);
+    }
+  });
+});
+
+test("covers warns once for an unknown commit and warns of nothing before an opening", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
+
+    const result = await append(f, { covers: [FIX_A] });
+
+    assert.equal(result.warnings, undefined);
+  });
+
+  await withFixture(async (f) => {
+    await appendOpened(f);
+    put(f, "verification/1/claims.json", { rows: [SAMPLE.tested] });
+    const result = await append(f, { covers: [FIX_A] });
+
+    assert.deepEqual(result.warnings, [
+      `covers ${FIX_A} in cycle 1 matches no late fix`,
+    ]);
+    assert.deepEqual(
+      lateFixes(foldLedger(f.session)).warnings.integration,
+      result.warnings
+    );
+  });
+});
+
+test("covers gives a silent re-check for a late fix and the stored ledger reads it re-checked", async () => {
+  await withFixture(async (f) => {
+    await appendOpened(f);
+    await appendCycle(f, 1, "proved");
+    await appendFix(f, FIX_A);
+    const result = await appendCycle(f, 2, "partial", { covers: [FIX_A] });
+
+    assert.equal(result.warnings, undefined);
+    assert.deepEqual(
+      lateFixes(foldLedger(f.session)).fixes.map((row) => [
+        row.commit,
+        row.state,
+        row.cycle,
+      ]),
+      [[FIX_A, "re-checked", 2]]
+    );
+  });
+});
+
+test("covers on a no-op record warns that it re-checks nothing", async () => {
+  await withFixture(async (f) => {
+    await appendOpened(f);
+
+    const result = await append(f, {
+      outcome: "no-op",
+      claims: undefined,
+      covers: [FIX_A],
+    });
+
+    assert.deepEqual(result.warnings, [
+      "covers in cycle 1 re-checks nothing (no-op record)",
+    ]);
+  });
+});
+
+test("covers on a record of another tree warns only about the other tree with and without an opening", async () => {
+  for (const opening of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      if (opening) {
+        await appendOpened(f);
+      }
+
+      const noop = await append(f, {
+        target: "other",
+        outcome: "no-op",
+        claims: undefined,
+        covers: [FIX_A],
+      });
+
+      assert.deepEqual(noop.warnings, [
+        "covers in cycle 1 re-checks nothing (record of another tree)",
+      ]);
+
+      put(f, "verification/2/claims.json", { rows: [SAMPLE.tested] });
+
+      const partial = await append(f, {
+        cycle: 2,
+        target: "other",
+        claims: ["verification/2/claims.json"],
+        covers: [FIX_A],
+      });
+
+      assert.deepEqual(partial.warnings, [
+        "covers in cycle 2 re-checks nothing (record of another tree)",
+      ]);
+    });
+  }
+});
+
+test("covers names the stored ledger warning when the first proof record moves the window past its fix", async () => {
+  await withFixture(async (f) => {
+    await appendOpened(f);
+    await appendCycle(f, 1, "no-op");
+    await appendFix(f, FIX_A);
+    const result = await appendCycle(f, 2, "proved", { covers: [FIX_A] });
+
+    assert.deepEqual(result.warnings, [
+      `covers ${FIX_A} in cycle 2 matches no late fix`,
+    ]);
+    assert.deepEqual(
+      lateFixes(foldLedger(f.session)).warnings.integration,
+      result.warnings
+    );
+  });
+});
+
+test("covers moves an earlier late-fix ruling to unmatched and a later append repeats nothing", async () => {
+  await withFixture(async (f) => {
+    await appendOpened(f);
+    await appendCycle(f, 1, "no-op");
+    await appendFix(f, FIX_A);
+    assert.equal(
+      await rulingWarnings(f, `late-fix:${FIX_A}`, "unaffected"),
+      undefined
+    );
+
+    const moved = await appendCycle(f, 2, "proved");
+
+    assert.deepEqual(moved.warnings, [
+      `late-fix subject late-fix:${FIX_A} matches no late fix`,
+    ]);
+
+    const later = await appendCycle(f, 3, "partial");
+
+    assert.equal(later.warnings, undefined);
+  });
+});
+
+test("late-fix ruling warns for an unknown commit or a value other than unaffected and moves no proof", async () => {
+  await withFixture(async (f) => {
+    const opened = await appendOpened(f);
+    await appendCycle(f, 1, "proved");
+    await appendFix(f, FIX_A);
+
+    const proof = () =>
+      currentRuntimeVerification(foldLedger(f.session), opened.seq)?.seq;
+
+    const before = proof();
+    assert.notEqual(before, undefined);
+
+    assert.equal(
+      await rulingWarnings(f, `late-fix:${FIX_A}`, "unaffected"),
+      undefined
+    );
+    assert.deepEqual(
+      await rulingWarnings(f, `late-fix:${FIX_B}`, "unaffected"),
+      [`late-fix subject late-fix:${FIX_B} matches no late fix`]
+    );
+    assert.deepEqual(await rulingWarnings(f, `late-fix:${FIX_A}`, "rejected"), [
+      `late-fix ruling rejected on late-fix:${FIX_A} is not unaffected`,
+    ]);
+    assert.equal(proof(), before);
+  });
+});
+
+test("covers moves a late-fix ruling to unmatched when the zero cleanup note excludes its rewrite fix", async () => {
+  await withFixture(async (f) => {
+    await appendOpened(f);
+    put(f, ".state/worktrees/integration/.keep");
+    await appendCycle(f, 1, "proved");
+    await appendFix(f, FIX_A);
+    await appendRuling(f, `late-fix:${FIX_A}`, "unaffected");
+
+    const run = async (argv: string[]) => {
+      await Promise.resolve();
+      let stdout = `${FIX_A}\n`;
+
+      if (argv.includes("--porcelain")) {
+        stdout = "";
+      } else if (argv.includes("HEAD^{tree}")) {
+        stdout = `${"3".repeat(40)}\n`;
+      }
+
+      return { exit: 0, stdout, stderr: "" };
+    };
+
+    const { result } = await appendCleanupCheckpoint(
+      f.session,
+      "zero",
+      { head: FIX_A, report: { removed: [], deleted: 0, merged: 0 } },
+      { ...f.deps, run }
+    );
+
+    const expected = `late-fix subject late-fix:${FIX_A} matches no late fix`;
+
+    assert.deepEqual(result.warnings, [expected]);
+    assert.deepEqual(lateFixes(foldLedger(f.session)).warnings.integration, [
+      expected,
+    ]);
   });
 });

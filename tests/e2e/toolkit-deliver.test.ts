@@ -22,6 +22,7 @@ import {
   isString,
   maybe,
   narrow,
+  nullable,
   objectWith,
 } from "./helpers/json.ts";
 import {
@@ -2709,15 +2710,15 @@ const writeSessionFile = (session: string, relative: string, body: string) => {
 const verificationDriver = (r: Repo) => {
   let n = 0;
 
-  const head = r.git(["rev-parse", "HEAD"], r.integration);
-
   const proof = async (
     cycle: number,
     outcome: string,
     open: string[],
-    target?: "other"
+    target?: "other",
+    extra: { [key: string]: JsonValue } = {}
   ) => {
     const key = `proof-${n}`;
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
 
     n += 1;
 
@@ -2736,6 +2737,7 @@ const verificationDriver = (r: Repo) => {
             reason: "test",
             open,
             ...(target && { target }),
+            ...extra,
           },
         },
         r.deps
@@ -2788,6 +2790,7 @@ const verificationDriver = (r: Repo) => {
           report: "verification/report.md",
           ...(open.length === 0 && { claims: [claims] }),
           ...(target && { target }),
+          ...extra,
         },
       },
       r.deps
@@ -2914,6 +2917,94 @@ it("integration-target proof: a no-op record or a cross-target ruling does not r
 
     await proof(9, "proved", []);
     await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+// SECTION: late fixes
+const lateFixGuard = objectWith({
+  lateFixes: objectWith({
+    afterProof: nullable(isNumber),
+    unaddressed: isNumber,
+    fixes: arrayOf(objectWith({ commit: isString, state: isString })),
+  }),
+});
+
+const lateFixesOf = async (r: Repo) => {
+  const shown = await r.run(["status", "show"]);
+
+  assert.equal(shown.exit, 0);
+
+  return narrow(defined(shown.value), lateFixGuard).lateFixes;
+};
+
+// A commit through the toolkit, as a verifier or a repair makes it.
+const commitFile = async (r: Repo, name: string) => {
+  fs.writeFileSync(
+    path.join(r.integration, name),
+    `${name}
+`
+  );
+
+  const committed = await r.run(["worktree", "commit", "--reason", name]);
+
+  assert.equal(committed.exit, 0);
+
+  return r.git(["rev-parse", "HEAD"], r.integration);
+};
+
+it("late fix after proof is counted and delivery still succeeds", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, deliver } = verificationDriver(r);
+
+    // A verifier test commit lands before the record that names it as head.
+    await commitFile(r, "verifier.test.txt");
+
+    await proof(1, "proved", []);
+    assert.equal(
+      r.git(["rev-parse", "HEAD"], r.integration),
+      defined(rows(r, "verification").at(-1)).data["head"]
+    );
+    assert.deepEqual(await lateFixesOf(r), {
+      afterProof: 0,
+      unaddressed: 0,
+      fixes: [],
+    });
+
+    const repair = await commitFile(r, "repair.txt");
+
+    assert.deepEqual(await lateFixesOf(r), {
+      afterProof: 1,
+      unaddressed: 1,
+      decision: "re-check or record late-fix:<commit> unaffected",
+      fixes: [{ commit: repair, state: "unaddressed" }],
+    });
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("late fix committed before a covering record reads re-checked", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+
+    const repair = await commitFile(r, "verifier-issue.txt");
+
+    await proof(2, "proved", [], undefined, { covers: [repair] });
+    assert.equal(defined(rows(r, "verification").at(-1)).data["head"], repair);
+    assert.deepEqual(await lateFixesOf(r), {
+      afterProof: 0,
+      unaddressed: 0,
+      fixes: [{ commit: repair, state: "re-checked" }],
+    });
   } finally {
     r.cleanup();
   }

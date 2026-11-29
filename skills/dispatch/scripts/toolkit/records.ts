@@ -126,6 +126,18 @@ const choice = (...values: string[]): Rule =>
     (value) => typeof value === "string" && values.includes(value)
   );
 
+const listOf = (item: Rule, shape: string): Rule =>
+  shaped(shape, (value, field) => {
+    if (!Array.isArray(value)) {
+      invalid(field, shape);
+    }
+
+    // SAFETY: the Array.isArray guard above narrows value to an array; unknown[] adds no element claim.
+    for (const [index, entry] of (value as unknown[]).entries()) {
+      item(entry, `${field}.${index}`);
+    }
+  });
+
 const array: Rule = shaped("an array of non-blank strings", (value, field) => {
   if (!Array.isArray(value)) {
     invalid(field, shapeOf(array));
@@ -378,6 +390,7 @@ const integrations: PhaseRules = {
     spec: specPath,
     claims: array,
     corrections: text,
+    covers: listOf(git, "an array of full Git object ids"),
   },
   "test-cleanup": {
     from: git,
@@ -456,6 +469,7 @@ const PHASE_OPTIONAL: Readonly<
       "spec",
       "claims",
       "corrections",
+      "covers",
     ],
     delivered: ["noop"],
     committed: ["differing"],
@@ -582,18 +596,6 @@ export interface ClaimDocument {
   retire: string[];
   concerns: ReportedConcern[];
 }
-
-const listOf = (item: Rule, shape: string): Rule =>
-  shaped(shape, (value, field) => {
-    if (!Array.isArray(value)) {
-      invalid(field, shape);
-    }
-
-    // SAFETY: the Array.isArray guard above narrows value to an array; unknown[] adds no element claim.
-    for (const [index, entry] of (value as unknown[]).entries()) {
-      item(entry, `${field}.${index}`);
-    }
-  });
 
 // Stored rows validate by shape only: a carried `failed` row keeps the issue ID of its own earlier cycle.
 const storedRows = listOf(

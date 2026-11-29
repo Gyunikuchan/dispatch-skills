@@ -2034,6 +2034,12 @@ test("verification record guidance names claims, corrections, target, the derive
 
     assert.match(text, /`proved` means every claim is `observed`/u, file);
     assert.match(text, /claims file/u, file);
+
+    for (const state of ["re-checked", "unaffected", "unaddressed"]) {
+      assert.ok(text.includes(`\`${state}\``), `${file}: ${state}`);
+    }
+
+    assert.match(text, /not refused/u, file);
   }
 
   const template = read(`${root}references/templates/verifier-brief.md`);
@@ -2042,6 +2048,67 @@ test("verification record guidance names claims, corrections, target, the derive
     template,
     /When the host refuses the report or claims write, return the full report text or claims JSON inline/u
   );
+});
+
+const guideStep = (guide: string, n: number) =>
+  guide.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d+\. /u)[0] ?? "";
+
+test("late fix guide rules", () => {
+  const implement = read(`${root}references/verbs/implement.md`);
+  const verify = read(`${root}references/verbs/verify.md`);
+
+  assert.match(
+    guideStep(implement, 6),
+    /Commit verifier-added tests and fixes[^\n]*before the cycle's verification record/u
+  );
+  assert.match(guideStep(implement, 7), /right after any rewrite commit/u);
+
+  for (const term of ["`late-fix:<commit>`", "`unaffected`"]) {
+    assert.ok(
+      guideStep(implement, 9).includes(term),
+      `implement step 9: ${term}`
+    );
+  }
+
+  assert.match(
+    guideStep(verify, 3),
+    /`test edits permitted`[^\n]*before any integration verification record/u
+  );
+
+  for (const term of ["implement step 6", "no delivery step"]) {
+    assert.ok(guideStep(verify, 5).includes(term), `verify step 5: ${term}`);
+  }
+
+  for (const term of [
+    "`artifacts`",
+    "`covers` (late fixes the cycle made or re-checked)",
+  ]) {
+    assert.ok(guideStep(verify, 6).includes(term), `verify step 6: ${term}`);
+  }
+});
+
+test("late fix toolkit reference", () => {
+  const toolkit = read(`${root}references/toolkit.md`);
+
+  const terms = {
+    integrate: ["`covers`", "matches no late fix", "re-checks nothing"],
+    ruling: ["`late-fix:<commit>`", "`unaffected`", "is not unaffected"],
+    "status show": [
+      "`lateFixes`",
+      "`afterProof`",
+      "`unaddressed`",
+      "`decision`",
+      "`verificationWarnings`",
+    ],
+  } satisfies Record<string, string[]>;
+
+  for (const [heading, expected] of Object.entries(terms)) {
+    const text = section(toolkit, heading);
+
+    for (const term of expected) {
+      assert.ok(text.includes(term), `### ${heading}: ${term}`);
+    }
+  }
 });
 
 test("verify guide sets the assignment file, row ID lifecycle, gap closure, claims recovery, warnings and concern rulings by step", () => {
@@ -2103,7 +2170,7 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
 
   assert.match(
     step6,
-    /corrections `not proved` row[^\n]*each `uncovered` REQ that no row of the assembled table covers/u
+    /corrections file a `not proved` row[^\n]*each `uncovered` REQ that no row of the assembled table covers/u
   );
   assert.match(
     step6,
@@ -2388,7 +2455,7 @@ test("merged rules keep one home", () => {
       "verbs/verify.md",
       "commit fixes and verifier-added tests",
       "verbs/implement.md",
-      "Commit verifier-added tests and fixes with `worktree commit`",
+      "Commit verifier-added tests and fixes of accepted verifier issues with `worktree commit` before the cycle's verification record",
     ],
     [
       "verbs/verify.md",

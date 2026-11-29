@@ -8,6 +8,7 @@ import {
 import { neutralizeComments, stripControls } from "./domain/sanitize.ts";
 import { criterionStatusCounts } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
+import type { LateFix } from "./integration-state.ts";
 import type { ClaimRow, LimitEntry } from "./records.ts";
 import type { ReviewFixReport } from "./report.ts";
 import { renderFindingsSection } from "./review-findings.ts";
@@ -44,7 +45,13 @@ export interface ProofView {
   concerns: ProofConcern[];
   warnings: string[];
   laterNoOps: { cycle: number; reason: string }[];
-  fixes: { commit: string; reason: string; beforeLatest: boolean }[];
+  fixes: {
+    commit: string;
+    reason: string;
+    state: LateFix["state"];
+    cycle?: number;
+    rationale?: string;
+  }[];
 }
 
 export interface WalkthroughView {
@@ -281,6 +288,16 @@ const bulletList = (label: string, items: readonly string[]) =>
     ? [`- **${label}:**`, ...items.map((item) => `  - ${item}`)]
     : [];
 
+const fixState = (fix: ProofView["fixes"][number]) => {
+  if (fix.state === "re-checked") {
+    return `re-checked in cycle ${fix.cycle}`;
+  }
+
+  return fix.state === "unaffected"
+    ? `unaffected: ${plain(fix.rationale)}`
+    : "unaddressed";
+};
+
 /** The section body of one proof view; the walkthrough and the summary file share it. */
 const proofSection = (proof: ProofView) => [
   `- **Outcome:** ${plain(proof.outcome)} (cycle ${proof.cycle})`,
@@ -325,7 +342,7 @@ const proofSection = (proof: ProofView) => [
   ),
   ...proof.fixes.map(
     (fix) =>
-      `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)}${fix.beforeLatest ? " (before latest re-check; see report)" : ""}`
+      `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)} — ${fixState(fix)}`
   ),
   ...(proof.artifacts.length
     ? [

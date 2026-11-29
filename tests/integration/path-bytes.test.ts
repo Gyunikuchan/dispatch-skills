@@ -1365,42 +1365,43 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The graded verification claim table (new `verification` record fields and the `ledger append` rules in `toolkit.md` and the call table, the verifier brief grades and claims file, the `maintainability` quality-bar tag, and the verify guides) is re-measured against `c3262f08`. Deltas in `distinct` and `workload`: `ask` +32 (`30,037` -> `30,069`, the call-table row), `design` +250 (`84,475` -> `84,725`), `review` +80 (`55,151` -> `55,231`), `verify` +891 (`30,203` -> `31,094`), `plan` +80 (`75,139` -> `75,219`), `implement` +1,109 (`79,801` -> `80,910`). Deltas in `editableDistinct` and `editableWorkload`: `ask` +32 (`29,274` -> `29,306`), `design` +87 (`71,290` -> `71,377`), `review` -83 (`34,536` -> `34,453`), `verify` +891 (`26,597` -> `27,488`), `plan` -83 (`57,341` -> `57,258`), `implement` +946 (`62,579` -> `63,525`). Every verb stays below `BASELINE`.
 // NOTE: The assignment file, spec identity, REQ gaps and concerns are re-measured against the graded claim table figures above. Deltas in `distinct` and `workload`: `ask` +7 (`30,069` -> `30,076`, the `spec?` call-table cell), `design` +80 (`84,725` -> `84,805`), `review` +55 (`55,231` -> `55,286`), `plan` +55 (`75,219` -> `75,274`; the `spec?` cell plus the 48 B audience tag that moves the quality-bar `Altitude` bullet), `verify` +2,013 (`31,094` -> `33,107`) and `implement` +2,086 (`80,910` -> `82,996`; the verify guide gains the assignment file, row ID lifecycle, gap closure, concern and warning rules after this task cut 384 B of its wording to stay below the `verify` baseline). Deltas in `editableDistinct` and `editableWorkload`: `ask` +7, `design` +32, `review` +7, `plan` +7, `verify` +2,013 and `implement` +2,038. Code review fixes change `verify` by -43 B (`33,107` -> `33,064`, editable `29,501` -> `29,458`) and `implement` by -43 B (`82,996` -> `82,953`, editable `65,563` -> `65,520`): the step-6 restore and spec warnings and the step-5 added-row check, after cutting step-2 wording (including the `checks passed` sentence that step 3 states) and claims-path wording. Every verb stays below `BASELINE`.
 // NOTE: The proof section (the `report complete` summary text in `toolkit.md`, the standalone verification summary and the per-target claim-ID reuse in `verify.md`) is re-measured against the assignment-file figures above. `verify` rises +53 B (`33,064` -> `33,117`, editable `29,458` -> `29,511`) and `implement` rises +53 B (`82,953` -> `83,006`, editable `65,520` -> `65,573`) because the verify guide counts toward both; `ask`, `design`, `review` and `plan` are unchanged. Every verb stays below `BASELINE` (`verify` keeps 7 B of headroom).
+// NOTE: Late-fix states (the `covers` call-table cell, the `toolkit.md` integrate, ruling and status show prose, the `implement.md` re-check and `late-fix:` disposition rules, the `verify.md` `covers` and test-edit rules, and the walkthrough template fix-line states) are re-measured against the proof section figures above. Deltas in `distinct` and `workload`: `ask` +9 (`30,076` -> `30,085`, the `, covers?` cell that adds 9 B to every verb), `design` +272 (`84,805` -> `85,077`), `review` +9 (`55,286` -> `55,295`), `verify` +3 (`33,117` -> `33,120`), `plan` +9 (`75,274` -> `75,283`) and `implement` +266 (`83,006` -> `83,272`). Deltas in `editableDistinct` and `editableWorkload` equal those deltas. A code review fix (the `implement.md` step 9 disposition sentence now applies with or without a re-check: "With or without a re-check, rule each late fix that no re-check covers") raises `design` by 19 B (`85,077` -> `85,096`, editable `71,681` -> `71,700`) and `implement` by 19 B (`83,272` -> `83,291`, editable `65,839` -> `65,858`). Every verb stays below `BASELINE` (`verify` keeps 4 B of headroom).
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_076,
-    workload: 30_076,
-    editableDistinct: 29_313,
-    editableWorkload: 29_313,
+    distinct: 30_085,
+    workload: 30_085,
+    editableDistinct: 29_322,
+    editableWorkload: 29_322,
   },
   design: {
-    distinct: 84_805,
-    workload: 84_805,
-    editableDistinct: 71_409,
-    editableWorkload: 71_409,
+    distinct: 85_096,
+    workload: 85_096,
+    editableDistinct: 71_700,
+    editableWorkload: 71_700,
   },
   review: {
-    distinct: 55_286,
-    workload: 55_286,
-    editableDistinct: 34_460,
-    editableWorkload: 34_460,
+    distinct: 55_295,
+    workload: 55_295,
+    editableDistinct: 34_469,
+    editableWorkload: 34_469,
   },
   verify: {
-    distinct: 33_117,
-    workload: 33_117,
-    editableDistinct: 29_511,
-    editableWorkload: 29_511,
+    distinct: 33_120,
+    workload: 33_120,
+    editableDistinct: 29_514,
+    editableWorkload: 29_514,
   },
   plan: {
-    distinct: 75_274,
-    workload: 75_274,
-    editableDistinct: 57_265,
-    editableWorkload: 57_265,
+    distinct: 75_283,
+    workload: 75_283,
+    editableDistinct: 57_274,
+    editableWorkload: 57_274,
   },
   implement: {
-    distinct: 83_006,
-    workload: 83_006,
-    editableDistinct: 65_573,
-    editableWorkload: 65_573,
+    distinct: 83_291,
+    workload: 83_291,
+    editableDistinct: 65_858,
+    editableWorkload: 65_858,
   },
 };
 

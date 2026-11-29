@@ -2863,3 +2863,307 @@ test("compact status reports state-unreadable when a saved review round has a mi
     f.cleanup();
   }
 });
+
+// SECTION: late fixes
+const LATE_HEAD = "a".repeat(40);
+const LATE_FIX = "1".repeat(40);
+const LATE_DECISION = "re-check or record late-fix:<commit> unaffected";
+
+const LATE_SPEC = "docs/verified.spec.md";
+
+const lateSpecSource = [
+  "# Spec",
+  "## At a Glance",
+  "- What: it works.",
+  "## Intent & Problem",
+  "- Users need it.",
+  "## Background",
+  "- Notes.",
+  "## Requirements",
+  ...[1, 2, 3].flatMap((id) => [
+    `### REQ-${id} — Title ${id}`,
+    "- Acceptance: it works.",
+  ]),
+  "## Non-goals",
+  "- None.",
+  "## Constraints",
+  "- None.",
+  "## Decisions",
+  "### DEC-1 — Choice",
+  "- Choice: yes.",
+  "## Discussion Record",
+  "- None.",
+  "## Open Questions",
+  "- None.",
+  "",
+].join("\n");
+
+type LateStep =
+  | { fix: string }
+  | { verify: number; data?: JsonObject; document?: JsonObject }
+  | { ruling: string; value: string };
+
+/** Runs the steps on an opened session and returns the compact view before and after them with the detailed view. */
+const lateFixStatus = async (steps: LateStep[]) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await setupLowOpened(f);
+    fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(f.root, LATE_SPEC), lateSpecSource);
+    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+    fs.writeFileSync(path.join(f.session, "verification/report.md"), "# R\n");
+    const baseline = await resumeCompact(f);
+
+    for (const [index, step] of steps.entries()) {
+      let kind = "integrate";
+      let data: JsonObject;
+      let key = `step-${index}`;
+
+      if ("fix" in step) {
+        data = { phase: "fix", commit: step.fix, reason: "repair" };
+      } else if ("ruling" in step) {
+        kind = "ruling";
+        key = `ruling:${step.ruling}:${step.value}`;
+        data = {
+          subject: step.ruling,
+          ruling: step.value,
+          rationale: "checked against the evidence",
+        };
+      } else {
+        const file = `verification/claims-${index}.json`;
+
+        fs.writeFileSync(
+          path.join(f.session, file),
+          JSON.stringify({
+            rows: [
+              {
+                id: `C${step.verify}`,
+                req: "REQ-1",
+                claim: "it works",
+                grade: "observed",
+                action: "ran it",
+                observed: "it worked",
+                evidence: ["verification/report.md"],
+              },
+            ],
+            ...step.document,
+          })
+        );
+        data = {
+          phase: "verification",
+          cycle: step.verify,
+          outcome: "proved",
+          head: LATE_HEAD,
+          reason: "verified",
+          open: [],
+          report: "verification/report.md",
+          claims: [file],
+          ...step.data,
+        };
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
+      await appendRecord(
+        f.session,
+        { kind, key, by: "orchestrator", data },
+        f.deps
+      );
+    }
+
+    const compact = await resumeCompact(f);
+
+    f.lines.length = 0;
+    assert.equal(
+      await main(["status", "show", "--session", f.session], f.deps),
+      0
+    );
+
+    const detailed = readJson(
+      defined(f.output().path),
+      withFields({
+        lateFixes: optional(jsonObject),
+        verificationWarnings: optional(jsonObject),
+      })
+    );
+
+    return { baseline, compact, detailed };
+  } finally {
+    f.cleanup();
+  }
+};
+
+const lateFixCases: {
+  name: string;
+  steps: LateStep[];
+  afterProof: number | null;
+  unaddressed: number;
+  state: string;
+}[] = [
+  {
+    name: "a fix after current proof is unaddressed",
+    steps: [{ verify: 1 }, { fix: LATE_FIX }],
+    afterProof: 1,
+    unaddressed: 1,
+    state: "unaddressed",
+  },
+  {
+    name: "an unaffected ruling settles it but the fix stays after proof",
+    steps: [
+      { verify: 1 },
+      { fix: LATE_FIX },
+      { ruling: `late-fix:${LATE_FIX}`, value: "unaffected" },
+    ],
+    afterProof: 1,
+    unaddressed: 0,
+    state: "unaffected",
+  },
+  {
+    name: "a later proof record that does not list the fix leaves it unaddressed",
+    steps: [{ verify: 1 }, { fix: LATE_FIX }, { verify: 2 }],
+    afterProof: 0,
+    unaddressed: 1,
+    state: "unaddressed",
+  },
+  {
+    name: "a later proof record that lists the fix re-checks it",
+    steps: [
+      { verify: 1 },
+      { fix: LATE_FIX },
+      { verify: 2, data: { covers: [LATE_FIX] } },
+    ],
+    afterProof: 0,
+    unaddressed: 0,
+    state: "re-checked",
+  },
+  {
+    name: "a ruling after a later proof record settles the fix",
+    steps: [
+      { verify: 1 },
+      { fix: LATE_FIX },
+      { verify: 2 },
+      { ruling: `late-fix:${LATE_FIX}`, value: "unaffected" },
+    ],
+    afterProof: 0,
+    unaddressed: 0,
+    state: "unaffected",
+  },
+  {
+    name: "a later record with an open issue leaves no current proof",
+    steps: [
+      { verify: 1 },
+      { fix: LATE_FIX },
+      { verify: 2, data: { outcome: "partial", open: ["2:V1"] } },
+    ],
+    afterProof: null,
+    unaddressed: 1,
+    state: "unaddressed",
+  },
+];
+
+for (const item of lateFixCases) {
+  test(`status show late fix counts: ${item.name}`, async () => {
+    const { baseline, compact, detailed } = await lateFixStatus(item.steps);
+
+    const counts = {
+      afterProof: item.afterProof,
+      unaddressed: item.unaddressed,
+      ...(item.unaddressed > 0 && { decision: LATE_DECISION }),
+    };
+
+    assert.deepEqual(detailed.lateFixes, {
+      ...counts,
+      fixes: [{ commit: LATE_FIX, state: item.state }],
+    });
+    // The counts add to the compact view and change no route.
+    assert.deepEqual(compact, { ...baseline, lateFixes: counts });
+  });
+}
+
+test("status show late fix counts are absent from the compact view without a late fix", async () => {
+  const { baseline, compact, detailed } = await lateFixStatus([{ verify: 1 }]);
+
+  assert.deepEqual(compact, baseline);
+  assert.deepEqual(detailed.lateFixes, {
+    afterProof: 0,
+    unaddressed: 0,
+    fixes: [],
+  });
+});
+
+test("status show late fix warnings join proof warnings per target kind", async () => {
+  const document = {
+    concerns: [
+      {
+        id: "C1",
+        questions: "claim cannot fail",
+        evidence: "check passes",
+        alternative: "grade the exit code",
+      },
+      {
+        id: "C1",
+        questions: "second claim cannot fail",
+        evidence: "check passes",
+        alternative: "grade the exit code",
+      },
+    ],
+  };
+
+  const unknown = "9".repeat(40);
+
+  const steps: LateStep[] = [
+    { verify: 1, data: { spec: LATE_SPEC }, document },
+    { fix: LATE_FIX },
+    { verify: 2, data: { spec: LATE_SPEC, covers: [unknown] } },
+    { verify: 3, data: { target: "other", covers: [LATE_FIX] } },
+  ];
+
+  const first = await lateFixStatus(steps);
+
+  assert.deepEqual(first.detailed.verificationWarnings, {
+    integration: [
+      "REQ-2 has no row (gap)",
+      "REQ-3 has no row (gap)",
+      "concern 1:C2 reported as C1",
+      `covers ${unknown} in cycle 2 matches no late fix`,
+    ],
+    other: [
+      "no spec named; REQ gaps not computed",
+      "covers in cycle 3 re-checks nothing (record of another tree)",
+    ],
+  });
+
+  // A later record of the kind without `covers` leaves no such warning.
+  const later = await lateFixStatus([
+    ...steps,
+    { verify: 4, data: { target: "other" } },
+  ]);
+
+  assert.deepEqual(later.detailed.verificationWarnings?.["other"], [
+    "no spec named; REQ gaps not computed",
+  ]);
+});
+
+test("status show late fix warnings name a ruling subject that matches no late fix before any verification record", async () => {
+  const { detailed, compact, baseline } = await lateFixStatus([
+    { ruling: `late-fix:${LATE_FIX}`, value: "unaffected" },
+  ]);
+
+  assert.deepEqual(detailed.verificationWarnings, {
+    integration: [`late-fix subject late-fix:${LATE_FIX} matches no late fix`],
+    other: [],
+  });
+  assert.deepEqual(compact, baseline);
+
+  const none = await lateFixStatus([]);
+
+  assert.deepEqual(none.detailed.verificationWarnings, {
+    integration: [],
+    other: [],
+  });
+  assert.deepEqual(none.detailed.lateFixes, {
+    afterProof: null,
+    unaddressed: 0,
+    fixes: [],
+  });
+});

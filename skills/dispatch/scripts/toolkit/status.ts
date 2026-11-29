@@ -36,6 +36,7 @@ import {
   currentRuntimeVerification,
   integrationEnded,
   integrationRecord,
+  lateFixes,
 } from "./integration-state.ts";
 import {
   containedSessionPath,
@@ -51,6 +52,7 @@ import type { Fold } from "./ledger.ts";
 import { isLevel, present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, taskCriteria } from "./plan-view.ts";
+import { proofView } from "./report.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import { reviewIdentity } from "./review-identity.ts";
 import {
@@ -474,6 +476,49 @@ const deriveStatusSections = async (
   };
 };
 
+// SECTION: Late fixes
+const LATE_FIX_DECISION = "re-check or record late-fix:<commit> unaffected";
+
+/** Counts of fix commits after the current proof and of unaddressed ones; the list stays out of the compact view. */
+const lateFixView = (fold: Fold, openingSeq: number) => {
+  const { fixes } = lateFixes(fold);
+  const proof = currentRuntimeVerification(fold, openingSeq);
+  const unaddressed = fixes.filter((fix) => fix.state === "unaddressed").length;
+
+  return {
+    counts: {
+      afterProof: proof
+        ? fixes.filter((fix) => fix.seq > proof.seq).length
+        : null,
+      unaddressed,
+      ...(unaddressed > 0 && { decision: LATE_FIX_DECISION }),
+    },
+    fixes: fixes.map(({ commit, state }) => ({ commit, state })),
+  };
+};
+
+/** The compact view carries the counts only, and only when a late fix exists. */
+const compactLateFixes = (fold: Fold) => {
+  const opening = integrationRecord(fold);
+  const view = opening && lateFixView(fold, opening.seq);
+
+  return view && view.fixes.length > 0 ? { lateFixes: view.counts } : {};
+};
+
+/** The warnings of the latest record of each target kind, with the late-fix warnings that need no proof record. */
+const verificationWarnings = (fold: Fold, openingSeq: number) => {
+  const { warnings } = lateFixes(fold);
+
+  const ofKind = (kind: "integration" | "other") => [
+    ...new Set([
+      ...(proofView(fold, kind, openingSeq)?.warnings ?? []),
+      ...warnings[kind],
+    ]),
+  ];
+
+  return { integration: ofKind("integration"), other: ofKind("other") };
+};
+
 // oxlint-disable-next-line eslint/complexity -- status assembly branches per ledger-record kind, review directory entry, and admission outcome.
 export const statusReport = async (
   session: string,
@@ -485,6 +530,8 @@ export const statusReport = async (
   const bound = latest(fold, "bind")?.data ?? {};
   const current = currentHashes(repositoryRoot, bound);
   const escalations = new Map<string, JsonObject>();
+  const opening = integrationRecord(fold);
+  const late = opening && lateFixView(fold, opening.seq);
 
   for (const record of fold.records) {
     if (record.kind === "escalation") {
@@ -763,6 +810,8 @@ export const statusReport = async (
           }
         : null;
     })(),
+    ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
+    verificationWarnings: verificationWarnings(fold, opening?.seq ?? 0),
     ...sections,
   };
 };
@@ -1066,6 +1115,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
         action,
         ...fields,
         ...(cleanup && { cleanup }),
+        ...(postFold && compactLateFixes(postFold)),
       },
       ...(recoverySelection !== undefined && { recoverySelection }),
       ...(postFold && { postFold }),

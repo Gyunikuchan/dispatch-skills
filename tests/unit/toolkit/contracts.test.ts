@@ -188,6 +188,10 @@ const sampleField = (
     return "verification/corrections.json";
   }
 
+  if (field === "covers") {
+    return [COMMIT];
+  }
+
   return `${field}-value`;
 };
 
@@ -385,7 +389,7 @@ describe("contracts and help call table", () => {
       ...verification.optional,
     ]);
 
-    for (const field of ["target", "spec", "claims", "corrections"]) {
+    for (const field of ["target", "spec", "claims", "corrections", "covers"]) {
       assert.ok(fields.has(field), field);
     }
 

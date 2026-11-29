@@ -23,7 +23,11 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
-import { integrationRecord, isIntegrationTarget } from "./integration-state.ts";
+import {
+  integrationRecord,
+  isIntegrationTarget,
+  lateFixes,
+} from "./integration-state.ts";
 import {
   CONCERN_RULINGS,
   CONCERN_SUBJECT,
@@ -635,7 +639,7 @@ const proofWarnings = (
 };
 
 /** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
-const proofView = (
+export const proofView = (
   fold: Fold,
   kind: ProofKind,
   openingSeq: number
@@ -659,11 +663,7 @@ const proofView = (
   const { spec, specHash, report, dirty, artifacts } = proof.data;
   const table = storedTable(proof.data);
 
-  const settled = records.find((record) => {
-    const open: unknown = record.data["open"];
-
-    return Array.isArray(open) && open.length === 0;
-  });
+  const late = lateFixes(fold);
 
   const rulings = fold.records.filter((record) => record.kind === "ruling");
 
@@ -700,28 +700,29 @@ const proofView = (
         }),
       };
     }),
-    warnings: proofWarnings(fold, records, proof),
+    warnings: [
+      ...new Set([
+        ...proofWarnings(fold, records, proof),
+        ...(kind === "integration"
+          ? late.warnings.integration
+          : late.warnings.other),
+      ]),
+    ],
     laterNoOps: records
       .filter((record) => record.seq > proof.seq)
       .map((record) => ({
         cycle: Number(record.data["cycle"]),
         reason: textValue(record.data["reason"]),
       })),
-    // The late-fix states belong to a later increment; the fix lines keep their settled rule.
     fixes:
-      kind === "integration" && settled
-        ? fold.records
-            .filter(
-              (r) =>
-                r.seq > settled.seq &&
-                r.kind === "integrate" &&
-                r.data["phase"] === "fix"
-            )
-            .map((r) => ({
-              commit: textValue(r.data["commit"]),
-              reason: textValue(r.data["reason"]),
-              beforeLatest: r.seq < proof.seq,
-            }))
+      kind === "integration"
+        ? late.fixes.map(({ commit, reason, state, cycle, rationale }) => ({
+            commit,
+            reason,
+            state,
+            ...(cycle !== undefined && { cycle }),
+            ...(rationale !== undefined && { rationale }),
+          }))
         : [],
   };
 };

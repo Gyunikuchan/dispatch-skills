@@ -1745,11 +1745,7 @@ test("report render shows runtime proof", async () => {
         "- **Report:** [verification/report.md](verification/report.md)"
       )
     );
-    assert.ok(
-      text.includes(
-        `- Fix \`${TREE}\`: repair (before latest re-check; see report)`
-      )
-    );
+    assert.ok(text.includes(`- Fix \`${TREE}\`: repair — unaddressed`));
     assert.ok(!text.includes(cleanupCommit));
   } finally {
     f.cleanup();
@@ -1839,7 +1835,6 @@ test("report render reads integration proof past an other-target record", async 
     );
     assert.ok(!text.includes("verification/other.md"));
     assert.ok(text.includes(`- Fix \`${TREE}\`: repair`));
-    assert.ok(!text.includes("before latest re-check"));
   } finally {
     f.cleanup();
   }
@@ -2517,6 +2512,108 @@ test("report render proof warnings judge concern rulings per output and join con
       "concern ruling unaffected on concern:3:C1 is not accepted, rejected, duplicate or deferred",
       "concern subject concern:8:C1 matches no stored concern",
     ]);
+  });
+});
+
+// SECTION: late fixes
+const addFix = async (f: Fixture, commit: string, reason: string) =>
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      data: { phase: "fix", commit, reason },
+    },
+    f.deps
+  );
+
+const fixLines = (proof: string) =>
+  proof.split("\n").filter((entry) => entry.startsWith("- Fix "));
+
+const LATE = { before: "1", rechecked: "2", unaffected: "3", open: "4" };
+
+const lateCommit = (name: keyof typeof LATE) => LATE[name].repeat(40);
+
+test("report render late fix lines show re-checked, unaffected and unaddressed states", async () => {
+  await withProof(async (f) => {
+    await addFix(f, lateCommit("before"), "before the first proof");
+    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addFix(f, lateCommit("rechecked"), "repair a");
+    await addFix(f, lateCommit("unaffected"), "repair b");
+    await addFix(f, lateCommit("open"), "repair c");
+    await addRuling(
+      f,
+      `late-fix:${lateCommit("unaffected")}`,
+      "unaffected",
+      "docs only [x](https://example.com) | cell"
+    );
+    await addVerification(
+      f,
+      2,
+      { rows: [inspectedRow("B1", "REQ-1")] },
+      { covers: [lateCommit("rechecked")] }
+    );
+
+    const proof = await renderedProof(f);
+
+    assert.deepEqual(fixLines(proof), [
+      `- Fix \`${lateCommit("rechecked")}\`: repair a — re-checked in cycle 2`,
+      `- Fix \`${lateCommit("unaffected")}\`: repair b — unaffected: docs only ${String.raw`\[x\]`}(https://example.com) | cell`,
+      `- Fix \`${lateCommit("open")}\`: repair c — unaddressed`,
+    ]);
+    assert.ok(!proof.includes(lateCommit("before")), proof);
+  });
+});
+
+test("report render late fix lines start at the proof record, not at a no-op record", async () => {
+  await withProof(async (f) => {
+    await addNoOp(f, 1);
+    await addFix(f, lateCommit("before"), "between the no-op and the proof");
+    await addVerification(f, 2, { rows: [inspectedRow("A1", "REQ-1")] });
+
+    assert.deepEqual(fixLines(await renderedProof(f)), []);
+  });
+
+  await withProof(async (f) => {
+    await addNoOp(f, 1);
+    await addFix(f, lateCommit("open"), "after a history of no-op records");
+
+    assert.deepEqual(fixLines(await renderedProof(f)), [
+      `- Fix \`${lateCommit("open")}\`: after a history of no-op records — unaddressed`,
+    ]);
+  });
+});
+
+test("report render late fix warnings join the proof section of their kind", async () => {
+  await withProof(async (f) => {
+    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addFix(f, lateCommit("rechecked"), "repair a");
+    await addVerification(
+      f,
+      2,
+      { rows: [inspectedRow("B1", "REQ-1")] },
+      { covers: [lateCommit("open")] }
+    );
+    await addRuling(f, `late-fix:${lateCommit("before")}`, "unaffected");
+    await addRuling(f, `late-fix:${lateCommit("rechecked")}`, "accepted");
+    await addOther(f, 3, [inspectedRow("C1", "REQ-1")], {
+      covers: [lateCommit("rechecked")],
+    });
+
+    const { walkthrough, summary } = await renderReport(f);
+    const proof = runtimeProofOf(walkthrough);
+
+    assert.deepEqual(warningLines(proof), [
+      "no spec named; REQ gaps not computed",
+      `covers ${lateCommit("open")} in cycle 2 matches no late fix`,
+      `late-fix subject late-fix:${lateCommit("before")} matches no late fix`,
+      `late-fix ruling accepted on late-fix:${lateCommit("rechecked")} is not unaffected`,
+    ]);
+    assert.deepEqual(warningLines(defined(summary)), [
+      "no spec named; REQ gaps not computed",
+      "covers in cycle 3 re-checks nothing (record of another tree)",
+    ]);
+    assert.deepEqual(fixLines(defined(summary)), []);
   });
 });
 

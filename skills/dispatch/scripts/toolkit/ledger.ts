@@ -19,7 +19,7 @@ import { stableValue } from "./domain/stable-value.ts";
 import { atomic } from "./fanout/state.ts";
 import { git, gitOk, gitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { integrationRecord } from "./integration-state.ts";
+import { integrationRecord, lateFixes } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
 import { withLock } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
@@ -614,6 +614,24 @@ const concernRulingWarnings = (fold: Fold, data: RecordInput["data"]) => {
   return warnings;
 };
 
+/** Late-fix warnings that the record with this seq adds: those of the fold that the fold without it lacks. */
+const addedLateFixWarnings = (after: Fold, seq: number) => {
+  const warningsOf = (fold: Fold) => {
+    const { integration, other } = lateFixes(fold).warnings;
+
+    return [...integration, ...other];
+  };
+
+  const known = new Set(
+    warningsOf({
+      ...after,
+      records: after.records.filter((row) => row.seq !== seq),
+    })
+  );
+
+  return warningsOf(after).filter((warning) => !known.has(warning));
+};
+
 // HTTPS links pass unchanged; nothing is fetched.
 const checkReference = (session: string, field: string, relative: string) => {
   if (!HTTPS_LINK.test(relative)) {
@@ -839,6 +857,25 @@ const prepareRecord = (
     checkCorrection(session, fold, record.data);
   }
 
+  // A verification record or a late-fix ruling can move the window, so it reports the entries that the move leaves unmatched.
+  const seq = fold.lastSeq + 1;
+
+  const lateFixWarnings =
+    isVerification(record) ||
+    (record.kind === "ruling" &&
+      textValue(record.data["subject"]).startsWith("late-fix:"))
+      ? addedLateFixWarnings(
+          {
+            ...fold,
+            records: [
+              ...fold.records,
+              { ...record, data: prepared.data, key, seq, at: "" },
+            ],
+          },
+          seq
+        )
+      : [];
+
   const root = readManifest(session).repositoryRoot;
   const bind = latest(fold, "bind");
 
@@ -925,7 +962,7 @@ const prepareRecord = (
   return {
     record: { ...record, data: prepared.data },
     key,
-    warnings: prepared.warnings,
+    warnings: [...prepared.warnings, ...lateFixWarnings],
   };
 };
 
@@ -1459,7 +1496,14 @@ export const appendCleanupCheckpoint = async (
         },
       });
 
-      return { result, fold };
+      const warnings = result.deduped
+        ? []
+        : addedLateFixWarnings(fold, result.seq);
+
+      return {
+        result: { ...result, ...(warnings.length > 0 && { warnings }) },
+        fold,
+      };
     }
   );
 };
