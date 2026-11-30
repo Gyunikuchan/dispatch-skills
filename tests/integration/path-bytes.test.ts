@@ -1369,42 +1369,43 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The brief record (the `record | integrate (verification-brief) | cycle, briefs` call-table cell, the `cycle` value in the verify and implement guides) is re-measured against the late-fix figures above. Deltas in `distinct` and `workload`: `ask` +60 (`30,085` -> `30,145`), `design` +101 (`85,096` -> `85,197`), `review` +60 (`55,295` -> `55,355`), `verify` +3 (`33,120` -> `33,123`), `plan` +60 (`75,283` -> `75,343`) and `implement` +44 (`83,291` -> `83,335`); editable figures move by the same deltas. The verify guide cuts `Inspect its delta.`, the brief verifier link and other wording to stay below `BASELINE` (`verify` keeps 1 B of headroom).
 // NOTE: The verify guide gains the lane pointer (+87 B) and merges its two host-refusal sentences (-139 B); the conditional `verifier-lanes.md` link and the `### brief verifier` lane link add no reading bytes. Deltas in `distinct` and `workload`: `verify` -52 (`33,123` -> `33,071`) and `implement` -52 (`83,335` -> `83,283`); editable figures move by the same delta. `BASELINE` is unchanged; `verify` keeps 53 B of headroom.
 // NOTE: The providers.md sentence that a launch cut off by its toolkit process is recorded as its own row when a rerun resumes it (+143 B with its separator; `providers.md` is read whole through `SKILL.md`) raises `ask` `30,145` -> `30,288` in `distinct` and `workload`, and `29,382` -> `29,525` in `editableDistinct` and `editableWorkload`. `BASELINE` is unchanged; `ask` keeps 66 B of headroom.
+// NOTE: Merge-back delivery (the generated call-table rows for the sync, withdraw and delivery records and the `--message` option, the `implement.md` step 11 delivery and sync procedure, the `review-rules.md` sync-merge paragraph, the design guide's removed delivery call, and the `decision-frame.md` cut of its `Use the four-part format` line) is re-measured against the lane figures above. The generated rows add 217 B to every verb. Figures now: `ask` 30,301, `design` 87,189, `review` 55,812, `verify` 33,219, `plan` 75,731, `implement` 85,508 (`distinct` and `workload`; editable figures in the pin). `verify` rises above its old `BASELINE` by 95 B (editable 57 B), so `BASELINE.verify` is raised to the measured figures with its own NOTE in `scripts/path-bytes.ts`; every other verb stays below `BASELINE`. Merged with the `providers.md` sentence above, `ask` is 30,444 (editable 29,681), 90 B above its old `BASELINE`, which is raised with its own NOTE. The `design` and `implement` figures include 220 B for the step 11 rule to regenerate a conflicted `[GENERATED]` path and to run the lite review for a hand-edited one.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_288,
-    workload: 30_288,
-    editableDistinct: 29_525,
-    editableWorkload: 29_525,
+    distinct: 30_444,
+    workload: 30_444,
+    editableDistinct: 29_681,
+    editableWorkload: 29_681,
   },
   design: {
-    distinct: 85_197,
-    workload: 85_197,
-    editableDistinct: 71_801,
-    editableWorkload: 71_801,
+    distinct: 87_189,
+    workload: 87_189,
+    editableDistinct: 73_793,
+    editableWorkload: 73_793,
   },
   review: {
-    distinct: 55_355,
-    workload: 55_355,
-    editableDistinct: 34_529,
-    editableWorkload: 34_529,
+    distinct: 55_812,
+    workload: 55_812,
+    editableDistinct: 34_986,
+    editableWorkload: 34_986,
   },
   verify: {
-    distinct: 33_071,
-    workload: 33_071,
-    editableDistinct: 29_465,
-    editableWorkload: 29_465,
+    distinct: 33_219,
+    workload: 33_219,
+    editableDistinct: 29_613,
+    editableWorkload: 29_613,
   },
   plan: {
-    distinct: 75_343,
-    workload: 75_343,
-    editableDistinct: 57_334,
-    editableWorkload: 57_334,
+    distinct: 75_731,
+    workload: 75_731,
+    editableDistinct: 57_722,
+    editableWorkload: 57_722,
   },
   implement: {
-    distinct: 83_283,
-    workload: 83_283,
-    editableDistinct: 65_850,
-    editableWorkload: 65_850,
+    distinct: 85_508,
+    workload: 85_508,
+    editableDistinct: 68_075,
+    editableWorkload: 68_075,
   },
 };
 

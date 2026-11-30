@@ -153,17 +153,12 @@ test("ledger records validate closed fields and user-only input", async () => {
         "integrate",
         {
           phase: "deliver-started",
-          mode: "uncommitted",
           dest: { branch: "b", path: "p" },
           source: git,
         },
         "from",
       ],
-      [
-        "integrate",
-        { phase: "delivered", mode: "uncommitted", source: git },
-        "dest",
-      ],
+      ["integrate", { phase: "delivered", source: git }, "dest"],
       [
         "integrate",
         {
@@ -551,14 +546,13 @@ test("review focus records require link evidence on every bullet", async () => {
 const integrateRecord = (data: JsonObject) =>
   validateRecord({ kind: "integrate", by: "tool", data });
 
-test("uncommitted records accept exact identities and refuse missing or unknown fields", () => {
+test("delivery records accept exact identities and refuse missing or unknown fields", () => {
   const commit = "a".repeat(40);
   const dest = { path: "repo", branch: "main" };
 
-  for (const phase of ["deliver-started", "delivered"]) {
+  for (const phase of ["deliver-started", "delivered", "withdrawn"]) {
     const data = {
       phase,
-      mode: "uncommitted",
       dest,
       from: commit,
       source: commit,
@@ -566,7 +560,7 @@ test("uncommitted records accept exact identities and refuse missing or unknown 
 
     assert.doesNotThrow(() => integrateRecord(data));
 
-    for (const field of ["mode", "from", "source", "dest"]) {
+    for (const field of ["from", "source", "dest"]) {
       const partial = Object.fromEntries(
         Object.entries(data).filter(([key]) => key !== field)
       );
@@ -601,8 +595,8 @@ test("uncommitted records accept exact identities and refuse missing or unknown 
     }
   }
 
-  for (const phase of ["deliver-started", "delivered"]) {
-    for (const mode of ["squash", "other"]) {
+  for (const phase of ["deliver-started", "delivered", "withdrawn"]) {
+    for (const mode of ["uncommitted", "squash"]) {
       assert.throws(
         () =>
           integrateRecord({ phase, mode, dest, from: commit, source: commit }),
@@ -612,6 +606,62 @@ test("uncommitted records accept exact identities and refuse missing or unknown 
       );
     }
   }
+});
+
+test("sync records accept exact identities and refuse missing or unknown fields", () => {
+  const commit = "a".repeat(40);
+
+  const shapes: [string, JsonObject, string[]][] = [
+    [
+      "sync-started",
+      { from: commit, to: commit, head: commit },
+      ["from", "to", "head"],
+    ],
+    ["sync-conflict", { to: commit, paths: ["a.txt"] }, ["to", "paths"]],
+    [
+      "synced",
+      { from: commit, to: commit, head: commit, merge: commit },
+      ["from", "to", "head", "merge"],
+    ],
+  ];
+
+  for (const [phase, fields, required] of shapes) {
+    const data = { phase, ...fields };
+
+    assert.doesNotThrow(() => integrateRecord(data));
+
+    for (const field of required) {
+      const partial = Object.fromEntries(
+        Object.entries(data).filter(([key]) => key !== field)
+      );
+
+      assert.throws(() => integrateRecord(partial), {
+        reason: "invalid-record",
+      });
+    }
+
+    assert.throws(() => integrateRecord({ ...data, extra: true }), {
+      reason: "invalid-record",
+    });
+  }
+
+  const synced = {
+    phase: "synced",
+    from: commit,
+    to: commit,
+    head: commit,
+    merge: commit,
+  };
+
+  assert.doesNotThrow(() =>
+    integrateRecord({ ...synced, resolved: ["a.txt"] })
+  );
+  assert.throws(() => integrateRecord({ ...synced, resolved: "a.txt" }), {
+    reason: "invalid-record",
+  });
+  assert.throws(() => integrateRecord({ ...synced, merge: "bad" }), {
+    reason: "invalid-record",
+  });
 });
 
 test("cap-ending SHOULD fixes validate integration metadata", () => {
@@ -1245,7 +1295,7 @@ test("malformed data errors include the kind allowed field withFields within 102
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), deliver-started(mode,dest,from,source), delivered(mode,dest,from,source,noop?), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;

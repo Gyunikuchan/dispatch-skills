@@ -4,7 +4,7 @@
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
-**Turn your coding agent into an end-to-end orchestrator across native subagents and multi-platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer questions and review designs, plans, and code, and native writers build tested changes in isolated worktrees—delivering verified, unstaged code ready to inspect.
+**Turn your coding agent into an end-to-end orchestrator across native subagents and multi-platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer questions and review designs, plans, and code, and native writers build tested changes in isolated worktrees—landing verified code as one local commit, ready to inspect.
 
 ## Why dispatch-skills?
 
@@ -18,7 +18,7 @@ Single-agent workflows ask one model to make assumptions, burn its context windo
 | **💡 Catch design & plan flaws early** | Designs and plans are reviewed and fixed before a single line is written, surfacing missing edge cases or migrations upfront. |
 | **⚖️ Evidence, not votes** | Reviewers must cite `file:L<line>` or plan sections; your host agent checks every claim against real code and rejects unsupported noise. |
 | **🔴 Test-first & runtime-verified** | Writers capture failing tests (RED) before code (GREEN), runtime verification proves behavior, and test cleanup removes redundant assertions. |
-| **🌿 Isolated worktrees, clean delivery** | Parallel tasks run in isolated internal worktrees and deliver clean unstaged changes—never committing, pushing, or opening PRs behind your back. |
+| **🌿 Isolated worktrees, clean delivery** | Parallel tasks run in isolated internal worktrees and land the verified result as one local commit on your branch—never pushing or opening PRs behind your back. |
 | **🛡️ Structural least privilege** | External CLI delegates run read-only in OS sandboxes with ambient credentials stripped; only host-platform writers touch code after your approval. |
 | **🎚️ Proportional to risk & budget** | Scale model tiers and review depth (`low`–`max`) to the task, mix subscriptions you already own (Claude Code, Antigravity, Copilot, OpenCode, Codex), and track optional token/cost diagnostics. |
 
@@ -40,7 +40,7 @@ flowchart TD
     Cleanup --> Review["⚡ Final checks + multi-platform code review + fixes"]
     Review --> Deliver["📦 Deliver & clean up worktrees"]
     Deliver -.->|Next increment| Plan
-    Deliver -->|Done| Handoff(["✅ Unstaged changes + walkthrough"])
+    Deliver -->|Done| Handoff(["✅ Local commit + walkthrough"])
 ```
 
 - **Confirm before authoring:** You confirm the spec before any design or plan is written at every level.
@@ -78,11 +78,11 @@ Only the argument is required (default verb: `ask`).
 ```
 
 > [!NOTE]
-> Dispatch works in isolated internal worktrees and delivers the verified result as **unstaged changes** in your checkout (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increment commits). It never pushes or opens a PR. Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
+> Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
 
 ## Install
 
-Requires Node.js `^22.18 || >=23.6` and at least one supported agent CLI on your `PATH` (Claude Code, Antigravity, GitHub Copilot, OpenCode, or Codex).
+Requires Node.js `^22.18 || >=23.6`, Git 2.38 or later and at least one supported agent CLI on your `PATH` (Claude Code, Antigravity, GitHub Copilot, OpenCode, or Codex).
 
 ```bash
 # Latest from main

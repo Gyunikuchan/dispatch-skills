@@ -9,8 +9,9 @@ An objective first settles the spec, and you confirm its exact contents before p
 1. **Plan & tasks:** After spec settlement, a plain-language requirement starts with a plan and its configured review/fix rounds. Tasks define outcomes, criteria, owned paths, and prerequisites; each runs in an isolated worktree with a native host writer (up to `write-concurrency`, default `1`).
 2. **Test-first & integration:** For each ready task, the writer adds discriminating tests and captures the expected failing result (**RED**) before production edits (missing RED is a review finding), then implements the behavior (**GREEN**) and runs task checks. Your host agent checks the delta and lands each result with `worktree land`, which submits, integrates and runs the task checks.
 3. **Verify, clean up & review:** After all tasks integrate, Dispatch runs all-criteria checks and runtime verification. Next, **test cleanup** runs (cleanup starts without a full check run unless the verifier commit changed an undeclared path—otherwise checking only automated criteria whose declared paths changed), followed by final plan-declared checks together with code review. Accepted safe findings are fixed and re-checked within configured rounds.
-4. **Deliver & clean up worktrees:** The verified result is restored into your caller working tree as **unstaged changes** (no commit or staging by default; new files show as untracked), and internal worktrees are cleaned up. Review with `git diff`, then stage and commit yourself unless you opted in to design increment commits.
-   - Delivery requires an empty index and no overlapping edited, untracked, or ignored files (other changes stay; a refusal preserves your work).
+4. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
+   - Delivery requires Git 2.38 or later, an empty index and no overlapping edited, untracked, or ignored files (other changes stay; a refusal preserves your work). A conflict is resolved in the integration worktree, not in your checkout.
+   - To undo, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
    - The verified source remains at `refs/dispatch/<id>/delivered-source` (`git restore --source=refs/dispatch/<id>/delivered-source -- <path>`). An already-delivered run returns the recorded result; further changes need a new run. See [delivery and recovery](../toolkit.md#worktree-deliver).
 
 ### Flow at a glance
@@ -30,7 +31,7 @@ flowchart TD
     Cleanup --> Review["⚡ Final checks + code review + fixes"]
     Review --> Deliver["📦 Deliver & clean up worktrees"]
     Deliver -.->|Next increment| Plan
-    Deliver -->|Done| Handoff(["✅ Unstaged changes + walkthrough"])
+    Deliver -->|Done| Handoff(["✅ Local commit + walkthrough"])
 ```
 
 ## How to use it
@@ -53,4 +54,4 @@ Removing a task from the plan does not remove its code. For example, dropping a 
 
 ## Design delivery
 
-For a supplied design, Dispatch delivers increments in dependency order, each in its own retained session. The all-increments opt-in permits a local caller commit after each delivery. Without it, you commit each increment (an empty commit for a no-op) before the next begins. Dispatch reports any post-commit differences.
+For a supplied design, Dispatch delivers increments in dependency order, each in its own retained session. Each session lands its own local commit before the next begins; the all-increments opt-in covers plan approval only.

@@ -56,6 +56,7 @@ const sampleField = (
     field === "to" ||
     field === "source" ||
     field === "head" ||
+    field === "merge" ||
     field === "candidate"
   ) {
     return COMMIT;
@@ -107,7 +108,12 @@ const sampleField = (
     return "proposed";
   }
 
-  if (field === "affects" || field === "paths" || field === "differing") {
+  if (
+    field === "affects" ||
+    field === "paths" ||
+    field === "differing" ||
+    field === "resolved"
+  ) {
     return ["T1"];
   }
 
@@ -150,10 +156,6 @@ const sampleField = (
 
   if (field === "outcome") {
     return "no-op";
-  }
-
-  if (field === "mode") {
-    return "uncommitted";
   }
 
   if (field === "ruling") {
@@ -223,7 +225,7 @@ describe("contracts and help call table", () => {
     const writer = schemas.find((schema) => schema.kind === "writer");
     const integrate = schemas.find((schema) => schema.kind === "integrate");
     assert.ok(writer?.phased === true && writer.phases.length === 3);
-    assert.ok(integrate?.phased === true && integrate.phases.length === 13);
+    assert.ok(integrate?.phased === true && integrate.phases.length === 17);
 
     assert.deepEqual(
       integrate.phases.find((phase) => phase.phase === "verification-brief")
@@ -465,6 +467,21 @@ describe("contracts and help call table", () => {
       renderCallTable().includes(
         "| action | worktree land | `worktree land <task> --session <session> [--ack-stale <rationale>]` |"
       )
+    );
+  });
+
+  test("worktree deliver requires one commit message flag and shares --commit and --message with the commit actions", () => {
+    assert.equal(
+      ACTION_CONTRACTS["worktree deliver"]?.arguments,
+      "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)"
+    );
+    assert.equal(
+      ACTION_FLAGS.get("commit")?.includes("worktree deliver"),
+      true
+    );
+    assert.equal(
+      ACTION_FLAGS.get("message")?.includes("worktree deliver"),
+      true
     );
   });
 

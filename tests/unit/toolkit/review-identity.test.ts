@@ -86,7 +86,7 @@ test("review identity keeps unexpected read errors", async (t) => {
     };
 
     const identity = async () =>
-      await reviewIdentity(ctx, foldLedger(f.session), f.root, head, base);
+      await reviewIdentity(ctx, foldLedger(f.session), f.root, head, [base]);
 
     const roundFile = path.join(roundDir, "round.json");
     fs.writeFileSync(roundFile, "{}");
@@ -310,7 +310,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
       },
       f.root,
       head,
-      base
+      [base]
     );
 
     const revised = {
@@ -330,7 +330,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -341,7 +341,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
       { records: [bind, ruling, revised, checkedFix], lastSeq: 4, torn: null },
       f.root,
       head,
-      base
+      [base]
     );
 
     assert.equal(reviewIdentityResult.baseline, baseline);
@@ -357,7 +357,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         { records: [bind, ruling, fix], lastSeq: 3, torn: null },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -368,7 +368,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         { records: [bind, ruling, fix], lastSeq: 3, torn: null },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -383,7 +383,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         { records: [bind, ruling, fix], lastSeq: 3, torn: null },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -395,7 +395,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         { records: [bind, ruling, fix], lastSeq: 3, torn: null },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -414,7 +414,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         { records: [bind, ruling, fix], lastSeq: 3, torn: null },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -443,7 +443,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
       { records: [bind, fallback, fix], lastSeq: 3, torn: null },
       f.root,
       head,
-      base
+      [base]
     );
 
     assert.equal(reviewIdentityResult2.baseline, baseline);
@@ -454,7 +454,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         { records: [bind, fallback, fix], lastSeq: 3, torn: null },
         f.root,
         head,
-        base
+        [base]
       ),
       { reason: "review-required" }
     );
@@ -530,7 +530,7 @@ test("review identity accepts a narrowed re-review round", async () => {
       { records: [bind], lastSeq: 1, torn: null },
       f.root,
       head,
-      base
+      [base]
     );
 
     assert.equal(result.round, 2);
@@ -702,7 +702,7 @@ const correctedGate = async (
       { records: [bind, ruling, fix], lastSeq: 3, torn: null },
       f.root,
       head,
-      base
+      [base]
     )
       .then((value) => ({ ok: true as const, value }))
       .catch((error: unknown) => ({
@@ -914,7 +914,7 @@ const coverageIdentity = async (
       { records, lastSeq: 20, torn: null },
       f.root,
       head,
-      base
+      [base]
     )
       .then((value) => ({ ok: true as const, value }))
       .catch((error: unknown) => ({
@@ -1279,7 +1279,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         foldLedger(f.session),
         f.root,
         second,
-        base
+        [base]
       );
 
       assert.equal(identity.baseline, second);
@@ -1436,7 +1436,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
       };
 
       await assert.rejects(
-        reviewIdentity(ctx, foldLedger(f.session), f.root, head, base),
+        reviewIdentity(ctx, foldLedger(f.session), f.root, head, [base]),
         {
           reason: "review-required",
         }
@@ -1585,7 +1585,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
       };
 
       await assert.rejects(
-        reviewIdentity(ctx, foldLedger(f.session), f.root, second, base),
+        reviewIdentity(ctx, foldLedger(f.session), f.root, second, [base]),
         {
           reason: "review-required",
         }
@@ -1723,7 +1723,7 @@ const resumeIdentity = async (f: ReturnType<typeof sessionFixture>) =>
     foldLedger(f.session),
     f.root,
     closureHead,
-    closureBase
+    [closureBase]
   );
 
 test("closed plan review recurrence escalations do not block code review resume after a clean pass", async () => {
@@ -2164,4 +2164,237 @@ test("closed review recurrence predicate reads the recorded plan review from dis
   } finally {
     f.cleanup();
   }
+});
+
+// SECTION: Provenance after a caller sync
+
+const syncProvenance = async (
+  options: {
+    bases?: string[];
+    commits: string[][];
+    synced?: { merge: string; head: string; to: string }[];
+    fixes?: {
+      commit: string;
+      by?: string;
+      reviewFix?: Record<string, string>;
+    }[];
+  },
+  body: (
+    run: () => ReturnType<typeof reviewIdentity>,
+    asked: string[][]
+  ) => Promise<void>
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.artifact("work.spec.md", "# Work\n");
+    f.artifact("work.plan.md", source);
+
+    const baseline = "a".repeat(40);
+    const opening = "c".repeat(40);
+
+    const bind: LedgerRecord = {
+      kind: "bind",
+      seq: 1,
+      key: "bind",
+      at: "",
+      by: "tool",
+      data: { spec: "work.spec.md", plan: "work.plan.md" },
+    };
+
+    const artifacts = currentHashes(f.root, bind);
+    const dir = path.join(f.session, ".state/reviews/code-integration/round-1");
+
+    fs.mkdirSync(path.join(dir, "gen-1/slots"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "round.json"),
+      JSON.stringify({
+        round: 1,
+        cap: 3,
+        generation: 1,
+        startSeq: 1,
+        target: { base: opening, head: baseline },
+        scope: "Full review",
+        artifacts,
+        spec: { path: "/work.spec.md", hash: artifacts.spec },
+        roster: [{ slot: "reviewer", reserve: false }],
+      })
+    );
+    fs.writeFileSync(
+      path.join(dir, "findings.json"),
+      JSON.stringify({
+        review: "code-integration",
+        round: 1,
+        findings: [],
+        failed: [],
+      })
+    );
+    fs.writeFileSync(
+      path.join(dir, "gen-1/slots/reviewer.json"),
+      JSON.stringify({
+        slot: "reviewer",
+        state: "done",
+        text: '{"status":"CLEAN","findings":[]}',
+      })
+    );
+
+    let seq = 1;
+
+    const records: LedgerRecord[] = [
+      bind,
+      ...(options.synced ?? []).map((row) => ({
+        kind: "integrate",
+        seq: (seq += 1),
+        key: `synced-${seq}`,
+        at: "",
+        by: "tool",
+        data: { phase: "synced", from: "d".repeat(40), ...row },
+      })),
+      ...(options.fixes ?? []).map((row) => ({
+        kind: "integrate",
+        seq: (seq += 1),
+        key: `fix-${seq}`,
+        at: "",
+        by: row.by ?? "tool",
+        data: {
+          phase: "fix",
+          commit: row.commit,
+          reason: "repair the merge",
+          ...("reviewFix" in row && { reviewFix: row.reviewFix }),
+        },
+      })),
+    ];
+
+    const asked: string[][] = [];
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) => {
+      asked.push(argv);
+
+      return Promise.resolve(
+        gitOutput(`${options.commits.map((row) => row.join(" ")).join("\n")}\n`)
+      );
+    };
+
+    const ctx: HandlerContext = {
+      session: f.session,
+      manifest: readManifest(f.session),
+      args: [],
+      values: {},
+      deps: f.deps,
+    };
+
+    const head = options.commits.at(-1)?.[0] ?? baseline;
+
+    await body(
+      async () =>
+        await reviewIdentity(
+          ctx,
+          { records, lastSeq: seq, torn: null },
+          f.root,
+          head,
+          options.bases ?? [opening]
+        ),
+      asked
+    );
+  } finally {
+    f.cleanup();
+  }
+};
+
+const MERGE = "e".repeat(40);
+const CALLER = "f".repeat(40);
+const REPAIR = "9".repeat(40);
+const BASELINE = "a".repeat(40);
+const SYNCED = [{ merge: MERGE, head: BASELINE, to: CALLER }];
+const MERGED = [[MERGE, BASELINE, CALLER]];
+const REPAIRED = [...MERGED, [REPAIR, MERGE]];
+
+test("review identity accepts a review whose base is any opening base after a sync", async () => {
+  await syncProvenance(
+    {
+      bases: ["7".repeat(40), "c".repeat(40)],
+      commits: MERGED,
+      synced: SYNCED,
+    },
+    async (run) => {
+      const identity = await run();
+
+      assert.equal(identity.round, 1);
+    }
+  );
+  await syncProvenance(
+    { bases: ["7".repeat(40)], commits: MERGED, synced: SYNCED },
+    async (run) => {
+      await assert.rejects(run, { reason: "review-required" });
+    }
+  );
+});
+
+test("review identity covers a recorded sync merge and follows the first parent past the caller commits", async () => {
+  await syncProvenance(
+    { commits: MERGED, synced: SYNCED },
+    async (run, asked) => {
+      const identity = await run();
+
+      assert.equal(identity.round, 1);
+      assert.ok(asked.some((argv) => argv.includes("--first-parent")));
+    }
+  );
+});
+
+test("review identity refuses a merge that no synced record names with the same parents", async () => {
+  const cases = {
+    unrecorded: [],
+    "another caller commit": [
+      { merge: MERGE, head: BASELINE, to: "1".repeat(40) },
+    ],
+    "another integration head": [
+      { merge: MERGE, head: "2".repeat(40), to: CALLER },
+    ],
+    "another merge": [{ merge: "3".repeat(40), head: BASELINE, to: CALLER }],
+  } satisfies Record<string, { merge: string; head: string; to: string }[]>;
+
+  for (const [name, synced] of Object.entries(cases)) {
+    // oxlint-disable-next-line no-await-in-loop -- cases are tiny; sequential runs keep each failure named.
+    await syncProvenance({ commits: MERGED, synced }, async (run) => {
+      await assert.rejects(run, { reason: "review-required" }, name);
+    });
+  }
+});
+
+test("review identity covers a recorded sync repair and refuses other commits", async () => {
+  await syncProvenance(
+    { commits: REPAIRED, synced: SYNCED, fixes: [{ commit: REPAIR }] },
+    async (run) => {
+      const identity = await run();
+
+      assert.equal(identity.round, 1);
+    }
+  );
+
+  // An unrecorded commit.
+  await syncProvenance({ commits: REPAIRED, synced: SYNCED }, async (run) => {
+    await assert.rejects(run, { reason: "review-required" });
+  });
+
+  // A fix before any sync keeps the cap rule.
+  await syncProvenance(
+    { commits: [[REPAIR, BASELINE]], fixes: [{ commit: REPAIR }] },
+    async (run) => {
+      await assert.rejects(run, { reason: "review-required" });
+    }
+  );
+
+  // A review fix after a sync keeps the cap rule.
+  await syncProvenance(
+    {
+      commits: REPAIRED,
+      synced: SYNCED,
+      fixes: [{ commit: REPAIR, reviewFix: { review: "code-integration" } }],
+    },
+    async (run) => {
+      await assert.rejects(run, { reason: "review-required" });
+    }
+  );
 });

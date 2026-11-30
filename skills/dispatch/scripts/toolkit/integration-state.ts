@@ -1,11 +1,177 @@
+import type { ParsedPlan } from "./domain/types.ts";
 import type { Fold } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
+import { stringList, textValue } from "./narrow.ts";
 import type { LedgerRecord } from "./records.ts";
 
 export const integrationRecord = (fold: Fold) =>
   fold.records.findLast(
     (r) => r.kind === "integrate" && r.data["phase"] === "opened"
   );
+
+const integratePhase = (row: LedgerRecord, ...phases: string[]) =>
+  row.kind === "integrate" && phases.includes(textValue(row.data["phase"]));
+
+interface LandedDelivery {
+  record: LedgerRecord;
+  committed?: LedgerRecord;
+  /** The caller commit that holds the content; for a no-op, the commit that already did. */
+  commit: string;
+}
+
+/** The latest `delivered` record of the opening when it landed: a no-op, or a `committed` record for its source. */
+export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
+  const opened = integrationRecord(fold);
+
+  const record = fold.records.findLast(
+    (row) => row.seq > (opened?.seq ?? 0) && integratePhase(row, "delivered")
+  );
+
+  if (!record) {
+    return undefined;
+  }
+
+  if (record.data["noop"] === true) {
+    return { record, commit: textValue(record.data["from"]) };
+  }
+
+  const committed = fold.records.findLast(
+    (row) =>
+      row.seq > record.seq &&
+      integratePhase(row, "committed") &&
+      row.data["source"] === record.data["source"]
+  );
+
+  return committed
+    ? { record, committed, commit: textValue(committed.data["commit"]) }
+    : undefined;
+};
+
+/** The write of this opening that no `committed` record or `withdrawn` record has ended: the latest `deliver-started` or `delivered` record after the latest `withdrawn` record. */
+export const unlandedWrite = (fold: Fold) => {
+  const opened = integrationRecord(fold);
+
+  const ended = fold.records.findLast(
+    (row) => row.seq > (opened?.seq ?? 0) && integratePhase(row, "withdrawn")
+  );
+
+  const write = fold.records.findLast(
+    (row) =>
+      row.seq > Math.max(opened?.seq ?? 0, ended?.seq ?? 0) &&
+      integratePhase(row, "deliver-started", "delivered")
+  );
+
+  return write && !landedDelivery(fold) ? write : undefined;
+};
+
+// SECTION: Caller sync
+const openedSeq = (fold: Fold) => integrationRecord(fold)?.seq ?? 0;
+
+/** The `synced` records of the opening, oldest first. */
+export const syncedRecords = (fold: Fold) =>
+  fold.records.filter(
+    (row) => row.seq > openedSeq(fold) && integratePhase(row, "synced")
+  );
+
+/** The caller commit that the integration holds: `to` of the latest `synced` record, else the opening base. */
+export const currentBase = (fold: Fold) =>
+  textValue(
+    syncedRecords(fold).at(-1)?.data["to"] ??
+      integrationRecord(fold)?.data["base"]
+  );
+
+/** Every caller commit that the integration has held as its base: the opening base and each `synced` target. */
+export const openingBases = (fold: Fold) => [
+  textValue(integrationRecord(fold)?.data["base"]),
+  ...syncedRecords(fold).map((row) => textValue(row.data["to"])),
+];
+
+/** The plan paths marked `[GENERATED]`; empty without a readable plan. */
+export const generatedPaths = (plan: ParsedPlan | undefined) =>
+  new Set(
+    plan?.changes
+      .filter((change) => change.action === "GENERATED")
+      .map((change) => change.path)
+  );
+
+interface OwedSyncReview {
+  /** The merge commit of the sync that owes the review. */
+  merge: string;
+  /** Hand-resolved paths of the sync: a `resolved` path that the plan does not mark `[GENERATED]`. */
+  paths: string[];
+  /** Repair commits made after the sync and before the next one. */
+  repairs: string[];
+}
+
+const SYNC_REVIEW_NOTE = /^sync-review:(?<merge>[^:\s]+):\d+$/u;
+
+/** A fix commit without review-fix metadata, made after a sync: it repairs the merged content. */
+export const isSyncRepair = (row: LedgerRecord) =>
+  integratePhase(row, "fix") && !Object.hasOwn(row.data, "reviewFix");
+
+/** The oldest sync whose lite review is owed: a hand-resolved path or a repair commit has no later `sync-review:<merge>:<n>` note. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set (no readable plan) owes every resolved path. */
+export const owedSyncReview = (
+  fold: Fold,
+  generated: ReadonlySet<string>
+): OwedSyncReview | undefined => {
+  const synced = syncedRecords(fold);
+
+  for (const [index, sync] of synced.entries()) {
+    const end = synced[index + 1]?.seq ?? Number.POSITIVE_INFINITY;
+    const merge = textValue(sync.data["merge"]);
+
+    // A clean sync records no `resolved` field.
+    const paths = (
+      Object.hasOwn(sync.data, "resolved")
+        ? stringList(sync.data["resolved"])
+        : []
+    ).filter((file) => !generated.has(file));
+
+    const repairRows = fold.records.filter(
+      (row) => row.seq > sync.seq && row.seq < end && isSyncRepair(row)
+    );
+
+    const latestOwed = Math.max(
+      paths.length > 0 ? sync.seq : 0,
+      ...repairRows.map((row) => row.seq)
+    );
+
+    const reviewed = fold.records.some(
+      (row) =>
+        row.seq > latestOwed &&
+        row.kind === "note" &&
+        SYNC_REVIEW_NOTE.exec(row.key)?.groups?.["merge"] === merge
+    );
+
+    if (latestOwed > 0 && !reviewed) {
+      return {
+        merge,
+        paths,
+        repairs: repairRows.map((row) => textValue(row.data["commit"])),
+      };
+    }
+  }
+
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the early-exit and valued branches.
+  return undefined;
+};
+
+/** The latest `sync-started` record that no later `synced` record of the same `to` and `head` ended. */
+export const pendingSync = (fold: Fold) => {
+  const started = fold.records.findLast(
+    (row) => row.seq > openedSeq(fold) && integratePhase(row, "sync-started")
+  );
+
+  const ended = fold.records.some(
+    (row) =>
+      started !== undefined &&
+      row.seq > started.seq &&
+      integratePhase(row, "synced") &&
+      row.data["to"] === started.data["to"] &&
+      row.data["head"] === started.data["head"]
+  );
+
+  return ended ? undefined : started;
+};
 
 export const integrationEnded = (fold: Fold, task: string, after: number) =>
   fold.records.some(

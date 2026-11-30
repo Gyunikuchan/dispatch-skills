@@ -14,7 +14,7 @@ Orchestrate multi-model research, planning, review, verification, and implementa
 
 ## Before you start
 
-Dispatch requires Node.js `^22.18 || >=23.6`, at least one authenticated provider CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
+Dispatch requires Node.js `^22.18 || >=23.6`, Git 2.38 or later, at least one authenticated provider CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
 
 1. **Create your config:** Copy `config.sample.jsonc` beside this README to `config.local.jsonc` or `config.jsonc` (the sample is not loaded automatically; if both exist, `config.local.jsonc` wins without merging).
 2. **Pick your models:** Keep only the providers you use and replace example model names with ones available to you. See the model hints in `config.sample.jsonc`:
@@ -94,7 +94,7 @@ flowchart TD
     Cleanup --> Review["⚡ Final checks + multi-platform code review + fixes"]
     Review --> Deliver["📦 Deliver & clean up worktrees"]
     Deliver -.->|Next increment| Plan
-    Deliver -->|Done| Handoff(["✅ Unstaged changes + walkthrough"])
+    Deliver -->|Done| Handoff(["✅ Local commit + walkthrough"])
 ```
 
 1. **Ground and clarify:** Explorer subagents (using your `utility-subagents` config) map relevant code first. Dispatch asks only open decisions that affect scope, behavior, or risk—laying out 2–3 approach options with a recommendation (including the simplest worth considering, each with its trade-off, limitation and risk)—then writes the **spec** for you to confirm.
@@ -134,7 +134,7 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 ## Safety, workspaces, and handoff
 
 - **Read-only CLI delegates:** Run with ambient credentials stripped and OS sandboxing enabled where supported (`sandbox: false` disables it). A review voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with checkout edits checked by the round diff).
-- **Isolated worktrees & unstaged delivery:** Dispatch commits inside internal worktrees, then delivers the verified result as **unstaged changes** in your checkout (no commit, push, or PR; see [design delivery](references/readme/implement.md#design-delivery) for increment commits).
+- **Isolated worktrees & merge-back delivery:** Dispatch commits inside internal worktrees, then lands the verified result as **one local commit** on your current branch (no push or PR; see [design delivery](references/readme/implement.md#design-delivery) for increments).
 - **Session persistence:** Artifacts and state live under `.scratch/dispatch-skills/<folder>/`. Reusing the same chat resumes the session; see [Workspaces and results](references/readme/concepts.md).
 - **Mid-run changes:** Completed work is preserved and your host agent re-evaluates affected checks; removing existing code requires your approval. See [When requirements change](references/readme/implement.md#when-requirements-change).
 

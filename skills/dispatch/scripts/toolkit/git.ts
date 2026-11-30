@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -54,6 +54,39 @@ export const gitOk = async (
 
   return raw.trim();
 };
+
+/** Whether `ancestor` is reachable from `descendant`; Git exits 1 for no and above 1 for a fault. */
+export const isAncestor = async (
+  deps: GitDeps,
+  root: string,
+  ancestor: string,
+  descendant: string
+) => {
+  const out = await git(
+    deps,
+    root,
+    ["merge-base", "--is-ancestor", ancestor, descendant],
+    { GIT_OPTIONAL_LOCKS: "0" }
+  );
+
+  if (out.exit > 1) {
+    throw new ToolError(
+      2,
+      "fault",
+      out.stderr || out.stdout || `Git exited ${out.exit}`
+    );
+  }
+
+  return out.exit === 0;
+};
+
+// NOTE: a 16-hex prefix separates the conflict sets of one attempt.
+export const pathsDigest = (paths: readonly string[]) =>
+  crypto
+    .createHash("sha256")
+    .update(JSON.stringify(paths.toSorted()))
+    .digest("hex")
+    .slice(0, 16);
 
 export const headTree = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD^{tree}"]);

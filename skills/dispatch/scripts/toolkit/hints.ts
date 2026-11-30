@@ -1,7 +1,12 @@
 import { isRecord } from "../lib/config.ts";
 import type { Manifest } from "../lib/session.ts";
 import { strictEvidence } from "./evidence.ts";
-import { integrationRecord, pendingIntegration } from "./integration-state.ts";
+import {
+  integrationRecord,
+  landedDelivery,
+  pendingIntegration,
+  pendingSync,
+} from "./integration-state.ts";
 import { confirmGate, gate, latest, levelGate } from "./ledger.ts";
 import type { Fold, Hashes } from "./ledger.ts";
 import { present } from "./narrow.ts";
@@ -188,24 +193,14 @@ export const stepHint = ({
     return undefined;
   }
 
-  // Row 11: pending integration conflict or in-progress pick requires orchestrator decision.
-  if (pendingIntegration(fold)) {
+  // Row 11: pending integration conflict, in-progress pick or pending caller sync requires orchestrator decision.
+  if (pendingIntegration(fold) || pendingSync(fold)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }
 
-  // Row 12: uncommitted delivery points to walkthrough completion (committed does not repeat it).
-  if (action === "worktree deliver" && integratePhase === "delivered") {
-    return formatHint(
-      "Complete walkthrough report — help report complete — report complete --session <session>"
-    );
-  }
-
-  // Row 13: report complete after delivery or commit points to worktree cleanup.
-  if (
-    action === "report complete" &&
-    (integratePhase === "delivered" || integratePhase === "committed")
-  ) {
+  // Row 13: report complete after a landed delivery points to worktree cleanup.
+  if (action === "report complete" && landedDelivery(fold)) {
     return formatHint(
       "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
     );

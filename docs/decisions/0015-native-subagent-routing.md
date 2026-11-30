@@ -23,7 +23,7 @@ The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-de
 
 ### Child orchestrators for design increments
 
-Each design increment runs in its own parent-owned session via a child orchestrator where verified (Claude Code via documented model/effort inheritance), or chains sequentially on other hosts ([child orchestrators](../../skills/dispatch/references/providers.md#child-orchestrators)). The child first reports `capability-ready` or `capability-missing` and waits for continuation; the parent retains the design session, user gates, every `by: "user"` record, deviation rulings, and caller commits.
+Each design increment runs in its own parent-owned session via a child orchestrator where verified (Claude Code via documented model/effort inheritance), or chains sequentially on other hosts ([child orchestrators](../../skills/dispatch/references/providers.md#child-orchestrators)). The child first reports `capability-ready` or `capability-missing` and waits for continuation; the parent retains the design session, user gates, every `by: "user"` record, and deviation rulings; the increment session lands its own caller commit.
 
 ### Same-platform read voices as native subagents
 

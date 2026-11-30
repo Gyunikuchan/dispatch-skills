@@ -10,7 +10,7 @@ import { governedDesignText } from "./domain/design.ts";
 import { governedPlanText, parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { git, gitOk, gitPaths } from "./git.ts";
-import { integrationRecord } from "./integration-state.ts";
+import { currentBase, integrationRecord } from "./integration-state.ts";
 import { currentHashes, foldLedger, latest } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -213,7 +213,7 @@ export const captureReviewTarget = async (
     }
 
     cwd = path.resolve(session, textValue(integration.data["path"]));
-    base = textValue(integration.data["base"]);
+    base = currentBase(current);
     head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
 
     const tasks = [

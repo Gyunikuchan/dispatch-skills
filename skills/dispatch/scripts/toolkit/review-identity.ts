@@ -12,6 +12,7 @@ import { effectiveSeverity } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import type { Severity } from "./domain/types.ts";
 import { gitOk, gitPaths } from "./git.ts";
+import { isSyncRepair, syncedRecords } from "./integration-state.ts";
 import type { Fold } from "./ledger.ts";
 import { latest, currentHashes } from "./ledger.ts";
 import { ToolError } from "./output.ts";
@@ -151,14 +152,15 @@ const validateHeader = (
   entry: IdentityRound,
   scope: RegExp,
   baseline: string,
-  base: string,
+  bases: readonly string[],
   hashes: unknown
 ) => {
   const { roster, round, generation, startSeq, artifacts } = entry;
 
   if (
     entry.head !== baseline ||
-    entry.base !== base ||
+    typeof entry.base !== "string" ||
+    !bases.includes(entry.base) ||
     !equal(artifacts, hashes) ||
     entry.spec !== (isRecord(artifacts) ? artifacts["spec"] : undefined) ||
     !scope.test(entry.scope) ||
@@ -413,7 +415,7 @@ export const reviewIdentity = async (
   fold: Fold,
   cwd: string,
   head: string,
-  base: string
+  bases: readonly string[]
 ) => {
   const states = rejections(ctx, fold);
 
@@ -459,7 +461,7 @@ export const reviewIdentity = async (
     latestRound,
     /^(?:Full review|Re-review round \d+ \((?:full|narrowed|coverage|confirmation-only)\))/iu,
     baseline,
-    base,
+    bases,
     hashes
   );
 
@@ -467,7 +469,7 @@ export const reviewIdentity = async (
     reviewed,
     /^(?:Full review|Re-review round \d+ \((?:full|narrowed|coverage)\))/iu,
     baseline,
-    base,
+    bases,
     hashes
   );
 
@@ -703,19 +705,19 @@ export const reviewIdentity = async (
   const corrections: ReviewCorrection[] = [];
 
   if (head !== baseline) {
-    if (
-      typeof round.cap !== "number" ||
-      !Number.isSafeInteger(round.cap) ||
-      round.cap < 1 ||
-      round.round < round.cap
-    ) {
-      refuse("review-required");
-    }
+    // Review fixes need a round at the cap; sync merges and sync repairs do not.
+    const capReached =
+      typeof round.cap === "number" &&
+      Number.isSafeInteger(round.cap) &&
+      round.cap >= 1 &&
+      round.round >= round.cap;
 
+    // The first-parent chain skips the caller commits that a sync merged in.
     const lines = await gitOk(ctx.deps, cwd, [
       "rev-list",
       "--reverse",
       "--parents",
+      "--first-parent",
       `${baseline}..${head}`,
     ]);
 
@@ -738,13 +740,21 @@ export const reviewIdentity = async (
     for (const row of commits) {
       const [commit, ...parents] = row;
 
-      if (
-        commit === undefined ||
-        commit === "" ||
-        parents.length !== 1 ||
-        parents[0] !== parent
-      ) {
+      if (commit === undefined || commit === "" || parents[0] !== parent) {
         refuse("review-required");
+      }
+
+      const sync = syncedRecords(fold).find(
+        (record) =>
+          record.data["merge"] === commit &&
+          record.data["head"] === parents[0] &&
+          record.data["to"] === parents[1]
+      );
+
+      if (parents.length === 2 && sync) {
+        parent = commit;
+        lastSeq = sync.seq;
+        continue;
       }
 
       const matches = fold.records.filter(
@@ -756,7 +766,24 @@ export const reviewIdentity = async (
 
       const [record] = matches;
 
-      if (!record || matches.length !== 1) {
+      if (parents.length !== 1 || !record || matches.length !== 1) {
+        refuse("review-required");
+      }
+
+      const [firstSync] = syncedRecords(fold);
+
+      if (
+        isSyncRepair(record) &&
+        record.by === "tool" &&
+        firstSync !== undefined &&
+        record.seq > firstSync.seq
+      ) {
+        parent = commit;
+        lastSeq = record.seq;
+        continue;
+      }
+
+      if (!capReached) {
         refuse("review-required");
       }
 

@@ -537,10 +537,10 @@ const hostTest_deliver = async (
     key: `integrate:delivered:${(hostTest_eventNumber += 1)}`,
     data: {
       phase: "delivered",
-      mode: "uncommitted",
       dest: target,
       from: head,
       source: head,
+      noop: true,
     },
   });
 };

@@ -1,5 +1,3 @@
-import crypto from "node:crypto";
-
 import { isRecord } from "../lib/config.ts";
 import type { HandlerContext } from "./cli.ts";
 import { stableValue } from "./domain/stable-value.ts";
@@ -8,9 +6,9 @@ import {
   matchesDeclared,
   strictEvidence,
 } from "./evidence.ts";
-import { git, gitOk, gitPaths, changedPaths } from "./git.ts";
+import { git, gitOk, gitPaths, changedPaths, pathsDigest } from "./git.ts";
 import { readJsonPayload, readRequiredReason } from "./input.ts";
-import { pendingIntegration } from "./integration-state.ts";
+import { pendingIntegration, pendingSync } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold, gate, currentHashes, latest } from "./ledger.ts";
 import type { Fold, LedgerTransaction } from "./ledger.ts";
@@ -194,13 +192,15 @@ const done = async (tx: LedgerTransaction, id: string, commit: string) => {
   return result({ task: id, commit });
 };
 
-// NOTE: a 16-hex prefix separates the conflict sets of one attempt.
-const pathsDigest = (paths: readonly string[]) =>
-  crypto
-    .createHash("sha256")
-    .update(JSON.stringify(paths.toSorted()))
-    .digest("hex")
-    .slice(0, 16);
+// A pending caller sync owns the integration worktree until `worktree deliver` completes it.
+const refuseSyncPending = (fold: Fold) => {
+  if (pendingSync(fold)) {
+    refuse(
+      "sync-pending",
+      "A caller sync is pending in the integration worktree; run worktree deliver to complete it"
+    );
+  }
+};
 
 const conflicts = async (
   ctx: HandlerContext,
@@ -251,6 +251,8 @@ export const integrate = async (ctx: HandlerContext) => {
       if (active && active.data["task"] !== id) {
         refuse("integration-pending", textValue(active.data["task"]));
       }
+
+      refuseSyncPending(tx.fold);
 
       const launch = candidate(tx.fold, id);
 
@@ -455,6 +457,8 @@ export const commit = async (ctx: HandlerContext) => {
       if (active) {
         refuse("integration-pending", textValue(active.data["task"]));
       }
+
+      refuseSyncPending(tx.fold);
 
       const integration = await ensureIntegration(tx, ctx);
       const cwd = integration.path;

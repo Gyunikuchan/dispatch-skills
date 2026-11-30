@@ -20,7 +20,11 @@ import {
   objectWith,
   text,
 } from "./helpers/json.ts";
-import { contextMapSource, planSource } from "./helpers/toolkit-repo.ts";
+import {
+  DELIVER,
+  contextMapSource,
+  planSource,
+} from "./helpers/toolkit-repo.ts";
 
 // The fields this run reads from toolkit result files.
 const replyGuard = objectWith({
@@ -28,6 +32,8 @@ const replyGuard = objectWith({
   source: maybe(isString),
   from: maybe(isString),
   ref: maybe(isString),
+  commit: maybe(isString),
+  committed: maybe(isBoolean),
   delivered: maybe(
     (value): value is boolean | JsonObject =>
       isBoolean(value) || isRecord(value)
@@ -45,7 +51,7 @@ const outputGuard = objectWith({
 const readReply = (file: string) =>
   narrow(parseJson(fs.readFileSync(file, "utf-8")), replyGuard);
 
-test("uncommitted delivery through public entry preserves standalone review", async () => {
+test("one caller commit through public entry preserves standalone review", async () => {
   const f = fixture({ responses: [CLEAN, CLEAN, CLEAN] });
 
   try {
@@ -250,10 +256,12 @@ test("uncommitted delivery through public entry preserves standalone review", as
     await tool(["ledger", "append", proofFile]);
 
     const callerHead = f.git("rev-parse", "HEAD").trim();
-    const delivered = await tool(["worktree", "deliver"]);
+    const delivered = await tool(DELIVER);
 
     assert.ok(isString(delivered.source));
-    assert.equal(f.git("rev-parse", "HEAD").trim(), callerHead);
+    assert.equal(delivered.committed, true);
+    assert.equal(f.git("rev-parse", "HEAD").trim(), delivered.commit);
+    assert.equal(f.git("rev-parse", "HEAD^").trim(), callerHead);
     assert.equal(delivered.from, callerHead);
     assert.equal(
       fs.readFileSync(path.join(f.repo, "src/a.ts"), "utf-8"),
@@ -303,9 +311,10 @@ test("uncommitted delivery through public entry preserves standalone review", as
       "export const value = 2;\n"
     );
 
-    const retried = await tool(["worktree", "deliver"]);
+    const retried = await tool(DELIVER);
 
-    assert.equal(retried.delivered, false);
+    assert.equal(retried.committed, false);
+    assert.equal(retried.commit, delivered.commit);
     assert.equal(retried.source, delivered.source);
     assert.equal(
       f.git("rev-parse", text(defined(delivered.ref))).trim(),

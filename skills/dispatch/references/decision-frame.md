@@ -15,8 +15,6 @@ Other user gates are changed intent or settled decisions, a suspected user mista
 
 ## Templates by trigger
 
-Use the four-part format above with the following concrete content.
-
 ### Spec approval
 
 Use the scope check for the next-stage recommendation. Follow [spec confirmation](spec-stage.md#resolve-and-author) and [approval provenance](spec-stage.md#approval).

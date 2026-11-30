@@ -67,7 +67,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: The brief record and cycle wall clock (the `cycle` value and `verification-brief` record in `brief.ts` and `records.ts`, the pure `verificationCycles` fold in `integration-state.ts`, the proof-section `Cycles` lines and pending-cycle warning in `report.ts`, `walkthrough.ts` and `status.ts`, and the diagnostics `verification` stage with its intervals and aggregate line) add 362 net lines over 64362, reaching 64724; code-review fixes (the `opensRecheck` pending rule and the recorded-cycle `verification` aggregate) add 7, reaching 64731. Budget 64740 keeps 9 lines of headroom.
   // NOTE: Parallel verifier lanes (the pure `verifier-lanes.ts` module with parsing, waves, shared-resource refusal and lane focus, and the lane render, slash-normalised slots and brief record in `brief.ts`) add 366 net lines over 64731, reaching 65097. Budget 65106 keeps 9 lines of headroom.
   // NOTE: The OpenCode tool-count layouts (the greatest count of the readable `part` and `session_part` tables, unavailable when a table cannot be read), the launch callback and saved `openLaunch` state, the recovered launch row and the counted-once session-fold rule add 202 net lines over the 65093 measured at HEAD, reaching 65295. Budget 65311 keeps 16 lines of headroom.
-  const driverLocBudget = 65_311;
+  // NOTE: Merge-back delivery (the caller sync in `caller-sync.ts`, the derived sync, landing and review-debt folds in `integration-state.ts` and `git.ts`, the repository delivery lock, the single `worktree deliver` action with its refusals, records, status reasons and hints, and the removal of the two-phase and record-only paths) adds 637 net lines over 65106, reaching 65743. Budget 65759 keeps 16 lines of headroom.
+  // NOTE: Both changes above merged measure 65945 (65743 + 202). Budget 65961 keeps 16 lines of headroom.
+  const driverLocBudget = 65_961;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -532,14 +534,12 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
         },
         {
           phase: "deliver-started",
-          mode: "uncommitted",
           dest,
           from: commit,
           source: commit,
         },
         {
           phase: "delivered",
-          mode: "uncommitted",
           dest,
           from: commit,
           source: commit,

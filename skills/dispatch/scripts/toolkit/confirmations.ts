@@ -9,7 +9,7 @@ import { effectiveSeverity } from "./domain/severity.ts";
 import type { Finding, RosterSlot } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout.ts";
 import type { FindingsValue } from "./findings.ts";
-import { integrationRecord } from "./integration-state.ts";
+import { integrationRecord, openingBases } from "./integration-state.ts";
 import { latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
@@ -475,15 +475,16 @@ export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
     }
   }
 
-  const opened = integrationRecord(fold);
+  if (integrationRecord(fold)) {
+    // A review of an earlier base still applies after a sync moved the base.
+    const bases = openingBases(fold);
 
-  if (opened) {
     selected.set(
       INTEGRATION_REVIEW,
       (metadata) =>
         canonical(metadata.spec.path) === spec &&
         typeof metadata.target !== "string" &&
-        metadata.target.base === opened.data["base"]
+        bases.includes(metadata.target.base)
     );
   }
 

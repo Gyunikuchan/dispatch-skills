@@ -822,10 +822,8 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(deliverConflict.exit, 1);
       assert.equal(deliverConflict.output.reason, "invalid-input");
 
-      // Uncommitted deliver in main session, then commit via --message, and test file / stdin - concurrently in sub-repos
-      const uncommitted = await r.run(["worktree", "deliver"]);
-
-      assert.equal(uncommitted.exit, 0);
+      // Land in the main session with --message, and with a file and stdin - in sub-repos concurrently.
+      await r.seedVerified();
 
       const inlineDeliver = runCli(
         [
@@ -886,9 +884,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
             assert.equal(subCheckedAgain.exit, 0);
 
-            const subDelivered = await subRepo.run(["worktree", "deliver"]);
-
-            assert.equal(subDelivered.exit, 0);
+            await subRepo.seedVerified();
 
             const commitText = `feat: deliver via ${mode}\n`;
 
@@ -1157,9 +1153,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
         assert.equal(rechecked.exit, 0);
 
-        const delivered = await r.run(["worktree", "deliver"]);
-
-        assert.equal(delivered.exit, 0);
+        await r.seedVerified();
 
         const utf8Msg = "feat(ps): 日本語 café — αβγ";
 
@@ -1350,9 +1344,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
         assert.equal(rechecked.exit, 0);
 
-        const delivered = await r.run(["worktree", "deliver"]);
-
-        assert.equal(delivered.exit, 0);
+        await r.seedVerified();
 
         const planPath = path.join(r.root, "work.plan.md");
 

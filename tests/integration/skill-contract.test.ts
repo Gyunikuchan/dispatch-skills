@@ -874,38 +874,78 @@ test("human manuals retain portable links and current operational guidance", () 
   );
 });
 
-test("worktree deliver commit and uncommitted contracts", () => {
+const REMOVED_DELIVERY_TERMS = [
+  "recordOnly",
+  "not-delivered",
+  "head-not-descendant",
+  "delivered-uncommitted",
+  "second phase",
+  "mode (uncommitted)",
+  "mode:'uncommitted'",
+] as const;
+
+test("merge-back delivery: toolkit contract states one action, its refusals, records and recovery", () => {
   const toolkit = read(`${root}references/toolkit.md`);
   const deliver = section(toolkit, "worktree deliver");
   assert.ok(
     toolkit.includes(
-      "`worktree deliver --session <session> [--commit <message-file\\|-> \\| --message <text>]`"
+      "`worktree deliver --session <session> (--commit <message-file\\|-> \\| --message <text>)`"
     ),
     "call table"
   );
   assert.ok(
     deliver.includes(
-      "`worktree deliver --session <session> [--commit <message-file|-> | --message <text>]`"
+      "`worktree deliver --session <session> (--commit <message-file|-> | --message <text>)`"
     ),
     "deliver arguments"
   );
 
   for (const term of [
-    "--commit",
-    "recordOnly",
-    "committed",
-    "differing",
-    "warning",
-    "not-delivered",
+    "invalid-input",
+    "checks-required",
+    "sync-review-required",
+    "sync-conflict",
+    "sync-pending",
+    "commit-differs",
+    "caller-moved",
+    "caller-dirty",
+    "integration-dirty",
     "staged-changes",
     "delivered-content-changed",
     "commit-failed",
-    "head-not-descendant",
-    "delivered-uncommitted",
-    "caller-moved",
+    "recovery-blocked",
+    "unsupported-sparse",
+    "unsupported-entry",
+    "sync-started",
+    "synced",
+    "withdrawn",
+    "resolved",
+    "committed",
+    "differing",
+    "warning",
+    "noop",
+    "dispatch-deliver.lock",
+    "10,000 ms",
+    "Git 2.38",
+    "sync-review:<merge>:<n>",
+    "delivered-source",
+    "git restore --source",
   ]) {
     assert.ok(deliver.includes(term), term);
   }
+
+  for (const term of REMOVED_DELIVERY_TERMS) {
+    assert.ok(!deliver.includes(term), `removed: ${term}`);
+    assert.ok(!toolkit.includes(term), `removed from toolkit: ${term}`);
+  }
+
+  assert.doesNotMatch(deliver, /record-only|Delivery fields `mode`/iu);
+  assert.match(toolkit, /sync-started \{from,to,head\}/u);
+  assert.match(toolkit, /withdrawn \{dest,from,source\}/u);
+  assert.doesNotMatch(
+    toolkit,
+    /Delivery records require this shape; missing mode/u
+  );
 
   assert.ok(
     section(toolkit, "lint run").includes("outside-increment"),
@@ -932,18 +972,6 @@ test("worktree deliver commit and uncommitted contracts", () => {
     "opt-in link"
   );
 
-  for (const term of [
-    "delivered-source",
-    "caller-dirty",
-    "recovery-blocked",
-    "unsupported-sparse",
-    "unsupported-entry",
-    "git restore --source",
-    "??",
-  ]) {
-    assert.ok(deliver.includes(term), term);
-  }
-
   for (const name of [
     "verbs/implement",
     "worktree-cleanup",
@@ -960,6 +988,186 @@ test("worktree deliver commit and uncommitted contracts", () => {
   const concepts = read(`${root}references/readme/concepts.md`);
   assert.match(concepts, /delivered-source/u);
   assert.match(concepts, /git restore --source/u);
+});
+
+test("merge-back delivery: implement guide states the delivery loop, conflict procedure, lite review and re-check triggers", () => {
+  const implement = referenceDoc("verbs/implement");
+  const procedure = implement.split("## Interruption recovery")[0] ?? "";
+  const recovery = implement.split("## Interruption recovery")[1] ?? "";
+
+  for (const term of [
+    "`worktree deliver --commit",
+    "no model identifier",
+    "subject from the plan title",
+    "`checks-required`",
+    "`sync-conflict`",
+    "`sync-review-required`",
+    "`recovery-blocked`",
+    "`integration-dirty`",
+    "regenerate a conflicted `[GENERATED]` path with the plan-declared command",
+    "also for a `[GENERATED]` path edited by hand and not regenerated",
+    "`sync-review:<merge>:<n>`",
+    "`brief explorer`",
+    "merge base",
+    "both side diffs",
+    "sync conflict resolution",
+    "sync repair",
+    "user gate",
+  ]) {
+    assert.ok(procedure.includes(term), term);
+  }
+
+  assert.match(procedure, /raised <n>; confirmed <n>; rejected/u);
+  assert.match(
+    procedure,
+    /resolution or repair that changes proved behaviour[^\n]*`partial`/u
+  );
+
+  for (const reason of ["sync-conflict", "sync-review-pending"]) {
+    assert.match(recovery, new RegExp(`\\| \`${reason}\``, "u"), reason);
+  }
+
+  for (const stale of [
+    "unstaged caller changes",
+    "no caller commit",
+    "uncommitted delivery",
+  ]) {
+    assert.ok(!implement.includes(stale), `removed: ${stale}`);
+  }
+});
+
+test("merge-back delivery: design guide and increment brief state that the increment session lands its commit", () => {
+  const design = referenceDoc("verbs/design");
+  const brief = templateDoc("increment-orchestrator-brief");
+
+  assert.match(design, /session that runs an increment[^\n]*lands/u);
+  assert.match(design, /all-increments opt-in governs plan approval only/u);
+  assert.match(design, /landed state before opening the next integration/u);
+  assert.match(design, /never asks the user to commit/u);
+  assert.ok(
+    !links(design).some((link) => link.includes("worktree-deliver")),
+    "design makes no delivery call"
+  );
+
+  for (const stale of [
+    "ask the user to commit",
+    "record-only",
+    "uncommitted delivery",
+    "proposed commit-message",
+  ]) {
+    assert.ok(!design.includes(stale), `design removed: ${stale}`);
+    assert.ok(!brief.includes(stale), `brief removed: ${stale}`);
+  }
+
+  assert.match(brief, /landed caller commit/u);
+  assert.match(brief, /all-increments opt-in governs plan approval only/u);
+  assert.match(brief, /result`: [^\n]*commit/u);
+});
+
+test("merge-back delivery: review rules, cleanup reference and product documents state one local commit per session", () => {
+  assert.match(
+    referenceDoc("review-rules"),
+    /sync merge[^\n]*`synced`[^\n]*sync repair[^\n]*lite review/u
+  );
+  assert.doesNotMatch(
+    referenceDoc("worktree-cleanup"),
+    /caller never receives/u
+  );
+
+  const rootReadme = read("README.md");
+  const skillReadme = read(`${root}README.md`);
+  const implementPage = referenceDoc("readme/implement");
+  const concepts = referenceDoc("readme/concepts");
+  const troubleshooting = referenceDoc("readme/troubleshooting");
+
+  for (const [name, text] of [
+    ["README.md", rootReadme],
+    ["skill README", skillReadme],
+    ["implement page", implementPage],
+    ["concepts page", concepts],
+  ] as const) {
+    assert.match(text, /one local commit/u, `${name}: landed commit`);
+    assert.doesNotMatch(
+      text,
+      /unstaged changes|unstaged delivery|no commit or staging|stage and commit yourself/iu,
+      `${name}: no uncommitted delivery`
+    );
+  }
+
+  for (const [name, text] of [
+    ["README.md", rootReadme],
+    ["skill README", skillReadme],
+  ] as const) {
+    assert.match(text, /Git 2\.38/u, `${name}: minimum Git`);
+  }
+
+  assert.match(implementPage, /git revert/u);
+  assert.match(implementPage, /git reset/u);
+  assert.match(troubleshooting, /integration worktree/u);
+  assert.match(troubleshooting, /reruns? delivery/u);
+  assert.doesNotMatch(
+    troubleshooting,
+    /conflicts with newer changes in your checkout/u
+  );
+});
+
+test("merge-back delivery: changelog and decision records state the delivery, its reasons and its lock", () => {
+  const unreleased =
+    read("CHANGELOG.md")
+      .split("## [Unreleased]")[1]
+      ?.split(/\n## \[/u)[0] ?? "";
+
+  assert.match(unreleased, /\*\*Breaking:\*\*[^\n]*`worktree deliver`/u);
+
+  const records = Object.fromEntries(
+    [
+      "0008-task-based-plans-and-bounded-parallel-writers",
+      "0012-orchestrator-user-deputy",
+      "0013-toolkit-and-ledger",
+      "0015-native-subagent-routing",
+      "0018-verification-stage-order-and-naming",
+    ].map((name) => [name.slice(0, 4), read(`docs/decisions/${name}.md`)])
+  );
+
+  const adr13 = records["0013"] ?? "";
+  assert.match(adr13, /### Worktrees, TDD, and merge-back delivery/u);
+  assert.ok(!adr13.includes("Two-phase"), "0013: two-phase removed");
+  assert.ok(!adr13.includes("record-only"), "0013: record-only removed");
+  assert.match(adr13, /dispatch-deliver\.lock/u);
+  assert.match(adr13, /only lock held across steps/u);
+  assert.match(adr13, /worktree deliver --commit/u);
+
+  // The reasons: merge on integration (DEC-1), lite review (DEC-3), one delivery form (DEC-4).
+  assert.match(adr13, /unchecked content/u);
+  assert.match(adr13, /lite review/u);
+  assert.match(adr13, /one delivery form/u);
+
+  const adr12 = records["0012"] ?? "";
+  assert.match(adr12, /`commit-differs`/u);
+  assert.doesNotMatch(adr12, /post-commit difference from a hook warns/u);
+  assert.doesNotMatch(adr12, /never commits the caller branch/u);
+  assert.match(adr12, /increment session lands/u);
+
+  assert.match(records["0015"] ?? "", /increment session lands/u);
+  assert.doesNotMatch(records["0015"] ?? "", /caller commits\./u);
+
+  const adr18 = records["0018"] ?? "";
+  assert.ok(
+    !adr18.includes("delivery is not refused for any of them"),
+    "0018: earlier sentence removed"
+  );
+  assert.match(
+    adr18,
+    /late-fix states are labels[^\n]*do not refuse delivery/u
+  );
+  assert.match(adr18, /`verification-required`/u);
+  assert.match(adr18, /after a caller sync/u);
+  assert.match(adr18, /lite review/u);
+
+  assert.doesNotMatch(
+    Object.values(records).join("\n"),
+    /unstaged|record-only|never commits|uncommitted delivery/iu
+  );
 });
 
 test("grounding contracts carry conventions host tools and follow-up guidance", () => {
@@ -2040,7 +2248,7 @@ test("verification record guidance names claims, corrections, target, the derive
       assert.ok(text.includes(`\`${state}\``), `${file}: ${state}`);
     }
 
-    assert.match(text, /not refused/u, file);
+    assert.match(text, /not refused|do not refuse delivery/u, file);
   }
 
   const template = read(`${root}references/templates/verifier-brief.md`);
@@ -2578,7 +2786,7 @@ test("design increments route isolated sessions", () => {
     "session init",
     "increment ID",
     "dependency order",
-    "committed",
+    "landed",
     "Reconcile",
   ]) {
     assert.ok(design.includes(term), term);
@@ -2622,8 +2830,7 @@ test("design parent settles approval and caller commit", () => {
   for (const term of [
     "approval tuple",
     "opt-in",
-    "empty commit",
-    "record-only",
+    "lands its own caller commit",
     "deviation",
   ]) {
     assert.ok(design.includes(term), term);

@@ -142,7 +142,6 @@ test("ledger bindings preserve rulings queries and input validation", async () =
         by: "tool",
         data: {
           phase,
-          mode: "uncommitted",
           dest: { branch: "b", path: "p" },
           from: git,
           source: git,
@@ -154,7 +153,10 @@ test("ledger bindings preserve rulings queries and input validation", async () =
 
     assert.equal(
       foldLedger(f.session).records.filter(
-        (r) => r.kind === "integrate" && r.data["mode"] === "uncommitted"
+        (r) =>
+          r.kind === "integrate" &&
+          (r.data["phase"] === "deliver-started" ||
+            r.data["phase"] === "delivered")
       ).length,
       2
     );

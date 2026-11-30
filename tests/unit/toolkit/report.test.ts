@@ -203,10 +203,10 @@ const completeFixture = async (
       key: "integrate:delivered",
       data: {
         phase: "delivered",
-        mode: "uncommitted",
         dest,
         from: head,
         source: head,
+        noop: true,
       },
     },
     f.deps
@@ -733,7 +733,7 @@ test("diagnostics damage cannot suppress successful report completion", async ()
   }
 });
 
-test("uncommitted consumers render the working-tree delivery from source with its retained ref", async () => {
+test("a landed delivery renders its caller commit from source with its retained ref", async () => {
   const f = await fixture(1);
 
   try {
@@ -750,11 +750,19 @@ test("uncommitted consumers render the working-tree delivery from source with it
         by: "tool",
         data: {
           phase: "delivered",
-          mode: "uncommitted",
           dest: { path: f.root, branch: "main" },
           from: "c".repeat(40),
           source: HEAD,
         },
+      },
+      f.deps
+    );
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: { phase: "committed", commit: "d".repeat(40), source: HEAD },
       },
       f.deps
     );
@@ -768,7 +776,7 @@ test("uncommitted consumers render the working-tree delivery from source with it
 
     assert.match(
       text,
-      /uncommitted changes from source aaaaaaaaaaaa in main working tree; ref refs\/dispatch\/[^\s/]+\/delivered-source/u
+      /landed as caller commit dddddddddddd from source aaaaaaaaaaaa in main; ref refs\/dispatch\/[^\s/]+\/delivered-source/u
     );
     assert.doesNotMatch(text, /delivered [0-9a-f]{12} to main/u);
   } finally {

@@ -6,6 +6,10 @@ import { test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
+  generatedPaths,
+  owedSyncReview,
+} from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import {
   appendRecord,
   currentHashes,
   foldLedger,
@@ -23,6 +27,7 @@ import {
   jsonObject,
   listOf,
   narrow,
+  nullable,
   numeric,
   optional,
   parseJson,
@@ -405,7 +410,7 @@ test("status retains recovery status with broken and missing plan", async () => 
   }
 });
 
-test("uncommitted consumers report the delivery source as not yet delivered", async () => {
+test("landed delivery sets the status source: a written delivery has none until its commit is recorded", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -460,7 +465,6 @@ test("uncommitted consumers report the delivery source as not yet delivered", as
         by: "tool",
         data: {
           phase: "delivered",
-          mode: "uncommitted",
           dest,
           from: "f".repeat(40),
           source,
@@ -468,21 +472,44 @@ test("uncommitted consumers report the delivery source as not yet delivered", as
       },
       f.deps
     );
-    f.lines.length = 0;
-    assert.equal(
-      await main(["status", "show", "--session", f.session], f.deps),
-      0
+
+    const show = async () => {
+      f.lines.length = 0;
+      assert.equal(
+        await main(["status", "show", "--session", f.session], f.deps),
+        0
+      );
+
+      return readJson(
+        defined(f.output().path),
+        withFields({
+          integration: withFields({
+            undelivered: flag,
+            source: nullable(text),
+          }),
+        })
+      ).integration;
+    };
+
+    const written = await show();
+
+    assert.equal(written.undelivered, true);
+    assert.equal(written.source, null);
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: { phase: "committed", commit: "c".repeat(40), source },
+      },
+      f.deps
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const { integration } = JSON.parse(
-      fs.readFileSync(defined(f.output().path), "utf-8")
-    );
+    const landed = await show();
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(integration.source, source);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(integration.undelivered, false);
+    assert.equal(landed.source, source);
+    assert.equal(landed.undelivered, false);
   } finally {
     f.cleanup();
   }
@@ -1504,7 +1531,15 @@ const pathVariant = (
 };
 
 const checkTerminalResumeState = async (
-  terminal: "deliver-started" | "delivered" | "committed" | "closed"
+  terminal:
+    | "deliver-started"
+    | "written"
+    | "noop"
+    | "committed"
+    | "closed"
+    | "sync-clean"
+    | "sync-conflict"
+    | "sync-unmerged"
 ) => {
   const f = sessionFixture({ memory: true });
 
@@ -1585,7 +1620,67 @@ const checkTerminalResumeState = async (
       f.deps
     );
 
-    if (terminal === "deliver-started") {
+    const unmergedQuery = ["git", "diff", "--name-only", "--diff-filter=U"];
+    let expectedCalls: string[][] = [];
+
+    if (terminal.startsWith("sync-")) {
+      await appendRecord(
+        f.session,
+        {
+          kind: "integrate",
+          key: "sync-started",
+          by: "tool",
+          data: {
+            phase: "sync-started",
+            from: base,
+            to: commitHash,
+            head: source,
+          },
+        },
+        f.deps
+      );
+
+      if (terminal === "sync-conflict") {
+        await appendRecord(
+          f.session,
+          {
+            kind: "integrate",
+            key: "sync-conflict",
+            by: "tool",
+            data: { phase: "sync-conflict", to: commitHash, paths: ["a.txt"] },
+          },
+          f.deps
+        );
+      } else {
+        const unmerged = terminal === "sync-unmerged" ? "a.txt\n" : "";
+
+        // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+        f.deps.run = (argv) => {
+          gitCalls.push(argv);
+
+          return Promise.resolve({ exit: 0, stdout: unmerged, stderr: "" });
+        };
+
+        expectedCalls = [unmergedQuery];
+      }
+
+      assert.deepEqual(
+        await resumeCompact(f),
+        terminal === "sync-clean"
+          ? {
+              next: "continue",
+              reason: "delivery-pending",
+              action: "worktree deliver",
+              cleanup: "unbound",
+            }
+          : {
+              next: "inspect",
+              reason: "sync-conflict",
+              action: "worktree deliver",
+              cleanup: "unbound",
+            }
+      );
+    } else if (terminal === "deliver-started") {
       await appendRecord(
         f.session,
         {
@@ -1594,7 +1689,6 @@ const checkTerminalResumeState = async (
           by: "tool",
           data: {
             phase: "deliver-started",
-            mode: "uncommitted",
             dest,
             from: base,
             source,
@@ -1608,7 +1702,28 @@ const checkTerminalResumeState = async (
         action: "worktree deliver",
         cleanup: "unbound",
       });
-    } else if (terminal === "delivered") {
+    } else if (terminal === "written") {
+      for (const phase of ["deliver-started", "delivered"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- records append in order.
+        await appendRecord(
+          f.session,
+          {
+            kind: "integrate",
+            key: phase,
+            by: "tool",
+            data: { phase, dest, from: base, source },
+          },
+          f.deps
+        );
+      }
+
+      assert.deepEqual(await resumeCompact(f), {
+        next: "continue",
+        reason: "delivery-pending",
+        action: "worktree deliver",
+        cleanup: "unbound",
+      });
+    } else if (terminal === "noop") {
       await appendRecord(
         f.session,
         {
@@ -1617,10 +1732,10 @@ const checkTerminalResumeState = async (
           by: "tool",
           data: {
             phase: "delivered",
-            mode: "uncommitted",
             dest,
-            from: base,
+            from: source,
             source,
+            noop: true,
           },
         },
         f.deps
@@ -1658,13 +1773,7 @@ const checkTerminalResumeState = async (
           kind: "integrate",
           key: "delivered",
           by: "tool",
-          data: {
-            phase: "delivered",
-            mode: "uncommitted",
-            dest,
-            from: base,
-            source,
-          },
+          data: { phase: "delivered", dest, from: base, source },
         },
         f.deps
       );
@@ -1703,13 +1812,13 @@ const checkTerminalResumeState = async (
       });
     }
 
-    assert.deepEqual(gitCalls, []);
+    assert.deepEqual(gitCalls, expectedCalls);
   } finally {
     f.cleanup();
   }
 };
 
-test("compact status distinguishes pre-integration approval, baseline, and terminal integration states", async () => {
+test("compact status distinguishes pre-integration approval, baseline, and landed delivery states", async () => {
   // Pre-integration: approval-pending then baseline-pending
   {
     const f = sessionFixture({ memory: true });
@@ -1789,9 +1898,13 @@ test("compact status distinguishes pre-integration approval, baseline, and termi
 
   // Terminal integration states run sequentially because memoryNodeFs hooks global fs.
   await checkTerminalResumeState("deliver-started");
-  await checkTerminalResumeState("delivered");
+  await checkTerminalResumeState("written");
+  await checkTerminalResumeState("noop");
   await checkTerminalResumeState("committed");
   await checkTerminalResumeState("closed");
+  await checkTerminalResumeState("sync-clean");
+  await checkTerminalResumeState("sync-conflict");
+  await checkTerminalResumeState("sync-unmerged");
 });
 
 test("compact status rejects missing integration worktree and missing or unparsable bound plan after opening at low level", async () => {
@@ -3208,4 +3321,582 @@ test("status show cycle metrics: a running re-check after a V0 record adds no wa
     integration: ["no spec named; REQ gaps not computed"],
     other: [],
   });
+});
+
+// SECTION: resume after a caller sync
+
+const SYNC = {
+  base: "a".repeat(40),
+  reviewed: "b".repeat(40),
+  caller: "c".repeat(40),
+  merge: "e".repeat(40),
+  repair: "9".repeat(40),
+  loose: "8".repeat(40),
+  laterCaller: "7".repeat(40),
+  laterMerge: "6".repeat(40),
+};
+
+const GENERATED_PLAN = PLAN.replace(
+  "- Purpose: behavior.",
+  [
+    "- Purpose: behavior.",
+    "#### [GENERATED] src/gen.txt",
+    "- Command: `node gen`",
+    "- Inputs: src/file.ts",
+  ].join("\n")
+);
+
+// A distinct 40-hex tree for each commit unless a test sets one.
+const defaultTree = (commit: string) => commit.split("").toReversed().join("");
+
+interface GitScript {
+  head: string;
+  trees: Record<string, string>;
+  chain: string[][];
+}
+
+const out = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
+
+// Scripts only the Git reads that resume makes of an integration after a sync.
+const syncGit = (script: GitScript) => {
+  const treeOf = (name: string) => {
+    const commit = name === "HEAD" ? script.head : name;
+
+    return script.trees[commit] ?? defaultTree(commit);
+  };
+
+  // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
+  return async (argv: string[]) => {
+    const [, command, ...args] = argv;
+
+    if (command === "rev-parse" && args.length === 1 && args[0] === "HEAD") {
+      return out(`${script.head}\n`);
+    }
+
+    if (command === "rev-parse") {
+      return out(
+        args.map((arg) => `${treeOf(arg.replace("^{tree}", ""))}\n`).join("")
+      );
+    }
+
+    if (command === "write-tree") {
+      return out(`${treeOf(script.head)}\n`);
+    }
+
+    if (command === "diff" && args.includes("--name-only")) {
+      return out("src/file.ts\0");
+    }
+
+    if (command === "rev-list") {
+      return out(`${script.chain.map((row) => row.join(" ")).join("\n")}\n`);
+    }
+
+    return out();
+  };
+};
+
+const syncFixture = async (plan = PLAN) => {
+  const f = sessionFixture({ memory: true });
+
+  const script: GitScript = {
+    head: SYNC.reviewed,
+    trees: {},
+    chain: [],
+  };
+
+  f.deps.run = syncGit(script);
+
+  const specPath = f.artifact("mission.spec.md", "mission");
+  f.artifact("work.plan.md", plan);
+
+  const append = async (
+    kind: string,
+    key: string,
+    data: JsonObject,
+    by = "tool"
+  ) =>
+    await appendRecord(
+      f.session,
+      { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
+      f.deps
+    );
+
+  await append("bind", "bind", {
+    spec: "mission.spec.md",
+    plan: "work.plan.md",
+  });
+
+  const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+
+  await append("level", "level", { level: "low" });
+  await append("confirm", "confirm", { spec: hashes.spec }, "user");
+  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+    recursive: true,
+  });
+  await append("integrate", "opened", {
+    phase: "opened",
+    path: ".state/worktrees/integration",
+    branch: "integration",
+    base: SYNC.base,
+    dest: { path: f.root, branch: "main" },
+  });
+  await append("writer", "launched", {
+    phase: "launched",
+    task: "T1",
+    path: ".state/worktrees/T1-1",
+    base: {
+      commit: SYNC.base,
+      seq: 1,
+      taskSection: `sha256:${"a".repeat(64)}`,
+    },
+  });
+  await append("writer", "finished", {
+    phase: "finished",
+    task: "T1",
+    launch: 1,
+    candidate: SYNC.reviewed,
+  });
+  await append("integrate", "done", {
+    phase: "done",
+    task: "T1",
+    commit: SYNC.reviewed,
+  });
+
+  const series = ".state/reviews/code-integration";
+
+  const put = (relative: string, value: unknown) => {
+    const file = path.join(f.session, relative);
+
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+
+    return file;
+  };
+
+  const metadata = {
+    round: 1,
+    generation: 1,
+    cap: 3,
+    level: "low",
+    pins: null,
+    startSeq: 0,
+    scope: "Full review",
+    spec: { path: fs.realpathSync.native(specPath), hash: hashes.spec },
+    artifacts: hashes,
+    target: { base: SYNC.base, head: SYNC.reviewed },
+    roster: [
+      {
+        slot: "codex[0]",
+        provider: "codex",
+        index: 0,
+        native: true,
+        reserve: false,
+      },
+    ],
+  };
+
+  const slot = "codex[0]";
+  const round = `${series}/round-1`;
+
+  // A completed round with the given findings, reviewed at the head before any sync.
+  const completeRound = (findings: JsonObject[] = []) => {
+    put(`${round}/round.json`, {
+      ...metadata,
+      startSeq: foldLedger(f.session).lastSeq,
+    });
+    put(`${round}/findings.json`, {
+      review: "code-integration",
+      round: 1,
+      failed: [],
+      findings,
+    });
+    put(`${round}/gen-1/slots/${slot}.json`, {
+      slot,
+      state: "done",
+      text: '{"status":"CLEAN","findings":[]}',
+    });
+  };
+
+  // A round with a native slot that waits for its reply.
+  const incompleteRound = () => {
+    put(`${round}/round.json`, metadata);
+    put(`${round}/gen-1/checkout-report.json`, {
+      asOfSeq: 5,
+      repositoryChanges: [],
+    });
+
+    const reply = path.join(
+      f.session,
+      round,
+      "gen-1/replies",
+      `${slot}.abcdef.md`
+    );
+
+    fs.mkdirSync(path.dirname(reply), { recursive: true });
+    put(`${round}/gen-1/slots/${slot}.json`, {
+      slot,
+      state: "native",
+      provider: "codex",
+      attempt: `${slot}#abcdef`,
+      replyPath: reply,
+    });
+  };
+
+  let counter = 0;
+
+  const unique = (name: string) => `${name}-${(counter += 1)}`;
+
+  const sync = async (
+    to: string,
+    merge: string,
+    resolved?: string[],
+    tree?: string
+  ) => {
+    const from = script.head;
+
+    await append("integrate", unique("synced"), {
+      phase: "synced",
+      from: SYNC.base,
+      to,
+      head: from,
+      merge,
+      ...(resolved && { resolved }),
+    });
+    script.chain.push([merge, from, to]);
+    script.head = merge;
+
+    if (tree !== undefined) {
+      script.trees[to] = tree;
+      script.trees[merge] = tree;
+    }
+  };
+
+  const repair = async (commit: string) => {
+    await append("integrate", unique("fix"), {
+      phase: "fix",
+      commit,
+      reason: "repair the merge",
+    });
+    script.chain.push([commit, script.head]);
+    script.head = commit;
+  };
+
+  // Current check evidence for the head tree.
+  const evidence = async () => {
+    const tree = script.trees[script.head] ?? defaultTree(script.head);
+    const checks = planChecks(loadPlan(f.session, readManifest(f.session)));
+
+    for (const check of checks.filter((c) => c.evidenceClass !== "review")) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
+      await append("evidence", unique(`ev-${check.criterion}`), {
+        criterion: check.criterion,
+        commandDigest: check.commandDigest,
+        tree,
+        clean: true,
+        before: tree,
+        after: tree,
+        exit: 0,
+        path: `.state/evidence/${check.criterion}.json`,
+      });
+    }
+  };
+
+  let cycle = 0;
+
+  // A proof of the head; with `partial` it leaves one open issue.
+  const verification = async (partial = false) => {
+    cycle += 1;
+
+    const open = partial ? [`${cycle}:V0`] : [];
+    const claims = `verification/claims-${cycle}.json`;
+
+    put("verification/report.md", "# Report");
+    put(claims, {
+      rows: [
+        {
+          id: "C1",
+          req: "REQ-1",
+          claim: "it works",
+          grade: "observed",
+          action: "ran it",
+          observed: "it worked",
+          evidence: ["verification/report.md"],
+        },
+      ],
+    });
+    await append(
+      "integrate",
+      unique("verification"),
+      {
+        phase: "verification",
+        cycle,
+        outcome: partial ? "partial" : "proved",
+        head: script.head,
+        reason: "verified",
+        open,
+        report: "verification/report.md",
+        claims: [claims],
+      },
+      "orchestrator"
+    );
+  };
+
+  const note = async (merge: string) => {
+    await append(
+      "note",
+      `sync-review:${merge}:1`,
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+  };
+
+  const ruling = async (id: string, kind = "accepted") => {
+    await append(
+      "ruling",
+      unique("ruling"),
+      {
+        subject: `review:code-integration:${id}`,
+        ruling: kind,
+        fix: "proposed",
+        rationale: "Judged against the spec",
+        paths: ["src/file.ts"],
+      },
+      "orchestrator"
+    );
+  };
+
+  const resume = async () => {
+    const view = await resumeCompact(f);
+
+    return { reason: view["reason"], action: view["action"] };
+  };
+
+  return {
+    f,
+    script,
+    append,
+    completeRound,
+    incompleteRound,
+    sync,
+    repair,
+    evidence,
+    verification,
+    note,
+    ruling,
+    resume,
+    fold: () => foldLedger(f.session),
+  };
+};
+
+const SHOULD_FINDING = {
+  id: "R1-F001",
+  severity: "SHOULD",
+  locus: "src/file.ts:L1",
+  defect: "The source is incorrect",
+  proposedFix: "Correct the source",
+};
+
+test("resume after a clean sync with a completed review asks for checks, then delivery", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.sync(SYNC.caller, SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "checks-pending",
+      action: "check run",
+    });
+
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync with a repair commit waits for the open verification, then the review note, then delivery", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.sync(SYNC.caller, SYNC.merge);
+    await s.repair(SYNC.repair);
+    await s.evidence();
+    await s.verification(true);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "review-settled",
+      action: "re-check",
+    });
+
+    await s.verification();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "sync-review-pending",
+      action: "brief explorer",
+    });
+
+    await s.note(SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync that leaves the base tree unchanged settles a ruled finding without a new capture", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound([SHOULD_FINDING]);
+    await s.ruling("R1-F001");
+    await s.verification();
+    await s.sync(SYNC.caller, SYNC.merge, undefined, "d".repeat(40));
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync keeps an unruled finding pending and sends an uncovered commit back to review", async () => {
+  const pending = await syncFixture();
+
+  try {
+    pending.completeRound([SHOULD_FINDING]);
+    await pending.sync(SYNC.caller, SYNC.merge);
+
+    assert.deepEqual(await pending.resume(), {
+      reason: "findings-pending",
+      action: "adjudicate",
+    });
+  } finally {
+    pending.f.cleanup();
+  }
+
+  const loose = await syncFixture();
+
+  try {
+    loose.completeRound();
+    await loose.verification();
+    await loose.sync(SYNC.caller, SYNC.merge);
+    // A commit that no record covers.
+    loose.script.chain.push([SYNC.loose, SYNC.merge]);
+    loose.script.head = SYNC.loose;
+
+    assert.deepEqual(await loose.resume(), {
+      reason: "target-moved",
+      action: "review run",
+    });
+  } finally {
+    loose.f.cleanup();
+  }
+});
+
+test("resume after a sync reports target-moved, not native-pending, for an incomplete round", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.incompleteRound();
+
+    const waiting = await s.resume();
+
+    assert.equal(waiting.reason, "native-pending");
+
+    await s.sync(SYNC.caller, SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "target-moved",
+      action: "review run",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync owes a review note for a hand-resolved path, keeps it across a later clean sync and clears it with the note", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.sync(SYNC.caller, SYNC.merge, ["src/file.ts"]);
+    await s.sync(SYNC.laterCaller, SYNC.laterMerge);
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "sync-review-pending",
+      action: "brief explorer",
+    });
+    assert.equal(owedSyncReview(s.fold(), new Set())?.merge, SYNC.merge);
+
+    // A note for another merge leaves the oldest one owed.
+    await s.note(SYNC.laterMerge);
+    assert.equal(owedSyncReview(s.fold(), new Set())?.merge, SYNC.merge);
+
+    await s.note(SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync owes no review note for a path that the plan marks GENERATED, and owes it for every resolved path without a plan", async () => {
+  const s = await syncFixture(GENERATED_PLAN);
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.sync(SYNC.caller, SYNC.merge, ["src/gen.txt"]);
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
+    });
+
+    const plan = loadPlan(s.f.session, readManifest(s.f.session));
+
+    assert.equal(owedSyncReview(s.fold(), generatedPaths(plan)), undefined);
+    // Without a bound plan, every resolved path owes the note.
+    assert.deepEqual(owedSyncReview(s.fold(), generatedPaths(undefined)), {
+      merge: SYNC.merge,
+      paths: ["src/gen.txt"],
+      repairs: [],
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync with no saved round and missing evidence asks for checks", async () => {
+  const s = await syncFixture();
+
+  try {
+    await s.sync(SYNC.caller, SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "checks-pending",
+      action: "check run",
+    });
+  } finally {
+    s.f.cleanup();
+  }
 });

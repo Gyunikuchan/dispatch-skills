@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- **Breaking:** `worktree deliver` lands the verified result as one local caller commit in a single call (`--commit <message-file|->` or `--message <text>`). A caller that moved is merged into the integration worktree first, then needs fresh checks and, for a hand-resolved conflict or sync repair, a lite review; a commit that a hook changed refuses `commit-differs`. Unstaged delivery, the record-only phase and `mode` records are removed; sessions with such records need a new run. Delivery needs Git 2.38 or later.
+- Increment sessions of a design land their own commit; the all-increments opt-in covers plan approval only.
+
 ## [0.8.6] - 2026-11-23
 
 - Faster, source-backed checks: deduplicated `check run` cache with `--reuse`, blocking citation gate, canonical contracts, step hints, and unified payload input.

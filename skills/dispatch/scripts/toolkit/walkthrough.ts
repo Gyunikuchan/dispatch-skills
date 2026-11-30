@@ -75,6 +75,9 @@ export interface WalkthroughView {
     integrated: number;
     total: number;
     source: string | null;
+    /** The caller commit that holds the delivered content; for a no-op, the commit that already did. */
+    commit: string | null;
+    noop: boolean;
     branch: string;
     ref: string;
   } | null;
@@ -611,7 +614,11 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   } else if (view.delivered.source === null) {
     integration = `${view.delivered.integrated} of ${view.delivered.total} tasks integrated; not delivered`;
   } else {
-    integration = `${view.delivered.integrated} of ${view.delivered.total} tasks integrated; uncommitted changes from source ${line(view.delivered.source).slice(0, 12)} in ${line(view.delivered.branch)} working tree; ref ${line(view.delivered.ref)}`;
+    const landed = view.delivered.noop
+      ? `no changes to land; caller commit ${line(view.delivered.commit).slice(0, 12)} already holds the content of source ${line(view.delivered.source).slice(0, 12)}`
+      : `landed as caller commit ${line(view.delivered.commit).slice(0, 12)} from source ${line(view.delivered.source).slice(0, 12)}`;
+
+    integration = `${view.delivered.integrated} of ${view.delivered.total} tasks integrated; ${landed} in ${line(view.delivered.branch)}; ref ${line(view.delivered.ref)}`;
   }
 
   const delivered = line(view.glance?.what) || integration;
@@ -814,7 +821,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   } else if (view.delivered.source === null) {
     integrationRecord = `${view.delivered.integrated} of ${view.delivered.total} tasks integrated; not delivered`;
   } else {
-    integrationRecord = `source ${line(view.delivered.source)} · branch ${line(view.delivered.branch)} · ref ${line(view.delivered.ref)}`;
+    integrationRecord = `source ${line(view.delivered.source)} · ${view.delivered.noop ? "held by" : "commit"} ${line(view.delivered.commit)} · branch ${line(view.delivered.branch)} · ref ${line(view.delivered.ref)}`;
   }
 
   out.push("## Deviations & Follow-ups", "");

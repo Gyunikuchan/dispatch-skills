@@ -62,7 +62,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "worktree deliver": {
     arguments:
-      "worktree deliver --session <session> [--commit <message-file|-> | --message <text>]",
+      "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)",
   },
   "worktree close": {
     arguments: "worktree close --session <session> --reason <reason>",

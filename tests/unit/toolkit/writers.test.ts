@@ -140,8 +140,9 @@ describe("writer records", () => {
 
     const delivered = row(5, "integrate", {
       phase: "delivered",
-      mode: "uncommitted",
+      from: "head",
       source: "head",
+      noop: true,
     });
 
     const observed = { integration: { head: "head" } };

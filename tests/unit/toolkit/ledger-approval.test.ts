@@ -153,7 +153,12 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       assert.equal(result.output.reason, "lint-errors", args.join(" "));
     }
 
-    const callResult = await call(["worktree", "deliver"]);
+    const callResult = await call([
+      "worktree",
+      "deliver",
+      "--message",
+      "land the plan",
+    ]);
 
     assert.equal(callResult.output.reason, "no-integration");
     const callResult2 = await call(["status", "show"]);

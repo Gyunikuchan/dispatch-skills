@@ -156,10 +156,10 @@ describe("stepHint state machine and router hint envelope", () => {
       "integrate",
       {
         phase: "delivered",
-        mode: "uncommitted",
         dest: { path: "/repo", branch: "main" },
-        from: COMMIT_A,
+        from: COMMIT_B,
         source: COMMIT_B,
+        noop: true,
       },
       "tool"
     );
@@ -245,10 +245,10 @@ describe("stepHint state machine and router hint envelope", () => {
           resolvedEsc
         ),
         current: baseHashes,
-        action: "worktree deliver",
+        action: "report complete",
         result: okResult(),
       }),
-      "Complete walkthrough report — help report complete — report complete --session <session>"
+      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
     );
 
     // Row 4: !levelGate
@@ -490,7 +490,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
   });
 
-  test("rows 8-13 handle gate, baseline check, closed, pending, delivery -> report complete -> cleanup -> committed", () => {
+  test("rows 8-13 handle gate, baseline check, closed, pending, and a landed delivery -> report complete -> cleanup", () => {
     const planBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
 
     const designBind = rec(1, "bind", {
@@ -629,13 +629,62 @@ describe("stepHint state machine and router hint envelope", () => {
       undefined
     );
 
-    // Row 12 -> Row 13 -> cleanup -> committed -> status show sequence
+    // Row 11: a pending caller sync gives no hint, and a completed sync gives hints again
+    const syncStarted = rec(
+      5,
+      "integrate",
+      { phase: "sync-started", from: COMMIT_A, to: COMMIT_B, head: COMMIT_C },
+      "tool"
+    );
+
+    const synced = rec(
+      6,
+      "integrate",
+      {
+        phase: "synced",
+        from: COMMIT_A,
+        to: COMMIT_B,
+        head: COMMIT_C,
+        merge: COMMIT_C,
+      },
+      "tool"
+    );
+
+    const syncHint = (action: string, ...records: LedgerRecord[]) =>
+      stepHint({
+        fold: makeFold(planBind, confirm, approval, opened, ...records),
+        current: baseHashes,
+        action,
+        result: okResult(),
+      });
+
+    assert.equal(syncHint("report complete", syncStarted), undefined);
+    assert.equal(syncHint("worktree deliver", syncStarted), undefined);
+
+    const landedAfterSync = rec(
+      7,
+      "integrate",
+      {
+        phase: "delivered",
+        dest: { path: "/repo", branch: "main" },
+        from: COMMIT_B,
+        source: COMMIT_B,
+        noop: true,
+      },
+      "tool"
+    );
+
+    assert.equal(
+      syncHint("report complete", syncStarted, synced, landedAfterSync),
+      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
+    );
+
+    // Row 13: only a landed delivery points report complete to cleanup
     const delivered = rec(
       5,
       "integrate",
       {
         phase: "delivered",
-        mode: "uncommitted",
         dest: { path: "/repo", branch: "main" },
         from: COMMIT_A,
         source: COMMIT_B,
@@ -643,35 +692,22 @@ describe("stepHint state machine and router hint envelope", () => {
       "tool"
     );
 
-    assert.equal(
+    const hintAfter = (action: string, ...records: LedgerRecord[]) =>
       stepHint({
-        fold: makeFold(planBind, confirm, approval, opened, delivered),
+        fold: makeFold(planBind, confirm, approval, opened, ...records),
         current: baseHashes,
-        action: "worktree deliver",
+        action,
         result: okResult(),
-      }),
-      "Complete walkthrough report — help report complete — report complete --session <session>"
-    );
-    assert.equal(
-      stepHint({
-        fold: makeFold(planBind, confirm, approval, opened, delivered),
-        current: baseHashes,
-        action: "report complete",
-        result: okResult(),
-      }),
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
-    );
-    assert.equal(
-      stepHint({
-        fold: makeFold(planBind, confirm, approval, opened, delivered),
-        current: baseHashes,
-        action: "status show",
-        result: okResult(),
-      }),
-      undefined
-    );
+      });
 
-    // Committed delivery: Row 12 MUST NOT fire; Row 13 still fires on report complete
+    const cleanupHint =
+      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>";
+
+    // A written delivery without its commit is not landed: no hint after delivery or report complete.
+    assert.equal(hintAfter("worktree deliver", delivered), undefined);
+    assert.equal(hintAfter("report complete", delivered), undefined);
+    assert.equal(hintAfter("status show", delivered), undefined);
+
     const committed = rec(
       6,
       "integrate",
@@ -680,37 +716,28 @@ describe("stepHint state machine and router hint envelope", () => {
     );
 
     assert.equal(
-      stepHint({
-        fold: makeFold(
-          planBind,
-          confirm,
-          approval,
-          opened,
-          delivered,
-          committed
-        ),
-        current: baseHashes,
-        action: "worktree deliver",
-        result: okResult(),
-      }),
+      hintAfter("worktree deliver", delivered, committed),
       undefined
     );
     assert.equal(
-      stepHint({
-        fold: makeFold(
-          planBind,
-          confirm,
-          approval,
-          opened,
-          delivered,
-          committed
-        ),
-        current: baseHashes,
-        action: "report complete",
-        result: okResult(),
-      }),
-      "Clean up worktrees — help worktree cleanup — worktree cleanup --session <session>"
+      hintAfter("report complete", delivered, committed),
+      cleanupHint
     );
+
+    const noop = rec(
+      5,
+      "integrate",
+      {
+        phase: "delivered",
+        dest: { path: "/repo", branch: "main" },
+        from: COMMIT_B,
+        source: COMMIT_B,
+        noop: true,
+      },
+      "tool"
+    );
+
+    assert.equal(hintAfter("report complete", noop), cleanupHint);
   });
 
   test("row 14 covers candidates, tie-breaking, unchecked done, staleness with or without edit, shared-context plan edits, superseded/abandoned launches, and default omissions", async () => {

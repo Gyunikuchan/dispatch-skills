@@ -50,6 +50,14 @@ interface ConcurrentResult {
   value: JsonValue | null;
 }
 
+// One caller commit lands the delivery; the message is the only required input.
+export const DELIVER = [
+  "worktree",
+  "deliver",
+  "--message",
+  "deliver the increment",
+];
+
 export const planSource = [
   "# Work",
   "",
@@ -326,45 +334,51 @@ export const toolkitRepo = async (
       return [...args, "--host", host];
     };
 
+    // Delivery needs a current verification outcome; tests that drive the CLI directly seed it here.
+    const seedVerified = async () => {
+      const fold = foldLedger(target);
+
+      const opened = fold.records.findLast(
+        (r) => r.kind === "integrate" && r.data["phase"] === "opened"
+      );
+
+      if (
+        opened &&
+        !fold.records.some(
+          (r) =>
+            r.seq > opened.seq &&
+            r.kind === "integrate" &&
+            r.data["phase"] === "verification"
+        )
+      ) {
+        await appendRecord(
+          target,
+          {
+            kind: "integrate",
+            by: "orchestrator",
+            data: {
+              phase: "verification",
+              cycle: 1,
+              outcome: "no-op",
+              head: opened.data["base"],
+              reason: "fixture",
+              open: [],
+            },
+          },
+          deps
+        );
+      }
+    };
+
     const run = async (
       args: string[],
       hook?: CliDeps["hook"],
       seedVerification = true,
-      gitRun = deps.run
+      gitRun = deps.run,
+      overrides: Partial<CliDeps> = {}
     ) => {
       if (seedVerification && args[0] === "worktree" && args[1] === "deliver") {
-        const fold = foldLedger(target);
-
-        const opened = fold.records.findLast(
-          (r) => r.kind === "integrate" && r.data["phase"] === "opened"
-        );
-
-        if (
-          opened &&
-          !fold.records.some(
-            (r) =>
-              r.seq > opened.seq &&
-              r.kind === "integrate" &&
-              r.data["phase"] === "verification"
-          )
-        ) {
-          await appendRecord(
-            target,
-            {
-              kind: "integrate",
-              by: "orchestrator",
-              data: {
-                phase: "verification",
-                cycle: 1,
-                outcome: "no-op",
-                head: opened.data["base"],
-                reason: "fixture",
-                open: [],
-              },
-            },
-            deps
-          );
-        }
+        await seedVerified();
       }
 
       const lines: string[] = [];
@@ -376,6 +390,7 @@ export const toolkitRepo = async (
           lines.push(line);
         },
         ...(hook && { hook }),
+        ...overrides,
       });
 
       assert.equal(lines.length, 1);
@@ -471,6 +486,7 @@ export const toolkitRepo = async (
     return {
       session: target,
       run,
+      seedVerified,
       spawned,
       concurrent,
       approve,

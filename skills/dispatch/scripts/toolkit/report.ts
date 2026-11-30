@@ -24,9 +24,12 @@ import {
 import type { CriterionStatus } from "./evidence.ts";
 import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
 import {
+  currentBase,
   integrationRecord,
   isIntegrationTarget,
+  landedDelivery,
   lateFixes,
+  openingBases,
   verificationCycles,
 } from "./integration-state.ts";
 import {
@@ -91,7 +94,7 @@ interface Snapshot {
   head: string | null;
   current: Current | null;
   statuses: CriterionStatus[];
-  delivered: LedgerRecord | undefined;
+  landed: ReturnType<typeof landedDelivery>;
   deliveredAtHead: boolean;
   integrated: number;
   rejectionConfirmations: RejectionState[];
@@ -122,18 +125,6 @@ const destinationOf = (record: LedgerRecord) => {
   const dest: unknown = record.data["dest"];
 
   return isRecord(dest) ? dest : undefined;
-};
-
-const recordForDestination = (fold: Fold, integration: LedgerRecord) => {
-  const dest = destinationOf(integration);
-
-  return fold.records.findLast(
-    (record) =>
-      record.kind === "integrate" &&
-      record.data["phase"] === "delivered" &&
-      destinationOf(record)?.["path"] === dest?.["path"] &&
-      destinationOf(record)?.["branch"] === dest?.["branch"]
-  );
 };
 
 const completedReviewHeads = (session: string) => {
@@ -300,7 +291,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
         fold,
         integrationPath,
         head,
-        integration.data["base"]
+        openingBases(fold)
       );
 
       reviewedCodeBaseline = identity.baseline;
@@ -403,15 +394,13 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const statusRows = criterionStatuses(fold, checkRows, current, cleanup);
 
-  const delivered = integration
-    ? recordForDestination(fold, integration)
-    : undefined;
+  const landed = landedDelivery(fold);
 
   const deliveredAtHead =
-    delivered !== undefined &&
+    landed !== undefined &&
     typeof head === "string" &&
     head !== "" &&
-    delivered.data["source"] === head;
+    landed.record.data["source"] === head;
 
   const planTaskIds = new Set(plan.tasks.map((task) => task.id));
 
@@ -491,7 +480,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     head,
     current,
     statuses: statusRows,
-    delivered,
+    landed,
     deliveredAtHead,
     integrated: integrated.size,
     rejectionConfirmations,
@@ -783,8 +772,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
       "--name-status",
       "--no-renames",
       "-z",
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      String(snapshot.integration.data["base"]),
+      currentBase(snapshot.fold),
       snapshot.head ?? "HEAD",
     ]);
 
@@ -979,7 +967,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     snapshot.integration?.seq ?? 0
   );
 
-  const source: unknown = snapshot.delivered?.data["source"] ?? null;
+  const source: unknown = snapshot.landed?.record.data["source"] ?? null;
 
   const view: WalkthroughView = {
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan title falls back to the plan stem.
@@ -994,6 +982,8 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
           integrated: snapshot.integrated,
           total: snapshot.plan.tasks.length,
           source: source === null ? null : textValue(source),
+          commit: snapshot.landed?.commit ?? null,
+          noop: snapshot.landed?.record.data["noop"] === true,
           branch: destBranch,
           ref: deliveredSourceRef(ctx.manifest.safeSessionId),
         }
@@ -1240,7 +1230,7 @@ const refusal = (snapshot: Snapshot) => {
     return new ToolError(
       4,
       "undelivered",
-      `No delivery record matches integration HEAD ${snapshot.head ?? "unknown"}`
+      `No landed delivery matches integration HEAD ${snapshot.head ?? "unknown"}; run worktree deliver`
     );
   }
 

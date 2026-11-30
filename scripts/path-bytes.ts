@@ -128,7 +128,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/decision-frame.md#user-gate-boundaries":
         conditional("user gate"),
       "references/spec-stage.md#approval": conditional("otherwise"),
-      [`${TOOLKIT}#worktree-deliver`]: conditional("With the opt-in"),
     },
     calls: [
       call("doctor run", 1),
@@ -137,7 +136,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       call("brief fix-review-lite", 1),
       record("bind", 1),
       record("edit", 1),
-      call("worktree deliver", 0),
     ],
   },
   // Normal review assumes a code target; plan/design edit records are conditional.
@@ -510,11 +508,12 @@ export const SKILL_LINKS = {
 export const BASELINE_COMMIT = "88685174";
 
 export const BASELINE: Record<PathName, Figures> = {
+  // NOTE: `ask` is raised from `30,354` to `30,444` (+90 B) in `distinct` and `workload` and from `29,591` to `29,681` in the editable figures. Two independent changes meet here: the generated call-table rows of merge-back delivery (+217 B, less 61 B and 69 B of cuts) and the `providers.md` sentence on a launch cut off by its toolkit process (+143 B); each fitted the old baseline alone. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
   ask: {
-    distinct: 30_354,
-    workload: 30_354,
-    editableDistinct: 29_591,
-    editableWorkload: 29_591,
+    distinct: 30_444,
+    workload: 30_444,
+    editableDistinct: 29_681,
+    editableWorkload: 29_681,
   },
   design: {
     distinct: 89_006,
@@ -528,11 +527,12 @@ export const BASELINE: Record<PathName, Figures> = {
     editableDistinct: 41_415,
     editableWorkload: 41_415,
   },
+  // NOTE: `verify` is raised from `33,124` to `33,219` (+95 B) in `distinct` and `workload` and from `29,556` to `29,613` (+57 B) in the editable figures. The generated call-table rows for the new `integrate` phases (`sync-started`, `sync-conflict`, `synced`, `withdrawn`) and the changed `worktree deliver` arguments are new behaviour that every verb reads through the record rows (+217 B); the redundant `Use the four-part format` line cut from `decision-frame.md` recovers 69 B (and a duplicate sentence cut from `providers.md` 61 B for `ask`), and the remaining 95 B is this raise. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
   verify: {
-    distinct: 33_124,
-    workload: 33_124,
-    editableDistinct: 29_556,
-    editableWorkload: 29_556,
+    distinct: 33_219,
+    workload: 33_219,
+    editableDistinct: 29_613,
+    editableWorkload: 29_613,
   },
   plan: {
     distinct: 85_118,

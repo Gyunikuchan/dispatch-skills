@@ -4,7 +4,7 @@ Start with the diagnostic or decision Dispatch provides. Keep the session folder
 
 Dispatch notices changes to tracked files and non-ignored untracked files. These notices help your host agent decide what to recheck; they do not discard completed work. Required checks still run. Ignored untracked files are outside automatic change detection.
 
-Preserve the whole session folder when moving or recovering a run. Missing or corrupt recovery files can prevent continuation. If delivery conflicts with newer changes in your checkout, ask your host agent to resolve the conflict before retrying.
+Preserve the whole session folder when moving or recovering a run. Missing or corrupt recovery files can prevent continuation. If your branch moved and delivery reports a sync conflict, your host agent resolves it in the integration worktree, never in your checkout, then reruns delivery.
 
 ## Resolve spec and intent changes
 
@@ -63,6 +63,7 @@ Doctor returns a JSON summary and result path. Read the result for integrity, co
 | `ledger append` refuses a batch with an invalid record naming a missing `step-back:<review>:<round>` record | The round's summary stated `step-back due`. Look for a cause shared by the round's fix-induced findings and hot units, then add a ruling with subject `step-back:<review>:<round>`, ruling `patch`, `rewrite`, `re-author` or `user`, and a one-line rationale (for `rewrite`, name the units). Fill or remove the skeleton in `rulings.json`, then append the batch again. To record a later outcome for the same round, use the key suffix `:2`. |
 | A verification step fails | Open the named log and follow the decision Dispatch presents. Keep the working tree and session folder so the failed check can be repaired or resumed. |
 | A run is interrupted | Continue in the same chat and follow its recovery prompt. Preserve the session folder; it contains the recorded progress and work needed to resume. |
+| Delivery refuses `commit-differs`, `checks-required` or `lock-held` | `commit-differs`: a hook changed the commit; it stays on your branch and the rerun merges it into the integration worktree for new checks. `checks-required`: your host agent runs checks, then reruns delivery. `lock-held`: another delivery in this repository runs; wait, then rerun. |
 
 ## Understand diagnostics coverage
 

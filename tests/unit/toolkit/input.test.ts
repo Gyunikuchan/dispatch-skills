@@ -28,7 +28,7 @@ import {
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { defined } from "../../helpers/guards.ts";
-import { flag, narrow, withFields, text } from "./helpers/json.ts";
+import { narrow, withFields, text } from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const makeContext = (
@@ -730,141 +730,26 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("deliver routes --message-only to commitDelivered, accepts --commit - with BOM, and rejects conflicts or blanks", async () => {
+  test("deliver requires one non-blank commit message and reads nothing before it", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const from = "a".repeat(40);
-      const source = "b".repeat(40);
-      const committed = "c".repeat(40);
+      const refusals: [string, Parameters<typeof makeContext>[2], string?][] = [
+        ["no flag", {}],
+        ["both flags", { commit: "-", message: "conflict" }],
+        ["blank message", { message: "   \n" }],
+        ["blank stdin after the BOM", { commit: "-" }, "﻿  "],
+      ];
 
-      await appendRecord(
-        f.session,
-        {
-          kind: "integrate",
-          key: "delivered-1",
-          by: "tool",
-          data: {
-            phase: "delivered",
-            mode: "uncommitted",
-            dest: { path: f.root, branch: "main" },
-            from,
-            source,
-          },
-        },
-        f.deps
-      );
+      for (const [, values, stdin] of refusals) {
+        f.deps.readStdin = () => stdin ?? "";
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is checked on its own.
+        await assertInvalidInputAsync(
+          async () => await deliver(makeContext(f, [], values))
+        );
+      }
 
-      let head = from;
-      let base = from;
-      const recordedMessages: string[] = [];
-      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.run = (argv, options) => {
-        const args = argv.slice(1);
-
-        if (args[0] === "symbolic-ref") {
-          return Promise.resolve({ exit: 0, stdout: "main\n", stderr: "" });
-        }
-
-        if (args[0] === "rev-parse") {
-          return Promise.resolve({
-            exit: 0,
-            stdout: args[1] === "HEAD" ? head : "tree",
-            stderr: "",
-          });
-        }
-
-        if (args[0] === "diff") {
-          return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
-        }
-
-        if (
-          args[0] === "ls-files" ||
-          args[0] === "read-tree" ||
-          args[0] === "update-index" ||
-          args[0] === "merge-base"
-        ) {
-          return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
-        }
-
-        if (args[0] === "rev-list") {
-          return Promise.resolve({
-            exit: 0,
-            stdout: `${head} ${base}\n`,
-            stderr: "",
-          });
-        }
-
-        if (args[0] === "write-tree") {
-          return Promise.resolve({ exit: 0, stdout: "idxtree\n", stderr: "" });
-        }
-
-        if (args[0] === "commit") {
-          recordedMessages.push(options.stdin ?? "");
-          base = head;
-          head = committed;
-
-          return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
-        }
-
-        throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
-      };
-
-      const msgResult = await deliver(
-        makeContext(f, [], { message: "feat: deliver via inline message" })
-      );
-
-      assert.equal(msgResult.ok, true);
-      assert.equal(
-        narrow(msgResult.value, withFields({ committed: flag, commit: text }))
-          .committed,
-        true
-      );
-      assert.equal(recordedMessages[0], "feat: deliver via inline message");
-
-      // Reset to a fresh delivered record to test --commit - with BOM stripping.
-      await appendRecord(
-        f.session,
-        {
-          kind: "integrate",
-          key: "delivered-2",
-          by: "tool",
-          data: {
-            phase: "delivered",
-            mode: "uncommitted",
-            dest: { path: f.root, branch: "main" },
-            from: committed,
-            source: "d".repeat(40),
-          },
-        },
-        f.deps
-      );
-      f.deps.readStdin = () => "\uFEFFfeat: deliver via stdin";
-      const stdinResult = await deliver(makeContext(f, [], { commit: "-" }));
-      assert.equal(stdinResult.ok, true);
-      assert.equal(recordedMessages[1], "feat: deliver via stdin");
-
-      await assertInvalidInputAsync(
-        async () =>
-          await deliver(
-            makeContext(f, [], { commit: "-", message: "conflict" })
-          )
-      );
-      await assertInvalidInputAsync(
-        async () => await deliver(makeContext(f, [], { message: "   \n" }))
-      );
-      f.deps.readStdin = () => "\uFEFF  ";
-      await assertInvalidInputAsync(
-        async () => await deliver(makeContext(f, [], { commit: "-" }))
-      );
-      // Neither --commit nor --message stays on uncommitted delivery path (no-integration without opened record).
-      await assert.rejects(
-        async () => await deliver(makeContext(f, [])),
-        (error: unknown) =>
-          error instanceof ToolError &&
-          error.exit === 4 &&
-          error.reason === "no-integration"
-      );
+      assert.equal(foldLedger(f.session).records.length, 0);
     } finally {
       f.cleanup();
     }

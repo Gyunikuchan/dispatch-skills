@@ -278,10 +278,10 @@ const deliver = async (
     key: `integrate:delivered:${(eventNumber += 1)}`,
     data: {
       phase: "delivered",
-      mode: "uncommitted",
       dest: target,
       from: head,
       source: head,
+      noop: true,
     },
   });
 };
@@ -707,7 +707,7 @@ test("report complete statuses enforces user records and counts unique integrate
     assert.match(
       walkthrough,
       new RegExp(
-        `What:\\*\\* 2 of 4 tasks integrated; uncommitted changes from source ${HEAD_A.slice(0, 12)} in main working tree`,
+        `What:\\*\\* 2 of 4 tasks integrated; no changes to land; caller commit ${HEAD_A.slice(0, 12)} already holds the content of source ${HEAD_A.slice(0, 12)} in main`,
         "u"
       )
     );
@@ -943,7 +943,7 @@ test("report complete enforces review focus rules based on plan risk level", asy
   }
 });
 
-test("uncommitted consumers complete by source and ignore later caller history", async () => {
+test("a landed delivery completes by source and ignores later caller history", async () => {
   const f = await fixture(1);
 
   try {
@@ -955,11 +955,15 @@ test("uncommitted consumers complete by source and ignore later caller history",
       by: "tool",
       data: {
         phase: "delivered",
-        mode: "uncommitted",
         dest: { path: f.root, branch: "main" },
         from: "f".repeat(40),
         source: HEAD_A,
       },
+    });
+    await append(f, {
+      kind: "integrate",
+      by: "tool",
+      data: { phase: "committed", commit: "e".repeat(40), source: HEAD_A },
     });
     const { run } = f.deps;
     f.deps.run = async (argv, options) =>
@@ -1117,6 +1121,62 @@ test("report complete standalone summary writes the summary and returns summaryP
       "verification-summary.md"
     );
     assert.ok(fs.readFileSync(summaryFile, "utf-8").includes("| B1 | REQ-2 |"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("report complete diffs the walkthrough against the current base after a sync", async () => {
+  const f = await fixture(1);
+
+  try {
+    const state = gitState(f.session);
+    const caller = "9".repeat(40);
+
+    await integrate(f, state);
+    await evidenceForPlan(f, TREE_A);
+    await append(f, {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "synced",
+        from: "f".repeat(40),
+        to: caller,
+        head: HEAD_B,
+        merge: HEAD_A,
+      },
+    });
+    await append(f, {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "delivered",
+        dest: { path: f.root, branch: "main" },
+        from: caller,
+        source: HEAD_A,
+      },
+    });
+    await append(f, {
+      kind: "integrate",
+      by: "tool",
+      data: { phase: "committed", commit: "e".repeat(40), source: HEAD_A },
+    });
+
+    state.calls.length = 0;
+
+    const completed = await invoke(f, "report", "complete");
+
+    assert.equal(completed.exit, 0, completed.output.summary);
+
+    const diffs = state.calls
+      .map((call) => call.argv)
+      .filter(
+        (argv) => argv.includes("diff") && argv.includes("--name-status")
+      );
+
+    assert.ok(diffs.length > 0, "the walkthrough diffs the integration");
+    assert.ok(diffs.every((argv) => argv.includes(caller)));
+    assert.ok(diffs.every((argv) => !argv.includes("f".repeat(40))));
   } finally {
     f.cleanup();
   }

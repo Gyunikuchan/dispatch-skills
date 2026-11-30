@@ -20,6 +20,7 @@ import {
   objectWith,
 } from "./helpers/json.ts";
 import {
+  DELIVER,
   captureIntegrationReview,
   planSource,
   toolkitRepo,
@@ -488,7 +489,7 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
 
     captureIntegrationReview(r);
 
-    const delivered = await r.run(["worktree", "deliver"]);
+    const delivered = await r.run(DELIVER);
 
     assert.equal(delivered.output.ok, true, JSON.stringify(delivered));
 

@@ -50,7 +50,7 @@ Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
 Dispatch records evidence for every plan criterion, verifies runtime behavior, cleans up redundant tests, and runs final checks and code review before reporting completion. Open decisions or failed checks are surfaced explicitly rather than marked complete.
 
-Internal task and integration commits stay in Dispatch's worktrees; final delivery restores the verified source into your checkout as **unstaged changes** (no commit, staging, push, or PR by default; see [design delivery](implement.md#design-delivery) for increment commits). Review with `git diff`, or restore any file from `refs/dispatch/<id>/delivered-source` with `git restore --source=refs/dispatch/<id>/delivered-source -- <path>`.
+Internal task and integration commits stay in Dispatch's worktrees; final delivery lands the verified source as **one local commit** on your current branch (no push or PR; see [design delivery](implement.md#design-delivery) for increments). Review with `git show`, undo with `git revert`, or restore any file from `refs/dispatch/<id>/delivered-source` with `git restore --source=refs/dispatch/<id>/delivered-source -- <path>`.
 
 ## Optional session diagnostics
 

@@ -5,7 +5,11 @@ import { isRecord } from "../lib/config.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
 import type { HandlerContext } from "./cli.ts";
 import { gitOk, gitPaths, changedPaths, testedTree, headTree } from "./git.ts";
-import { integrationEnded, integrationRecord } from "./integration-state.ts";
+import {
+  integrationEnded,
+  integrationRecord,
+  landedDelivery,
+} from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
@@ -201,9 +205,7 @@ export const terminalWorktrees = (
 
   const integration = integrationRecord(fold);
 
-  const delivered = fold.records.findLast(
-    (r) => r.kind === "integrate" && r.data["phase"] === "delivered"
-  );
+  const delivered = landedDelivery(fold)?.record;
 
   const closed = fold.records.some(
     (r) =>

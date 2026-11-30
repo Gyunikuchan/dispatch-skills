@@ -26,6 +26,7 @@ import {
   objectWith,
 } from "./helpers/json.ts";
 import {
+  DELIVER,
   planSource,
   setupTestSkill,
   toolkitRepo,
@@ -40,8 +41,8 @@ const reviewGuard = objectWith({
 });
 
 const deliverGuard = objectWith({
-  delivered: isBoolean,
-  mode: maybe(isString),
+  committed: isBoolean,
+  commit: maybe(isString),
   source: maybe(isString),
   from: maybe(isString),
   ref: maybe(isString),
@@ -379,7 +380,7 @@ const refuses = async (r: Repo, mode: string) => {
 
   const before = caller(r);
 
-  const result = await r.run(["worktree", "deliver"], (p) => {
+  const result = await r.run(DELIVER, (p) => {
     if (p !== "deliver:before-apply") {
       return;
     }
@@ -402,7 +403,9 @@ const refuses = async (r: Repo, mode: string) => {
 
   let expected = "caller-dirty";
 
-  if (mode === "moved" || mode === "other-branch") {
+  if (mode === "moved") {
+    expected = "checks-required";
+  } else if (mode === "other-branch") {
     expected = "caller-moved";
   } else if (mode === "sparse") {
     expected = "unsupported-sparse";
@@ -462,12 +465,13 @@ const sharedUncommittedSafety = async () => {
       "ancestor",
       "staged",
       "intent-to-add",
-      "moved",
       "other-branch",
       "sparse",
       "late-edit",
       "late-index",
       "late-untracked",
+      // Last: the sync moves the integration base to the caller commit that the case undoes.
+      "moved",
     ];
 
     const runSeries = async (
@@ -585,7 +589,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
 
-      const blocked = await r.run(["worktree", "deliver"]);
+      const blocked = await r.run(DELIVER);
 
       assert.equal(blocked.output.reason, "review-confirmation-required");
       assert.deepEqual(caller(r), before);
@@ -609,7 +613,7 @@ describe("toolkit delivery and cleanup", () => {
         r.deps
       );
 
-      const reblocked = await r.run(["worktree", "deliver"]);
+      const reblocked = await r.run(DELIVER);
 
       assert.equal(reblocked.output.reason, "review-confirmation-required");
       assert.deepEqual(caller(r), before);
@@ -667,17 +671,18 @@ describe("toolkit delivery and cleanup", () => {
 
       assert.equal(finalReview.exit, 0);
 
-      const delivered = await r.run(["worktree", "deliver"]);
+      const delivered = await r.run(DELIVER);
 
       assert.equal(delivered.exit, 0);
       assert.equal(rows(r, "delivered").length, 1);
-      assert.deepEqual(caller(r), before);
+      assert.equal(rows(r, "committed").length, 1);
+      assert.equal(r.git(["rev-parse", "HEAD^"]), before.head);
     } finally {
       r.cleanup();
     }
   });
 
-  it("uncommitted delivery restores the verified tree as unstaged changes and retains the source ref", async () => {
+  it("delivery lands the verified tree as one caller commit and retains the source ref", async () => {
     const { r, writer } = await prepared();
 
     try {
@@ -691,24 +696,31 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await r.run(["worktree", "deliver"]);
+      const first = await r.run(DELIVER);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
       const firstValue = narrow(first.value, deliverGuard);
 
-      assert.equal(firstValue.mode, "uncommitted");
       assert.equal(firstValue.source, source);
       assert.equal(firstValue.from, from);
       assert.equal(firstValue.ref, ref);
-      assert.equal(firstValue.delivered, true);
-      assert.deepEqual(caller(r), before);
+      assert.equal(firstValue.committed, true);
+
+      const commit = r.git(["rev-parse", "HEAD"]);
+
+      assert.equal(firstValue.commit, commit);
+      assert.equal(r.git(["rev-parse", "HEAD^"]), from);
+      assert.equal(
+        r.git(["rev-parse", "HEAD^{tree}"]),
+        r.git(["rev-parse", `${source}^{tree}`])
+      );
+      assert.equal(caller(r).branch, before.branch);
+      assert.deepEqual(caller(r).keep, before.keep);
       assert.equal(r.git(["rev-parse", ref]), source);
       assertMatchesSource(r, from, source);
       assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
-      assert.ok(
-        r.git(["status", "--porcelain", "-uall"]).includes("src/file.ts")
-      );
+      assert.equal(r.git(["diff", "--name-only"]), "keep.txt");
       assert.equal(r.git(["rev-parse", "HEAD"], r.integration), source);
 
       if (process.platform !== "win32") {
@@ -740,19 +752,33 @@ describe("toolkit delivery and cleanup", () => {
       assert.deepEqual(Object.keys(started).toSorted(), [
         "dest",
         "from",
-        "mode",
         "phase",
         "source",
       ]);
-      assert.equal(done["mode"], "uncommitted");
+      assert.deepEqual(Object.keys(done).toSorted(), [
+        "dest",
+        "from",
+        "phase",
+        "source",
+      ]);
+      assert.deepEqual(defined(rows(r, "committed")[0], "committed").data, {
+        phase: "committed",
+        commit,
+        source,
+      });
 
       fs.writeFileSync(path.join(r.root, "src/file.ts"), "later edit");
       fs.unlinkSync(path.join(r.root, "bin/blob.bin"));
 
-      const again = await r.run(["worktree", "deliver"]);
+      const again = await r.run(DELIVER);
 
       assert.equal(again.exit, 0);
-      assert.equal(narrow(again.value, deliverGuard).delivered, false);
+
+      const againValue = narrow(again.value, deliverGuard);
+
+      assert.equal(againValue.committed, false);
+      assert.equal(againValue.commit, commit);
+      assert.equal(r.git(["rev-parse", "HEAD"]), commit);
       assert.equal(
         fs.readFileSync(path.join(r.root, "src/file.ts"), "utf-8"),
         "later edit"
@@ -816,7 +842,7 @@ describe("toolkit delivery and cleanup", () => {
     }
   });
 
-  it("uncommitted delivery of a same-tree integration retains the source ref without touching the caller", async () => {
+  it("delivery of a same-tree integration records a no-op, retains the source ref and makes no commit", async () => {
     const r = await toolkitRepo();
 
     try {
@@ -836,13 +862,15 @@ describe("toolkit delivery and cleanup", () => {
 
       const before = caller(r);
 
-      const first = await r.run(["worktree", "deliver"]);
+      const first = await r.run(DELIVER);
 
       assert.equal(first.exit, 0, JSON.stringify(first));
 
       const firstValue = narrow(first.value, deliverGuard);
 
       assert.equal(firstValue.noop, true);
+      assert.equal(firstValue.committed, false);
+      assert.equal(firstValue.commit, from);
       assert.equal(firstValue.source, source);
       assert.equal(firstValue.from, from);
       assert.deepEqual(firstValue.paths, []);
@@ -857,10 +885,11 @@ describe("toolkit delivery and cleanup", () => {
         true
       );
 
-      const repeat = await r.run(["worktree", "deliver"]);
+      const repeat = await r.run(DELIVER);
 
-      assert.equal(narrow(repeat.value, deliverGuard).delivered, false);
+      assert.equal(narrow(repeat.value, deliverGuard).committed, false);
       assert.equal(rows(r, "delivered").length, 1);
+      assert.equal(rows(r, "committed").length, 0);
 
       const cleaned = await r.run(["worktree", "cleanup"]);
 
@@ -875,7 +904,7 @@ describe("toolkit delivery and cleanup", () => {
     }
   });
 
-  it("uncommitted safety refuses overlapping caller state and keeps the caller unchanged", async () => {
+  it("delivery refuses overlapping caller state and keeps the caller unchanged", async () => {
     await Promise.all([
       sharedUncommittedSafety(),
       each(["descendant", "gitlink"], async (mode) => {
@@ -891,7 +920,7 @@ describe("toolkit delivery and cleanup", () => {
     ]);
   });
 
-  it("uncommitted safety preserves unrelated dirty and untracked files byte for byte", async () => {
+  it("delivery commits only its paths and preserves unrelated dirty and untracked files byte for byte", async () => {
     const { r } = await prepared();
 
     try {
@@ -902,7 +931,7 @@ describe("toolkit delivery and cleanup", () => {
       fs.writeFileSync(path.join(r.root, "keep.txt"), dirty);
       fs.writeFileSync(path.join(r.root, "extra-untracked"), "u");
 
-      const result = await r.run(["worktree", "deliver"]);
+      const result = await r.run(DELIVER);
 
       assert.equal(result.exit, 0, JSON.stringify(result));
       assert.deepEqual(fs.readFileSync(path.join(r.root, "keep.txt")), dirty);
@@ -911,13 +940,13 @@ describe("toolkit delivery and cleanup", () => {
         "u"
       );
       assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
-      assert.match(r.git(["status", "--porcelain"]), /^ M keep\.txt$/mu);
+      assert.equal(r.git(["diff", "--name-only"]), "keep.txt");
     } finally {
       r.cleanup();
     }
   });
 
-  it("uncommitted recovery resumes every durable boundary to the same caller state", async () => {
+  it("delivery recovery resumes every durable boundary to one caller commit", async () => {
     await each(
       ["after-preserve", "before-apply", "after-delivered"],
       async (boundary) => {
@@ -935,7 +964,7 @@ describe("toolkit delivery and cleanup", () => {
 
           const beforeRetry = caller(r);
 
-          const crash = await r.run(["worktree", "deliver"], (p) => {
+          const crash = await r.run(DELIVER, (p) => {
             if (p === `deliver:${boundary}`) {
               fired += 1;
 
@@ -963,7 +992,7 @@ describe("toolkit delivery and cleanup", () => {
 
             const before = caller(r);
 
-            const refusedDelivery = await r.run(["worktree", "deliver"]);
+            const refusedDelivery = await r.run(DELIVER);
 
             assert.equal(
               refusedDelivery.exit,
@@ -984,15 +1013,14 @@ describe("toolkit delivery and cleanup", () => {
             fs.writeFileSync(path.join(r.root, "src/file.ts"), "final\n");
           }
 
-          const retry = await r.run(["worktree", "deliver"]);
+          const retry = await r.run(DELIVER);
 
           assert.equal(retry.exit, 0, boundary + JSON.stringify(retry));
-          assert.equal(
-            narrow(retry.value, deliverGuard).delivered,
-            boundary !== "after-delivered"
-          );
+          assert.equal(narrow(retry.value, deliverGuard).committed, true);
           assertMatchesSource(r, from, source);
-          assert.deepEqual(caller(r), beforeRetry);
+          assert.equal(r.git(["rev-parse", "HEAD^"]), from);
+          assert.equal(caller(r).branch, beforeRetry.branch);
+          assert.deepEqual(caller(r).keep, beforeRetry.keep);
           assert.equal(
             fs.readFileSync(path.join(r.root, "extra-untracked"), "utf-8"),
             "caller file"
@@ -1000,11 +1028,13 @@ describe("toolkit delivery and cleanup", () => {
           assert.equal(r.git(["rev-parse", ref]), source);
           assert.equal(rows(r, "deliver-started").length, 1);
           assert.equal(rows(r, "delivered").length, 1);
+          assert.equal(rows(r, "committed").length, 1);
 
-          const repeat = await r.run(["worktree", "deliver"]);
+          const repeat = await r.run(DELIVER);
 
-          assert.equal(narrow(repeat.value, deliverGuard).delivered, false);
+          assert.equal(narrow(repeat.value, deliverGuard).committed, false);
           assert.equal(rows(r, "delivered").length, 1);
+          assert.equal(rows(r, "committed").length, 1);
         } finally {
           r.cleanup();
         }
@@ -1012,84 +1042,64 @@ describe("toolkit delivery and cleanup", () => {
     );
   });
 
-  it("uncommitted recovery blocks conflicting refs, unfinished deliveries and changed sources", async () => {
-    await each(
-      ["conflicting-ref", "other-source", "changed-completed"],
-      async (mode) => {
-        const { r } = await prepared();
+  it("delivery recovery blocks a conflicting source ref and a source that changed after landing", async () => {
+    await each(["conflicting-ref", "changed-completed"], async (mode) => {
+      const { r } = await prepared();
 
-        try {
-          const from = r.git(["rev-parse", "HEAD"]);
+      try {
+        // An unrelated commit is not an ancestor of the source, so the ref cannot move forward.
+        const unrelated = r.git([
+          "commit-tree",
+          "-m",
+          "unrelated",
+          "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        ]);
 
-          const dest = {
-            path: r.root,
-            branch: r.git(["symbolic-ref", "--short", "HEAD"]),
-          };
-
-          if (mode === "conflicting-ref") {
-            r.git(["update-ref", ref, from]);
-          }
-
-          if (mode === "other-source") {
-            await appendRecord(
-              r.session,
-              {
-                kind: "integrate",
-                by: "tool",
-                data: {
-                  phase: "deliver-started",
-                  mode: "uncommitted",
-                  dest,
-                  from,
-                  source: from,
-                },
-              },
-              r.deps
-            );
-          }
-
-          if (mode === "changed-completed") {
-            const delivered = await r.run(["worktree", "deliver"]);
-
-            assert.equal(delivered.exit, 0);
-            fs.writeFileSync(path.join(r.integration, "src/file.ts"), "later");
-
-            const committed = await r.run([
-              "worktree",
-              "commit",
-              "--reason",
-              "later",
-            ]);
-
-            assert.equal(committed.exit, 0);
-          }
-
-          const before = caller(r);
-
-          const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
-
-          const retry = await r.run(["worktree", "deliver"]);
-
-          assert.equal(retry.exit, 4, mode + JSON.stringify(retry));
-          assert.equal(retry.output.reason, "recovery-blocked");
-          assert.deepEqual(caller(r), before);
-          assert.deepEqual(
-            fs.readFileSync(path.join(r.root, "src/file.ts")),
-            bytes
-          );
-
-          if (mode === "conflicting-ref") {
-            assert.equal(r.git(["rev-parse", ref]), from);
-          }
-
-          await r.run(["worktree", "cleanup"]);
-          assert.ok(fs.existsSync(r.integration));
-          assert.ok(r.git(["branch", "--list", "dispatch/test/integration"]));
-        } finally {
-          r.cleanup();
+        if (mode === "conflicting-ref") {
+          r.git(["update-ref", ref, unrelated]);
         }
+
+        if (mode === "changed-completed") {
+          const delivered = await r.run(DELIVER);
+
+          assert.equal(delivered.exit, 0);
+          fs.writeFileSync(path.join(r.integration, "src/file.ts"), "later");
+
+          const committed = await r.run([
+            "worktree",
+            "commit",
+            "--reason",
+            "later",
+          ]);
+
+          assert.equal(committed.exit, 0);
+        }
+
+        const before = caller(r);
+
+        const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
+
+        const retry = await r.run(DELIVER);
+
+        assert.equal(retry.exit, 4, mode + JSON.stringify(retry));
+        assert.equal(retry.output.reason, "recovery-blocked");
+        assert.deepEqual(caller(r), before);
+        assert.deepEqual(
+          fs.readFileSync(path.join(r.root, "src/file.ts")),
+          bytes
+        );
+
+        if (mode === "conflicting-ref") {
+          assert.equal(r.git(["rev-parse", ref]), unrelated);
+        }
+
+        await r.run(["worktree", "cleanup"]);
+        assert.ok(fs.existsSync(r.integration));
+        assert.ok(r.git(["branch", "--list", "dispatch/test/integration"]));
+      } finally {
+        r.cleanup();
       }
-    );
+    });
   });
 
   it("keeps open writers and undelivered integration work until close", async () => {
@@ -1159,7 +1169,7 @@ describe("toolkit delivery and cleanup", () => {
 
         assert.equal(integrated.exit, 0);
 
-        const delivered = await r.run(["worktree", "deliver"]);
+        const delivered = await r.run(DELIVER);
 
         assert.equal(delivered.exit, 0, JSON.stringify(delivered));
 
@@ -1286,7 +1296,7 @@ describe("toolkit delivery and cleanup", () => {
 
       assert.equal(integrated.exit, 0);
 
-      const delivered = await r.run(["worktree", "deliver"]);
+      const delivered = await r.run(DELIVER);
 
       assert.equal(delivered.exit, 0);
 
@@ -1705,7 +1715,7 @@ describe("toolkit delivery and cleanup", () => {
     const { r, writer } = await prepared();
 
     try {
-      const delivered = await r.run(["worktree", "deliver"]);
+      const delivered = await r.run(DELIVER);
 
       assert.equal(delivered.exit, 0, JSON.stringify(delivered));
 
@@ -2132,7 +2142,7 @@ describe("toolkit delivery and cleanup", () => {
           fs.writeFileSync(path.join(target, "keep"), "keep");
           fs.symlinkSync(target, path.join(writer, "ignored"), "junction");
         } else {
-          const delivered = await r.run(["worktree", "deliver"]);
+          const delivered = await r.run(DELIVER);
 
           assert.equal(delivered.exit, 0);
 
@@ -2228,7 +2238,7 @@ describe("toolkit delivery and cleanup", () => {
 
           assert.equal(integrated.exit, 0);
 
-          const delivered = await r.run(["worktree", "deliver"]);
+          const delivered = await r.run(DELIVER);
 
           assert.equal(delivered.exit, 0);
 
@@ -2488,7 +2498,7 @@ const refused = async (r: Repo, expected: RegExp) => {
 
   const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
 
-  const result = await r.run(["worktree", "deliver"]);
+  const result = await r.run(DELIVER);
 
   assert.equal(result.exit, 4, JSON.stringify(result));
   assert.equal(result.output.reason, "coverage-required");
@@ -2576,10 +2586,10 @@ describe("deliver coverage gate", () => {
         coverage: "open",
       });
 
-      const result = await r.run(["worktree", "deliver"]);
+      const result = await r.run(DELIVER);
 
       assert.equal(result.exit, 0, JSON.stringify(result));
-      assert.equal(narrow(result.value, deliverGuard).delivered, true);
+      assert.equal(narrow(result.value, deliverGuard).committed, true);
       assert.equal(rows(r, "delivered").length, 1);
     } finally {
       r.cleanup();
@@ -2627,10 +2637,10 @@ describe("deliver coverage gate", () => {
         }
       );
 
-      const result = await r.run(["worktree", "deliver"]);
+      const result = await r.run(DELIVER);
 
       assert.equal(result.exit, 0, JSON.stringify(result));
-      assert.equal(narrow(result.value, deliverGuard).delivered, true);
+      assert.equal(narrow(result.value, deliverGuard).committed, true);
     } finally {
       r.cleanup();
     }
@@ -2640,7 +2650,7 @@ describe("deliver coverage gate", () => {
     const { r } = await prepared();
 
     try {
-      const crash = await r.run(["worktree", "deliver"], (p) => {
+      const crash = await r.run(DELIVER, (p) => {
         if (p === "deliver:after-started") {
           throw new Error("injected");
         }
@@ -2675,10 +2685,10 @@ describe("deliver coverage gate", () => {
         r.deps
       );
 
-      const retry = await r.run(["worktree", "deliver"]);
+      const retry = await r.run(DELIVER);
 
       assert.equal(retry.exit, 0, JSON.stringify(retry));
-      assert.equal(narrow(retry.value, deliverGuard).delivered, true);
+      assert.equal(narrow(retry.value, deliverGuard).committed, true);
     } finally {
       r.cleanup();
     }
@@ -2691,7 +2701,7 @@ it("deliver verification gate refuses an absent outcome before caller writes", a
   try {
     const before = caller(r);
 
-    const result = await r.run(["worktree", "deliver"], undefined, false);
+    const result = await r.run(DELIVER, undefined, false);
 
     assert.equal(result.output.reason, "verification-required");
     assert.deepEqual(caller(r), before);
@@ -2817,7 +2827,7 @@ const verificationDriver = (r: Repo) => {
   const refuse = async () => {
     const before = caller(r);
 
-    const result = await r.run(["worktree", "deliver"], undefined, false);
+    const result = await r.run(DELIVER, undefined, false);
 
     assert.equal(result.output.reason, "verification-required");
     assert.deepEqual(caller(r), before);
@@ -2825,7 +2835,7 @@ const verificationDriver = (r: Repo) => {
   };
 
   const deliver = async () => {
-    const result = await r.run(["worktree", "deliver"], undefined, false);
+    const result = await r.run(DELIVER, undefined, false);
 
     assert.equal(result.exit, 0, JSON.stringify(result));
   };

@@ -33,10 +33,18 @@ import {
 import type { ReviewBudget, FindingsValue } from "./findings.ts";
 import { gitOk, headTree, testedTree } from "./git.ts";
 import {
+  currentBase,
   currentRuntimeVerification,
   integrationEnded,
+  generatedPaths,
   integrationRecord,
+  landedDelivery,
   lateFixes,
+  openingBases,
+  owedSyncReview,
+  pendingSync,
+  syncedRecords,
+  unlandedWrite,
 } from "./integration-state.ts";
 import {
   containedSessionPath,
@@ -52,6 +60,7 @@ import type { Fold } from "./ledger.ts";
 import { isLevel, present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, taskCriteria } from "./plan-view.ts";
+import type { LedgerRecord } from "./records.ts";
 import { pendingBriefWarnings, proofView } from "./report.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import { reviewIdentity } from "./review-identity.ts";
@@ -373,10 +382,7 @@ const deriveStatusSections = async (
           )?.data ?? null)
         : null;
 
-      const delivered = fold.records.findLast(
-        (record) =>
-          record.kind === "integrate" && record.data["phase"] === "delivered"
-      );
+      const delivered = landedDelivery(fold)?.record;
 
       integration = {
         source: delivered?.data["source"] ?? null,
@@ -388,7 +394,7 @@ const deriveStatusSections = async (
         pendingConflict: conflict,
         undelivered:
           head !== null &&
-          head !== (delivered?.data["source"] ?? opened.data["base"]),
+          head !== (delivered?.data["source"] ?? currentBase(fold)),
         closed: fold.records.some(
           (record) =>
             record.kind === "integrate" &&
@@ -835,6 +841,8 @@ export const RESUME_ROUTES = {
   "cleanup-pending": { next: "continue", action: "test-cleanup" },
   "review-pending": { next: "review", action: "review run" },
   // integration ended
+  "sync-conflict": { next: "inspect", action: "worktree deliver" },
+  "sync-review-pending": { next: "continue", action: "brief explorer" },
   "delivery-pending": { next: "continue", action: "worktree deliver" },
   delivered: { next: "continue", action: "report complete" },
   closed: { next: "inspect", action: "worktree cleanup" },
@@ -1088,6 +1096,39 @@ const taskPhaseReason = (
   return "state-unreadable";
 };
 
+// A recorded conflict of the pending sync, or a path that the integration worktree still holds unmerged.
+const syncHasConflict = async (
+  ctx: HandlerContext,
+  fold: Fold,
+  started: LedgerRecord,
+  opened: LedgerRecord
+) => {
+  if (
+    fold.records.some(
+      (row) =>
+        row.seq > started.seq &&
+        row.kind === "integrate" &&
+        row.data["phase"] === "sync-conflict"
+    )
+  ) {
+    return true;
+  }
+
+  const cwd = path.resolve(ctx.session, textValue(opened.data["path"]));
+
+  if (!fs.existsSync(cwd)) {
+    return false;
+  }
+
+  const unmerged = await gitOk(ctx.deps, cwd, [
+    "diff",
+    "--name-only",
+    "--diff-filter=U",
+  ]);
+
+  return unmerged.length > 0;
+};
+
 // oxlint-disable-next-line eslint/complexity -- resume branches per fold tear, integration open state, and checkpoint ancestry.
 export const resumeStatus = async (ctx: HandlerContext) => {
   const { session, manifest, deps } = ctx;
@@ -1160,18 +1201,25 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       return result("closed");
     }
 
-    if (
-      postOpenIntegrate.some(
-        (row) =>
-          row.data["phase"] === "delivered" || row.data["phase"] === "committed"
-      )
-    ) {
+    const syncing = pendingSync(fold);
+
+    if (syncing) {
+      return result(
+        (await syncHasConflict(ctx, fold, syncing, opened))
+          ? "sync-conflict"
+          : "delivery-pending"
+      );
+    }
+
+    if (landedDelivery(fold)) {
       return result("delivered");
     }
 
-    if (
-      postOpenIntegrate.some((row) => row.data["phase"] === "deliver-started")
-    ) {
+    const write = unlandedWrite(fold);
+    const synced = syncedRecords(fold).length > 0;
+
+    // A write that an earlier base produced is stale after a sync; its checks and review come first.
+    if (write && !(synced && write.data["from"] !== currentBase(fold))) {
       return result("delivery-pending");
     }
 
@@ -1195,7 +1243,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
     }
 
     const { head } = integrationView;
-    const base: unknown = opened.data["base"];
+    const base: unknown = currentBase(fold);
 
     if (!gitObjectId(head) || !gitObjectId(base)) {
       return result("state-unreadable");
@@ -1336,16 +1384,32 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
     const target = { base, head };
 
-    const capture = await captureReviewTarget(
-      ctx,
-      "code",
-      "integration",
-      "integration",
-      false,
-      false
-    );
+    // A sync that leaves the tree of the base unchanged has nothing to capture.
+    const trees = synced
+      ? await gitOk(deps, cwd, [
+          "rev-parse",
+          `${base}^{tree}`,
+          `${head}^{tree}`,
+        ])
+      : "";
 
-    if (JSON.stringify(capture.target) !== JSON.stringify(target)) {
+    const sameTree = synced && new Set(trees.split(/\r?\n/u)).size === 1;
+
+    const capture = sameTree
+      ? undefined
+      : await captureReviewTarget(
+          ctx,
+          "code",
+          "integration",
+          "integration",
+          false,
+          false
+        );
+
+    if (
+      capture !== undefined &&
+      JSON.stringify(capture.target) !== JSON.stringify(target)
+    ) {
       return result("state-unreadable");
     }
 
@@ -1379,6 +1443,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
     );
 
     const moved =
+      capture === undefined ||
       !sameReviewCapture(saved, capture) ||
       (!findings &&
         saved.rulingSnapshot !== undefined &&
@@ -1518,11 +1583,38 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       return result("findings-pending", { evidence: pending.pointer });
     }
 
+    // After a completed review, a synced opening needs current checks, its lite review notes and a delivery.
+    const settledStep = async () => {
+      if (!synced) {
+        return result("review-settled");
+      }
+
+      const { criterionStatuses: rows } = await derived.loadCriteria();
+
+      if (!rows.length) {
+        return result("state-unreadable");
+      }
+
+      if (rows.some((row) => row.state === "missing")) {
+        return result("checks-pending");
+      }
+
+      if (!currentRuntimeVerification(fold, opened.seq)) {
+        return result("review-settled");
+      }
+
+      return result(
+        owedSyncReview(fold, generatedPaths(derived.plan))
+          ? "sync-review-pending"
+          : "delivery-pending"
+      );
+    };
+
     if (findings) {
       try {
-        await reviewIdentity(ctx, fold, cwd, head, base);
+        await reviewIdentity(ctx, fold, cwd, head, openingBases(fold));
 
-        return result("review-settled");
+        return await settledStep();
       } catch (error) {
         if (
           !(error instanceof ToolError && error.reason === "review-required")

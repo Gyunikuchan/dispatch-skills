@@ -16,7 +16,7 @@ import {
   nullable,
   objectWith,
 } from "./helpers/json.ts";
-import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const outputGuard = objectWith({
   summary: isString,
@@ -245,7 +245,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
     );
 
     run(["ledger", "append", proof]);
-    run(["worktree", "deliver"]);
+    run(DELIVER);
 
     const complete = run(["report", "complete"]);
 

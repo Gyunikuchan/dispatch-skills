@@ -27,7 +27,7 @@ import {
   nullable,
   objectWith,
 } from "./helpers/json.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { DELIVER, planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isPath = objectWith({ path: isString });
 
@@ -399,7 +399,7 @@ describe("toolkit status sections", () => {
 
       assert.equal(rechecked.exit, 0);
 
-      const delivered = await f.run(["worktree", "deliver"]);
+      const delivered = await f.run(DELIVER);
 
       assert.equal(delivered.exit, 0);
 
@@ -740,7 +740,7 @@ describe("toolkit session flow", () => {
     }
   });
 
-  test("uncommitted delivery composes medium writer and exact tree verification", async () => {
+  test("one caller commit composes medium writer and exact tree verification", async () => {
     const f = await toolkitRepo();
 
     try {
@@ -813,11 +813,14 @@ describe("toolkit session flow", () => {
 
       const callerHead = f.git(["rev-parse", "HEAD"]);
 
-      const delivered = await f.run(["worktree", "deliver"]);
+      const delivered = await f.run(DELIVER);
 
       assert.equal(delivered.exit, 0);
-      assert.equal(f.git(["rev-parse", "HEAD"]), callerHead);
-      assert.notEqual(callerHead, f.git(["rev-parse", "HEAD"], f.integration));
+      assert.equal(f.git(["rev-parse", "HEAD^"]), callerHead);
+      assert.equal(
+        f.git(["rev-parse", "HEAD^{tree}"]),
+        f.git(["rev-parse", "HEAD^{tree}"], f.integration)
+      );
       assert.equal(
         fs.readFileSync(path.join(f.root, "src/file.ts"), "utf-8"),
         "fixed\n"

@@ -16,7 +16,7 @@ import {
   narrow,
   objectWith,
 } from "./helpers/json.ts";
-import { toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -420,7 +420,7 @@ describe("status show --resume across implementation phases", () => {
   });
 
   it("routes delivery interruption, delivery completion, and closed-wins terminal orders", async () => {
-    // Crash at deliver:after-started -> delivery-pending -> delivered -> delivered-then-closed
+    // Crash at deliver:after-started -> delivery-pending -> landed -> landed-then-closed
     {
       const r = await toolkitRepo();
 
@@ -434,7 +434,7 @@ describe("status show --resume across implementation phases", () => {
         assert.equal(await exitOf(r, ["worktree", "land", "T1"]), 0);
         assert.equal(await exitOf(r, ["check", "run"]), 0);
 
-        const crashed = await r.run(["worktree", "deliver"], (at) => {
+        const crashed = await r.run(DELIVER, (at) => {
           if (at === "deliver:after-started") {
             throw new Error("simulated crash");
           }
@@ -448,7 +448,7 @@ describe("status show --resume across implementation phases", () => {
           cleanup: "unbound",
         });
 
-        assert.equal(await exitOf(r, ["worktree", "deliver"]), 0);
+        assert.equal(await exitOf(r, DELIVER), 0);
         assert.deepEqual(await resume(r), {
           next: "continue",
           reason: "delivered",
@@ -476,7 +476,7 @@ describe("status show --resume across implementation phases", () => {
       }
     }
 
-    // committed-then-closed
+    // landed-then-closed
     {
       const r = await toolkitRepo();
 
@@ -489,11 +489,7 @@ describe("status show --resume across implementation phases", () => {
         );
         assert.equal(await exitOf(r, ["worktree", "land", "T1"]), 0);
         assert.equal(await exitOf(r, ["check", "run"]), 0);
-        assert.equal(await exitOf(r, ["worktree", "deliver"]), 0);
-        assert.equal(
-          await exitOf(r, ["worktree", "deliver", "--message", "deliver"]),
-          0
-        );
+        assert.equal(await exitOf(r, DELIVER), 0);
         assert.deepEqual(await resume(r), {
           next: "continue",
           reason: "delivered",
@@ -505,7 +501,7 @@ describe("status show --resume across implementation phases", () => {
             "worktree",
             "close",
             "--reason",
-            "committed then closed",
+            "landed then closed",
           ]),
           0
         );
@@ -520,7 +516,7 @@ describe("status show --resume across implementation phases", () => {
       }
     }
 
-    // closed-then-delivered and closed-then-committed
+    // closed-then-landed and a repeated landing after close
     {
       const r = await toolkitRepo();
 
@@ -537,7 +533,7 @@ describe("status show --resume across implementation phases", () => {
           await exitOf(r, ["worktree", "close", "--reason", "close early"]),
           0
         );
-        assert.equal(await exitOf(r, ["worktree", "deliver"]), 0);
+        assert.equal(await exitOf(r, DELIVER), 0);
         assert.deepEqual(await resume(r), {
           next: "inspect",
           reason: "closed",
@@ -545,10 +541,7 @@ describe("status show --resume across implementation phases", () => {
           cleanup: "unbound",
         });
 
-        assert.equal(
-          await exitOf(r, ["worktree", "deliver", "--message", "after close"]),
-          0
-        );
+        assert.equal(await exitOf(r, DELIVER), 0);
         assert.deepEqual(await resume(r), {
           next: "inspect",
           reason: "closed",

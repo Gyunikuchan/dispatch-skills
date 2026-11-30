@@ -23,6 +23,8 @@ const view = (overrides: Partial<WalkthroughView> = {}) => ({
     integrated: 2,
     total: 2,
     source: "123456abcdef7890",
+    commit: "fedcba987654321000",
+    noop: false,
     branch: "main",
     ref: "refs/dispatch/x/delivered-source",
   },
@@ -624,7 +626,7 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
     "### Provenance",
     `Spec: [spec/report.spec.md](spec/report.spec.md) · sha256:${"a".repeat(12)}`,
     `Plan: [plans/report.plan.md](plans/report.plan.md) · sha256:${"b".repeat(12)}`,
-    "Integration: source 123456abcdef7890 · branch main · ref refs/dispatch/x/delivered-source",
+    "Integration: source 123456abcdef7890 · commit fedcba987654321000 · branch main · ref refs/dispatch/x/delivered-source",
     "### Verified Evidence",
     "[source evidence](evidence/first.json)",
     "verified at fedcba6543210987; tests removed in cleanup",
@@ -1386,5 +1388,43 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
       ].join("\n")
     ),
     rendered
+  );
+});
+
+test("renderWalkthrough names the caller commit that landed the delivery or the commit that already held it", () => {
+  const noGlance = { what: "", how: "The renderer copies.", visuals: "" };
+  const landed = renderWalkthrough(view({ glance: noGlance }));
+
+  assert.ok(
+    landed.includes(
+      "landed as caller commit fedcba987654 from source 123456abcdef in main"
+    ),
+    landed
+  );
+
+  const held = renderWalkthrough(
+    view({
+      glance: noGlance,
+      delivered: {
+        integrated: 2,
+        total: 2,
+        source: "123456abcdef7890",
+        commit: "0123456789abcdef00",
+        noop: true,
+        branch: "main",
+        ref: "refs/dispatch/x/delivered-source",
+      },
+    })
+  );
+
+  assert.ok(
+    held.includes(
+      "no changes to land; caller commit 0123456789ab already holds the content of source 123456abcdef"
+    ),
+    held
+  );
+  assert.ok(
+    held.includes("source 123456abcdef7890 · held by 0123456789abcdef00"),
+    held
   );
 });
