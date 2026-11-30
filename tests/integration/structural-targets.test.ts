@@ -385,7 +385,7 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     `test-cleanup rendered quality ${cleanupQuality} exceeds 7964 budget`
   );
   const verifierBrief = templateBytes("verifier-brief.md");
-  // NOTE: 4453 (+1171 B over 3282 B) holds the five grades, the claims file, the check-evidence directory and the method rules; the quality drop below keeps the pack at its 10047 ceiling.
+  // NOTE: 4453 (+1171 B over 3282 B) holds the five grades, the claims file, the check-evidence directory and the method rules; the 5220 quality NOTE below states the pack pin.
   // NOTE: 5072 (+619 B over 4453) holds the assignment path and its read-only write scope, the grade-under-assigned-id and `none` claim rule with the `A<cycle>.<k>` row ID, the `added` row flag, the concern definition with its `concerns` fields, the concern list in the report, the `concerns: <n>` reply count and the `concerns` claims example; cuts: the repeated host-rule discovery sentence and the "rerunning passing tests" sentence that the `tested` grade states.
   // NOTE: The lane slots (`{{cycleRel}}`, `{{idBase}}`) and the `the focus` rewrite move the template 5048 -> 5069 B (+21 B), inside the 5072 pin.
   assert.ok(verifierBrief <= 5072, "verifier brief exceeds 5072 bytes");
