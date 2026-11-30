@@ -572,6 +572,44 @@ test("session path accepts HTTPS links and source citations without a file read"
   });
 });
 
+test("lane cycle stores the rows of three lane claims files in one table", async () => {
+  await withFixture(async (f) => {
+    const lanes = [1, 2, 3].map((lane) => `verification/3/lane-${lane}`);
+
+    for (const [index, id] of ["A1", "A2", "A3.201"].entries()) {
+      const dir = `verification/3/lane-${index + 1}`;
+      const row = { ...SAMPLE.observed, id, evidence: [`${dir}/shot.png`] };
+
+      put(f, `${dir}/claims.json`, claims(row));
+      put(f, `${dir}/report.md`, "# Lane report\n");
+      put(f, `${dir}/shot.png`);
+    }
+
+    await append(f, {
+      cycle: 3,
+      outcome: "proved",
+      report: "verification/3/lane-1/report.md",
+      claims: lanes.map((dir) => `${dir}/claims.json`),
+      artifacts: [
+        "verification/3/lane-2/report.md",
+        "verification/3/lane-3/report.md",
+      ],
+    });
+
+    const { data } = lastRecord(f);
+    assert.equal(data["outcome"], "proved");
+    assert.equal(data["report"], "verification/3/lane-1/report.md");
+    assert.deepEqual(data["artifacts"], [
+      "verification/3/lane-2/report.md",
+      "verification/3/lane-3/report.md",
+    ]);
+    assert.deepEqual(
+      storedTable(data).rows.map(({ id, cycle }) => `${id}:${cycle}`),
+      ["A1:3", "A2:3", "A3.201:3"]
+    );
+  });
+});
+
 test("carried table keeps earlier rows with their cycle and replaces by id", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", {

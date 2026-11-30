@@ -2627,21 +2627,28 @@ const atSecond = (f: Fixture, seconds: number) => {
   f.deps.clock = () => CLOCK_ORIGIN + seconds * 1000;
 };
 
-const addBrief = async (f: Fixture, cycle: number, seconds: number) => {
+// One record lists every brief rendered by one call (`lanes` briefs).
+const addBrief = async (
+  f: Fixture,
+  cycle: number,
+  seconds: number,
+  lanes = 1
+) => {
   atSecond(f, seconds);
-  briefCount += 1;
+
+  const briefs = Array.from({ length: lanes }, () => {
+    briefCount += 1;
+
+    return `.state/briefs/verifier-${briefCount}.md`;
+  });
 
   return await appendRecord(
     f.session,
     {
       kind: "integrate",
       by: "tool",
-      key: `verification-brief:${cycle}:verifier-${briefCount}.md`,
-      data: {
-        phase: "verification-brief",
-        cycle,
-        briefs: [`.state/briefs/verifier-${briefCount}.md`],
-      },
+      key: `verification-brief:${cycle}:${path.basename(defined(briefs[0]))}`,
+      data: { phase: "verification-brief", cycle, briefs },
     },
     f.deps
   );
@@ -2683,6 +2690,31 @@ test("cycle metrics: report render lists each cycle's wall clock, verifiers and 
       proof.indexOf("- **Cycles:**") < proof.indexOf("| ID | REQ |"),
       proof
     );
+  });
+});
+
+test("cycle metrics: lane cycle counts one verifier per returned claims file and one brief per lane", async () => {
+  await withProof(async (f) => {
+    await addBrief(f, 1, 0, 3);
+    atSecond(f, 90);
+
+    for (const lane of [1, 2, 3]) {
+      putSession(f, `verification/1/lane-${lane}/claims.json`, {
+        rows: [inspectedRow(`A${lane}`, "REQ-1")],
+      });
+    }
+
+    await addVerification(f, 1, undefined, {
+      claims: [1, 2, 3].map(
+        (lane) => `verification/1/lane-${lane}/claims.json`
+      ),
+    });
+
+    const proof = await renderedProof(f);
+
+    assert.deepEqual(cycleLines(proof), [
+      "cycle 1: 1m 30s · verifiers returned 3 · briefs rendered 3",
+    ]);
   });
 });
 

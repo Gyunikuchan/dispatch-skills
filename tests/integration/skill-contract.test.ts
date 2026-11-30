@@ -1966,6 +1966,7 @@ test("implement runs verification before test cleanup and verify states the appr
   assert.match(section(toolkit, "brief verifier"), /checks passed/u);
   const verifyManual = read(`${root}references/readme/verify.md`);
   assert.match(verifyManual, /verification\/report\.md/u);
+  assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.md/u);
   assert.match(verifyManual, /Verification/u);
 });
 
@@ -1979,7 +1980,7 @@ test("verification record guidance names claims, corrections, target, the derive
   assert.match(step(3), /launched verifier[^\n]*`not proved` rows/u);
   assert.match(
     step(5),
-    /claims JSON[^\n]*saves it unchanged at the claims path/u
+    /host refuses the report or claims write, save the text the verifier returns inline unchanged at its path/u
   );
   assert.match(step(5), /<session>\/verification\/<n>\/claims\.json/u);
 
@@ -2526,9 +2527,43 @@ test("flow defect repairs state and verifier disposable and refused-write rules"
   const verify = read(`${root}references/verbs/verify.md`);
   assert.match(
     verify,
-    /When the host refuses the report write, the verifier returns the full report text and the orchestrator persists it/u
+    /When the host refuses the report or claims write, save the text the verifier returns inline unchanged at its path; a refused write needs no user ruling/u
   );
-  assert.match(verify, /a refused write needs no user ruling/u);
+});
+
+test("verifier lanes guide and role table", () => {
+  const verify = read(`${root}references/verbs/verify.md`);
+  assert.match(
+    verify,
+    /For two or more independent lanes, follow \[verifier lanes\]\(\.\.\/verifier-lanes\.md\)/u
+  );
+
+  const lanes = read(`${root}references/verifier-lanes.md`);
+
+  for (const phrase of [
+    /one wave/u,
+    /lowest-numbered/u,
+    /`unknown`/u,
+    /`not proved`/u,
+    /`NEEDS_APPROVAL`/u,
+    /lane directory/u,
+    /orientation cost/u,
+    /carried row/u,
+    /no fix or commit while a lane verifier of the cycle runs/u,
+  ]) {
+    assert.match(lanes, phrase);
+  }
+
+  assert.match(
+    section(read(`${root}references/toolkit.md`), "brief verifier"),
+    /Lanes: \[verifier lanes\]\(verifier-lanes\.md\)/u
+  );
+
+  const row = read(`${root}SKILL.md`)
+    .split("\n")
+    .find((line) => line.includes("includes test cleanup and verifier"));
+
+  assert.equal(row?.split("|")[3]?.trim(), "None");
 });
 
 test("design increments route isolated sessions", () => {

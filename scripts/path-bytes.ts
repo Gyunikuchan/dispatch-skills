@@ -173,6 +173,9 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/decision-frame.md": unconditional,
       "references/spec-stage.md": unconditional,
       [`${TOOLKIT}#ledger-append`]: unconditional,
+      "references/verifier-lanes.md": conditional(
+        "two or more independent lanes"
+      ),
       "references/templates/verifier-brief.md#proof-standards":
         conditional("approval"),
     },

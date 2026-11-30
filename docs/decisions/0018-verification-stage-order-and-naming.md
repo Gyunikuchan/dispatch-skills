@@ -45,6 +45,10 @@ The verifier brief embeds ten stack-neutral proof standards inline with no exter
 
 Within a single `check run`, passing, clean, Git-non-mutating commands (`cmdClean && before === after && exit === 0`) deduplicate per `(command, tree)` unless `--fresh` is passed (for commands sharing mutable gitignored or external state). Cross-call reuse requires opt-in `--reuse` (mutually exclusive with `--fresh`) and validates the cached entry against the exact same clean Git tree (`testedTree === headTree === cached.tree`), because `testedTree` covers Git-visible files only and excludes gitignored files, environment variables, and external services.
 
+### Parallel verifier lanes
+
+The orchestrator may split one verification cycle into lanes in the assignment file; the verifier launches no subagent. With two or more lanes, `brief verifier` renders one brief per lane in its own `lane-<n>` directory and returns launch waves: at most 4 verifiers at once, at most one lane that may edit tests, and a lane with unknown resources alone. It refuses only a lane set that names one mutable resource in two lanes; every other lane condition is a warning. Each lane verifier stops a claim that touches a resource its lane does not list, grades it `not proved` and reports a concern. One verifier stays the default. The verification record, merge and metrics are unchanged: one record names every returned lane's claims file. The [lane rules](../../skills/dispatch/references/verifier-lanes.md) hold the procedure.
+
 ## Consequences
 
 Agents and maintainers can distinguish checks from runtime verification by name. Standalone `verify` reports deterministic test status alongside runtime proof. `implement` skips redundant full check runs before test cleanup while keeping removed-criterion proof tied to unchanged code and keeping the post-cleanup all-criteria run before delivery. Pre-existing plans using `Verify:` or `Evidence: verify` fail `lint run` until updated.

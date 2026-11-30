@@ -1367,6 +1367,7 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The proof section (the `report complete` summary text in `toolkit.md`, the standalone verification summary and the per-target claim-ID reuse in `verify.md`) is re-measured against the assignment-file figures above. `verify` rises +53 B (`33,064` -> `33,117`, editable `29,458` -> `29,511`) and `implement` rises +53 B (`82,953` -> `83,006`, editable `65,520` -> `65,573`) because the verify guide counts toward both; `ask`, `design`, `review` and `plan` are unchanged. Every verb stays below `BASELINE` (`verify` keeps 7 B of headroom).
 // NOTE: Late-fix states (the `covers` call-table cell, the `toolkit.md` integrate, ruling and status show prose, the `implement.md` re-check and `late-fix:` disposition rules, the `verify.md` `covers` and test-edit rules, and the walkthrough template fix-line states) are re-measured against the proof section figures above. Deltas in `distinct` and `workload`: `ask` +9 (`30,076` -> `30,085`, the `, covers?` cell that adds 9 B to every verb), `design` +272 (`84,805` -> `85,077`), `review` +9 (`55,286` -> `55,295`), `verify` +3 (`33,117` -> `33,120`), `plan` +9 (`75,274` -> `75,283`) and `implement` +266 (`83,006` -> `83,272`). Deltas in `editableDistinct` and `editableWorkload` equal those deltas. A code review fix (the `implement.md` step 9 disposition sentence now applies with or without a re-check: "With or without a re-check, rule each late fix that no re-check covers") raises `design` by 19 B (`85,077` -> `85,096`, editable `71,681` -> `71,700`) and `implement` by 19 B (`83,272` -> `83,291`, editable `65,839` -> `65,858`). Every verb stays below `BASELINE` (`verify` keeps 4 B of headroom).
 // NOTE: The brief record (the `record | integrate (verification-brief) | cycle, briefs` call-table cell, the `cycle` value in the verify and implement guides) is re-measured against the late-fix figures above. Deltas in `distinct` and `workload`: `ask` +60 (`30,085` -> `30,145`), `design` +101 (`85,096` -> `85,197`), `review` +60 (`55,295` -> `55,355`), `verify` +3 (`33,120` -> `33,123`), `plan` +60 (`75,283` -> `75,343`) and `implement` +44 (`83,291` -> `83,335`); editable figures move by the same deltas. The verify guide cuts `Inspect its delta.`, the brief verifier link and other wording to stay below `BASELINE` (`verify` keeps 1 B of headroom).
+// NOTE: The verify guide gains the lane pointer (+87 B) and merges its two host-refusal sentences (-139 B); the conditional `verifier-lanes.md` link and the `### brief verifier` lane link add no reading bytes. Deltas in `distinct` and `workload`: `verify` -52 (`33,123` -> `33,071`) and `implement` -52 (`83,335` -> `83,283`); editable figures move by the same delta. `BASELINE` is unchanged; `verify` keeps 53 B of headroom.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
     distinct: 30_145,
@@ -1387,10 +1388,10 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 34_529,
   },
   verify: {
-    distinct: 33_123,
-    workload: 33_123,
-    editableDistinct: 29_517,
-    editableWorkload: 29_517,
+    distinct: 33_071,
+    workload: 33_071,
+    editableDistinct: 29_465,
+    editableWorkload: 29_465,
   },
   plan: {
     distinct: 75_343,
@@ -1399,10 +1400,10 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 57_334,
   },
   implement: {
-    distinct: 83_335,
-    workload: 83_335,
-    editableDistinct: 65_902,
-    editableWorkload: 65_902,
+    distinct: 83_283,
+    workload: 83_283,
+    editableDistinct: 65_850,
+    editableWorkload: 65_850,
   },
 };
 

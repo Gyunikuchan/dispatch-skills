@@ -74,6 +74,9 @@ const CAPTURE_PLAN = PLAN.replace(
   "  - Changes: src/first.ts, `tests/with space.test.ts`\n  - Tests: `tests/with space.test.ts`\n  - Check: `node first-check`\n  - RED: `node first-red {files}`\n"
 );
 
+/** Rendered brief paths use `/` on every platform. */
+const slash = (value: string) => value.split(path.sep).join("/");
+
 const sharedFixture = sessionFixture({ memory: true });
 const bindings = new Map<boolean, string>();
 const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
@@ -2334,13 +2337,13 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
     const brief = fs.readFileSync(value.briefPath, "utf-8");
     assert.ok(
       brief.includes(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        `Your write scope is evidence under \`${value.evidenceDir}\` and, only with \`test edits permitted\` in the focus, gap-filling tests in dedicated test files`
+        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+        `Your write scope is evidence under \`${slash(value.evidenceDir)}\` and, only with \`test edits permitted\` in the focus, gap-filling tests in dedicated test files`
       )
     );
     assert.ok(
       brief.includes(
-        `Store artifacts in \`${path.join(f.session, "verification", "2")}/\`.`
+        `Store artifacts in \`${slash(path.join(f.session, "verification", "2"))}/\`.`
       )
     );
 
@@ -2410,10 +2413,14 @@ test("verifier brief defines the five grades, the claims file and the check-evid
       "utf-8"
     );
 
-    assert.ok(brief.includes(path.join(f.session, ".state", "evidence")));
+    assert.ok(
+      brief.includes(slash(path.join(f.session, ".state", "evidence")))
+    );
 
     assert.ok(
-      brief.includes(`${path.join(f.session, "verification", "3")}/claims.json`)
+      brief.includes(
+        `${slash(path.join(f.session, "verification", "3"))}/claims.json`
+      )
     );
 
     const [grades = ""] = defined(brief.split("## Grades")[1]).split(
@@ -3080,7 +3087,7 @@ test("assignment path renders its real path and no warnings for a valid assignme
     assert.doesNotMatch(out.summary, /warning/u);
 
     const brief = fs.readFileSync(value.briefPath, "utf-8");
-    assert.ok(brief.includes(`\`${fs.realpathSync(file)}\``), brief);
+    assert.ok(brief.includes(`\`${slash(fs.realpathSync(file))}\``), brief);
 
     const bare = await runVerifierBrief(f);
     assert.equal(bare.exit, 0);
@@ -3286,7 +3293,9 @@ test("verifier brief states the assignment is read-only and asks for added rows,
       ),
       scope
     );
-    assert.ok(brief.includes(`Assignment: \`${fs.realpathSync(file)}\``));
+    assert.ok(
+      brief.includes(`Assignment: \`${slash(fs.realpathSync(file))}\``)
+    );
 
     for (const pattern of [
       /Grade each assigned claim under its `id`, `req` and unchanged `claim` text/u,
@@ -3372,7 +3381,7 @@ test("brief record: the cycle value renders the cycle directory, the claims path
 
     assert.equal(exit, 0, out.summary);
     const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
-    const cycleDir = path.join(f.session, "verification", "3");
+    const cycleDir = slash(path.join(f.session, "verification", "3"));
 
     assert.ok(brief.includes(`Store artifacts in \`${cycleDir}/\`.`), brief);
     assert.ok(brief.includes(`${cycleDir}/claims.json`));
@@ -3604,6 +3613,450 @@ test("brief record: a re-check keeps its cycle without a warning after a launch 
     assert.deepEqual(defined(reused.value).warnings, [
       "cycle 2 is not the next cycle 3",
     ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: verifier lanes
+
+const LANE_ASSIGNMENT = "verification/3/assignment.json";
+
+const laneValueCheck = withFields({
+  briefPath: text,
+  bytes: numeric,
+  evidenceDir: text,
+  warnings: optional(listOf(text)),
+  lanes: optional(
+    listOf(
+      withFields({
+        lane: numeric,
+        briefPath: text,
+        bytes: numeric,
+        evidenceDir: text,
+      })
+    )
+  ),
+  waves: optional(listOf(listOf(numeric))),
+});
+
+const LANE_CLAIMS = [
+  { id: "A1", req: "REQ-1", claim: "first works" },
+  { id: "A2", req: "REQ-1", claim: "second works" },
+  { id: "A3", req: "REQ-1", claim: "third works" },
+];
+
+/** Writes the assignment and renders `brief verifier` over it; the default cycle 3 warns that it is not the next cycle. */
+const runLanes = async (
+  f: Fixture,
+  lanes: unknown,
+  extra: Record<string, string> = {}
+) => {
+  const file = path.join(f.session, LANE_ASSIGNMENT);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      claims: LANE_CLAIMS,
+      ...(lanes !== undefined && { lanes }),
+    })
+  );
+
+  const run = await runVerifierBrief(f, {
+    cycle: "3",
+    focus: "Cycle 7, checks passed, test edits permitted.",
+    assignmentPath: LANE_ASSIGNMENT,
+    ...extra,
+  });
+
+  return {
+    ...run,
+    lanes:
+      run.exit === 0
+        ? readJson(defined(run.out.path), laneValueCheck)
+        : undefined,
+  };
+};
+
+const briefText = (file: string) => fs.readFileSync(file, "utf-8");
+
+const focusOf = (brief: string) =>
+  brief.slice(
+    brief.indexOf("Focus: ") + "Focus: ".length,
+    brief.indexOf(". Assignment: ")
+  );
+
+const STOP_RULE = (number: number) =>
+  `Before a claim binds or changes a mutable resource that entry ${number} does not list in resources, stop that claim, grade it not proved and report a concern.`;
+
+const UNKNOWN_RULE =
+  "This lane runs alone and owns every resource while it runs; name each mutable resource that a claim binds or changes in a concern.";
+
+test("verifier lanes: no lanes, an empty list and one lane render one brief as before", async () => {
+  for (const lanes of [
+    undefined,
+    [],
+    [{ claims: ["A1"], resources: ["db"] }],
+  ]) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const spec = f.artifact("one.spec.md", assignmentSpec(1));
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const run = await runLanes(f, lanes, { cycle: "1", specPath: spec });
+      assert.equal(run.exit, 0, run.out.summary);
+      const result = defined(run.lanes);
+      assert.equal("lanes" in result, false);
+      assert.equal("waves" in result, false);
+      assert.equal("warnings" in result, false, JSON.stringify(result));
+      assert.doesNotMatch(run.out.summary, /lane/u);
+
+      assert.equal(result.evidenceDir, path.join(f.session, "verification"));
+      const brief = briefText(result.briefPath);
+      const cycleDir = slash(path.join(f.session, "verification", "1"));
+      assert.ok(brief.includes(`${cycleDir}/claims.json`));
+      assert.ok(brief.includes(`Store artifacts in \`${cycleDir}/\`.`));
+      assert.ok(brief.includes("`<k>` counts from 1 within the cycle"));
+      assert.ok(brief.includes("numbering from 1 in the cycle"));
+      assert.ok(brief.includes('"evidence":["verification/1/a.json"]'));
+
+      assert.ok(
+        brief.includes("Cycle 7, checks passed, test edits permitted.")
+      );
+      assert.equal(fs.existsSync(`${cycleDir}/lane-1`), false);
+
+      assert.deepEqual(
+        briefRecords(f).map((row) => row.data["briefs"]),
+        [[".state/briefs/verifier-1.md"]]
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("verifier lanes: a lane list that cannot be parsed warns and renders one brief", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("one.spec.md", assignmentSpec(1));
+
+    const { exit, lanes } = await runLanes(
+      f,
+      [
+        { claims: ["A1"], resources: "none" },
+        { claims: ["A2"], resources: [] },
+      ],
+      { cycle: "1", specPath: spec }
+    );
+
+    assert.equal(exit, 0);
+    const result = defined(lanes);
+    assert.equal("lanes" in result, false);
+    assert.equal("waves" in result, false);
+    assert.equal(result.warnings?.length, 1);
+
+    assert.match(
+      defined(result.warnings?.[0]),
+      /^assignment lanes cannot be parsed: .+; one brief rendered$/u
+    );
+    assert.equal(briefRecords(f).length, 1);
+
+    assert.equal(
+      fs.readdirSync(path.join(f.session, ".state", "briefs")).length,
+      1
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: three lanes render three briefs in their own directories with waves and one record", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, out, lanes } = await runLanes(f, [
+      { claims: ["A1", "A2"], resources: ["db"] },
+      { claims: ["A3"], resources: ["port 5432"], testEdits: true },
+      { claims: [], resources: [] },
+    ]);
+
+    assert.equal(exit, 0, out.summary);
+    const result = defined(lanes);
+    const root = slash(f.session);
+    assert.match(out.summary, /3 lane briefs in 1 wave(?!s)/u);
+    assert.deepEqual(result.waves, [[1, 2, 3]]);
+    assert.equal(result.evidenceDir, path.join(f.session, "verification"));
+    const entries = defined(result.lanes);
+    assert.equal(entries.length, 3);
+    assert.equal(result.briefPath, entries[0]?.briefPath);
+    assert.equal(result.bytes, entries[0]?.bytes);
+
+    for (const [index, entry] of entries.entries()) {
+      const number = index + 1;
+      const laneDir = `${root}/verification/3/lane-${number}`;
+      assert.equal(entry.lane, number);
+
+      assert.equal(
+        entry.briefPath,
+        path.join(f.session, ".state", "briefs", `verifier-${number}.md`)
+      );
+      assert.equal(
+        entry.evidenceDir,
+        path.join(f.session, "verification", "3", `lane-${number}`)
+      );
+      assert.ok(fs.existsSync(entry.evidenceDir));
+      const brief = briefText(entry.briefPath);
+      assert.equal(entry.bytes, Buffer.byteLength(brief));
+
+      for (const named of [
+        `${laneDir}/report.md`,
+        `${laneDir}/claims.json`,
+        `Store artifacts in \`${laneDir}/\`.`,
+        `evidence under \`${laneDir}\` and, only with`,
+        `"evidence":["verification/3/lane-${number}/a.json"]`,
+        `\`<k>\` counts from ${number}01 within the cycle`,
+        `numbering from ${number}01 in the cycle`,
+      ]) {
+        assert.ok(brief.includes(named), `${number}: ${named}`);
+      }
+
+      // oxlint-disable-next-line eslint/no-useless-escape -- the class escapes keep the session path literal inside the pattern
+      const escaped = root.replaceAll(/[$()*+.?[\\\]^{|}]/gu, String.raw`\$&`);
+
+      const sessionPaths = defined(
+        brief.match(new RegExp(`${escaped}/verification[^\\s\`"]*`, "gu"))
+      );
+
+      for (const found of sessionPaths) {
+        if (!found.endsWith("assignment.json")) {
+          assert.ok(found.startsWith(laneDir), `${number}: ${found}`);
+        }
+      }
+
+      assert.equal(brief.includes("verification/7/"), false);
+      assert.equal(brief.includes(f.session), path.sep === "/");
+
+      const focus = focusOf(brief);
+      assert.equal(brief.split(focus).length, 2, "focus appears once");
+      assert.equal(focus.includes("`"), false);
+      assert.ok(focus.startsWith("Cycle 7, checks passed. Lane "), focus);
+      const phrase = number === 2 ? "test edits permitted" : "no test edits";
+
+      assert.ok(
+        focus.includes(
+          `Lane ${number} of 3: grade only the claims of entry ${number} of lanes in the assignment; ${phrase}.`
+        ),
+        focus
+      );
+      assert.ok(focus.endsWith(STOP_RULE(number)), focus);
+      assert.equal(focus.includes("test edits permitted"), number === 2, focus);
+    }
+
+    assert.deepEqual(
+      briefRecords(f).map((row) => [row.key, row.data["briefs"]]),
+      [
+        [
+          "verification-brief:3:verifier-1.md",
+          [1, 2, 3].map((n) => `.state/briefs/verifier-${n}.md`),
+        ],
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: test edits need a permitting call focus and an unknown lane runs alone with its own focus rule", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const lanes = [
+      { claims: ["A1"], resources: [], testEdits: true },
+      { claims: ["A2"], resources: "unknown" },
+      { claims: ["A3"] },
+    ];
+
+    const { exit, lanes: value } = await runLanes(f, lanes, {
+      focus: "Cycle 3, checks passed.",
+    });
+
+    assert.equal(exit, 0);
+    const result = defined(value);
+    assert.deepEqual(result.waves, [[1], [2], [3]]);
+
+    const [first, second] = defined(result.lanes).map((entry) =>
+      focusOf(briefText(entry.briefPath))
+    );
+
+    assert.ok(defined(first).includes("; no test edits."), first);
+    assert.ok(defined(second).endsWith(UNKNOWN_RULE), second);
+    assert.equal(defined(second).includes("stop that claim"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: a failed write of lane 2 keeps lane 1, appends no record and a retry renders every lane again", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const lanes = [
+      { claims: ["A1"], resources: ["db"] },
+      { claims: ["A2"], resources: ["cache"] },
+      { claims: ["A3"], resources: [] },
+    ];
+
+    const real = fs.writeFileSync;
+
+    const mocked = t.mock.method(
+      fs,
+      "writeFileSync",
+      (
+        file: fs.PathOrFileDescriptor,
+        data: string | NodeJS.ArrayBufferView,
+        options?: fs.WriteFileOptions
+      ) => {
+        if (typeof file === "string" && file.endsWith("verifier-2.md")) {
+          throw new Error("disk full");
+        }
+
+        real(file, data, options);
+      }
+    );
+
+    let failed: Awaited<ReturnType<typeof runLanes>>;
+
+    try {
+      failed = await runLanes(f, lanes);
+    } finally {
+      mocked.mock.restore();
+    }
+
+    assert.notEqual(failed.exit, 0);
+    assert.equal(failed.out.ok, false);
+    const briefs = path.join(f.session, ".state", "briefs");
+    assert.ok(fs.existsSync(path.join(briefs, "verifier-1.md")));
+    assert.equal(fs.existsSync(path.join(briefs, "verifier-2.md")), false);
+    assert.equal(briefRecords(f).length, 0);
+
+    const retry = await runLanes(f, lanes);
+    assert.equal(retry.exit, 0, retry.out.summary);
+
+    assert.deepEqual(
+      defined(retry.lanes?.lanes).map((entry) =>
+        path.basename(entry.briefPath)
+      ),
+      ["verifier-2.md", "verifier-3.md", "verifier-4.md"]
+    );
+
+    assert.deepEqual(
+      briefRecords(f).map((row) => [row.key, row.data["briefs"]]),
+      [
+        [
+          "verification-brief:3:verifier-2.md",
+          [2, 3, 4].map((n) => `.state/briefs/verifier-${n}.md`),
+        ],
+      ]
+    );
+
+    for (const number of [1, 2, 3]) {
+      assert.ok(
+        fs.existsSync(
+          path.join(f.session, "verification", "3", `lane-${number}`)
+        )
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: two lanes that name one resource refuse before anything is written", async () => {
+  const cases: [string, unknown, string][] = [
+    [
+      "case and spacing",
+      [
+        { claims: ["A1"], resources: ["DB"] },
+        { claims: ["A2"], resources: ["  db "] },
+      ],
+      "lanes 1 and 2 both name resource DB",
+    ],
+    [
+      "an unknown lane between them",
+      [
+        { claims: ["A1"], resources: ["port 80", "DB"] },
+        { claims: ["A2"], resources: "unknown" },
+        { claims: ["A3"], resources: ["db"] },
+      ],
+      "lanes 1 and 3 both name resource DB",
+    ],
+  ];
+
+  for (const [label, lanes, message] of cases) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, out } = await runLanes(f, lanes);
+      assert.equal(exit, 1, label);
+      assert.equal(out.reason, "invalid-input", label);
+      assert.ok(out.summary.includes(message), out.summary);
+
+      assert.equal(
+        fs.existsSync(path.join(f.session, ".state", "briefs")),
+        false
+      );
+      assert.equal(foldLedger(f.session).records.length, 0);
+
+      assert.deepEqual(
+        fs.readdirSync(path.join(f.session, "verification", "3")),
+        ["assignment.json"]
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("verifier lanes: unknown resources in two lanes do not refuse, and claim and lane gaps warn without stopping the render", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("one.spec.md", assignmentSpec(1));
+    const extra = { cycle: "1", specPath: spec };
+
+    const unknown = await runLanes(
+      f,
+      [
+        { claims: ["A1"], resources: "unknown" },
+        { claims: ["A2"], resources: "unknown" },
+      ],
+      extra
+    );
+
+    assert.equal(unknown.exit, 0, unknown.out.summary);
+    assert.deepEqual(unknown.lanes?.waves, [[1], [2]]);
+
+    const warned = await runLanes(
+      f,
+      [{ claims: ["A1"] }, { claims: ["A1", "A9"] }, { claims: [] }],
+      extra
+    );
+
+    assert.equal(warned.exit, 0, warned.out.summary);
+    assert.equal(defined(warned.lanes?.lanes).length, 3);
+
+    assert.deepEqual(warned.lanes?.warnings, [
+      "claim A2 is in no lane",
+      "claim A3 is in no lane",
+      "claim A1 is in lanes 1, 2",
+      "lane 3 names no assigned claim",
+    ]);
+    assert.match(warned.out.summary, /4 warnings/u);
+    assert.equal(briefRecords(f).length, 2);
   } finally {
     f.cleanup();
   }

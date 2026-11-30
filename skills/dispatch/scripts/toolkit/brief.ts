@@ -48,6 +48,14 @@ import {
 import { checks } from "./plan-view.ts";
 import { uncoveredReqs } from "./records.ts";
 import type { Level } from "./types.ts";
+import {
+  laneFocus,
+  laneWarnings,
+  laneWaves,
+  parseLanes,
+  sharedResource,
+} from "./verifier-lanes.ts";
+import type { Lane } from "./verifier-lanes.ts";
 import { launches } from "./writers.ts";
 
 interface LaunchValues {
@@ -477,7 +485,8 @@ const publishUtilityBrief = (
   text: string,
   details: Record<string, string | number | null>,
   launchNote = "",
-  warnings: readonly string[] = []
+  warnings: readonly string[] = [],
+  summaryTail = ""
 ) => {
   const file = nextBriefPath(directory, kind);
   fs.writeFileSync(file, text);
@@ -506,7 +515,7 @@ const publishUtilityBrief = (
     value,
     summary: capSummary(
       summaryWithItems(
-        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${note}${counted}`,
+        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${note}${summaryTail}${counted}`,
         warnings
       )
     ),
@@ -948,7 +957,7 @@ const textFields =
 const isClaim = textFields(["id", "req", "claim"]);
 const isUncovered = textFields(["req", "reason"]);
 
-/** The first reason an assignment is unusable, else the `req` fields of its claims and uncovered entries. */
+/** The first reason an assignment is unusable, else its claim IDs, the `req` fields of its claims and uncovered entries, and the raw `lanes` value. */
 const readAssignment = (bytes: Buffer) => {
   let parsed: unknown;
 
@@ -964,7 +973,7 @@ const readAssignment = (bytes: Buffer) => {
     return { problem: "top level is not an object" };
   }
 
-  const { claims, uncovered = [] } = parsed;
+  const { claims, uncovered = [], lanes } = parsed;
 
   if (!Array.isArray(claims) || !claims.every(isClaim)) {
     return {
@@ -992,28 +1001,33 @@ const readAssignment = (bytes: Buffer) => {
     };
   }
 
-  return { reqs: [...claims, ...uncovered].map(({ req }) => req) };
+  return {
+    reqs: [...claims, ...uncovered].map(({ req }) => req),
+    claimIds: [...ids],
+    lanes,
+  };
 };
 
-/** Warnings for one assignment file: its parse problem, or the spec REQs it leaves out. */
-const assignmentWarnings = (
-  repositoryRoot: string,
-  file: string,
-  assignmentPath: string,
-  specPath: string
-) => {
+/** The assignment file read once: its parse problem, or its REQs, claim IDs and raw `lanes` value. */
+const loadAssignment = (file: string) => {
   let bytes: Buffer;
 
   try {
     bytes = fs.readFileSync(file);
   } catch {
-    return [
-      `assignmentPath ${assignmentPath} cannot be parsed: cannot be read`,
-    ];
+    return { problem: "cannot be read" };
   }
 
-  const assignment = readAssignment(bytes);
+  return readAssignment(bytes);
+};
 
+/** Warnings for one loaded assignment: its parse problem, or the spec REQs it leaves out. */
+const assignmentWarnings = (
+  repositoryRoot: string,
+  assignment: ReturnType<typeof loadAssignment>,
+  assignmentPath: string,
+  specPath: string
+) => {
   if (assignment.reqs === undefined) {
     return [
       `assignmentPath ${assignmentPath} cannot be parsed: ${assignment.problem}`,
@@ -1032,6 +1046,61 @@ const assignmentWarnings = (
 
   return omitted.length > 0 ? [`assignment omits ${omitted.join(", ")}`] : [];
 };
+
+// SECTION: Verifier lanes
+
+interface LanePlan {
+  lanes: readonly Lane[];
+  waves: number[][];
+  warnings: string[];
+}
+
+/** The lanes to render (none for a single brief), their launch waves and warnings; a shared resource refuses. */
+const planLanes = (
+  assignment: ReturnType<typeof loadAssignment> | undefined
+): LanePlan => {
+  const single: LanePlan = { lanes: [], waves: [], warnings: [] };
+
+  if (assignment?.reqs === undefined) {
+    return single;
+  }
+
+  const parsed = parseLanes(assignment.lanes);
+
+  if (parsed.lanes === undefined) {
+    return {
+      ...single,
+      warnings: [
+        `assignment lanes cannot be parsed: ${parsed.problem}; one brief rendered`,
+      ],
+    };
+  }
+
+  const { lanes } = parsed;
+
+  if (lanes.length < 2) {
+    return single;
+  }
+
+  const shared = sharedResource(lanes);
+
+  if (shared !== null) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `lanes ${shared.first} and ${shared.second} both name resource ${shared.name}`
+    );
+  }
+
+  return {
+    lanes,
+    waves: laneWaves(lanes),
+    warnings: laneWarnings(assignment.claimIds, lanes),
+  };
+};
+
+/** Tool-derived paths render with `/` so the brief reads the same on every platform. */
+const forwardSlash = (value: string) => value.split(path.sep).join("/");
 
 // SECTION: Cycle value and brief record
 
@@ -1090,6 +1159,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
   const evidenceDir = path.join(ctx.session, "verification");
   const cycleDir = path.join(evidenceDir, values.cycle);
+  const cycleRel = `verification/${values.cycle}`;
 
   // The path check runs before the first write, so a refusal leaves the session untouched.
   const assignmentFile =
@@ -1098,64 +1168,141 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       : (sessionRegularFile(ctx.session, assignmentPath) ??
         refuseAssignment(assignmentPath));
 
-  const text = fillSlots(
-    "verifier",
-    fs.readFileSync(path.join(templates, "verifier-brief.md"), "utf-8"),
-    {
-      ...values,
-      assignment:
-        assignmentFile === undefined ? "none" : `\`${assignmentFile}\``,
-      evidenceDir,
-      cycleDir,
-      checkEvidenceDir: path.join(ctx.session, ".state", "evidence"),
-      quality: briefQuality(ctx.deps.skillRoot, "verifier"),
-    }
+  const assignment =
+    assignmentFile === undefined ? undefined : loadAssignment(assignmentFile);
+
+  const { lanes, waves, warnings: planWarnings } = planLanes(assignment);
+
+  // One slot set per brief: a lane owns its own directory, ID base and focus.
+  const briefSlots =
+    lanes.length === 0
+      ? [
+          {
+            evidenceDir,
+            cycleDir,
+            cycleRel,
+            idBase: "1",
+            focus: values.focus,
+          },
+        ]
+      : lanes.map((lane, index) => {
+          const number = index + 1;
+          const laneDir = path.join(cycleDir, `lane-${number}`);
+
+          return {
+            evidenceDir: laneDir,
+            cycleDir: laneDir,
+            cycleRel: `${cycleRel}/lane-${number}`,
+            idBase: `${number}01`,
+            focus: laneFocus(values.focus, number, lanes.length, lane),
+          };
+        });
+
+  const template = fs.readFileSync(
+    path.join(templates, "verifier-brief.md"),
+    "utf-8"
   );
 
-  assertFilled("verifier", text);
+  const quality = briefQuality(ctx.deps.skillRoot, "verifier");
+
+  const texts = briefSlots.map((slot) => {
+    const text = fillSlots("verifier", template, {
+      ...values,
+      focus: slot.focus,
+      assignment:
+        assignmentFile === undefined
+          ? "none"
+          : `\`${forwardSlash(assignmentFile)}\``,
+      evidenceDir: forwardSlash(slot.evidenceDir),
+      cycleDir: forwardSlash(slot.cycleDir),
+      cycleRel: slot.cycleRel,
+      idBase: slot.idBase,
+      checkEvidenceDir: forwardSlash(
+        path.join(ctx.session, ".state", "evidence")
+      ),
+      quality,
+    });
+
+    assertFilled("verifier", text);
+
+    return text;
+  });
 
   const warnings = [
-    ...(assignmentFile === undefined || assignmentPath === undefined
+    ...(assignment === undefined || assignmentPath === undefined
       ? []
       : assignmentWarnings(
           ctx.manifest.repositoryRoot,
-          assignmentFile,
+          assignment,
           assignmentPath,
           values.specPath
         )),
+    ...planWarnings,
     ...cycleWarnings(foldLedger(ctx.session), cycle),
   ];
 
   const directory = prepareBriefDirectory(ctx.session);
-  fs.mkdirSync(cycleDir, { recursive: true });
+
+  for (const slot of briefSlots) {
+    fs.mkdirSync(slot.cycleDir, { recursive: true });
+  }
+
+  const [firstText = "", ...laterTexts] = texts;
 
   const published = publishUtilityBrief(
     ctx,
     directory,
     "verifier",
-    text,
+    firstText,
     { evidenceDir },
     "",
-    warnings
+    warnings,
+    lanes.length > 0
+      ? `; ${lanes.length} lane briefs in ${waves.length} wave${waves.length === 1 ? "" : "s"}`
+      : ""
   );
 
-  // The record follows the write: a failed append keeps the brief, which then misses the cycle metrics.
-  const name = path.basename(published.value.briefPath);
+  const files = [published.value.briefPath];
+
+  for (const text of laterTexts) {
+    const file = nextBriefPath(directory, "verifier");
+    fs.writeFileSync(file, text);
+    files.push(file);
+  }
+
+  // The record follows the writes: a failed append keeps the briefs, which then miss the cycle metrics.
+  const names = files.map((file) => path.basename(file));
 
   await appendRecord(
     ctx.session,
     {
       kind: "integrate",
       by: "tool",
-      key: `verification-brief:${cycle}:${name}`,
+      key: `verification-brief:${cycle}:${names[0]}`,
       data: {
         phase: "verification-brief",
         cycle,
-        briefs: [`.state/briefs/${name}`],
+        briefs: names.map((name) => `.state/briefs/${name}`),
       },
     },
     ctx.deps
   );
 
-  return published;
+  if (lanes.length === 0) {
+    return published;
+  }
+
+  return {
+    ...published,
+    value: {
+      ...published.value,
+      lanes: briefSlots.map((slot, index) => ({
+        lane: index + 1,
+        briefPath: files[index],
+        bytes: Buffer.byteLength(texts[index] ?? ""),
+        evidenceDir: slot.evidenceDir,
+      })),
+      waves,
+    },
+  };
 };

@@ -407,7 +407,7 @@ const files = (dir: string, names: readonly string[], ext: string) =>
 export const COMPONENTS: ReadonlySet<string> = new Set([
   // BEGIN GENERATED: diagnostic components
   "SKILL.md",
-  ...files("references", ["artifact-readability","decision-frame","diagnostics","glossary","grounding","providers","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","worktree-cleanup"], ".md"),
+  ...files("references", ["artifact-readability","decision-frame","diagnostics","glossary","grounding","providers","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
   "references/pricing.json",
   ...files("references/readme", ["ask","concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
   ...files("references/templates", ["context-map","design","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan-field-notes","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
@@ -418,7 +418,7 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   "scripts/package.json",
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
   ...files("scripts/providers", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","probe","process-policy","response","runner","session-usage","types"], ".ts"),
-  ...files("scripts/toolkit", ["artifacts","ask","brief","check","cli","confirmations","contracts","coverage","deliver","diagnostics-capture","diagnostics","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","status","types","walkthrough","writers"], ".ts"),
+  ...files("scripts/toolkit", ["artifacts","ask","brief","check","cli","confirmations","contracts","coverage","deliver","diagnostics-capture","diagnostics","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","status","types","verifier-lanes","walkthrough","writers"], ".ts"),
   ...files("scripts/toolkit/domain", ["blocker","citations","context","criterion-id","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-render","diagnostics-types","diagnostics","document-lint","fix-review-lite","markdown-structure","plan-graph","plan-lint","plan-parse","plan","prompt","report","sanitize","severity","spec","stable-value","types"], ".ts"),
   ...files("scripts/toolkit/fanout", ["native","state","voice","wave"], ".ts"),
   // END GENERATED: diagnostic components

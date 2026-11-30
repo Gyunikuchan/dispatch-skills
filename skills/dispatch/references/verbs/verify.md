@@ -7,12 +7,13 @@
    - Assignment `<session>/verification/<n>/assignment.json`: a claim (`id`, `req`, `claim`) for each governing REQ that the cycle proves; an `uncovered` entry (`req`, `reason`) for each other.
    - A claim keeps its ID in every cycle: reuse the carried row's ID, `req` and `claim` from the stored `rows` in `<session>/ledger.jsonl` of the latest non-`no-op` verification record of the same target (integration target: after the current opening). A cycle of target `other` assigns all claims of that record again. A new claim takes the next `A<n>` above every carried and assigned ID; a verifier-added row takes `A<cycle>.<k>`.
    - Correct each `brief verifier` warning (omitted REQ, parse problem, `specPath` for `assignment REQ coverage not checked`) and render again.
+   - For two or more independent lanes, follow [verifier lanes](../verifier-lanes.md).
 4. **Handle approvals:** The verifier finishes unblocked checks before returning `NEEDS_APPROVAL` with a batched request. Use the [Decision Frame](../decision-frame.md) to obtain and record the user's approval quote before risky actions; continue the same subagent. A declined check is `not proved` and is a limit, not an issue. The [verifier brief](../templates/verifier-brief.md#proof-standards) holds the approval classification.
 5. **Persist report, rule issues and fix:**
    - The report, artifacts and claims file `<session>/verification/<n>/claims.json` stay under `<session>/verification/`.
    - A continuation may assign new artifact paths in the cycle's subdirectory. The verifier writes them and returns results inline, never rewriting `report.md`.
    - The reply gives `concerns: <n>`. Check each verifier-added row (`added: true`) and each concern against governing intent and its evidence; when an added claim is wrong or its grade outruns its evidence, grade it `not proved` in the corrections file.
-   - When the host refuses the report write, the verifier returns the full report text and the orchestrator persists it; a refused write needs no user ruling. When it refuses the claims write, the verifier returns the claims JSON inline and the orchestrator saves it unchanged at the claims path.
+   - When the host refuses the report or claims write, save the text the verifier returns inline unchanged at its path; a refused write needs no user ruling.
    - A claims file replaces carried rows by `id`; rows it omits carry their grade (integration target only), and a corrections `retire` list removes rows that no longer apply. A re-check continuation writes a new claims path; name the latest.
    - Append each continuation result to the report under a follow-up heading with its approval quote or issue IDs; a new cycle appends a cycle heading.
    - Verify each issue claim against intent and evidence; rule it with subject `verification:<cycle>:V<n>` and key `ruling:verification:<cycle>:V<n>` as accepted, rejected, duplicate or deferred.
