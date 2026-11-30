@@ -1103,6 +1103,14 @@ const matchesPhysical = (
   capture.model === row.model &&
   capture.effort === row.effort;
 
+// Rows lacking any of subject, slot or start have no identity, so they are never treated as repeats.
+const launchIdentityOf = (row: InvocationFacts) =>
+  row.subject === undefined ||
+  row.slot === undefined ||
+  row.startMs === undefined
+    ? undefined
+    : [row.subject, row.slot, row.startMs].join("|");
+
 /** Builds optional facts independently of the strict walkthrough reader. */
 // oxlint-disable-next-line eslint/complexity -- collection branches per review-directory walk, read failure class, and host-context presence.
 export const sessionFacts = (
@@ -1406,6 +1414,7 @@ export const sessionFacts = (
 
   phaseMilestones.sort((a, b) => a.atMs - b.atMs);
   const invocations: InvocationFacts[] = [];
+  const launchIdentities = new Set<string>();
   const native = new Map<string, { row: InvocationFacts; atMs: number }>();
 
   const add = (
@@ -1430,6 +1439,17 @@ export const sessionFacts = (
     };
 
     if (value.surface !== "native") {
+      const identity = launchIdentityOf(value);
+
+      // A recovered launch row repeats the row of the process that ended; the first captured copy wins.
+      if (identity !== undefined) {
+        if (launchIdentities.has(identity)) {
+          return;
+        }
+
+        launchIdentities.add(identity);
+      }
+
       invocations.push(value);
 
       return;

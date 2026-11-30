@@ -176,32 +176,44 @@ const readToolCounts = (
       .filter((n): n is string => typeof n === "string")
   );
 
-  let partQuery: string | null;
+  const partQueries: string[] = [];
 
   if (tables.has("part")) {
-    partQuery = `SELECT message_id, COUNT(*) AS tool_calls FROM part WHERE message_id IN (SELECT id FROM session_message WHERE type = 'assistant' AND session_id IN (${placeholders}) AND time_created >= ? AND time_created <= ?) AND json_extract(data, '$.type') = 'tool' GROUP BY message_id`;
-  } else if (tables.has("session_part")) {
-    partQuery = `SELECT message_id, COUNT(*) AS tool_calls FROM session_part WHERE message_id IN (SELECT id FROM session_message WHERE type = 'assistant' AND session_id IN (${placeholders}) AND time_created >= ? AND time_created <= ?) AND type = 'tool' GROUP BY message_id`;
-  } else {
-    partQuery = null;
+    partQueries.push(
+      `SELECT message_id, COUNT(*) AS tool_calls FROM part WHERE message_id IN (SELECT id FROM session_message WHERE type = 'assistant' AND session_id IN (${placeholders}) AND time_created >= ? AND time_created <= ?) AND json_extract(data, '$.type') = 'tool' GROUP BY message_id`
+    );
   }
 
-  if (partQuery === null) {
+  if (tables.has("session_part")) {
+    partQueries.push(
+      `SELECT message_id, COUNT(*) AS tool_calls FROM session_part WHERE message_id IN (SELECT id FROM session_message WHERE type = 'assistant' AND session_id IN (${placeholders}) AND time_created >= ? AND time_created <= ?) AND type = 'tool' GROUP BY message_id`
+    );
+  }
+
+  if (partQueries.length === 0) {
     return null;
   }
 
   const counts = new Map<string, number>();
 
-  const toolRows = db
-    .prepare(partQuery)
-    .all(...ids, options.fromMs, options.toMs);
+  for (const partQuery of partQueries) {
+    try {
+      const toolRows = db
+        .prepare(partQuery)
+        .all(...ids, options.fromMs, options.toMs);
 
-  for (const tr of toolRows) {
-    const msgId = tr["message_id"];
-    const cnt = tr["tool_calls"];
+      for (const tr of toolRows) {
+        const msgId = tr["message_id"];
+        const cnt = tr["tool_calls"];
 
-    if (typeof msgId === "string" && token(cnt)) {
-      counts.set(msgId, cnt);
+        // Greatest, not sum: a message copied into both tables has equal counts in each.
+        if (typeof msgId === "string" && token(cnt)) {
+          counts.set(msgId, Math.max(counts.get(msgId) ?? 0, cnt));
+        }
+      }
+    } catch {
+      // An unreadable parts table leaves the count unknown: the other table alone can undercount.
+      return null;
     }
   }
 

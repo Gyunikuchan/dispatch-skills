@@ -28,9 +28,20 @@ interface ModeSpec {
 
 export type UsageBaseline = "cumulative" | "none";
 
+/** Start of one launch and its retry marks; a saved start is recorded when its launch row is written. */
+export interface LaunchStart {
+  startMs: number;
+  nudge?: true;
+  wrapUp?: true;
+}
+
 export interface DelegateRequest {
   onInvocation?: (row: Invocation) => void;
   onResume?: (sessionId: string, resumesUsed: number) => void;
+  /** Called before each process starts; only with `collectUsage`. */
+  onLaunch?: (launch: LaunchStart) => void;
+  /** Start of a launch an earlier process began without recording; the resume records it first. */
+  openLaunch?: LaunchStart;
   collectUsage?: boolean;
   priorUsage?: DiagnosticUsage;
   usageWindowEndMs?: number;

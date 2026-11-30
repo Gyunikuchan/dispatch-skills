@@ -8,6 +8,8 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { agy } from "../../../skills/dispatch/scripts/providers/agy.ts";
 import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
+import { codex } from "../../../skills/dispatch/scripts/providers/codex.ts";
+import { copilot } from "../../../skills/dispatch/scripts/providers/copilot.ts";
 import { opencode } from "../../../skills/dispatch/scripts/providers/opencode.ts";
 import {
   IDLE_TIMEOUT_MS,
@@ -19,7 +21,9 @@ import type {
   Launch,
   PlatformEnv,
   ProcessResult,
+  ProviderSpec,
   ProviderUsageContext,
+  RunOutcome,
   Invocation,
 } from "../../../skills/dispatch/scripts/providers/types.ts";
 import {
@@ -2061,4 +2065,755 @@ test("an unchanged cumulative report retains its resume baseline without proving
     "transcript unavailable",
     "unverified zero",
   ]);
+});
+
+// Interrupted-launch continuation: the saved launch start is read as its own window before the resume.
+const T0 = Date.parse("2026-11-14T08:00:00.000Z");
+const INTERRUPTED_SESSION = "sess-interrupted";
+const SAVED_START_MS = T0 + 100;
+const RECOVERED_END_MS = T0 + 1000;
+const RECOVERED_RECORD_MS = T0 + 500;
+const RESUME_RECORD_MS = T0 + 1500;
+const RESUME_PREP_MS = 10;
+const RESUME_DURATION_MS = 1000;
+
+const CLAUDE_TRANSCRIPT = `/h/.claude/projects/-repo/${INTERRUPTED_SESSION}.jsonl`;
+const CLAUDE_RECOVERED_RECORD = claudeEntry(RECOVERED_RECORD_MS, 100, 10);
+const CLAUDE_RESUME_RECORD = claudeEntry(RESUME_RECORD_MS, 200, 20);
+
+const claudeResult = (fields: {
+  usage?: { input_tokens: number; output_tokens: number };
+  modelUsage?: { m: { inputTokens: number; outputTokens: number } };
+}) =>
+  JSON.stringify({
+    type: "result",
+    result: "FINAL",
+    session_id: INTERRUPTED_SESSION,
+    ...fields,
+  });
+
+const CLAUDE_PER_LAUNCH_STDOUT = claudeResult({
+  usage: { input_tokens: 7, output_tokens: 3 },
+});
+
+const CLAUDE_CUMULATIVE_STDOUT = claudeResult({
+  modelUsage: { m: { inputTokens: 300, outputTokens: 30 } },
+});
+
+const PRIOR_USAGE: DiagnosticUsage = {
+  input: 50,
+  output: 5,
+  inputSemantics: "uncached",
+  scope: "invocation",
+  provenance: "session",
+};
+
+// Cumulative stdout total: the runner subtracts the prior usage only on a cumulative baseline.
+const cumulativeClaude: ProviderSpec = {
+  ...claude,
+  resumeUsage: "cumulative",
+  usage: () => ({
+    input: 300,
+    output: 30,
+    inputSemantics: "uncached",
+    scope: "invocation",
+    provenance: "stdout",
+  }),
+};
+
+const OK_OUTCOME: RunOutcome = {
+  status: "ok",
+  text: "FINAL",
+  sessionId: INTERRUPTED_SESSION,
+  resume: null,
+};
+
+interface ContinueOptions {
+  files?: Record<string, string>;
+  usageFs?: Partial<HostUsageFs>;
+  stdout?: string;
+  request?: Partial<DelegateRequest>;
+  /** Runs after the recovered row is delivered and before the resume launch reads its window. */
+  afterRecovered?: () => void;
+  /** Runs inside the first session read, which is the recovered read. */
+  duringRecoveredRead?: (advanceMs: (ms: number) => void) => void;
+}
+
+/** Continues an interrupted launch once: the recovered row, then the resume row. */
+const continueInterrupted = async (
+  spec: ProviderSpec,
+  options: ContinueOptions = {}
+) => {
+  const h = harness(posix);
+  const delivered: Invocation[] = [];
+  const files = options.files ?? {};
+  let sessionReads = 0;
+
+  h.ports.usageFs = memUsageFs(files, options.usageFs);
+  h.clock.advance(RECOVERED_END_MS);
+
+  const watched: ProviderSpec = {
+    ...spec,
+    parse: () => OK_OUTCOME,
+    sessionUsage: (raw, context) => {
+      sessionReads += 1;
+
+      if (sessionReads === 1) {
+        options.duringRecoveredRead?.((ms) => {
+          h.clock.advance(ms);
+        });
+      }
+
+      return spec.sessionUsage?.(raw, context);
+    },
+  };
+
+  const pending = runDelegate(
+    watched,
+    {
+      ...req,
+      collectUsage: true,
+      resume: INTERRUPTED_SESSION,
+      openLaunch: { startMs: SAVED_START_MS },
+      usageBaseline: "cumulative",
+      ...options.request,
+      onInvocation: (row) => {
+        delivered.push(row);
+
+        if (delivered.length === 1) {
+          // Preparing the resume takes time between the two windows.
+          h.clock.advance(RESUME_PREP_MS);
+          options.afterRecovered?.();
+        }
+      },
+    },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.clock.advance(RESUME_DURATION_MS);
+  h.finish(ok({ stdout: options.stdout ?? "" }));
+  const done = await pending;
+
+  // Every continuation delivers its recovered row first; a missing row fails each test here.
+  assert.equal(delivered[0]?.launched, true);
+  assert.equal(delivered[0]?.startMs, SAVED_START_MS);
+
+  return { done, delivered, launches: h.launches };
+};
+
+test("interrupted launch: usable recovered and resume windows give each launch its own session records", async () => {
+  const files = {
+    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
+  };
+
+  const { done, delivered } = await continueInterrupted(claude, {
+    files,
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+    afterRecovered: () => {
+      files[CLAUDE_TRANSCRIPT] =
+        `${CLAUDE_RECOVERED_RECORD}\n${CLAUDE_RESUME_RECORD}`;
+    },
+  });
+
+  assert.equal(delivered[0]?.usage?.input, 100);
+  assert.equal(delivered[0]?.usage?.output, 10);
+  assert.equal(delivered[0]?.usage?.provenance, "session");
+  assert.equal(delivered[0]?.usageBaseline, "none");
+  assert.equal(delivered[0]?.coverage, undefined);
+  assert.equal(done.invocations[0]?.usage?.input, 200);
+  assert.equal(done.invocations[0]?.usage?.output, 20);
+  assert.equal(done.invocations[0]?.usage?.provenance, "session");
+  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.coverage, undefined);
+});
+
+test("interrupted launch: a usable recovered window with an unusable resume window gives the resume launch its per-launch stdout report with a marked gap", async () => {
+  const files = {
+    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
+  };
+
+  const { done, delivered } = await continueInterrupted(claude, {
+    files,
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+    afterRecovered: () => {
+      files[CLAUDE_TRANSCRIPT] = "";
+    },
+  });
+
+  assert.equal(delivered[0]?.usage?.input, 100);
+  assert.equal(delivered[0]?.usage?.provenance, "session");
+  assert.equal(done.invocations[0]?.usage?.input, 7);
+  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
+  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+});
+
+test("interrupted launch: a usable recovered window with an unusable resume window and a cumulative stdout total leaves the resume launch unmeasured", async () => {
+  const files = {
+    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
+  };
+
+  const { done, delivered } = await continueInterrupted(claude, {
+    files,
+    stdout: CLAUDE_CUMULATIVE_STDOUT,
+    afterRecovered: () => {
+      files[CLAUDE_TRANSCRIPT] = "";
+    },
+  });
+
+  assert.equal(delivered[0]?.usage?.input, 100);
+  assert.equal(done.invocations[0]?.usage, undefined);
+  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(done.invocations[0]?.usageBaseline, "none");
+});
+
+test("interrupted launch: an unusable recovered window with a usable resume window gives the resume launch its session records and keeps the baseline for the recovered row", async () => {
+  const files: Record<string, string> = {};
+
+  const { done, delivered } = await continueInterrupted(claude, {
+    files,
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+    afterRecovered: () => {
+      files[CLAUDE_TRANSCRIPT] = CLAUDE_RESUME_RECORD;
+    },
+  });
+
+  assert.equal(delivered[0]?.usage, undefined);
+  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(delivered[0]?.usageBaseline, "cumulative");
+  assert.equal(done.invocations[0]?.usage?.input, 200);
+  assert.equal(done.invocations[0]?.usage?.provenance, "session");
+  assert.equal(done.invocations[0]?.usageBaseline, "none");
+});
+
+test("interrupted launch: unusable windows on both sides give the resume launch its per-launch stdout report with a marked gap", async () => {
+  const { done, delivered } = await continueInterrupted(claude, {
+    files: {},
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+  });
+
+  assert.equal(delivered[0]?.usage, undefined);
+  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(done.invocations[0]?.usage?.input, 7);
+  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
+  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+});
+
+test("interrupted launch: unusable windows on both sides with a cumulative stdout total give the resume launch the total minus the prior usage", async () => {
+  const { done, delivered } = await continueInterrupted(cumulativeClaude, {
+    files: {},
+    stdout: CLAUDE_CUMULATIVE_STDOUT,
+    request: { priorUsage: PRIOR_USAGE },
+  });
+
+  assert.equal(delivered[0]?.usage, undefined);
+  assert.equal(delivered[0]?.usageBaseline, "cumulative");
+  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(done.invocations[0]?.usage?.input, 250);
+  assert.equal(done.invocations[0]?.usage?.output, 25);
+  assert.equal(done.invocations[0]?.usage?.provenance, "stdout");
+  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+});
+
+test("interrupted launch: unusable windows on both sides under a none baseline leave both launches unmeasured", async () => {
+  const { done, delivered } = await continueInterrupted(claude, {
+    files: {},
+    stdout: CLAUDE_CUMULATIVE_STDOUT,
+    request: { usageBaseline: "none" },
+  });
+
+  assert.equal(delivered[0]?.usage, undefined);
+  assert.equal(delivered[0]?.usageBaseline, "none");
+  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(done.invocations[0]?.usage, undefined);
+  assert.equal(done.invocations[0]?.usageBaseline, "none");
+  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+});
+
+const COPILOT_TRANSCRIPT = `/h/.copilot/session-state/${INTERRUPTED_SESSION}/events.jsonl`;
+const UNPARSED_LINE = "not a json record";
+
+const copilotReceipt = (atMs: number, sequence: number) =>
+  JSON.stringify({
+    type: "session.usage_record",
+    timestamp: new Date(atMs).toISOString(),
+    data: {
+      usage: {
+        accounting: {
+          sourceSessionId: "source",
+          usageId: `receipt-${sequence}`,
+          sequence,
+        },
+        model: "copilot-model",
+        inputTokens: 100,
+        outputTokens: 20,
+      },
+    },
+  });
+
+test("interrupted launch: partial Copilot recovered and resume windows each keep their measured receipts with a marked gap", async () => {
+  const files = {
+    [COPILOT_TRANSCRIPT]: `${copilotReceipt(RECOVERED_RECORD_MS, 1)}\n${UNPARSED_LINE}`,
+  };
+
+  const { done, delivered } = await continueInterrupted(copilot, {
+    files,
+    afterRecovered: () => {
+      files[COPILOT_TRANSCRIPT] =
+        `${copilotReceipt(RECOVERED_RECORD_MS, 1)}\n${UNPARSED_LINE}\n${copilotReceipt(RESUME_RECORD_MS, 2)}\n${UNPARSED_LINE}`;
+    },
+  });
+
+  assert.equal(delivered[0]?.usage?.input, 100);
+  assert.equal(delivered[0]?.usage?.output, 20);
+  assert.equal(delivered[0]?.usage?.provenance, "session");
+  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(delivered[0]?.usageBaseline, "none");
+  assert.equal(done.invocations[0]?.usage?.input, 100);
+  assert.equal(done.invocations[0]?.usage?.provenance, "session");
+  assert.deepEqual(done.invocations[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(done.invocations[0]?.usageBaseline, "none");
+});
+
+test("interrupted launch: the recovered row reaches the observer before the resume row and is not in the result rows", async () => {
+  const files = {
+    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
+  };
+
+  const { done, delivered } = await continueInterrupted(claude, {
+    files,
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+  });
+
+  assert.equal(delivered.length, 2);
+  assert.equal(delivered[0]?.launched, true);
+  assert.equal(delivered[0]?.outcome, "timeout");
+  assert.equal(done.invocations.length, 1);
+  assert.equal(delivered[1], done.invocations[0]);
+});
+
+test("interrupted launch: the resume row starts after the recovered row ends when preparation takes time", async () => {
+  const files = {
+    [CLAUDE_TRANSCRIPT]: CLAUDE_RECOVERED_RECORD,
+  };
+
+  const { done, delivered } = await continueInterrupted(claude, {
+    files,
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+  });
+
+  assert.equal(delivered[0]?.endMs, RECOVERED_END_MS);
+  assert.ok(
+    (done.invocations[0]?.startMs ?? 0) >
+      (delivered[0]?.endMs ?? Number.POSITIVE_INFINITY)
+  );
+});
+
+test("interrupted launch: the saved nudge and wrap-up marks carry to the recovered row", async () => {
+  const { delivered } = await continueInterrupted(claude, {
+    files: {},
+    request: {
+      openLaunch: { startMs: SAVED_START_MS, nudge: true, wrapUp: true },
+    },
+  });
+
+  assert.equal(delivered[0]?.startMs, SAVED_START_MS);
+  assert.equal(delivered[0]?.nudge, true);
+  assert.equal(delivered[0]?.wrapUp, true);
+});
+
+test("interrupted launch: a stalled resume reports each launch start to the launch observer, nudge mark included", async () => {
+  const h = harness(posix);
+  const starts: { startMs: number; nudge?: true }[] = [];
+
+  const pending = runDelegate(
+    claude,
+    {
+      ...req,
+      collectUsage: true,
+      onLaunch: (launch) => {
+        starts.push(launch);
+      },
+    },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      exit: null,
+      signal: "SIGTERM",
+      stdout: JSON.stringify({
+        type: "result",
+        result: "",
+        session_id: "sess-stall",
+      }),
+      timedOut: true,
+      idleMs: IDLE_TIMEOUT_MS,
+    })
+  );
+  await flush();
+  await flush();
+  h.clock.advance(10);
+  h.finish(
+    ok({
+      stdout: JSON.stringify({
+        type: "result",
+        result: "FINAL",
+        session_id: "sess-stall",
+      }),
+    })
+  );
+  const done = await pending;
+
+  assert.equal(done.invocations.length, 2);
+  assert.deepEqual(
+    starts.map((launch) => launch.startMs),
+    done.invocations.map((row) => row.startMs)
+  );
+  assert.equal(starts[0]?.nudge, undefined);
+  assert.equal(starts[1]?.nudge, true);
+});
+
+test("interrupted launch: a throwing launch observer leaves the continued launch and its outcome unchanged", async () => {
+  let observerCalls = 0;
+
+  const { done, launches } = await continueInterrupted(claude, {
+    files: {},
+    stdout: CLAUDE_PER_LAUNCH_STDOUT,
+    request: {
+      onLaunch: () => {
+        observerCalls += 1;
+
+        throw new Error("observer failed");
+      },
+    },
+  });
+
+  assert.equal(observerCalls, 1);
+  assert.equal(launches.length, 1);
+  assert.equal(done.outcome.status, "ok");
+  assert.equal(done.invocations[0]?.launched, true);
+});
+
+test("interrupted launch: a recovered read that throws records the window without usage and still launches", async () => {
+  const { done, delivered, launches } = await continueInterrupted(
+    {
+      ...claude,
+      sessionUsage: () => {
+        throw new Error("read failed");
+      },
+    },
+    { files: {}, stdout: CLAUDE_PER_LAUNCH_STDOUT }
+  );
+
+  assert.equal(launches.length, 1);
+  assert.equal(delivered[0]?.usage, undefined);
+  assert.deepEqual(delivered[0]?.coverage, ["transcript unavailable"]);
+  assert.equal(done.outcome.status, "ok");
+});
+
+test("interrupted launch: a recovered read during which the clock passes the delegate deadline launches nothing", async () => {
+  const { done, delivered, launches } = await continueInterrupted(claude, {
+    files: {},
+    duringRecoveredRead: (advanceMs) => {
+      advanceMs(10_000);
+    },
+  });
+
+  assert.equal(launches.length, 0);
+  assert.equal(done.outcome.status, "fail");
+  assert.equal(
+    done.outcome.status === "fail" ? done.outcome.cls : undefined,
+    "timeout"
+  );
+  assert.equal(done.invocations.length, 1);
+  assert.equal(done.invocations[0]?.launched, false);
+  assert.equal(delivered[0]?.launched, true);
+});
+
+test("interrupted launch: without usage collection there is no launch observer call, no recovered read and no recovered row", async () => {
+  const h = harness(posix);
+  const starts: unknown[] = [];
+  const delivered: Invocation[] = [];
+  let reads = 0;
+
+  const spec: ProviderSpec = {
+    ...claude,
+    sessionUsage: (raw, context) => {
+      reads += 1;
+
+      return claude.sessionUsage?.(raw, context);
+    },
+  };
+
+  const pending = runDelegate(
+    spec,
+    {
+      ...req,
+      resume: INTERRUPTED_SESSION,
+      openLaunch: { startMs: SAVED_START_MS },
+      onLaunch: (launch) => {
+        starts.push(launch);
+      },
+      onInvocation: (row) => {
+        delivered.push(row);
+      },
+    },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.finish(ok({ stdout: CLAUDE_PER_LAUNCH_STDOUT }));
+  const done = await pending;
+
+  assert.equal(reads, 0);
+  assert.deepEqual(starts, []);
+  assert.equal(done.invocations.length, 1);
+  assert.deepEqual(delivered, done.invocations);
+});
+
+const CODEX_TRANSCRIPT = `/h/.codex/sessions/2026/11/14/rollout-2026-11-14T08-00-00-${INTERRUPTED_SESSION}.jsonl`;
+
+const CODEX_TURN_CONTEXT = JSON.stringify({
+  type: "turn_context",
+  payload: { model: "gpt-6.1-terra", effort: "high" },
+});
+
+const CODEX_STDOUT = JSON.stringify({
+  type: "thread.started",
+  thread_id: INTERRUPTED_SESSION,
+});
+
+const codexTokenCount = (atMs: number, total: number, input: number) =>
+  JSON.stringify({
+    type: "event_msg",
+    timestamp: new Date(atMs).toISOString(),
+    payload: {
+      type: "token_count",
+      info: {
+        total_token_usage: { total_tokens: total },
+        last_token_usage: {
+          input_tokens: input,
+          cached_input_tokens: 0,
+          output_tokens: 10,
+        },
+      },
+    },
+  });
+
+test("interrupted launch: a Codex recovered window and resume window each hold their own rollout records", async () => {
+  const files = {
+    [CODEX_TRANSCRIPT]: [
+      CODEX_TURN_CONTEXT,
+      codexTokenCount(RECOVERED_RECORD_MS, 100, 100),
+    ].join("\n"),
+  };
+
+  const { done, delivered } = await continueInterrupted(codex, {
+    files,
+    stdout: CODEX_STDOUT,
+    afterRecovered: () => {
+      files[CODEX_TRANSCRIPT] = [
+        CODEX_TURN_CONTEXT,
+        codexTokenCount(RECOVERED_RECORD_MS, 100, 100),
+        codexTokenCount(RESUME_RECORD_MS, 300, 200),
+      ].join("\n");
+    },
+  });
+
+  assert.equal(delivered[0]?.usage?.input, 100);
+  assert.equal(delivered[0]?.usage?.provenance, "session");
+  assert.equal(done.invocations[0]?.usage?.input, 200);
+  assert.equal(done.invocations[0]?.usage?.provenance, "session");
+});
+
+// The cli mode keeps its transcripts and conversation databases in its own app data profile.
+const AGY_PROFILE_HOME = "/h/.gemini/antigravity-cli";
+const AGY_TRANSCRIPT = `${AGY_PROFILE_HOME}/brain/${INTERRUPTED_SESSION}/.system_generated/logs/transcript.jsonl`;
+const AGY_CONVERSATION_DB = `${AGY_PROFILE_HOME}/conversations/${INTERRUPTED_SESSION}.db`;
+
+interface AgyStep {
+  stepIndex: number;
+  ms: number;
+  input: number;
+  output: number;
+}
+
+const AGY_RECOVERED_STEP: AgyStep = {
+  stepIndex: 1,
+  ms: RECOVERED_RECORD_MS,
+  input: 100,
+  output: 10,
+};
+
+const AGY_RESUME_STEP: AgyStep = {
+  stepIndex: 2,
+  ms: RESUME_RECORD_MS,
+  input: 200,
+  output: 20,
+};
+
+const agyTranscriptLine = ({ stepIndex, ms, input, output }: AgyStep) =>
+  JSON.stringify({
+    step_index: stepIndex,
+    type: "PLANNER_RESPONSE",
+    created_at: new Date(ms).toISOString(),
+    input_tokens: input,
+    output_tokens: output,
+  });
+
+const protoVarint = (value: number) => {
+  const bytes: number[] = [];
+  let rest = value;
+
+  while (rest >= 128) {
+    bytes.push((rest % 128) + 128);
+    rest = Math.floor(rest / 128);
+  }
+
+  bytes.push(rest);
+
+  return Buffer.from(bytes);
+};
+
+const protoVarintField = (field: number, value: number) =>
+  Buffer.concat([protoVarint(field * 8), protoVarint(value)]);
+
+const protoBytesField = (field: number, body: Buffer) =>
+  Buffer.concat([protoVarint(field * 8 + 2), protoVarint(body.length), body]);
+
+const protoStringField = (field: number, text: string) =>
+  protoBytesField(field, Buffer.from(text, "utf-8"));
+
+// One gen-metadata message per step: token counts, a model slug and the step index before the step.
+const agyGenMetadata = ({ stepIndex, input, output }: AgyStep) => {
+  const counts = Buffer.concat([
+    protoVarintField(2, input),
+    protoVarintField(3, output),
+  ]);
+
+  const lastStepIndex = Buffer.concat([
+    protoStringField(1, "last_step_index"),
+    protoStringField(2, String(stepIndex - 1)),
+  ]);
+
+  return protoBytesField(
+    1,
+    Buffer.concat([
+      protoBytesField(4, counts),
+      protoStringField(19, "gemini-3.8-flash-n"),
+      protoBytesField(20, lastStepIndex),
+    ])
+  );
+};
+
+// The database holds one blob for each step the transcript holds.
+const agyGenBlobs = (transcript: string | undefined) => {
+  const stepCount =
+    transcript === undefined ? 0 : transcript.split("\n").length;
+
+  return [AGY_RECOVERED_STEP, AGY_RESUME_STEP]
+    .slice(0, stepCount)
+    .map(agyGenMetadata);
+};
+
+// The envelope total is not the resume row's source when the session read is usable.
+const AGY_STDOUT = JSON.stringify({
+  conversation_id: INTERRUPTED_SESSION,
+  response: "FINAL",
+  usage: { input_tokens: 999, output_tokens: 99 },
+});
+
+test("interrupted launch: an Antigravity recovered window and resume window each hold their own transcript steps", async () => {
+  const files = {
+    [AGY_CONVERSATION_DB]: "",
+    [AGY_TRANSCRIPT]: agyTranscriptLine(AGY_RECOVERED_STEP),
+  };
+
+  const { done, delivered } = await continueInterrupted(agy, {
+    files,
+    usageFs: {
+      sqliteGenMetadata: () => agyGenBlobs(files[AGY_TRANSCRIPT]),
+    },
+    stdout: AGY_STDOUT,
+    afterRecovered: () => {
+      files[AGY_TRANSCRIPT] = [
+        agyTranscriptLine(AGY_RECOVERED_STEP),
+        agyTranscriptLine(AGY_RESUME_STEP),
+      ].join("\n");
+    },
+  });
+
+  const recovered = defined(delivered[0]);
+  const deliveredResume = defined(delivered[1]);
+  const resume = defined(done.invocations[0]);
+
+  assert.equal(recovered.usage?.input, 100);
+  assert.equal(recovered.usage?.output, 10);
+  assert.equal(recovered.usage?.provenance, "session");
+  assert.equal(recovered.usageBaseline, "none");
+  assert.equal(recovered.coverage, undefined);
+  assert.equal(deliveredResume.usage?.input, 200);
+  assert.equal(deliveredResume.usage?.output, 20);
+  assert.equal(resume.usage?.input, 200);
+  assert.equal(resume.usage?.output, 20);
+  assert.equal(resume.usage?.provenance, "session");
+  assert.equal(resume.usageBaseline, "none");
+  assert.equal(resume.coverage, undefined);
+});
+
+const OPENCODE_STDOUT = JSON.stringify({
+  type: "text",
+  sessionID: INTERRUPTED_SESSION,
+  part: { text: "FINAL" },
+});
+
+test("interrupted launch: an OpenCode recovered window and resume window each hold their own messages", async () => {
+  const messages = [
+    {
+      depth: 0,
+      createdMs: RECOVERED_RECORD_MS,
+      model: "opencode-model",
+      effort: null,
+      input: 100,
+      output: 10,
+    },
+  ];
+
+  const usageFs: Partial<HostUsageFs> = {
+    opencodeMessages: (_dbPath, _sessionId, options) => ({
+      messages: messages.filter(
+        (message) =>
+          message.createdMs >= options.fromMs &&
+          message.createdMs <= options.toMs
+      ),
+      skipped: 0,
+      truncated: null,
+    }),
+  };
+
+  const { done, delivered } = await continueInterrupted(opencode, {
+    usageFs,
+    stdout: OPENCODE_STDOUT,
+    afterRecovered: () => {
+      messages.push({
+        depth: 0,
+        createdMs: RESUME_RECORD_MS,
+        model: "opencode-model",
+        effort: null,
+        input: 200,
+        output: 20,
+      });
+    },
+  });
+
+  assert.equal(delivered[0]?.usage?.input, 100);
+  assert.equal(delivered[0]?.usage?.provenance, "session");
+  assert.equal(done.invocations[0]?.usage?.input, 200);
+  assert.equal(done.invocations[0]?.usage?.provenance, "session");
 });

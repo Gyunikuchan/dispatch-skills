@@ -28,7 +28,11 @@ export const sessionUsageReader =
       return undefined;
     }
 
-    const sessionId = findSession(raw, context);
+    // A recovered read names its session in the context; a launch's own read finds the id in its stdout.
+    const sessionId =
+      context.sessionId === undefined || context.sessionId === ""
+        ? findSession(raw, context)
+        : context.sessionId;
 
     if (sessionId === undefined) {
       return undefined;

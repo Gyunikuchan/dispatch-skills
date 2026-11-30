@@ -79,19 +79,24 @@ const invocationAttribution = (
   };
 };
 
+// An observer failure must not change the run: rows and launches are kept either way.
+const notifyObserver = (notify: () => void) => {
+  try {
+    notify();
+  } catch {
+    // Caller hooks must not affect runner outcome.
+  }
+};
+
 const recordInvocation = (
   rows: Invocation[],
   req: DelegateRequest,
   row: Invocation
 ) => {
   rows.push(row);
-
-  try {
+  notifyObserver(() => {
     req.onInvocation?.(row);
-  } catch {
-    // An observer failure must not change the run.
-    // Caller hooks must not affect runner outcome.
-  }
+  });
 };
 
 /* oxlint-disable eslint/complexity -- attempt loop enumerates every prepare, launch, resume, and coverage branch; refactor deferred. */
@@ -353,6 +358,85 @@ const runAttempts = async (
     return null;
   };
 
+  // SECTION: interrupted launch. An earlier process began this launch and recorded no row; its window ends where the resume window starts.
+  if (
+    req.collectUsage === true &&
+    req.openLaunch !== undefined &&
+    hasText(req.resume)
+  ) {
+    const open = req.openLaunch;
+    const endMs = ports.clock.now();
+    const coverage: CoverageReason[] = [];
+    let usage: DiagnosticUsage | undefined;
+    let read: ReturnType<NonNullable<ProviderSpec["sessionUsage"]>> | undefined;
+
+    // An empty window cannot hold a record, so the read is skipped as unusable.
+    if (endMs > open.startMs) {
+      try {
+        read = spec.sessionUsage?.("", {
+          mode,
+          platform: ports.platform,
+          env: ports.env,
+          launchStartMs: open.startMs,
+          launchEndMs: endMs,
+          readOpencodeMessages,
+          cwd: req.cwd,
+          resumed: open.nudge === true,
+          sessionId: req.resume,
+          transcripts: {
+            fs: ports.usageFs ?? nodeHostUsageFs,
+            budget: { remaining: MAX_TOTAL_BYTES },
+          },
+        });
+      } catch {
+        read = { complete: false };
+      }
+    }
+
+    const sessionUsage = read?.usage;
+
+    if (
+      (read?.complete === true || spec.acceptPartialSessionUsage === true) &&
+      sessionUsage !== undefined &&
+      baseCounters(sessionUsage) !== undefined
+    ) {
+      usage = { ...sessionUsage, provenance: "session" };
+      baseline = "none";
+
+      if (read?.complete !== true) {
+        coverage.push("transcript unavailable");
+      }
+    } else {
+      coverage.push("transcript unavailable");
+    }
+
+    notifyObserver(() => {
+      req.onInvocation?.({
+        provider: spec.id,
+        ...invocationAttribution(
+          spec,
+          track.model,
+          track.effort,
+          req.effort,
+          usage
+        ),
+        mode,
+        launched: true,
+        startMs: open.startMs,
+        endMs,
+        outcome: "timeout",
+        usageBaseline: baseline,
+        usageWindowEndMs: endMs,
+        ...(open.nudge === true && { nudge: true as const }),
+        ...(open.wrapUp === true && { wrapUp: true as const }),
+        ...(usage && { usage }),
+        ...(coverage.length > 0 && { coverage }),
+      });
+    });
+
+    previousEndMs = endMs;
+  }
+
   for (;;) {
     const steps: LifecycleStep[] | undefined =
       req.collectLifecycle === true && spec.ownedTreeLabel !== undefined
@@ -361,6 +445,12 @@ const runAttempts = async (
 
     const isResume = current.resume !== null;
     const isWrapUpLaunch = pendingWrapUp;
+
+    const launchMarks = {
+      ...(isResume && { nudge: true as const }),
+      ...(isWrapUpLaunch && { wrapUp: true as const }),
+    };
+
     pendingWrapUp = false;
 
     if (!isResume && spec.presetsSession) {
@@ -541,6 +631,13 @@ const runAttempts = async (
         previousEndMs === null
           ? ports.clock.now()
           : Math.max(ports.clock.now(), previousEndMs + 1);
+
+      if (req.collectUsage === true) {
+        notifyObserver(() => {
+          req.onLaunch?.({ startMs: launchStartMs, ...launchMarks });
+        });
+      }
+
       // oxlint-disable-next-line eslint/no-await-in-loop -- retry launches are sequential by design; they share one process budget.
       result = await launchOnce(
         { ...launch, env },
@@ -802,8 +899,7 @@ const runAttempts = async (
       outcome: outcome.status === "ok" ? "ok" : outcome.cls,
       usageBaseline: baseline,
       usageWindowEndMs: launchEndMs,
-      ...(isResume && { nudge: true as const }),
-      ...(isWrapUpLaunch && { wrapUp: true as const }),
+      ...launchMarks,
       ...(steps !== undefined && steps.length > 0 && { lifecycleSteps: steps }),
       ...(usage && { usage }),
       ...(responses !== undefined && responses.length > 0 && { responses }),

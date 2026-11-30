@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type { Invocation } from "../../../skills/dispatch/scripts/providers/types.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
@@ -22,7 +23,15 @@ import type {
 import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defined } from "../../helpers/guards.ts";
-import { flag, narrow, withFields } from "./helpers/json.ts";
+import {
+  anything,
+  flag,
+  narrow,
+  numeric,
+  optional,
+  readJson,
+  withFields,
+} from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const slot = (
@@ -7175,6 +7184,317 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
     } finally {
       f.cleanup();
     }
+  }
+});
+
+// Launch row of the continued slot: `startMs` undefined is an unlaunched row.
+const interruptedRow = (startMs: number | undefined): Invocation => ({
+  provider: "opencode",
+  model: "good",
+  mode: "cli",
+  effort: null,
+  launched: startMs !== undefined,
+  outcome: startMs === undefined ? "timeout" : "ok",
+  ...(startMs !== undefined && { startMs, endMs: startMs + 500 }),
+});
+
+const savedState = (stateFile: string) =>
+  readJson(
+    stateFile,
+    withFields({
+      openLaunch: optional(anything),
+      resumesUsed: numeric,
+      usageBaseline: optional(anything),
+      usageWindowEndMs: optional(numeric),
+    })
+  );
+
+const savedOpenLaunch = (stateFile: string) => savedState(stateFile).openLaunch;
+
+const seedResumeState = (
+  logs: string,
+  extra: { openLaunch?: unknown; resumesUsed?: number }
+) => {
+  fs.mkdirSync(logs, { recursive: true });
+  fs.writeFileSync(
+    path.join(logs, "opencode[0].state.json"),
+    JSON.stringify({
+      physicalSlot: "opencode[0]",
+      provider: "opencode",
+      model: "good",
+      position: { model: 0, mode: 0 },
+      pending: "stall",
+      resumesUsed: 0,
+      reportResumes: 0,
+      sessionId: "ses_abc",
+      ...extra,
+    })
+  );
+};
+
+const answerOutcome = {
+  status: "ok" as const,
+  text: "answer",
+  sessionId: "new",
+  resume: null,
+};
+
+test("interrupted launch: the slot state holds the open launch with its marks until a row with its start is recorded", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "open-launch-record");
+    const stateFile = path.join(dir, "logs", "opencode[0].state.json");
+    const seen: unknown[] = [];
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      req.onLaunch?.({ startMs: 1000, nudge: true, wrapUp: true });
+      seen.push(savedOpenLaunch(stateFile));
+      req.onInvocation?.(interruptedRow(1000));
+      seen.push(savedOpenLaunch(stateFile));
+
+      return { outcome: answerOutcome, invocations: [] };
+    };
+
+    await fanOut(
+      {
+        dir,
+        slots: [slot("opencode", ["good"])],
+        prompt: "question",
+        validate,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.deepEqual(seen, [
+      { startMs: 1000, nudge: true, wrapUp: true },
+      undefined,
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("interrupted launch: an unlaunched row leaves the open launch in the slot state", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "open-launch-unlaunched");
+    const stateFile = path.join(dir, "logs", "opencode[0].state.json");
+    const seen: unknown[] = [];
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      req.onLaunch?.({ startMs: 1000 });
+      req.onInvocation?.(interruptedRow(undefined));
+      seen.push(savedOpenLaunch(stateFile));
+
+      return { outcome: answerOutcome, invocations: [] };
+    };
+
+    await fanOut(
+      {
+        dir,
+        slots: [slot("opencode", ["good"])],
+        prompt: "question",
+        validate,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.deepEqual(seen, [{ startMs: 1000 }]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("interrupted launch: a rerun that resumes the saved session passes the saved open launch to its first delegate call", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "open-launch-resume");
+
+    seedResumeState(path.join(dir, "logs"), {
+      openLaunch: { startMs: 1000, nudge: true },
+    });
+    const calls: unknown[] = [];
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      calls.push({ resume: req.resume, openLaunch: req.openLaunch });
+
+      return { outcome: answerOutcome, invocations: [] };
+    };
+
+    await fanOut(
+      {
+        dir,
+        slots: [slot("opencode", ["good"])],
+        prompt: "question",
+        validate,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.deepEqual(calls, [
+      { resume: "ses_abc", openLaunch: { startMs: 1000, nudge: true } },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("interrupted launch: a rerun that starts fresh passes no saved open launch", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "open-launch-fresh");
+
+    seedResumeState(path.join(dir, "logs"), {
+      openLaunch: { startMs: 1000, nudge: true },
+    });
+    const calls: unknown[] = [];
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      calls.push({ resume: req.resume, openLaunch: req.openLaunch });
+
+      if ((req.resume ?? "") !== "") {
+        return {
+          outcome: { status: "fail", cls: "auth", detail: "failed" },
+          invocations: [],
+        };
+      }
+
+      return { outcome: answerOutcome, invocations: [] };
+    };
+
+    await fanOut(
+      {
+        dir,
+        slots: [slot("opencode", ["good"])],
+        prompt: "question",
+        validate,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.deepEqual(calls, [
+      { resume: "ses_abc", openLaunch: { startMs: 1000, nudge: true } },
+      { resume: null, openLaunch: undefined },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("interrupted launch: an invalid saved open launch is ignored and the slot still resumes", async () => {
+  const f = sessionFixture({ memory: true });
+
+  const invalid: unknown[] = [
+    { startMs: -1 },
+    { startMs: 1.5 },
+    { startMs: 1000, nudge: false },
+    { startMs: 1000, wrapUp: "yes" },
+    "not-an-object",
+  ];
+
+  try {
+    for (const [index, openLaunch] of invalid.entries()) {
+      const dir = path.join(f.session, `open-launch-invalid-${index}`);
+
+      seedResumeState(path.join(dir, "logs"), { openLaunch });
+      const calls: unknown[] = [];
+
+      f.deps.delegate = async (_p, req) => {
+        await Promise.resolve();
+        calls.push({ resume: req.resume, openLaunch: req.openLaunch });
+
+        return { outcome: answerOutcome, invocations: [] };
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each saved-state case runs its own slot directory in sequence.
+      await fanOut(
+        {
+          dir,
+          slots: [slot("opencode", ["good"])],
+          prompt: "question",
+          validate,
+          quota,
+        },
+        f.deps
+      );
+
+      assert.deepEqual(calls, [{ resume: "ses_abc", openLaunch: undefined }]);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("interrupted launch: a recovered row updates the saved usage and leaves the resume count at the saved count plus one", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const dir = path.join(f.session, "open-launch-recovered");
+    const stateFile = path.join(dir, "logs", "opencode[0].state.json");
+    const seen: unknown[] = [];
+
+    seedResumeState(path.join(dir, "logs"), {
+      resumesUsed: 1,
+      openLaunch: { startMs: 1000 },
+    });
+
+    f.deps.delegate = async (_p, req) => {
+      await Promise.resolve();
+      seen.push(req.openLaunch);
+      req.onInvocation?.({
+        ...interruptedRow(1000),
+        outcome: "timeout",
+        endMs: 1600,
+        usageBaseline: "none",
+        usageWindowEndMs: 1600,
+      });
+
+      const state = savedState(stateFile);
+
+      seen.push({
+        openLaunch: state.openLaunch,
+        resumesUsed: state.resumesUsed,
+        usageBaseline: state.usageBaseline,
+        usageWindowEndMs: state.usageWindowEndMs,
+      });
+
+      return { outcome: answerOutcome, invocations: [] };
+    };
+
+    await fanOut(
+      {
+        dir,
+        slots: [slot("opencode", ["good"])],
+        prompt: "question",
+        validate,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.deepEqual(seen, [
+      { startMs: 1000 },
+      {
+        openLaunch: undefined,
+        resumesUsed: 2,
+        usageBaseline: "none",
+        usageWindowEndMs: 1600,
+      },
+    ]);
+  } finally {
+    f.cleanup();
   }
 });
 

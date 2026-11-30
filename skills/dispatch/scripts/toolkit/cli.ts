@@ -298,8 +298,13 @@ export const nodeDeps = (): CliDeps => {
       const steps: LifecycleStep[] = [];
       let attached = false;
 
+      // A continued call's recovered row records an earlier process's launch, so the steps wait for this call's own row.
       const attach = (rows: RunResult["invocations"]) => {
-        const [first] = rows;
+        const first = rows.find(
+          (row) =>
+            request.openLaunch === undefined ||
+            row.startMs !== request.openLaunch.startMs
+        );
 
         if (!attached && first) {
           attached = true;

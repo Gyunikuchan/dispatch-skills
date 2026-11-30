@@ -22,6 +22,7 @@ import type {
   ProviderId,
   Invocation,
   LaunchRequest,
+  LaunchStart,
   ProcessResult,
   UsageBaseline,
 } from "../../providers/types.ts";
@@ -92,6 +93,31 @@ const isSavedUsage = (value: unknown): value is DiagnosticUsage => {
 
 const savedUsage = (value: unknown) =>
   isSavedUsage(value) ? value : undefined;
+
+// An invalid saved launch is dropped whole; it never marks the state stale.
+const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const { startMs, nudge, wrapUp } = value;
+
+  if (
+    typeof startMs !== "number" ||
+    !Number.isSafeInteger(startMs) ||
+    startMs < 0 ||
+    (nudge !== undefined && nudge !== true) ||
+    (wrapUp !== undefined && wrapUp !== true)
+  ) {
+    return undefined;
+  }
+
+  return {
+    startMs,
+    ...(nudge === true && { nudge: true as const }),
+    ...(wrapUp === true && { wrapUp: true as const }),
+  };
+};
 
 const MAX_REPORT_RESUMES = 3;
 
@@ -243,6 +269,9 @@ export const cliVoice = (
     let crossRun = false;
     let pending: "stall" | "report" = "stall";
     let restart: string | undefined;
+    // The open launch stays in the state file until its row is recorded; a continuation passes its saved start once.
+    let openLaunch: LaunchStart | undefined;
+    let pendingOpenLaunch: LaunchStart | undefined;
 
     interface SlotState {
       physicalSlot: string;
@@ -256,6 +285,7 @@ export const cliVoice = (
       sessionUsage?: DiagnosticUsage;
       usageBaseline?: UsageBaseline;
       usageWindowEndMs?: number;
+      openLaunch?: LaunchStart;
     }
 
     let saved: Partial<SlotState> | undefined;
@@ -417,6 +447,8 @@ export const cliVoice = (
           usageBaseline = validBaseline ?? "none";
           usageWindowEndMs = validWindowEnd;
           crossRun = true;
+          openLaunch = validOpenLaunch(saved.openLaunch);
+          pendingOpenLaunch = openLaunch;
         }
       }
     }
@@ -440,6 +472,7 @@ export const cliVoice = (
           sessionId: resumeSessionId,
           usageBaseline,
           ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
+          ...(openLaunch !== undefined && { openLaunch }),
           ...(restart !== undefined && restart !== "" && { restart }),
           ...(sessionUsage &&
             SPECS[provider].resumeUsage === "cumulative" && { sessionUsage }),
@@ -585,10 +618,21 @@ export const cliVoice = (
               }
             }
 
+            // A row with the saved start is that launch's record, so the launch is no longer open.
+            if (
+              openLaunch !== undefined &&
+              row.startMs === openLaunch.startMs
+            ) {
+              openLaunch = undefined;
+            }
+
             checkpoint(model);
           };
 
           let result: Awaited<ReturnType<CliDeps["delegate"]>>;
+          const launchToRecover = pendingOpenLaunch;
+
+          pendingOpenLaunch = undefined;
 
           try {
             let activePromptPath = promptPath;
@@ -613,6 +657,9 @@ export const cliVoice = (
                 resumesUsed,
                 ...(resumeSessionId !== null &&
                   sessionUsage !== undefined && { priorUsage: sessionUsage }),
+                ...(launchToRecover !== undefined && {
+                  openLaunch: launchToRecover,
+                }),
                 usageBaseline,
                 ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
                 timeoutMs: budget,
@@ -627,6 +674,11 @@ export const cliVoice = (
                   resumeSessionId = id;
                   resumesUsed = count;
                   pending = "stall";
+                  checkpoint(model);
+                },
+                // oxlint-disable-next-line eslint/no-loop-func -- onLaunch intentionally records each launch start into this sequential model loop's state.
+                onLaunch: (launch) => {
+                  openLaunch = launch;
                   checkpoint(model);
                 },
                 onInvocation: (row) => {
@@ -657,6 +709,7 @@ export const cliVoice = (
 
             crossRun = false;
             restart = "failed cross-run resume: launch error";
+            openLaunch = undefined;
             resumesUsed = 0;
             reportResumes = 0;
             resumeSessionId = null;
@@ -693,6 +746,7 @@ export const cliVoice = (
           if (crossRun && result.outcome.status === "fail") {
             crossRun = false;
             restart = `failed cross-run resume: ${result.outcome.cls}`;
+            openLaunch = undefined;
             resumesUsed = 0;
             reportResumes = 0;
             resumeSessionId = null;

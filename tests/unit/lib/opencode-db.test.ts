@@ -81,6 +81,70 @@ const assistant = (tokens: unknown, model?: unknown) => ({
   ...(!(tokens === undefined) && { tokens }),
 });
 
+const execSql = (dbPath: string, statements: string[]) => {
+  const db = new DatabaseSync(dbPath);
+
+  try {
+    for (const statement of statements) {
+      db.exec(statement);
+    }
+  } finally {
+    db.close();
+  }
+};
+
+const threeAssistantMessages: MessageSeed[] = [
+  {
+    id: "a1",
+    sessionId: "root",
+    seq: 1,
+    createdMs: 1000,
+    data: assistant({ input: 10, output: 2 }),
+  },
+  {
+    id: "a2",
+    sessionId: "root",
+    seq: 2,
+    createdMs: 2000,
+    data: assistant({ input: 20, output: 4 }),
+  },
+  {
+    id: "a3",
+    sessionId: "root",
+    seq: 3,
+    createdMs: 3000,
+    data: assistant({ input: 30, output: 6 }),
+  },
+];
+
+// The messages of threeAssistantMessages with no toolCalls key; token counters are still read.
+const expectedMessagesWithoutToolCounts = [
+  {
+    depth: 0,
+    createdMs: 1000,
+    model: null,
+    effort: null,
+    input: 10,
+    output: 2,
+  },
+  {
+    depth: 0,
+    createdMs: 2000,
+    model: null,
+    effort: null,
+    input: 20,
+    output: 4,
+  },
+  {
+    depth: 0,
+    createdMs: 3000,
+    model: null,
+    effort: null,
+    input: 30,
+    output: 6,
+  },
+];
+
 test("readOpencodeMessages returns root and nested descendant messages with model effort and counters", (t) => {
   const dbPath = databasePath(t);
   seedDatabase(
@@ -571,101 +635,181 @@ test("readOpencodeMessages queries root userMessageTimes and userTurnsTruncated 
   assert.deepEqual(uncapped.userMessageTimes, [1000, 2000, 3000]);
 });
 
-test("readOpencodeMessages probes part then session_part for toolCalls and omits toolCalls when absent", (t) => {
-  const partDb = databasePath(t);
-  seedDatabase(
-    partDb,
-    [{ id: "root" }],
-    [
-      {
-        id: "a1",
-        sessionId: "root",
-        seq: 1,
-        createdMs: 1000,
-        data: assistant({ input: 10, output: 2 }),
-      },
-      {
-        id: "a2",
-        sessionId: "root",
-        seq: 2,
-        createdMs: 2000,
-        data: assistant({ input: 20, output: 4 }),
-      },
-    ]
-  );
-  const db1 = new DatabaseSync(partDb);
+test("readOpencodeMessages counts tool parts from the part parts table when it is the only parts table", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+    `INSERT INTO part VALUES
+      ('p1', 'a1', '{"type":"tool","tool":"bash"}'),
+      ('p2', 'a1', '{"type":"tool","tool":"read"}'),
+      ('p3', 'a1', '{"type":"text"}'),
+      ('p4', 'a2', '{"type":"tool","tool":"bash"}')`,
+  ]);
 
-  try {
-    db1.exec("CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)");
-    db1.exec("CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)");
-    db1
-      .prepare("INSERT INTO part VALUES (?, ?, ?)")
-      .run("p1", "a1", JSON.stringify({ type: "tool", tool: "bash" }));
-    db1
-      .prepare("INSERT INTO part VALUES (?, ?, ?)")
-      .run("p2", "a1", JSON.stringify({ type: "tool", tool: "read" }));
-    db1
-      .prepare("INSERT INTO part VALUES (?, ?, ?)")
-      .run("p3", "a1", JSON.stringify({ type: "text" }));
-    db1
-      .prepare("INSERT INTO session_part VALUES (?, ?, ?)")
-      .run("sp1", "a2", "tool");
-  } finally {
-    db1.close();
-  }
-
-  const fromPart = readOpencodeMessages(partDb, "root", {
-    fromMs: 0,
-    toMs: 5000,
-  });
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
 
   assert.deepEqual(
-    fromPart.messages.map((m) => m.toolCalls),
-    [2, 0]
+    read.messages.map((message) => message.toolCalls),
+    [2, 1, 0]
   );
+});
 
-  const sessionPartDb = databasePath(t);
-  seedDatabase(
-    sessionPartDb,
-    [{ id: "root" }],
-    [
-      {
-        id: "b1",
-        sessionId: "root",
-        seq: 1,
-        createdMs: 1000,
-        data: assistant({ input: 10, output: 2 }),
-      },
-      {
-        id: "b2",
-        sessionId: "root",
-        seq: 2,
-        createdMs: 2000,
-        data: assistant({ input: 20, output: 4 }),
-      },
-    ]
-  );
-  const db2 = new DatabaseSync(sessionPartDb);
+test("readOpencodeMessages counts tool parts from the session_part parts table when it is the only parts table", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
+    `INSERT INTO session_part VALUES
+      ('s1', 'a1', 'tool'),
+      ('s2', 'a2', 'tool'),
+      ('s3', 'a2', 'tool'),
+      ('s4', 'a2', 'text')`,
+  ]);
 
-  try {
-    db2.exec("CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)");
-    db2
-      .prepare("INSERT INTO session_part VALUES (?, ?, ?)")
-      .run("sp1", "b2", "tool");
-    db2
-      .prepare("INSERT INTO session_part VALUES (?, ?, ?)")
-      .run("sp2", "b2", "text");
-  } finally {
-    db2.close();
-  }
-
-  const fromSessionPart = readOpencodeMessages(sessionPartDb, "root", {
-    fromMs: 0,
-    toMs: 5000,
-  });
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
 
   assert.deepEqual(
-    fromSessionPart.messages.map((m) => m.toolCalls),
-    [0, 1]
+    read.messages.map((message) => message.toolCalls),
+    [1, 2, 0]
+  );
+});
+
+test("readOpencodeMessages takes each message's tool parts from whichever of two parts tables holds them", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+    `INSERT INTO part VALUES
+      ('p1', 'a1', '{"type":"tool"}'),
+      ('p2', 'a1', '{"type":"tool"}')`,
+    "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
+    `INSERT INTO session_part VALUES
+      ('s1', 'a2', 'tool'),
+      ('s2', 'a2', 'text')`,
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(
+    read.messages.map((message) => message.toolCalls),
+    [2, 1, 0]
+  );
+});
+
+test("readOpencodeMessages takes the greatest tool count of a message in both parts tables, never their sum", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+    `INSERT INTO part VALUES
+      ('p1', 'a1', '{"type":"tool"}'),
+      ('p2', 'a1', '{"type":"tool"}'),
+      ('p3', 'a2', '{"type":"tool"}'),
+      ('p4', 'a3', '{"type":"tool"}'),
+      ('p5', 'a3', '{"type":"tool"}')`,
+    "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
+    `INSERT INTO session_part VALUES
+      ('s1', 'a1', 'tool'),
+      ('s2', 'a1', 'tool'),
+      ('s3', 'a2', 'tool'),
+      ('s4', 'a2', 'tool'),
+      ('s5', 'a2', 'tool'),
+      ('s6', 'a3', 'tool')`,
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(
+    read.messages.map((message) => message.toolCalls),
+    [2, 3, 2]
+  );
+});
+
+test("readOpencodeMessages omits tool counts from every message when no parts table exists", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+});
+
+test("readOpencodeMessages omits tool counts when part is the only parts table and has an unexpected shape", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, ["CREATE TABLE part (id TEXT, data TEXT)"]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+});
+
+test("readOpencodeMessages omits tool counts when session_part is the only parts table and has an unexpected shape", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, ["CREATE TABLE session_part (id TEXT, message_id TEXT)"]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+});
+
+test("readOpencodeMessages omits tool counts when a row of the only parts table cannot be parsed", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+    "INSERT INTO part VALUES ('p1', 'a1', 'not json')",
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+});
+
+test("readOpencodeMessages omits tool counts for every message when part has an unexpected shape beside a readable parts table", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, data TEXT)",
+    "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
+    "INSERT INTO session_part VALUES ('s1', 'a2', 'tool')",
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+});
+
+test("readOpencodeMessages omits tool counts for every message when session_part has an unexpected shape beside a readable parts table", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+    `INSERT INTO part VALUES ('p1', 'a1', '{"type":"tool"}')`,
+    "CREATE TABLE session_part (id TEXT, message_id TEXT)",
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(read.messages, expectedMessagesWithoutToolCounts);
+});
+
+test("readOpencodeMessages counts zero tool calls for assistant messages with no tool part in any parts table", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)",
+    `INSERT INTO part VALUES ('p1', 'a1', '{"type":"text"}')`,
+    "CREATE TABLE session_part (id TEXT, message_id TEXT, type TEXT)",
+    "INSERT INTO session_part VALUES ('s1', 'a2', 'text')",
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", { fromMs: 0, toMs: 5000 });
+
+  assert.deepEqual(
+    read.messages.map((message) => message.toolCalls),
+    [0, 0, 0]
   );
 });

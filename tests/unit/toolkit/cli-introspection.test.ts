@@ -8,6 +8,7 @@ import { nodeProcess } from "../../../skills/dispatch/scripts/providers/node-pro
 import { nativeOpencodeIntrospection } from "../../../skills/dispatch/scripts/providers/opencode-runtime.ts";
 import type {
   DelegateRequest,
+  Invocation,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/providers/types.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -354,6 +355,103 @@ test("OpenCode inspection preserves an in-budget result when confirmed group set
         /effective-config-unverified: native introspection failed/u
       );
     }
+  }
+});
+
+test("interrupted launch: preflight steps of a continued launch attach to its resume row, not to the recovered row", async (t) => {
+  t.mock.timers.enable();
+  t.mock.method(fs, "existsSync", () => true);
+  t.mock.method(fs, "statSync", () => ({ isFile: () => true, mode: 0o755 }));
+  t.mock.method(fs, "readdirSync", () => []);
+  t.mock.method(fs, "unlinkSync", () => {});
+
+  const readOnlyAgents = JSON.stringify([
+    {
+      id: "explore",
+      hidden: false,
+      permissions: [
+        { action: "*", resource: "*", effect: "deny" },
+        { action: "read", resource: "*", effect: "allow" },
+      ],
+    },
+  ]);
+
+  const answer = `${JSON.stringify({ type: "text", sessionID: "ses_abc", part: { text: "FINAL" } })}\n`;
+
+  const introspectionStdout = (command: string | undefined) =>
+    command === "agents" ? readOnlyAgents : "[]";
+
+  t.mock.method(nodeProcess, "start", (launch: { argv: string[] }) => {
+    const stdout =
+      launch.argv[2] === "debug" ? introspectionStdout(launch.argv[3]) : answer;
+
+    return { pid: 50, done: Promise.resolve(taskResult("", stdout)) };
+  });
+  t.mock.method(withSettleGroup(nodeProcess), "settleGroup", () => true);
+
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const promptPath = path.join(f.session, "prompt.md");
+
+    fs.writeFileSync(promptPath, "question");
+
+    for (const openLaunch of [
+      undefined,
+      // NOTE: a start after the mocked clock (0) skips the recovered transcript read, so the test never reads the host's OpenCode data.
+      { startMs: 60_000 },
+    ]) {
+      const delivered: Invocation[] = [];
+
+      const request: DelegateRequest = {
+        promptPath,
+        model: null,
+        effort: null,
+        sandbox: false,
+        schemaPath: null,
+        resume: "ses_abc",
+        cwd: process.cwd(),
+        timeoutMs: 60_000,
+        agent: null,
+        outputCapBytes: 1000,
+        attachments: [],
+        logPath: path.join(f.session, "opencode.log"),
+        briefPath: path.join(f.session, "brief.md"),
+        collectUsage: true,
+        collectLifecycle: true,
+        ...(openLaunch !== undefined && { openLaunch }),
+        onInvocation: (row) => {
+          delivered.push(row);
+        },
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each saved-launch case runs its own delegate call in sequence.
+      const run = await nodeDeps().delegate("opencode", request, "cli");
+
+      assert.equal(
+        run.outcome.status,
+        "ok",
+        run.outcome.status === "fail" ? run.outcome.detail : undefined
+      );
+      assert.equal(
+        run.invocations[0]?.lifecycleSteps?.[0]?.step,
+        "debug-config",
+        openLaunch === undefined
+          ? "fresh call: preflight steps on its only row"
+          : "continued call: preflight steps on its resume row"
+      );
+
+      if (openLaunch === undefined) {
+        assert.equal(delivered[0]?.lifecycleSteps?.[0]?.step, "debug-config");
+      } else {
+        assert.equal(delivered[0]?.launched, true);
+        assert.equal(delivered[0]?.startMs, openLaunch.startMs);
+        assert.equal(delivered[0]?.lifecycleSteps, undefined);
+        assert.equal(delivered[1]?.lifecycleSteps?.[0]?.step, "debug-config");
+      }
+    }
+  } finally {
+    f.cleanup();
   }
 });
 

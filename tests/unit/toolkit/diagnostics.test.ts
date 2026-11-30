@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/config.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -5245,4 +5246,207 @@ test("verification stage keeps the fold free of diagnostics modules", () => {
     specifiers.filter((specifier) => specifier.includes("diagnostics")),
     []
   );
+});
+
+// SECTION: repeated launch rows
+
+const LAUNCH_SUBJECT = "0123456789abcdef";
+const emptyFold: Fold = { records: [], lastSeq: 0, torn: null };
+
+interface LaunchRowFields {
+  attempt?: number;
+  outcome?: string;
+  nudge?: true;
+  subject?: string | undefined;
+  slot?: string | undefined;
+  startMs?: number | undefined;
+  usage?: { input: number; output: number };
+}
+
+const launchRow = (fields: LaunchRowFields = {}) => ({
+  phase: "plan-review",
+  provider: "claude",
+  model: "m",
+  mode: "cli",
+  surface: "cli",
+  launched: true,
+  outcome: "ok",
+  subject: LAUNCH_SUBJECT,
+  slot: "claude[0]",
+  startMs: 1000,
+  attempt: 1,
+  usage: { input: 100, output: 0 },
+  ...fields,
+});
+
+const launchCapture = (
+  session: string,
+  name: string,
+  start: number,
+  invocations: unknown[]
+) => {
+  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+    capture: { state: "completed", start, end: start + 1 },
+    phases: [],
+    invocations,
+    reviews: [],
+  });
+};
+
+test("repeated launch row with the same subject, slot and start is counted once with its usage", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    launchCapture(f.session, "first", 1000, [launchRow({ attempt: 2 })]);
+    launchCapture(f.session, "second", 2000, [launchRow({ attempt: 1 })]);
+
+    const facts = sessionFacts(f.session, emptyFold, "complete");
+
+    assert.deepEqual(
+      facts.invocations.map((i) => i.usage?.input),
+      [100],
+      "one launch counts its usage once"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("repeated launch row that differs only in attempt keeps the first process row and its nudge row", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    launchCapture(f.session, "first", 1000, [
+      launchRow({ attempt: 2, outcome: "timeout" }),
+    ]);
+    launchCapture(f.session, "second", 2000, [
+      launchRow({ attempt: 1, outcome: "timeout" }),
+      launchRow({ attempt: 2, startMs: 3000, nudge: true }),
+    ]);
+
+    const facts = sessionFacts(f.session, emptyFold, "complete");
+
+    assert.deepEqual(
+      facts.invocations.map((i) => [i.attempt, i.outcome, i.nudge === true]),
+      [
+        [2, "timeout", false],
+        [2, "ok", true],
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("repeated launch rows that differ in subject, slot or start are all kept", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    launchCapture(f.session, "first", 1000, [launchRow()]);
+    launchCapture(f.session, "second", 2000, [
+      launchRow(),
+      launchRow({ subject: "fedcba9876543210" }),
+      launchRow({ slot: "codex[0]" }),
+      launchRow({ startMs: 1500 }),
+    ]);
+
+    const facts = sessionFacts(f.session, emptyFold, "complete");
+
+    assert.deepEqual(
+      facts.invocations.map((i) => [i.subject, i.slot, i.startMs]),
+      [
+        [LAUNCH_SUBJECT, "claude[0]", 1000],
+        ["fedcba9876543210", "claude[0]", 1000],
+        [LAUNCH_SUBJECT, "codex[0]", 1000],
+        [LAUNCH_SUBJECT, "claude[0]", 1500],
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("repeated launch rows that lack a subject, a slot or a start are never dropped", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const missing = [
+      { subject: undefined },
+      { slot: undefined },
+      { startMs: undefined },
+    ];
+
+    for (const [index, fields] of missing.entries()) {
+      for (const start of [1000, 2000]) {
+        launchCapture(f.session, `missing-${index}-${start}`, start, [
+          launchRow(fields),
+        ]);
+      }
+    }
+
+    const facts = sessionFacts(f.session, emptyFold, "complete");
+
+    assert.equal(facts.invocations.length, 6);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("repeated launch row followed by a nudge row gives the recovery figures of one process", () => {
+  const recovered = launchRow({
+    outcome: "timeout",
+    usage: { input: 100, output: 0 },
+  });
+
+  const nudge = launchRow({
+    attempt: 2,
+    nudge: true,
+    startMs: 3000,
+    usage: { input: 300, output: 0 },
+  });
+
+  const pricer = resolvePricing(
+    { asOf: "2026-11-24", source: [], models: {} },
+    { m: { rates: { input: 1_000_000, output: 0 } } }
+  );
+
+  assert.ok(pricer);
+
+  const single = sessionFixture({ memory: true });
+  const repeated = sessionFixture({ memory: true });
+
+  try {
+    launchCapture(single.session, "one", 1000, [recovered, nudge]);
+    launchCapture(repeated.session, "first", 500, [
+      { ...recovered, attempt: 2 },
+    ]);
+    launchCapture(repeated.session, "second", 2000, [recovered, nudge]);
+
+    const wasteLineOf = (session: string) => {
+      const report = fs.readFileSync(
+        writeDiagnostics(
+          session,
+          sessionFacts(session, emptyFold, "complete"),
+          pricer
+        ),
+        "utf-8"
+      );
+
+      return /^- Waste \/ recovery: .*$/mu.exec(report)?.[0];
+    };
+
+    assert.match(
+      wasteLineOf(single.session) ?? "",
+      /extra 1 · superseded 0 · nudge 1 · wrap-up 0/u
+    );
+    assert.match(
+      wasteLineOf(single.session) ?? "",
+      /~\$300\.00/u,
+      "only the nudge row's cost is recovery cost"
+    );
+    assert.equal(wasteLineOf(repeated.session), wasteLineOf(single.session));
+  } finally {
+    single.cleanup();
+    repeated.cleanup();
+  }
 });
