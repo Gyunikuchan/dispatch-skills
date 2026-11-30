@@ -526,15 +526,11 @@ const filterSection = (
         active = null;
       }
 
-      const tags = active;
-      const taggedHeading = tags !== null;
-
-      if (!audienceAllows(tags, consumer)) {
+      if (!audienceAllows(active, consumer)) {
         continue;
       }
 
       out.push(line);
-      void taggedHeading;
       continue;
     }
 

@@ -1,16 +1,16 @@
 import { defineConfig } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
-import landmines from "ultracite/oxlint/landmines";
 
 export default defineConfig({
   env: {
     ...core.env,
     node: true,
   },
-  extends: [core, antiSlop, landmines],
+  extends: [core, antiSlop],
   ignorePatterns: core.ignorePatterns,
-  jsPlugins: landmines.jsPlugins,
+  // NOTE: Ultracite's landmines preset still loads the pre-0.2 sub-path plugins; register the single plugin directly.
+  jsPlugins: [{ name: "landmines", specifier: "@interfere/landmines" }],
   options: { typeAware: true },
   overrides: [
     {
@@ -47,14 +47,13 @@ export default defineConfig({
       "always",
       { checkTypeImports: true, ignorePackages: true },
     ],
-    // Centralized tests/ layout (AGENTS.md test layers) contradicts beside-implementation placement.
-    "landmines-structure/colocated-tests": "off",
-    // Rule does not recognize tests/ as a test directory; renaming it has zero value.
-    "landmines-structure/test-file-names": "off",
-    // Comment conventions (SECTION/NOTE/TODO) are owned by AGENTS.md, outside the rule's allow-list.
-    "landmines-style/no-comments": "off",
-    // Annotations pin inference; removal widened types and broke never-narrowing tree-wide.
-    "landmines-types/no-explicit-return-types": "off",
+    // Off: colocated-tests and test-file-names (tests/ layout per AGENTS.md test layers), no-comments (AGENTS.md owns SECTION/NOTE/TODO), no-explicit-return-types (annotations pin inference).
+    "landmines/no-fixed-sleep": "error",
+    "landmines/no-flake-masking": "error",
+    "landmines/no-test-doubles": "error",
+    "landmines/no-unsignaled-poll": "error",
+    "landmines/package-exports": "error",
+    "landmines/strict-msw": "error",
     // AGENTS.md owns active TODO/FIXME markers; keep rejecting XXX and @todo.
     "no-warning-comments": [
       "error",

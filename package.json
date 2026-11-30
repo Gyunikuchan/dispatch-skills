@@ -55,17 +55,17 @@
     "test:all": "npm test && npm run test:e2e"
   },
   "devDependencies": {
-    "@colbymchenry/codegraph": "1.6.5",
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
-    "@interfere/landmines": "^0.1.1",
-    "@types/node": "^22.20.5",
+    "@colbymchenry/codegraph": "1.6.6",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@interfere/landmines": "^0.4.0",
+    "@types/node": "^22.20.7",
     "husky": "^9.1.7",
     "oxfmt": "0.80.0",
     "oxlint": "1.95.0",
-    "oxlint-tsgolint": "7.0.2008",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2",
-    "ultracite": "^8.3.1"
+    "ultracite": "^8.3.2"
   },
   "engines": {
     "node": "^22.18 || >=23.6"
