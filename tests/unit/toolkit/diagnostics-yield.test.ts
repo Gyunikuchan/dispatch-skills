@@ -415,23 +415,23 @@ test("review yield renders per slot outcomes", () => {
     assert.match(report, /### Responder yield/u);
     assert.match(
       report,
-      /^\| claude \| model-a \| 2\/2\/0 \| 2 \| 1 \| 0 \| — \| — \| — \|$/mu
+      /^\| claude \| model-a \| 2\/2\/0 \| 2 \| 1 \| 0 \| — \| — \| none \|$/mu
     );
     assert.match(
       report,
-      /^\| codex \| model-b \| 1\/1\/1 \| 1 \| 0 \| 1 \| — \| — \| — \|$/mu
+      /^\| codex \| model-b \| 1\/1\/1 \| 1 \| 0 \| 1 \| — \| — \| none \|$/mu
     );
     assert.match(
       report,
-      /^\| agy \| model-c \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| — \|$/mu
+      /^\| agy \| model-c \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
     );
     assert.match(
       report,
-      /^\| codex \| native \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| — \|$/mu
+      /^\| codex \| native \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| none \|$/mu
     );
     assert.match(
       report,
-      /^\| tool \| — \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| — \|$/mu
+      /^\| tool \| n\/a \| 1\/0\/0 \| 1 \| 0 \| 0 \| n\/a \| n\/a \| none \|$/mu
     );
   } finally {
     f.cleanup();
@@ -619,7 +619,7 @@ test("review yield counts every reserve alias attempt", () => {
     ]);
     assert.match(
       fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8"),
-      /^\| copilot \| model-r \| 2\/0\/0 \| 2 \| 0 \| 0 \| — \| — \| — \|$/mu
+      /^\| copilot \| model-r \| 2\/0\/0 \| 2 \| 0 \| 0 \| — \| — \| none \|$/mu
     );
   } finally {
     f.cleanup();
@@ -723,7 +723,7 @@ test("review yield credits the last attempted responder across captures", () => 
     ]);
     assert.match(
       fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8"),
-      /^\| claude \| model-a \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| — \|$/mu
+      /^\| claude \| model-a \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
     );
   } finally {
     f.cleanup();
@@ -836,7 +836,7 @@ test("review yield responder change across rounds", () => {
     );
     assert.match(
       report,
-      /^\| codex \| model-b \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| — \|$/mu
+      /^\| codex \| model-b \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| none \|$/mu
     );
   } finally {
     f.cleanup();
@@ -1100,7 +1100,7 @@ test("origin: a nonzero fix-induced count renders the column", () => {
     );
     assert.match(
       report,
-      /^\| claude \| model-a \| 1\/2\/0 \| 2 \| 0 \| 0 \| 0 \| — \| 0 accepted \| — \|$/mu
+      /^\| claude \| model-a \| 1\/2\/0 \| 2 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
     );
   } finally {
     f.cleanup();
@@ -1189,7 +1189,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     const { text } = renderDiagnostics([facts], pricer);
     assert.match(
       text,
-      /^\| CLI delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| — \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
+      /^\| CLI delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| — \| n\/a \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
     );
     const yieldRows = defined(text.split("### Responder yield")[1]);
     assert.match(
@@ -1199,6 +1199,37 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
   } finally {
     f.cleanup();
   }
+});
+
+test("count value: a tool row prints n/a for Model, Cost and Cost / accepted and none for notes", () => {
+  // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
+  const { text } = renderDiagnostics([
+    {
+      phases: [],
+      invocations: [],
+      reviews: [],
+      slotYield: [
+        {
+          kind: "tool",
+          provider: "tool",
+          model: null,
+          raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
+          accepted: 1,
+          rejected: 0,
+          deferred: 0,
+          duplicate: 0,
+          unruled: 0,
+          measured: 0,
+          launched: 0,
+        },
+      ],
+    },
+  ]);
+
+  assert.match(
+    text,
+    /^\| tool \| n\/a \| 1\/0\/0 \| 1 \| 0 \| 0 \| n\/a \| n\/a \| none \|$/mu
+  );
 });
 
 test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cells", () => {
@@ -1280,6 +1311,6 @@ test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cell
   );
   assert.match(
     text,
-    /^\| codex \| alpha \| 0\/1\/0 \| 0 \| 1 \| 0 \| ~\$2\.00 \| 0 accepted \| — \|$/mu
+    /^\| codex \| alpha \| 0\/1\/0 \| 0 \| 1 \| 0 \| ~\$2\.00 \| 0 accepted \| none \|$/mu
   );
 });

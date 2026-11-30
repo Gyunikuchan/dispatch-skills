@@ -853,8 +853,8 @@ const roundTimeline = (
     )?.subject;
 
     let total = 0;
-    let observedSlots = 0;
-    let partial = false;
+    let measuredLaunches = 0;
+    let unmeasured = 0;
 
     for (const s of activeSlots) {
       const isNative =
@@ -880,8 +880,10 @@ const roundTimeline = (
           (i.targetSlot ?? i.slot) === s.slot
       );
 
-      let slotTurns = 0;
-      let cliObserved = cliInvocations.length > 0;
+      // A native slot is one reviewer run that no capture measures; each CLI launch is one more run.
+      if (isNative) {
+        unmeasured += 1;
+      }
 
       for (const inv of cliInvocations) {
         const turns =
@@ -892,30 +894,17 @@ const roundTimeline = (
           );
 
         if (turns === undefined) {
-          cliObserved = false;
-          break;
+          unmeasured += 1;
+        } else {
+          total += turns;
+          measuredLaunches += 1;
         }
-
-        slotTurns += turns;
       }
-
-      if (cliObserved) {
-        total += slotTurns;
-        observedSlots += 1;
-      }
-
-      if (isNative || !cliObserved) {
-        partial = true;
-      }
-    }
-
-    if (!observedSlots) {
-      return {};
     }
 
     return {
-      reviewerTurns: total,
-      ...(partial && { reviewerTurnsPartial: true as const }),
+      ...(measuredLaunches > 0 && { reviewerTurns: total }),
+      ...(unmeasured > 0 && { reviewerTurnsUnmeasured: unmeasured }),
     };
   };
 
@@ -1110,6 +1099,44 @@ const launchIdentityOf = (row: InvocationFacts) =>
   row.startMs === undefined
     ? undefined
     : [row.subject, row.slot, row.startMs].join("|");
+
+const isCaptureStart = (start: unknown): start is number =>
+  typeof start === "number" &&
+  Number.isFinite(start) &&
+  start > 0 &&
+  start <= 8_640_000_000_000_000;
+
+/** Only a completed capture records its end. */
+const recordedEndOf = (capture: NonNullable<RunFacts["capture"]>) =>
+  capture.state === "completed" ? capture.end : undefined;
+
+/** Earliest valid start to latest recorded end; a capture without a valid start, corrupt or not, adds no time. A lower bound when a capture with the latest start has no end. */
+const captureSpanOf = (
+  captures: readonly RunFacts[]
+): RunFacts["captureSpan"] => {
+  const timed = captures.flatMap((run) =>
+    run.capture && isCaptureStart(run.capture.start) ? [run.capture] : []
+  );
+
+  const ends = timed.flatMap((capture) => recordedEndOf(capture) ?? []);
+
+  if (ends.length === 0) {
+    return undefined;
+  }
+
+  const start = Math.min(...timed.map((capture) => capture.start));
+  const end = Math.max(...ends);
+  const latestStart = Math.max(...timed.map((capture) => capture.start));
+
+  const open = timed.some(
+    (capture) =>
+      capture.start === latestStart && recordedEndOf(capture) === undefined
+  );
+
+  return end < start
+    ? undefined
+    : { start, end, ...(open && { lowerBound: true as const }) };
+};
 
 /** Builds optional facts independently of the strict walkthrough reader. */
 // oxlint-disable-next-line eslint/complexity -- collection branches per review-directory walk, read failure class, and host-context presence.
@@ -1655,16 +1682,9 @@ export const sessionFacts = (
     ),
   ];
 
-  const starts = measured.flatMap((c) => {
-    const start = c.capture?.start;
-
-    return typeof start === "number" &&
-      Number.isFinite(start) &&
-      start > 0 &&
-      start <= 8_640_000_000_000_000
-      ? [start]
-      : [];
-  });
+  const starts = measured.flatMap(({ capture }) =>
+    capture && isCaptureStart(capture.start) ? [capture.start] : []
+  );
 
   let createdAt: unknown = hostContext?.manifest.createdAt;
 
@@ -1910,12 +1930,15 @@ export const sessionFacts = (
       `review-${diagnosticSubject(reviewDirectory(session, review))}`
   );
 
+  const captureSpan = captureSpanOf(measured);
+
   // NOTE: the ledger records no verb; only writer records identify one, so other runs omit it rather than guess.
   return {
     ...(typeof level === "string" && { level }),
     ...(tasks.length && { verb: "implement" }),
     outcome,
     timingScope: "tool-calls",
+    ...(captureSpan && { captureSpan }),
     os: process.platform,
     ...(host !== undefined && host !== "" && { host }),
     ...(hosts.length && { hosts }),

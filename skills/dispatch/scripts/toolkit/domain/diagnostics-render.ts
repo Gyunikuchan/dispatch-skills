@@ -36,8 +36,10 @@ import {
   DASH,
   DIAGNOSTIC_LIMITS,
   isSessionDelegate,
+  NA,
 } from "./diagnostics-types.ts";
 import type {
+  CountValue,
   DelegateResponseFacts,
   Finding,
   InvocationFacts,
@@ -149,32 +151,136 @@ const tokenCells = (t: Totals | undefined, prefix = "") =>
 const unique = (values: readonly string[]) =>
   [...new Set(values)].join(", ") || DASH;
 
-const clip = (text: string, max: number) =>
-  Array.from(text).length > max
-    ? `${Array.from(text)
-        .slice(0, max - 1)
-        .join("")}…`
-    : text;
-
 const sourceOf = (f: Finding) =>
   f.source === "retro" ? `host retro \`${f.id ?? DASH}\`` : f.source;
 
 const summaryLine = (f: Finding) =>
   md(
-    `${CATEGORIES[f.category]} · \`${f.component}\` · ${clip(f.evidence, 160)} (${f.source === "retro" ? "host retro" : f.source})`
+    `${CATEGORIES[f.category]} · \`${f.component}\` (${f.source === "retro" ? "host retro" : f.source})`
   );
 
 const midOf = (c: Cost) => (c.low + c.high) / 2;
 
-const allDefinedSum = (values: readonly (number | undefined)[]) =>
-  values.length && values.every((v) => v !== undefined)
-    ? values.reduce<number>((a, v) => a + v, 0)
-    : undefined;
+// SECTION: Count values
 
-const toolCell = (calls: number | undefined, turns: number | undefined) =>
-  calls === undefined || turns === undefined
-    ? DASH
-    : `${num(calls)} (${num(turns)})`;
+const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
+const NOT_APPLICABLE_COUNT: CountValue = { state: "notApplicable" };
+
+/** Sums the units that have a value; each unit without one, and each extra unmeasured unit, adds to `unmeasured`. */
+const countOf = (
+  unitValues: readonly (number | undefined)[],
+  extraUnmeasured = 0
+): CountValue => {
+  const measuredValues = unitValues.flatMap((v) =>
+    v === undefined ? [] : [v]
+  );
+
+  if (measuredValues.length === 0) {
+    return UNAVAILABLE_COUNT;
+  }
+
+  const value = measuredValues.reduce((n, v) => n + v, 0);
+
+  const unmeasured =
+    unitValues.length - measuredValues.length + extraUnmeasured;
+
+  return unmeasured === 0
+    ? { state: "exact", value }
+    : { state: "lowerBound", value, unmeasured };
+};
+
+/** Reviewer turns over rounds: each round's measured launches are one unit, and each unmeasured launch adds one. */
+const reviewerCountOf = (
+  rounds: readonly {
+    reviewerTurns?: number;
+    reviewerTurnsUnmeasured?: number;
+  }[]
+) =>
+  countOf(
+    rounds.flatMap((round) =>
+      round.reviewerTurns === undefined ? [] : [round.reviewerTurns]
+    ),
+    rounds.reduce((n, round) => n + (round.reviewerTurnsUnmeasured ?? 0), 0)
+  );
+
+/** LLM turns, tool calls and tool turns of turn rows, each with the same extra gap units. */
+const usageCountsOf = (
+  rows: readonly {
+    usage?: { turns?: number; toolCalls?: number; toolTurns?: number };
+  }[],
+  extraUnmeasured = 0
+) => ({
+  llmTurns: countOf(
+    rows.map((r) => r.usage?.turns),
+    extraUnmeasured
+  ),
+  toolCalls: countOf(
+    rows.map((r) => r.usage?.toolCalls),
+    extraUnmeasured
+  ),
+  toolTurns: countOf(
+    rows.map((r) => r.usage?.toolTurns),
+    extraUnmeasured
+  ),
+});
+
+// NOTE: Stored totals keep a number only from the exact state, so a lower bound never reaches a stored field.
+const exactOf = (count: CountValue) =>
+  count.state === "exact" ? count.value : undefined;
+
+const countText = (count: CountValue, limited = false) => {
+  if (count.state === "exact") {
+    return `${num(count.value)}${limited ? " (limited)" : ""}`;
+  }
+
+  if (count.state === "lowerBound") {
+    return `≥${num(count.value)} (${num(count.unmeasured)} unmeasured${limited ? ", limited" : ""})`;
+  }
+
+  if (count.state === "unavailable") {
+    return DASH;
+  }
+
+  return NA;
+};
+
+/** One side of a tool cell: a lower bound keeps its `≥`, every other state prints as `countText` does. */
+const countSide = (count: CountValue) =>
+  count.state === "lowerBound" ? `≥${num(count.value)}` : countText(count);
+
+/** The unmeasured counts of a tool cell: one shared count, or `<calls> / <turns>` when the two lower bounds differ. */
+const unmeasuredText = (calls: CountValue, turns: CountValue) => {
+  const callsUnmeasured =
+    calls.state === "lowerBound" ? calls.unmeasured : undefined;
+
+  const turnsUnmeasured =
+    turns.state === "lowerBound" ? turns.unmeasured : undefined;
+
+  if (
+    callsUnmeasured !== undefined &&
+    turnsUnmeasured !== undefined &&
+    callsUnmeasured !== turnsUnmeasured
+  ) {
+    return `${num(callsUnmeasured)} / ${num(turnsUnmeasured)} unmeasured`;
+  }
+
+  const shared = callsUnmeasured ?? turnsUnmeasured;
+
+  return shared === undefined ? "" : `${num(shared)} unmeasured`;
+};
+
+/** `<calls> (<tool turns>)` with one suffix that states the unmeasured counts, then `limited`. */
+const toolCellOf = (calls: CountValue, turns: CountValue, limited = false) => {
+  if (calls.state === "unavailable" && turns.state === "unavailable") {
+    return DASH;
+  }
+
+  const flags = [unmeasuredText(calls, turns), limited ? "limited" : ""].filter(
+    (flag) => flag !== ""
+  );
+
+  return `${countSide(calls)} (${countSide(turns)})${flags.length ? ` (${flags.join(", ")})` : ""}`;
+};
 
 const hasAnyToken = (u: ModelUsage) =>
   u.input > 0 ||
@@ -182,13 +288,25 @@ const hasAnyToken = (u: ModelUsage) =>
   (u.cacheWrite ?? 0) > 0 ||
   (u.reasoning ?? 0) > 0;
 
+/** A cache share is partial when the scope is, a unit has no usage, or a unit has tokens and no cache-read counter. */
+const cacheMissing = (
+  units: readonly { usage?: ModelUsage | undefined }[],
+  scopePartial: boolean
+) =>
+  scopePartial ||
+  units.some(
+    (u) => !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
+  );
+
+// Usage rows that report a cache-read counter; the others make cache shares partial or unavailable.
+const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
+  units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
+
 const cacheHitOf = (
   units: readonly { usage?: ModelUsage | undefined }[],
   scopePartial = false
 ) => {
-  const reporting = units.flatMap((u) =>
-    u.usage?.cacheRead === undefined ? [] : [u.usage]
-  );
+  const reporting = cacheReporting(units);
 
   if (!reporting.length) {
     return DASH;
@@ -200,20 +318,42 @@ const cacheHitOf = (
   const d = inp + cr + cw;
 
   if (d === 0) {
+    return NA;
+  }
+
+  return `${pct(cr / d)}${cacheMissing(units, scopePartial) ? " (partial)" : ""}`;
+};
+
+/** Cache-read tokens over the role's token total, which is `null` without a unit and 0 for a measured zero. */
+const cacheReadShareOf = (
+  units: readonly { usage?: ModelUsage | undefined }[],
+  roleTokens: number | null,
+  scopePartial: boolean
+) => {
+  if (roleTokens === null) {
     return DASH;
   }
 
-  const missing =
-    scopePartial ||
-    units.some(
-      (u) =>
-        !u.usage || (u.usage.cacheRead === undefined && hasAnyToken(u.usage))
-    );
+  if (roleTokens === 0) {
+    return NA;
+  }
 
-  return `${pct(cr / d)}${missing ? " (partial)" : ""}`;
+  const reporting = cacheReporting(units);
+
+  if (!reporting.length) {
+    return DASH;
+  }
+
+  const cr = reporting.reduce((n, usage) => n + (usage.cacheRead ?? 0), 0);
+
+  return `${pct(cr / roleTokens)}${cacheMissing(units, scopePartial) ? " (partial)" : ""}`;
 };
 
-const shareBar = (percent: number | null) => {
+const shareBar = (percent: number | typeof NA | null) => {
+  if (percent === NA) {
+    return NA;
+  }
+
   if (percent === null) {
     return DASH;
   }
@@ -343,8 +483,8 @@ const delegateFallbackUsageFor = (i: {
   return {
     ...i.usage,
     turns: delegates.reduce((n, r) => n + r.observed, 0),
-    ...opt("toolCalls", allDefinedSum(delegates.map((r) => r.toolCalls))),
-    ...opt("toolTurns", allDefinedSum(delegates.map((r) => r.toolTurns))),
+    ...opt("toolCalls", exactOf(countOf(delegates.map((r) => r.toolCalls)))),
+    ...opt("toolTurns", exactOf(countOf(delegates.map((r) => r.toolTurns)))),
   };
 };
 
@@ -650,6 +790,58 @@ const sourceCountsText = (counts: ReturnType<typeof sourcesOf>) =>
 const basesOf = (units: readonly Unit[]) =>
   units.flatMap((u) => u.cost?.rateBasis ?? []);
 
+/** The host usage read succeeded and reported no host reader note. */
+const hostReadComplete = (r: RunFacts) =>
+  Boolean(
+    r.hostUsage &&
+    !r.hostUsage.unavailable &&
+    !Object.keys(r.hostUsage.notes?.host ?? {}).length
+  );
+
+/** The host usage read is absent or reported an unavailable reason. */
+const hostReadFailed = (r: RunFacts) =>
+  !r.hostUsage || r.hostUsage.unavailable !== undefined;
+
+const hasCompleteHost = (r: RunFacts) =>
+  hostReadComplete(r) &&
+  (r.hostUsage?.rows.some((entry) => entry.role === "host") ?? false);
+
+const hasCompleteUser = (r: RunFacts) =>
+  hostReadComplete(r) && r.hostUsage?.userTurns !== undefined;
+
+/** A host gap: the host usage read is absent, failed, incomplete, or has no host row. */
+const hostGap = (r: RunFacts) => !hasCompleteHost(r);
+
+/** A subagent gap: a subagent reader note, or no subagent row while the host read did not succeed. */
+const subagentGap = (r: RunFacts) =>
+  Object.keys(r.hostUsage?.notes?.subagent ?? {}).length > 0 ||
+  (r.hostUsage?.rows.some((entry) => entry.role === "subagent") !== true &&
+    (!r.hostUsage || Boolean(r.hostUsage.unavailable)));
+
+/** Roles whose usage of the run has a gap; each gap is one extra unmeasured unit of its role. */
+const gapRolesOf = (run: RunFacts) => [
+  ...(hostGap(run) ? ["host"] : []),
+  ...(subagentGap(run) ? ["subagent"] : []),
+];
+
+/** Earliest span start to latest span end, never summed; a lower bound when a span is one or a run has none beside a span. */
+const captureSpanText = (runs: readonly RunFacts[]) => {
+  const spans = runs.flatMap((run) => run.captureSpan ?? []);
+
+  if (spans.length === 0) {
+    return DASH;
+  }
+
+  const duration =
+    Math.max(...spans.map((span) => span.end)) -
+    Math.min(...spans.map((span) => span.start));
+
+  const lowerBound =
+    spans.length < runs.length || spans.some((span) => span.lowerBound);
+
+  return `${lowerBound ? "≥" : ""}${formatDuration(duration)}`;
+};
+
 // Inputs are sanitized by the report or by sessionFacts before comparison.
 export const costCoverage = (
   runs: readonly RunFacts[],
@@ -696,7 +888,7 @@ export const costCoverage = (
     reasons.add("captures partial");
   }
 
-  const roleGapsOf = (role: string, observedLength: number) => {
+  const roleGapsOf = (role: string) => {
     const gaps = new Set<string>();
 
     if (role === "delegate") {
@@ -716,11 +908,15 @@ export const costCoverage = (
         gaps.add(`delegate coverage: ${reason}`);
       }
     } else {
+      const hasRow = (run: RunFacts) =>
+        run.hostUsage?.rows.some((entry) => entry.role === role) === true;
+
+      // NOTE: A missing subagent row is a gap only when the host read failed; a successful read that found no subagent is not.
       if (
-        runs.some(
-          (run) =>
-            (role === "host" && run.hostUsage?.unavailable !== undefined) ||
-            run.hostUsage?.rows.some((entry) => entry.role === role) !== true
+        runs.some((run) =>
+          role === "host"
+            ? hostReadFailed(run) || !hasRow(run)
+            : hostReadFailed(run) && !hasRow(run)
         )
       ) {
         gaps.add(
@@ -732,10 +928,6 @@ export const costCoverage = (
 
       if (role === "host" && otherHostThreads) {
         gaps.add("other host threads unmeasured");
-      }
-
-      if (role === "subagent" && observedLength > 0) {
-        gaps.add("total subagent coverage unknown");
       }
 
       for (const run of runs) {
@@ -772,7 +964,7 @@ export const costCoverage = (
     }
 
     if (role !== "delegate" && observedLength > 0) {
-      notes.unshift(`${num(observedLength)} observed rows`);
+      notes.unshift(`${num(observedLength)} usage groups`);
     }
 
     if (role === "host") {
@@ -799,7 +991,7 @@ export const costCoverage = (
         )
       : null;
 
-    const gaps = roleGapsOf(role, observed.length);
+    const gaps = roleGapsOf(role);
 
     if (gaps.size > 0) {
       partial = true;
@@ -923,22 +1115,24 @@ const largestRemainder = (exact: readonly number[]) => {
   return parts;
 };
 
+// NOTE: A zero total makes each shareable group's share a measured zero (`n/a`); the rest keep `—`.
 const computeShares = (
   groups: readonly { cost: Cost; tokens: number; hasUsage: boolean }[]
-) => {
+): (number | typeof NA | null)[] => {
   const hasPriced = groups.some((g) => g.cost.priced);
+
+  const isShareable = (g: (typeof groups)[number]) =>
+    hasPriced ? g.cost.priced : g.hasUsage;
 
   const total = hasPriced
     ? groups.filter((g) => g.cost.priced).reduce((n, g) => n + midOf(g.cost), 0)
     : groups.reduce((n, g) => n + g.tokens, 0);
 
   if (total === 0) {
-    return groups.map(() => null);
+    return groups.map((g) => (isShareable(g) ? NA : null));
   }
 
-  const shareable = groups.flatMap((g, i) =>
-    (hasPriced ? g.cost.priced : g.hasUsage) ? [i] : []
-  );
+  const shareable = groups.flatMap((g, i) => (isShareable(g) ? [i] : []));
 
   const parts = largestRemainder(
     shareable.map((i) => {
@@ -1024,7 +1218,7 @@ const costDrivers = (units: readonly Unit[]) => {
   const totalTokens = all.reduce((n, g) => n + g.tokens, 0);
 
   if (!hasPriced && totalTokens === 0) {
-    return ["## Cost drivers", "", "No priced cost or billed tokens.", ""];
+    return ["## Cost drivers", "", "No priced cost or tokens.", ""];
   }
 
   const byTokens = (a: (typeof all)[number], b: (typeof all)[number]) =>
@@ -1055,10 +1249,10 @@ const costDrivers = (units: readonly Unit[]) => {
     display.push({
       key: "\u00FF",
       stage: label,
-      platform: DASH,
-      role: DASH,
-      model: DASH,
-      effort: DASH,
+      platform: NA,
+      role: NA,
+      model: NA,
+      effort: NA,
       configured: false,
       units: rest.flatMap((g) => g.units),
       tokens: rest.reduce((n, g) => n + g.tokens, 0),
@@ -1070,8 +1264,8 @@ const costDrivers = (units: readonly Unit[]) => {
 
   const shares = computeShares(display);
 
-  const evidence = (own: readonly Unit[]) =>
-    [...knownSourceNotes(own), ...rateNotes(own)].join(", ") || DASH;
+  const sourceNotes = (own: readonly Unit[]) =>
+    [...knownSourceNotes(own), ...rateNotes(own)].join(", ") || "none";
 
   const rows = display.map((g, idx) =>
     row([
@@ -1084,8 +1278,8 @@ const costDrivers = (units: readonly Unit[]) => {
       shareBar(shares[idx] ?? null),
       g.hasUsage ? num(g.tokens) : DASH,
       cacheHitOf(g.units),
-      num(allDefinedSum(g.units.map((u) => u.usage?.turns))),
-      evidence(g.units),
+      countText(countOf(g.units.map((u) => u.usage?.turns))),
+      sourceNotes(g.units),
     ])
   );
 
@@ -1102,10 +1296,10 @@ const costDrivers = (units: readonly Unit[]) => {
       "Effort",
       ":Cost",
       "Share",
-      ":Billed tokens",
+      ":Tokens (all classes)",
       ":Cache hit",
       ":LLM turns",
-      "Evidence",
+      "Source and rate notes",
     ]),
     ...rows,
     ...(note === undefined || note === "" ? [] : ["", note]),
@@ -1163,19 +1357,12 @@ const registerResponse = (
 
 const responseEvidence = (runs: readonly RunFacts[]) => {
   const rows: ResponseEvidence[] = [];
-  const unknownScopes = new Set<string>();
 
+  // NOTE: Each gap unit (a run's host or subagent read, one launch without responses) is its own row; a gap-only group still prints `—`.
   const unknown = (
     role: ResponseEvidence["role"],
     stage: ResponseEvidence["stage"] = "unattributed"
   ) => {
-    const scope = `${role}|${stage}`;
-
-    if (unknownScopes.has(scope)) {
-      return;
-    }
-
-    unknownScopes.add(scope);
     rows.push({ role, stage, basis: "unavailable", coverage: "unknown" });
   };
 
@@ -1194,9 +1381,12 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
       markUnknown("host");
     }
 
+    // NOTE: A run whose host read succeeded with no subagent usage has no subagent gap, so it gets no unknown row.
     if (
-      !host.some((entry) => entry.role === "subagent") ||
-      Object.keys(run.hostUsage?.notes?.subagent ?? {}).length
+      subagentGap(run) ||
+      (run.hostUsage?.rows.some((entry) => entry.role === "subagent") ===
+        true &&
+        !host.some((entry) => entry.role === "subagent"))
     ) {
       markUnknown("subagent");
     }
@@ -1276,8 +1466,11 @@ const responseTotals = (rows: readonly ResponseEvidence[]) => {
   const matchedUncachedInput =
     sum(matched.map((entry) => entry.uncachedInput)) ?? null;
 
-  const toolCalls = allDefinedSum(rows.map((entry) => entry.toolCalls)) ?? null;
-  const toolTurns = allDefinedSum(rows.map((entry) => entry.toolTurns)) ?? null;
+  const toolCalls =
+    exactOf(countOf(rows.map((entry) => entry.toolCalls))) ?? null;
+
+  const toolTurns =
+    exactOf(countOf(rows.map((entry) => entry.toolTurns))) ?? null;
 
   let responseCoverage: ResponseCoverage = "partial";
 
@@ -1307,7 +1500,7 @@ const responseTotals = (rows: readonly ResponseEvidence[]) => {
   };
 };
 
-const groupResponses = (
+const groupResponseRows = (
   rows: readonly ResponseEvidence[],
   agentDetail: boolean
 ) => {
@@ -1338,10 +1531,32 @@ const groupResponses = (
       role,
       basis,
       ...opt("agent", agent === undefined || agent === "" ? undefined : agent),
-      ...responseTotals(entries),
+      entries,
     };
   });
 };
+
+const groupResponses = (
+  rows: readonly ResponseEvidence[],
+  agentDetail: boolean
+) =>
+  groupResponseRows(rows, agentDetail).map(({ entries, ...group }) => ({
+    ...group,
+    ...responseTotals(entries),
+  }));
+
+/** The rendered response groups: the stored totals, with each count as a count value over the group's rows. */
+const responseTableGroups = (
+  rows: readonly ResponseEvidence[],
+  agentDetail: boolean
+) =>
+  groupResponseRows(rows, agentDetail).map(({ entries, ...group }) => ({
+    ...group,
+    ...responseTotals(entries),
+    observed: countOf(entries.map((entry) => entry.observed)),
+    toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
+    toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
+  }));
 
 const failureCauses = new Set([
   "quota",
@@ -1731,15 +1946,17 @@ type PhaseRow = Foldable & {
 
 const observedNumber = (n: number | null) => (n === null ? DASH : num(n));
 
-const responseCells = (entry: ReturnType<typeof responseTotals>) => [
-  observedNumber(entry.observed),
+const responseCells = (
+  entry: ReturnType<typeof responseTableGroups>[number]
+) => [
+  countText(entry.observed),
   entry.coverage === "unknown" ? "unavailable" : entry.coverage,
   observedNumber(entry.matchedObserved),
   observedNumber(entry.matchedUncachedInput),
   entry.uncachedInputPerResponse === null
     ? DASH
     : entry.uncachedInputPerResponse.toFixed(2),
-  toolCell(entry.toolCalls ?? undefined, entry.toolTurns ?? undefined),
+  toolCellOf(entry.toolCalls, entry.toolTurns),
 ];
 
 const overviewPhase = (p: PhaseFacts) => {
@@ -1765,19 +1982,6 @@ const sampleCells = (samples: UsageSample[]) => {
     ...tokenCells(t),
     t?.reasoning === undefined ? DASH : num(t.reasoning),
   ];
-};
-
-const aggTurns = (
-  vals: readonly (number | undefined)[],
-  forcePartial = false
-) => {
-  const total = sum(vals);
-
-  if (total === undefined) {
-    return DASH;
-  }
-
-  return `${num(total)}${forcePartial || vals.some((v) => v === undefined) ? " partial" : ""}`;
 };
 
 const roundTimingLines = (
@@ -1843,6 +2047,26 @@ const roundTimingLines = (
   lines.push("");
 
   return lines;
+};
+
+/** Cost per accepted finding: `0 accepted` without an accepted finding, `n/a` for a tool row, and `—` without a priced total. */
+const costPerAcceptedOf = (
+  accepted: number,
+  isToolRow: boolean,
+  totalCost: Cost,
+  costPartial: string
+) => {
+  if (accepted === 0) {
+    return "0 accepted";
+  }
+
+  if (isToolRow) {
+    return NA;
+  }
+
+  return totalCost.priced
+    ? `${formatCost({ ...totalCost, low: totalCost.low / accepted, high: totalCost.high / accepted })}${costPartial}`
+    : DASH;
 };
 
 // oxlint-disable-next-line eslint/complexity -- section assembly branches per run phase shape, fault presence, and unit-row coverage.
@@ -2234,6 +2458,7 @@ const buildSections = (
     const key = [entry.kind, entry.provider, entry.model ?? ""].join("\0");
     const units = yieldUnits.get(key) ?? [];
     const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
+    const isToolRow = entry.kind === "tool";
 
     const partial =
       entry.measured < entry.launched ||
@@ -2247,15 +2472,17 @@ const buildSections = (
         ? " partial"
         : "");
 
-    const costCell = `${formatCost(totalCost)}${totalCost.priced ? costPartial : ""}`;
+    // A tool row has no launch and no cost, so its cost cells have no meaning.
+    const costCell = isToolRow
+      ? NA
+      : `${formatCost(totalCost)}${totalCost.priced ? costPartial : ""}`;
 
-    let costPerAccepted = "0 accepted";
-
-    if (entry.accepted !== 0) {
-      costPerAccepted = totalCost.priced
-        ? `${formatCost({ ...totalCost, low: totalCost.low / entry.accepted, high: totalCost.high / entry.accepted })}${costPartial}`
-        : DASH;
-    }
+    const costPerAccepted = costPerAcceptedOf(
+      entry.accepted,
+      isToolRow,
+      totalCost,
+      costPartial
+    );
 
     const models = [
       ...new Set(
@@ -2278,14 +2505,14 @@ const buildSections = (
         ...(entry.priorLaunches !== undefined && entry.priorLaunches !== 0
           ? [`${entry.priorLaunches} prior-generation launches excluded`]
           : []),
-      ].join(", ") || DASH;
+      ].join(", ") || "none";
 
     let model = entry.model ?? DASH;
 
     if (entry.kind === "native") {
       model = "native";
-    } else if (entry.kind === "tool") {
-      model = DASH;
+    } else if (isToolRow) {
+      model = NA;
     }
 
     const msc = `${entry.raised.MUST}/${entry.raised.SHOULD}/${entry.raised.CONSIDER}`;
@@ -2326,8 +2553,8 @@ const buildSections = (
     totalRounds: number;
     spanText: string;
     hostTurns?: number;
-    revTurns?: number;
-    revPartial: boolean;
+    reviewerTurns?: number;
+    reviewerTurnsUnmeasured?: number;
     accepted?: number;
     rejected?: number;
     recurring?: number;
@@ -2405,8 +2632,8 @@ const buildSections = (
           totalRounds,
           spanText,
           ...opt("hostTurns", wl?.hostTurns),
-          ...opt("revTurns", wl?.reviewerTurns),
-          revPartial: Boolean(wl?.reviewerTurnsPartial),
+          ...opt("reviewerTurns", wl?.reviewerTurns),
+          ...opt("reviewerTurnsUnmeasured", wl?.reviewerTurnsUnmeasured),
           ...opt("accepted", rev?.accepted),
           ...opt("rejected", rev?.rejected),
           ...opt("recurring", rev?.recurring),
@@ -2442,9 +2669,7 @@ const buildSections = (
         `${e.round}/${e.totalRounds}`,
         e.spanText,
         e.hostTurns === undefined ? DASH : num(e.hostTurns),
-        e.revTurns === undefined
-          ? DASH
-          : `${num(e.revTurns)}${e.revPartial ? " partial" : ""}`,
+        countText(reviewerCountOf([e])),
         e.accepted === undefined ? DASH : num(e.accepted),
         e.rejected === undefined ? DASH : num(e.rejected),
         e.recurring === undefined ? DASH : num(e.recurring),
@@ -2462,10 +2687,7 @@ const buildSections = (
     if (roundEntries.length) {
       const kept = healthRows.slice(0, fold.health);
       out.push(
-        `- ${plural(reviewKeys.size, "review")} · ${plural(roundEntries.length, "round")} · Host turns ${aggTurns(roundEntries.map((e) => e.hostTurns))} · Reviewer turns ${aggTurns(
-          roundEntries.map((e) => e.revTurns),
-          roundEntries.some((e) => e.revPartial)
-        )}`,
+        `- ${plural(reviewKeys.size, "review")} · ${plural(roundEntries.length, "round")} · Host turns ${countText(countOf(roundEntries.map((e) => e.hostTurns)))} · Reviewer turns ${countText(reviewerCountOf(roundEntries))}`,
         ...pastCapBullets,
         ...choiceBullets,
         "",
@@ -2555,7 +2777,7 @@ const buildSections = (
     return [...out, ""];
   };
 
-  const responseAgentRows = groupResponses(efficiency.responses, true);
+  const responseAgentRows = responseTableGroups(efficiency.responses, true);
 
   const tokenColumns = [
     ":Uncached input",
@@ -2633,7 +2855,7 @@ const buildSections = (
   ];
 
   const tier2Efficiency = (fold: Fold) => {
-    const { responseEvents, recovery } = efficiency;
+    const { recovery } = efficiency;
     const kept = responseAgentRows.slice(0, fold.responses);
     const showRecovery = fold.responses === undefined || fold.responses > 0;
 
@@ -2655,7 +2877,7 @@ const buildSections = (
       "### Context efficiency by stage and role",
       "",
       ...tableHeader(["Stage", "Role", ...responseColumns]),
-      ...responseEvents.byStageRole.map((entry) =>
+      ...responseTableGroups(efficiency.responses, false).map((entry) =>
         row([entry.stage, entry.role, entry.basis, ...responseCells(entry)])
       ),
       "",
@@ -2690,6 +2912,8 @@ const buildSections = (
       "<summary>Execution & review detail (phases, per-slot timing, and workload)</summary>",
       "",
       "### Phases",
+      "",
+      "Host and subagent cost is attributed to a phase by time; delegate cost and every token column use the recorded delegate phase.",
       "",
       ...tableHeader([
         ...(singleRun ? [] : ["Run"]),
@@ -2777,9 +3001,7 @@ const buildSections = (
                 ? num(round.hostTokens)
                 : DASH,
               round.hostTurns === undefined ? DASH : num(round.hostTurns),
-              round.reviewerTurns === undefined
-                ? DASH
-                : `${num(round.reviewerTurns)}${round.reviewerTurnsPartial ? " partial" : ""}`,
+              countText(reviewerCountOf([round])),
             ])
           ),
         "",
@@ -3078,30 +3300,6 @@ const recoveryLines = (runs: readonly RunFacts[]) => {
 
 const isGrounding = (o: RetroObservation) => o.id.startsWith("grounding-");
 
-const hasCompleteHost = (r: RunFacts) =>
-  Boolean(
-    r.hostUsage &&
-    !r.hostUsage.unavailable &&
-    !Object.keys(r.hostUsage.notes?.host ?? {}).length &&
-    r.hostUsage.rows.some((entry) => entry.role === "host")
-  );
-
-const hasCompleteSubagents = (r: RunFacts) =>
-  !Object.keys(r.hostUsage?.notes?.subagent ?? {}).length;
-
-const hasCompleteUser = (r: RunFacts) =>
-  Boolean(
-    r.hostUsage &&
-    !r.hostUsage.unavailable &&
-    !Object.keys(r.hostUsage.notes?.host ?? {}).length &&
-    r.hostUsage.userTurns !== undefined
-  );
-
-const qualify = (text: string, isPartial: boolean, isLimited: boolean) =>
-  text === DASH
-    ? DASH
-    : `${text}${isPartial || isLimited ? ` (${[isPartial ? "partial" : "", isLimited ? "limited" : ""].filter(Boolean).join(", ")})` : ""}`;
-
 const fitsReport = (text: string) =>
   Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes;
 
@@ -3174,9 +3372,32 @@ export const renderDiagnostics = (
   const runUnits = runs.map((run) => unitsOf(run, pricer));
   const allUnits = runUnits.flat();
 
-  const allTurnRows = runs.flatMap((run, idx) =>
+  const turnRowsByRun = runs.map((run, idx) =>
     turnRowsOf(run, defined(runUnits[idx]))
   );
+
+  const allTurnRows = turnRowsByRun.flat();
+
+  // A role gap of a run is one extra unmeasured unit of its role; a stage takes it only where the run has a turn row of that role.
+  const summaryGapUnits = runs.reduce(
+    (n, run) => n + gapRolesOf(run).length,
+    0
+  );
+
+  const roleGapUnits = (role: string) =>
+    runs.filter((run) => gapRolesOf(run).includes(role)).length;
+
+  const stageGapUnits = (stage: string) =>
+    runs.reduce(
+      (n, run, idx) =>
+        n +
+        gapRolesOf(run).filter((role) =>
+          defined(turnRowsByRun[idx]).some(
+            (turnRow) => turnRow.stage === stage && turnRow.role === role
+          )
+        ).length,
+      0
+    );
 
   const {
     total,
@@ -3271,22 +3492,19 @@ export const renderDiagnostics = (
   const efficiency = efficiencyOf(runs, pricer);
   const { recovery } = efficiency;
 
-  const hostTurnsComplete =
-    runs.every(hasCompleteHost) && runs.every(hasCompleteSubagents);
+  const anyHostGap = runs.some(hostGap);
+  const anySubagentGap = runs.some(subagentGap);
+  const hostTurnsComplete = !anyHostGap && !anySubagentGap;
 
-  const userTurnsTotal = allDefinedSum(
+  const userTurnsTotal = countOf(
     runs.map((r) => (hasCompleteUser(r) ? r.hostUsage?.userTurns : undefined))
   );
 
-  const llmTurnsTotal = allDefinedSum(allTurnRows.map((r) => r.usage?.turns));
-
-  const toolCallsTotal = allDefinedSum(
-    allTurnRows.map((r) => r.usage?.toolCalls)
-  );
-
-  const toolTurnsTotal = allDefinedSum(
-    allTurnRows.map((r) => r.usage?.toolTurns)
-  );
+  const {
+    llmTurns: llmTurnsTotal,
+    toolCalls: toolCallsTotal,
+    toolTurns: toolTurnsTotal,
+  } = usageCountsOf(allTurnRows, summaryGapUnits);
 
   const summaryLimited = allTurnRows.some((r) => r.limited === true);
 
@@ -3317,7 +3535,7 @@ export const renderDiagnostics = (
     toolkitCallsText = `Review-window toolkit calls ${num(sum(workloadCalls))} (excl. report/diagnostics)`;
   }
 
-  const subagentCountTotal = allDefinedSum(
+  const subagentCountTotal = countOf(
     runs.map((r) => r.hostUsage?.subagentCount)
   );
 
@@ -3333,9 +3551,13 @@ export const renderDiagnostics = (
     ? `${formatCost({ ...recovery.wasteCost, priced: true, reasons: new Set() })}${recovery.wasteCost.partial ? " (partial)" : ""}`
     : DASH;
 
+  // A priced total of 0 makes the share a measured zero; no waste cost or no priced total leaves no share.
+  const noShareText =
+    recovery.wasteCost && total.priced && midOf(total) === 0 ? NA : DASH;
+
   const wasteShareText =
     recovery.wasteShare === null
-      ? DASH
+      ? noShareText
       : `${pct(recovery.wasteShare)}${recovery.wastePartial ? " (partial)" : ""}`;
 
   const warnings: string[] = [];
@@ -3375,9 +3597,6 @@ export const renderDiagnostics = (
   }
 
   // Role table (reconciles Summary & Stage via allTurnRows)
-  const allHostComplete = runs.every(hasCompleteHost);
-  const allSubagentsComplete = runs.every(hasCompleteSubagents);
-
   const roleGroups = ROLE_KEYS.map((role) => {
     const tRows = allTurnRows.filter((r) => r.role === role);
     const rUnits = allUnits.filter((u) => u.role === role);
@@ -3389,8 +3608,8 @@ export const renderDiagnostics = (
     ];
 
     const rPartial =
-      (role === "host" && !allHostComplete) ||
-      (role === "subagent" && !allSubagentsComplete);
+      (role === "host" && anyHostGap) ||
+      (role === "subagent" && anySubagentGap);
 
     return {
       role,
@@ -3398,11 +3617,10 @@ export const renderDiagnostics = (
       cost: meta.cost,
       tokens: meta.tokens ?? 0,
       hasUsage: meta.tokens !== null,
+      cacheReadShare: cacheReadShareOf(rUnits, meta.tokens, rPartial),
       cacheHit: cacheHitOf(rUnits, rPartial),
-      userTurns: role === "host" ? userTurnsTotal : undefined,
-      llmTurns: allDefinedSum(tRows.map((r) => r.usage?.turns)),
-      toolCalls: allDefinedSum(tRows.map((r) => r.usage?.toolCalls)),
-      toolTurns: allDefinedSum(tRows.map((r) => r.usage?.toolTurns)),
+      userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
+      ...usageCountsOf(tRows, roleGapUnits(role)),
       coverage: cov.join(", ") || "no recorded launches",
     };
   });
@@ -3435,10 +3653,10 @@ export const renderDiagnostics = (
       0
     );
 
-    const uByStage =
+    const userTurns =
       stage === DASH
-        ? undefined
-        : allDefinedSum(
+        ? UNAVAILABLE_COUNT
+        : countOf(
             runs.map((r) =>
               hasCompleteUser(r)
                 ? ((hostStage && r.hostUsage?.userTurnsByStage?.[hostStage]) ??
@@ -3447,14 +3665,11 @@ export const renderDiagnostics = (
             )
           );
 
-    const llm = allDefinedSum(tRows.map((r) => r.usage?.turns));
-    const tc = allDefinedSum(tRows.map((r) => r.usage?.toolCalls));
-    const tt = allDefinedSum(tRows.map((r) => r.usage?.toolTurns));
     const stLimited = tRows.some((r) => r.limited === true);
 
     const stPartial =
-      (sUnits.some((u) => u.role === "host") && !allHostComplete) ||
-      (sUnits.some((u) => u.role === "subagent") && !allSubagentsComplete);
+      (sUnits.some((u) => u.role === "host") && anyHostGap) ||
+      (sUnits.some((u) => u.role === "subagent") && anySubagentGap);
 
     return {
       stage,
@@ -3462,9 +3677,9 @@ export const renderDiagnostics = (
       tokens,
       hasUsage: obs.length > 0,
       cacheHit: cacheHitOf(sUnits, stPartial),
-      userTurns: num(uByStage),
-      llmTurns: qualify(num(llm), stPartial, stLimited),
-      toolText: qualify(toolCell(tc, tt), stPartial, stLimited),
+      userTurns,
+      ...usageCountsOf(tRows, stageGapUnits(stage)),
+      limited: stLimited,
     };
   });
 
@@ -3473,51 +3688,77 @@ export const renderDiagnostics = (
   const summaryColumns = [
     "Share",
     ":Cost",
-    ":Billed tokens",
+    ":Tokens (all classes)",
     ":Cache hit",
     ":User turns",
     ":LLM turns",
     ":Tool calls (tool turns)",
   ];
 
-  const lead = [
+  const roleColumns = [
+    ...summaryColumns.slice(0, 3),
+    ":Cache-read share",
+    ...summaryColumns.slice(3),
+  ];
+
+  const leadHead = [
     "# Dispatch diagnostics",
     "",
     "Review before sharing: dispatch-owned data only (no source, objective, paths, identities); fixes unverified.",
     "",
-    "`—` unavailable · `~` USD estimate · bars show cost-midpoint share (or tokens if unpriced).",
+    "`—` unavailable · `n/a` not applicable · `≥` lower bound · `~` USD estimate · bars show cost-midpoint share (or tokens if unpriced).",
     "",
     "## Summary",
     "",
-    `- Runs: ${runs.length} · Host: ${hosts.join(", ") || DASH} · OS: ${unique(runs.map((run) => run.os ?? DASH))} · Measured duration: ${formatDuration(sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))))}`,
+    `- Runs: ${runs.length} · Host: ${hosts.join(", ") || DASH} · OS: ${unique(runs.map((run) => run.os ?? DASH))} · Capture span: ${captureSpanText(runs)} · Toolkit time: ${formatDuration(sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))))}`,
     `- Estimated cost ${pricer ? formatCost(total) : "not estimated (rate table unavailable)"}${total.priced && scope.partial ? " (partial)" : ""} · priced ${priced} · unpriced ${unpriced} · Cache hit: ${cacheHitOf(allUnits, !hostTurnsComplete)}`,
-    `- Turns: User ${num(userTurnsTotal)} · LLM ${qualify(num(llmTurnsTotal), !hostTurnsComplete, summaryLimited)} · Tool calls ${qualify(toolCell(toolCallsTotal, toolTurnsTotal), !hostTurnsComplete, summaryLimited)} · ${toolkitCallsText}`,
-    `- Subagents: ${num(subagentCountTotal)} · max depth ${num(maxSubagentDepthTotal)}`,
+    `- Turns: User ${countText(userTurnsTotal)} · LLM ${countText(llmTurnsTotal, summaryLimited)} · Tool calls ${toolCellOf(toolCallsTotal, toolTurnsTotal, summaryLimited)} · ${toolkitCallsText}`,
+    `- Subagents: ${countText(subagentCountTotal)} · max depth ${num(maxSubagentDepthTotal)}`,
+  ];
+
+  // Top findings sit in the Summary after the Subagents bullet; `keep` is the number of findings the report keeps.
+  const topFindingsLines = (keep: number) =>
+    keep === 0
+      ? []
+      : [
+          `- Top findings: ${findings
+            .slice(0, Math.min(keep, 3))
+            .map((f, i) => `${i + 1}. ${summaryLine(f)}`)
+            .join("; ")}`,
+        ];
+
+  const termsLines = [
+    "Terms:",
+    "- Capture span: earliest capture start to latest recorded end, across runs; it includes the time between toolkit calls. `≥` marks a capture with no recorded end. Toolkit time: the sum of phase wall times, so overlapping phases add up.",
+    "- Tokens (all classes): input, output, cache-read and cache-write tokens, plus reasoning tokens where the platform bills them apart. Cache-read share: cache-read tokens ÷ Tokens (all classes) of the role. Cache hit: cache-read tokens ÷ (input + cache-read + cache-write) of the units that report cache counters.",
+    "- Tool calls: each tool invocation. Tool turns: LLM turns that called at least one tool.",
+    "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
+    "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
+    "- `none`: a notes cell with no source or rate note.",
+    "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read counts in each row it can lower; a lower-bound capture span states no count.",
+  ];
+
+  const leadTail = [
     ...recoveryLines(runs),
-    `- Waste / recovery: ${wasteCostText} (${wasteShareText}) · extra ${recovery.extraLaunches ?? DASH} · superseded ${recovery.reworkLaunches ?? DASH} · nudge ${recovery.nudges ?? DASH} · wrap-up ${recovery.wrapUps ?? DASH} · writer relaunches ${recovery.writerRelaunches ?? DASH}`,
+    `- Waste / recovery: ${wasteCostText} · share ${wasteShareText} · extra ${recovery.extraLaunches ?? DASH} · superseded ${recovery.reworkLaunches ?? DASH} · nudge ${recovery.nudges ?? DASH} · wrap-up ${recovery.wrapUps ?? DASH} · writer relaunches ${recovery.writerRelaunches ?? DASH}`,
     ...warnings,
     "",
-    ...(findings.length > 3
-      ? [
-          "Top findings:",
-          "",
-          ...findings.slice(0, 3).map((f, i) => `${i + 1}. ${summaryLine(f)}`),
-          "",
-        ]
-      : []),
+    ...termsLines,
+    "",
     "### Spend & Turns by Role",
     "",
-    ...tableHeader(["Role", ...summaryColumns, "Coverage"]),
+    ...tableHeader(["Role", ...roleColumns, "Coverage"]),
     ...roleGroups.map((g, i) =>
       row([
         g.label,
         shareBar(roleShares[i] ?? null),
         formatCost(g.cost),
         g.hasUsage ? num(g.tokens) : DASH,
+        g.cacheReadShare,
         g.cacheHit,
-        num(g.userTurns),
-        num(g.llmTurns),
-        toolCell(g.toolCalls, g.toolTurns),
+        countText(g.userTurns),
+        countText(g.llmTurns),
+        toolCellOf(g.toolCalls, g.toolTurns),
         g.coverage,
       ])
     ),
@@ -3527,7 +3768,7 @@ export const renderDiagnostics = (
     ...(hostTurnsComplete
       ? []
       : [
-          "Stage uses observed rows. Summary flags missing host/subagent data.",
+          "Stage totals use measured usage groups. The Summary flags missing host or subagent data.",
           "",
         ]),
     ...tableHeader(["Stage", ...summaryColumns]),
@@ -3539,12 +3780,12 @@ export const renderDiagnostics = (
             formatCost(g.cost),
             g.hasUsage ? num(g.tokens) : DASH,
             g.cacheHit,
-            g.userTurns,
-            g.llmTurns,
-            g.toolText,
+            countText(g.userTurns),
+            countText(g.llmTurns, g.limited),
+            toolCellOf(g.toolCalls, g.toolTurns, g.limited),
           ])
         )
-      : [row(new Array<string>(8).fill(DASH))]),
+      : [row(new Array<string>(8).fill(NA))]),
     "",
     ...verificationLine(runs),
     ...costDrivers(allUnits),
@@ -3598,7 +3839,9 @@ export const renderDiagnostics = (
 
   const assemble = (withAppendix: boolean, keep: number, fold: Fold = {}) =>
     [
-      ...lead,
+      ...leadHead,
+      ...topFindingsLines(keep),
+      ...leadTail,
       ...sections.reviewHealth(fold),
       ...sections.groundingLines(),
       ...findingLines(keep),

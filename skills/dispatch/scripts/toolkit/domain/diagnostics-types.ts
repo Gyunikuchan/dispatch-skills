@@ -209,7 +209,8 @@ export interface RoundWorkload {
   hostTokens?: number;
   hostTurns?: number;
   reviewerTurns?: number;
-  reviewerTurnsPartial?: true;
+  /** Reviewer launches without a turn count; a native slot counts as one. */
+  reviewerTurnsUnmeasured?: number;
   kind?: ReviewKind;
 }
 
@@ -301,6 +302,8 @@ export interface RunFacts {
     end?: number;
     storageFailed?: number;
   };
+  /** Epoch milliseconds from the earliest capture start to the latest recorded end; `lowerBound` when the latest-started capture has no end. */
+  captureSpan?: { start: number; end: number; lowerBound?: true };
   retroState?:
     | "missing"
     | "unreadable"
@@ -425,3 +428,13 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
 ]);
 
 export const DASH = "—";
+
+/** Marks a visible cell with no meaning, unlike `DASH`, which marks a value that was not measured. */
+export const NA = "n/a";
+
+/** A turn or tool-call total: a sum over units, a lower bound over units with no value, or no value. */
+export type CountValue =
+  | { state: "exact"; value: number }
+  | { state: "lowerBound"; value: number; unmeasured: number }
+  | { state: "unavailable" }
+  | { state: "notApplicable" };

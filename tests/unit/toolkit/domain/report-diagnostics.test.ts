@@ -11,6 +11,7 @@ import {
   CATEGORIES,
   COMPONENTS,
   DIAGNOSTIC_LIMITS,
+  efficiencyOf,
   formatDuration,
   heuristics,
   normalizeUsage,
@@ -459,12 +460,14 @@ test("diagnostics report: renders duration, token, and estimate columns with una
   );
   assert.match(
     text,
-    /^- Runs: 1 · Host: claude · OS: windows · Measured duration: 1h 2m 3s$/mu
+    /^- Runs: 1 · Host: claude · OS: windows · Capture span: — · Toolkit time: 1h 2m 3s$/mu
   );
   assert.match(text, /\| Input \| Cache read \| Cache write \| Output \|/u);
   assert.ok(text.includes("| 1 | 1,000 | 2,000 | 300 | 40 | 1/1 |"), text);
   assert.ok(
-    text.includes("| CLI delegates | ██████████ 100% | — | 3,340 | 61% |"),
+    text.includes(
+      "| CLI delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
+    ),
     text
   );
 
@@ -522,7 +525,9 @@ test("diagnostics report: renders duration, token, and estimate columns with una
   ]);
 
   assert.ok(
-    legacy.includes("| CLI delegates | ██████████ 100% | — | 3,340 | 61% |"),
+    legacy.includes(
+      "| CLI delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
+    ),
     legacy
   );
   assert.doesNotMatch(legacy, /Estimated, excluded from measured totals/u);
@@ -2492,7 +2497,7 @@ const multiRoundFixture = () => {
   });
 };
 
-test("3-tier executive layout renders visible dashboard, 4 labeled details blocks, and omits Top findings when <= 3", () => {
+test("3-tier executive layout renders visible dashboard and 4 labeled details blocks, and shows Top findings only when findings exist", () => {
   const pricer = testPricer();
   const { text } = renderDiagnostics([multiRoundFixture()], pricer);
   const firstDetails = text.indexOf("<details>");
@@ -2553,8 +2558,298 @@ test("3-tier executive layout renders visible dashboard, 4 labeled details block
 
   assert.match(
     manyFindings.slice(0, manyFindings.indexOf("<details>")),
-    /Top findings:/u
+    /^- Top findings: 1\. /mu
   );
+});
+
+const findingObservations = (count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    observation({
+      id: `o${index + 1}`,
+      evidence: `Evidence sentence ${index + 1} is unique.`,
+    })
+  );
+
+const topFindingsBullets = (text: string) =>
+  text.split("\n").filter((line) => line.startsWith("- Top findings: "));
+
+const findingNumbersOf = (text: string) =>
+  [
+    ...text
+      .slice(text.indexOf("## Findings"))
+      .matchAll(/^### (?<number>\d+)\. /gmu),
+  ].map((match) => defined(match.groups?.["number"]));
+
+const bulletNumbersOf = (bullet: string) =>
+  [...bullet.matchAll(/(?:: |; )(?<number>\d+)\. /gu)].map((match) =>
+    defined(match.groups?.["number"])
+  );
+
+const roleCells = (text: string, label: string) =>
+  defined(text.split("### Spend & Turns by Role")[1])
+    .split("\n")
+    .find((line) => line.startsWith(`| ${label} |`))
+    ?.split(" | ") ?? [];
+
+test("top findings: one bullet names the first three findings by their Findings numbers", () => {
+  const pricer = testPricer();
+
+  for (const count of [1, 3, 5]) {
+    const { text } = renderDiagnostics(
+      [facts({ observations: findingObservations(count) })],
+      pricer
+    );
+
+    const bullets = topFindingsBullets(text);
+
+    assert.equal(bullets.length, 1, `${count} findings`);
+    assert.deepEqual(
+      bulletNumbersOf(defined(bullets[0])),
+      findingNumbersOf(text).slice(0, Math.min(count, 3))
+    );
+  }
+});
+
+test("top findings: the bullet carries no evidence, so each evidence sentence appears once in the visible sections", () => {
+  const { text } = renderDiagnostics(
+    [facts({ observations: findingObservations(5) })],
+    testPricer()
+  );
+
+  const visible = text.slice(0, text.indexOf("<details>"));
+
+  for (let index = 1; index <= 5; index += 1) {
+    const sentence = `Evidence sentence ${index} is unique.`;
+
+    assert.equal(visible.split(sentence).length - 1, 1, sentence);
+  }
+});
+
+test("top findings: the third finding is named within the first 30 lines of a report with a recovery group and every Summary warning", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      observations: findingObservations(5),
+      hosts: ["claude", "codex"],
+      collection: { completed: 1, corrupt: 1 },
+      recoverySelections: [
+        {
+          ref: "r1",
+          review: "code-integration" as const,
+          targetHash: "a".repeat(64),
+          round: 1,
+          generation: 1,
+        },
+      ],
+      recoveryExecutions: [
+        { ref: "r1", reused: 0, launched: 1, unresolved: 0 },
+      ],
+      retroState: "malformed",
+    }),
+  ]);
+
+  const lines = text.split("\n");
+
+  const bulletIndex = lines.findIndex((line) =>
+    line.startsWith("- Top findings: ")
+  );
+
+  assert.ok(bulletIndex !== -1 && bulletIndex < 30, `bullet at ${bulletIndex}`);
+  assert.match(defined(lines[bulletIndex]), /; 3\. [^;]*\(host retro\)$/u);
+  assert.match(text.slice(0, text.indexOf("<details>")), /Retro warning/u);
+});
+
+test("top findings: a compacted report lists only its kept findings, and no bullet when none is kept", () => {
+  const runs = Array.from({ length: 12 }, () =>
+    facts({
+      observations: findingObservations(20).map((entry) => ({
+        ...entry,
+        evidence: "x".repeat(512),
+      })),
+    })
+  );
+
+  const { text } = renderDiagnostics(runs, testPricer());
+  const kept = findingNumbersOf(text).length;
+  const bullets = topFindingsBullets(text);
+
+  assert.match(text, /lower-severity findings? omitted/u);
+  assert.equal(bullets.length, kept > 0 ? 1 : 0);
+
+  if (kept > 0) {
+    assert.deepEqual(
+      bulletNumbersOf(defined(bullets[0])),
+      findingNumbersOf(text).slice(0, Math.min(kept, 3))
+    );
+  }
+});
+
+test("legend: the marker line defines every marker of the visible sections", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+
+  assert.ok(
+    text.includes(
+      "`—` unavailable · `n/a` not applicable · `≥` lower bound · `~` USD estimate · bars show cost-midpoint share (or tokens if unpriced)."
+    )
+  );
+});
+
+test("legend: the terms block defines each term between the Summary and the Role table", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+  const start = text.indexOf("Terms:");
+  const end = text.indexOf("### Spend & Turns by Role");
+
+  assert.ok(start > 0, "Terms line");
+
+  for (const term of [
+    "Capture span",
+    "Toolkit time",
+    "Tokens (all classes)",
+    "Cache-read share",
+    "Cache hit",
+    "Tool calls",
+    "Tool turns",
+    "Usage group",
+    "`session`",
+    "`stdout`",
+    "`stdout fallback`",
+    "`legacy source unknown`",
+    "`unmeasured`",
+    "`none`",
+    "`partial`",
+    "`limited`",
+    "Unmeasured unit",
+  ]) {
+    assert.ok(text.slice(start, end).includes(term), term);
+  }
+});
+
+test("legend: partial names the run measured gap, the reasons in the Coverage warning and Role table, and the costs or shares it marks", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+
+  assert.ok(
+    text.includes(
+      "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap."
+    )
+  );
+});
+
+test("legend: the headers name tokens, cache-read share and source and rate notes", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+
+  assert.match(
+    text,
+    /^\| Role \| Share \| Cost \| Tokens \(all classes\) \| Cache-read share \| Cache hit \|/mu
+  );
+  assert.match(
+    text,
+    /^\| Stage \| Share \| Cost \| Tokens \(all classes\) \| Cache hit \|/mu
+  );
+  assert.match(
+    text,
+    /^\| Stage \| Platform \| Role \| Model \| Effort \| Cost \| Share \| Tokens \(all classes\) \| Cache hit \| LLM turns \| Source and rate notes \|$/mu
+  );
+});
+
+test("legend: cache-read share is marked partial for a delegate role with an unmeasured launch and for a subagent role gap", () => {
+  const delegate = renderDiagnostics([
+    facts({
+      invocations: [
+        invocation({
+          usageSource: "session",
+          usage: { input: 1000, cacheRead: 1000, output: 100, turns: 2 },
+        }),
+        bare(),
+      ],
+    }),
+  ]).text;
+
+  assert.deepEqual(roleCells(delegate, "CLI delegates").slice(3, 6), [
+    "2,100",
+    "48% (partial)",
+    "50% (partial)",
+  ]);
+
+  const subagentGap = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        userTurns: 1,
+        userTurnsByStage: { "code review": 1 },
+        notes: { subagent: { "unparsed lines": 1 } },
+        rows: [
+          {
+            stage: "code review",
+            role: "subagent",
+            model: "claude-opus-5-5",
+            effort: null,
+            input: 1000,
+            cacheRead: 500,
+            output: 100,
+            turns: 2,
+          },
+        ],
+      },
+    }),
+  ]).text;
+
+  assert.deepEqual(roleCells(subagentGap, "Subagents").slice(3, 6), [
+    "1,600",
+    "31% (partial)",
+    "33% (partial)",
+  ]);
+});
+
+test("legend: cache-read share is a dash when no unit reports the counter and n/a for a zero token total", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        userTurns: 1,
+        userTurnsByStage: { "code review": 1 },
+        rows: [
+          {
+            stage: "code review",
+            role: "host",
+            model: "claude-opus-5-5",
+            effort: null,
+            input: 0,
+            output: 0,
+            turns: 1,
+          },
+        ],
+      },
+      invocations: [
+        invocation({
+          usageSource: "session",
+          usage: { input: 100, output: 10, turns: 1 },
+        }),
+      ],
+    }),
+  ]);
+
+  assert.deepEqual(roleCells(text, "Host").slice(3, 6), ["0", "n/a", "—"]);
+  assert.deepEqual(roleCells(text, "CLI delegates").slice(3, 6), [
+    "110",
+    "—",
+    "—",
+  ]);
+});
+
+test("legend: the Phases table states that host and subagent cost is attributed by time", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+
+  assert.ok(
+    text.includes(
+      "### Phases\n\nHost and subagent cost is attributed to a phase by time; delegate cost and every token column use the recorded delegate phase.\n\n| "
+    )
+  );
+});
+
+test("legend: the Role coverage counts usage groups instead of observed rows", () => {
+  const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
+
+  assert.match(text, /\d+ usage groups/u);
+  assert.doesNotMatch(text, /observed rows/u);
 });
 
 test("divergent cost vs token ranking uses priced midpoint bars, 1-block floor, 0% empty bar, and unpriced dash", () => {
@@ -2650,7 +2945,7 @@ test("Review health consolidates round timing and responder yield and omits empt
             hostTokens: 1000,
             hostTurns: 4,
             reviewerTurns: 3,
-            reviewerTurnsPartial: true,
+            reviewerTurnsUnmeasured: 1,
           },
         ],
         slotYield: [
@@ -2687,12 +2982,12 @@ test("Review health consolidates round timing and responder yield and omits empt
     defined(withReview.split("## Review health")[1]).split("\n## ")[0]
   );
 
-  assert.match(health, /3 partial/u);
+  assert.match(health, /Reviewer turns ≥3 \(1 unmeasured\)/u);
   assert.match(health, /1\/1\/1/u);
   assert.doesNotMatch(withReview, /### Review CLI attempt spans/u);
 });
 
-test("mixed undefined-turn units render dash via all-defined guard across Summary, Role, Stage, and Cost drivers", () => {
+test("mixed undefined-turn units render lower bounds across Summary, Role, Stage, and Cost drivers", () => {
   const pricer = testPricer();
 
   const { text } = renderDiagnostics(
@@ -2736,7 +3031,7 @@ test("mixed undefined-turn units render dash via all-defined guard across Summar
 
   assert.match(
     roleSection,
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \| — \| — \|/u
+    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\| — \| — \| n\/a \| ≥4 \(1 unmeasured\) \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
   );
 });
 
@@ -2797,14 +3092,14 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
     pricer
   ).text;
 
-  assert.match(shared, /LLM 8/u);
+  assert.match(shared, /LLM ≥8 \(2 unmeasured\)/u);
   assert.match(
     defined(shared.split("### Spend & Turns by Role")[1]),
-    /\| Subagents \|[^|]+\| — \| — \| — \| — \| 5 \| 4 \(3\) \|/u
+    /\| Subagents \|[^|]+\| — \| — \| — \| — \| n\/a \| ≥5 \(1 unmeasured\) \| ≥4 \(≥3\) \(1 unmeasured\) \|/u
   );
   assert.match(
     defined(shared.split("### Spend & Turns by Role")[1]),
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \| 3 \| 2 \(2\) \|/u
+    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
   );
   assert.match(
     defined(shared.split("## Cost drivers")[1]),
@@ -2872,10 +3167,10 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
     pricer
   ).text;
 
-  assert.match(split, /LLM 7/u);
+  assert.match(split, /LLM ≥7 \(2 unmeasured\)/u);
   assert.match(
     defined(split.split("### Spend & Turns by Role")[1]),
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \| 3 \| 2 \(2\) \|/u
+    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
   );
 
   // Codex session delegate+child with limited codex-token-count coverage
@@ -2930,16 +3225,17 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
     pricer
   ).text;
 
-  assert.match(codexLimited, /LLM 8/u);
+  assert.match(codexLimited, /LLM ≥8 \(2 unmeasured, limited\)/u);
   assert.match(
     defined(codexLimited.split("### Spend & Turns by Role")[1]),
     /\| Subagents \|[^\n]*limited/u
   );
 });
 
-const BASELINE_MULTI_ROUND_BYTES = 9468;
+// NOTE: The Summary now prints the capture span and toolkit time, and the subagent coverage reason on every run with subagents is gone; the legend marker, Terms block, and cache-read share column add bytes, the widened `partial` Terms clause adds 114 bytes, so the multi-round report measures 11089 bytes and the baseline is that size plus 1.
+const BASELINE_MULTI_ROUND_BYTES = 11_090;
 
-test("multi-round byte ceiling stays strictly below unmodified baseline", () => {
+test("multi-round report stays within its byte ceiling", () => {
   const { text } = renderDiagnostics([multiRoundFixture()], testPricer());
   const bytes = Buffer.byteLength(text);
   assert.ok(
@@ -3180,15 +3476,15 @@ test("Summary qualifies missing host turns without degrading CLI delegates and p
 
   assert.match(
     delegateOnly,
-    /LLM 4 \(partial\) · Tool calls 2 \(1\) \(partial\) · Captured toolkit calls 6 \(partial\) \(excl\. report\/diagnostics\)/u
+    /LLM ≥4 \(2 unmeasured\) · Tool calls ≥2 \(≥1\) \(2 unmeasured\) · Captured toolkit calls 6 \(partial\) \(excl\. report\/diagnostics\)/u
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Role")[1]),
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \| 4 \| 2 \(1\) \|/u
+    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 4 \| 2 \(1\) \|/u
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Stage")[1]),
-    /Stage uses observed rows\. Summary flags missing host\/subagent data\./u
+    /Stage totals use measured usage groups\. The Summary flags missing host or subagent data\./u
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Stage")[1]),
@@ -3223,18 +3519,18 @@ test("Summary qualifies missing host turns without degrading CLI delegates and p
     pricer
   ).text;
 
-  assert.match(incompleteHost, /Turns: User — · LLM 2 \(partial\)/u);
+  assert.match(incompleteHost, /Turns: User — · LLM ≥2 \(1 unmeasured\)/u);
   assert.match(
     defined(incompleteHost.split("### Spend & Turns by Role")[1]),
-    /\| Host \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \|/u
+    /\| Host \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| — \|/u
   );
   assert.match(
     defined(incompleteHost.split("### Spend & Turns by Role")[1]),
-    /\| Host \|[^|]+\|[^|]+\|[^|]+\| 33% \(partial\) \| — \| 2 \|/u
+    /\| Host \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| 33% \(partial\) \| — \| ≥2 \(1 unmeasured\) \|/u
   );
   assert.match(
     defined(incompleteHost.split("### Spend & Turns by Stage")[1]),
-    /\| plan \|[^|]+\|[^|]+\|[^|]+\| 33% \(partial\) \| — \| 2 \(partial\) \|/u
+    /\| plan \|[^|]+\|[^|]+\|[^|]+\| 33% \(partial\) \| — \| ≥2 \(1 unmeasured\) \|/u
   );
 
   // Sparse userTurnsByStage on complete host -> zero-turn stage renders 0; multi-run sums 2 + 0 = 2
@@ -3480,7 +3776,7 @@ test("Cache hit distinguishes missing vs zero, waste qualifies incomplete denomi
   assert.match(text, /Waste \/ recovery:.*\(partial\)/u);
 });
 
-test("Review health shows per-round rows, CLI-only native span qualifier, partial hostTurns, and uncompacted empty phases", () => {
+test("Review health shows per-round rows, CLI-only native span qualifier, unmeasured hostTurns, and uncompacted empty phases", () => {
   const review = "review-1234567890abcdef";
 
   const { text } = renderDiagnostics(
@@ -3541,7 +3837,7 @@ test("Review health shows per-round rows, CLI-only native span qualifier, partia
     testPricer()
   );
 
-  assert.match(text, /Host turns 4 partial/u);
+  assert.match(text, /Host turns ≥4 \(1 unmeasured\)/u);
   assert.match(
     text,
     /\| subject 1234567890abcdef \| 1\/2 \| 5s \| 4 \| 2 \| 1 \| 0 \| — \|/u
@@ -3601,4 +3897,817 @@ test("Review health shows per-round rows, CLI-only native span qualifier, partia
     multiRun,
     /\| 2 \| subject 1234567890abcdef \| 3\/3 \| — \| 1 \|/u
   );
+});
+
+// SECTION: Count values, markers, and response gap rows
+
+const sectionOf = (text: string, heading: string, next: string) =>
+  defined(defined(text.split(heading)[1]).split(next)[0]);
+
+const lineOf = (text: string, prefix: string) =>
+  defined(text.split("\n").find((line) => line.startsWith(prefix)));
+
+const cellsOf = (line: string) => line.slice(2, -2).split(" | ");
+
+const roleSection = (text: string) =>
+  sectionOf(text, "### Spend & Turns by Role", "### Spend & Turns by Stage");
+
+const stageSection = (text: string) =>
+  sectionOf(text, "### Spend & Turns by Stage", "## Cost drivers");
+
+test("count value: exact totals print the plain sum when every unit is measured", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 3,
+            toolCalls: 2,
+            toolTurns: 1,
+          },
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 20,
+            output: 3,
+            turns: 4,
+            toolCalls: 1,
+            toolTurns: 1,
+          },
+        ],
+        userTurns: 5,
+        subagentCount: 1,
+      },
+      invocations: [],
+    }),
+  ]);
+
+  assert.match(
+    text,
+    /^- Turns: User 5 · LLM 7 · Tool calls 3 \(2\) · Captured toolkit calls —$/mu
+  );
+
+  const host = cellsOf(lineOf(roleSection(text), "| Host |"));
+
+  assert.equal(host[6], "5");
+  assert.equal(host[7], "3");
+});
+
+test("count value: a unit without the value gives a lower bound with its unmeasured count", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 3,
+            toolCalls: 2,
+            toolTurns: 1,
+          },
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 20,
+            output: 3,
+          },
+        ],
+        userTurns: 5,
+      },
+      invocations: [],
+    }),
+  ]);
+
+  assert.match(
+    text,
+    /^- Turns: User 5 · LLM ≥3 \(1 unmeasured\) · Tool calls ≥2 \(≥1\) \(1 unmeasured\) · Captured toolkit calls —$/mu
+  );
+});
+
+test("count value: a host reader note counts the host role as one unmeasured unit", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 3,
+          },
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 20,
+            output: 3,
+            turns: 4,
+          },
+        ],
+        notes: { host: { "unparsed lines": 2 } },
+      },
+      invocations: [],
+    }),
+  ]);
+
+  assert.match(text, /^- Turns: User — · LLM ≥7 \(1 unmeasured\) · /mu);
+  assert.equal(
+    cellsOf(lineOf(roleSection(text), "| Host |"))[7],
+    "≥3 (1 unmeasured)"
+  );
+  assert.equal(cellsOf(lineOf(roleSection(text), "| Subagents |"))[7], "4");
+});
+
+test("count value: a failed host read adds two unmeasured units to each total and one to its rows", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 3,
+          },
+        ],
+        unavailable: "read-error:EACCES",
+      },
+      invocations: [
+        invocation({ usage: { input: 1000, output: 40, turns: 4 } }),
+      ],
+    }),
+  ]);
+
+  assert.match(text, /^- Turns: User — · LLM ≥7 \(2 unmeasured\) · /mu);
+  assert.equal(
+    cellsOf(lineOf(roleSection(text), "| Host |"))[7],
+    "≥3 (1 unmeasured)"
+  );
+  assert.equal(cellsOf(lineOf(roleSection(text), "| CLI delegates |"))[7], "4");
+  assert.equal(
+    cellsOf(lineOf(stageSection(text), "| plan |"))[6],
+    "≥3 (1 unmeasured)"
+  );
+  assert.equal(cellsOf(lineOf(stageSection(text), "| code review |"))[6], "4");
+});
+
+test("count value: a total with no unit of the value prints a dash", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      invocations: [invocation({ usage: { input: 1000, output: 40 } })],
+    }),
+  ]);
+
+  assert.match(text, /^- Turns: User — · LLM — · Tool calls — · /mu);
+});
+
+test("count value: a tool cell states each side and the unmeasured count of each lower bound", () => {
+  const partialTools = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 1,
+            output: 1,
+            turns: 3,
+            toolCalls: 2,
+            toolTurns: 1,
+          },
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 1,
+            output: 1,
+            turns: 4,
+            toolTurns: 1,
+          },
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 1,
+            output: 1,
+            turns: 5,
+          },
+        ],
+      },
+      invocations: [],
+    }),
+  ]).text;
+
+  assert.match(
+    partialTools,
+    /^- Turns: User — · LLM 12 · Tool calls ≥2 \(≥2\) \(2 \/ 1 unmeasured\) · /mu
+  );
+
+  const callsOnly = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 1,
+            output: 1,
+            toolCalls: 12,
+          },
+        ],
+      },
+      invocations: [],
+    }),
+  ]).text;
+
+  assert.match(
+    callsOnly,
+    /^- Turns: User — · LLM — · Tool calls 12 \(—\) · /mu
+  );
+});
+
+test("count value: n/a marks a visible cell with no meaning and — keeps a cell with no value", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+          },
+        ],
+      },
+      invocations: [],
+    }),
+  ]);
+
+  const role = roleSection(text);
+  const host = cellsOf(lineOf(role, "| Host |"));
+  const subagents = cellsOf(lineOf(role, "| Subagents |"));
+  const delegates = cellsOf(lineOf(role, "| CLI delegates |"));
+
+  assert.equal(host[1], "n/a", "zero-token share of a group with usage");
+  assert.equal(
+    host[4],
+    "n/a",
+    "cache-read share over a measured zero token total"
+  );
+  assert.equal(host[5], "n/a", "cache hit over a measured zero denominator");
+  assert.equal(host[6], "—", "host user turns without a value");
+  assert.equal(subagents[1], "—", "share of a group without usage");
+  assert.equal(subagents[4], "—", "cache-read share with no reporting unit");
+  assert.equal(subagents[5], "—", "cache hit with no reporting unit");
+  assert.equal(subagents[6], "n/a", "user turns of the subagent row");
+  assert.equal(delegates[6], "n/a", "user turns of the CLI delegates row");
+});
+
+test("count value: none marks a Cost drivers notes cell without a note", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 1,
+          },
+        ],
+      },
+      invocations: [],
+    }),
+  ]);
+
+  const drivers = sectionOf(text, "## Cost drivers", "## Findings");
+
+  assert.equal(
+    cellsOf(lineOf(drivers, "| plan | claude | host |")).at(-1),
+    "none"
+  );
+});
+
+test("count value: a collapsed notes cell without a note keeps a dash", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 1,
+          },
+        ],
+      },
+      invocations: [],
+    }),
+  ]);
+
+  const tokensByStage = lineOf(text, "| plan | claude | host | m | — | 10 |");
+
+  assert.equal(cellsOf(tokensByStage).at(-2), "—");
+});
+
+test("count value: each run without a host read adds its own response gap row", () => {
+  const { responses } = efficiencyOf([
+    facts({ invocations: [] }),
+    facts({ invocations: [] }),
+  ]);
+
+  const hostGaps = responses.filter(
+    (row) => row.role === "host" && row.basis === "unavailable"
+  );
+
+  assert.equal(hostGaps.length, 2);
+});
+
+test("count value: each delegate launch without responses in one stage adds its own response gap row", () => {
+  const { responses } = efficiencyOf([
+    facts({ invocations: [invocation(), invocation()] }),
+  ]);
+
+  const delegateGaps = responses.filter(
+    (row) => row.role === "delegate" && row.basis === "unavailable"
+  );
+
+  assert.equal(delegateGaps.length, 2);
+});
+
+test("count value: two runs without a host read share one unavailable response row that prints an em dash", () => {
+  const { text } = renderDiagnostics([
+    facts({ invocations: [] }),
+    facts({ invocations: [] }),
+  ]);
+
+  // A gap-only group has no measured unit, so countOf returns UNAVAILABLE and the cell prints `—`; the two units stay in the row count.
+  assert.match(
+    text,
+    /^\| unattributed \| host \| unavailable \| — \| unavailable \| — \| — \| — \| — \|$/mu
+  );
+});
+
+test("count value: a response group with an unmeasured row prints lower bounds for observed turns and tool counts", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 3,
+          },
+        ],
+        responses: [
+          {
+            stage: "plan",
+            role: "host",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            agent: "host-1",
+            observed: 3,
+            uncachedInput: 10,
+            toolCalls: 2,
+            toolTurns: 1,
+          },
+          {
+            stage: "plan",
+            role: "host",
+            basis: "claude-assistant-message",
+            coverage: "unknown",
+          },
+        ],
+      },
+      invocations: [],
+    }),
+  ]);
+
+  assert.match(
+    text,
+    /\| plan \| host \| claude-assistant-message \| ≥3 \(1 unmeasured\) \| partial \|/u
+  );
+  assert.match(
+    text,
+    /\| plan \| host \| claude-assistant-message \|.* \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
+  );
+});
+
+test("count value: a host read without a subagent has no subagent gap row, and a subagent usage row keeps it", () => {
+  const hostRow = {
+    stage: "plan" as const,
+    role: "host" as const,
+    model: "m",
+    effort: null,
+    input: 10,
+    output: 2,
+    turns: 3,
+  };
+
+  const hostResponse = {
+    stage: "plan" as const,
+    role: "host" as const,
+    basis: "claude-assistant-message" as const,
+    coverage: "complete" as const,
+    agent: "host-1",
+    observed: 3,
+    uncachedInput: 10,
+  };
+
+  const measured = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [hostRow],
+        responses: [hostResponse],
+        userTurns: 5,
+      },
+      invocations: [],
+    }),
+  ]).text;
+
+  assert.match(measured, /^- Turns: User 5 · LLM 3 · /mu);
+  assert.ok(!measured.includes("| unattributed | subagent | unavailable |"));
+  assert.match(
+    measured,
+    /\| plan \| host \| claude-assistant-message \| 3 \| complete \|/u
+  );
+
+  const withSubagent = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          hostRow,
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 20,
+            output: 3,
+            turns: 4,
+          },
+        ],
+        responses: [hostResponse],
+        userTurns: 5,
+      },
+      invocations: [],
+    }),
+  ]).text;
+
+  assert.ok(withSubagent.includes("| unattributed | subagent | unavailable |"));
+});
+
+test("count value: limited joins the suffix beside a lower bound", () => {
+  const { text } = renderDiagnostics([
+    facts({
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            turns: 3,
+          },
+        ],
+      },
+      invocations: [
+        invocation({
+          usageSource: "session",
+          usage: { input: 1000, output: 40 },
+          responses: [
+            {
+              stage: "code review",
+              role: "subagent",
+              basis: "codex-token-count",
+              coverage: "complete",
+              agent: "delegate-child-0123456789abcdef",
+              observed: 4,
+            },
+          ],
+        }),
+      ],
+    }),
+  ]);
+
+  assert.match(
+    text,
+    /^- Turns: User — · LLM ≥\d+ \(1 unmeasured, limited\) · /mu
+  );
+});
+
+test("count value: the Review health bullet and round cell state reviewer launches that were not measured", () => {
+  const review = "review-1234567890abcdef";
+
+  const { text } = renderDiagnostics([
+    facts({
+      roundWorkload: [
+        {
+          review,
+          round: 1,
+          hostTurns: 3,
+          reviewerTurns: 4,
+          reviewerTurnsUnmeasured: 2,
+        },
+      ],
+    }),
+  ]);
+
+  assert.match(
+    text,
+    /^- 1 review · 1 round · Host turns 3 · Reviewer turns ≥4 \(2 unmeasured\)$/mu
+  );
+  assert.equal(
+    cellsOf(lineOf(text, "| subject 1234567890abcdef | 1/1 |"))[4],
+    "≥4 (2 unmeasured)"
+  );
+});
+
+test("count value: no visible summary line nests one parenthesised qualifier in another", () => {
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        invocations: [
+          invocation({
+            model: "bounded-model",
+            usageSource: "session",
+            usage: { input: 10_000, output: 1000, turns: 2 },
+            slot: "codex[0]",
+            subject: "1111222233334444",
+            attempt: 1,
+            wrapUp: true,
+            superseded: true,
+          }),
+        ],
+      }),
+    ],
+    testPricer()
+  );
+
+  assert.doesNotMatch(
+    sectionOf(text, "## Summary", "### Spend & Turns by Role"),
+    /\([^()\n]*\(/u
+  );
+});
+
+// SECTION: Capture span and coverage gaps
+
+const SPAN_START = 1_700_000_000_000;
+const SPAN_3H58M = 14_280_000;
+
+test("capture span: one complete span prints beside the toolkit time and no duration is labelled measured", () => {
+  const text = render([
+    facts({ captureSpan: { start: SPAN_START, end: SPAN_START + SPAN_3H58M } }),
+  ]);
+
+  assert.match(
+    text,
+    /^- Runs: 1 · Host: claude · OS: windows · Capture span: 3h 58m 0s · Toolkit time: 1h 2m 3s$/mu
+  );
+  assert.doesNotMatch(text, /Measured duration/u);
+});
+
+test("capture span: a lower-bound span prints with a ≥ marker", () => {
+  const text = render([
+    facts({
+      captureSpan: {
+        start: SPAN_START,
+        end: SPAN_START + SPAN_3H58M,
+        lowerBound: true,
+      },
+    }),
+  ]);
+
+  assert.match(text, /· Capture span: ≥3h 58m 0s · Toolkit time: 1h 2m 3s$/mu);
+});
+
+test("capture span: a run without a span prints a dash", () => {
+  assert.match(
+    render([facts()]),
+    /· Capture span: — · Toolkit time: 1h 2m 3s$/mu
+  );
+});
+
+test("capture span: two runs span the earliest start to the latest end, not the sum of their spans", () => {
+  const disjoint = render([
+    facts({ captureSpan: { start: 1000, end: 2000 } }),
+    facts({ captureSpan: { start: 5000, end: 9000 } }),
+  ]);
+
+  const overlapping = render([
+    facts({ captureSpan: { start: 1000, end: 6000 } }),
+    facts({ captureSpan: { start: 4000, end: 9000 } }),
+  ]);
+
+  for (const text of [disjoint, overlapping]) {
+    assert.match(text, /· Capture span: 8s · Toolkit time: 2h 4m 6s$/mu);
+  }
+});
+
+test("capture span: a run without a span beside a run with one prints a lower bound", () => {
+  const text = render([
+    facts({ captureSpan: { start: 1000, end: 2000 } }),
+    facts(),
+  ]);
+
+  assert.match(text, /· Capture span: ≥1s · Toolkit time: 2h 4m 6s$/mu);
+});
+
+test("capture span: sanitizeFacts drops a span that ends before it starts and keeps the lower-bound flag", () => {
+  assert.equal(
+    sanitizeFacts({
+      ...facts(),
+      captureSpan: { start: 9000, end: 1000 },
+    }).captureSpan,
+    undefined
+  );
+  assert.deepEqual(
+    sanitizeFacts({
+      ...facts(),
+      captureSpan: { start: 1000, end: 5000, lowerBound: true },
+    }).captureSpan,
+    { start: 1000, end: 5000, lowerBound: true }
+  );
+});
+
+// SECTION: Coverage gap fixtures
+
+const measuredHostUsage = (): NonNullable<RunFacts["hostUsage"]> => ({
+  platform: "claude",
+  rows: [
+    {
+      stage: "plan",
+      role: "host",
+      model: "claude-opus-5-5",
+      effort: null,
+      input: 10,
+      output: 2,
+    },
+    {
+      stage: "plan",
+      role: "subagent",
+      model: "claude-haiku-5",
+      effort: null,
+      input: 20,
+      output: 3,
+    },
+  ],
+  userTurns: 2,
+  subagentCount: 1,
+  maxSubagentDepth: 1,
+});
+
+const measuredDelegate = (overrides: Partial<InvocationFacts> = {}) =>
+  invocation({
+    usageSource: "session",
+    usage: { input: 1000, cacheRead: 2000, output: 40 },
+    ...overrides,
+  });
+
+const measuredRun = (overrides: Partial<RunFacts> = {}) =>
+  facts({
+    hostUsage: measuredHostUsage(),
+    invocations: [measuredDelegate()],
+    ...overrides,
+  });
+
+const coverageWarnings = (subject: RunFacts) =>
+  renderDiagnostics([subject], testPricer())
+    .text.split("\n")
+    .filter((line) => line.startsWith("- Coverage warning:"));
+
+test("coverage gap: a fully measured run shows no coverage warning and states the scope line once", () => {
+  const subject = measuredRun();
+
+  assert.deepEqual(coverageWarnings(subject), []);
+  assert.equal(
+    renderDiagnostics([subject], testPricer()).text.split(
+      "Full conversation totals:"
+    ).length - 1,
+    1
+  );
+});
+
+test("coverage gap: a successful host read with no subagent row shows no warning", () => {
+  const hostRow = defined(measuredHostUsage().rows[0]);
+
+  const subject = measuredRun({
+    hostUsage: { ...measuredHostUsage(), rows: [hostRow] },
+  });
+
+  assert.deepEqual(coverageWarnings(subject), []);
+});
+
+test("coverage gap: a subagent reader note is the only reason and sets partial", () => {
+  const subject = measuredRun({
+    hostUsage: {
+      ...measuredHostUsage(),
+      notes: { subagent: { "read budget reached": 1 } },
+    },
+  });
+
+  assert.deepEqual(coverageWarnings(subject), [
+    "- Coverage warning: partial (read budget reached)",
+  ]);
+});
+
+test("coverage gap: a failed host read reports both role reasons", () => {
+  const subject = measuredRun({
+    hostUsage: { platform: "claude", rows: [], unavailable: "no adapter" },
+  });
+
+  assert.deepEqual(coverageWarnings(subject), [
+    "- Coverage warning: partial (host usage unavailable, subagent usage unavailable)",
+  ]);
+});
+
+test("coverage gap: a host model without a rate reports partial with the pricing reason", () => {
+  const [hostRow, subagentRow] = measuredHostUsage().rows;
+
+  const subject = measuredRun({
+    hostUsage: {
+      ...measuredHostUsage(),
+      rows: [
+        { ...defined(hostRow), model: "unrated-model" },
+        defined(subagentRow),
+      ],
+    },
+  });
+
+  assert.deepEqual(coverageWarnings(subject), [
+    "- Coverage warning: partial (unpriced model)",
+  ]);
+});
+
+test("coverage gap: a session-measured delegate with an incomplete transcript reports partial with its reason", () => {
+  const subject = measuredRun({
+    invocations: [measuredDelegate({ coverage: ["transcript unavailable"] })],
+  });
+
+  assert.deepEqual(coverageWarnings(subject), [
+    "- Coverage warning: partial (delegate coverage: transcript unavailable)",
+  ]);
+});
+
+test("coverage gap: a second host name reports partial with other host threads unmeasured", () => {
+  const subject = measuredRun({ hosts: ["claude", "codex"] });
+
+  assert.deepEqual(coverageWarnings(subject), [
+    "- Coverage warning: partial (other host threads unmeasured)",
+  ]);
 });

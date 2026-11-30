@@ -219,6 +219,24 @@ const millis = (v: unknown) =>
     ? Math.round(v)
     : undefined;
 
+// NOTE: A span that ends before it starts is dropped whole; repairing either end would invent a duration.
+const sanitizeCaptureSpan = (v: unknown): RunFacts["captureSpan"] => {
+  if (!record(v)) {
+    return undefined;
+  }
+
+  const start = millis(v["start"]);
+  const end = millis(v["end"]);
+
+  return start === undefined || end === undefined || end < start
+    ? undefined
+    : {
+        start,
+        end,
+        ...(v["lowerBound"] === true && { lowerBound: true as const }),
+      };
+};
+
 export const opt = <K extends string, V>(key: K, value: V | undefined) => {
   const entry: { [P in K]?: V } = {};
 
@@ -1403,6 +1421,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
           } satisfies NonNullable<RunFacts["capture"]>)
         : undefined
     ),
+    ...opt("captureSpan", sanitizeCaptureSpan(r["captureSpan"])),
     ...opt(
       "retroState",
       (
@@ -1626,10 +1645,8 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
                   ...opt("hostTokens", count(v["hostTokens"])),
                   ...opt("reviewerTurns", count(v["reviewerTurns"])),
                   ...opt(
-                    "reviewerTurnsPartial",
-                    v["reviewerTurnsPartial"] === true
-                      ? (true as const)
-                      : undefined
+                    "reviewerTurnsUnmeasured",
+                    count(v["reviewerTurnsUnmeasured"])
                   ),
                 },
               ];

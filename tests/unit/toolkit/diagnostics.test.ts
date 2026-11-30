@@ -1312,6 +1312,99 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
   }
 });
 
+const writeTimedCapture = (
+  session: string,
+  name: string,
+  capture: { state: string; start?: number; end?: number }
+) => {
+  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+    capture,
+    phases: [],
+    invocations: [],
+    reviews: [],
+  });
+};
+
+const captureSpanOf = (session: string) =>
+  sessionFacts(session, { records: [], lastSeq: 0, torn: null }, "complete")
+    .captureSpan;
+
+test("capture span runs from the earliest valid start to the latest recorded end", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeTimedCapture(f.session, "first", {
+      state: "completed",
+      start: 1000,
+      end: 5000,
+    });
+    writeTimedCapture(f.session, "second", {
+      state: "completed",
+      start: 2000,
+      end: 9000,
+    });
+    writeTimedCapture(f.session, "unstarted", {
+      state: "completed",
+      end: 99_000,
+    });
+
+    assert.deepEqual(captureSpanOf(f.session), { start: 1000, end: 9000 });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("capture span is a lower bound when the capture with the latest start has no end", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeTimedCapture(f.session, "finished", {
+      state: "completed",
+      start: 1000,
+      end: 5000,
+    });
+    writeTimedCapture(f.session, "running", { state: "opened", start: 3000 });
+
+    assert.deepEqual(captureSpanOf(f.session), {
+      start: 1000,
+      end: 5000,
+      lowerBound: true,
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("capture span is omitted without any capture that has a recorded end", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    assert.equal(captureSpanOf(f.session), undefined);
+
+    writeTimedCapture(f.session, "running", { state: "opened", start: 3000 });
+
+    assert.equal(captureSpanOf(f.session), undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("capture span is omitted when the recorded end precedes the start", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeTimedCapture(f.session, "reversed", {
+      state: "completed",
+      start: 5000,
+      end: 1000,
+    });
+
+    assert.equal(captureSpanOf(f.session), undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("diagnostics aggregate subjects provenance and partial collection deterministically", () => {
   const f = sessionFixture({ memory: true });
 
@@ -4181,18 +4274,19 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       const [first, second, third] = facts.roundWorkload ?? [];
       assert.ok(first && second && third);
       assert.equal(first.reviewerTurns, 5);
-      assert.equal(first.reviewerTurnsPartial, undefined);
+      assert.equal(first.reviewerTurnsUnmeasured, undefined);
       assert.equal(second.reviewerTurns, undefined);
-      assert.equal(second.reviewerTurnsPartial, undefined);
+      // NOTE: round 2 holds one native slot and no launch, which is one unmeasured unit
+      assert.equal(second.reviewerTurnsUnmeasured, 1);
       assert.equal(third.reviewerTurns, undefined);
-      assert.equal(third.reviewerTurnsPartial, undefined);
+      assert.equal(third.reviewerTurnsUnmeasured, undefined);
       assert.equal(sanitizeFacts(facts).roundWorkload?.[0]?.reviewerTurns, 5);
     } finally {
       f.cleanup();
     }
   }
 
-  // mixed native and CLI round marks reviewerTurnsPartial true and uses complete non-stdout DelegateResponse fallback
+  // mixed native and CLI round marks one unmeasured native unit and uses complete non-stdout DelegateResponse fallback
   {
     const f = sessionFixture({ memory: true });
 
@@ -4288,12 +4382,131 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       const [first, second] = facts.roundWorkload ?? [];
       assert.ok(first && second);
       assert.equal(first.reviewerTurns, 4);
-      assert.equal(first.reviewerTurnsPartial, true);
+      assert.equal(first.reviewerTurnsUnmeasured, 1);
       assert.equal(second.reviewerTurns, 6);
-      assert.equal(second.reviewerTurnsPartial, undefined);
+      assert.equal(second.reviewerTurnsUnmeasured, undefined);
     } finally {
       f.cleanup();
     }
+  }
+});
+
+const done = (slot: string, provider: string) => ({
+  slot,
+  state: "done",
+  responder: { slot, provider, model: "m", native: false },
+});
+
+test("reviewer units count each unmeasured launch and native slot beside the measured turns", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    // round 1: claude has one measured and one unmeasured launch, codex one unmeasured launch, gemini no launch
+    saveRound({
+      session: f.session,
+      review: "code-unit",
+      round: 1,
+      generation: 1,
+      roster: [
+        rosterSlot("claude[0]", "claude"),
+        rosterSlot("codex[0]", "codex"),
+        rosterSlot("gemini[0]", "gemini"),
+      ],
+      outcomes: [
+        done("claude[0]", "claude"),
+        done("codex[0]", "codex"),
+        done("gemini[0]", "gemini"),
+      ],
+    });
+    // round 2: a native slot with one measured CLI launch
+    saveRound({
+      session: f.session,
+      review: "code-unit",
+      round: 2,
+      generation: 1,
+      roster: [rosterSlot("codex[0]", "codex", { native: true })],
+      outcomes: [{ slot: "codex[0]", state: "native" }],
+    });
+    // round 3: one CLI launch without a turn count
+    saveRound({
+      session: f.session,
+      review: "code-unit",
+      round: 3,
+      generation: 1,
+      roster: [rosterSlot("claude[0]", "claude")],
+      outcomes: [done("claude[0]", "claude")],
+    });
+
+    const subjectOf = (round: number) =>
+      roundSubject(f.session, "code-unit", round, 1);
+
+    workloadCapture(
+      f.session,
+      "unit-1",
+      { start: 1000, end: 1200 },
+      "review-run-code",
+      [
+        {
+          ...reviewRun(subjectOf(1)),
+          usage: { input: 10, output: 1, turns: 5 },
+        },
+        {
+          ...reviewRun(subjectOf(1)),
+          attempt: 2,
+          usage: { input: 10, output: 1 },
+        },
+        {
+          ...reviewRun(subjectOf(1)),
+          slot: "codex[0]",
+          provider: "codex",
+          usage: { input: 10, output: 1 },
+        },
+      ]
+    );
+    workloadCapture(
+      f.session,
+      "unit-2",
+      { start: 2000, end: 2200 },
+      "review-run-code",
+      [
+        {
+          ...reviewRun(subjectOf(2)),
+          slot: "codex[0]",
+          provider: "codex",
+          usage: { input: 10, output: 1, turns: 4 },
+        },
+      ]
+    );
+    workloadCapture(
+      f.session,
+      "unit-3",
+      { start: 3000, end: 3200 },
+      "review-run-code",
+      [{ ...reviewRun(subjectOf(3)), usage: { input: 10, output: 1 } }]
+    );
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0, torn: null },
+      "complete"
+    );
+
+    const rowOf = (round: number) =>
+      defined(facts.roundWorkload?.find((row) => row.round === round));
+
+    assert.equal(rowOf(1).reviewerTurns, 5);
+    assert.equal(rowOf(1).reviewerTurnsUnmeasured, 2);
+    assert.equal(rowOf(2).reviewerTurns, 4);
+    assert.equal(rowOf(2).reviewerTurnsUnmeasured, 1);
+    assert.equal(rowOf(3).reviewerTurns, undefined);
+    assert.equal(rowOf(3).reviewerTurnsUnmeasured, 1);
+    assert.equal(
+      sanitizeFacts(facts).roundWorkload?.find((row) => row.round === 3)
+        ?.reviewerTurnsUnmeasured,
+      1
+    );
+  } finally {
+    f.cleanup();
   }
 });
 

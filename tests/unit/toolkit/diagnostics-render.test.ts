@@ -200,16 +200,17 @@ test("Copilot child receipt turns are not supplemented twice in summary role or 
     },
   ]);
 
-  assert.match(text, /- Turns: User — · LLM 2 \(partial\)/u);
+  // NOTE: the host and subagent reader notes are gap units, so the lower bounds count them as unmeasured
+  assert.match(text, /- Turns: User — · LLM ≥2 \(2 unmeasured\) ·/u);
 
   const cells = (label: string) =>
     defined(text.split("\n").find((line) => line.startsWith(`| ${label} |`)))
       .split("|")
       .map((v) => v.trim());
 
-  assert.equal(cells("Subagents")[7], "1");
-  assert.equal(cells("CLI delegates")[7], "1");
-  assert.equal(cells("implementation")[7], "2");
+  assert.equal(cells("Subagents")[8], "≥1 (1 unmeasured)");
+  assert.equal(cells("CLI delegates")[8], "1");
+  assert.equal(cells("implementation")[7], "≥2 (1 unmeasured)");
 });
 
 test("Copilot accounting detail folds before the report cap with closed markup and exact rollups", () => {
@@ -600,11 +601,11 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       assert.match(text, /### Spend & Turns by Role/u);
       assert.match(
         text,
-        /^\| Host \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
+        /^\| Host \| — \| — \| — \| — \| — \| — \| — \| — \| host usage unavailable/mu
       );
       assert.match(
         text,
-        /^\| CLI delegates \| — \| — \| — \| — \| — \| — \| — \| no recorded launches/mu
+        /^\| CLI delegates \| — \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
       );
       assert.equal(
         fs.existsSync(path.join(f.session, ".state", "diagnostics")),
@@ -643,7 +644,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const priced = fs.readFileSync(result.path, "utf-8");
       assert.match(
         priced,
-        /^\| CLI delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| — \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
+        /^\| CLI delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
       );
       assert.match(priced, /1 qualified, 0 wildcard, 0 generic/u);
     } finally {
@@ -722,7 +723,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       );
       assert.match(
         text,
-        /^\| CLI delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| — \| — \| — \| 1 legacy source unknown \|$/mu
+        /^\| CLI delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
       );
       assert.match(text, /table 2026-11-28 · UTC day .*1 shipped, 0 override/u);
 
@@ -1381,8 +1382,10 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const text = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
-    assert.match(text, /`—` unavailable/u);
-    assert.match(text, /`~` USD estimate/u);
+    assert.match(
+      text,
+      /`—` unavailable · `n\/a` not applicable · `≥` lower bound · `~` USD estimate/u
+    );
     assert.match(text, /bars show cost-midpoint share/iu);
     assert.doesNotMatch(text, /### Grounding/u);
     assert.doesNotMatch(text, /Top findings:/u);

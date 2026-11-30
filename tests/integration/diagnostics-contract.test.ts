@@ -86,7 +86,8 @@ test("diagnostics retain privacy and measurement guidance", () => {
     read("references/toolkit.md").split("### diagnostics render")[1] ?? "";
 
   for (const label of [
-    "Billed tokens",
+    "Tokens (all classes)",
+    "Cache-read share",
     "User turns",
     "LLM turns",
     "Tool calls (tool turns)",
@@ -141,4 +142,42 @@ test("diagnostics instructions specify grounding retro items and yield format", 
   );
   assert.doesNotMatch(instruction, /\b(?:gap|scout)\b/iu);
   assert.doesNotMatch(read("SKILL.md"), /grounding-<phase>/u);
+});
+
+test("diagnostics code and docs hold no removed report label", () => {
+  const removed =
+    /Measured duration|billed tokens|observed rows|total subagent coverage unknown|reviewerTurnsPartial/iu;
+
+  const lines = read("references/toolkit.md").split(/\r?\n/u);
+  const start = lines.indexOf("### diagnostics render");
+
+  const next = lines.findIndex(
+    (line, index) => index > start && /^(?:## |### )/u.test(line)
+  );
+
+  const section = lines.slice(start, next === -1 ? undefined : next).join("\n");
+
+  assert.notEqual(start, -1);
+  assert.ok(!section.includes("### integrate"));
+
+  const texts = {
+    "scripts/toolkit/domain/diagnostics-render.ts": read(
+      "scripts/toolkit/domain/diagnostics-render.ts"
+    ),
+    "scripts/toolkit/diagnostics.ts": read("scripts/toolkit/diagnostics.ts"),
+    "scripts/toolkit/domain/diagnostics-types.ts": read(
+      "scripts/toolkit/domain/diagnostics-types.ts"
+    ),
+    "scripts/toolkit/domain/diagnostics-gates.ts": read(
+      "scripts/toolkit/domain/diagnostics-gates.ts"
+    ),
+    "references/toolkit.md#diagnostics-render": section,
+    "references/readme/troubleshooting.md": read(
+      "references/readme/troubleshooting.md"
+    ),
+  };
+
+  for (const [name, text] of Object.entries(texts)) {
+    assert.doesNotMatch(text, removed, name);
+  }
 });

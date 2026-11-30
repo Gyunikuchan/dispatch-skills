@@ -555,10 +555,10 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
       sharesOf([mega("mystery", "medium", 30), mega("lost", "medium", 10)]),
       ["mystery/medium 75%", "lost/medium 25%"]
     );
-    // zero priced total: shares unavailable
+    // zero priced total: shares not applicable (both groups are priced)
     assert.deepEqual(
       sharesOf([mega("zero", "high", 300), mega("zero", "low", 100)]),
-      ["zero/high —", "zero/low —"]
+      ["zero/high n/a", "zero/low n/a"]
     );
   }
 
@@ -1290,6 +1290,13 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
     ["—", "—", "—"]
   );
   assert.equal(defined(mixedRows[5])[0], "2 more (2 unpriced)");
+  // the remainder row has no platform, role, model or effort
+  assert.deepEqual(defined(mixedRows[5]).slice(1, 5), [
+    "n/a",
+    "n/a",
+    "n/a",
+    "n/a",
+  ]);
   assert.equal(defined(mixedRows[5])[6], "—");
   assert.equal(
     mixedRows.slice(0, 2).reduce((n, r) => n + shareNum(defined(r[6])), 0),
@@ -1324,17 +1331,17 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
   assert.deepEqual(
     rows(zeroPricedText).map((r) => [r[3], r[5], r[6]]),
     [
-      ["zero (configured)", "~$0", "—"],
+      ["zero (configured)", "~$0", "n/a"],
       ["mystery (configured)", "—", "—"],
     ]
   );
 
-  // Only usage-less launched units -> No priced cost or billed tokens, zero cache-hit denominator -> —
+  // Only usage-less launched units -> No priced cost or tokens, zero cache-hit denominator -> —
   const bareText = costRender([
     facts({ invocations: [bare({ provider: "codex" })] }),
   ]);
 
-  assert.match(drivers(bareText), /No priced cost or billed tokens\./u);
+  assert.match(drivers(bareText), /No priced cost or tokens\./u);
   assert.equal(rows(bareText).length, 0);
 
   const outputOnlyText = costRender([
@@ -1384,7 +1391,10 @@ test("Role cost and usage coverage reconcile", () => {
     text,
     /^\| Host \| ░░░░░░░░░░ 0% \| ~\$0 \| 0 \| .*host threads unmeasured/mu
   );
-  assert.match(text, /^\| Subagents \| — \| — \| — \| .*unavailable/mu);
+  assert.match(
+    text,
+    /^\| Subagents \| — \| — \| — \| .*no recorded launches/mu
+  );
   assert.match(
     text,
     /^\| CLI delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,005 \| .*1 session.*1 stdout fallback.*1 unmeasured/mu
