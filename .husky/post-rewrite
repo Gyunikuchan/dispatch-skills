@@ -1,4 +1,0 @@
-# Keep the CodeGraph index current after git rewrites the working tree.
-# NOTE: `.codegraph/.gitignore` is tracked, so test for the index database; new worktrees have none and skip.
-[ -f .codegraph/codegraph.db ] || exit 0
-CODEGRAPH_TELEMETRY=0 npx --no --loglevel=error codegraph sync --quiet

@@ -31,17 +31,6 @@
           }
         ]
       }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/node_modules/@colbymchenry/codegraph/npm-shim.js\" ] || node \"${CLAUDE_PROJECT_DIR}/node_modules/@colbymchenry/codegraph/npm-shim.js\" prompt-hook",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   }
 }

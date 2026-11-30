@@ -7,5 +7,7 @@ dist/
 .scratch/*
 
 !.scratch/dispatch-skills/
+.claude/worktrees/
+.claude/scheduled_tasks.lock
 skills/dispatch/config.jsonc
 skills/dispatch/config.local.jsonc
