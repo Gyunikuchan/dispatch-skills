@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/.codegraph/codegraph.db\" ] || [ ! -f \"${CLAUDE_PROJECT_DIR}/node_modules/@colbymchenry/codegraph/npm-shim.js\" ] || node \"${CLAUDE_PROJECT_DIR}/node_modules/@colbymchenry/codegraph/npm-shim.js\" sync --quiet >/dev/null",
+            "timeout": 60,
+            "statusMessage": "Syncing CodeGraph index"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/node_modules/@colbymchenry/codegraph/npm-shim.js\" ] || node \"${CLAUDE_PROJECT_DIR}/node_modules/@colbymchenry/codegraph/npm-shim.js\" prompt-hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
