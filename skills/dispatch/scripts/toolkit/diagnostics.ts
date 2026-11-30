@@ -10,7 +10,7 @@ import type { ProviderKey } from "../lib/platform.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import { readHostUsage, nodeHostUsageFs } from "../lib/usage/index.ts";
-import { readErrorReason } from "../lib/usage/read.ts";
+import { readErrorReason, stageAt } from "../lib/usage/read.ts";
 import type {
   HostUsageFacts,
   Milestone,
@@ -42,6 +42,7 @@ import type {
 } from "./domain/diagnostics.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import { verificationCycles } from "./integration-state.ts";
 import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { present } from "./narrow.ts";
@@ -543,7 +544,7 @@ const isReviewStage = (name: string): name is (typeof REVIEW_STAGES)[number] =>
 const captureStart = (run: RunFacts) =>
   present(run.capture, "capture clock").start;
 
-export const stageMilestones = (
+const baseMilestones = (
   fold: Fold,
   captures: readonly RunFacts[],
   startMs: number
@@ -625,6 +626,60 @@ export const stageMilestones = (
   }
 
   return stages.toSorted((a, b) => a.atMs - b.atMs);
+};
+
+/** Cycle intervals [brief, record] in ms, with overlapping or touching ones merged so `stageAt` sees one run. */
+const verificationIntervals = (fold: Fold) => {
+  const spans = verificationCycles(fold).flatMap((entry) => {
+    const start = entry.start && Date.parse(entry.start.at);
+    const end = entry.record && Date.parse(entry.record.at);
+
+    return typeof entry.span === "object" &&
+      entry.span.ms > 0 &&
+      start !== undefined &&
+      end !== undefined
+      ? [{ start, end }]
+      : [];
+  });
+
+  const merged: { start: number; end: number }[] = [];
+
+  for (const span of spans.toSorted((a, b) => a.start - b.start)) {
+    const last = merged.at(-1);
+
+    if (last && span.start <= last.end) {
+      last.end = Math.max(last.end, span.end);
+    } else {
+      merged.push({ ...span });
+    }
+  }
+
+  return merged;
+};
+
+// SECTION: stage overlay
+/** Verification intervals replace the base stage between their brief and record; the end milestone resumes the base stage. */
+export const stageMilestones = (
+  fold: Fold,
+  captures: readonly RunFacts[],
+  startMs: number
+): Milestone[] => {
+  const base = baseMilestones(fold, captures, startMs);
+  const intervals = verificationIntervals(fold);
+
+  if (!intervals.length) {
+    return base;
+  }
+
+  return [
+    ...base.filter(
+      (m) => !intervals.some((i) => i.start <= m.atMs && m.atMs <= i.end)
+    ),
+    ...intervals.flatMap((i): Milestone[] => [
+      { stage: "verification", atMs: i.start },
+      { stage: stageAt(base, i.end), atMs: i.end },
+    ]),
+  ].toSorted((a, b) => a.atMs - b.atMs);
 };
 
 // Host milestone name for a round; the review hash keeps it within the phase key gate.
@@ -1704,6 +1759,28 @@ export const sessionFacts = (
     invocations
   );
 
+  const recorded = verificationCycles(fold).filter(
+    (entry) => entry.record !== undefined
+  );
+
+  const timed = recorded.filter((entry) => entry.span !== "pending");
+
+  const verification: RunFacts["verification"] = recorded.length
+    ? {
+        cycles: timed.length,
+        durationMs: timed.reduce(
+          (total, entry) =>
+            total + (typeof entry.span === "object" ? entry.span.ms : 0),
+          0
+        ),
+        verifiers: timed.reduce((total, entry) => total + entry.verifiers, 0),
+        ...(timed.some((entry) => entry.span === "start not recorded") && {
+          untimed: timed.filter((entry) => entry.span === "start not recorded")
+            .length,
+        }),
+      }
+    : undefined;
+
   let hostUsage: RunFacts["hostUsage"];
 
   if (hostContext) {
@@ -1842,6 +1919,7 @@ export const sessionFacts = (
     ...(roundTiming.length && { roundTiming }),
     ...(roundWorkload.length && { roundWorkload }),
     ...(hostUsage && { hostUsage }),
+    ...(verification && { verification }),
     ...retro,
     collection,
     provenance: [...provenance.entries()]

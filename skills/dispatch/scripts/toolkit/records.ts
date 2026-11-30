@@ -392,6 +392,10 @@ const integrations: PhaseRules = {
     corrections: text,
     covers: listOf(git, "an array of full Git object ids"),
   },
+  "verification-brief": {
+    cycle: positive,
+    briefs: listOf(text, "an array of brief paths"),
+  },
   "test-cleanup": {
     from: git,
     fromTree: git,

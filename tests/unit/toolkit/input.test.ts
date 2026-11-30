@@ -406,13 +406,13 @@ describe("unified payload input reader and handlers", () => {
 
       // verifier via stdin - and --json
       f.deps.readStdin = () =>
-        '\uFEFF{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","focus":"Check SC1"}';
+        '\uFEFF{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","cycle":"1","focus":"Check SC1"}';
       const verStdin = await renderVerifierBrief(makeContext(f, ["-"]));
       assert.equal(verStdin.ok, true);
 
       const verInline = await renderVerifierBrief(
         makeContext(f, [], {
-          json: '{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","focus":"Check SC1"}',
+          json: '{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","cycle":"1","focus":"Check SC1"}',
         })
       );
 

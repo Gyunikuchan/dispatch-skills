@@ -2617,6 +2617,148 @@ test("report render late fix warnings join the proof section of their kind", asy
   });
 });
 
+// SECTION: cycle metrics
+const CLOCK_ORIGIN = Date.UTC(2026, 0, 1);
+
+let briefCount = 0;
+
+// Ledger records take their time from the fixture clock.
+const atSecond = (f: Fixture, seconds: number) => {
+  f.deps.clock = () => CLOCK_ORIGIN + seconds * 1000;
+};
+
+const addBrief = async (f: Fixture, cycle: number, seconds: number) => {
+  atSecond(f, seconds);
+  briefCount += 1;
+
+  return await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: `verification-brief:${cycle}:verifier-${briefCount}.md`,
+      data: {
+        phase: "verification-brief",
+        cycle,
+        briefs: [`.state/briefs/verifier-${briefCount}.md`],
+      },
+    },
+    f.deps
+  );
+};
+
+const cycleLines = (rendered: string) => {
+  const lines = rendered.split("\n");
+  const start = lines.indexOf("- **Cycles:**");
+
+  if (start === -1) {
+    return [];
+  }
+
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((entry) => !entry.startsWith("  - "));
+
+  return rest
+    .slice(0, end === -1 ? undefined : end)
+    .map((entry) => entry.slice(4));
+};
+
+test("cycle metrics: report render lists each cycle's wall clock, verifiers and briefs, a relaunch adding briefs", async () => {
+  await withProof(async (f) => {
+    await addBrief(f, 1, 0);
+    atSecond(f, 65);
+    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addBrief(f, 2, 100);
+    await addBrief(f, 2, 200);
+    atSecond(f, 100 + 724);
+    await addVerification(f, 2, { rows: [inspectedRow("A2", "REQ-1")] });
+
+    const proof = await renderedProof(f);
+
+    assert.deepEqual(cycleLines(proof), [
+      "cycle 1: 1m 5s · verifiers returned 1 · briefs rendered 1",
+      "cycle 2: 12m 4s · verifiers returned 1 · briefs rendered 2",
+    ]);
+    assert.ok(
+      proof.indexOf("- **Cycles:**") < proof.indexOf("| ID | REQ |"),
+      proof
+    );
+  });
+});
+
+test("cycle metrics: report render names a no-op cycle, a claims file without a brief record and a pending re-check", async () => {
+  await withProof(async (f) => {
+    atSecond(f, 10);
+    await addNoOp(f, 1);
+    atSecond(f, 20);
+    await addVerification(f, 2, { rows: [inspectedRow("A1", "REQ-1")] });
+    atSecond(f, 30);
+    await addVerification(f, 3, undefined, { open: ["3:V0"] });
+    await addBrief(f, 3, 40);
+
+    const proof = await renderedProof(f);
+
+    assert.deepEqual(cycleLines(proof), [
+      "cycle 1: no verifier launched · verifiers returned 0 · briefs rendered 0",
+      "cycle 2: start not recorded · verifiers returned 1 · briefs rendered 0",
+      "cycle 3: pending · verifiers returned 0 · briefs rendered 1",
+    ]);
+    assert.ok(
+      !warningLines(proof).some((entry) => entry.includes("brief cycle")),
+      proof
+    );
+  });
+});
+
+test("cycle metrics: a brief cycle with no verification record warns without a Cycles line", async () => {
+  await withProof(async (f) => {
+    await addBrief(f, 1, 0);
+    atSecond(f, 30);
+    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addBrief(f, 2, 60);
+
+    const proof = await renderedProof(f);
+
+    assert.deepEqual(cycleLines(proof), [
+      "cycle 1: 30s · verifiers returned 1 · briefs rendered 1",
+    ]);
+    assert.ok(
+      warningLines(proof).includes("brief cycle 2 has no verification record"),
+      proof
+    );
+  });
+});
+
+test("cycle metrics: the only cycle pending renders Not recorded", async () => {
+  await withProof(async (f) => {
+    await addBrief(f, 1, 0);
+
+    const { walkthrough } = await renderReport(f);
+
+    assert.match(defined(walkthrough), /## Runtime Proof\n\nNot recorded\./u);
+  });
+});
+
+test("cycle metrics: the summary of records of another tree lists only its own cycles", async () => {
+  await withProof(async (f) => {
+    await addBrief(f, 1, 0);
+    atSecond(f, 20);
+    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addBrief(f, 2, 30);
+    atSecond(f, 90);
+    await addOther(f, 2, [inspectedRow("C1", "REQ-1")]);
+
+    const { summary, walkthrough } = await renderReport(f);
+
+    assert.deepEqual(cycleLines(defined(summary)), [
+      "cycle 2: 1m 0s · verifiers returned 1 · briefs rendered 1",
+    ]);
+    assert.deepEqual(cycleLines(runtimeProofOf(walkthrough)), [
+      "cycle 1: 20s · verifiers returned 1 · briefs rendered 1",
+    ]);
+  });
+});
+
 // SECTION: standalone summary
 const unboundFixture = async (bind?: JsonObject) => {
   const f = sessionFixture({ memory: true });

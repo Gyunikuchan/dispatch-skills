@@ -348,6 +348,7 @@ describe("CLI payload matrix and shell quoting", () => {
         checkoutPath: r.integration,
         base,
         specPath: path.join(r.root, "work.spec.md"),
+        cycle: "1",
         focus: "Check CLI inputs",
       };
 

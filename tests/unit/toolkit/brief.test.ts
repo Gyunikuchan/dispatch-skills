@@ -13,6 +13,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import { qualityCriteria } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
+  appendRecord,
   currentHashes,
   foldLedger,
   latest,
@@ -134,7 +135,8 @@ const fixture = async (design = false, source = PLAN) => {
     extra: JsonObject = {}
   ) => {
     await Promise.resolve();
-    lastSeq += 1;
+    // A tool append (the verifier brief record) moves the ledger past the counter.
+    lastSeq = Math.max(lastSeq, foldLedger(f.session).lastSeq) + 1;
 
     const record = {
       seq: lastSeq,
@@ -2152,6 +2154,7 @@ test("brief results name the host model and effort", async () => {
         checkoutPath: "integration",
         base: "a".repeat(40),
         specPath: "work.spec.md",
+        cycle: "2",
         focus: "Cycle 2. Re-check the proof.",
       })
     );
@@ -2288,6 +2291,7 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
       checkoutPath: "checkout",
       base: "base",
       specPath: "spec.md",
+      cycle: "2",
       focus: "Cycle 2. Re-check the proof. No test edits.",
     };
 
@@ -2336,8 +2340,7 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
     );
     assert.ok(
       brief.includes(
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        `Store artifacts in \`${value.evidenceDir}/<n>/\`, \`<n>\` being the focus cycle.`
+        `Store artifacts in \`${path.join(f.session, "verification", "2")}/\`.`
       )
     );
 
@@ -2353,7 +2356,7 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
       "install",
       values.focus,
       "Give each artifact a new path.",
-      "If a report exists, append `## Cycle <n>` and leave earlier content unchanged",
+      "If a report exists, append `## Cycle 2` and leave earlier content unchanged",
     ]) {
       assert.ok(brief.includes(phrase), phrase);
     }
@@ -2387,6 +2390,7 @@ test("verifier brief defines the five grades, the claims file and the check-evid
         checkoutPath: "checkout",
         base: "base",
         specPath: "spec.md",
+        cycle: "3",
         focus: "Cycle 3. Re-check the proof. checks passed.",
       })
     );
@@ -2409,7 +2413,7 @@ test("verifier brief defines the five grades, the claims file and the check-evid
     assert.ok(brief.includes(path.join(f.session, ".state", "evidence")));
 
     assert.ok(
-      brief.includes(`${path.join(f.session, "verification")}/<n>/claims.json`)
+      brief.includes(`${path.join(f.session, "verification", "3")}/claims.json`)
     );
 
     const [grades = ""] = defined(brief.split("## Grades")[1]).split(
@@ -2691,6 +2695,7 @@ test("brief test-cleanup and verifier render updated pruning and gap-filling gui
         checkoutPath: "checkout",
         base: "b".repeat(40),
         specPath: "spec.md",
+        cycle: "1",
         focus: "Cycle 1. Verify runtime behavior. test edits permitted.",
       })
     );
@@ -2949,23 +2954,11 @@ const verifierValueCheck = withFields({
   warnings: optional(listOf(text)),
 });
 
-/** Runs `brief verifier` and returns the exit code, the one output line and, on success, the stored value. */
-const runVerifierBrief = async (
-  f: Fixture,
-  extra: Record<string, string> = {}
-) => {
+/** Runs `brief verifier` on the given values and returns the exit code, the one output line and, on success, the stored value. */
+const runVerifierValues = async (f: Fixture, payload: unknown) => {
   const values = path.join(f.session, "values.json");
 
-  fs.writeFileSync(
-    values,
-    JSON.stringify({
-      checkoutPath: "checkout",
-      base: "base",
-      specPath: "spec.md",
-      focus: "Cycle 2. Re-check the proof. No test edits.",
-      ...extra,
-    })
-  );
+  fs.writeFileSync(values, JSON.stringify(payload));
   f.lines.length = 0;
 
   const exit = await main(
@@ -2982,6 +2975,19 @@ const runVerifierBrief = async (
       exit === 0 ? readJson(defined(out.path), verifierValueCheck) : undefined,
   };
 };
+
+const runVerifierBrief = async (
+  f: Fixture,
+  extra: Record<string, string> = {}
+) =>
+  await runVerifierValues(f, {
+    checkoutPath: "checkout",
+    base: "base",
+    specPath: "spec.md",
+    cycle: "1",
+    focus: "Cycle 1. Re-check the proof. No test edits.",
+    ...extra,
+  });
 
 const assertNothingWritten = (f: Fixture) => {
   assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
@@ -3285,7 +3291,7 @@ test("verifier brief states the assignment is read-only and asks for added rows,
     for (const pattern of [
       /Grade each assigned claim under its `id`, `req` and unchanged `claim` text/u,
       /with `none`, choose claims that cover each spec REQ/u,
-      /`A<cycle>\.<k>`/u,
+      /`A1\.<k>`/u,
       /`"added": true`/u,
       /`<k>` counts from 1 within the cycle/u,
       /A concern questions the assignment \(claim list, scope, method or outcome\)/u,
@@ -3319,6 +3325,285 @@ test("verifier brief quality slice drops the document layers bullet that the ver
     assert.doesNotMatch(quality, /Altitude/u);
     assert.doesNotMatch(quality, /document layers/u);
     assert.match(quality, /\*\*correctness\*\*/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: verifier cycle value and brief record
+
+const seedVerification = async (
+  f: Fixture,
+  cycle: number,
+  data: JsonObject = {}
+) =>
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      key: `seed:${cycle}:${JSON.stringify(data)}`,
+      data: {
+        phase: "verification",
+        cycle,
+        outcome: "no-op",
+        head: "a".repeat(40),
+        reason: "seed",
+        open: [],
+        ...data,
+      },
+    },
+    f.deps
+  );
+
+const briefRecords = (f: Fixture) =>
+  foldLedger(f.session).records.filter(
+    (row) => row.data["phase"] === "verification-brief"
+  );
+
+test("brief record: the cycle value renders the cycle directory, the claims path and the cycle in every identifier", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, value, out } = await runVerifierBrief(f, {
+      cycle: "3",
+      focus: "Cycle 7. Re-check the proof. No test edits.",
+    });
+
+    assert.equal(exit, 0, out.summary);
+    const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
+    const cycleDir = path.join(f.session, "verification", "3");
+
+    assert.ok(brief.includes(`Store artifacts in \`${cycleDir}/\`.`), brief);
+    assert.ok(brief.includes(`${cycleDir}/claims.json`));
+    assert.ok(fs.existsSync(cycleDir));
+    assert.equal(
+      fs.existsSync(path.join(f.session, "verification", "7")),
+      false
+    );
+    assert.ok(brief.includes("append `## Cycle 3`"));
+    assert.ok(brief.includes("`A3.<k>`"));
+    assert.ok(brief.includes("`3:V<k>`"));
+    assert.ok(brief.includes('"evidence":["verification/3/a.json"]'));
+
+    for (const stale of ["/<n>/", "## Cycle <n>", "<n>:V<k>", "focus cycle"]) {
+      assert.equal(brief.includes(stale), false, stale);
+    }
+
+    for (const kept of ["V<n>", "C<n>", "issues: <n>", "concerns: <n>"]) {
+      assert.ok(brief.includes(kept), kept);
+    }
+
+    assert.ok(
+      fs.statSync(
+        path.join(
+          f.deps.skillRoot,
+          "references",
+          "templates",
+          "verifier-brief.md"
+        )
+      ).size <= 5072
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief record: a missing or malformed cycle refuses before any file or record is written", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const base = {
+      checkoutPath: "checkout",
+      base: "base",
+      specPath: "spec.md",
+      focus: "Cycle 2. Re-check the proof.",
+    };
+
+    const missing = await runVerifierValues(f, base);
+    assert.equal(missing.exit, 1);
+    assert.equal(missing.out.reason, "invalid-input");
+    assert.ok(missing.out.summary.includes("Missing value cycle"));
+    assertNothingWritten(f);
+
+    for (const cycle of [3, "03", "0", "1/2", "..", "3 ", "9007199254740993"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, out } = await runVerifierValues(f, { ...base, cycle });
+      assert.equal(exit, 1, String(cycle));
+      assert.equal(out.reason, "invalid-input", String(cycle));
+      assertNothingWritten(f);
+      assert.equal(foldLedger(f.session).records.length, 0);
+
+      if (typeof cycle === "string") {
+        assert.ok(
+          out.summary.includes(
+            "cycle must be a positive decimal integer without a leading zero"
+          ),
+          out.summary
+        );
+      }
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief record: a valid call appends one tool record whose brief path resolves, and a second call adds a distinct key", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const first = await runVerifierBrief(f, { cycle: "2" });
+    assert.equal(first.exit, 0, first.out.summary);
+
+    const [record, ...rest] = briefRecords(f);
+    assert.equal(rest.length, 0);
+    assert.equal(defined(record).kind, "integrate");
+    assert.equal(defined(record).by, "tool");
+    assert.equal(defined(record).key, "verification-brief:2:verifier-1.md");
+
+    assert.deepEqual(defined(record).data, {
+      phase: "verification-brief",
+      cycle: 2,
+      briefs: [".state/briefs/verifier-1.md"],
+    });
+
+    assert.equal(
+      path.join(f.session, ".state", "briefs", "verifier-1.md"),
+      defined(first.value).briefPath
+    );
+    assert.ok(fs.existsSync(defined(first.value).briefPath));
+
+    const second = await runVerifierBrief(f, { cycle: "2" });
+    assert.equal(second.exit, 0, second.out.summary);
+
+    assert.deepEqual(
+      briefRecords(f).map((row) => row.key),
+      [
+        "verification-brief:2:verifier-1.md",
+        "verification-brief:2:verifier-2.md",
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief record: a refused assignment path appends no record", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit } = await runVerifierBrief(f, {
+      assignmentPath: "verification/2/missing.json",
+    });
+
+    assert.equal(exit, 1);
+    assert.equal(foldLedger(f.session).records.length, 0);
+    assertNothingWritten(f);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief record: an fsync failure after the brief write keeps the brief, leaves the ledger bytes and lets a retry write a new key", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await appendRecord(
+      f.session,
+      { kind: "note", by: "orchestrator", key: "seed", data: { text: "seed" } },
+      f.deps
+    );
+
+    const ledgerFile = path.join(f.session, "ledger.jsonl");
+    const before = fs.readFileSync(ledgerFile, "utf-8");
+
+    const fsync = t.mock.method(fs, "fsyncSync", () => {
+      throw new Error("fsync failed");
+    });
+
+    let failed: Awaited<ReturnType<typeof runVerifierBrief>>;
+
+    try {
+      failed = await runVerifierBrief(f, { cycle: "2" });
+    } finally {
+      fsync.mock.restore();
+    }
+
+    assert.notEqual(failed.exit, 0);
+    assert.equal(failed.out.ok, false);
+    assert.equal(fs.readFileSync(ledgerFile, "utf-8"), before);
+    assert.equal(briefRecords(f).length, 0);
+
+    assert.ok(
+      fs.existsSync(path.join(f.session, ".state", "briefs", "verifier-1.md"))
+    );
+
+    const retry = await runVerifierBrief(f, { cycle: "2" });
+    assert.equal(retry.exit, 0, retry.out.summary);
+
+    assert.deepEqual(
+      briefRecords(f).map((row) => [row.key, row.data["briefs"]]),
+      [["verification-brief:2:verifier-2.md", [".state/briefs/verifier-2.md"]]]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief record: a cycle other than the next warns once and still writes the brief and the record", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const first = await runVerifierBrief(f, { cycle: "1" });
+    assert.equal(first.exit, 0);
+    assert.equal("warnings" in defined(first.value), false);
+
+    await seedVerification(f, 2, { target: "other" });
+
+    const next = await runVerifierBrief(f, { cycle: "3" });
+    assert.equal("warnings" in defined(next.value), false);
+
+    for (const cycle of ["2", "5"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, value } = await runVerifierBrief(f, { cycle });
+      assert.equal(exit, 0, cycle);
+
+      assert.deepEqual(defined(value).warnings, [
+        `cycle ${cycle} is not the next cycle 3`,
+      ]);
+      assert.ok(fs.existsSync(defined(value).briefPath));
+    }
+
+    assert.equal(briefRecords(f).length, 4);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief record: a re-check keeps its cycle without a warning after a launch boundary record", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+    fs.writeFileSync(path.join(f.session, "verification", "report.md"), "r");
+
+    await seedVerification(f, 2, {
+      outcome: "partial",
+      open: ["2:V0"],
+      report: "verification/report.md",
+    });
+
+    const recheck = await runVerifierBrief(f, { cycle: "2" });
+    assert.equal(recheck.exit, 0);
+    assert.equal("warnings" in defined(recheck.value), false);
+
+    await seedVerification(f, 2, { open: [] });
+
+    const reused = await runVerifierBrief(f, { cycle: "2" });
+
+    assert.deepEqual(defined(reused.value).warnings, [
+      "cycle 2 is not the next cycle 3",
+    ]);
   } finally {
     f.cleanup();
   }

@@ -21,7 +21,9 @@ import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { qualityCriteria } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
 import { readJsonPayload } from "./input.ts";
+import { verificationCycles } from "./integration-state.ts";
 import {
+  appendRecord,
   currentSnapshot,
   foldLedger,
   gate,
@@ -29,6 +31,7 @@ import {
   sessionRegularFile,
   withLedger,
 } from "./ledger.ts";
+import type { Fold } from "./ledger.ts";
 import {
   isLevel,
   isUtilityTable,
@@ -920,7 +923,14 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   };
 };
 
-const VERIFIER_VALUES = ["checkoutPath", "base", "specPath", "focus"] as const;
+const VERIFIER_VALUES = [
+  "checkoutPath",
+  "base",
+  "specPath",
+  "cycle",
+  "focus",
+] as const;
+
 const VERIFIER_OPTIONAL_VALUES = ["assignmentPath"] as const;
 
 // SECTION: Assignment file warnings
@@ -1023,6 +1033,40 @@ const assignmentWarnings = (
   return omitted.length > 0 ? [`assignment omits ${omitted.join(", ")}`] : [];
 };
 
+// SECTION: Cycle value and brief record
+
+/** The cycle number a verifier works in; the value names a directory, so only a plain decimal passes. */
+const parseCycle = (value: string) => {
+  const cycle = Number(value);
+
+  if (!/^[1-9][0-9]*$/u.test(value) || !Number.isSafeInteger(cycle)) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "cycle must be a positive decimal integer without a leading zero"
+    );
+  }
+
+  return cycle;
+};
+
+/** Warns when `cycle` is neither the next cycle nor the step 9 re-check of the latest one (its `<cycle>:V0` record opens the re-check). */
+const cycleWarnings = (fold: Fold, cycle: number) => {
+  const latestCycle = verificationCycles(fold).findLast(
+    (entry) => entry.record
+  );
+
+  const highest = latestCycle?.cycle ?? 0;
+  const open = latestCycle?.record?.data["open"];
+
+  const isRecheck =
+    cycle === highest && Array.isArray(open) && open.includes(`${cycle}:V0`);
+
+  return cycle === highest + 1 || isRecheck
+    ? []
+    : [`cycle ${cycle} is not the next cycle ${highest + 1}`];
+};
+
 const refuseAssignment = (assignmentPath: string): never => {
   throw new ToolError(
     1,
@@ -1031,7 +1075,6 @@ const refuseAssignment = (assignmentPath: string): never => {
   );
 };
 
-// oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const { assignmentPath, ...values } = validateValues(
     readJsonPayload(ctx, {
@@ -1043,8 +1086,10 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     VERIFIER_OPTIONAL_VALUES
   );
 
+  const cycle = parseCycle(values.cycle);
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
   const evidenceDir = path.join(ctx.session, "verification");
+  const cycleDir = path.join(evidenceDir, values.cycle);
 
   // The path check runs before the first write, so a refusal leaves the session untouched.
   const assignmentFile =
@@ -1061,6 +1106,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       assignment:
         assignmentFile === undefined ? "none" : `\`${assignmentFile}\``,
       evidenceDir,
+      cycleDir,
       checkEvidenceDir: path.join(ctx.session, ".state", "evidence"),
       quality: briefQuality(ctx.deps.skillRoot, "verifier"),
     }
@@ -1068,20 +1114,22 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   assertFilled("verifier", text);
 
-  const warnings =
-    assignmentFile === undefined || assignmentPath === undefined
+  const warnings = [
+    ...(assignmentFile === undefined || assignmentPath === undefined
       ? []
       : assignmentWarnings(
           ctx.manifest.repositoryRoot,
           assignmentFile,
           assignmentPath,
           values.specPath
-        );
+        )),
+    ...cycleWarnings(foldLedger(ctx.session), cycle),
+  ];
 
   const directory = prepareBriefDirectory(ctx.session);
-  fs.mkdirSync(evidenceDir, { recursive: true });
+  fs.mkdirSync(cycleDir, { recursive: true });
 
-  return publishUtilityBrief(
+  const published = publishUtilityBrief(
     ctx,
     directory,
     "verifier",
@@ -1090,4 +1138,24 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     "",
     warnings
   );
+
+  // The record follows the write: a failed append keeps the brief, which then misses the cycle metrics.
+  const name = path.basename(published.value.briefPath);
+
+  await appendRecord(
+    ctx.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: `verification-brief:${cycle}:${name}`,
+      data: {
+        phase: "verification-brief",
+        cycle,
+        briefs: [`.state/briefs/${name}`],
+      },
+    },
+    ctx.deps
+  );
+
+  return published;
 };

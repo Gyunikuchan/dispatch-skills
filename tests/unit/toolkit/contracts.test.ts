@@ -192,6 +192,10 @@ const sampleField = (
     return [COMMIT];
   }
 
+  if (field === "briefs") {
+    return [".state/briefs/verifier-1.md"];
+  }
+
   return `${field}-value`;
 };
 
@@ -219,7 +223,13 @@ describe("contracts and help call table", () => {
     const writer = schemas.find((schema) => schema.kind === "writer");
     const integrate = schemas.find((schema) => schema.kind === "integrate");
     assert.ok(writer?.phased === true && writer.phases.length === 3);
-    assert.ok(integrate?.phased === true && integrate.phases.length === 12);
+    assert.ok(integrate?.phased === true && integrate.phases.length === 13);
+
+    assert.deepEqual(
+      integrate.phases.find((phase) => phase.phase === "verification-brief")
+        ?.required,
+      ["cycle", "briefs"]
+    );
 
     for (const schema of schemas) {
       if (!schema.phased) {

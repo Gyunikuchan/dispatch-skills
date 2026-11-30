@@ -27,6 +27,7 @@ import {
   integrationRecord,
   isIntegrationTarget,
   lateFixes,
+  verificationCycles,
 } from "./integration-state.ts";
 import {
   CONCERN_RULINGS,
@@ -638,6 +639,34 @@ const proofWarnings = (
   return [...new Set(warnings)];
 };
 
+/** Warns of each brief cycle with no verification record, in the kind of the integration opening it follows. */
+export const pendingBriefWarnings = (
+  fold: Fold,
+  kind: ProofKind,
+  openingSeq: number
+) => {
+  // The `other` call sites pass no opening, so the opening comes from the fold.
+  const opening =
+    kind === "integration" ? openingSeq : (integrationRecord(fold)?.seq ?? 0);
+
+  return verificationCycles(fold)
+    .filter((entry) => !entry.record)
+    .filter((entry) => {
+      const first = fold.records.find(
+        (row) =>
+          row.kind === "integrate" &&
+          row.data["phase"] === "verification-brief" &&
+          Number(row.data["cycle"]) === entry.cycle
+      );
+
+      return (
+        (opening > 0 && (first?.seq ?? 0) > opening) ===
+        (kind === "integration")
+      );
+    })
+    .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
+};
+
 /** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
 export const proofView = (
   fold: Fold,
@@ -659,6 +688,8 @@ export const proofView = (
   if (!proof) {
     return undefined;
   }
+
+  const viewSeqs = new Set(records.map((record) => record.seq));
 
   const { spec, specHash, report, dirty, artifacts } = proof.data;
   const table = storedTable(proof.data);
@@ -703,11 +734,20 @@ export const proofView = (
     warnings: [
       ...new Set([
         ...proofWarnings(fold, records, proof),
+        ...pendingBriefWarnings(fold, kind, openingSeq),
         ...(kind === "integration"
           ? late.warnings.integration
           : late.warnings.other),
       ]),
     ],
+    cycles: verificationCycles(fold)
+      .filter((entry) => viewSeqs.has(entry.record?.seq ?? 0))
+      .map(({ cycle, span, verifiers, briefs }) => ({
+        cycle,
+        span,
+        verifiers,
+        briefs,
+      })),
     laterNoOps: records
       .filter((record) => record.seq > proof.seq)
       .map((record) => ({

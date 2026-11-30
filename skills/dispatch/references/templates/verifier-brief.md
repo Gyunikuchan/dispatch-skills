@@ -8,7 +8,7 @@ Make a best-effort proof that delivered behaviour works at runtime, proportionat
 
 Unless `{{focus}}` says `checks passed`, find the repository's test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun them: grade the claims they cover `tested` and cite their evidence in `{{checkEvidenceDir}}`. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence` (several for distinct states). Report missing capabilities, screenshot tooling and refused evidence writes included, as limits; install no tooling.
 
-Grade each assigned claim under its `id`, `req` and unchanged `claim` text; with `none`, choose claims that cover each spec REQ and give each an `id` of `A<cycle>.<k>`, where `<k>` counts from 1 within the cycle. Add a proportionate extra row with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome); it is not an issue or a limit. Report each in `concerns` with `id` `C<n>`, `questions`, `evidence` and `alternative`.
+Grade each assigned claim under its `id`, `req` and unchanged `claim` text; with `none`, choose claims that cover each spec REQ and give each an `id` of `A{{cycle}}.<k>`, where `<k>` counts from 1 within the cycle. Add a proportionate extra row with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome); it is not an issue or a limit. Report each in `concerns` with `id` `C<n>`, `questions`, `evidence` and `alternative`.
 
 ## Proof standards
 
@@ -33,7 +33,7 @@ Give each claim one grade:
 - `tested`: a test or check covers it; rerunning a test alone is `tested`, never `observed`. Requires `evidence` or `source`.
 - `inspected`: you read source or configuration; nothing ran. Requires `source`.
 - `not proved`: not attempted, declined or blocked. Requires `reason`.
-- `failed`: observed behaviour contradicts the claim. Requires `issue` as `<n>:V<k>`.
+- `failed`: observed behaviour contradicts the claim. Requires `issue` as `{{cycle}}:V<k>`.
 
 ## Quality
 
@@ -41,8 +41,8 @@ Give each claim one grade:
 
 ## Report
 
-Write `{{evidenceDir}}/report.md` with method, issues `V<n>` with expected, observed, reproduction and evidence, limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{evidenceDir}}/<n>/`, `<n>` being the focus cycle. Give each artifact a new path. If a report exists, append `## Cycle <n>` and leave earlier content unchanged. Continue issue numbering within the cycle.
+Write `{{evidenceDir}}/report.md` with method, issues `V<n>` with expected, observed, reproduction and evidence, limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{cycleDir}}/`. Give each artifact a new path. If a report exists, append `## Cycle {{cycle}}` and leave earlier content unchanged. Continue issue numbering within the cycle.
 
-Write claims to `{{evidenceDir}}/<n>/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/<n>/a.json"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, a `req` and its grade's fields. `evidence`: session-relative files or HTTPS links; `source`: `path:<n>-<m>` citations. Add no other keys but `added`.
+Write claims to `{{cycleDir}}/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/{{cycle}}/a.json"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, a `req` and its grade's fields. `evidence`: session-relative files or HTTPS links; `source`: `path:<n>-<m>` citations. Add no other keys but `added`.
 
 Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`.

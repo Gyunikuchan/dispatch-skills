@@ -3105,6 +3105,33 @@ const qualify = (text: string, isPartial: boolean, isLimited: boolean) =>
 const fitsReport = (text: string) =>
   Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes;
 
+/** One aggregate line across runs; the stage table carries the verification tokens and cost. */
+const verificationLine = (runs: readonly RunFacts[]) => {
+  const parts = runs.flatMap((run) =>
+    run.verification ? [run.verification] : []
+  );
+
+  if (!parts.length) {
+    return [];
+  }
+
+  const total = (pick: (part: (typeof parts)[number]) => number) =>
+    parts.reduce((n, part) => n + pick(part), 0);
+
+  const untimed = total((part) => part.untimed ?? 0);
+
+  return [
+    `- Verification: ${plural(
+      total((part) => part.cycles),
+      "cycle"
+    )} · ${formatDuration(total((part) => part.durationMs))} · ${plural(
+      total((part) => part.verifiers),
+      "verifier"
+    )} returned${untimed ? ` (${untimed} without a recorded start)` : ""}`,
+    "",
+  ];
+};
+
 /** Renders the session report from every run's facts; compaction drops the Appendix, then lower-severity findings, then folds Tier-2 details before Tier-1 yield. */
 
 // oxlint-disable-next-line eslint/complexity -- report assembly branches per host/provenance presence and compaction tier.
@@ -3519,6 +3546,7 @@ export const renderDiagnostics = (
         )
       : [row(new Array<string>(8).fill(DASH))]),
     "",
+    ...verificationLine(runs),
     ...costDrivers(allUnits),
   ];
 

@@ -140,6 +140,8 @@ export const observeTool = (
 
     if (tool === "ask") {
       name = "ask";
+    } else if (tool === "brief" && action === "verifier") {
+      name = "verification";
     } else if (tool === "review") {
       if (kind === "plan") {
         name = "plan review";

@@ -252,3 +252,103 @@ export const lateFixes = (fold: Fold): LateFixes => {
     warnings: { integration: [...warnings], other: otherWarnings },
   };
 };
+
+// SECTION: Verification cycles
+export interface VerificationCycle {
+  cycle: number;
+  /** The latest verification record of the cycle, any target. */
+  record?: LedgerRecord;
+  /** The cycle's latest `<cycle>:V0` record before `record` (the step 9 launch boundary). */
+  boundary?: LedgerRecord;
+  /** Briefs listed by every brief record of the cycle. */
+  briefs: number;
+  /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or the latest record opens the `<cycle>:V0` re-check (step 9). */
+  span:
+    | { ms: number }
+    | "no verifier launched"
+    | "start not recorded"
+    | "pending";
+  /** Claims files named by `record`. */
+  verifiers: number;
+  /** The brief record that starts `span.ms`. */
+  start?: LedgerRecord;
+}
+
+const phaseRows = (fold: Fold, phase: string) =>
+  fold.records.filter(
+    (row) => row.kind === "integrate" && row.data["phase"] === phase
+  );
+
+const listLength = (value: unknown) =>
+  Array.isArray(value) ? value.length : 0;
+
+/** One entry per cycle with a verification or brief record; a span runs from the cycle's first brief after its launch boundary to its latest verification record. */
+export const verificationCycles = (fold: Fold): VerificationCycle[] => {
+  const verifications = phaseRows(fold, "verification");
+  const briefRows = phaseRows(fold, "verification-brief");
+
+  const cycles = [
+    ...new Set(
+      [...verifications, ...briefRows].map((row) => Number(row.data["cycle"]))
+    ),
+  ].toSorted((a, b) => a - b);
+
+  return cycles.map((cycle): VerificationCycle => {
+    const ofCycle = (rows: LedgerRecord[]) =>
+      rows.filter((row) => Number(row.data["cycle"]) === cycle);
+
+    const cycleBriefs = ofCycle(briefRows);
+    const record = ofCycle(verifications).at(-1);
+
+    const briefs = cycleBriefs.reduce(
+      (sum, row) => sum + listLength(row.data["briefs"]),
+      0
+    );
+
+    if (!record) {
+      return { cycle, briefs, span: "pending", verifiers: 0 };
+    }
+
+    const opensRecheck = (row: LedgerRecord) =>
+      Array.isArray(row.data["open"]) &&
+      row.data["open"].includes(`${cycle}:V0`);
+
+    const boundary = ofCycle(verifications).findLast(
+      (row) => row.seq < record.seq && opensRecheck(row)
+    );
+
+    // A latest record that opens the re-check is itself the launch boundary: the run after it has no brief yet.
+    const reopens = opensRecheck(record);
+
+    const start = reopens
+      ? undefined
+      : cycleBriefs.find(
+          (row) => row.seq < record.seq && row.seq > (boundary?.seq ?? 0)
+        );
+
+    const verifiers = listLength(record.data["claims"]);
+    const ms = start && Date.parse(record.at) - Date.parse(start.at);
+
+    let span: VerificationCycle["span"] = "no verifier launched";
+
+    if (reopens || cycleBriefs.some((row) => row.seq > record.seq)) {
+      span = "pending";
+    } else if (record.data["outcome"] !== "no-op") {
+      if (ms !== undefined && Number.isFinite(ms)) {
+        span = { ms: Math.max(0, ms) };
+      } else if (verifiers > 0) {
+        span = "start not recorded";
+      }
+    }
+
+    return {
+      cycle,
+      record,
+      ...(boundary && { boundary }),
+      briefs,
+      span,
+      verifiers,
+      ...(start && { start }),
+    };
+  });
+};

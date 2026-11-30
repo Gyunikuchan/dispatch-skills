@@ -22,6 +22,7 @@ export const PHASE_NAMES = [
   "plan",
   "plan review",
   "implementation",
+  "verification",
   "code review",
   "design",
   "design review",
@@ -358,6 +359,13 @@ export interface RunFacts {
     }[];
   }[];
   roundWorkload?: RoundWorkload[];
+  /** Verification cycles with a record; `untimed` counts cycles whose start no brief record marks. */
+  verification?: {
+    cycles: number;
+    durationMs: number;
+    verifiers: number;
+    untimed?: number;
+  };
   /** Raw `RETRO` items; gated by `retroObservations` at render time. */
   observations?: unknown;
 }

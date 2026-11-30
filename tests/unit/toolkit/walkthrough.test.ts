@@ -980,6 +980,7 @@ const proof = (overrides: Partial<ProofView> = {}): ProofView => ({
   warnings: [],
   laterNoOps: [],
   fixes: [],
+  cycles: [],
   ...overrides,
 });
 
@@ -1106,6 +1107,36 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "",
     ].join("\n")
   );
+});
+
+test("cycle metrics: proof section renders one line per cycle after the header and omits the block without cycles", () => {
+  const rendered = proofSection(
+    proof({
+      report: "verification/report.md",
+      cycles: [
+        { cycle: 1, span: { ms: 724_000 }, verifiers: 1, briefs: 2 },
+        { cycle: 2, span: "no verifier launched", verifiers: 0, briefs: 0 },
+        { cycle: 3, span: "start not recorded", verifiers: 1, briefs: 0 },
+        { cycle: 4, span: "pending", verifiers: 0, briefs: 1 },
+      ],
+    })
+  );
+
+  assert.ok(
+    rendered.includes(
+      [
+        "- **Report:** [verification/report.md](verification/report.md)",
+        "- **Cycles:**",
+        "  - cycle 1: 12m 4s · verifiers returned 1 · briefs rendered 2",
+        "  - cycle 2: no verifier launched · verifiers returned 0 · briefs rendered 0",
+        "  - cycle 3: start not recorded · verifiers returned 1 · briefs rendered 0",
+        "  - cycle 4: pending · verifiers returned 0 · briefs rendered 1",
+        "",
+      ].join("\n")
+    ),
+    rendered
+  );
+  assert.ok(!proofSection(proof()).includes("- **Cycles:**"));
 });
 
 test("proof section renders each late fix state and escapes its reason and rationale", () => {

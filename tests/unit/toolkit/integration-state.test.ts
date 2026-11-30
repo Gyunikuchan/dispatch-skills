@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
-import { lateFixes } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
+import {
+  currentRuntimeVerification,
+  lateFixes,
+  verificationCycles,
+} from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 
 // SECTION: in-memory ledger builders
@@ -415,4 +419,250 @@ test("late fix fold ignores records before the latest opening", () => {
     ),
     { fixes: [], warnings: { integration: [], other: [] } }
   );
+});
+
+// SECTION: cycle fold
+const timed = (...rows: [time: string, row: Row][]): Fold => {
+  const fold = ledger(...rows.map(([, row]) => row));
+
+  return {
+    ...fold,
+    records: fold.records.map((record, index) => ({
+      ...record,
+      at: `2026-11-29T${rows[index]?.[0] ?? "00:00:00"}.000Z`,
+    })),
+  };
+};
+
+const brief = (cycle: number, count = 1): Row => [
+  "integrate",
+  {
+    phase: "verification-brief",
+    cycle,
+    briefs: Array.from(
+      { length: count },
+      (_unused, index) => `.state/briefs/verifier-${index + 1}.md`
+    ),
+  },
+];
+
+const claimed = (outcome: string, cycle: number, extra: JsonObject = {}): Row =>
+  verification(outcome, cycle, {
+    claims: [`verification/${cycle}/claims.json`],
+    ...extra,
+  });
+
+const spans = (fold: Fold) =>
+  verificationCycles(fold).map(({ cycle, span, briefs, verifiers }) => ({
+    cycle,
+    span,
+    briefs,
+    verifiers,
+  }));
+
+test("cycle fold keeps the first brief as the start across a relaunch and counts every brief", () => {
+  assert.deepEqual(
+    spans(
+      timed(
+        ["10:00:00", brief(1)],
+        ["10:05:00", brief(1)],
+        ["10:12:04", claimed("proved", 1)]
+      )
+    ),
+    [{ cycle: 1, span: { ms: 724_000 }, briefs: 2, verifiers: 1 }]
+  );
+});
+
+test("cycle fold counts the briefs that one record lists", () => {
+  assert.equal(
+    verificationCycles(
+      timed(["10:00:00", brief(1, 3)], ["10:01:00", claimed("proved", 1)])
+    )[0]?.briefs,
+    3
+  );
+});
+
+test("cycle fold gives the step 9 re-check cycle only the run after its launch boundary record", () => {
+  assert.deepEqual(
+    spans(
+      timed(
+        ["10:00:00", brief(1)],
+        ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
+        ["11:00:00", verification("partial", 2, { open: ["2:V0"] })],
+        ["11:01:00", brief(2)],
+        ["11:04:00", claimed("proved", 2)]
+      )
+    ),
+    [
+      { cycle: 1, span: { ms: 360_000 }, briefs: 1, verifiers: 1 },
+      { cycle: 2, span: { ms: 180_000 }, briefs: 1, verifiers: 1 },
+    ]
+  );
+});
+
+test("cycle fold measures a reused cycle from the brief after its launch boundary record", () => {
+  const fold = timed(
+    ["10:00:00", brief(1)],
+    ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
+    ["10:30:00", verification("partial", 1, { open: ["1:V0"] })],
+    ["10:31:00", brief(1)],
+    ["10:35:00", claimed("proved", 1)]
+  );
+
+  const [entry] = verificationCycles(fold);
+
+  assert.deepEqual(entry?.span, { ms: 240_000 });
+  assert.equal(entry?.boundary?.seq, 3);
+  assert.equal(entry?.start?.seq, 4);
+  assert.equal(entry?.record?.seq, 5);
+  assert.equal(entry?.briefs, 2);
+});
+
+test("cycle fold keeps the first brief for a follow-up record and reads its claims", () => {
+  assert.deepEqual(
+    spans(
+      timed(
+        ["10:00:00", brief(1)],
+        ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
+        [
+          "10:09:00",
+          verification("partial", 1, {
+            open: ["1:V1"],
+            claims: ["verification/1/a.json", "verification/1/b.json"],
+          }),
+        ]
+      )
+    ),
+    [{ cycle: 1, span: { ms: 540_000 }, briefs: 1, verifiers: 2 }]
+  );
+});
+
+test("cycle fold reads no launch for a no-op record and for a corrections-only record without a brief", () => {
+  assert.deepEqual(
+    spans(
+      timed(
+        ["10:00:00", brief(1)],
+        ["10:01:00", verification("no-op", 1)],
+        [
+          "10:02:00",
+          verification("partial", 2, { corrections: "verification/2/c.md" }),
+        ]
+      )
+    ).map(({ span }) => span),
+    ["no verifier launched", "no verifier launched"]
+  );
+});
+
+test("cycle fold reads a record that names a claims file and has no brief as start not recorded", () => {
+  assert.deepEqual(spans(timed(["10:00:00", claimed("proved", 1)])), [
+    { cycle: 1, span: "start not recorded", briefs: 0, verifiers: 1 },
+  ]);
+});
+
+test("cycle fold reads pending for a brief without a record, for an interrupted re-check and for a brief after the only record", () => {
+  const [unrecorded] = verificationCycles(timed(["10:00:00", brief(4)]));
+
+  assert.deepEqual(
+    { cycle: unrecorded?.cycle, span: unrecorded?.span },
+    { cycle: 4, span: "pending" }
+  );
+  assert.equal(unrecorded?.record, undefined);
+
+  const interrupted = verificationCycles(
+    timed(
+      ["10:00:00", verification("partial", 2, { open: ["2:V0"] })],
+      ["10:01:00", brief(2)]
+    )
+  );
+
+  assert.equal(interrupted[0]?.span, "pending");
+  assert.equal(interrupted[0]?.record?.seq, 1);
+
+  assert.equal(
+    verificationCycles(
+      timed(["10:00:00", claimed("proved", 1)], ["10:05:00", brief(1)])
+    )[0]?.span,
+    "pending"
+  );
+});
+
+test("cycle fold reads pending, with no start, when the latest record opens the re-check of a reused cycle", () => {
+  const [entry] = verificationCycles(
+    timed(
+      ["10:00:00", brief(1)],
+      ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
+      ["10:30:00", verification("partial", 1, { open: ["1:V0"] })]
+    )
+  );
+
+  assert.equal(entry?.span, "pending");
+  assert.equal(entry?.start, undefined);
+  assert.equal(entry?.record?.seq, 3);
+  assert.equal(entry?.verifiers, 0);
+  assert.equal(entry?.briefs, 1);
+});
+
+test("cycle fold reads pending for a next-cycle record that opens its re-check before any brief", () => {
+  assert.deepEqual(
+    spans(
+      timed(
+        ["10:00:00", brief(1)],
+        ["10:06:00", claimed("proved", 1)],
+        ["11:00:00", verification("partial", 2, { open: ["2:V0"] })]
+      )
+    ),
+    [
+      { cycle: 1, span: { ms: 360_000 }, briefs: 1, verifiers: 1 },
+      { cycle: 2, span: "pending", briefs: 0, verifiers: 0 },
+    ]
+  );
+});
+
+test("cycle fold floors a negative span at zero and lists the cycles in ascending order", () => {
+  const fold = timed(
+    ["10:04:00", brief(3)],
+    ["10:05:00", claimed("proved", 3)],
+    ["10:09:00", brief(1)],
+    ["10:06:00", claimed("proved", 1)]
+  );
+
+  assert.deepEqual(
+    verificationCycles(fold).map(({ cycle, span }) => [cycle, span]),
+    [
+      [1, { ms: 0 }],
+      [3, { ms: 60_000 }],
+    ]
+  );
+});
+
+test("cycle fold reads records of another tree like integration records", () => {
+  assert.deepEqual(
+    spans(
+      timed(
+        ["10:00:00", brief(1)],
+        ["10:02:00", claimed("proved", 1, { target: "other" })]
+      )
+    ),
+    [{ cycle: 1, span: { ms: 120_000 }, briefs: 1, verifiers: 1 }]
+  );
+});
+
+test("cycle fold leaves the proof gate unchanged by brief records", () => {
+  const proof = ledger(opened(), verification("proved", 1));
+
+  const withBrief = ledger(
+    opened(),
+    brief(1),
+    verification("proved", 1),
+    brief(2)
+  );
+
+  assert.equal(currentRuntimeVerification(proof, 1)?.data["cycle"], 1);
+  assert.equal(currentRuntimeVerification(withBrief, 1)?.data["cycle"], 1);
+
+  const before = ledger(opened(), brief(1));
+  const beforeMore = ledger(opened(), brief(1), brief(2));
+
+  assert.equal(currentRuntimeVerification(before, 1), undefined);
+  assert.equal(currentRuntimeVerification(beforeMore, 1), undefined);
 });

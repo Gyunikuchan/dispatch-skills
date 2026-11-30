@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { CoverageState } from "./coverage.ts";
+import { formatDuration } from "./domain/diagnostics.ts";
 import {
   RESOLUTION_HEADING,
   RESOLUTION_TITLE,
@@ -8,7 +9,7 @@ import {
 import { neutralizeComments, stripControls } from "./domain/sanitize.ts";
 import { criterionStatusCounts } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
-import type { LateFix } from "./integration-state.ts";
+import type { LateFix, VerificationCycle } from "./integration-state.ts";
 import type { ClaimRow, LimitEntry } from "./records.ts";
 import type { ReviewFixReport } from "./report.ts";
 import { renderFindingsSection } from "./review-findings.ts";
@@ -44,6 +45,12 @@ export interface ProofView {
   limits: LimitEntry[];
   concerns: ProofConcern[];
   warnings: string[];
+  cycles: {
+    cycle: number;
+    span: VerificationCycle["span"];
+    verifiers: number;
+    briefs: number;
+  }[];
   laterNoOps: { cycle: number; reason: string }[];
   fixes: {
     commit: string;
@@ -311,6 +318,15 @@ const proofSection = (proof: ProofView) => [
   ...(proof.report === undefined
     ? []
     : [`- **Report:** ${link(proof.report, proof.report)}`]),
+  ...(proof.cycles.length
+    ? [
+        "- **Cycles:**",
+        ...proof.cycles.map(
+          ({ cycle, span, verifiers, briefs }) =>
+            `  - cycle ${cycle}: ${typeof span === "string" ? span : formatDuration(span.ms)} · verifiers returned ${verifiers} · briefs rendered ${briefs}`
+        ),
+      ]
+    : []),
   "",
   ...(proof.rows.length ? claimTable(proof.rows) : ["No claim rows recorded."]),
   "",

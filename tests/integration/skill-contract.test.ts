@@ -3373,6 +3373,37 @@ test("skill prose and scripts stay host-neutral without subagentModels", () => {
   }
 });
 
+test("cycle value guide and toolkit reference", () => {
+  const verify = referenceFile("verbs/verify.md");
+  const step3 = verify.split("3. **Choose cycle")[1]?.split("\n4. ")[0] ?? "";
+  const implement = referenceFile("verbs/implement.md");
+  const step9 = implement.split("\n9. ")[1]?.split("\n10. ")[0] ?? "";
+  const toolkit = referenceFile("toolkit.md");
+  const brief = section(toolkit, "brief verifier");
+  const integrate = section(toolkit, "integrate");
+
+  assert.match(step3, /with `cycle`, `checkoutPath`/u);
+  assert.ok(step3.includes("a `V0` re-check keeps its cycle"));
+  assert.doesNotMatch(step3, /Start `focus` with `Cycle <n>`/u);
+  assert.ok(step9.includes("`<cycle>` the next cycle"));
+  assert.ok(step9.includes("re-check in that cycle"));
+
+  for (const term of ["`cycle`", "a wrong `cycle`", "malformed"]) {
+    assert.ok(brief.includes(term), term);
+  }
+
+  for (const term of [
+    "verification-brief",
+    "briefs",
+    "no verifier launched",
+    "start not recorded",
+    "is not the next cycle",
+    "has no verification record",
+  ]) {
+    assert.ok(integrate.includes(term), term);
+  }
+});
+
 test("checks passed condition has one home in brief verifier", () => {
   const toolkit = section(referenceFile("toolkit.md"), "brief verifier");
   const verify = referenceFile("verbs/verify.md");

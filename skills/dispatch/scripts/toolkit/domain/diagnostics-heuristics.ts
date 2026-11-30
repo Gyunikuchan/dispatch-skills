@@ -26,6 +26,7 @@ const NON_REVIEW_STAGES = new Set([
   "design",
   "plan",
   "implementation",
+  "verification",
   "ask",
 ]);
 

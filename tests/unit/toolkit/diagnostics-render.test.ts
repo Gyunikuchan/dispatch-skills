@@ -8,6 +8,7 @@ import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts"
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
+import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   optionalDiagnostics,
@@ -18,7 +19,10 @@ import {
   renderDiagnostics,
   unitsOf,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
-import type { ReviewChoiceFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type {
+  ReviewChoiceFacts,
+  RunFacts,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   normalizeUsage,
   sanitizeFacts,
@@ -1967,4 +1971,82 @@ test("the diagnostics allow-list keeps review choices with four known fields and
       ],
     },
   ]);
+});
+
+const verificationRow = (stage: HostStage, input: number) => ({
+  stage,
+  role: "host" as const,
+  model: "m",
+  effort: null,
+  input,
+  output: 1,
+});
+
+const verificationRun = (
+  verification?: NonNullable<RunFacts["verification"]>
+): RunFacts => ({
+  outcome: "complete",
+  phases: [],
+  invocations: [],
+  reviews: [],
+  ...(verification && { verification }),
+});
+
+test("verification stage renders its stage row between implementation and code review and one aggregate line", () => {
+  const { text: report } = renderDiagnostics([
+    {
+      ...verificationRun({ cycles: 2, durationMs: 849_000, verifiers: 2 }),
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          verificationRow("code review", 300),
+          verificationRow("verification", 200),
+          verificationRow("implementation", 100),
+        ],
+      },
+    },
+  ]);
+
+  const stageTable = report.slice(report.indexOf("### Spend & Turns by Stage"));
+
+  const order = ["implementation", "verification", "code review"].map((name) =>
+    stageTable.indexOf(`| ${name} |`)
+  );
+
+  assert.ok(
+    order.every((at) => at > 0),
+    stageTable
+  );
+  assert.deepEqual(
+    order,
+    order.toSorted((a, b) => a - b)
+  );
+  assert.ok(
+    report.indexOf(
+      "- Verification: 2 cycles · 14m 9s · 2 verifiers returned\n"
+    ) > report.indexOf("### Spend & Turns by Stage")
+  );
+});
+
+test("verification stage aggregate line renders without host usage, sums runs and names untimed cycles", () => {
+  const { text: report } = renderDiagnostics([
+    verificationRun({ cycles: 1, durationMs: 60_000, verifiers: 1 }),
+    verificationRun({
+      cycles: 2,
+      durationMs: 120_000,
+      verifiers: 1,
+      untimed: 1,
+    }),
+  ]);
+
+  assert.ok(
+    report.includes(
+      "- Verification: 3 cycles · 3m 0s · 2 verifiers returned (1 without a recorded start)\n"
+    ),
+    report
+  );
+  assert.equal(
+    renderDiagnostics([verificationRun()]).text.includes("- Verification:"),
+    false
+  );
 });

@@ -52,7 +52,7 @@ import type { Fold } from "./ledger.ts";
 import { isLevel, present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, taskCriteria } from "./plan-view.ts";
-import { proofView } from "./report.ts";
+import { pendingBriefWarnings, proofView } from "./report.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import { reviewIdentity } from "./review-identity.ts";
 import {
@@ -512,6 +512,7 @@ const verificationWarnings = (fold: Fold, openingSeq: number) => {
   const ofKind = (kind: "integration" | "other") => [
     ...new Set([
       ...(proofView(fold, kind, openingSeq)?.warnings ?? []),
+      ...pendingBriefWarnings(fold, kind, openingSeq),
       ...warnings[kind],
     ]),
   ];

@@ -36,6 +36,7 @@ export const STAGE_ORDER = [
   "plan",
   "plan review",
   "implementation",
+  "verification",
   "code review",
   "ask",
 ] as const;

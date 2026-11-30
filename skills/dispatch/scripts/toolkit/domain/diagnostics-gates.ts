@@ -1327,8 +1327,29 @@ const sanitizeRelaunchesOf = (value: unknown) => {
   return n === undefined ? undefined : Math.min(1_000_000, n);
 };
 
-/** Rebuilds facts from allowlisted fields only, excluding session paths and arbitrary text. */
+const sanitizeVerificationOf = (v: unknown): RunFacts["verification"] => {
+  if (!record(v)) {
+    return undefined;
+  }
 
+  const cycles = count(v["cycles"]);
+  const durationMs = millis(v["durationMs"]);
+  const verifiers = count(v["verifiers"]);
+  const untimed = count(v["untimed"]);
+
+  return cycles === undefined ||
+    durationMs === undefined ||
+    verifiers === undefined
+    ? undefined
+    : {
+        cycles,
+        durationMs,
+        verifiers,
+        ...(untimed !== undefined && untimed > 0 && { untimed }),
+      };
+};
+
+/** Rebuilds facts from allowlisted fields only, excluding session paths and arbitrary text. */
 export const sanitizeFacts = (run: unknown): RunFacts => {
   const r = record(run) ? run : {};
 
@@ -1395,6 +1416,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
         ] as const
       ).find((x) => x === r["retroState"])
     ),
+    ...opt("verification", sanitizeVerificationOf(r["verification"])),
     ...opt("collection", sanitizeCollectionOf(r["collection"])),
     ...opt("provenance", sanitizeProvenanceOf(r["provenance"])),
     ...opt("rejectedTools", sanitizeRejectedToolsOf(r["rejectedTools"])),

@@ -5,7 +5,9 @@ import path from "node:path";
 import test from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   hostThreadId,
@@ -28,6 +30,7 @@ import {
   finalizeRound,
   roundCause,
 } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-storage.ts";
@@ -4818,4 +4821,428 @@ test("diagnostics render reads review choices only while diagnostics are enabled
       f.cleanup();
     }
   }
+});
+
+// SECTION: verification stage
+const STAGE_T0 = Date.parse("2026-11-01T10:00:00.000Z");
+const stageMin = (minutes: number) => STAGE_T0 + minutes * 60_000;
+
+const stageRecord = (
+  seq: number,
+  kind: string,
+  minutes: number,
+  data: JsonObject
+): Fold["records"][number] => ({
+  seq,
+  key: `${kind}-${seq}`,
+  by: "tool",
+  kind,
+  at: isoTime(stageMin(minutes)),
+  data,
+});
+
+const cycleBrief = (seq: number, minutes: number, cycle: number) =>
+  stageRecord(seq, "integrate", minutes, {
+    phase: "verification-brief",
+    cycle,
+    briefs: [`.state/briefs/verifier-${seq}.md`],
+  });
+
+const cycleRecord = (
+  seq: number,
+  minutes: number,
+  cycle: number,
+  extra: JsonObject = {}
+) =>
+  stageRecord(seq, "integrate", minutes, {
+    phase: "verification",
+    cycle,
+    outcome: "proved",
+    claims: [`verification/${cycle}/claims.json`],
+    ...extra,
+  });
+
+const foldOf = (records: Fold["records"]): Fold => ({
+  records,
+  lastSeq: records.length,
+  torn: null,
+});
+
+test("verification stage attributes host and subagent rows to each cycle interval", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    writeJson(path.join(f.session, ".state", "diagnostics", "review.json"), {
+      os: "linux",
+      capture: {
+        state: "completed",
+        start: stageMin(20),
+        end: stageMin(22),
+      },
+      phases: [{ key: "review-run-code", name: "code review" }],
+      invocations: [],
+      reviews: [],
+    });
+
+    const records = [
+      stageRecord(1, "confirm", 1, {}),
+      stageRecord(2, "approval", 2, {}),
+      cycleBrief(3, 10, 1),
+      cycleRecord(4, 16, 1),
+      cycleRecord(5, 30, 2, {
+        outcome: "partial",
+        open: ["2:V0"],
+        claims: [],
+      }),
+      cycleBrief(6, 31, 2),
+      cycleRecord(7, 35, 2),
+    ];
+
+    const deps = claudeHostDeps(f, {
+      clock: stageMin(50),
+      main: [
+        usageLine("in1", stageMin(12), 1, 1),
+        usageLine("between", stageMin(18), 2, 1),
+        usageLine("review", stageMin(25), 4, 1),
+        usageLine("in2", stageMin(33), 8, 1),
+        usageLine("after", stageMin(40), 16, 1),
+      ],
+      subagent: [usageLine("sub", stageMin(13), 32, 1)],
+    });
+
+    const facts = sessionFacts(f.session, foldOf(records), "complete", {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(stageMin(0)).toISOString(),
+      },
+      deps,
+    });
+
+    const inputOf = (stage: string, role: string) =>
+      facts.hostUsage?.rows
+        .filter((row) => row.stage === stage && row.role === role)
+        .reduce((total, row) => total + row.input, 0);
+
+    assert.equal(inputOf("verification", "host"), 1 + 8);
+    assert.equal(inputOf("verification", "subagent"), 32);
+    assert.equal(inputOf("implementation", "host"), 2);
+    assert.equal(inputOf("code review", "host"), 4 + 16);
+
+    assert.deepEqual(facts.verification, {
+      cycles: 2,
+      durationMs: 10 * 60_000,
+      verifiers: 2,
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verification stage reads a reused cycle that opens its re-check as pending: no interval and no span ms", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const records = [
+      stageRecord(1, "confirm", 1, {}),
+      stageRecord(2, "approval", 2, {}),
+      cycleBrief(3, 10, 1),
+      cycleRecord(4, 16, 1, { outcome: "partial", open: ["1:V1"] }),
+      cycleRecord(5, 30, 1, {
+        outcome: "partial",
+        open: ["1:V0"],
+        claims: [],
+      }),
+    ];
+
+    const deps = claudeHostDeps(f, {
+      clock: stageMin(50),
+      main: [
+        usageLine("between", stageMin(20), 1, 1),
+        usageLine("after", stageMin(33), 2, 1),
+      ],
+    });
+
+    const facts = sessionFacts(f.session, foldOf(records), "complete", {
+      manifest: {
+        ...readManifest(f.session),
+        createdAt: new Date(stageMin(0)).toISOString(),
+      },
+      deps,
+    });
+
+    const inputOf = (stage: string) =>
+      facts.hostUsage?.rows
+        .filter((row) => row.stage === stage)
+        .reduce((total, row) => total + row.input, 0);
+
+    assert.equal(inputOf("verification"), 0);
+    assert.equal(inputOf("implementation"), 1 + 2);
+    assert.deepEqual(facts.verification, {
+      cycles: 0,
+      durationMs: 0,
+      verifiers: 0,
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verification stage keeps the aggregate when host usage is unavailable and flags an untimed cycle", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const facts = sessionFacts(
+      f.session,
+      foldOf([cycleBrief(1, 0, 1), cycleRecord(2, 6, 1), cycleRecord(3, 9, 2)]),
+      "complete"
+    );
+
+    assert.equal(facts.hostUsage, undefined);
+    assert.deepEqual(facts.verification, {
+      cycles: 2,
+      durationMs: 6 * 60_000,
+      verifiers: 2,
+      untimed: 1,
+    });
+    assert.equal(
+      sessionFacts(f.session, foldOf([]), "complete").verification,
+      undefined
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verification stage intervals cover a standalone session and follow-up records, and skip pending and zero spans", () => {
+  const milestones = (records: Fold["records"]) =>
+    stageMilestones(foldOf(records), [], stageMin(0));
+
+  // no confirm record: the base list is one milestone and each interval overlays it
+  const standalone = milestones([cycleBrief(1, 10, 1), cycleRecord(2, 16, 1)]);
+
+  assert.equal(stageAt(standalone, stageMin(5)), "spec");
+  assert.equal(stageAt(standalone, stageMin(12)), "verification");
+  assert.equal(stageAt(standalone, stageMin(20)), "spec");
+
+  // the start row reads verification; the end row reads the resumed stage
+  assert.equal(stageAt(standalone, stageMin(10)), "verification");
+  assert.equal(stageAt(standalone, stageMin(16)), "spec");
+
+  // a pending cycle adds no interval
+  const pending = milestones([cycleBrief(1, 10, 1)]);
+  assert.equal(stageAt(pending, stageMin(12)), "spec");
+  assert.equal(pending.length, 1);
+
+  // a record at or before its brief adds no interval
+  for (const minutes of [10, 8]) {
+    const flat = milestones([cycleBrief(1, 10, 1), cycleRecord(2, minutes, 1)]);
+    assert.equal(flat.length, 1);
+    assert.equal(stageAt(flat, stageMin(10)), "spec");
+  }
+
+  // a follow-up record of the same cycle extends the interval to its time
+  const followUp = milestones([
+    cycleBrief(1, 10, 1),
+    cycleRecord(2, 15, 1),
+    cycleRecord(3, 19, 1),
+  ]);
+
+  assert.equal(stageAt(followUp, stageMin(17)), "verification");
+  assert.equal(stageAt(followUp, stageMin(20)), "spec");
+
+  // warned overlapping cycles nest one span in another and still attribute the gap
+  const overlapping = [
+    cycleBrief(1, 0, 5),
+    cycleBrief(2, 2, 3),
+    cycleRecord(3, 4, 3),
+    cycleRecord(4, 10, 5),
+  ];
+
+  const nested = milestones(overlapping);
+
+  assert.equal(stageAt(nested, stageMin(6)), "verification");
+  assert.equal(stageAt(nested, stageMin(11)), "spec");
+
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const facts = sessionFacts(
+      f.session,
+      foldOf([...overlapping, cycleBrief(5, 12, 6), cycleRecord(6, 12, 6)]),
+      "complete"
+    );
+
+    assert.deepEqual(facts.verification, {
+      cycles: 3,
+      durationMs: 12 * 60_000,
+      verifiers: 3,
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verification stage sanitizeFacts keeps counts and drops malformed values", () => {
+  assert.deepEqual(
+    sanitizeFacts({
+      verification: {
+        cycles: 2,
+        durationMs: 840_000,
+        verifiers: 2,
+        untimed: 1,
+        extra: "x",
+      },
+    }).verification,
+    { cycles: 2, durationMs: 840_000, verifiers: 2, untimed: 1 }
+  );
+
+  assert.equal(
+    sanitizeFacts({
+      verification: { cycles: -1, durationMs: "x", verifiers: 1.5 },
+    }).verification,
+    undefined
+  );
+
+  assert.deepEqual(
+    sanitizeFacts({
+      verification: { cycles: 0, durationMs: 0, verifiers: 0 },
+    }).verification,
+    { cycles: 0, durationMs: 0, verifiers: 0 }
+  );
+
+  assert.equal(sanitizeFacts({ verification: "none" }).verification, undefined);
+
+  assert.deepEqual(
+    sanitizeFacts({
+      phases: [{ key: "brief-verifier", name: "verification" }],
+    }).phases.map((phase) => phase.name),
+    ["verification"]
+  );
+});
+
+test("verification stage raises the stage-churn finding for verification rows", () => {
+  const findings = heuristics({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    hostUsage: {
+      platform: "claude",
+      rows: [
+        {
+          stage: "verification",
+          role: "host",
+          model: "m",
+          effort: null,
+          input: 100,
+          output: 10,
+          turns: 130,
+        },
+      ],
+    },
+  });
+
+  const churn = findings.filter((item) => item.source === "H11");
+  assert.equal(churn.length, 1);
+  assert.ok(
+    defined(churn[0]).evidence.includes("verification") &&
+      defined(churn[0]).evidence.includes("130")
+  );
+});
+
+test("verification stage names a brief verifier capture and collects nothing when diagnostics are disabled", async () => {
+  for (const enabled of [false, true]) {
+    const f = sessionFixture();
+
+    try {
+      const skill = path.join(f.root, "skill");
+      fs.cpSync(
+        path.join(f.deps.skillRoot, "references"),
+        path.join(skill, "references"),
+        {
+          recursive: true,
+        }
+      );
+      fs.writeFileSync(
+        path.join(skill, "config.jsonc"),
+        JSON.stringify({ diagnostics: enabled })
+      );
+      f.deps.skillRoot = skill;
+
+      const values = path.join(f.session, "values.json");
+
+      fs.writeFileSync(
+        values,
+        JSON.stringify({
+          checkoutPath: "checkout",
+          base: "base",
+          specPath: "spec.md",
+          cycle: "1",
+          focus: "Cycle 1. Re-check the proof.",
+        })
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each iteration observes its own fixture
+      const exit = await main(
+        [
+          "brief",
+          "verifier",
+          values,
+          "--session",
+          f.session,
+          "--host",
+          "codex",
+        ],
+        f.deps
+      );
+
+      assert.equal(exit, 0, f.lines.join(" | "));
+
+      const output = f.lines.join("\n");
+
+      assert.equal(
+        foldLedger(f.session).records.filter(
+          (row) => row.data["phase"] === "verification-brief"
+        ).length,
+        1
+      );
+
+      const diagnostics = path.join(f.session, ".state", "diagnostics");
+
+      if (enabled) {
+        const [file] = fs.readdirSync(diagnostics);
+
+        const { phases } = readCapture(path.join(diagnostics, defined(file)));
+
+        assert.ok(Array.isArray(phases));
+        assert.deepEqual(
+          phases.map(
+            (phase) => isRecord(phase) && [phase["key"], phase["name"]]
+          ),
+          [["brief-verifier", "verification"]]
+        );
+      } else {
+        assert.equal(fs.existsSync(diagnostics), false);
+        assert.equal(/diagnostic|retro/iu.test(output), false, output);
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("verification stage keeps the fold free of diagnostics modules", () => {
+  const source = fs.readFileSync(
+    path.resolve("skills/dispatch/scripts/toolkit/integration-state.ts"),
+    "utf-8"
+  );
+
+  const specifiers = [...source.matchAll(/from\s+"(?<specifier>[^"]+)"/gu)].map(
+    (match) => defined(match.groups?.["specifier"])
+  );
+
+  assert.ok(specifiers.length > 0);
+  assert.deepEqual(
+    specifiers.filter((specifier) => specifier.includes("diagnostics")),
+    []
+  );
 });

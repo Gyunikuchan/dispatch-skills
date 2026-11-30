@@ -299,6 +299,7 @@ test("readable artifact templates: human layout sections, callouts, details and 
       /^- \*\*Outcome:\*\* <outcome> \(cycle <n>\)$/mu,
       /^- \*\*Spec:\*\*/mu,
       /^- \*\*Report:\*\* \[/mu,
+      /^- \*\*Cycles:\*\*\n {2}- cycle <n>: <span> · verifiers returned <v> · briefs rendered <b>$/mu,
       /^\| ID \| REQ \| Claim \| Grade \| Detail \| Cycle \| Evidence \| Source \|$/mu,
       /^- \*\*Limits:\*\*$/mu,
       /^- \*\*Concerns:\*\*$/mu,

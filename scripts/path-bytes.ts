@@ -1521,7 +1521,20 @@ const seedPacks = (
 ): Pack[] => {
   const fixture = PACK_FIXTURE;
   const repo = path.join(fixtureRoot, "repo");
-  const session = path.join(fixtureRoot, "session");
+
+  const manifest: Manifest = {
+    schemaVersion: 1,
+    folderName: "20260101T0000Z-path-bytes",
+    sessionId: "path-bytes",
+    safeSessionId: "path-bytes",
+    repositoryRoot: repo,
+    sessionTitle: "path-bytes fixture",
+    createdAt: fixture.at,
+    lastUsedAt: fixture.at,
+    location: "workspace",
+  };
+
+  const session = path.join(fixtureRoot, manifest.folderName);
   const integration = path.join(fixtureRoot, "integration");
   const specPath = path.join(repo, fixture.specFile);
   const planPath = path.join(repo, fixture.planFile);
@@ -1530,6 +1543,8 @@ const seedPacks = (
 
   fs.mkdirSync(repo);
   fs.mkdirSync(session);
+  // The verifier brief appends a record, which reads the manifest and needs the folder name to match.
+  writeJson(path.join(session, "manifest.json"), manifest);
   fs.writeFileSync(specPath, fixture.spec);
   fs.writeFileSync(planPath, fixture.plan);
 
@@ -1617,18 +1632,6 @@ const seedPacks = (
       )
       .join("\n")}\n`
   );
-
-  const manifest: Manifest = {
-    schemaVersion: 1,
-    folderName: "20260101T0000Z-path-bytes",
-    sessionId: "path-bytes",
-    safeSessionId: "path-bytes",
-    repositoryRoot: repo,
-    sessionTitle: "path-bytes fixture",
-    createdAt: fixture.at,
-    lastUsedAt: fixture.at,
-    location: "workspace",
-  };
 
   const deps: CliDeps = {
     delegate: unusedRuntime,
@@ -1718,6 +1721,7 @@ const seedPacks = (
                 checkoutPath: integration,
                 base: fixture.commit,
                 specPath,
+                cycle: "1",
                 focus: fixture.verifier.focus,
               })
             )

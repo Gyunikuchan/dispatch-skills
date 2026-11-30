@@ -2900,6 +2900,7 @@ const lateSpecSource = [
 
 type LateStep =
   | { fix: string }
+  | { brief: number }
   | { verify: number; data?: JsonObject; document?: JsonObject }
   | { ruling: string; value: string };
 
@@ -2922,6 +2923,12 @@ const lateFixStatus = async (steps: LateStep[]) => {
 
       if ("fix" in step) {
         data = { phase: "fix", commit: step.fix, reason: "repair" };
+      } else if ("brief" in step) {
+        data = {
+          phase: "verification-brief",
+          cycle: step.brief,
+          briefs: [`.state/briefs/verifier-${index}.md`],
+        };
       } else if ("ruling" in step) {
         kind = "ruling";
         key = `ruling:${step.ruling}:${step.value}`;
@@ -3165,5 +3172,40 @@ test("status show late fix warnings name a ruling subject that matches no late f
     afterProof: null,
     unaddressed: 0,
     fixes: [],
+  });
+});
+
+test("status show cycle metrics: a pending brief cycle warns after a proved cycle and as the only cycle", async () => {
+  const warning = "brief cycle 2 has no verification record";
+
+  const after = await lateFixStatus([
+    { brief: 1 },
+    { verify: 1 },
+    { brief: 2 },
+  ]);
+
+  assert.deepEqual(after.detailed.verificationWarnings, {
+    integration: ["no spec named; REQ gaps not computed", warning],
+    other: [],
+  });
+
+  const only = await lateFixStatus([{ brief: 2 }]);
+
+  assert.deepEqual(only.detailed.verificationWarnings, {
+    integration: [warning],
+    other: [],
+  });
+});
+
+test("status show cycle metrics: a running re-check after a V0 record adds no warning", async () => {
+  const { detailed } = await lateFixStatus([
+    { verify: 1 },
+    { verify: 2, data: { outcome: "partial", open: ["2:V0"] } },
+    { brief: 2 },
+  ]);
+
+  assert.deepEqual(detailed.verificationWarnings, {
+    integration: ["no spec named; REQ gaps not computed"],
+    other: [],
   });
 });
