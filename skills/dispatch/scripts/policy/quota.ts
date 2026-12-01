@@ -1,4 +1,5 @@
 import type {
+  DeadCliRecord,
   EmptyOutputRecord,
   QuotaGeneration,
   QuotaKey,
@@ -128,4 +129,35 @@ export const emptyOutputBreakerOpen = (snapshot: {
   }
 
   return streak >= EMPTY_OUTPUT_TRIP_STREAK;
+};
+
+// SECTION: Dead-CLI breaker
+
+const roundId = (review: string, round: number) =>
+  JSON.stringify([review, round]);
+
+/** Opens on failures in two consecutive rounds of one review since the latest reset; the current review counts only rounds before `current.round`, so its rounds 1 and 2 run the full cascade, while a trip in an earlier review holds from round 1. */
+export const deadCliBreakerOpen = (
+  snapshot: { readonly records: readonly DeadCliRecord[] },
+  current: { review: string; round: number }
+) => {
+  const failed = new Set<string>();
+
+  for (const record of snapshot.records.toSorted((a, b) => a.seq - b.seq)) {
+    if (record.kind === "round-reset") {
+      failed.clear();
+    } else if (
+      record.review !== current.review ||
+      record.round < current.round
+    ) {
+      failed.add(roundId(record.review, record.round));
+    }
+  }
+
+  return snapshot.records.some(
+    (record) =>
+      record.kind === "round-failure" &&
+      failed.has(roundId(record.review, record.round)) &&
+      failed.has(roundId(record.review, record.round + 1))
+  );
 };

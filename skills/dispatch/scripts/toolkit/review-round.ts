@@ -1350,6 +1350,8 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
         cwd: current.cwd,
         sessionRoot: session,
         spillDir,
+        round: { review, round: round.round },
+        pinsBypass: Boolean(pins),
         onFailed,
         nativeFirstProviders: roster.nativeFirstProviders,
         nativeFailures,

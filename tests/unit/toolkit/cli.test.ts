@@ -1264,7 +1264,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
     fs.mkdirSync(path.join(f.session, "verification"));
 
     for (const [name, body] of [
-      ["report.md", "# Report"],
+      ["report.txt", "# Report"],
       ["claims.json", "{}"],
       ["corrections.json", JSON.stringify({ retire: ["C9"] })],
     ] as const) {
@@ -1281,7 +1281,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
         head: "a".repeat(40),
         reason: "limited",
         open: [],
-        report: "verification/report.md",
+        report: "verification/report.txt",
         claims: ["verification/claims.json"],
         corrections: "verification/corrections.json",
       },
@@ -1321,7 +1321,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
         head: "a".repeat(40),
         reason: "limited",
         open: [],
-        report: "verification/report.md",
+        report: "verification/report.txt",
         claims: ["verification/claims.json"],
         covers: [covers],
       },

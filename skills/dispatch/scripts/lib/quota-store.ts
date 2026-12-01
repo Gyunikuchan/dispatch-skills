@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type {
+  DeadCliEntry,
+  DeadCliKey,
+  DeadCliRecord,
   EmptyOutputKey,
   EmptyOutputRecord,
   QuotaGeneration,
@@ -394,7 +397,7 @@ export interface EmptyOutputSnapshot {
   warnings: string[];
 }
 
-const EMPTY_OUTPUT_RECORD_LIMIT = 4096;
+const RECORD_LIMIT = 4096;
 
 const emptyOutputKeyValid = (key: EmptyOutputKey) =>
   typeof key.provider === "string" &&
@@ -427,7 +430,7 @@ const emptyOutputDirectory = (
 };
 
 // Newest first; a store that does not exist yet holds no records.
-const emptyOutputSeqs = (dir: string) => {
+const recordSeqs = (dir: string) => {
   let names: string[];
 
   try {
@@ -484,37 +487,68 @@ const emptyOutputRecordOf = (
   };
 };
 
-// Stops at the latest reset: older records cannot change the open streak.
+// Stops at the latest reset (every reset kind ends in "-reset"): older records cannot change the open state.
+const readSinceReset = <T extends { kind: string }>(
+  dir: string,
+  parse: (value: unknown, seq: number) => T
+) => {
+  const records: T[] = [];
+
+  for (const seq of recordSeqs(dir)) {
+    const record = parse(
+      readRecord(path.join(dir, `${seq}.json`), RECORD_LIMIT),
+      seq
+    );
+
+    records.push(record);
+
+    if (record.kind.endsWith("-reset")) {
+      break;
+    }
+  }
+
+  return records.toReversed();
+};
+
 export const readEmptyOutputBreaker = (
   options: QuotaStoreOptions,
   key: EmptyOutputKey
 ): EmptyOutputSnapshot => {
-  const records: EmptyOutputRecord[] = [];
-
   try {
-    const dir = emptyOutputDirectory(options, key);
-
-    for (const seq of emptyOutputSeqs(dir)) {
-      const record = emptyOutputRecordOf(
-        readRecord(path.join(dir, `${seq}.json`), EMPTY_OUTPUT_RECORD_LIMIT),
-        key,
-        seq
-      );
-
-      records.push(record);
-
-      if (record.kind === "empty-output-reset") {
-        break;
-      }
-    }
+    return {
+      records: readSinceReset(
+        emptyOutputDirectory(options, key),
+        (value, seq) => emptyOutputRecordOf(value, key, seq)
+      ),
+      warnings: [],
+    };
   } catch {
     return { records: [], warnings: [WARNING] };
   }
-
-  return { records: records.toReversed(), warnings: [] };
 };
 
 // NOTE: EEXIST retries the next seq, so concurrent writers never overwrite or share a seq.
+const publishSeq = <T extends object>(
+  dir: string,
+  record: (seq: number) => T
+): T => {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+  for (let seq = (recordSeqs(dir)[0] ?? 0) + 1; ; seq += 1) {
+    const row = record(seq);
+
+    if (
+      publishExclusive(
+        nodeLinkFs,
+        path.join(dir, `${seq}.json`),
+        JSON.stringify(row)
+      )
+    ) {
+      return row;
+    }
+  }
+};
+
 const publishEmptyOutput = (
   options: QuotaStoreOptions,
   key: EmptyOutputKey,
@@ -525,30 +559,14 @@ const publishEmptyOutput = (
     throw new Error("Invalid empty-output observation");
   }
 
-  const dir = emptyOutputDirectory(options, key);
-
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-
-  for (let seq = (emptyOutputSeqs(dir)[0] ?? 0) + 1; ; seq += 1) {
-    const record: EmptyOutputRecord = {
-      schemaVersion: 1,
-      kind,
-      provider: key.provider,
-      model: key.model,
-      seq,
-      observedAt,
-    };
-
-    if (
-      publishExclusive(
-        nodeLinkFs,
-        path.join(dir, `${seq}.json`),
-        JSON.stringify(record)
-      )
-    ) {
-      return record;
-    }
-  }
+  return publishSeq(emptyOutputDirectory(options, key), (seq) => ({
+    schemaVersion: 1,
+    kind,
+    provider: key.provider,
+    model: key.model,
+    seq,
+    observedAt,
+  }));
 };
 
 const tryPublishEmptyOutput = (
@@ -584,3 +602,113 @@ export const reprobeEmptyOutputBreaker = (
   key: EmptyOutputKey,
   observedAt: number
 ) => publishEmptyOutput(options, key, "empty-output-reset", observedAt);
+
+// SECTION: Dead-CLI breaker
+
+const safeInt = (value: unknown): value is number =>
+  Number.isSafeInteger(value);
+
+const validDeadCli = (value: unknown, seq: number): value is DeadCliRecord =>
+  isRecord(value) &&
+  value["schemaVersion"] === 1 &&
+  value["seq"] === seq &&
+  typeof value["provider"] === "string" &&
+  typeof value["slot"] === "string" &&
+  safeInt(value["observedAt"]) &&
+  (value["kind"] === "round-failure"
+    ? typeof value["review"] === "string" &&
+      safeInt(value["round"]) &&
+      (value["cls"] === "empty-output" || value["cls"] === "not-found")
+    : value["kind"] === "round-reset" &&
+      (value["reason"] === "settled" || value["reason"] === "reprobe") &&
+      (value["review"] === undefined || typeof value["review"] === "string") &&
+      (value["round"] === undefined || safeInt(value["round"])));
+
+const deadCliRecordOf = (value: unknown, seq: number) => {
+  if (!validDeadCli(value, seq)) {
+    throw new Error("Invalid dead-CLI record");
+  }
+
+  return value;
+};
+
+const deadCliRoot = (options: QuotaStoreOptions) =>
+  path.join(ownedSession(options), ".state", "quota", "dead-cli");
+
+// The slot id (for example codex[0]) never reaches the filesystem: the directory name is a hash.
+const deadCliDirectory = (options: QuotaStoreOptions, key: DeadCliKey) => {
+  const dir = path.join(
+    deadCliRoot(options),
+    crypto
+      .createHash("sha256")
+      .update(JSON.stringify([key.provider, key.slot]))
+      .digest("hex")
+  );
+
+  realAncestors(dir);
+
+  return dir;
+};
+
+// Fail open: a corrupt or unreadable store reads closed.
+export const readDeadCliBreaker = (
+  options: QuotaStoreOptions,
+  key: DeadCliKey
+) => {
+  try {
+    return {
+      records: readSinceReset(deadCliDirectory(options, key), deadCliRecordOf),
+    };
+  } catch {
+    return { records: [] };
+  }
+};
+
+// Throws on a store fault: the reprobe surfaces it, the voice ignores it.
+export const publishDeadCli = (
+  options: QuotaStoreOptions,
+  key: DeadCliKey,
+  entry: DeadCliEntry,
+  observedAt: number
+) =>
+  publishSeq(deadCliDirectory(options, key), (seq): DeadCliRecord => ({
+    schemaVersion: 1,
+    ...entry,
+    provider: key.provider,
+    slot: key.slot,
+    seq,
+    observedAt,
+  }));
+
+// Explicit reprobe resets every slot of the provider; a write failure surfaces, a missing store is a no-op.
+export const reprobeDeadCliBreaker = (
+  options: QuotaStoreOptions,
+  provider: string,
+  observedAt: number
+) => {
+  const root = deadCliRoot(options);
+
+  realAncestors(root);
+  // A regular file at the quota path fails here on every platform; an absent store stays a no-op below.
+  fs.mkdirSync(path.dirname(root), { recursive: true, mode: 0o700 });
+
+  for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+    let newest: DeadCliRecord | undefined;
+
+    try {
+      newest = readSinceReset(path.join(root, name), deadCliRecordOf).at(-1);
+    } catch {
+      // A corrupt store reads closed, so it holds no open breaker to reset.
+      continue;
+    }
+
+    if (newest?.provider === provider) {
+      publishDeadCli(
+        options,
+        newest,
+        { kind: "round-reset", reason: "reprobe" },
+        observedAt
+      );
+    }
+  }
+};

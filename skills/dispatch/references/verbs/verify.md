@@ -11,7 +11,7 @@
 4. **Handle approvals:** The verifier finishes unblocked checks before returning `NEEDS_APPROVAL` with a batched request. Use the [Decision Frame](../decision-frame.md) to obtain and record the user's approval quote before risky actions; continue the same subagent. A declined check is `not proved` and is a limit, not an issue. The [verifier brief](../templates/verifier-brief.md#proof-standards) holds the approval classification.
 5. **Persist report, rule issues and fix:**
    - The report, artifacts and claims file `<session>/verification/<n>/claims.json` stay under `<session>/verification/`.
-   - A continuation may assign new artifact paths in the cycle's subdirectory. The verifier writes them and returns results inline, never rewriting `report.md`.
+   - A continuation may assign new artifact paths in the cycle's subdirectory. The verifier writes them, returns results inline and never rewrites `report.txt`.
    - The reply gives `concerns: <n>`. Check each verifier-added row (`added: true`) and each concern against governing intent and its evidence; when an added claim is wrong or its grade outruns its evidence, grade it `not proved` in the corrections file.
    - When the host refuses the report or claims write, save the text the verifier returns inline unchanged at its path; a refused write needs no user ruling.
    - A claims file replaces carried rows by `id`; rows it omits carry their grade (integration target only), and a corrections `retire` list removes rows that no longer apply. A re-check continuation writes a new claims path; name the latest.

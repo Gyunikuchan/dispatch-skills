@@ -211,6 +211,9 @@ const summaryLine = (f: Finding) =>
 
 const midOf = (c: Cost) => (c.low + c.high) / 2;
 
+const hasText = <T extends string>(value: T | undefined): value is T =>
+  value !== undefined && value !== "";
+
 // SECTION: Count values
 
 const UNAVAILABLE_COUNT: CountValue = { state: "unavailable" };
@@ -1686,7 +1689,7 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
     const identities = new Map<string, Set<string>>();
 
     const register = (entry: ResponseEvidence) => {
-      if (entry.agent !== undefined && entry.agent !== "") {
+      if (hasText(entry.agent)) {
         identities.set(
           entry.agent,
           new Set([...(identities.get(entry.agent) ?? []), entry.stage])
@@ -2062,6 +2065,9 @@ const attemptCauseOf = (
   return { cause: undefined, rework: 0, extra: 0 };
 };
 
+const hasPartialCost = (unit: Unit) =>
+  (unit.coverage?.length ?? 0) > 0 || unit.cost?.priced === false;
+
 const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
   const groups = new Map<string, { units: Unit[]; count: number }>();
   const wasteUnits: Unit[] = [];
@@ -2081,10 +2087,9 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
 
       const slot = attempt.targetSlot ?? attempt.slot;
 
-      const key =
-        slot === undefined || slot === ""
-          ? undefined
-          : `${attempt.subject ?? attempt.phase}|${slot}`;
+      const key = hasText(slot)
+        ? `${attempt.subject ?? attempt.phase}|${slot}`
+        : undefined;
 
       const prior = key === undefined ? undefined : previous.get(key);
 
@@ -2109,7 +2114,7 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
       reworkLaunches += rework;
       extraLaunches += extra;
 
-      if (cause === undefined || cause === "") {
+      if (!hasText(cause)) {
         continue;
       }
 
@@ -2129,53 +2134,39 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
     }
   }
 
-  const byCauseOf = () =>
-    Object.fromEntries(
-      [...groups.entries()]
-        .toSorted(([a], [b]) => a.localeCompare(b))
-        .map(([cause, group]) => {
-          const costs = costsOf(group.units);
+  const byCause = Object.fromEntries(
+    [...groups.entries()]
+      .toSorted(([a], [b]) => a.localeCompare(b))
+      .map(([cause, group]) => {
+        const cost = sumCost(costsOf(group.units));
 
-          const cost = sumCost(costs);
+        const partial = group.units.some(hasPartialCost);
 
-          const partial = group.units.some(
-            (unit) =>
-              (unit.coverage?.length ?? 0) > 0 || unit.cost?.priced === false
-          );
+        return [
+          cause,
+          {
+            count: group.count,
+            cost: cost.priced
+              ? { low: cost.low, high: cost.high, partial }
+              : null,
+          },
+        ];
+      })
+  );
 
-          return [
-            cause,
-            {
-              count: group.count,
-              cost: cost.priced
-                ? { low: cost.low, high: cost.high, partial }
-                : null,
-            },
-          ];
-        })
-    );
+  let collectionCoverage: "partial" | "observed" | "unknown" = "unknown";
 
-  const byCause = byCauseOf();
-
-  const collectionCoverageOf = (): "partial" | "observed" | "unknown" => {
-    let state: "partial" | "observed" | "unknown" = "unknown";
-
-    if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
-      state = "partial";
-    } else if (
-      runs.some((run) =>
-        run.invocations.some(
-          (attempt) => attempt.surface === "cli" && attempt.launched
-        )
+  if (runs.some((run) => (run.collection?.partial ?? 0) > 0)) {
+    collectionCoverage = "partial";
+  } else if (
+    runs.some((run) =>
+      run.invocations.some(
+        (attempt) => attempt.surface === "cli" && attempt.launched
       )
-    ) {
-      state = "observed";
-    }
-
-    return state;
-  };
-
-  const collectionCoverage = collectionCoverageOf();
+    )
+  ) {
+    collectionCoverage = "observed";
+  }
 
   const allUnits = runs.flatMap((run) => unitsOf(run, pricer));
   const totalCost = sumCost(costsOf(allUnits));
@@ -2183,10 +2174,7 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
   const denomPartial = costCoverage(runs, pricer, allUnits).coverage.partial;
 
   const finishRecovery = () => {
-    const wastePartial =
-      wasteUnits.some(
-        (u) => (u.coverage?.length ?? 0) > 0 || u.cost?.priced === false
-      ) || denomPartial;
+    const wastePartial = wasteUnits.some(hasPartialCost) || denomPartial;
 
     const wasteCostOf = (collection: typeof collectionCoverage) => {
       if (collection === "unknown") {
@@ -2201,9 +2189,7 @@ const recoveryOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
         ? {
             low: wasteSum.low,
             high: wasteSum.high,
-            partial: wasteUnits.some(
-              (u) => (u.coverage?.length ?? 0) > 0 || u.cost?.priced === false
-            ),
+            partial: wasteUnits.some(hasPartialCost),
           }
         : null;
     };
@@ -3649,7 +3635,7 @@ const appendixProviderOf = (i: InvocationFacts) => {
     return `${i.provider} (native)`;
   }
 
-  if (i.mode !== undefined && i.mode !== "" && i.mode !== "cli") {
+  if (hasText(i.mode) && i.mode !== "cli") {
     return `${i.provider} (${i.mode})`;
   }
 
@@ -3661,7 +3647,7 @@ const appendixIdentityOf = (
   review: boolean,
   ordinal: number | undefined
 ) => {
-  if (i.subject !== undefined && i.subject !== "") {
+  if (hasText(i.subject)) {
     return review
       ? ` · launch ${i.subject}/${ordinal ?? DASH}`
       : ` · subject ${i.subject} · launch ${ordinal ?? DASH}`;
@@ -3682,12 +3668,8 @@ const appendixOutcomeCellOf = (i: InvocationFacts) => {
   const suffix = [
     i.nudge === true ? " · nudge" : "",
     i.wrapUp === true ? " · wrapUp" : "",
-    i.validationOutcome === undefined || i.validationOutcome === ""
-      ? ""
-      : ` · validation ${i.validationOutcome}`,
-    i.routingOutcome === undefined || i.routingOutcome === ""
-      ? ""
-      : ` · routing ${i.routingOutcome}`,
+    hasText(i.validationOutcome) ? ` · validation ${i.validationOutcome}` : "",
+    hasText(i.routingOutcome) ? ` · routing ${i.routingOutcome}` : "",
     i.slotState === undefined ? "" : ` · slot ${i.slotState}`,
     (i.lifecycleSteps?.length ?? 0) > 0
       ? ` · lifecycle ${(i.lifecycleSteps ?? []).map((s) => `${s.step} ${s.outcome} ${s.elapsedMs}/${s.budgetMs} ms`).join(", ")}`
@@ -3710,7 +3692,7 @@ const appendixPhaseOf = (run: RunFacts, i: InvocationFacts) => {
   return (
     phaseName(run, i.phase) +
     appendixIdentityOf(i, review, ordinal) +
-    (i.slot === undefined || i.slot === "" ? "" : ` · slot ${i.slot}`)
+    (hasText(i.slot) ? ` · slot ${i.slot}` : "")
   );
 };
 
@@ -3749,9 +3731,7 @@ const appendix = (runs: readonly RunFacts[]) => {
   const singleRun = runs.length === 1;
 
   const configured = runs.some((run) =>
-    run.invocations.some(
-      (i) => i.configuredEffort !== undefined && i.configuredEffort !== ""
-    )
+    run.invocations.some((i) => hasText(i.configuredEffort))
   );
 
   const lines = [
@@ -3792,8 +3772,6 @@ const appendix = (runs: readonly RunFacts[]) => {
           ])
         : undefined;
 
-      const all = usage?.all;
-
       const apart = usage
         ? usage.all -
           usage.input -
@@ -3809,25 +3787,21 @@ const appendix = (runs: readonly RunFacts[]) => {
           apart > 0 ? num(apart) : `${num(usage.reasoning)} (in output)`;
       }
 
-      const provider = appendixProviderOf(i);
-
-      const model = appendixModelOf(i);
-
       lines.push(
         row([
           ...(singleRun ? [] : [String(index + 1)]),
           appendixPhaseOf(run, i),
           String(attemptIndex + 1),
-          provider,
-          model,
-          i.surface === "native" && i.effort !== undefined && i.effort !== ""
+          appendixProviderOf(i),
+          appendixModelOf(i),
+          i.surface === "native" && hasText(i.effort)
             ? `${i.effort} (configured)`
             : (i.effort ?? DASH),
           ...(configured ? [i.configuredEffort ?? DASH] : []),
           formatDuration(i.durationMs),
           ...tokenCells(usage),
           reasoningCell,
-          all === undefined ? DASH : num(all),
+          usage ? num(usage.all) : DASH,
           appendixOutcomeCellOf(i),
         ])
       );
@@ -3846,8 +3820,8 @@ const appendix = (runs: readonly RunFacts[]) => {
       { version: run.version, build: run.build, config: run.config },
     ]) {
       if (
-        (snapshot.version === undefined || snapshot.version === "") &&
-        (snapshot.build === undefined || snapshot.build === "") &&
+        !hasText(snapshot.version) &&
+        !hasText(snapshot.build) &&
         snapshot.config === undefined
       ) {
         lines.push(
@@ -3892,19 +3866,10 @@ const recoveryLines = (runs: readonly RunFacts[]) => {
     return [];
   }
 
-  const executions = new Map<
-    string,
-    NonNullable<RunFacts["recoveryExecutions"]>
-  >();
-
-  for (const execution of runs.flatMap((run) => run.recoveryExecutions ?? [])) {
-    const group = executions.get(execution.ref) ?? [];
-    group.push(execution);
-    executions.set(execution.ref, group);
-  }
+  const executions = runs.flatMap((run) => run.recoveryExecutions ?? []);
 
   const lines = selections.slice(0, 5).map(({ ref, round, generation }) => {
-    const observed = executions.get(ref) ?? [];
+    const observed = executions.filter((execution) => execution.ref === ref);
 
     const details = observed
       .slice(0, 3)

@@ -30,6 +30,7 @@ import {
   numeric,
   optional,
   readJson,
+  text as stringField,
   withFields,
 } from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -8883,6 +8884,498 @@ test("empty-output breaker faults fail open and keep the alias cascade", async (
       f.launches.map((launch) => launch.request.model),
       ["a", "b", "a", "b", "a", "b"]
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: Dead-CLI breaker routing
+
+type Fixture = ReturnType<typeof sessionFixture>;
+
+// One review round: every call of the same round number shares the review id.
+const deadRound = async (
+  f: Fixture,
+  name: string,
+  slots: ReturnType<typeof slot>[],
+  round: number,
+  extra: Partial<FanOutInput> = {}
+) =>
+  await fanOut(
+    {
+      dir: path.join(f.session, name),
+      slots,
+      prompt: "question",
+      validate,
+      quota,
+      round: { review: "code:a", round },
+      ...extra,
+    },
+    f.deps
+  );
+
+// Verdicts of one physical slot in write order, as `<kind>:<round>:<class or reason>`.
+const deadRows = (f: Fixture, slotId: string) => {
+  const root = path.join(f.session, ".state", "quota", "dead-cli");
+
+  if (!fs.existsSync(root)) {
+    return [];
+  }
+
+  return fs
+    .readdirSync(root)
+    .flatMap((hashed) =>
+      fs
+        .readdirSync(path.join(root, hashed))
+        .toSorted((a, b) => Math.trunc(Number(a)) - Math.trunc(Number(b)))
+        .map((file) =>
+          readJson(
+            path.join(root, hashed, file),
+            withFields({
+              slot: stringField,
+              kind: stringField,
+              round: optional(numeric),
+              cls: optional(stringField),
+              reason: optional(stringField),
+            })
+          )
+        )
+    )
+    .filter((row) => row.slot === slotId)
+    .map((row) => `${row.kind}:${row.round}:${row.cls ?? row.reason}`);
+};
+
+const launched = (f: Fixture, provider: string) =>
+  f.launches
+    .filter((launch) => launch.provider === provider)
+    .map((launch) => launch.request.model);
+
+const deadCliDirectory = (f: Fixture) =>
+  path.join(f.session, ".state", "quota", "dead-cli");
+
+test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("codex", "b", "");
+    f.script("copilot", "good", "reserve answer");
+    const slots = [slot("codex", ["a", "b"]), slot("copilot", "good", true)];
+
+    await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    assert.deepEqual(launched(f, "codex"), ["a", "b", "a", "b"]);
+    f.launches.length = 0;
+
+    const outcomes = await deadRound(f, "r3", slots, 3);
+    const routed = defined(outcomes.find((o) => o.slot === "codex[0]"));
+
+    assert.ok(routed.state === "done");
+    assert.equal(routed.responder?.slot, "copilot[0]");
+    assert.deepEqual(
+      f.launches.map((launch) => launch.provider),
+      ["copilot"]
+    );
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:empty-output",
+      "round-failure:2:empty-output",
+    ]);
+    assert.deepEqual(
+      fs
+        .readdirSync(path.join(f.session, ".state", "quota"))
+        .filter((name) => name.startsWith("empty-output")),
+      [],
+      "review rounds leave the attempt-level streak untouched"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker runs the full cascade on a second call in the same round", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("codex", "b", "");
+    f.script("copilot", "good", "reserve answer");
+    const slots = [slot("codex", ["a", "b"]), slot("copilot", "good", true)];
+
+    await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    f.launches.length = 0;
+    await deadRound(f, "r2-again", slots, 2);
+
+    assert.deepEqual(launched(f, "codex"), ["a", "b"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker resets on a mixed cascade after a prior failure", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("codex", "b", "");
+    const slots = [slot("codex", ["a", "b"])];
+
+    await deadRound(f, "r1", slots, 1);
+    f.script("codex", "b", {
+      status: "fail",
+      cls: "auth",
+      detail: "denied",
+    });
+    await deadRound(f, "r2", slots, 2);
+    f.script("codex", "b", "");
+    await deadRound(f, "r3", slots, 3);
+
+    // A quota-cooldown skip of the second alias also ends the dead streak.
+    const cooldown = {
+      ...quota,
+      decisions: [
+        {
+          key: { provider: "codex", model: "b", mode: "cli" },
+          generation: null,
+          skipped: true,
+          reason: "quota-cooldown" as const,
+          observedAt: 0,
+          expiresAt: 1000,
+        },
+      ],
+    };
+
+    await deadRound(f, "r4", slots, 4, { quota: cooldown });
+
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:empty-output",
+      "round-reset:2:settled",
+      "round-failure:3:empty-output",
+      "round-reset:4:settled",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker writes nothing for a healthy slot", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "good", "answer");
+
+    for (const round of [1, 2]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await deadRound(f, `healthy-${round}`, [slot("codex")], round);
+    }
+
+    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker pairs only the failures after the latest success", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("copilot", "good", "reserve answer");
+    const slots = [slot("codex", ["a"]), slot("copilot", "good", true)];
+
+    await deadRound(f, "r1", slots, 1);
+    f.script("codex", "a", "answer");
+    await deadRound(f, "r2", slots, 2);
+    f.script("codex", "a", "");
+    await deadRound(f, "r3", slots, 3);
+    await deadRound(f, "r4", slots, 4);
+    // Failure, success, failure, failure: round 4 still ran the target.
+    assert.deepEqual(launched(f, "codex"), ["a", "a", "a", "a"]);
+    f.launches.length = 0;
+
+    await deadRound(f, "r5", slots, 5);
+
+    assert.deepEqual(launched(f, "codex"), []);
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:empty-output",
+      "round-reset:2:settled",
+      "round-failure:3:empty-output",
+      "round-failure:4:empty-output",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// A saved position other than the start hides the earlier classes of the cascade.
+const seedResumedOpencode = (f: Fixture, name: string) => {
+  const logs = path.join(f.session, name, "logs");
+
+  fs.mkdirSync(logs, { recursive: true });
+  fs.writeFileSync(
+    path.join(logs, "opencode[0].state.json"),
+    JSON.stringify({
+      physicalSlot: "opencode[0]",
+      provider: "opencode",
+      model: "b",
+      position: { model: 1, mode: 0 },
+      pending: "stall",
+      resumesUsed: 0,
+      reportResumes: 0,
+      sessionId: "ses_abc",
+    })
+  );
+};
+
+test("dead-CLI breaker resets on a resumed voice that succeeds after a failure", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("opencode", "a", "");
+    f.script("opencode", "b", "");
+    const slots = [slot("opencode", ["a", "b"])];
+
+    await deadRound(f, "r1", slots, 1);
+    f.script("opencode", "b", "answer");
+    seedResumedOpencode(f, "r2");
+    const [outcome] = await deadRound(f, "r2", slots, 2);
+
+    assert.equal(outcome?.state, "done");
+    assert.deepEqual(deadRows(f, "opencode[0]"), [
+      "round-failure:1:empty-output",
+      "round-reset:2:settled",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker writes no verdict when a resumed voice exhausts", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("opencode", "a", "");
+    f.script("opencode", "b", "");
+    const slots = [slot("opencode", ["a", "b"])];
+
+    await deadRound(f, "r1", slots, 1);
+    seedResumedOpencode(f, "r2");
+    const [outcome] = await deadRound(f, "r2", slots, 2);
+
+    assert.equal(outcome?.state, "failed");
+    assert.deepEqual(deadRows(f, "opencode[0]"), [
+      "round-failure:1:empty-output",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker records a missing binary and opens on two rounds", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.deps.modes = () => [];
+    const slots = [slot("codex", ["a"])];
+
+    const [first] = await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    const [third] = await deadRound(f, "r3", slots, 3);
+
+    assert.ok(first?.state === "failed");
+    assert.equal(first.cls, "not-found");
+    assert.ok(third?.state === "failed");
+    assert.equal(third.cls, "empty-output");
+    assert.equal(third.reason, "dead-cli-breaker");
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:not-found",
+      "round-failure:2:not-found",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker writes nothing when the outer deadline ends the voice", async () => {
+  const f = sessionFixture();
+
+  try {
+    let now = 0;
+    f.deps.clock = () => now;
+
+    f.deps.delegate = async () => {
+      await Promise.resolve();
+      now = 31 * 60 * 1000;
+
+      return {
+        outcome: { status: "ok", text: "", resume: null, sessionId: null },
+        invocations: [],
+      };
+    };
+
+    const slots = [slot("codex", ["a", "b"])];
+
+    const [outcome] = await deadRound(f, "r1", slots, 1);
+
+    assert.ok(outcome?.state === "failed");
+    assert.equal(outcome.cls, "timeout");
+    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker is bypassed by pins, keeps a failing trip and closes on a pinned success", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("copilot", "good", "reserve answer");
+    const slots = [slot("codex", ["a"]), slot("copilot", "good", true)];
+
+    await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    f.launches.length = 0;
+    await deadRound(f, "r3", slots, 3, { pinsBypass: true });
+
+    assert.deepEqual(launched(f, "codex"), ["a"]);
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:empty-output",
+      "round-failure:2:empty-output",
+      "round-failure:3:empty-output",
+    ]);
+
+    // A successful pinned launch closes the trip, so an unpinned round invokes the target again.
+    f.script("codex", "a", "recovered answer");
+    await deadRound(f, "r4", slots, 4, { pinsBypass: true });
+    f.launches.length = 0;
+    await deadRound(f, "r5", slots, 5);
+
+    assert.deepEqual(launched(f, "codex"), ["a"]);
+    assert.deepEqual(deadRows(f, "codex[0]").slice(3), [
+      "round-reset:4:settled",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker keys a failing reserve on its own slot", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("copilot", "good", "reserve answer");
+    const slots = [slot("codex", ["a"]), slot("copilot", "good", true)];
+
+    await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    f.script("copilot", "good", "");
+    await deadRound(f, "r3", slots, 3);
+
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:empty-output",
+      "round-failure:2:empty-output",
+    ]);
+    assert.deepEqual(deadRows(f, "copilot[0]"), [
+      "round-failure:3:empty-output",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker faults fail open and keep the cascade", async () => {
+  const f = sessionFixture();
+
+  try {
+    // A regular file where the quota directory belongs makes every store read and write fail.
+    fs.mkdirSync(path.join(f.session, ".state"), { recursive: true });
+    fs.writeFileSync(path.join(f.session, ".state", "quota"), "blocked");
+    f.script("codex", "a", "");
+    f.script("codex", "b", "b answer");
+    const slots = [slot("codex", ["a", "b"])];
+
+    for (const round of [1, 2, 3]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const [outcome] = await deadRound(f, `fault-${round}`, slots, round);
+
+      assert.equal(outcome?.state === "done" && outcome.text, "b answer");
+    }
+
+    assert.deepEqual(launched(f, "codex"), ["a", "b", "a", "b", "a", "b"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-level breaker", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "good", "");
+    const slots = [slot("codex")];
+    const reasons: (string | undefined)[] = [];
+
+    for (const round of [1, 2, 3]) {
+      const dir = `native-${round}`;
+
+      const input = {
+        sessionRoot: f.session,
+        nativeFirstProviders: ["codex"],
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await deadRound(f, dir, slots, round, input);
+      const pending = first.find((outcome) => outcome.state === "native");
+      assert.ok(pending?.state === "native");
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await deadRound(f, dir, slots, round, {
+        ...input,
+        nativeFailures: [
+          { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
+        ],
+      });
+
+      const [outcome] = second;
+      assert.ok(outcome?.state === "failed");
+      reasons.push(outcome.reason);
+    }
+
+    assert.equal(reasons[2], "empty-output-breaker");
+    assert.ok(!reasons.includes("dead-cli-breaker"));
+    assert.deepEqual(launched(f, "codex"), ["good", "good"]);
+    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker stays off without a review round", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", "");
+    f.script("copilot", "good", "reserve answer");
+    const slots = [slot("codex", ["a"]), slot("copilot", "good", true)];
+
+    for (const name of ["ask-1", "ask-2", "ask-3"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await fanOut(
+        {
+          dir: path.join(f.session, name),
+          slots,
+          prompt: "q",
+          validate,
+          quota,
+        },
+        f.deps
+      );
+    }
+
+    assert.deepEqual(launched(f, "codex"), ["a", "a"]);
+    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
   } finally {
     f.cleanup();
   }

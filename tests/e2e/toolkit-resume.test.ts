@@ -279,7 +279,7 @@ describe("status show --resume across implementation phases", () => {
       fs.mkdirSync(path.join(r.session, "verification"), { recursive: true });
 
       for (const [name, body] of [
-        ["report.md", "# Report"],
+        ["report.txt", "# Report"],
         [
           "claims-1.json",
           JSON.stringify({
@@ -326,7 +326,7 @@ describe("status show --resume across implementation phases", () => {
               head,
               reason: "verified",
               open: [],
-              report: "verification/report.md",
+              report: "verification/report.txt",
               claims: [`verification/claims-${cycle}.json`],
             },
           },

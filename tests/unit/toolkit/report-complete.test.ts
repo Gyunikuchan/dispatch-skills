@@ -1034,7 +1034,7 @@ const putSessionFile = (
 
 // A verification record of another tree with one inspected claim.
 const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
-  putSessionFile(f, "verification/report.md", "# Report\n");
+  putSessionFile(f, "verification/report.txt", "# Report\n");
   putSessionFile(
     f,
     "verification/1/claims.json",
@@ -1060,7 +1060,7 @@ const appendOtherTree = async (f: ReturnType<typeof sessionFixture>) => {
       head: HEAD_A,
       reason: "named revision",
       open: [],
-      report: "verification/report.md",
+      report: "verification/report.txt",
       claims: ["verification/1/claims.json"],
       target: "other",
     },

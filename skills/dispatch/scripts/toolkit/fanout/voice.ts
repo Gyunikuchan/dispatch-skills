@@ -6,16 +6,22 @@ import type { loadReadCommands } from "../../lib/config.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { currentPlatform } from "../../lib/platform.ts";
 import {
+  readDeadCliBreaker,
   readEmptyOutputBreaker,
   readQuotaState,
   publishQuotaFailure,
+  publishDeadCli,
   recordEmptyOutputFailure,
   resetEmptyOutputBreaker,
 } from "../../lib/quota-store.ts";
 import { validSessionId } from "../../lib/session.ts";
 import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
 import { next as nextCascade } from "../../policy/cascade.ts";
-import { emptyOutputBreakerOpen, quotaSnapshot } from "../../policy/quota.ts";
+import {
+  deadCliBreakerOpen,
+  emptyOutputBreakerOpen,
+  quotaSnapshot,
+} from "../../policy/quota.ts";
 import { SPECS, isProviderId } from "../../providers/index.ts";
 import { sumSessionUsage, CONTINUE_PROMPT } from "../../providers/runner.ts";
 import type {
@@ -29,6 +35,7 @@ import type {
 import type { CliDeps } from "../cli.ts";
 import type { RosterSlot } from "../domain/types.ts";
 import { present } from "../narrow.ts";
+import type { FailureClass } from "../types.ts";
 import { atomic, mergeBlocked } from "./state.ts";
 import type {
   BlockedAttempt,
@@ -40,6 +47,10 @@ import type {
 } from "./state.ts";
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
+
+// The classes a dead CLI shows: it returns nothing, or it is not launchable.
+const dead = (cls: FailureClass): cls is "empty-output" | "not-found" =>
+  cls === "empty-output" || cls === "not-found";
 
 const hasUsageCounters = (part: unknown) =>
   isRecord(part) &&
@@ -135,7 +146,13 @@ const reportResumePrompt = (reason: string) =>
 export const cliVoice = (
   input: Pick<
     FanOutInput,
-    "dir" | "quota" | "sessionRoot" | "spillDir" | "validate"
+    | "dir"
+    | "quota"
+    | "sessionRoot"
+    | "spillDir"
+    | "validate"
+    | "round"
+    | "pinsBypass"
   >,
   deps: Pick<CliDeps, "clock" | "modes" | "delegate" | "env">,
   ports: {
@@ -203,7 +220,8 @@ export const cliVoice = (
   const voiceCLI = async (
     physical: RosterSlot,
     logicalSlot: string,
-    promptPath: string
+    promptPath: string,
+    nativeFallback = false
   ): Promise<SlotOutcome> => {
     const failed = (
       cls: Extract<SlotOutcome, { state: "failed" }>["cls"],
@@ -234,7 +252,56 @@ export const cliVoice = (
       models = physical.model;
     }
 
+    // Review rounds trade the attempt-level breaker for one round-level record per physical slot, kept apart from a reserve substitute; a native slot's CLI fallback stays outside it.
+    const round = nativeFallback ? undefined : input.round;
+    const deadKey = { provider, slot: physical.slot };
+    // Every attempted (model, mode) ended dead so far; undefined once a resumed voice lacks the earlier classes.
+    let allDead: boolean | undefined = true;
+
+    // Read once: the open check and the reset skip share it.
+    const deadRecords =
+      round === undefined ? [] : readDeadCliBreaker(store, deadKey).records;
+
+    // A cascade settles once: all-dead exhaustion fails the round, success or a mixed cascade resets.
+    const settleRound = (exhausted?: FailureClass) => {
+      const failing =
+        exhausted !== undefined && dead(exhausted) && allDead === true;
+
+      // A reset goes only over a failure since the latest reset, so healthy slots write no files.
+      if (
+        round === undefined ||
+        (exhausted !== undefined && allDead === undefined) ||
+        (!failing && !deadRecords.some((row) => row.kind === "round-failure"))
+      ) {
+        return;
+      }
+
+      try {
+        publishDeadCli(
+          store,
+          deadKey,
+          failing
+            ? { kind: "round-failure", ...round, cls: exhausted }
+            : { kind: "round-reset", ...round, reason: "settled" },
+          deps.clock()
+        );
+      } catch {
+        void 0;
+        // Fail open: a store fault never fails a launch.
+      }
+    };
+
+    if (
+      round !== undefined &&
+      input.pinsBypass !== true &&
+      deadCliBreakerOpen({ records: deadRecords }, round)
+    ) {
+      return failed("empty-output", "dead-cli-breaker");
+    }
+
     if (!modes.length) {
+      settleRound("not-found");
+
       return failed("not-found", `No launchable ${provider} binary`);
     }
 
@@ -495,9 +562,13 @@ export const cliVoice = (
     };
 
     // Any open (provider, model) breaker ends the voice before an alias launches, so the wave reserves directly.
-    const breakerOpen = models.some((model) =>
-      emptyOutputBreakerOpen(readEmptyOutputBreaker(store, { provider, model }))
-    );
+    const breakerOpen =
+      round === undefined &&
+      models.some((model) =>
+        emptyOutputBreakerOpen(
+          readEmptyOutputBreaker(store, { provider, model })
+        )
+      );
 
     if (breakerOpen) {
       return failed("empty-output", "empty-output-breaker");
@@ -505,6 +576,10 @@ export const cliVoice = (
 
     // Each settled attempt group counts once: empty-output extends the streak, any other outcome resets it. Store faults fail open.
     const settleAttempt = (model: string | null, emptyOutput: boolean) => {
+      if (round !== undefined) {
+        return;
+      }
+
       const key = { provider, model };
 
       if (emptyOutput) {
@@ -513,6 +588,10 @@ export const cliVoice = (
         resetEmptyOutputBreaker(store, key, deps.clock());
       }
     };
+
+    if (position.model !== 0 || position.mode !== 0) {
+      allDead = undefined;
+    }
 
     for (;;) {
       const remaining = voiceDeadline - deps.clock();
@@ -773,6 +852,7 @@ export const cliVoice = (
 
             if (checked.ok) {
               settleAttempt(model, false);
+              settleRound();
 
               return {
                 slot: logicalSlot,
@@ -853,6 +933,7 @@ export const cliVoice = (
       }
 
       settleAttempt(model, failure.cls === "empty-output");
+      allDead &&= dead(failure.cls);
 
       const cascade = nextCascade(failure.cls, position, config);
       emit(targetForEmit, {
@@ -872,6 +953,8 @@ export const cliVoice = (
         pending = "stall";
         continue;
       }
+
+      settleRound(failure.cls);
 
       return failed(failure.cls, failure.reason, blocked);
     }

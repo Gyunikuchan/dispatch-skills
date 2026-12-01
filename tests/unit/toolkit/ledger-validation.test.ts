@@ -429,9 +429,9 @@ test("review focus records require link evidence on every bullet", async () => {
     for (const evidence of [
       "checked",
       "http://example.test/review",
-      "/absolute/report.md",
-      "C:/repo/report.md",
-      String.raw`\\server\share\report.md`,
+      "/absolute/report.txt",
+      "C:/repo/report.txt",
+      String.raw`\\server\share\report.txt`,
     ]) {
       assert.throws(
         () =>

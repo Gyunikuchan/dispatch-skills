@@ -4,7 +4,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { parseCommand, SESSION_ACTIONS, UsageError } from "./lib/cli.ts";
-import { reprobeEmptyOutputBreaker, reprobeQuota } from "./lib/quota-store.ts";
+import {
+  reprobeDeadCliBreaker,
+  reprobeEmptyOutputBreaker,
+  reprobeQuota,
+} from "./lib/quota-store.ts";
 import {
   AmbiguousSessionIdentityError,
   findRepoRoot,
@@ -208,6 +212,7 @@ export const main = async (
             { provider, model: key.model },
             Date.now()
           );
+          reprobeDeadCliBreaker(store, provider, Date.now());
         } catch (error) {
           if (
             error instanceof Error &&

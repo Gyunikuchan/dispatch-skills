@@ -59,6 +59,30 @@ export interface EmptyOutputRecord {
   observedAt: number;
 }
 
+// SECTION: Dead-CLI breaker
+
+export interface DeadCliKey {
+  provider: string;
+  slot: string;
+}
+
+export type DeadCliEntry =
+  | {
+      kind: "round-failure";
+      review: string;
+      round: number;
+      cls: "empty-output" | "not-found";
+    }
+  | {
+      kind: "round-reset";
+      review?: string;
+      round?: number;
+      reason: "settled" | "reprobe";
+    };
+
+export type DeadCliRecord = DeadCliKey &
+  DeadCliEntry & { schemaVersion: 1; seq: number; observedAt: number };
+
 interface QuotaDecision {
   key: QuotaKey;
   generation: string | null;

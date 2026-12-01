@@ -3891,12 +3891,12 @@ test("brief record: a re-check keeps its cycle without a warning after a launch 
 
   try {
     fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, "verification", "report.md"), "r");
+    fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
 
     await seedVerification(f, 2, {
       outcome: "partial",
       open: ["2:V0"],
-      report: "verification/report.md",
+      report: "verification/report.txt",
     });
 
     const recheck = await runVerifierBrief(f, { cycle: "2" });
@@ -4083,6 +4083,23 @@ test("verifier lanes: no lanes, an empty list and one lane render one brief as b
   }
 });
 
+test("verifier brief names report.txt", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("one.spec.md", assignmentSpec(1));
+    const single = await runLanes(f, undefined, { cycle: "1", specPath: spec });
+    assert.equal(single.exit, 0, single.out.summary);
+    const root = slash(f.session);
+
+    const one = briefText(defined(single.lanes).briefPath);
+    assert.ok(one.includes(`${root}/verification/report.txt`));
+    assert.doesNotMatch(one, /report\.md/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("verifier lanes: a lane list that cannot be parsed warns and renders one brief", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -4158,7 +4175,7 @@ test("verifier lanes: three lanes render three briefs in their own directories w
       assert.equal(entry.bytes, Buffer.byteLength(brief));
 
       for (const named of [
-        `${laneDir}/report.md`,
+        `${laneDir}/report.txt`,
         `${laneDir}/claims.json`,
         `Store artifacts in \`${laneDir}/\`.`,
         `evidence under \`${laneDir}\` and, only with`,

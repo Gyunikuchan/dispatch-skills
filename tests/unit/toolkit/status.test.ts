@@ -2134,7 +2134,7 @@ const resumeWithVerification = async (
     }
 
     fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, "verification/report.md"), "# R\n");
+    fs.writeFileSync(path.join(f.session, "verification/report.txt"), "# R\n");
 
     for (const [index, { claims, open, ...rest }] of records.entries()) {
       const file = `verification/claims-${index}.json`;
@@ -2150,7 +2150,7 @@ const resumeWithVerification = async (
               grade: "observed",
               action: "ran it",
               observed: "it worked",
-              evidence: ["verification/report.md"],
+              evidence: ["verification/report.txt"],
             },
           ],
         })
@@ -2168,7 +2168,7 @@ const resumeWithVerification = async (
             reason: "verified",
             open: open ?? [],
             ...(claims === true && {
-              report: "verification/report.md",
+              report: "verification/report.txt",
               claims: [file],
             }),
             ...rest,
@@ -2249,7 +2249,7 @@ const verificationGateCases: {
         cycle: 2,
         outcome: "partial",
         open: ["2:V1"],
-        report: "verification/report.md",
+        report: "verification/report.txt",
         target: "other",
       },
     ],
@@ -2262,7 +2262,7 @@ const verificationGateCases: {
         cycle: 1,
         outcome: "partial",
         open: ["1:V1"],
-        report: "verification/report.md",
+        report: "verification/report.txt",
       },
       { cycle: 2, outcome: "no-op" },
     ],
@@ -3026,7 +3026,7 @@ const lateFixStatus = async (steps: LateStep[]) => {
     fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
     fs.writeFileSync(path.join(f.root, LATE_SPEC), lateSpecSource);
     fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, "verification/report.md"), "# R\n");
+    fs.writeFileSync(path.join(f.session, "verification/report.txt"), "# R\n");
     const baseline = await resumeCompact(f);
 
     for (const [index, step] of steps.entries()) {
@@ -3064,7 +3064,7 @@ const lateFixStatus = async (steps: LateStep[]) => {
                 grade: "observed",
                 action: "ran it",
                 observed: "it worked",
-                evidence: ["verification/report.md"],
+                evidence: ["verification/report.txt"],
               },
             ],
             ...step.document,
@@ -3077,7 +3077,7 @@ const lateFixStatus = async (steps: LateStep[]) => {
           head: LATE_HEAD,
           reason: "verified",
           open: [],
-          report: "verification/report.md",
+          report: "verification/report.txt",
           claims: [file],
           ...step.data,
         };
@@ -3610,7 +3610,7 @@ const syncFixture = async (plan = PLAN) => {
     const open = partial ? [`${cycle}:V0`] : [];
     const claims = `verification/claims-${cycle}.json`;
 
-    put("verification/report.md", "# Report");
+    put("verification/report.txt", "# Report");
     put(claims, {
       rows: [
         {
@@ -3620,7 +3620,7 @@ const syncFixture = async (plan = PLAN) => {
           grade: "observed",
           action: "ran it",
           observed: "it worked",
-          evidence: ["verification/report.md"],
+          evidence: ["verification/report.txt"],
         },
       ],
     });
@@ -3634,7 +3634,7 @@ const syncFixture = async (plan = PLAN) => {
         head: script.head,
         reason: "verified",
         open,
-        report: "verification/report.md",
+        report: "verification/report.txt",
         claims: [claims],
       },
       "orchestrator"

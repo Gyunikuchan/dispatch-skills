@@ -28,7 +28,7 @@ Render [brief verifier](toolkit.md#brief-verifier) once with the usual values an
 - **Warnings:** `claim <id> is in no lane`, `claim <id> is in lanes <a>, <b>`, `lane <n> names no assigned claim`, `assignment lanes cannot be parsed: <problem>; one brief rendered`, and `write-concurrency is 1; lanes ignored; one brief rendered`. Correct the assignment or `write-concurrency` and render again. A warning never stops the render.
 - Launch one wave and await every verifier in it before the next wave. A wave holds at most `write-concurrency` lanes (default 5), at most one `testEdits` lane, and an `unknown` lane alone.
 - A continuation counts as a launch: continue a lane verifier only when the wave rules allow it beside the verifiers that run; else wait until they return.
-- Each lane owns its lane directory `<session>/verification/<cycle>/lane-<n>/` with `report.md`, `claims.json` and artifacts. No lane writes in another lane directory.
+- Each lane owns its lane directory `<session>/verification/<cycle>/lane-<n>/` with `report.txt`, `claims.json` and artifacts. No lane writes in another lane directory.
 - A render again renders every lane. Launch only the lanes you relaunch; `briefs rendered` counts every rendered brief.
 
 ## Run the cycle

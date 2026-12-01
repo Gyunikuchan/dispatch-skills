@@ -448,7 +448,7 @@ export const nativeVoice = (
       fs.writeFileSync(baseFile, baseTextOf(logical), { mode: 0o600 });
     }
 
-    let cliOutcome = await voiceCLI(physical, logical.slot, baseFile);
+    let cliOutcome = await voiceCLI(physical, logical.slot, baseFile, true);
 
     if (merged.length) {
       cliOutcome = {

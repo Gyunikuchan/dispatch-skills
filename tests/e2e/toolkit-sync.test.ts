@@ -1293,7 +1293,7 @@ describe("delivery after a sync", () => {
 
       fs.mkdirSync(path.join(r.session, "verification"), { recursive: true });
       fs.writeFileSync(
-        path.join(r.session, "verification/report.md"),
+        path.join(r.session, "verification/report.txt"),
         "# Report"
       );
       await appendRecord(
@@ -1308,7 +1308,7 @@ describe("delivery after a sync", () => {
             head: integrationHead(r),
             reason: "repair changed proved behaviour",
             open: ["2:V0"],
-            report: "verification/report.md",
+            report: "verification/report.txt",
           },
         },
         r.deps

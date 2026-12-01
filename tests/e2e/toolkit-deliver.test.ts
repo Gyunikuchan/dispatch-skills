@@ -2666,7 +2666,7 @@ describe("deliver coverage gate", () => {
         failed: [slotA],
       });
 
-      writeSessionFile(r.session, "verification/report.md", "# Report");
+      writeSessionFile(r.session, "verification/report.txt", "# Report");
       await appendRecord(
         r.session,
         {
@@ -2679,7 +2679,7 @@ describe("deliver coverage gate", () => {
             head: r.git(["rev-parse", "HEAD"], r.integration),
             reason: "re-check",
             open: ["2:V0"],
-            report: "verification/report.md",
+            report: "verification/report.txt",
           },
         },
         r.deps
@@ -2757,7 +2757,7 @@ const verificationDriver = (r: Repo) => {
     // A record without open issues names a claims file whose rows imply its outcome.
     const claims = `verification/claims-${key}.json`;
 
-    writeSessionFile(r.session, "verification/report.md", "# Report");
+    writeSessionFile(r.session, "verification/report.txt", "# Report");
     writeSessionFile(
       r.session,
       claims,
@@ -2771,7 +2771,7 @@ const verificationDriver = (r: Repo) => {
                 grade: "observed",
                 action: "ran it",
                 observed: "it worked",
-                evidence: ["verification/report.md"],
+                evidence: ["verification/report.txt"],
               }
             : {
                 id: `C${cycle}`,
@@ -2797,7 +2797,7 @@ const verificationDriver = (r: Repo) => {
           head,
           reason: "test",
           open,
-          report: "verification/report.md",
+          report: "verification/report.txt",
           ...(open.length === 0 && { claims: [claims] }),
           ...(target && { target }),
           ...extra,

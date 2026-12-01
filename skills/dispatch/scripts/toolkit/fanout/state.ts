@@ -140,6 +140,10 @@ export interface FanOutInput {
   sessionRoot?: string;
   /** Review spill directory; set only by review rounds so fresh CLI launches get a stable per-slot brief file. */
   spillDir?: string;
+  /** Set only by review rounds: the review and its live round. Selects the round-level dead-CLI breaker in place of the attempt-level one. */
+  round?: { review: string; round: number };
+  /** Set only by review rounds: explicit pins skip the dead-CLI open check. */
+  pinsBypass?: boolean;
   quota?: ReturnType<typeof quotaSnapshot>;
   onFailed?: (
     slot: string,

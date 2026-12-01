@@ -2238,8 +2238,8 @@ test("implement runs verification before test cleanup and verify states the appr
   const toolkit = read(`${root}references/toolkit.md`);
   assert.match(section(toolkit, "brief verifier"), /checks passed/u);
   const verifyManual = read(`${root}references/readme/verify.md`);
-  assert.match(verifyManual, /verification\/report\.md/u);
-  assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.md/u);
+  assert.match(verifyManual, /verification\/report\.txt/u);
+  assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.txt/u);
   assert.match(verifyManual, /Verification/u);
 });
 
@@ -3206,8 +3206,18 @@ test("verifier brief and verify prose cover screenshots, per-target claim IDs an
   assert.match(manual, /`verification-summary\.md`/u);
   assert.match(
     manual,
-    /`report\.md` holds the verifier's notes and no outcome/u
+    /`report\.txt` holds the verifier's notes and no outcome/u
   );
+});
+
+test("verifier report paths never name report.md", () => {
+  const stale = /(?:verification|lane-<n>|lane-\d+)\/report\.md|`report\.md`/u;
+
+  const offenders = markdown(`${root}references`).filter((file) =>
+    stale.test(read(file))
+  );
+
+  assert.deepEqual(offenders, []);
 });
 
 test("verifier brief states the ten proof standards and baseline rule with no URL", () => {

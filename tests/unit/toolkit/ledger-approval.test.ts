@@ -588,7 +588,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
 
     fs.mkdirSync(path.join(f.session, "verification"));
     fs.writeFileSync(
-      path.join(f.session, "verification/report.md"),
+      path.join(f.session, "verification/report.txt"),
       "# Report\n"
     );
     fs.writeFileSync(
@@ -602,7 +602,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
             grade: "observed",
             action: "ran the flow",
             observed: "it worked",
-            evidence: ["verification/report.md"],
+            evidence: ["verification/report.txt"],
           },
         ],
       })
@@ -615,7 +615,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
       head: "a".repeat(40),
       reason: "exercised",
       open: [],
-      report: "verification/report.md",
+      report: "verification/report.txt",
       claims: ["verification/claims.json"],
     };
 

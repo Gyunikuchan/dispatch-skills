@@ -1033,7 +1033,7 @@ test("proof section renders the header, claim table, limits and fix lines in ord
     proof({
       dirty: true,
       spec: { path: "docs/x.spec.md", hash: `sha256:${"c".repeat(64)}` },
-      report: "verification/report.md",
+      report: "verification/report.txt",
       artifacts: ["verification/2/a.json"],
       rows: [
         claimRow({
@@ -1085,7 +1085,7 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       `- **HEAD:** \`${HEAD}\` plus uncommitted changes`,
       "- **Reason:** exercised",
       `- **Spec:** \`docs/x.spec.md\` · sha256:${"c".repeat(12)}`,
-      "- **Report:** [verification/report.md](verification/report.md)",
+      "- **Report:** [verification/report.txt](verification/report.txt)",
       "",
       "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -1114,7 +1114,7 @@ test("proof section renders the header, claim table, limits and fix lines in ord
 test("cycle metrics: proof section renders one line per cycle after the header and omits the block without cycles", () => {
   const rendered = proofSection(
     proof({
-      report: "verification/report.md",
+      report: "verification/report.txt",
       cycles: [
         { cycle: 1, span: { ms: 724_000 }, verifiers: 1, briefs: 2 },
         { cycle: 2, span: "no verifier launched", verifiers: 0, briefs: 0 },
@@ -1127,7 +1127,7 @@ test("cycle metrics: proof section renders one line per cycle after the header a
   assert.ok(
     rendered.includes(
       [
-        "- **Report:** [verification/report.md](verification/report.md)",
+        "- **Report:** [verification/report.txt](verification/report.txt)",
         "- **Cycles:**",
         "  - cycle 1: 12m 4s · verifiers returned 1 · briefs rendered 2",
         "  - cycle 2: no verifier launched · verifiers returned 0 · briefs rendered 0",

@@ -3,10 +3,12 @@ import { describe, test } from "node:test";
 
 import {
   H,
+  deadCliBreakerOpen,
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import type {
+  DeadCliRecord,
   EmptyOutputRecord,
   QuotaGeneration,
   QuotaKey,
@@ -162,6 +164,147 @@ describe("empty-output breaker trips only on strictly consecutive failures", () 
       open([failure(1, 100), reset(2, 100), failure(3, 100)]),
       false,
       "reset with a higher seq must clear an earlier failure"
+    );
+  });
+});
+
+// SECTION: Dead-CLI breaker
+
+const deadFailure = (
+  seq: number,
+  review: string,
+  round: number,
+  observedAt = seq
+): DeadCliRecord => ({
+  schemaVersion: 1,
+  kind: "round-failure",
+  provider: "codex",
+  slot: "codex[0]",
+  review,
+  round,
+  cls: "empty-output",
+  seq,
+  observedAt,
+});
+
+const deadReset = (seq: number, observedAt = seq): DeadCliRecord => ({
+  schemaVersion: 1,
+  kind: "round-reset",
+  provider: "codex",
+  slot: "codex[0]",
+  reason: "settled",
+  seq,
+  observedAt,
+});
+
+const deadOpen = (
+  records: readonly DeadCliRecord[],
+  review: string,
+  round: number
+) => deadCliBreakerOpen({ records }, { review, round });
+
+describe("dead-CLI breaker opens on two consecutive failed rounds of one review", () => {
+  test("one failed round and same-round duplicates keep it closed", () => {
+    assert.equal(deadOpen([], "A", 3), false);
+    assert.equal(deadOpen([deadFailure(1, "A", 1)], "A", 3), false);
+
+    assert.equal(
+      deadOpen([deadFailure(1, "A", 1), deadFailure(2, "A", 1)], "A", 3),
+      false
+    );
+  });
+
+  test("rounds r and r + 1 below the current round open it", () => {
+    const records = [deadFailure(1, "A", 1), deadFailure(2, "A", 2)];
+
+    assert.equal(deadOpen(records, "A", 3), true);
+    assert.equal(deadOpen(records, "A", 9), true);
+  });
+
+  test("the current round and later rounds never count in the current review", () => {
+    const records = [deadFailure(1, "A", 1), deadFailure(2, "A", 2)];
+
+    assert.equal(deadOpen(records, "A", 2), false);
+    assert.equal(deadOpen(records, "A", 1), false);
+  });
+
+  test("a gap between failed rounds keeps it closed", () => {
+    assert.equal(
+      deadOpen([deadFailure(1, "A", 1), deadFailure(2, "A", 3)], "A", 5),
+      false
+    );
+  });
+
+  test("a later reset closes it and only failures after the reset count", () => {
+    const tripped = [deadFailure(1, "A", 1), deadFailure(2, "A", 2)];
+
+    assert.equal(deadOpen([...tripped, deadReset(3)], "A", 5), false);
+
+    assert.equal(
+      deadOpen([...tripped, deadReset(3), deadFailure(4, "A", 3)], "A", 5),
+      false
+    );
+
+    assert.equal(
+      deadOpen(
+        [
+          ...tripped,
+          deadReset(3),
+          deadFailure(4, "A", 3),
+          deadFailure(5, "A", 4),
+        ],
+        "A",
+        5
+      ),
+      true
+    );
+  });
+
+  test("records order strictly by seq, never by observedAt", () => {
+    assert.equal(
+      deadOpen(
+        [
+          deadFailure(2, "A", 1, 100),
+          deadFailure(3, "A", 2, 100),
+          deadReset(1, 100),
+        ],
+        "A",
+        3
+      ),
+      true,
+      "a reset with a lower seq must not clear later failures"
+    );
+
+    assert.equal(
+      deadOpen(
+        [
+          deadFailure(1, "A", 1, 100),
+          deadFailure(2, "A", 2, 100),
+          deadReset(3, 100),
+        ],
+        "A",
+        3
+      ),
+      false,
+      "a reset with a higher seq must clear earlier failures"
+    );
+  });
+
+  test("a trip in an earlier review holds from round 1 of a later review", () => {
+    const records = [deadFailure(1, "A", 1), deadFailure(2, "A", 2)];
+
+    assert.equal(deadOpen(records, "B", 1), true);
+  });
+
+  test("failures in two different reviews never pair", () => {
+    assert.equal(
+      deadOpen([deadFailure(1, "A", 3), deadFailure(2, "B", 1)], "B", 2),
+      false
+    );
+
+    assert.equal(
+      deadOpen([deadFailure(1, "A", 3), deadFailure(2, "B", 4)], "C", 1),
+      false
     );
   });
 });

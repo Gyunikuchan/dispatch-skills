@@ -38,7 +38,7 @@ const put = (f: Fixture, relative: string, body: unknown = "x") => {
 
 // The files that the sample rows cite as evidence, plus the report.
 const seed = (f: Fixture) => {
-  put(f, "verification/report.md", "# Report\n");
+  put(f, "verification/report.txt", "# Report\n");
   put(f, "verification/1/login.png");
   put(f, "verification/1/check.json");
   put(f, "verification/2/dashboard.png");
@@ -102,7 +102,7 @@ const verification = (data: JsonObject = {}) => ({
       head: HEAD,
       reason: "verified",
       open: [],
-      report: "verification/report.md",
+      report: "verification/report.txt",
       claims: ["verification/1/claims.json"],
       ...data,
     }).filter(([, value]) => value !== undefined)
@@ -519,7 +519,7 @@ test("session path refuses a link to a directory outside the session", async () 
     const outside = sessionFixture();
 
     try {
-      put(outside, "report.md", "# outside\n");
+      put(outside, "report.txt", "# outside\n");
       fs.symlinkSync(
         outside.session,
         path.join(f.session, "linked"),
@@ -528,10 +528,10 @@ test("session path refuses a link to a directory outside the session", async () 
       put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
       await refused(
         f,
-        { report: "linked/report.md" },
+        { report: "linked/report.txt" },
         "invalid-record",
         "data.report",
-        "linked/report.md"
+        "linked/report.txt"
       );
     } finally {
       outside.cleanup();
@@ -553,12 +553,12 @@ test("session path accepts HTTPS links and source citations without a file read"
       ],
     });
     await append(f, {
-      report: "https://example.test/report.md",
+      report: "https://example.test/report.txt",
       artifacts: ["https://example.test/a.png", "verification/1/login.png"],
     });
 
     const { data } = lastRecord(f);
-    assert.equal(data["report"], "https://example.test/report.md");
+    assert.equal(data["report"], "https://example.test/report.txt");
     assert.deepEqual(data["artifacts"], [
       "https://example.test/a.png",
       "verification/1/login.png",
@@ -581,27 +581,27 @@ test("lane cycle stores the rows of three lane claims files in one table", async
       const row = { ...SAMPLE.observed, id, evidence: [`${dir}/shot.png`] };
 
       put(f, `${dir}/claims.json`, claims(row));
-      put(f, `${dir}/report.md`, "# Lane report\n");
+      put(f, `${dir}/report.txt`, "# Lane report\n");
       put(f, `${dir}/shot.png`);
     }
 
     await append(f, {
       cycle: 3,
       outcome: "proved",
-      report: "verification/3/lane-1/report.md",
+      report: "verification/3/lane-1/report.txt",
       claims: lanes.map((dir) => `${dir}/claims.json`),
       artifacts: [
-        "verification/3/lane-2/report.md",
-        "verification/3/lane-3/report.md",
+        "verification/3/lane-2/report.txt",
+        "verification/3/lane-3/report.txt",
       ],
     });
 
     const { data } = lastRecord(f);
     assert.equal(data["outcome"], "proved");
-    assert.equal(data["report"], "verification/3/lane-1/report.md");
+    assert.equal(data["report"], "verification/3/lane-1/report.txt");
     assert.deepEqual(data["artifacts"], [
-      "verification/3/lane-2/report.md",
-      "verification/3/lane-3/report.md",
+      "verification/3/lane-2/report.txt",
+      "verification/3/lane-3/report.txt",
     ]);
     assert.deepEqual(
       storedTable(data).rows.map(({ id, cycle }) => `${id}:${cycle}`),

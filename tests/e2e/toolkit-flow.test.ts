@@ -1347,7 +1347,7 @@ test("standalone verification summary renders through the CLI without a bound pl
       fs.writeFileSync(path.join(session, relative), body);
     };
 
-    put("verification/report.md", "# Report\n");
+    put("verification/report.txt", "# Report\n");
     put("verification/1/login.png", "png");
     put(
       "verification/1/claims.json",
@@ -1377,7 +1377,7 @@ test("standalone verification summary renders through the CLI without a bound pl
           head: "a".repeat(40),
           reason: "named revision",
           open: [],
-          report: "verification/report.md",
+          report: "verification/report.txt",
           claims: ["verification/1/claims.json"],
           target: "other",
         },

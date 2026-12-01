@@ -41,7 +41,7 @@ Give each claim one grade:
 
 ## Report
 
-Write `{{evidenceDir}}/report.md` with method, issues `V<n>` with expected, observed, reproduction and evidence, limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{cycleDir}}/`. Give each artifact a new path. If a report exists, append `## Cycle {{cycle}}` and leave earlier content unchanged. Continue issue and concern numbering from {{idBase}} in the cycle.
+Write `{{evidenceDir}}/report.txt` with method, issues `V<n>` (expected, observed, reproduction and evidence), limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. A refused write needs no user ruling. Store artifacts in `{{cycleDir}}/`. Give each artifact a new path. If a report exists, append `## Cycle {{cycle}}` and leave earlier content unchanged. Continue issue and concern numbering from {{idBase}} in the cycle.
 
 Write claims to `{{cycleDir}}/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.json"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, a `req` and its grade's fields. `evidence`: session-relative files or HTTPS links; `source`: `path:<n>-<m>` citations. Add no other keys but `added`.
 

@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
+import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   CLEAN,
+  CONTEXT_MAP,
   dropProposedFix,
   fixture,
   report,
@@ -1092,14 +1096,16 @@ const script = (
   };
 };
 
-const roomy = (f: RoundFixture) => {
+const roomy = (f: RoundFixture, providers = ["claude", "agy"]) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": {
-        claude: { targets: [{ low: { model: "fake" } }] },
-        agy: { targets: [{ low: { model: "fake" } }] },
-      },
+      "read-delegates": Object.fromEntries(
+        providers.map((provider) => [
+          provider,
+          { targets: [{ low: { model: "fake" } }] },
+        ])
+      ),
       phases: {
         "plan-review": {
           targets: { low: 0, medium: 2 },
@@ -3291,4 +3297,329 @@ test("step-back: the clause names units and the fix-induced share, and unit name
     }),
     /; step-back due: \+1 more in findings\.json stepBack; fix-induced 9 of 10$/u
   );
+});
+
+// SECTION: Dead-CLI breaker
+
+// The quota store needs a canonical session root, read descriptors and hard links; the memory filesystem has none of them, so this adds them for one test. Call the returned restore before the fixture cleanup.
+const memoryQuotaStore = (f: RoundFixture) => {
+  const manifest = path.join(f.session, "manifest.json");
+
+  fs.writeFileSync(
+    manifest,
+    JSON.stringify({
+      ...readJson(manifest, jsonObject),
+      repositoryRoot: canonicalRepositoryRoot(f.root),
+    })
+  );
+
+  const reads = new Map<number, { bytes: Buffer; position: number }>();
+  let next = -1000;
+  const { openSync, readSync, closeSync } = fs;
+
+  const mocks = [
+    mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
+      if (args[1] !== "r") {
+        return openSync(...args);
+      }
+
+      const descriptor = next;
+      next -= 1;
+      reads.set(descriptor, { bytes: fs.readFileSync(args[0]), position: 0 });
+
+      return descriptor;
+    }),
+    mock.method(
+      fs,
+      "readSync",
+      (descriptor: number, buffer: Buffer, offset: number, length: number) => {
+        const read = reads.get(descriptor);
+
+        if (read === undefined) {
+          return readSync(descriptor, buffer, offset, length, null);
+        }
+
+        const size = read.bytes.copy(
+          buffer,
+          offset,
+          read.position,
+          read.position + length
+        );
+
+        read.position += size;
+
+        return size;
+      }
+    ),
+    mock.method(fs, "closeSync", (descriptor: number) => {
+      if (!reads.delete(descriptor)) {
+        closeSync(descriptor);
+      }
+    }),
+    mock.method(nodeLinkFs, "link", (temp: string, final: string) => {
+      if (fs.existsSync(final)) {
+        throw Object.assign(new Error(`EEXIST: ${final}`), { code: "EEXIST" });
+      }
+
+      fs.writeFileSync(final, fs.readFileSync(temp));
+    }),
+  ];
+
+  return () => {
+    for (const installed of mocks.toReversed()) {
+      installed.mock.restore();
+    }
+  };
+};
+
+// claude returns no output on every alias; every other provider reports one defect per step.
+const deadClaude = (
+  f: RoundFixture,
+  step: () => number,
+  providers = ["claude", "agy", "copilot"]
+) => {
+  const restore = memoryQuotaStore(f);
+
+  roomy(f, providers);
+  script(f, (provider) =>
+    provider === "claude" ? "" : report("§ Work", `Defect ${step()}`, "SHOULD")
+  );
+
+  return restore;
+};
+
+// One review round: run it and report which providers launched.
+const deadRound = async (f: RoundFixture, pins?: string): Promise<string[]> => {
+  f.launches.length = 0;
+  f.lines.length = 0;
+
+  const exit = await main(
+    [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--session",
+      f.session,
+      "--host",
+      "opencode",
+      ...(pins === undefined ? [] : ["--pins", pins]),
+    ],
+    f.deps
+  );
+
+  assert.equal(exit, 0, JSON.stringify(f.output()));
+
+  return f.launches.map((launch) => launch.provider);
+};
+
+// Accepting the round's finding and editing the plan makes the next round a full re-review of every target.
+const settleRound = async (f: RoundFixture, step: number) => {
+  await f.add("ruling", {
+    subject: `review:plan-work.plan:R${step}-F001`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Fixed",
+  });
+  fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
+};
+
+const count = (providers: readonly string[], provider: string) =>
+  providers.filter((name) => name === provider).length;
+
+// The round-level breaker keeps one verdict file per voice call under each physical slot's directory.
+const deadCliVerdicts = (f: RoundFixture) => {
+  const root = path.join(f.session, ".state/quota/dead-cli");
+
+  return fs.existsSync(root)
+    ? fs
+        .readdirSync(root)
+        .flatMap((slot) => fs.readdirSync(path.join(root, slot))).length
+    : 0;
+};
+
+test("dead-CLI breaker routes round 3 to the reserve", async () => {
+  const f = await fixture();
+  let step = 0;
+  const restoreStore = deadClaude(f, () => step);
+
+  try {
+    const claudeLaunches: number[] = [];
+    const reserveLaunches: number[] = [];
+
+    for (step = 1; step <= 3; step += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const providers = await deadRound(f);
+      claudeLaunches.push(count(providers, "claude"));
+      reserveLaunches.push(count(providers, "copilot"));
+
+      if (step < 3) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await settleRound(f, step);
+      }
+    }
+
+    assert.deepEqual(claudeLaunches, [1, 1, 0]);
+    assert.deepEqual(reserveLaunches, [1, 1, 1]);
+    // Only the two full-cascade rounds write verdicts; the routed round writes none.
+    assert.equal(deadCliVerdicts(f), 2);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async () => {
+  const f = await fixture();
+  let step = 0;
+  const restoreStore = deadClaude(f, () => step);
+
+  try {
+    for (step = 1; step <= 2; step += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await deadRound(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await settleRound(f, step);
+    }
+
+    assert.equal(count(await deadRound(f, "(claude, agy)"), "claude"), 1);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker holds in a later review", async () => {
+  const f = await fixture();
+  let step = 0;
+  const restoreStore = deadClaude(f, () => step);
+
+  try {
+    for (step = 1; step <= 3; step += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await deadRound(f);
+
+      if (step < 3) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await settleRound(f, step);
+      }
+    }
+
+    assert.equal(deadCliVerdicts(f), 2);
+
+    const design = f.artifact(
+      "strategy.design.md",
+      "# Strategy\n## Boundaries\nA boundary.\n"
+    );
+
+    f.artifact("strategy.design.context.md", CONTEXT_MAP);
+    f.launches.length = 0;
+    const second = await f.call("design", design);
+
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
+    assert.deepEqual(f.launches.map((launch) => launch.provider).toSorted(), [
+      "agy",
+      "copilot",
+    ]);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
+});
+
+test("dead-CLI breaker ignores a same-round supersede", async () => {
+  const f = await fixture();
+  let step = 0;
+  const restoreStore = deadClaude(f, () => step, ["claude", "copilot"]);
+
+  try {
+    // The host runs codex natively, so claude's reserve is a native slot that keeps each round open.
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        "read-delegates": {
+          claude: { targets: [{ low: { model: "fake" } }] },
+          codex: {
+            nativeSubagentsOnly: true,
+            targets: [{ low: { model: "native" } }],
+          },
+          copilot: { targets: [{ low: { model: "fake" } }] },
+        },
+        phases: {
+          "plan-review": {
+            targets: { low: 0, medium: 2 },
+            rounds: { low: 0, medium: 6 },
+          },
+          "code-review": { targets: { low: 2 }, rounds: { low: 6 } },
+        },
+      })
+    );
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    f.deps.orchestrator = {
+      platform: "codex",
+      model: "native",
+    } as typeof f.deps.orchestrator;
+
+    const claudeLaunches: number[] = [];
+
+    const pendingCall = async () => {
+      f.launches.length = 0;
+      const result = await f.call();
+      claudeLaunches.push(
+        count(
+          f.launches.map((l) => l.provider),
+          "claude"
+        )
+      );
+
+      return result;
+    };
+
+    for (step = 1; step <= 2; step += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await pendingCall();
+      assert.equal(first.output.reason, "native-pending");
+
+      // The artifact change supersedes the open round as generation 2 under the same round number.
+      fs.appendFileSync(
+        f.plan,
+        `
+## Revision ${step}
+After.
+`
+      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await pendingCall();
+      assert.equal(second.output.reason, "native-pending");
+
+      for (const slot of narrow(
+        second.value,
+        withFields({ pending: listOf(withFields({ replyPath: text })) })
+      ).pending) {
+        fs.writeFileSync(slot.replyPath, report("§ Work", `Defect ${step}`));
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const third = await pendingCall();
+      assert.equal(third.exit, 0);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await settleRound(f, step);
+    }
+
+    const last = await pendingCall();
+
+    assert.equal(last.output.reason, "native-pending");
+    assert.deepEqual(
+      f.launches.map((launch) => launch.provider),
+      ["copilot"]
+    );
+    // Rounds 1 and 2 ran claude in both generations; round 3 is the first to skip it.
+    assert.deepEqual(claudeLaunches, [1, 1, 0, 1, 1, 0, 0]);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
 });

@@ -8,7 +8,12 @@ import {
   isEntry,
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
+import {
+  publishDeadCli,
+  readDeadCliBreaker,
+} from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { H } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/providers/types.ts";
 import {
   main as toolkitMain,
@@ -188,6 +193,57 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
     f.lines.length = 0;
     assert.equal(await entryMain(quotaArgs, deps), 1);
     assert.equal(f.output().reason, "usage");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("quota-reprobe resets the dead-CLI breaker", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const store = {
+    sessionDir: f.session,
+    repositoryRoot: f.root,
+    bucketWidth: H,
+  };
+
+  const target = { provider: "codex", slot: "codex[0]" };
+
+  try {
+    publishDeadCli(
+      store,
+      target,
+      { kind: "round-failure", review: "A", round: 1, cls: "empty-output" },
+      1
+    );
+
+    const exit = await entryMain(
+      [
+        "session",
+        "quota-reprobe",
+        "--session-dir",
+        f.session,
+        "--provider",
+        "codex",
+        "--mode",
+        "cli",
+      ],
+      deps
+    );
+
+    assert.equal(exit, 0);
+    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
+      v: 1,
+      action: "quota-reprobe",
+      key: { provider: "codex", model: null, mode: "cli" },
+      appliesTo: "future-waves",
+    });
+
+    const newest = readDeadCliBreaker(store, target).records.at(-1);
+
+    assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
   } finally {
     f.cleanup();
   }

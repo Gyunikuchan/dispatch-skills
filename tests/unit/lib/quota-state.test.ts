@@ -3,14 +3,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, before, describe, test } from "node:test";
 
 import { renameRetrying } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
+  publishDeadCli,
   publishQuotaFailure,
+  readDeadCliBreaker,
   readEmptyOutputBreaker,
   readQuotaState,
   recordEmptyOutputFailure,
+  reprobeDeadCliBreaker,
   reprobeEmptyOutputBreaker,
   reprobeQuota,
   resetEmptyOutputBreaker,
@@ -22,6 +25,9 @@ import {
   quotaSnapshot,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import type {
+  DeadCliEntry,
+  DeadCliKey,
+  DeadCliRecord,
   EmptyOutputKey,
   QuotaKey,
 } from "../../../skills/dispatch/scripts/toolkit/types.ts";
@@ -484,6 +490,216 @@ test("empty-output records leave mode-keyed quota state unchanged", () => {
     recordEmptyOutputFailure(f.options, emptyKey, now);
 
     assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: Dead-CLI store
+
+const deadFailure: DeadCliEntry = {
+  kind: "round-failure",
+  review: "A",
+  round: 1,
+  cls: "empty-output",
+};
+
+const deadStoreDir = (sessionDir: string, target: DeadCliKey) =>
+  path.join(
+    sessionDir,
+    ".state",
+    "quota",
+    "dead-cli",
+    crypto
+      .createHash("sha256")
+      .update(JSON.stringify([target.provider, target.slot]))
+      .digest("hex")
+  );
+
+const allPaths = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => [
+      entry.name,
+      ...(entry.isDirectory() ? allPaths(path.join(dir, entry.name)) : []),
+    ]);
+
+// One session serves the cases below; each case keeps its own provider so the stores stay apart.
+describe("dead-CLI store", () => {
+  let f: ReturnType<typeof setup>;
+
+  before(() => {
+    f = setup();
+  });
+
+  after(() => {
+    f.cleanup();
+  });
+
+  test("hashes the slot into the directory name and gives each publish its own seq", () => {
+    const target: DeadCliKey = { provider: "codex", slot: "codex[0]" };
+    const first = publishDeadCli(f.options, target, deadFailure, now);
+    const second = publishDeadCli(f.options, target, deadFailure, now);
+
+    assert.deepEqual(first, {
+      schemaVersion: 1,
+      ...deadFailure,
+      ...target,
+      seq: 1,
+      observedAt: now,
+    });
+    assert.equal(second.seq, 2);
+
+    assert.deepEqual(
+      fs.readdirSync(deadStoreDir(f.sessionDir, target)).toSorted(),
+      ["1.json", "2.json"]
+    );
+
+    assert.ok(
+      allPaths(path.join(f.sessionDir, ".state")).every(
+        (name) => !name.includes("codex[0]")
+      )
+    );
+
+    assert.deepEqual(readDeadCliBreaker(f.options, target).records, [
+      first,
+      second,
+    ]);
+
+    assert.deepEqual(
+      readDeadCliBreaker(f.options, { provider: "codex", slot: "codex[1]" })
+        .records,
+      []
+    );
+  });
+
+  test("reads only the records since the latest reset", () => {
+    const target: DeadCliKey = { provider: "claude", slot: "claude[0]" };
+
+    publishDeadCli(f.options, target, deadFailure, now);
+
+    publishDeadCli(
+      f.options,
+      target,
+      { kind: "round-reset", reason: "settled" },
+      now
+    );
+
+    publishDeadCli(f.options, target, deadFailure, now);
+
+    assert.deepEqual(
+      readDeadCliBreaker(f.options, target).records.map((record) => record.seq),
+      [2, 3]
+    );
+  });
+
+  test("reads corrupt, oversized, wrong-seq and incomplete records as closed", () => {
+    const rows: [string, (valid: DeadCliRecord) => string][] = [
+      ["malformed", () => "{"],
+      ["oversized", () => "x".repeat(4097)],
+      ["wrong seq", (valid) => JSON.stringify({ ...valid, seq: 7 })],
+      [
+        "failure without review",
+        (valid) => JSON.stringify({ ...valid, review: undefined }),
+      ],
+      [
+        "failure without round",
+        (valid) => JSON.stringify({ ...valid, round: undefined }),
+      ],
+    ];
+
+    for (const [index, [label, corrupt]] of rows.entries()) {
+      const target: DeadCliKey = { provider: "copilot", slot: `slot-${index}` };
+
+      publishDeadCli(f.options, target, deadFailure, now);
+
+      const valid = publishDeadCli(f.options, target, deadFailure, now);
+      const file = path.join(deadStoreDir(f.sessionDir, target), "2.json");
+
+      assert.equal(readDeadCliBreaker(f.options, target).records.length, 2);
+      fs.writeFileSync(file, corrupt(valid));
+      assert.deepEqual(
+        readDeadCliBreaker(f.options, target).records,
+        [],
+        label
+      );
+    }
+  });
+});
+
+test("dead-CLI store reprobe resets only the slots of the named provider", () => {
+  const f = setup();
+
+  try {
+    const targets: DeadCliKey[] = [
+      { provider: "codex", slot: "codex[0]" },
+      { provider: "codex", slot: "codex[1]" },
+      { provider: "claude", slot: "claude[0]" },
+    ];
+
+    for (const target of targets) {
+      publishDeadCli(f.options, target, deadFailure, now);
+    }
+
+    reprobeDeadCliBreaker(f.options, "codex", now + 1);
+
+    assert.deepEqual(
+      targets.map((target) =>
+        readDeadCliBreaker(f.options, target).records.map((record) => [
+          record.kind,
+          record.seq,
+          record.observedAt,
+        ])
+      ),
+      [
+        [["round-reset", 2, now + 1]],
+        [["round-reset", 2, now + 1]],
+        [["round-failure", 1, now]],
+      ]
+    );
+
+    const [reset] = readDeadCliBreaker(f.options, defined(targets[0])).records;
+
+    assert.ok(reset?.kind === "round-reset" && reset.reason === "reprobe");
+    assert.equal("round" in reset, false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("dead-CLI store reprobe is a no-op without a store, skips a corrupt sibling and throws on a quota file", () => {
+  const f = setup();
+
+  try {
+    reprobeDeadCliBreaker(f.options, "codex", now);
+    assert.equal(
+      fs.existsSync(path.join(f.sessionDir, ".state", "quota", "dead-cli")),
+      false
+    );
+
+    const live: DeadCliKey = { provider: "codex", slot: "codex[0]" };
+    const corrupt: DeadCliKey = { provider: "codex", slot: "codex[1]" };
+
+    publishDeadCli(f.options, live, deadFailure, now);
+    publishDeadCli(f.options, corrupt, deadFailure, now);
+    fs.writeFileSync(
+      path.join(deadStoreDir(f.sessionDir, corrupt), "1.json"),
+      "{"
+    );
+
+    reprobeDeadCliBreaker(f.options, "codex", now + 1);
+
+    assert.deepEqual(
+      readDeadCliBreaker(f.options, live).records.map((record) => record.kind),
+      ["round-reset"]
+    );
+    assert.deepEqual(readDeadCliBreaker(f.options, corrupt).records, []);
+
+    fs.rmSync(path.join(f.sessionDir, ".state", "quota"), { recursive: true });
+    fs.writeFileSync(path.join(f.sessionDir, ".state", "quota"), "blocks");
+    assert.throws(() => {
+      reprobeDeadCliBreaker(f.options, "codex", now);
+    });
   } finally {
     f.cleanup();
   }

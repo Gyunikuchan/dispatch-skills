@@ -1781,7 +1781,7 @@ test("report render shows runtime proof", async () => {
       );
     };
 
-    put("verification/report.md", "# Report\n");
+    put("verification/report.txt", "# Report\n");
     put("verification/proof.png", "png");
     put("verification/1/claims.json", {
       rows: [
@@ -1815,7 +1815,7 @@ test("report render shows runtime proof", async () => {
       head: HEAD,
       reason: "exercised",
       open: [],
-      report: "verification/report.md",
+      report: "verification/report.txt",
       artifacts: ["verification/proof.png"],
       claims: ["verification/1/claims.json"],
       dirty: true,
@@ -1837,7 +1837,7 @@ test("report render shows runtime proof", async () => {
     assert.ok(first.includes("- **Reason:** exercised"));
     assert.ok(
       first.includes(
-        "- **Report:** [verification/report.md](verification/report.md)"
+        "- **Report:** [verification/report.txt](verification/report.txt)"
       )
     );
     assert.ok(
@@ -1867,7 +1867,7 @@ test("report render shows runtime proof", async () => {
       head: TREE,
       reason: "limited",
       open: [],
-      report: "verification/report.md",
+      report: "verification/report.txt",
       claims: ["verification/2/claims.json"],
     });
     const invokeResult2 = await invoke(f, "report", "render");
@@ -1885,7 +1885,7 @@ test("report render shows runtime proof", async () => {
     assert.ok(text.includes("- **Reason:** limited"));
     assert.ok(
       text.includes(
-        "- **Report:** [verification/report.md](verification/report.md)"
+        "- **Report:** [verification/report.txt](verification/report.txt)"
       )
     );
     assert.ok(text.includes(`- Fix \`${TREE}\`: repair — unaddressed`));
@@ -1915,7 +1915,7 @@ test("report render reads integration proof past an other-target record", async 
       fs.writeFileSync(path.join(f.session, relative), body);
     };
 
-    put("verification/report.md", "# Report\n");
+    put("verification/report.txt", "# Report\n");
     put("verification/proof.png", "png");
     put("verification/other.md", "# Named revision\n");
     put(
@@ -1941,7 +1941,7 @@ test("report render reads integration proof past an other-target record", async 
       head: HEAD,
       reason: "exercised",
       open: [],
-      report: "verification/report.md",
+      report: "verification/report.txt",
       artifacts: ["verification/proof.png"],
       claims: ["verification/1/claims.json"],
     });
@@ -1970,7 +1970,7 @@ test("report render reads integration proof past an other-target record", async 
     assert.ok(text.includes("- **Reason:** exercised"));
     assert.ok(
       text.includes(
-        "- **Report:** [verification/report.md](verification/report.md)"
+        "- **Report:** [verification/report.txt](verification/report.txt)"
       )
     );
     assert.ok(
@@ -2294,7 +2294,7 @@ const addVerification = async (
         head: HEAD,
         reason: `cycle ${cycle} reason`,
         open: [],
-        report: "verification/report.md",
+        report: "verification/report.txt",
         ...(document !== undefined && {
           claims: [`verification/${cycle}/claims.json`],
         }),
@@ -2356,7 +2356,7 @@ const withProof = async (body: (f: ProofFixture) => Promise<void>) => {
 
   try {
     await completeFixture(f);
-    putSession(f, "verification/report.md", "# Report\n");
+    putSession(f, "verification/report.txt", "# Report\n");
     putSession(f, "verification/proof.png", "png");
     await body(f);
   } finally {
@@ -2508,7 +2508,7 @@ test("report render proof section keeps the report link and fix lines and groups
 
     assert.ok(
       proof.includes(
-        "- **Report:** [verification/report.md](verification/report.md)"
+        "- **Report:** [verification/report.txt](verification/report.txt)"
       ),
       proof
     );
@@ -2940,7 +2940,7 @@ const unboundFixture = async (bind?: JsonObject) => {
   const skillRoot = path.join(f.root, "isolated-skill");
   fs.mkdirSync(skillRoot);
   f.deps.skillRoot = skillRoot;
-  putSession(f, "verification/report.md", "# Report\n");
+  putSession(f, "verification/report.txt", "# Report\n");
   putSession(f, "verification/proof.png", "png");
 
   if (bind !== undefined) {
