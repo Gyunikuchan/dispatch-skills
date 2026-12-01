@@ -1,6 +1,7 @@
 ---
 name: dispatch-code-review
-description: Alias for `/dispatch review --kind code`. Use only when the user invokes dispatch-code-review by name.
+description: Alias for `/dispatch review --kind code`.
+disable-model-invocation: true
 ---
 
 # dispatch-code-review

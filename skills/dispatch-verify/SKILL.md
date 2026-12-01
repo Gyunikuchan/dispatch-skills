@@ -1,6 +1,7 @@
 ---
 name: dispatch-verify
-description: Alias for `/dispatch verify`. Use only when the user invokes dispatch-verify by name.
+description: Alias for `/dispatch verify`.
+disable-model-invocation: true
 ---
 
 # dispatch-verify

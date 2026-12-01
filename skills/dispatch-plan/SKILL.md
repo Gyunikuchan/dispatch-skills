@@ -1,6 +1,7 @@
 ---
 name: dispatch-plan
-description: Alias for `/dispatch plan`. Use only when the user invokes dispatch-plan by name.
+description: Alias for `/dispatch plan`.
+disable-model-invocation: true
 ---
 
 # dispatch-plan

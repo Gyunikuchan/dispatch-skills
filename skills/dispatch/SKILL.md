@@ -1,6 +1,6 @@
 ---
 name: dispatch
-description: Multi-agent planning, review, implementation. Use only when explicitly invoked.
+description: Multi-agent workflow orchestrator. Explicit invocation only.
 ---
 
 # Dispatch

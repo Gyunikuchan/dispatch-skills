@@ -1,6 +1,7 @@
 ---
 name: dispatch-implement
-description: Alias for `/dispatch implement`. Use only when the user invokes dispatch-implement by name.
+description: Alias for `/dispatch implement`.
+disable-model-invocation: true
 ---
 
 # dispatch-implement

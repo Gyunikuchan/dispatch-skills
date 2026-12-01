@@ -800,6 +800,7 @@ test("aliases preserve entry mappings", () => {
       text.includes(`Missing dependency: dispatch is required by ${name}`)
     );
     assert.match(text, new RegExp(`name: ${name}`, "u"));
+    assert.match(text, /^disable-model-invocation: true$/mu, name);
     assert.ok(
       fs.existsSync(
         path.join(OVERLAY_ROOT, ".agents/skills", name, "SKILL.md")
@@ -807,6 +808,9 @@ test("aliases preserve entry mappings", () => {
       `${name}: host link`
     );
   }
+
+  // NOTE: keep dispatch model-invocable; Copilot had trouble resolving aliases without it.
+  assert.doesNotMatch(read(`${root}SKILL.md`), /disable-model-invocation/u);
 
   const review = read("skills/dispatch-code-review/SKILL.md");
   assert.ok(review.includes("--spec"));
