@@ -1616,9 +1616,9 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
         return await settledStep();
       } catch (error) {
-        if (
-          !(error instanceof ToolError && error.reason === "review-required")
-        ) {
+        if (!(
+          error instanceof ToolError && error.reason === "review-required"
+        )) {
           throw error;
         }
       }

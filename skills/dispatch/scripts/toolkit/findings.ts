@@ -1123,9 +1123,9 @@ export const admission = (
     try {
       folded = coverageState(session, fold, review, applies);
     } catch (error) {
-      if (
-        !(error instanceof ToolError && error.reason === "coverage-required")
-      ) {
+      if (!(
+        error instanceof ToolError && error.reason === "coverage-required"
+      )) {
         throw error;
       }
 

@@ -690,6 +690,14 @@ const EXPECTED = {
     rates: rates(2, 10, 0.1),
     ...tier(272_000, rates(4, 15, 0.2)),
   },
+  "gpt-6.2-astra": {
+    rates: rates(8, 40, 0.4),
+    ...tier(272_000, rates(16, 60, 0.8)),
+  },
+  "gemini-3.6-flash": {
+    rates: rates(0.75, 3.75, 0.075),
+    periods: [{ from: "2027-01-01", rates: rates(1.5, 7.5, 0.15) }],
+  },
   "gemini-3.8-flash": {
     rates: rates(0.75, 3.75, 0.075),
     periods: [{ from: "2027-01-01", rates: rates(1.5, 7.5, 0.15) }],
@@ -705,11 +713,21 @@ const EXPECTED = {
   },
   "gemini-4-neon": { rates: rates(3, 15, 0.15) },
   "muse-spark-1.3-contributor": { rates: rates(0.1, 0.2, 0.002) },
-  "deepseek-v4.1-flash": { rates: rates(0.15, 0.6, 0.003) },
-  "deepseek-v4.1-flash-1017": { rates: rates(0.15, 0.6, 0.003) },
+  "deepseek-v4.1-flash": {
+    rates: rates(0.15, 0.6, 0.003),
+    periods: [{ from: "2026-12-01", rates: rates(0.051, 0.567, 0.018) }],
+  },
+  "deepseek-v4.1-flash-1017": {
+    rates: rates(0.15, 0.6, 0.003),
+    periods: [{ from: "2026-12-01", rates: rates(0.02, 0.2, 0.001) }],
+  },
   "glm-5.3": { rates: rates(0.0699, 1.4, 0.0689) },
-  "glm-5.3-flash": { rates: rates(0.15, 0.5, 0.03) },
+  "glm-5.3-flash": {
+    rates: rates(0.15, 0.5, 0.03),
+    periods: [{ from: "2026-12-01", rates: rates(0.0356, 0.0815, 0.03) }],
+  },
   hy4: { rates: rates(0.417, 1.2505, 0.021) },
+  "hy4-flash": { rates: rates(0.07, 0.281, 0.003) },
   "hy4-flash-free": { rates: rates(0.035, 0.1405, 0.0015) },
   "longcat-2.5-free": { rates: rates(0, 0, 0) },
   "mimo-v2.6-pro": { rates: rates(0.435, 0.87, 0.003625) },
@@ -720,7 +738,7 @@ const EXPECTED = {
 test("shipped rate table holds the recorded official rates per model and no unconfirmed model", () => {
   // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
   const file: { asOf?: unknown; source?: unknown } = JSON.parse(tableText);
-  assert.equal(file.asOf, "2026-11-28");
+  assert.equal(file.asOf, "2026-12-01");
   assert.ok(
     Array.isArray(file.source) &&
       file.source.length > 0 &&
@@ -730,7 +748,7 @@ test("shipped rate table holds the recorded official rates per model and no unco
   );
   assert.deepEqual(table.models, EXPECTED);
   const pricer = shipped();
-  assert.equal(pricer.meta.asOf, "2026-11-28");
+  assert.equal(pricer.meta.asOf, "2026-12-01");
   assert.deepEqual(pricer.meta.source, file.source);
   const usage = { input: 1_000_000, output: 0 };
   near(pricer.price("gemini-4-carbon", usage, undefined, "2026-11-30").low, 2);

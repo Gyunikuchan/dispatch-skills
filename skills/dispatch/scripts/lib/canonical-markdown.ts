@@ -169,13 +169,11 @@ const inlineSpan = (s: string, open: number, later: string) => {
     if (verb[q] === true) {
       out += ch;
     } else if (ch === " " || ch === "\t") {
-      if (
-        !(
-          q > 0 &&
-          verb[q - 1] !== true &&
-          (s[q - 1] === " " || s[q - 1] === "\t")
-        )
-      ) {
+      if (!(
+        q > 0 &&
+        verb[q - 1] !== true &&
+        (s[q - 1] === " " || s[q - 1] === "\t")
+      )) {
         out += " ";
       }
     } else {

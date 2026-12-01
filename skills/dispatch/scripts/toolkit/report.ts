@@ -439,12 +439,10 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       applicableReviewIds(ctx.manifest, fold)
     );
   } catch (error) {
-    if (
-      !(
-        error instanceof ToolError &&
-        error.reason === "review-confirmation-required"
-      )
-    ) {
+    if (!(
+      error instanceof ToolError &&
+      error.reason === "review-confirmation-required"
+    )) {
       throw error;
     }
 

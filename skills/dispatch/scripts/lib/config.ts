@@ -299,12 +299,10 @@ const checkLevelConfig = (
 
   if (model === undefined) {
     problems.push(`${where}.model is required (${HINT}).`);
-  } else if (
-    !(
-      goodName(model) ||
-      (Array.isArray(model) && model.length > 0 && model.every(goodName))
-    )
-  ) {
+  } else if (!(
+    goodName(model) ||
+    (Array.isArray(model) && model.length > 0 && model.every(goodName))
+  )) {
     problems.push(
       `${where}.model must be a nonblank string or non-empty array of nonblank strings (${HINT}).`
     );
