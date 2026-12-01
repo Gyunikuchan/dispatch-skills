@@ -805,7 +805,7 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
   assert.match(text, /Omitted at the report size limit\./u);
 
   const overview = overviewCells(text);
-  const subject = "code review · subject ";
+  const subject = "code review · ";
 
   const everything = defined(
     overview.find((cells) => cells[0] === "all phases")
@@ -822,7 +822,7 @@ test("cost folding folds Phases rows for many review subjects and keeps the run 
   const rest = assertFolded(
     kept,
     folded,
-    (cells) => `review-${defined(cells[0]).slice(subject.length)}`,
+    (cells) => defined(cells[0]).slice(subject.length),
     all,
     4,
     9

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/config.ts";
 import { collectCopilotUsage } from "../../../../skills/dispatch/scripts/lib/usage/copilot.ts";
+import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -491,4 +492,72 @@ test("Copilot nesting resolves registry actors rather than tool-call or chronolo
   assert.equal(result.rows[1]?.depth, undefined);
   assert.equal(result.rows[1]?.role, "subagent");
   assert.equal(result.rows[1]?.effort, null);
+});
+
+test("dispatch role: a subagent takes the role of the first user message of its agent id", () => {
+  const usage = {
+    model: "m",
+    inputTokens: 10,
+    outputTokens: 2,
+  };
+
+  const fs = memoryFs({
+    "/home/.copilot/session-state/host/events.jsonl": lines(
+      {
+        type: "user.message",
+        agentId: "child",
+        data: { content: "Brief: design/.state/briefs/explorer-1.md" },
+      },
+      {
+        type: "user.message",
+        agentId: "child",
+        data: { content: "Brief: design/.state/briefs/writer-1.md" },
+      },
+      {
+        type: "session.usage_record",
+        timestamp: new Date(500).toISOString(),
+        agentId: "child",
+        data: {
+          usage: {
+            ...usage,
+            accounting: { sourceSessionId: "s", sequence: 1, usageId: "u1" },
+          },
+        },
+      },
+      {
+        type: "session.usage_record",
+        timestamp: new Date(600).toISOString(),
+        agentId: "other",
+        data: {
+          usage: {
+            ...usage,
+            accounting: { sourceSessionId: "s", sequence: 2, usageId: "u2" },
+          },
+        },
+      }
+    ),
+  });
+
+  const result = collectCopilotUsage(
+    {
+      ...query,
+      sessionId: "host",
+      sessionName: "design",
+      launches: [
+        {
+          role: "explorer",
+          file: launchDigest(".state/briefs/explorer-1.md"),
+        },
+      ],
+    },
+    fs
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => [r.role, r.responseActor, r.dispatchRole]),
+    [
+      ["subagent", "child", "explorer"],
+      ["subagent", "other", "unknown"],
+    ]
+  );
 });

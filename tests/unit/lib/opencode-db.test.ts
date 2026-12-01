@@ -635,6 +635,146 @@ test("readOpencodeMessages queries root userMessageTimes and userTurnsTruncated 
   assert.deepEqual(uncapped.userMessageTimes, [1000, 2000, 3000]);
 });
 
+test("readOpencodeMessages returns the first user text of the root and of each child session when asked", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(
+    dbPath,
+    [{ id: "root" }, { id: "child", parentId: "root" }],
+    [
+      {
+        sessionId: "root",
+        seq: 1,
+        createdMs: 1000,
+        type: "user",
+        data: { text: "root-first" },
+      },
+      {
+        sessionId: "root",
+        seq: 2,
+        createdMs: 2000,
+        type: "user",
+        data: { text: "root-second" },
+      },
+      {
+        sessionId: "child",
+        seq: 1,
+        createdMs: 1500,
+        type: "user",
+        data: { text: "child-first" },
+      },
+      {
+        sessionId: "child",
+        seq: 2,
+        createdMs: 1800,
+        type: "user",
+        data: { text: "child-second" },
+      },
+      {
+        sessionId: "root",
+        seq: 3,
+        createdMs: 1200,
+        data: assistant({ input: 1, output: 1 }),
+      },
+    ]
+  );
+
+  const read = readOpencodeMessages(dbPath, "root", {
+    fromMs: 0,
+    toMs: 5000,
+    includeUserTexts: true,
+  });
+
+  assert.deepEqual(
+    read.userTexts,
+    new Map([
+      ["root", "root-first"],
+      ["child", "child-first"],
+    ])
+  );
+});
+
+test("readOpencodeMessages has no user text for a session without a user message and no texts without the option", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(
+    dbPath,
+    [{ id: "root" }, { id: "child", parentId: "root" }],
+    [
+      {
+        sessionId: "root",
+        seq: 1,
+        createdMs: 1000,
+        type: "user",
+        data: { text: "root-only" },
+      },
+      {
+        sessionId: "child",
+        seq: 1,
+        createdMs: 1500,
+        data: assistant({ input: 2, output: 1 }),
+      },
+    ]
+  );
+
+  const withOption = readOpencodeMessages(dbPath, "root", {
+    fromMs: 0,
+    toMs: 5000,
+    includeUserTexts: true,
+  });
+
+  assert.deepEqual(withOption.userTexts, new Map([["root", "root-only"]]));
+
+  const withoutOption = readOpencodeMessages(dbPath, "root", {
+    fromMs: 0,
+    toMs: 5000,
+  });
+
+  assert.equal("userTexts" in withoutOption, false);
+});
+
+test("readOpencodeMessages keeps the first 16384 bytes of a user text", (t) => {
+  const dbPath = databasePath(t);
+  const longText = `${"x".repeat(16_380)}design/.state/briefs/explorer-1.md`;
+  seedDatabase(
+    dbPath,
+    [{ id: "root" }],
+    [
+      {
+        sessionId: "root",
+        seq: 1,
+        createdMs: 1000,
+        type: "user",
+        data: { text: longText },
+      },
+    ]
+  );
+
+  const kept = readOpencodeMessages(dbPath, "root", {
+    fromMs: 0,
+    toMs: 5000,
+    includeUserTexts: true,
+  }).userTexts?.get("root");
+
+  assert.equal(Buffer.byteLength(kept ?? ""), 16_384);
+  assert.equal(kept?.includes("explorer-1.md"), false);
+});
+
+test("readOpencodeMessages reads the messages and no user texts when a user text is unreadable", (t) => {
+  const dbPath = databasePath(t);
+  seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);
+  execSql(dbPath, [
+    "INSERT INTO session_message (id, session_id, type, seq, time_created, data) VALUES ('u1', 'root', 'user', 9, 900, 'not json')",
+  ]);
+
+  const read = readOpencodeMessages(dbPath, "root", {
+    fromMs: 0,
+    toMs: 5000,
+    includeUserTexts: true,
+  });
+
+  assert.equal(read.messages.length, 3);
+  assert.equal(read.userTexts, undefined);
+});
+
 test("readOpencodeMessages counts tool parts from the part parts table when it is the only parts table", (t) => {
   const dbPath = databasePath(t);
   seedDatabase(dbPath, [{ id: "root" }], threeAssistantMessages);

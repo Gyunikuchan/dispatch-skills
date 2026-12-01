@@ -1,4 +1,5 @@
 import type { readOpencodeMessages } from "../opencode-db.ts";
+import type { DispatchRole, LaunchRecord } from "./dispatch-role.ts";
 
 export const HOST_ROLES = ["host", "subagent"] as const;
 
@@ -121,6 +122,7 @@ export type CopilotActor = BandedCounters & {
 
 export interface DelegateResponse {
   role: "delegate" | "subagent";
+  dispatchRole?: DispatchRole;
   basis: HostResponseBasis | "unavailable";
   coverage: ResponseCoverage;
   observed?: number;
@@ -167,6 +169,8 @@ export interface HostResponseAggregate {
   stage: ResponseStage;
   role: HostRole;
   agent?: string;
+  dispatchRole?: DispatchRole;
+  models?: Record<string, DiagnosticModelUsage>;
   basis: HostResponseBasis;
   coverage: ResponseCoverage;
   observed?: number;
@@ -191,6 +195,7 @@ export type UsageRow = Counters & {
   parentActor?: string;
   copilot?: CopilotEvidence;
   skipResponse?: true;
+  dispatchRole?: DispatchRole;
 };
 
 export type HostUsageRow = {
@@ -209,6 +214,7 @@ export type HostUsageRow = {
     agent?: string;
     parent?: string;
     copilot?: CopilotEvidence;
+    dispatchRole?: DispatchRole;
   };
 
 export type HostUnavailable = (typeof HOST_UNAVAILABLE)[number];
@@ -223,6 +229,7 @@ export interface HostUsageFacts {
   platform: string | null;
   rows: HostUsageRow[];
   responses?: HostResponseAggregate[];
+  agentsDropped?: boolean;
   userTurns?: number;
   userTurnsByStage?: Partial<Record<HostStage, number>>;
   subagentCount?: number;
@@ -247,6 +254,9 @@ export interface ReadBudget {
 
 export interface HostUsageQuery {
   collectResponses?: true;
+  // The launch records of the rendered session and its folder name match each subagent's launch prompt.
+  launches?: readonly LaunchRecord[];
+  sessionName?: string;
   sessionId: string;
   startMs: number;
   endMs: number;

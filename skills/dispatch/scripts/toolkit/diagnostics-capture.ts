@@ -6,7 +6,16 @@ import { loadConfig } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { generateSkillHashes, readVersion } from "../lib/integrity.ts";
 import type { ProviderKey } from "../lib/platform.ts";
-import { delegateResponseActor } from "../lib/usage/delegate.ts";
+import {
+  delegateAgentsDropped,
+  delegateResponseActor,
+} from "../lib/usage/delegate.ts";
+import type {
+  DispatchRole,
+  LaunchRecord,
+  LaunchRole,
+} from "../lib/usage/dispatch-role.ts";
+import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import type { Invocation } from "../providers/types.ts";
@@ -116,6 +125,31 @@ export const diagnosticInstructions = (skillRoot: string) => {
   }
 };
 
+// The host stage a runner call reports; review calls map by their review kind.
+const hostStageOf = (
+  tool: string,
+  action: string,
+  kind: string | undefined
+): HostStage => {
+  if (tool === "ask") {
+    return "ask";
+  }
+
+  if (tool === "brief" && action === "verifier") {
+    return "verification";
+  }
+
+  if (tool !== "review") {
+    return "implementation";
+  }
+
+  if (kind === "plan") {
+    return "plan review";
+  }
+
+  return kind === "design" ? "design review" : "code review";
+};
+
 /** Captures runner facts before semantic slot persistence, so retries and reserve calls survive recovery. */
 export const observeTool = (
   session: string,
@@ -136,21 +170,7 @@ export const observeTool = (
 
     const phase = `${tool}-${action}${tool === "review" ? `-${kind ?? "code"}` : ""}`;
 
-    let name: HostStage = "implementation";
-
-    if (tool === "ask") {
-      name = "ask";
-    } else if (tool === "brief" && action === "verifier") {
-      name = "verification";
-    } else if (tool === "review") {
-      if (kind === "plan") {
-        name = "plan review";
-      } else if (kind === "design") {
-        name = "design review";
-      } else {
-        name = "code review";
-      }
-    }
+    const name = hostStageOf(tool, action, kind);
 
     const hostThread = hostThreadId(
       deps.orchestrator?.platform ?? null,
@@ -266,6 +286,24 @@ export const observeTool = (
 
     const reused = new Set<string>();
     const launched = new Set<string>();
+    const launches: LaunchRecord[] = [];
+
+    // Reviewer runs launch their delegate with the reviewer role; other runs carry no role on the invocation.
+    const invocationRole =
+      action === "run" && (tool === "review" || tool === "ask")
+        ? ("reviewer" as const)
+        : undefined;
+
+    const launch = (role: LaunchRole, launchFile: string) => {
+      launches.push({
+        role,
+        file: launchDigest(
+          path.relative(session, launchFile).split(path.sep).join("/")
+        ),
+      });
+      facts.launches = launches;
+      persist();
+    };
 
     // oxlint-disable-next-line eslint/complexity -- row collection branches per row shape, seen set, and usage-scope class.
     const collect = (
@@ -322,8 +360,14 @@ export const observeTool = (
                           .digest("hex")
                           .slice(0, 16)}`;
 
+                  const dispatchRole: DispatchRole =
+                    role === "delegate"
+                      ? (invocationRole ?? "unknown")
+                      : "unknown";
+
                   return {
                     ...response,
+                    dispatchRole,
                     stage: name,
                     ...(agent !== undefined && agent !== "" && { agent }),
                   };
@@ -347,6 +391,10 @@ export const observeTool = (
               }),
             ...(responses !== undefined &&
               responses.length > 0 && { responses }),
+            ...(invocationRole !== undefined && {
+              dispatchRole: invocationRole,
+            }),
+            agentsDropped: delegateAgentsDropped(i.responses),
             ...(slot !== undefined && slot !== "" && { slot }),
             ...(request.targetSlot !== undefined &&
               request.targetSlot !== "" && { targetSlot: request.targetSlot }),
@@ -397,6 +445,7 @@ export const observeTool = (
     return {
       deps: {
         ...deps,
+        launch,
         recovery(candidate, actual, subject) {
           if (!recoveryRef(candidate)) {
             // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.

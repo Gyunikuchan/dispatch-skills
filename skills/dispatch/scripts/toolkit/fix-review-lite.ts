@@ -571,6 +571,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
     const text = fillSlots("fix-review-lite", template, slots);
     assertFilled("fix-review-lite", text);
     fs.writeFileSync(briefFile, text);
+    ctx.deps.launch?.("utility", briefFile);
 
     const host = ctx.deps.orchestrator?.platform;
     const entry = resolveHostUtility(ctx.deps.skillRoot, host);

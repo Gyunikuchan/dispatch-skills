@@ -14,6 +14,7 @@ import { currentPlatform, orchestratorFor } from "../lib/platform.ts";
 import type { Orchestrator } from "../lib/platform.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
+import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import type { HostUsageFs } from "../lib/usage/rows.ts";
 import { normalizeProvider } from "../policy/roster.ts";
 import { createNodeDiscovery } from "../providers/discovery.ts";
@@ -39,6 +40,7 @@ import {
   briefSummary,
   renderBrief,
   renderExplorerBrief,
+  renderOrchestratorBrief,
   renderTestCleanupBrief,
   renderVerifierBrief,
 } from "./brief.ts";
@@ -217,6 +219,7 @@ export interface CliDeps {
   readStdin?: () => string;
   hostUsageFs?: HostUsageFs;
   diagnostics?: (event: DiagnosticEvent) => void;
+  launch?: (role: LaunchRole, file: string) => void;
   recovery?: (
     ref: unknown,
     actual: Omit<RecoverySelection, "targetHash"> & {
@@ -591,6 +594,7 @@ const handlers: HandlerTable = {
   "diagnostics render": diagnosticsRender,
   "brief render": renderBrief,
   "brief explorer": renderExplorerBrief,
+  "brief orchestrator": renderOrchestratorBrief,
   "brief test-cleanup": renderTestCleanupBrief,
   "brief verifier": renderVerifierBrief,
   "brief fix-review-lite": renderFixReviewLiteBrief,
@@ -1098,7 +1102,7 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
       manifest = { ...manifest, host: normalized };
     } else if (hostRaw !== undefined) {
       throw new Error(
-        "--host is only for doctor run, review run, ask run, brief render, brief explorer, brief test-cleanup, brief verifier and brief fix-review-lite"
+        "--host is only for doctor run, review run, ask run, brief render, brief explorer, brief orchestrator, brief test-cleanup, brief verifier and brief fix-review-lite"
       );
     }
   } catch (error) {

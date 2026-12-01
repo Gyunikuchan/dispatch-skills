@@ -16,6 +16,8 @@ export {
   unitsOf,
 } from "./diagnostics-render.ts";
 
+export { serializeDiagnostics } from "./diagnostics-json.ts";
+
 export {
   addYield,
   CATEGORIES,

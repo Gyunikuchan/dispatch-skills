@@ -197,6 +197,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
     "ask run",
     "brief render",
     "brief explorer",
+    "brief orchestrator",
     "brief test-cleanup",
     "brief fix-review-lite",
   ]);

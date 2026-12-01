@@ -10,6 +10,7 @@ import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/
 import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import * as toolkitDiagnostics from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import {
   optionalDiagnostics,
   sessionFacts,
@@ -20,6 +21,7 @@ import {
   unitsOf,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
+  InvocationFacts,
   ReviewChoiceFacts,
   RunFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
@@ -40,6 +42,7 @@ import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
   flag,
   nullable,
+  numeric,
   optional,
   parseJson,
   readJson,
@@ -686,7 +689,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
               "complete",
               withHost ? host : undefined
             )
-          ),
+          ).path,
           "utf-8"
         );
 
@@ -1234,7 +1237,7 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
 
     assert.match(
       markdown,
-      /\| plan \| subagent \| subagent-1 \| claude-assistant-message \|/u
+      /\| plan \| subagent \| subagent-1 \| unknown \| claude-assistant-message \|/u
     );
     assert.doesNotMatch(markdown, /subagent-2/u);
   } finally {
@@ -1275,11 +1278,11 @@ test("reserve responder renders beside the failed target slot on the critical-pa
 
     assert.match(
       markdown,
-      /\| subject 0123456789abcdef \| 1 \| codex\[0\] → claude\[0\] \| [^|]+ \| ✓ \|/u
+      /\| review-0123456789abcdef \| 1 \| codex\[0\] → claude\[0\] \| [^|]+ \| ✓ \|/u
     );
     assert.match(
       markdown,
-      /\| subject 0123456789abcdef \| 1 \| native\[0\] \| [^|]+ \| — \|/u
+      /\| review-0123456789abcdef \| 1 \| native\[0\] \| [^|]+ \| — \|/u
     );
   } finally {
     f.cleanup();
@@ -1512,7 +1515,7 @@ test("round workload render rereads host usage for started rounds and flags over
       assert.equal(reads, 1);
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
-        new RegExp(`\\| subject ${label} \\| 1 \\| — \\| — \\| — \\|`, "u")
+        new RegExp(`\\| review-${label} \\| 1 \\| — \\| — \\| — \\|`, "u")
       );
 
       writeRun();
@@ -1525,7 +1528,7 @@ test("round workload render rereads host usage for started rounds and flags over
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
         new RegExp(
-          `\\| subject ${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\| 1 \\|`,
+          `\\| review-${label} \\| 1 \\| 1: review-run-plan 1 \\| 15 \\| 1 \\|`,
           "u"
         )
       );
@@ -1573,9 +1576,9 @@ test("round workload render rereads host usage for started rounds and flags over
       );
 
       for (const row of [
-        "| subject aaaaaaaaaaaaaaaa | 1 | 6 | — | 26 |",
-        "| subject bbbbbbbbbbbbbbbb | 2 | 6 | — | — |",
-        "| subject cccccccccccccccc | 3 | 7 | — | 30 |",
+        "| review-aaaaaaaaaaaaaaaa | 1 | 6 | — | 26 |",
+        "| review-bbbbbbbbbbbbbbbb | 2 | 6 | — | — |",
+        "| review-cccccccccccccccc | 3 | 7 | — | 30 |",
       ]) {
         assert.ok(text.includes(row), row);
       }
@@ -1586,7 +1589,7 @@ test("round workload render rereads host usage for started rounds and flags over
 
       assert.equal(
         budget,
-        "Advisory budget (lightweight fix review): <=10 toolkit calls, <=25 host turns; over: subject aaaaaaaaaaaaaaaa round 1"
+        "Advisory budget (lightweight fix review): <=10 toolkit calls, <=25 host turns; over: review-aaaaaaaaaaaaaaaa round 1"
       );
     } finally {
       f.cleanup();
@@ -1618,10 +1621,7 @@ test("round workload render rereads host usage for started rounds and flags over
         "utf-8"
       );
 
-      assert.match(
-        text,
-        /\| subject cccccccccccccccc \| 1 \| 7 \| — \| 30 \|/u
-      );
+      assert.match(text, /\| review-cccccccccccccccc \| 1 \| 7 \| — \| 30 \|/u);
       assert.doesNotMatch(text, /Advisory budget per round/u);
     } finally {
       f.cleanup();
@@ -1721,18 +1721,20 @@ test("the rounds-past-cap bullet survives the review-health row fold", () => {
   ]);
 
   assert.match(report, /\d+ review round rows omitted\./u);
-  assert.doesNotMatch(report, /\| subject 000000000000001d \| 100\/100 \|/u);
+  assert.doesNotMatch(report, /\| review-000000000000001d \| 100\/100 \|/u);
 
+  // The bullets stop at the list cap of eight lines, then print the omitted count of the other twenty-two.
   const bullets = pastCapLines(report);
-  assert.equal(bullets.length, 30);
+  assert.equal(bullets.length, 9);
   assert.equal(
     bullets[0],
-    "- Rounds past cap: subject 0000000000000000 (cap 98): R99 recurring, R100 unrecorded"
+    "- Rounds past cap: review-0000000000000000 (cap 98): R99 recurring, R100 unrecorded"
   );
   assert.equal(
-    bullets[29],
-    "- Rounds past cap: subject 000000000000001d (cap 98): R99 unrecorded, R100 unrecorded"
+    bullets[7],
+    "- Rounds past cap: review-0000000000000007 (cap 98): R99 unrecorded, R100 unrecorded"
   );
+  assert.equal(bullets[8], "- Rounds past cap: +22 omitted at the list cap");
 });
 
 test("no rounds-past-cap bullet without a recorded cap or a round above it", () => {
@@ -1755,8 +1757,8 @@ test("a multi-run report prefixes each rounds-past-cap bullet with its run numbe
       renderDiagnostics([pastCapRun("failed"), pastCapRun("clean")]).text
     ),
     [
-      "- Rounds past cap: run 1 subject 1234567890abcdef (cap 1): R2 failed",
-      "- Rounds past cap: run 2 subject 1234567890abcdef (cap 1): R2 clean",
+      "- Rounds past cap: run 1 review-1234567890abcdef (cap 1): R2 failed",
+      "- Rounds past cap: run 2 review-1234567890abcdef (cap 1): R2 clean",
     ]
   );
 });
@@ -1854,10 +1856,10 @@ test("review health lists fix-choice counts and each step-back in ledger order p
   ]);
 
   assert.deepEqual(choiceLines(report), [
-    "- Fix choices: subject 1234567890abcdef: 3 proposed, 1 alternative",
-    "- Step-backs: subject 1234567890abcdef: R2 patch, R2 patch, R3 rewrite",
+    "- Fix choices: review-1234567890abcdef: 3 proposed, 1 alternative",
+    "- Step-backs: review-1234567890abcdef: R2 patch, R2 patch, R3 rewrite",
   ]);
-  assert.match(report, /\| subject 1234567890abcdef \| 2\/2 \|/u);
+  assert.match(report, /\| review-1234567890abcdef \| 2\/2 \|/u);
 });
 
 test("review health omits the part of a review-choice entry that has nothing to show", () => {
@@ -1874,11 +1876,11 @@ test("review health omits the part of a review-choice entry that has nothing to 
     );
 
   assert.deepEqual(linesOf(choiceEntry({ proposed: 2 })), [
-    "- Fix choices: subject 1234567890abcdef: 2 proposed, 0 alternative",
+    "- Fix choices: review-1234567890abcdef: 2 proposed, 0 alternative",
   ]);
   assert.deepEqual(
     linesOf(choiceEntry({ stepBacks: [{ round: 4, outcome: "user" }] })),
-    ["- Step-backs: subject 1234567890abcdef: R4 user"]
+    ["- Step-backs: review-1234567890abcdef: R4 user"]
   );
 });
 
@@ -1902,8 +1904,8 @@ test("review health renders for a run whose only review fact is a review-choice 
   );
 
   assert.deepEqual(choiceLines(health), [
-    "- Fix choices: subject 1234567890abcdef: 0 proposed, 1 alternative",
-    "- Step-backs: subject 1234567890abcdef: R2 re-author",
+    "- Fix choices: review-1234567890abcdef: 0 proposed, 1 alternative",
+    "- Step-backs: review-1234567890abcdef: R2 re-author",
   ]);
   assert.doesNotMatch(health, /\| Review \|/u);
 });
@@ -1929,8 +1931,8 @@ test("a multi-run report prefixes each review-choice line with its run number", 
   assert.deepEqual(
     choiceLines(renderDiagnostics([choiceRun(1), choiceRun(2)]).text),
     [
-      "- Fix choices: run 1 subject 1234567890abcdef: 1 proposed, 0 alternative",
-      "- Fix choices: run 2 subject 1234567890abcdef: 2 proposed, 0 alternative",
+      "- Fix choices: run 1 review-1234567890abcdef: 1 proposed, 0 alternative",
+      "- Fix choices: run 2 review-1234567890abcdef: 2 proposed, 0 alternative",
     ]
   );
 });
@@ -2052,4 +2054,267 @@ test("verification stage aggregate line renders without host usage, sums runs an
     renderDiagnostics([verificationRun()]).text.includes("- Verification:"),
     false
   );
+});
+
+// SECTION: Diagnostics JSON write
+
+const jsonWriteFixture = () => {
+  const f = sessionFixture({ memory: true });
+  const skill = path.join(f.root, "skill");
+
+  fs.mkdirSync(skill);
+  f.deps.skillRoot = skill;
+  writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+
+  return f;
+};
+
+const renderedJsonPath = (session: string) =>
+  path.join(session, "diagnostics.json");
+
+// The warning lives in the result file that the output names, not in the summary line.
+const jsonWarningOf = (f: ReturnType<typeof jsonWriteFixture>) =>
+  defined(
+    readJson(defined(f.output().path), withFields({ warning: optional(text) }))
+      .warning
+  );
+
+test("json write: each render writes diagnostics.json beside diagnostics.md from the same render", async () => {
+  const f = jsonWriteFixture();
+
+  try {
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+
+    const json = readJson(
+      renderedJsonPath(f.session),
+      withFields({ schemaVersion: numeric })
+    );
+
+    assert.equal(json.schemaVersion, 1);
+    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("json write: an earlier diagnostics.json that cannot be removed fails the render and keeps the earlier pair", async () => {
+  const f = jsonWriteFixture();
+
+  try {
+    const report = path.join(f.session, "diagnostics.md");
+
+    fs.writeFileSync(report, "older report\n");
+    fs.mkdirSync(renderedJsonPath(f.session));
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      4
+    );
+    assert.equal(f.output().reason, "diagnostics-failed");
+    assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("json write: a report write failure leaves no diagnostics.json", async (t) => {
+  const f = jsonWriteFixture();
+
+  try {
+    const report = path.join(f.session, "diagnostics.md");
+    const rename = fs.renameSync;
+
+    fs.writeFileSync(report, "older report\n");
+    fs.writeFileSync(renderedJsonPath(f.session), '{"schemaVersion":1}\n');
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === report) {
+        throw new Error("rename failure");
+      }
+
+      rename(from, to);
+    }) as typeof fs.renameSync);
+
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      4
+    );
+    assert.equal(fs.existsSync(renderedJsonPath(f.session)), false);
+    assert.equal(fs.readFileSync(report, "utf-8"), "older report\n");
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("json write: a JSON write failure keeps the new report, writes no JSON and warns with exit 0", async (t) => {
+  const f = jsonWriteFixture();
+
+  try {
+    const rename = fs.renameSync;
+
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === renderedJsonPath(f.session)) {
+        throw new Error("rename failure");
+      }
+
+      rename(from, to);
+    }) as typeof fs.renameSync);
+
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    const warning = jsonWarningOf(f);
+
+    assert.equal(fs.existsSync(renderedJsonPath(f.session)), false);
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      /^# Dispatch diagnostics/u
+    );
+    // A plain Error carries no code, so the JSON part names the fallback code; a retro warning, when present, follows it.
+    const [jsonPart] = warning.split("; ");
+
+    assert.equal(jsonPart, "diagnostics.json not written (error)");
+    assert.equal(defined(jsonPart).includes(f.session), false);
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("json write: the JSON warning comes first and the retro warning follows it whole", async (t) => {
+  const f = jsonWriteFixture();
+
+  try {
+    const rename = fs.renameSync;
+
+    fs.mkdirSync(path.join(f.session, ".state"), { recursive: true });
+    fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to) === renderedJsonPath(f.session)) {
+        throw new Error("rename failure");
+      }
+
+      rename(from, to);
+    }) as typeof fs.renameSync);
+
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    const retro = toolkitDiagnostics.retroWarning(f.session);
+
+    assert.ok(retro !== undefined && retro !== "");
+    assert.equal(
+      jsonWarningOf(f),
+      `diagnostics.json not written (error); ${retro}`
+    );
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("json write: a re-render after an interrupted write repairs the pair", async () => {
+  const f = jsonWriteFixture();
+
+  try {
+    fs.writeFileSync(path.join(f.session, "diagnostics.md"), "older report\n");
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(
+      readJson(
+        renderedJsonPath(f.session),
+        withFields({ schemaVersion: numeric })
+      ).schemaVersion,
+      1
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("json write: the disabled path writes and removes no diagnostics.json", async () => {
+  const f = jsonWriteFixture();
+
+  try {
+    writeJson(path.join(f.root, "skill", "config.jsonc"), {
+      diagnostics: false,
+    });
+    fs.writeFileSync(renderedJsonPath(f.session), "keep\n");
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(
+      fs.readFileSync(renderedJsonPath(f.session), "utf-8"),
+      "keep\n"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("json write: the pair writer's JSON holds no canary string", () => {
+  const f = jsonWriteFixture();
+
+  try {
+    // The canary strings sit in facts that the report never prints, so the written JSON must not carry them.
+    // The extra raw fields arrive through a spread, which skips the excess-property check the report types impose.
+    const canaryInvocationExtras = {
+      resume: "resume-canary",
+      sessionId: "canary-session",
+      stdoutPath: "C:/canary/out",
+    };
+
+    const canaryInvocation: InvocationFacts = {
+      phase: "review",
+      provider: "codex",
+      model: "gpt-6-sol",
+      surface: "cli",
+      launched: true,
+      outcome: "ok",
+      ...canaryInvocationExtras,
+    };
+
+    const canaryExtras = {
+      objective: "objective-canary",
+      argument: "argument-canary",
+      sessionPath: "C:/sessions/canary",
+      pins: "/home/canary",
+    };
+
+    const canaryRun: RunFacts = {
+      phases: [
+        {
+          key: "review",
+          name: "canary phase",
+          outcome: "complete",
+          wallMs: 1000,
+        },
+      ],
+      invocations: [canaryInvocation],
+      reviews: [],
+      ...canaryExtras,
+    };
+
+    toolkitDiagnostics.writeDiagnosticsPair(f.session, canaryRun, undefined);
+
+    const written = fs.readFileSync(renderedJsonPath(f.session), "utf-8");
+
+    assert.equal(
+      parseJson(written, withFields({ schemaVersion: numeric })).schemaVersion,
+      1
+    );
+    assert.equal(written.includes("canary"), false);
+  } finally {
+    f.cleanup();
+  }
 });

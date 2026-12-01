@@ -2,6 +2,8 @@ import { isRecord as record } from "../../lib/config.ts";
 import type { JsonObject, JsonValue } from "../../lib/integrity.ts";
 import { pricingProblems } from "../../lib/pricing.ts";
 import { boundModels } from "../../lib/usage/bands.ts";
+import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
+import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
 import {
   baseCounters,
   count as safeCount,
@@ -813,11 +815,64 @@ const responseCountsValid = (
       basis !== "unavailable" &&
       !(coverage === "complete" && agent === undefined);
 
+const DISPATCH_ROLE_VALUES = [...LAUNCH_ROLES, "unknown"] as const;
+
+// NOTE: A capture keeps at most this many launch records; a record beyond the cap is dropped and its agents show `unknown`.
+const MAX_LAUNCHES = 256;
+
+const dispatchRoleValue = (value: unknown) =>
+  DISPATCH_ROLE_VALUES.find((x) => x === value);
+
+const modelsOf = (value: unknown) => {
+  const entries: [string, unknown][] = record(value)
+    ? Object.entries(value)
+    : [];
+
+  const models = Object.fromEntries(
+    entries.flatMap(([key, entry]) => {
+      const usage = counters(entry);
+
+      return usage === undefined ? [] : [[key, usage] as const];
+    })
+  );
+
+  return Object.keys(models).length > 0 ? boundModels(models) : undefined;
+};
+
+const launchesOf = (value: unknown): LaunchRecord[] | undefined => {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const launches = value.flatMap((item: unknown) => {
+    if (!record(item)) {
+      return [];
+    }
+
+    const role = LAUNCH_ROLES.find((x) => x === item["role"]);
+    const file = match(/^[a-f0-9]{16}$/u)(item["file"]);
+
+    return role !== undefined && file !== undefined ? [{ role, file }] : [];
+  });
+
+  return launches.length > 0 ? launches.slice(0, MAX_LAUNCHES) : undefined;
+};
+
+// A cap that truncates or drops responses sets the flag even when the writer did not.
+const agentsDroppedOf = (value: unknown, capped: boolean) => {
+  if (capped) {
+    return true;
+  }
+
+  return typeof value === "boolean" ? value : undefined;
+};
+
 const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
   const delegate = source === "delegate";
   const aliases = new Set<string>();
   const keys = new Set<string>();
   const items = delegate ? value.slice(0, MAX_RESPONSE_AGENTS + 2) : value;
+  let capped = items.length < value.length;
 
   const responses = items.flatMap((item: unknown) => {
     if (!record(item)) {
@@ -848,11 +903,16 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
     const key = JSON.stringify([stage, role, basis, agent]);
 
     if (
-      keys.has(key) ||
-      (agent !== undefined &&
-        !aliases.has(agent) &&
-        aliases.size >= MAX_RESPONSE_AGENTS)
+      agent !== undefined &&
+      !aliases.has(agent) &&
+      aliases.size >= MAX_RESPONSE_AGENTS
     ) {
+      capped = true;
+
+      return [];
+    }
+
+    if (keys.has(key)) {
       return [];
     }
 
@@ -869,6 +929,8 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
         basis,
         coverage,
         ...opt("agent", agent),
+        ...opt("dispatchRole", dispatchRoleValue(item["dispatchRole"])),
+        ...opt("models", delegate ? undefined : modelsOf(item["models"])),
         ...opt("observed", observed),
         ...opt(
           "uncachedInput",
@@ -886,21 +948,11 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
     ];
   });
 
-  return delegate && responses.length === 0 ? undefined : responses;
+  return {
+    responses: delegate && responses.length === 0 ? undefined : responses,
+    capped,
+  };
 };
-
-function responsesOf(
-  value: unknown,
-  source: "delegate"
-): DelegateResponseFacts[] | undefined;
-function responsesOf(
-  value: unknown,
-  source: "host"
-): HostResponseAggregate[] | undefined;
-
-function responsesOf(value: unknown, source: "host" | "delegate") {
-  return Array.isArray(value) ? responsesFromItems(value, source) : undefined;
-}
 
 const invocationIdentityOf = (v: JsonObject, surface: string) => ({
   phase: phaseKey(v["phase"]) ?? "",
@@ -998,6 +1050,24 @@ const invocationOf = (v: unknown): InvocationFacts[] => {
     outcome
   );
 
+  // The delegate source admits only the delegate and subagent roles; the predicate keeps that check at runtime.
+  const delegateItems =
+    surface === "cli" && launched && Array.isArray(v["responses"])
+      ? responsesFromItems(v["responses"], "delegate")
+      : undefined;
+
+  const delegateResponses = delegateItems && {
+    responses:
+      delegateItems.responses !== undefined &&
+      delegateItems.responses.every(
+        (row): row is DelegateResponseFacts =>
+          row.role === "delegate" || row.role === "subagent"
+      )
+        ? delegateItems.responses
+        : undefined,
+    capped: delegateItems.capped,
+  };
+
   return [
     {
       ...invocationIdentityOf(v, surface),
@@ -1012,12 +1082,12 @@ const invocationOf = (v: unknown): InvocationFacts[] => {
       ...(usage && usageSource && { usageSource }),
       ...reportedModelsOf(v, usage),
       ...opt("coverage", coverage.size ? [...coverage] : undefined),
+      ...opt("dispatchRole", dispatchRoleValue(v["dispatchRole"])),
       ...opt(
-        "responses",
-        surface === "cli" && launched
-          ? responsesOf(v["responses"], "delegate")
-          : undefined
+        "agentsDropped",
+        agentsDroppedOf(v["agentsDropped"], delegateResponses?.capped === true)
       ),
+      ...opt("responses", delegateResponses?.responses),
       ...opt("lifecycleSteps", lifecycleOf(v["lifecycleSteps"])),
       ...opt(
         "slot",
@@ -1107,10 +1177,31 @@ const hostUsageDetails = (value: JsonObject) => {
 
   const unavailable = HOST_UNAVAILABLE.find((x) => x === value["unavailable"]);
 
+  // The host source admits only the host and subagent roles; the predicate keeps that check at runtime.
+  const hostItems = Array.isArray(value["responses"])
+    ? responsesFromItems(value["responses"], "host")
+    : undefined;
+
+  const hostResponses = hostItems && {
+    responses:
+      hostItems.responses !== undefined &&
+      hostItems.responses.every(
+        (row): row is HostResponseAggregate =>
+          row.role === "host" || row.role === "subagent"
+      )
+        ? hostItems.responses
+        : undefined,
+    capped: hostItems.capped,
+  };
+
   return {
     platform: token(value["platform"]) ?? null,
     rows,
-    ...opt("responses", responsesOf(value["responses"], "host")),
+    ...opt("responses", hostResponses?.responses),
+    ...opt(
+      "agentsDropped",
+      agentsDroppedOf(value["agentsDropped"], hostResponses?.capped === true)
+    ),
     ...opt("userTurns", count(value["userTurns"])),
     ...opt("userTurnsByStage", userTurnsByStage),
     ...opt("subagentCount", count(value["subagentCount"])),
@@ -1405,6 +1496,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
       "recoveryExecutions",
       sanitizeRecoveryExecutionsOf(r["recoveryExecutions"])
     ),
+    ...opt("launches", launchesOf(r["launches"])),
     ...opt("hostUsage", hostUsageOf(r["hostUsage"])),
     ...opt("startedAt", isoDate(r["startedAt"])),
     ...opt("hosts", sanitizeHostsOf(r["hosts"])),

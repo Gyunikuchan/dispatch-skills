@@ -7,6 +7,7 @@ import type {
   OpencodeRead,
   OpencodeReadOptions,
 } from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
+import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { opencode } from "../../../../skills/dispatch/scripts/lib/usage/opencode.ts";
 import { memoryFs, query } from "./helpers/memory-fs.ts";
@@ -139,6 +140,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
       output: 8,
       bands: { le100k: { input: 20, output: 8 } },
       reasoningInOutput: false,
+      dispatchRole: "unknown",
     },
     {
       stage: "plan",
@@ -152,6 +154,7 @@ test("turns: opencode host usage keeps each message model and effort for host an
       cacheRead: 0,
       bands: { le100k: { input: 3, output: 1, cacheRead: 0 } },
       reasoningInOutput: false,
+      dispatchRole: "unknown",
     },
   ]);
   assert.deepEqual(
@@ -294,6 +297,14 @@ test("opencode host usage reports no records only when no valid message remains"
       coverage: "partial",
       observed: 1,
       uncachedInput: 4,
+      dispatchRole: "unknown",
+      models: {
+        "m#high": {
+          input: 4,
+          output: 2,
+          bands: { le100k: { input: 4, output: 2 } },
+        },
+      },
     },
   ]);
   assert.deepEqual(childOnly.rows, [
@@ -308,6 +319,7 @@ test("opencode host usage reports no records only when no valid message remains"
       output: 2,
       bands: { le100k: { input: 4, output: 2 } },
       reasoningInOutput: false,
+      dispatchRole: "unknown",
     },
   ]);
 });
@@ -395,4 +407,120 @@ test("opencode omits userTurns when userTurnsTruncated is true while preserving 
   assert.equal(result.rows[0]?.turns, 1);
   assert.equal(result.rows[0]?.toolCalls, undefined);
   assert.equal(result.rows[0]?.toolTurns, undefined);
+});
+
+const briefLaunches = [
+  {
+    role: "explorer" as const,
+    file: launchDigest(".state/briefs/explorer-1.md"),
+  },
+];
+
+const launchedInput = {
+  ...input,
+  sessionId: "ses_host-1",
+  sessionName: "design",
+  launches: briefLaunches,
+  budget: { remaining: 10_000 },
+};
+
+test("dispatch role: a child session takes the role of its own first user message", () => {
+  const result = opencode.read(
+    launchedInput,
+    port(() => ({
+      messages: [
+        message(0, 1000, "m", null, 1, 1),
+        message(1, 2000, "m", null, 2, 1, { sessionId: "ses_child-1" }),
+      ],
+      userTexts: new Map([
+        ["ses_host-1", "Read design/.state/briefs/other-1.md"],
+        ["ses_child-1", "Brief: design/.state/briefs/explorer-1.md"],
+      ]),
+      skipped: 0,
+      truncated: null,
+    }))
+  );
+
+  assert.deepEqual(
+    result.rows.map((r) => [r.role, r.dispatchRole]),
+    [
+      ["host", undefined],
+      ["subagent", "explorer"],
+    ]
+  );
+});
+
+test("dispatch role: a child without its own user text is unknown even when the root text names the launch", () => {
+  const result = opencode.read(
+    launchedInput,
+    port(() => ({
+      messages: [
+        message(1, 2000, "m", null, 2, 1, { sessionId: "ses_child-1" }),
+      ],
+      userTexts: new Map([
+        ["ses_host-1", "Brief: design/.state/briefs/explorer-1.md"],
+      ]),
+      skipped: 0,
+      truncated: null,
+    }))
+  );
+
+  assert.equal(result.rows[0]?.dispatchRole, "unknown");
+});
+
+test("dispatch role: a launch path past the kept text bytes gives unknown", () => {
+  const kept = "x".repeat(16_384);
+
+  const result = opencode.read(
+    launchedInput,
+    port(() => ({
+      messages: [
+        message(1, 2000, "m", null, 2, 1, { sessionId: "ses_child-1" }),
+      ],
+      userTexts: new Map([["ses_child-1", kept]]),
+      skipped: 0,
+      truncated: null,
+    }))
+  );
+
+  assert.equal(result.rows[0]?.dispatchRole, "unknown");
+});
+
+test("dispatch role: no user text is read when the query holds no launch record", () => {
+  let seen: OpencodeReadOptions | undefined;
+
+  opencode.read(
+    { ...input, sessionId: "ses_host-1", budget: { remaining: 10_000 } },
+    port((_db, _id, options) => {
+      seen = options;
+
+      return {
+        messages: [message(1, 2000, "m", null, 2, 1)],
+        skipped: 0,
+        truncated: null,
+      };
+    })
+  );
+
+  assert.equal(seen?.includeUserTexts, undefined);
+});
+
+test("dispatch role: the launched read asks for user texts and session identities", () => {
+  let seen: OpencodeReadOptions | undefined;
+
+  opencode.read(
+    launchedInput,
+    port((_db, _id, options) => {
+      seen = options;
+
+      return { messages: [], skipped: 0, truncated: null };
+    })
+  );
+
+  assert.deepEqual(seen, {
+    fromMs: 0,
+    toMs: 10_000,
+    includeSessionIdentity: true,
+    includeUserTexts: true,
+  });
 });

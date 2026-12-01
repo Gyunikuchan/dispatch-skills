@@ -2480,6 +2480,7 @@ test("call table lists every tool action, record kind and session command with i
   for (const [heading, pattern] of [
     ["ask run", /<question-file\|->.*--text <text>/u],
     ["brief explorer", /<values\.json\|->.*--json <json>/u],
+    ["brief orchestrator", /<values\.json\|->.*--json <json>/u],
     [
       "brief test-cleanup",
       /<values\.json\|->.*--json <json>.*--base <ref> --integration-path <path>/u,
@@ -2822,6 +2823,17 @@ test("child launch documents inheritance, mismatch fallback, chaining and contin
     read(`${root}references/templates/increment-orchestrator-brief.md`),
     /Wait for the parent to continue you before any increment work\./u
   );
+  const design = read(`${root}references/verbs/design.md`);
+  assert.match(
+    providers,
+    /Render the brief with \[`brief orchestrator`\]\(toolkit\.md#brief-orchestrator\)/u
+  );
+  assert.match(
+    design,
+    /run \[`brief orchestrator`\]\(\.\.\/toolkit\.md#brief-orchestrator\)/u
+  );
+  assert.doesNotMatch(providers, /hand-fill/iu);
+  assert.doesNotMatch(design, /hand-fill/iu);
 });
 
 test("design parent settles approval and caller commit", () => {

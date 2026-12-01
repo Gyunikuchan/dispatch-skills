@@ -6,6 +6,7 @@ import {
   codex,
   codexUsage,
 } from "../../../../skills/dispatch/scripts/lib/usage/codex.ts";
+import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import {
   nodeHostUsageFs,
   readHostUsage,
@@ -1199,4 +1200,49 @@ test("codex counts explicit event_msg user_message turns by stage", () => {
   assert.equal(result.rows[0]?.toolCalls, undefined);
   assert.equal(result.rows[0]?.toolTurns, undefined);
   assert.ok(!JSON.stringify(result).includes("secret"));
+});
+
+test("dispatch role: a codex subagent is unknown even when its rollout names a launch", () => {
+  const facts = readHostUsage(
+    "codex",
+    {
+      ...query,
+      env: (name) => (name === "CODEX_THREAD_ID" ? "host" : undefined),
+      sessionName: "design",
+      launches: [
+        {
+          role: "explorer",
+          file: launchDigest(".state/briefs/explorer-1.md"),
+        },
+      ],
+    },
+    memoryFs({
+      [rollout("00-01", "host")]: lines(context, event(15, 1500)),
+      [rollout("00-03", "child")]: lines(
+        meta("host"),
+        context,
+        {
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [
+              {
+                type: "input_text",
+                text: "Brief: design/.state/briefs/explorer-1.md",
+              },
+            ],
+          },
+        },
+        event(15, 3000)
+      ),
+    })
+  );
+
+  assert.deepEqual(
+    facts.responses
+      ?.filter((r) => r.role === "subagent")
+      .map((r) => r.dispatchRole),
+    ["unknown"]
+  );
 });

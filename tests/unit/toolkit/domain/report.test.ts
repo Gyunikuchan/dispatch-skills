@@ -2503,7 +2503,7 @@ test("grounding retro observations pass the gate and render only in the Overview
     assert.doesNotMatch(text, /grounding-plan/u);
     assert.match(
       text,
-      /^- Source: host retro `o1` · run 1$/mu,
+      /^- Source: host retro `o1` · run 1 · not recorded$/mu,
       "other retro items stay findings"
     );
     assert.doesNotMatch(

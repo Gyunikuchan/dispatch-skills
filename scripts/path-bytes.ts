@@ -120,8 +120,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${TOOLKIT}#edit`]: unconditional,
       "references/verbs/implement.md": unconditional,
       [`${TOOLKIT}#session-commands`]: conditional("For each ready increment"),
-      "references/templates/increment-orchestrator-brief.md":
-        conditional("On a verified host"),
+      [`${TOOLKIT}#brief-orchestrator`]: conditional("On a verified host"),
       "references/providers.md#child-orchestrators":
         conditional("On a verified host"),
       "references/grounding.md#design-increments": unconditional,
@@ -134,6 +133,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       call("lint run", 1),
       call("review run", 2),
       call("brief fix-review-lite", 1),
+      call("brief orchestrator", 0),
       record("bind", 1),
       record("edit", 1),
     ],
@@ -508,12 +508,12 @@ export const SKILL_LINKS = {
 export const BASELINE_COMMIT = "88685174";
 
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `ask` is raised from `30,354` to `30,444` (+90 B) in `distinct` and `workload` and from `29,591` to `29,681` in the editable figures. Two independent changes meet here: the generated call-table rows of merge-back delivery (+217 B, less 61 B and 69 B of cuts) and the `providers.md` sentence on a launch cut off by its toolkit process (+143 B); each fitted the old baseline alone. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
+  // NOTE: `ask` is raised from `30,444` to `30,651` (+207 B) in `distinct` and `workload` and from `29,681` to `29,888` in the editable figures by the new `brief orchestrator` call-table row, the `--host` list in `SKILL.md` and the `providers.md` sentence that names the action. Earlier, `ask` was raised from `30,354` to `30,444` (+90 B): the generated call-table rows of merge-back delivery (+217 B, less 61 B and 69 B of cuts) and the `providers.md` sentence on a launch cut off by its toolkit process (+143 B); each fitted the old baseline alone. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
   ask: {
-    distinct: 30_444,
-    workload: 30_444,
-    editableDistinct: 29_681,
-    editableWorkload: 29_681,
+    distinct: 30_651,
+    workload: 30_651,
+    editableDistinct: 29_888,
+    editableWorkload: 29_888,
   },
   design: {
     distinct: 89_006,
@@ -527,12 +527,12 @@ export const BASELINE: Record<PathName, Figures> = {
     editableDistinct: 41_415,
     editableWorkload: 41_415,
   },
-  // NOTE: `verify` is raised from `33,124` to `33,219` (+95 B) in `distinct` and `workload` and from `29,556` to `29,613` (+57 B) in the editable figures. The generated call-table rows for the new `integrate` phases (`sync-started`, `sync-conflict`, `synced`, `withdrawn`) and the changed `worktree deliver` arguments are new behaviour that every verb reads through the record rows (+217 B); the redundant `Use the four-part format` line cut from `decision-frame.md` recovers 69 B (and a duplicate sentence cut from `providers.md` 61 B for `ask`), and the remaining 95 B is this raise. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
+  // NOTE: `verify` is raised from `33,219` to `33,369` (+150 B) in `distinct` and `workload` and from `29,613` to `29,763` in the editable figures by the new `brief orchestrator` call-table row and the `--host` list in `SKILL.md`. Earlier, `verify` was raised from `33,124` to `33,219` (+95 B): the generated call-table rows for the new `integrate` phases (`sync-started`, `sync-conflict`, `synced`, `withdrawn`) and the changed `worktree deliver` arguments are new behaviour that every verb reads through the record rows (+217 B); the redundant `Use the four-part format` line cut from `decision-frame.md` recovers 69 B (and a duplicate sentence cut from `providers.md` 61 B for `ask`), and the remaining 95 B is that raise. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
   verify: {
-    distinct: 33_219,
-    workload: 33_219,
-    editableDistinct: 29_613,
-    editableWorkload: 29_613,
+    distinct: 33_369,
+    workload: 33_369,
+    editableDistinct: 29_763,
+    editableWorkload: 29_763,
   },
   plan: {
     distinct: 85_118,

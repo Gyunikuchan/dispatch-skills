@@ -9,6 +9,7 @@ import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
 import type { ProviderKey } from "../lib/platform.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
+import type { LaunchRecord } from "../lib/usage/dispatch-role.ts";
 import { readHostUsage, nodeHostUsageFs } from "../lib/usage/index.ts";
 import { readErrorReason, stageAt } from "../lib/usage/read.ts";
 import type {
@@ -33,6 +34,7 @@ import {
   renderDiagnostics,
   retroObservations,
   sanitizeFacts,
+  serializeDiagnostics,
 } from "./domain/diagnostics.ts";
 import type {
   InvocationFacts,
@@ -973,6 +975,8 @@ const hostUsageRead = (
     endMs: number;
     stages: readonly Milestone[];
     phases: readonly PhaseMilestone[];
+    launches?: readonly LaunchRecord[];
+    sessionName?: string;
   }
 ): HostUsageFacts => {
   const home =
@@ -1836,6 +1840,8 @@ export const sessionFacts = (
             endMs: deps.clock(),
             stages: stageMilestones(fold, measured, startMs),
             phases: phaseMilestones,
+            launches: measured.flatMap((capture) => capture.launches ?? []),
+            sessionName: path.basename(session),
           })
         : { platform, rows: [], unavailable: "invalid session start" };
     } catch (error) {
@@ -1975,35 +1981,73 @@ export const sessionFacts = (
   };
 };
 
-/** Writes the compact diagnostics report with a rename so readers never see a partial file. */
+/** A written report: its path, and the JSON warning when the report was written but its JSON was not. */
+export interface DiagnosticsWritten {
+  path: string;
+  jsonWarning?: string;
+}
+
+/** Writes through a private temporary file and a rename so readers never see a partial file. */
+const writePrivate = (target: string, content: string) => {
+  const temp = `${target}.${crypto.randomUUID()}.tmp`;
+
+  try {
+    fs.writeFileSync(temp, content, { mode: 0o600 });
+    fs.renameSync(temp, target);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+};
+
+// NOTE: The warning names only the error code, never the path, and the 64-byte cap keeps it short in the result summary.
+const jsonWarningOf = (error: unknown) => {
+  const code = nodeErrorCode(error);
+  const named = code !== undefined && /^[A-Z0-9_]{1,32}$/u.test(code);
+
+  return `diagnostics.json not written (${named ? code : "error"})`;
+};
+
+/** Writes the report and its JSON from one render: removes the earlier JSON, writes the report, then writes the JSON. */
+export const writeDiagnosticsPair = (
+  session: string,
+  facts: RunFacts,
+  pricer?: Pricer
+): DiagnosticsWritten => {
+  const output = path.join(session, "diagnostics.md");
+  const json = path.join(session, "diagnostics.json");
+
+  fs.rmSync(json, { force: true });
+  const rendered = renderDiagnostics([facts], pricer);
+
+  writePrivate(output, rendered.text);
+
+  try {
+    writePrivate(
+      json,
+      `${JSON.stringify(serializeDiagnostics(rendered.model))}\n`
+    );
+
+    return { path: output };
+  } catch (error) {
+    return { path: output, jsonWarning: jsonWarningOf(error) };
+  }
+};
+
+/** The report path of `writeDiagnosticsPair`; a caller that reports the JSON warning uses the pair. */
 export const writeDiagnostics = (
   session: string,
   facts: RunFacts,
   pricer?: Pricer
-) => {
-  const output = path.join(session, "diagnostics.md");
-  const temp = `${output}.${crypto.randomUUID()}.tmp`;
-
-  try {
-    fs.writeFileSync(temp, renderDiagnostics([facts], pricer).text, {
-      mode: 0o600,
-    });
-    fs.renameSync(temp, output);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-
-  return output;
-};
+) => writeDiagnosticsPair(session, facts, pricer).path;
 
 export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
   host?: { manifest: HandlerContext["manifest"]; deps: CliDeps }
-) => {
+): DiagnosticsWritten | undefined => {
   try {
-    return writeDiagnostics(
+    return writeDiagnosticsPair(
       session,
       sessionFacts(session, fold, outcome, host),
       host && loadPricing(host.deps.skillRoot)
@@ -2012,6 +2056,13 @@ export const optionalDiagnostics = (
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the written and failed branches.
     return undefined;
   }
+};
+
+/** Joins the warnings that are present, in the order given; `undefined` when none is present. */
+export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
+  const kept = parts.filter((part) => part !== undefined && part !== "");
+
+  return kept.length ? kept.join("; ") : undefined;
 };
 
 export const retroWarning = (session: string) => {
@@ -2094,12 +2145,17 @@ export const diagnosticsRender = async ({
     };
   }
 
-  const file = optionalDiagnostics(session, foldLedger(session), "rendered", {
-    manifest,
-    deps,
-  });
+  const written = optionalDiagnostics(
+    session,
+    foldLedger(session),
+    "rendered",
+    {
+      manifest,
+      deps,
+    }
+  );
 
-  if (file === undefined) {
+  if (written === undefined) {
     return {
       ok: false,
       exit: 4,
@@ -2109,15 +2165,15 @@ export const diagnosticsRender = async ({
     };
   }
 
-  const warning = retroWarning(session);
+  const warning = joinWarnings(written.jsonWarning, retroWarning(session));
 
   return {
     ok: true,
     exit: 0,
-    summary: `diagnostics rendered: ${file}${warning === undefined || warning === "" ? "" : `; ${warning}`}`,
+    summary: `diagnostics rendered: ${written.path}${warning === undefined ? "" : `; ${warning}`}`,
     value: {
-      path: file,
-      ...(warning !== undefined && warning !== "" && { warning }),
+      path: written.path,
+      ...(warning !== undefined && { warning }),
     },
   };
 };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -656,6 +657,140 @@ test("report render diagnostics toggle honors config setting for render and comp
     );
   } finally {
     fDisabled.cleanup();
+  }
+});
+
+const enableDiagnostics = (f: { skillRoot: string }) => {
+  fs.writeFileSync(
+    path.join(f.skillRoot, "config.local.jsonc"),
+    '{"diagnostics": true}\n'
+  );
+};
+
+const diagnosticsJsonPath = (f: { session: string }) =>
+  path.join(f.session, "diagnostics.json");
+
+// The seam fails only the JSON rename, so the report write and the gate run as in production.
+const failJsonRename = (t: TestContext, session: string) => {
+  const rename = fs.renameSync;
+  const json = path.join(session, "diagnostics.json");
+
+  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+  t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to) === json) {
+      throw Object.assign(new Error("rename failure"), { code: "EACCES" });
+    }
+
+    rename(from, to);
+  }) as typeof fs.renameSync);
+};
+
+// The warning lives in the result file that the output names, not in the summary line.
+const warningOf = (output: { path: string | null }) =>
+  readJson(defined(output.path), withFields({ warning: optional(jsonText) }))
+    .warning;
+
+test("json write: report render writes diagnostics.json beside diagnostics.md", async () => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    const rendered = await invoke(f, "report", "render");
+
+    assert.equal(rendered.exit, 0);
+    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
+    assert.equal(
+      readJson(diagnosticsJsonPath(f), withFields({ schemaVersion: numeric }))
+        .schemaVersion,
+      1
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("json write: report render exits 0 and names the failure when diagnostics.json cannot be written", async (t) => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    failJsonRename(t, f.session);
+    const rendered = await invoke(f, "report", "render");
+
+    assert.equal(rendered.exit, 0);
+    assert.equal(fs.existsSync(diagnosticsJsonPath(f)), false);
+    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), true);
+    assert.equal(
+      warningOf(rendered.output),
+      "diagnostics.json not written (EACCES)"
+    );
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("json write: report render removes an earlier diagnostics.json when the new one cannot be written", async (t) => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    writeJson(diagnosticsJsonPath(f), { schemaVersion: 1, stale: true });
+    failJsonRename(t, f.session);
+    const rendered = await invoke(f, "report", "render");
+
+    assert.equal(rendered.exit, 0);
+    assert.equal(fs.existsSync(diagnosticsJsonPath(f)), false);
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("json write: report complete keeps its gate result and puts the JSON warning before the retro warning", async (t) => {
+  const f = await fixture(1);
+
+  try {
+    enableDiagnostics(f);
+    await completeFixture(f);
+    failJsonRename(t, f.session);
+    const completed = await invoke(f, "report", "complete");
+
+    assert.equal(completed.exit, 0, completed.output.summary);
+    assert.equal(completed.output.ok, true);
+    assert.equal(fs.existsSync(diagnosticsJsonPath(f)), false);
+    assert.equal(
+      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+      true
+    );
+    assert.match(
+      defined(warningOf(completed.output)),
+      /^diagnostics\.json not written \(EACCES\); Host retro missing: /u
+    );
+  } finally {
+    t.mock.restoreAll();
+    f.cleanup();
+  }
+});
+
+test("json write: diagnostics disabled leaves an existing diagnostics.json untouched", async () => {
+  const f = await fixture(1);
+
+  try {
+    fs.writeFileSync(
+      path.join(f.skillRoot, "config.local.jsonc"),
+      '{"diagnostics": false}\n'
+    );
+    fs.writeFileSync(diagnosticsJsonPath(f), "keep\n");
+
+    const rendered = await invoke(f, "report", "render");
+    assert.equal(rendered.exit, 0);
+    await completeFixture(f);
+    const completed = await invoke(f, "report", "complete");
+    assert.equal(completed.exit, 0, completed.output.summary);
+    assert.equal(fs.readFileSync(diagnosticsJsonPath(f), "utf-8"), "keep\n");
+  } finally {
+    f.cleanup();
   }
 });
 

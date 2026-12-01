@@ -7,6 +7,7 @@ import type {
   OpencodeRead,
   OpencodeReadOptions,
 } from "../../../../skills/dispatch/scripts/lib/opencode-db.ts";
+import * as delegateModule from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readDelegateSession } from "../../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import type {
   DelegateQuery,
@@ -853,4 +854,53 @@ test("readDelegateSession omits toolCalls and toolTurns on responses when read i
   assert.equal(partial.responses?.[0]?.coverage, "partial");
   assert.equal(partial.responses?.[0]?.toolCalls, undefined);
   assert.equal(partial.responses?.[0]?.toolTurns, undefined);
+});
+
+const claudeSubagentLines = (id: string) =>
+  lines({
+    type: "assistant",
+    timestamp: new Date(3000).toISOString(),
+    message: {
+      id,
+      model: "claude-sonnet-4-5",
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+  });
+
+const delegateSubagentFiles = (count: number) => {
+  const files: [string, string][] = [
+    ["/home/.claude/projects/p/sess-1.jsonl", claudeSubagentLines("host")],
+    ...Array.from({ length: count }, (_, index): [string, string] => [
+      `/home/.claude/projects/p/sess-1/subagents/agent-${index}.jsonl`,
+      claudeSubagentLines(`sub-${index}`),
+    ]),
+  ];
+
+  return Object.fromEntries(files);
+};
+
+const delegateRead = (count: number) =>
+  readDelegateSession({
+    platform: "claude",
+    sessionId: "sess-1",
+    startMs: 0,
+    endMs: 10_000,
+    resumed: false,
+    collectResponses: true,
+    home: "/home",
+    env: () => {},
+    cwd: "p",
+    fs: memoryFs(delegateSubagentFiles(count)),
+    budget: { remaining: 1024 * 1024 },
+  });
+
+test("agents dropped: a delegate read whose root and 32 subagents exceed the label cap reports the drop, 31 subagents do not", () => {
+  assert.equal(
+    delegateModule.delegateAgentsDropped(delegateRead(32).responses),
+    true
+  );
+  assert.equal(
+    delegateModule.delegateAgentsDropped(delegateRead(31).responses),
+    false
+  );
 });

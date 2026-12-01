@@ -1,5 +1,6 @@
 import { opencodeDbPath } from "../opencode-db.ts";
 import type { OpencodeMessage, OpencodeRead } from "../opencode-db.ts";
+import { dispatchRoleOf } from "./dispatch-role.ts";
 import { count, note, readErrorReason, row, stageAt } from "./read.ts";
 import type { Row } from "./read.ts";
 import type {
@@ -18,7 +19,8 @@ const buildRow = (
   message: OpencodeMessage,
   query: HostUsageQuery,
   result: HostUsageResult,
-  rootRole: "host" | "delegate"
+  rootRole: "host" | "delegate",
+  userTexts: Map<string, string> | undefined
 ): UsageRow & { stage: HostStage } => {
   const hostRow: UsageRow & { stage: HostStage } = {
     stage: stageAt(query.stages, message.createdMs),
@@ -38,6 +40,19 @@ const buildRow = (
     input: message.input,
     output: message.output,
   };
+
+  if (hostRow.role === "subagent") {
+    const launchText =
+      message.sessionId === undefined
+        ? undefined
+        : userTexts?.get(message.sessionId);
+
+    hostRow.dispatchRole = dispatchRoleOf(
+      launchText,
+      query.sessionName,
+      query.launches
+    );
+  }
 
   if (result.response) {
     const actor = message.depth === 0 ? query.sessionId : message.sessionId;
@@ -116,12 +131,16 @@ export const collectOpencodeUsage: (
 
   const dbPath = opencodeDbPath(query.home, query.env);
   let read: ReturnType<NonNullable<HostUsageFs["opencodeMessages"]>>;
+  const launched = query.launches !== undefined && query.launches.length > 0;
 
   try {
     read = fs.opencodeMessages(dbPath, query.sessionId, {
       fromMs: query.startMs,
       toMs: query.endMs,
-      ...(result.response && { includeSessionIdentity: true }),
+      ...((result.response !== undefined || launched) && {
+        includeSessionIdentity: true,
+      }),
+      ...(launched && { includeUserTexts: true }),
     });
   } catch (error) {
     return { ...result, unavailable: readErrorReason(error) };
@@ -133,7 +152,9 @@ export const collectOpencodeUsage: (
   }
 
   for (const message of read.messages) {
-    result.rows.push(buildRow(message, query, result, rootRole));
+    result.rows.push(
+      buildRow(message, query, result, rootRole, read.userTexts)
+    );
   }
 
   // The reader sums skipped messages across the root and its descendants without a role split.

@@ -343,6 +343,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     claimReserve,
     ownerOfReserve: () => reserveOwner,
     voiceCLI: runCliVoice,
+    ...(deps.launch !== undefined && { launch: deps.launch }),
   });
 
   if (useNativeWave) {

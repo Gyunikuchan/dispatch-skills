@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { test } from "node:test";
 
 import { foldRows } from "../../../../skills/dispatch/scripts/lib/usage/bands.ts";
@@ -90,6 +91,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
       model: "opus",
       effort: "high",
       depth: 1,
+      dispatchRole: "unknown",
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
@@ -105,6 +107,7 @@ test("turns: claude counts the last in-window message usage row fields once by s
       model: "opus",
       effort: "high",
       depth: 1,
+      dispatchRole: "unknown",
       turns: 1,
       toolCalls: 0,
       toolTurns: 0,
@@ -959,5 +962,190 @@ test("claude emits tool calls and unified turns on subagent and delegate rows", 
       ["delegate", 1, 1, 1],
       ["subagent", 1, 3, 1],
     ]
+  );
+});
+
+const briefDigest = (relative: string) =>
+  crypto.createHash("sha256").update(relative).digest("hex").slice(0, 16);
+
+const launchPrompt = (content: unknown) => ({
+  type: "user",
+  parentUuid: null,
+  timestamp: new Date(3000).toISOString(),
+  message: { role: "user", content },
+});
+
+const explorerLaunch = [
+  {
+    role: "explorer" as const,
+    file: briefDigest(".state/briefs/explorer-2.md"),
+  },
+];
+
+const subagentRoles = (
+  subagentText: string,
+  launches: {
+    role: "explorer" | "writer" | "reviewer" | "utility" | "child-orchestrator";
+    file: string;
+  }[]
+) =>
+  claudeCode
+    .read(
+      {
+        ...query,
+        budget: { remaining: 100_000 },
+        sessionName: "design-session",
+        launches,
+      },
+      memoryFs({
+        "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
+        "/home/.claude/projects/p/host/subagents/agent-1.jsonl": subagentText,
+      })
+    )
+    .rows.filter((row) => row.role === "subagent")
+    .map((row) => row.dispatchRole);
+
+test("dispatch role: a subagent whose first record names a brief of its session takes that launch role", () => {
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt("Read design-session/.state/briefs/explorer-2.md first."),
+        sonnetMessage("s1", 2)
+      ),
+      explorerLaunch
+    ),
+    ["explorer"]
+  );
+});
+
+const explorerRoleOf = (text: string) =>
+  subagentRoles(
+    lines(launchPrompt(text), sonnetMessage("s1", 2)),
+    explorerLaunch
+  );
+
+test("dispatch role: a sentence mark after the path keeps the match, and a longer file name does not match", () => {
+  assert.deepEqual(
+    explorerRoleOf("Read design-session/.state/briefs/explorer-2.md."),
+    ["explorer"]
+  );
+  assert.deepEqual(
+    explorerRoleOf("Brief design-session/.state/briefs/explorer-2.md: line 1"),
+    ["explorer"]
+  );
+  assert.deepEqual(
+    explorerRoleOf(
+      "Read design-session/.state/briefs/explorer-2.md.bak first."
+    ),
+    ["unknown"]
+  );
+});
+
+test("dispatch role: Windows backslash paths in the decoded prompt match the record", () => {
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt(
+          "Brief: C:\\work\\design-session\\.state\\briefs\\explorer-2.md"
+        ),
+        sonnetMessage("s1", 2)
+      ),
+      explorerLaunch
+    ),
+    ["explorer"]
+  );
+});
+
+test("dispatch role: a session path that is not a markdown file does not hide the brief path after it", () => {
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt(
+          "Worktree design-session/.state/worktrees/work-a and brief design-session/.state/briefs/explorer-2.md"
+        ),
+        sonnetMessage("s1", 2)
+      ),
+      explorerLaunch
+    ),
+    ["explorer"]
+  );
+});
+
+test("dispatch role: a native prompt name with an index bracket stays part of the matched path", () => {
+  const file = ".state/reviews/r1/prompts/reviewer[0].md";
+
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt(`Prompt design-session/${file}`),
+        sonnetMessage("s1", 2)
+      ),
+      [{ role: "reviewer", file: briefDigest(file) }]
+    ),
+    ["reviewer"]
+  );
+});
+
+test("dispatch role: a path in another session folder gives unknown", () => {
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt("Read other-session/.state/briefs/explorer-2.md first."),
+        sonnetMessage("s1", 2)
+      ),
+      explorerLaunch
+    ),
+    ["unknown"]
+  );
+});
+
+test("dispatch role: a prompt that names briefs of two roles gives unknown", () => {
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt(
+          "design-session/.state/briefs/explorer-2.md and design-session/.state/briefs/writer-3.md"
+        ),
+        sonnetMessage("s1", 2)
+      ),
+      [
+        ...explorerLaunch,
+        { role: "writer", file: briefDigest(".state/briefs/writer-3.md") },
+      ]
+    ),
+    ["unknown"]
+  );
+});
+
+test("dispatch role: only the first record is the launch prompt, so a later brief path gives unknown", () => {
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        sonnetMessage("s1", 2),
+        launchPrompt("design-session/.state/briefs/explorer-2.md")
+      ),
+      explorerLaunch
+    ),
+    ["unknown"]
+  );
+});
+
+test("dispatch role: an unreadable first record and an empty launch list give unknown", () => {
+  assert.deepEqual(
+    subagentRoles(
+      `not json\n${lines(launchPrompt("design-session/.state/briefs/explorer-2.md"), sonnetMessage("s1", 2))}`,
+      explorerLaunch
+    ),
+    ["unknown"]
+  );
+  assert.deepEqual(
+    subagentRoles(
+      lines(
+        launchPrompt("design-session/.state/briefs/explorer-2.md"),
+        sonnetMessage("s1", 2)
+      ),
+      []
+    ),
+    ["unknown"]
   );
 });

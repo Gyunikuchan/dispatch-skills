@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { boundModels } from "./bands.ts";
+import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   count,
   counter,
@@ -26,6 +27,32 @@ import type {
   UsageRow,
 } from "./rows.ts";
 import { addCounters } from "./rows.ts";
+
+// The launch prompt of a subagent is the first record of its transcript, when that record is a user message.
+const launchPromptOf = (text: string): string | undefined => {
+  const first = text.trimStart().split("\n", 1)[0] ?? "";
+  let prompt: string | undefined;
+
+  try {
+    const entry = row(JSON.parse(first));
+    const content = row(entry?.["message"])?.["content"];
+
+    if (entry?.["type"] === "user") {
+      if (typeof content === "string") {
+        prompt = content;
+      } else if (Array.isArray(content)) {
+        prompt = content
+          .map((block: unknown) => row(block)?.["text"])
+          .filter((value): value is string => typeof value === "string")
+          .join("\n");
+      }
+    }
+  } catch {
+    // NOTE: An unparsable first record leaves the prompt unknown.
+  }
+
+  return prompt;
+};
 
 // oxlint-disable-next-line eslint/complexity -- transcript aggregation branches mirror the on-disk schema; refactor deferred to avoid behavior drift.
 export const collectClaudeUsage = (
@@ -120,6 +147,15 @@ export const collectClaudeUsage = (
       if (text === undefined) {
         return;
       }
+
+      const dispatchRole =
+        role === "subagent"
+          ? dispatchRoleOf(
+              launchPromptOf(text),
+              query.sessionName,
+              query.launches
+            )
+          : undefined;
 
       const messages = new Map<
         string,
@@ -313,6 +349,7 @@ export const collectClaudeUsage = (
           toolTurns: toolCalls > 0 ? 1 : 0,
           input: u["input_tokens"],
           output: u["output_tokens"],
+          ...(dispatchRole !== undefined && { dispatchRole }),
         };
 
         if (typeof u["cache_read_input_tokens"] === "number") {

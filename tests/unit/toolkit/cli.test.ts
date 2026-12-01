@@ -829,6 +829,20 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
       JSON.stringify({ base: "a".repeat(40), integrationPath: "integration" })
     );
 
+    const orchestratorValues = f.artifact(
+      "orchestrator.json",
+      JSON.stringify({
+        controllerPaths: "`skills/dispatch`",
+        designSession: "`docs/design-session`",
+        specPath: "`docs/design-session/spec.md`",
+        incrementSession: "`docs/increment-session`",
+        level: "medium",
+        parentModelEffort: "claude-sonnet, high",
+        priorWalkthroughs: "none",
+        launchAuthority: "native subagents, inherited from the parent",
+      })
+    );
+
     const cases: string[][] = [
       ["doctor", "run"],
       ["review", "run", q, "--kind", "plan"],
@@ -837,6 +851,7 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
       ["brief", "explorer", values],
       ["brief", "test-cleanup", cleanupValues],
       ["brief", "verifier", values],
+      ["brief", "orchestrator", orchestratorValues],
     ];
 
     for (const args of cases) {
@@ -908,6 +923,11 @@ test("host flag refused on other actions", async () => {
         args.join(" ")
       );
       assert.equal(f.output().reason, "usage", args.join(" "));
+      assert.match(
+        f.output().summary,
+        /--host is only for .*brief orchestrator/u,
+        args.join(" ")
+      );
       assert.equal(
         fs.readFileSync(path.join(f.session, "manifest.json"), "utf-8"),
         before,

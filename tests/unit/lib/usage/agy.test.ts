@@ -3,6 +3,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { agy } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
+import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { lines, memoryFs, query } from "./helpers/memory-fs.ts";
@@ -410,6 +411,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       output: 5,
       cacheRead: 10,
       reasoning: 8,
+      dispatchRole: "unknown",
     },
     {
       stage: "plan",
@@ -425,6 +427,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       input: 60,
       output: 6,
       reasoning: 4,
+      dispatchRole: "unknown",
     },
     {
       stage: "plan",
@@ -441,6 +444,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
       output: 3,
       cacheRead: 5,
       reasoning: 2,
+      dispatchRole: "unknown",
     },
   ]);
 });
@@ -549,6 +553,7 @@ test("agy degrades without db and enforces budget size candidate caps and allowl
       reasoningInOutput: false,
       input: 80,
       output: 10,
+      dispatchRole: "unknown",
     },
   ]);
 
@@ -902,6 +907,13 @@ test("agy bounds planner response counts when repeated step indexes or malformed
       coverage: "partial",
       observed: 1,
       uncachedInput: 8,
+      models: {
+        "unknown#": {
+          input: 8,
+          output: 1,
+          bands: { le100k: { input: 8, output: 1 } },
+        },
+      },
     },
   ]);
   assert.equal(facts.rows[0]?.input, 16);
@@ -1022,4 +1034,99 @@ test("agy omits turns and tool calls on repeated step_index rows", () => {
   assert.equal(res.rows[1]?.turns, undefined);
   assert.equal(res.rows[1]?.toolCalls, undefined);
   assert.equal(res.rows[1]?.toolTurns, undefined);
+});
+
+const launchRoot = path.join("/home", ".gemini", "antigravity");
+
+const launchQuery = {
+  ...query,
+  sessionId: "host",
+  sessionName: "design",
+  launches: [
+    {
+      role: "explorer" as const,
+      file: launchDigest(".state/briefs/explorer-1.md"),
+    },
+  ],
+};
+
+const launchStep = (
+  stepIndex: number,
+  type: string,
+  extra: Record<string, string | number>
+) => ({ step_index: stepIndex, type, ...extra });
+
+// A child conversation whose transcript holds the given steps; the host names it in a generic step.
+const launchChildFs = (childSteps: unknown[]) =>
+  createAgyFs({
+    [path.join(
+      launchRoot,
+      "brain",
+      "host",
+      ".system_generated",
+      "logs",
+      "transcript.jsonl"
+    )]: lines(
+      launchStep(2, "GENERIC", {
+        created_at: new Date(1600).toISOString(),
+        content:
+          'Created the following subagent:\n{\n  "conversationId": "child-1"\n}',
+      })
+    ),
+    [path.join(
+      launchRoot,
+      "brain",
+      "host",
+      ".system_generated",
+      "subagents",
+      "child-1.json"
+    )]: JSON.stringify({ conversationId: "child-1" }),
+    [path.join(
+      launchRoot,
+      "brain",
+      "child-1",
+      ".system_generated",
+      "logs",
+      "transcript.jsonl"
+    )]: lines(...childSteps),
+  });
+
+const childPlannerStep = launchStep(1, "PLANNER_RESPONSE", {
+  created_at: new Date(2500).toISOString(),
+  input_tokens: 80,
+  output_tokens: 10,
+});
+
+test("dispatch role: a subagent takes the launch role named in its step 0 system message", () => {
+  const res = agy.read(
+    launchQuery,
+    launchChildFs([
+      launchStep(0, "SYSTEM_MESSAGE", {
+        content: "Brief: design/.state/briefs/explorer-1.md",
+      }),
+      childPlannerStep,
+    ])
+  );
+
+  assert.deepEqual(
+    res.rows.map((r) => [r.role, r.dispatchRole]),
+    [["subagent", "explorer"]]
+  );
+});
+
+test("dispatch role: a launch named only at a later step gives unknown", () => {
+  const res = agy.read(
+    launchQuery,
+    launchChildFs([
+      childPlannerStep,
+      launchStep(2, "SYSTEM_MESSAGE", {
+        content: "Brief: design/.state/briefs/explorer-1.md",
+      }),
+    ])
+  );
+
+  assert.deepEqual(
+    res.rows.map((r) => [r.role, r.dispatchRole]),
+    [["subagent", "unknown"]]
+  );
 });

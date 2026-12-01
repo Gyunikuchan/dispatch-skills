@@ -1370,42 +1370,43 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The verify guide gains the lane pointer (+87 B) and merges its two host-refusal sentences (-139 B); the conditional `verifier-lanes.md` link and the `### brief verifier` lane link add no reading bytes. Deltas in `distinct` and `workload`: `verify` -52 (`33,123` -> `33,071`) and `implement` -52 (`83,335` -> `83,283`); editable figures move by the same delta. `BASELINE` is unchanged; `verify` keeps 53 B of headroom.
 // NOTE: The providers.md sentence that a launch cut off by its toolkit process is recorded as its own row when a rerun resumes it (+143 B with its separator; `providers.md` is read whole through `SKILL.md`) raises `ask` `30,145` -> `30,288` in `distinct` and `workload`, and `29,382` -> `29,525` in `editableDistinct` and `editableWorkload`. `BASELINE` is unchanged; `ask` keeps 66 B of headroom.
 // NOTE: Merge-back delivery (the generated call-table rows for the sync, withdraw and delivery records and the `--message` option, the `implement.md` step 11 delivery and sync procedure, the `review-rules.md` sync-merge paragraph, the design guide's removed delivery call, and the `decision-frame.md` cut of its `Use the four-part format` line) is re-measured against the lane figures above. The generated rows add 217 B to every verb. Figures now: `ask` 30,301, `design` 87,189, `review` 55,812, `verify` 33,219, `plan` 75,731, `implement` 85,508 (`distinct` and `workload`; editable figures in the pin). `verify` rises above its old `BASELINE` by 95 B (editable 57 B), so `BASELINE.verify` is raised to the measured figures with its own NOTE in `scripts/path-bytes.ts`; every other verb stays below `BASELINE`. Merged with the `providers.md` sentence above, `ask` is 30,444 (editable 29,681), 90 B above its old `BASELINE`, which is raised with its own NOTE. The `design` and `implement` figures include 220 B for the step 11 rule to regenerate a conflicted `[GENERATED]` path and to run the lite review for a hand-edited one.
+// NOTE: The `brief orchestrator` call-table row and the `--host` list in `SKILL.md` add about 150 B to every verb's reading. `ask` adds 207 B with the `providers.md` sentence that names the action; `design` adds 166 B, its template read replaced by the action section. Figures are measured after that change and keep no headroom.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_444,
-    workload: 30_444,
-    editableDistinct: 29_681,
-    editableWorkload: 29_681,
+    distinct: 30_651,
+    workload: 30_651,
+    editableDistinct: 29_888,
+    editableWorkload: 29_888,
   },
   design: {
-    distinct: 87_189,
-    workload: 87_189,
-    editableDistinct: 73_793,
-    editableWorkload: 73_793,
+    distinct: 87_355,
+    workload: 87_355,
+    editableDistinct: 73_959,
+    editableWorkload: 73_959,
   },
   review: {
-    distinct: 55_812,
-    workload: 55_812,
-    editableDistinct: 34_986,
-    editableWorkload: 34_986,
+    distinct: 55_962,
+    workload: 55_962,
+    editableDistinct: 35_136,
+    editableWorkload: 35_136,
   },
   verify: {
-    distinct: 33_219,
-    workload: 33_219,
-    editableDistinct: 29_613,
-    editableWorkload: 29_613,
+    distinct: 33_369,
+    workload: 33_369,
+    editableDistinct: 29_763,
+    editableWorkload: 29_763,
   },
   plan: {
-    distinct: 75_731,
-    workload: 75_731,
-    editableDistinct: 57_722,
-    editableWorkload: 57_722,
+    distinct: 75_881,
+    workload: 75_881,
+    editableDistinct: 57_872,
+    editableWorkload: 57_872,
   },
   implement: {
-    distinct: 85_508,
-    workload: 85_508,
-    editableDistinct: 68_075,
-    editableWorkload: 68_075,
+    distinct: 85_658,
+    workload: 85_658,
+    editableDistinct: 68_225,
+    editableWorkload: 68_225,
   },
 };
 

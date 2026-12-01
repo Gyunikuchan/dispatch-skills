@@ -1,10 +1,16 @@
+import type { Cost } from "../../lib/pricing.ts";
+import { formatCost } from "../../lib/pricing.ts";
+import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { defined } from "./defined.ts";
 import { measured, uncached } from "./diagnostics-gates.ts";
 import { CATEGORIES, DASH } from "./diagnostics-types.ts";
 import type {
   Category,
+  CountValue,
   Finding,
+  FindingSources,
   InvocationFacts,
+  RecordKind,
   ReviewFacts,
   RunFacts,
 } from "./diagnostics-types.ts";
@@ -21,7 +27,7 @@ const DIAGNOSTIC_THRESHOLDS = {
   stageTurnChurn: 120,
 } as const;
 
-const NON_REVIEW_STAGES = new Set([
+export const NON_REVIEW_STAGES = new Set([
   "spec",
   "design",
   "plan",
@@ -55,14 +61,39 @@ export const bySeverity = <T extends { category: Category }>(
     (a, b) => RANK.indexOf(a.category) - RANK.indexOf(b.category)
   );
 
-type AddFinding = (
-  source: string,
-  category: Category,
-  component: string,
-  evidence: string,
-  impact: string,
-  proposedFix: string
-) => void;
+/** Row ids a finding cites; `selectFindings` adds the run to each. */
+interface DraftSources {
+  agents?: readonly string[];
+  reviews?: readonly string[];
+  attempts?: readonly string[];
+  recordKind?: RecordKind;
+  omitted?: CountValue;
+}
+
+const exactCount = (value: number): CountValue => ({ state: "exact", value });
+
+type FindingDraft = Omit<Finding, "run" | "sources"> & {
+  sources: DraftSources;
+};
+
+type AddFinding = (draft: FindingDraft) => void;
+
+/** A labelled agent of a run: its non-review stages, turns and cost (`null` when it cannot be estimated). */
+export interface LabelledAgentFacts {
+  id: string;
+  dispatchRole: DispatchRole;
+  stages: readonly string[];
+  turns: CountValue;
+  cost: Cost | null;
+}
+
+/** The labelled agents, stage costs and no-label counts of a run, as the report tables print them. */
+export interface FindingInputs {
+  agents: readonly LabelledAgentFacts[];
+  stageCosts: ReadonlyMap<string, Cost | null>;
+  /** Distinct unlabelled identities per stage; `unmeasured` counts the records that may hide more. */
+  unlabelled: { byStage: ReadonlyMap<string, number>; unmeasured: number };
+}
 
 type MeteredInvocation = InvocationFacts & {
   usage: NonNullable<InvocationFacts["usage"]>;
@@ -90,12 +121,36 @@ const pluralSuffix = (word: string) =>
 export const plural = (n: number, word: string) =>
   `${n} ${word}${n === 1 ? "" : pluralSuffix(word)}`;
 
+/** The full review subject key (`review-<16 hex>`) of a phase key, or `undefined` when the key is not one. */
+export const reviewSubjectKey = (key: string | undefined) =>
+  key !== undefined && /^review-[a-f0-9]{16}$/u.test(key) ? key : undefined;
+
 export const phaseName = (run: RunFacts, key: string | undefined) => {
   const name = run.phases.find((p) => p.key === key)?.name ?? DASH;
+  const subject = reviewSubjectKey(key);
 
-  return key !== undefined && key !== "" && /^review-[a-f0-9]{16}$/u.test(key)
-    ? `${name} · subject ${key.slice(7)}`
-    : name;
+  return subject === undefined ? name : `${name} · ${subject}`;
+};
+
+/** The `reviews` source of a review key: the key cites its round rows only when it is a subject key. */
+const reviewSourcesOf = (key: string): DraftSources =>
+  reviewSubjectKey(key) === undefined
+    ? { omitted: exactCount(1) }
+    : { reviews: [key] };
+
+/** The invocation row's attempt id: its ordinal in the appendix, which prints every invocation row in order. */
+const attemptIdOf = (run: RunFacts, row: InvocationFacts) =>
+  String(run.invocations.indexOf(row) + 1);
+
+/** Turn text of a count value; a lower bound names its unmeasured records. */
+const turnsText = (count: CountValue) => {
+  if (count.state === "exact") {
+    return plural(count.value, "LLM turn");
+  }
+
+  return count.state === "lowerBound"
+    ? `≥${num(count.value)} (${num(count.unmeasured)} unmeasured) LLM turns`
+    : DASH;
 };
 
 export const sum = (values: readonly (number | undefined)[]) =>
@@ -180,6 +235,7 @@ const TOOL_MODULES: ToolModules = {
   "brief render": "brief",
   "brief explorer": "brief",
   "brief test-cleanup": "brief",
+  "brief orchestrator": "brief",
   "brief verifier": "brief",
   "brief fix-review-lite": "fix-review-lite",
   "check run": "check",
@@ -362,14 +418,16 @@ const h1Failures = (
       ? `, ${quotaRecoveries(items, run)} recovered by fallback`
       : "";
 
-    add(
-      "H1",
-      "correctness",
+    add({
+      source: "H1",
+      category: "correctness",
       component,
-      `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${recovery}${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
-      "Failed attempts delay the wave and trigger retries or cascade launches.",
-      fix
-    );
+      evidence: `\`${cls}\`: ${items.length} of ${plural(cli.length, "CLI attempt")} failed (${attempts})${recovery}${spent === undefined ? "" : `, ${formatDuration(spent)} of driver time`}.`,
+      impact:
+        "Failed attempts delay the wave and trigger retries or cascade launches.",
+      proposedFix: fix,
+      sources: { attempts: items.map((i) => attemptIdOf(run, i)) },
+    });
   }
 };
 
@@ -444,16 +502,17 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       cap
     );
 
-    add(
-      "H2",
-      "review-convergence",
-      "references/review-rules.md",
+    add({
+      source: "H2",
+      category: "review-convergence",
+      component: "references/review-rules.md",
       evidence,
-      "Each extra round adds voice launches and a host ruling turn.",
-      capReached
+      impact: "Each extra round adds voice launches and a host ruling turn.",
+      proposedFix: capReached
         ? "Follow the step-back procedure: record a step-back outcome, rewrite the churning units or re-author the artifact, or narrow scope."
-        : "Reject re-raised findings that cite no new code or requirement evidence by citing the earlier ruling."
-    );
+        : "Reject re-raised findings that cite no new code or requirement evidence by citing the earlier ruling.",
+      sources: reviewSourcesOf(key),
+    });
   }
 };
 
@@ -467,14 +526,17 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
       continue;
     }
 
-    add(
-      "H3",
-      "review-convergence",
-      "references/templates/review-prompt.md",
-      `${phaseName(run, r.phase)} round ${r.round}: ${r.rejected} of ${plural(all, "finding")} rejected (${pct(r.rejected / all)}).`,
-      "Rejected findings cost reviewer tokens and host ruling time without changing the artifact.",
-      "Read the rejection rulings; where reviewers misread scope or criteria, state that boundary in the artifact the prompt cites."
-    );
+    add({
+      source: "H3",
+      category: "review-convergence",
+      component: "references/templates/review-prompt.md",
+      evidence: `${phaseName(run, r.phase)} round ${r.round}: ${r.rejected} of ${plural(all, "finding")} rejected (${pct(r.rejected / all)}).`,
+      impact:
+        "Rejected findings cost reviewer tokens and host ruling time without changing the artifact.",
+      proposedFix:
+        "Read the rejection rulings; where reviewers misread scope or criteria, state that boundary in the artifact the prompt cites.",
+      sources: reviewSourcesOf(r.phase ?? ""),
+    });
   }
 };
 
@@ -498,14 +560,16 @@ const h4ProviderCache = (
       continue;
     }
 
-    add(
-      "H4",
-      "token-economy",
-      "scripts/toolkit/domain/prompt.ts",
-      `${provider}: cache read ${pct(share)} of input (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
-      "Uncached input is billed and processed in full on every launch.",
-      "Put stable content (rules, templates, shared context) before per-voice and per-round content so provider prompt caches hit."
-    );
+    add({
+      source: "H4",
+      category: "token-economy",
+      component: "scripts/toolkit/domain/prompt.ts",
+      evidence: `${provider}: cache read ${pct(share)} of input (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
+      impact: "Uncached input is billed and processed in full on every launch.",
+      proposedFix:
+        "Put stable content (rules, templates, shared context) before per-voice and per-round content so provider prompt caches hit.",
+      sources: { attempts: reporting.map((i) => attemptIdOf(run, i)) },
+    });
   }
 };
 
@@ -527,14 +591,17 @@ const h10HostCache = (run: RunFacts, add: AddFinding) => {
 
     const platform = run.hostUsage?.platform ?? "host";
 
-    add(
-      "H10",
-      "token-economy",
-      "SKILL.md",
-      `${platform} ${role}: cache-read share of non-write input ${pct(share)} (${num(cacheRead)} of ${num(total)} tokens).`,
-      "Low prompt-cache reuse forces the host or subagents to reprocess stable context at full input rates.",
-      "Keep stable repository context and skill rules ahead of changing task state to preserve prompt-cache prefixes."
-    );
+    add({
+      source: "H10",
+      category: "token-economy",
+      component: "SKILL.md",
+      evidence: `${platform} ${role}: cache-read share of non-write input ${pct(share)} (${num(cacheRead)} of ${num(total)} tokens).`,
+      impact:
+        "Low prompt-cache reuse forces the host or subagents to reprocess stable context at full input rates.",
+      proposedFix:
+        "Keep stable repository context and skill rules ahead of changing task state to preserve prompt-cache prefixes.",
+      sources: {},
+    });
   }
 };
 
@@ -563,9 +630,33 @@ const delegateStageOk = (dRows: readonly InvocationFacts[]) =>
       i.usage?.turns !== undefined
   );
 
+// NOTE: Rule 29 pins these texts: a turn count is an observation, and the fix is a check, not a verdict.
+const TURN_IMPACT =
+  "Turn count and estimated cost are stated as measured; they do not judge the work.";
+
+const TURN_FIX =
+  "Check first whether the task was large; tighten the brief or scope only when turns were repeated or unproductive.";
+
+const costText = (cost: Cost | null) =>
+  cost === null ? "unavailable" : formatCost(cost);
+
+/** A stage finding's omitted sources: the unlabelled identities of its stage, a lower bound while a record may hide more. */
+const unlabelledOmitted = (
+  inputs: FindingInputs,
+  stage: string
+): CountValue => {
+  const hidden = inputs.unlabelled.byStage.get(stage) ?? 0;
+  const { unmeasured } = inputs.unlabelled;
+
+  return unmeasured === 0
+    ? exactCount(hidden)
+    : { state: "lowerBound", value: hidden, unmeasured };
+};
+
 const h11StageChurn = (
   run: RunFacts,
   cli: readonly InvocationFacts[],
+  inputs: FindingInputs,
   add: AddFinding
 ) => {
   const T = DIAGNOSTIC_THRESHOLDS;
@@ -599,50 +690,66 @@ const h11StageChurn = (
       continue;
     }
 
-    add(
-      "H11",
-      "token-economy",
-      "SKILL.md",
-      `${stage}: ${plural(turns, "LLM turn")} across host, subagents, and session-measured delegates.`,
-      "High turn counts in one non-review stage multiply repeated context tokens and latency.",
-      "Split broad tasks into smaller increments or tighten explorer/writer scope before launching."
-    );
+    const turnCount: CountValue = { state: "exact", value: turns };
+    const cost = inputs.stageCosts.get(stage) ?? null;
+
+    add({
+      source: "H11",
+      category: "token-economy",
+      component: "SKILL.md",
+      evidence: `${stage}: ${turnsText(turnCount)} across host, subagents, and session-measured delegates; estimated cost ${costText(cost)}.`,
+      impact: TURN_IMPACT,
+      proposedFix: TURN_FIX,
+      kind: "stage-turns",
+      stage,
+      turns: turnCount,
+      cost,
+      sources: {
+        agents: inputs.agents
+          .filter((agent) => agent.stages.includes(stage))
+          .map((agent) => agent.id),
+        attempts: dRows.map((i) => attemptIdOf(run, i)),
+        omitted: unlabelledOmitted(inputs, stage),
+      },
+    });
   }
+};
 
-  for (const [agent, items] of groups(
-    (run.hostUsage?.responses ?? []).filter(
-      (r) => NON_REVIEW_STAGES.has(r.stage) && r.agent !== undefined
-    ),
-    (r) => defined(r.agent)
-  )) {
-    const complete =
-      !run.hostUsage?.unavailable &&
-      items.every(
-        (r) =>
-          r.coverage === "complete" &&
-          r.observed !== undefined &&
-          !Object.keys(run.hostUsage?.notes?.[r.role] ?? {}).length &&
-          !Object.keys(run.hostUsage?.notes?.host ?? {}).length
-      );
+// Reviewer and child-orchestrator agents run their own review or increment budgets; their turns are not one worker's churn.
+const TURN_FINDING_ROLES: ReadonlySet<DispatchRole> = new Set([
+  "explorer",
+  "utility",
+  "writer",
+  "unknown",
+]);
 
-    if (!complete) {
+const h11AgentChurn = (inputs: FindingInputs, add: AddFinding) => {
+  const T = DIAGNOSTIC_THRESHOLDS;
+
+  for (const agent of inputs.agents) {
+    const { turns } = agent;
+
+    if (
+      !TURN_FINDING_ROLES.has(agent.dispatchRole) ||
+      (turns.state !== "exact" && turns.state !== "lowerBound") ||
+      turns.value < T.singleAgentTurnChurn
+    ) {
       continue;
     }
 
-    const turns = sum(items.map((r) => r.observed)) ?? 0;
-
-    if (turns < T.singleAgentTurnChurn) {
-      continue;
-    }
-
-    add(
-      "H11",
-      "token-economy",
-      "SKILL.md",
-      `${agent} (${defined(items[0]).role}): ${plural(turns, "LLM turn")} across non-review stages.`,
-      "One agent accumulated excessive round-trips, multiplying repeated input tokens.",
-      "Tighten the agent brief and turn budget, or delegate focused sub-tasks."
-    );
+    add({
+      source: "H11",
+      category: "token-economy",
+      component: "SKILL.md",
+      evidence: `${agent.id} (${agent.dispatchRole}): ${turnsText(turns)} across non-review stages; estimated cost ${costText(agent.cost)}.`,
+      impact: TURN_IMPACT,
+      proposedFix: TURN_FIX,
+      kind: "agent-turns",
+      dispatchRole: agent.dispatchRole,
+      turns,
+      cost: agent.cost,
+      sources: { agents: [agent.id] },
+    });
   }
 };
 
@@ -679,14 +786,17 @@ const h5DominantInvocation = (
     return;
   }
 
-  add(
-    "H5",
-    "token-economy",
-    "scripts/toolkit/prompts.ts",
-    `${top.provider} ${top.model} in ${phaseName(run, top.phase)}: ${num(n)} of ${num(all)} measured uncached tokens (${pct(n / all)}).`,
-    "One invocation dominates token spend; its own repository exploration likely drives most of it.",
-    "Lower that slot's turn budget or effort, or assign it a cheaper model."
-  );
+  add({
+    source: "H5",
+    category: "token-economy",
+    component: "scripts/toolkit/prompts.ts",
+    evidence: `${top.provider} ${top.model} in ${phaseName(run, top.phase)}: ${num(n)} of ${num(all)} measured uncached tokens (${pct(n / all)}).`,
+    impact:
+      "One invocation dominates token spend; its own repository exploration likely drives most of it.",
+    proposedFix:
+      "Lower that slot's turn budget or effort, or assign it a cheaper model.",
+    sources: { attempts: [attemptIdOf(run, top)] },
+  });
 };
 
 const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
@@ -699,14 +809,16 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
     (item) =>
       `scripts/toolkit/${TOOL_MODULES[`${item.tool} ${item.action}`] ?? "cli"}.ts`
   )) {
-    add(
-      "H8",
-      "correctness",
+    add({
+      source: "H8",
+      category: "correctness",
       component,
-      `${plural(items.length, "toolkit operation")} rejected (${tally(items.map(rejection))}).`,
-      "Rejected operations can require another host turn.",
-      "Return the allowed input shape and current preconditions with the rejection."
-    );
+      evidence: `${plural(items.length, "toolkit operation")} rejected (${tally(items.map(rejection))}).`,
+      impact: "Rejected operations can require another host turn.",
+      proposedFix:
+        "Return the allowed input shape and current preconditions with the rejection.",
+      sources: { recordKind: "toolkit refusals" },
+    });
   }
 };
 
@@ -718,32 +830,56 @@ const h9Relaunches = (run: RunFacts, add: AddFinding) => {
     return;
   }
 
-  add(
-    "H9",
-    "correctness",
-    "scripts/toolkit/brief.ts",
-    `${plural(relaunches, "writer relaunch")}; rework evidence, cause unavailable.`,
-    "Additional launches repeat context and may repeat verification.",
-    "Read the writer launch reports at `.state/briefs/<task>-<launch>.report.md` for the relaunch cause."
-  );
+  add({
+    source: "H9",
+    category: "correctness",
+    component: "scripts/toolkit/brief.ts",
+    evidence: `${plural(relaunches, "writer relaunch")}; rework evidence, cause unavailable.`,
+    impact: "Additional launches repeat context and may repeat verification.",
+    proposedFix:
+      "Read the writer launch reports at `.state/briefs/<task>-<launch>.report.md` for the relaunch cause.",
+    sources: { recordKind: "writer launches" },
+  });
 };
 
-/** Deterministic findings (H1–H5, H8, H9) for one run, in severity order. */
+const listedSources = (
+  {
+    agents = [],
+    reviews = [],
+    attempts = [],
+    recordKind,
+    omitted = exactCount(0),
+  }: DraftSources,
+  run: number
+): FindingSources => {
+  const listed = {
+    state: "listed" as const,
+    agents: agents.map((id) => ({ run, id })),
+    reviews: reviews.map((id) => ({ run, id })),
+    attempts: attempts.map((id) => ({ run, id })),
+  };
+
+  // NOTE: `recordKind` sits between `attempts` and `omitted` in the JSON key order, so both shapes are built in place.
+  return recordKind === undefined
+    ? { ...listed, omitted }
+    : { ...listed, recordKind, omitted };
+};
+
+/** Deterministic findings (H1–H5, H8–H11) for one run, in severity order; `runNumber` qualifies each cited row. */
 export const selectFindings = (
   run: RunFacts,
-  formatDuration: (ms: number | undefined) => string
-) => {
+  formatDuration: (ms: number | undefined) => string,
+  inputs: FindingInputs,
+  runNumber = 1
+): Finding[] => {
   const out: Finding[] = [];
 
-  const add: AddFinding = (
-    source,
-    category,
-    component,
-    evidence,
-    impact,
-    proposedFix
-  ) => {
-    out.push({ source, category, component, evidence, impact, proposedFix });
+  const add: AddFinding = ({ sources, ...finding }) => {
+    out.push({
+      ...finding,
+      run: runNumber,
+      sources: listedSources(sources, runNumber),
+    });
   };
 
   // Quota-store skips never launch, so they cost no driver time and are not attempts.
@@ -755,7 +891,8 @@ export const selectFindings = (
   h3Rejections(run, add);
   h4ProviderCache(run, metered, add);
   h10HostCache(run, add);
-  h11StageChurn(run, cli, add);
+  h11StageChurn(run, cli, inputs, add);
+  h11AgentChurn(inputs, add);
   h5DominantInvocation(run, metered, add);
   h8RejectedTools(run, add);
   h9Relaunches(run, add);

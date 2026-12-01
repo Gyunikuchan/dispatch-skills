@@ -10,6 +10,7 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
 import {
   arrayOf,
   defined,
+  isNumber,
   isString,
   maybe,
   narrow,
@@ -262,6 +263,23 @@ test("diagnostics stay observational across CLI recovery and report completion",
     assert.ok(
       completeValue.statuses.some((status) => status.criterion === "contract")
     );
+
+    const diagnosticsRender = f.spawned(["diagnostics", "render"], entry, env);
+
+    assert.equal(
+      diagnosticsRender.status,
+      0,
+      diagnosticsRender.stderr + diagnosticsRender.stdout
+    );
+
+    const machineReadable = narrow(
+      parseJson(
+        fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
+      ),
+      objectWith({ schemaVersion: isNumber })
+    );
+
+    assert.equal(machineReadable.schemaVersion, 1);
 
     const pairs = parsePairs({
       pairs: [

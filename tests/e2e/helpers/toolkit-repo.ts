@@ -284,6 +284,7 @@ export const toolkitRepo = async (
       "ask run",
       "brief render",
       "brief explorer",
+      "brief orchestrator",
       "brief test-cleanup",
       "brief verifier",
       "brief fix-review-lite",

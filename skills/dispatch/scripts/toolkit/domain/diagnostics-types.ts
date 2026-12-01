@@ -1,4 +1,9 @@
 import type { JsonObject } from "../../lib/integrity.ts";
+import type { Cost } from "../../lib/pricing.ts";
+import type {
+  DispatchRole,
+  LaunchRecord,
+} from "../../lib/usage/dispatch-role.ts";
 import type {
   CopilotActor,
   CopilotEvidence,
@@ -141,6 +146,8 @@ export const completeDelegateResponses = (invocation: InvocationResponses) => {
 };
 
 export interface InvocationFacts {
+  dispatchRole?: DispatchRole;
+  agentsDropped?: boolean;
   phase: string;
   provider: string;
   model: string;
@@ -288,6 +295,7 @@ export interface RecoveryExecution {
 }
 
 export interface RunFacts {
+  launches?: LaunchRecord[];
   recoverySelection?: RecoverySelection;
   recoveryExecution?: RecoveryExecution;
   recoverySelections?: (RecoverySelection & { ref: string })[];
@@ -382,7 +390,28 @@ export interface RetroObservation {
   proposedFix: string;
 }
 
-/** `source` is a heuristic id (`H1`…) or `retro`. */
+/** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
+export type RecordKind = "toolkit refusals" | "writer launches";
+
+/** One cited row: its run and its id, as two fields. */
+export interface SourceRef {
+  run: number;
+  id: string;
+}
+
+/** `notRecorded` is a retro finding; `listed` cites rows and counts the cited rows the report does not print. */
+export type FindingSources =
+  | { state: "notRecorded" }
+  | {
+      state: "listed";
+      agents: SourceRef[];
+      reviews: SourceRef[];
+      attempts: SourceRef[];
+      recordKind?: RecordKind;
+      omitted: CountValue;
+    };
+
+/** `source` is a heuristic id (`H1`…) or `retro`. `cost` is `null` when it cannot be estimated. */
 export interface Finding {
   source: string;
   run?: number;
@@ -392,6 +421,12 @@ export interface Finding {
   evidence: string;
   impact: string;
   proposedFix: string;
+  sources: FindingSources;
+  kind?: "stage-turns" | "agent-turns";
+  stage?: string;
+  dispatchRole?: DispatchRole;
+  turns?: CountValue;
+  cost?: Cost | null;
 }
 
 // NOTE: 1640 leaves room for the grounding token-source rule in references/diagnostics.md.
@@ -400,6 +435,17 @@ export const DIAGNOSTIC_LIMITS = {
   fieldBytes: 512,
   reportBytes: 131_072,
   instructionBytes: 1640,
+} as const;
+
+// NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.
+export const LIST_CAPS = {
+  groundingRows: 20,
+  roundsPastCapLines: 8,
+  fixChoiceLines: 8,
+  stepBackLines: 8,
+  entriesPerLine: 16,
+  hosts: 16,
+  osValues: 8,
 } as const;
 
 const files = (dir: string, names: readonly string[], ext: string) =>
@@ -417,12 +463,12 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   ...files("references/verbs", ["ask","design","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
   ...files("scripts/lib", ["canonical-markdown","cli","config","fs-ext","integrity","node-fs-ext","opencode-db","platform","pricing","quota-store","session-paths","session"], ".ts"),
-  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","index","opencode","read","rows"], ".ts"),
+  ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
   "scripts/package.json",
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
   ...files("scripts/providers", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","probe","process-policy","response","runner","session-usage","types"], ".ts"),
   ...files("scripts/toolkit", ["artifacts","ask","brief","caller-sync","check","cli","confirmations","contracts","coverage","deliver","diagnostics-capture","diagnostics","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","status","types","verifier-lanes","walkthrough","writers"], ".ts"),
-  ...files("scripts/toolkit/domain", ["blocker","citations","context","criterion-id","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-render","diagnostics-types","diagnostics","document-lint","fix-review-lite","markdown-structure","plan-graph","plan-lint","plan-parse","plan","prompt","report","sanitize","severity","spec","stable-value","types"], ".ts"),
+  ...files("scripts/toolkit/domain", ["blocker","citations","context","criterion-id","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-render","diagnostics-types","diagnostics","document-lint","fix-review-lite","markdown-structure","plan-graph","plan-lint","plan-parse","plan","prompt","report","sanitize","severity","spec","stable-value","types"], ".ts"),
   ...files("scripts/toolkit/fanout", ["native","state","voice","wave"], ".ts"),
   // END GENERATED: diagnostic components
 ]);
@@ -438,3 +484,266 @@ export type CountValue =
   | { state: "lowerBound"; value: number; unmeasured: number }
   | { state: "unavailable" }
   | { state: "notApplicable" };
+
+/** A labelled agent of a run: its Dispatch role, and its cost where every counted record is priced. */
+export interface AgentRow {
+  run: number;
+  id: string;
+  dispatchRole: DispatchRole;
+  cost?: Cost;
+}
+
+/** The count each list cap omitted from the printed text; `0` when the text prints the whole list. */
+export interface ListOmitted {
+  groundingRows: number;
+  roundsPastCapLines: number;
+  fixChoiceLines: number;
+  stepBackLines: number;
+  hosts: number;
+  osValues: number;
+}
+
+/** A cache cell: a share of its total, `partial` when an unmeasured unit lies inside the total. */
+export type RatioValue =
+  | { state: "exact"; value: number; partial: boolean }
+  | { state: "unavailable" }
+  | { state: "notApplicable" };
+
+/** A cost cell: the priced range, or `unavailable` where the cell prints `—`. */
+export type CostValue =
+  | { low: number; high: number }
+  | { state: "unavailable" };
+
+/** The values of one row of the Role or Stage table; each field is the value its cell formats. */
+export interface TurnRowValues {
+  /** The printed integer percentage of the Share cell. */
+  share: CountValue;
+  cost: CostValue;
+  tokens: CountValue;
+  cacheHit: RatioValue;
+  userTurns: CountValue;
+  llmTurns: CountValue;
+  toolCalls: CountValue;
+  toolTurns: CountValue;
+}
+
+/** The counts of a Role row's Coverage cell: usage groups (host and subagent rows), unpriced units and, on the delegate row, launches by usage source. */
+export interface RoleCoverageValues {
+  usageGroups: CountValue;
+  unpricedUnits: number;
+  sources: Record<string, number> | { state: "notApplicable" };
+}
+
+export interface RoleRowValues extends TurnRowValues {
+  role: string;
+  label: string;
+  cacheReadShare: RatioValue;
+  coverage: RoleCoverageValues;
+  /** The Coverage cell's `limited` marker: a subagent turn count taken from Codex token-count events. */
+  limited: boolean;
+}
+
+export interface StageRowValues extends TurnRowValues {
+  stage: string;
+  limited: boolean;
+}
+
+/** One invocation row of the appendix; `id` is its Attempt id, the ordinal in print order within its run. */
+export interface InvocationRowValues {
+  run: number;
+  id: string;
+  phase: string;
+  provider: string;
+  model: string;
+  effort: string | null;
+  durationMs: CountValue;
+  outcome: string;
+}
+
+/** One listed cost driver; `share` is the printed integer percentage of the driver's basis. */
+export interface CostDriverValues {
+  stage: string;
+  platform: string;
+  role: string;
+  model: string;
+  effort: string;
+  configured: boolean;
+  cost: CostValue;
+  share: CountValue;
+  tokens: CountValue;
+  cacheHit: RatioValue;
+  llmTurns: CountValue;
+}
+
+/** An agent row with its values; `cost` is present only where every counted record is priced. */
+export interface AgentRowValues {
+  run: number;
+  id: string;
+  dispatchRole: DispatchRole;
+  cost?: CostValue;
+}
+
+/** One row of the agent table: the group's counts and response totals, as its cells print them. `agent` is null for an unlabelled group. */
+export interface AgentResponseRowValues {
+  stage: string;
+  role: string;
+  basis: string;
+  agent: string | null;
+  dispatchRole: DispatchRole;
+  observed: CountValue;
+  coverage: string;
+  matchedObserved: CountValue;
+  matchedUncachedInput: CountValue;
+  uncachedInputPerResponse: number | null;
+  toolCalls: CountValue;
+  toolTurns: CountValue;
+}
+
+/** A finding with its values; `code` is the heuristic id, or the retro observation id. */
+export interface FindingValues {
+  code: string;
+  source: string;
+  run?: number;
+  id?: string;
+  category: Category;
+  component: string;
+  evidence: string;
+  impact: string;
+  proposedFix: string;
+  sources: FindingSources;
+  kind?: "stage-turns" | "agent-turns";
+  stage?: string;
+  dispatchRole?: DispatchRole;
+  turns?: CountValue;
+  cost?: CostValue;
+}
+
+/** The Summary section: the value of each number its bullets print. `limited` marks the turn and tool cells that print `(limited)`. */
+export interface SummaryValues {
+  runs: number;
+  /** Milliseconds; a lower bound counts the runs with no closed span as `unmeasured`. */
+  captureSpanMs: CountValue;
+  toolkitMs: number | null;
+  cost: CostValue;
+  costPartial: boolean;
+  priced: number;
+  unpriced: number;
+  cacheHit: RatioValue;
+  limited: boolean;
+  userTurns: CountValue;
+  llmTurns: CountValue;
+  toolCalls: CountValue;
+  toolTurns: CountValue;
+  toolkitCalls: CountValue;
+  subagents: CountValue;
+  maxSubagentDepth: CountValue;
+  waste: {
+    cost: CostValue;
+    costPartial: boolean;
+    share: RatioValue;
+    sharePartial: boolean;
+  };
+  recovery: {
+    extraLaunches: CountValue;
+    supersededLaunches: CountValue;
+    nudges: CountValue;
+    wrapUps: CountValue;
+    writerRelaunches: CountValue;
+  };
+}
+
+/** One round row of the review-health table. `wallMs` is the round's span; `cliOnly` marks a span that excludes native rounds. */
+export interface ReviewRoundRowValues {
+  run: number;
+  review: string;
+  round: number;
+  totalRounds: number;
+  wallMs: number | null;
+  cliOnly: boolean;
+  hostTurns: CountValue;
+  reviewerTurns: CountValue;
+  accepted: CountValue;
+  rejected: CountValue;
+  recurring: CountValue;
+}
+
+/** One row of the responder-yield table. */
+export interface ReviewYieldRowValues {
+  provider: string;
+  model: string;
+  raised: { MUST: number; SHOULD: number; CONSIDER: number };
+  fixInduced: number;
+  accepted: number;
+  rejected: number;
+  duplicate: number;
+  cost: CostValue | { state: "notApplicable" };
+  /** The `partial` suffix of the Cost and Cost / accepted cells; set only on a priced row. */
+  costPartial: boolean;
+  /** `notApplicable` on a tool row and on a row with no accepted finding; the cell prints `0 accepted` when `accepted` is 0, else `n/a`. */
+  costPerAccepted: CostValue | { state: "notApplicable" };
+  priorLaunchesExcluded: number;
+}
+
+/** One `Rounds past cap` line; `omittedEntries` is the entry cap's count for that line. */
+export interface PastCapRowValues {
+  run: number;
+  review: string;
+  cap: number;
+  rounds: { round: number; cause: string }[];
+  omittedEntries: number;
+}
+
+/** One `Fix choices` or `Step-backs` line; `omittedEntries` is the entry cap's count of a Step-backs line. */
+export type ReviewChoiceRowValues =
+  | {
+      kind: "fix";
+      run: number;
+      review: string;
+      proposed: number;
+      alternative: number;
+    }
+  | {
+      kind: "step-backs";
+      run: number;
+      review: string;
+      steps: { round: number; outcome: string }[];
+      omittedEntries: number;
+    };
+
+/** The Review health section; the row lists hold the rows the fold kept. */
+export interface ReviewHealthValues {
+  reviews: number;
+  rounds: number;
+  hostTurns: CountValue;
+  reviewerTurns: CountValue;
+  roundRows: ReviewRoundRowValues[];
+  yields: ReviewYieldRowValues[];
+  pastCap: PastCapRowValues[];
+  choices: ReviewChoiceRowValues[];
+}
+
+/** The compacted report model that `renderDiagnostics` returns beside the text: the values the text prints, after the fold. */
+export type ReportModel =
+  | {
+      truncated: false;
+      summary: SummaryValues;
+      reviewHealth: ReviewHealthValues;
+      roles: RoleRowValues[];
+      stages: StageRowValues[];
+      costDrivers: CostDriverValues[];
+      agents: {
+        rows: AgentRowValues[];
+        noLabel: CountValue;
+        responseRows: AgentResponseRowValues[];
+      };
+      findings: FindingValues[];
+      invocations: InvocationRowValues[];
+      omitted: ListOmitted & {
+        findings: number;
+        // The `N more` row of the cost-driver table: its drivers, and how many of them are unpriced.
+        costDrivers: number;
+        costDriversUnpriced: number;
+        tableRows: Partial<Record<string, number>>;
+      };
+    }
+  | { truncated: true };

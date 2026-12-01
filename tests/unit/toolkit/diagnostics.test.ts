@@ -37,7 +37,7 @@ import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-storage.ts";
 import { defined } from "../../helpers/guards.ts";
 import { memoryFs } from "../lib/usage/helpers/memory-fs.ts";
-import { narrow, text } from "./helpers/json.ts";
+import { listOf, narrow, optional, text, withFields } from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const requestForLog = (logPath: string) => {
@@ -70,6 +70,13 @@ const readCapture = (file: string) => {
 
   return captured;
 };
+
+const launchEntry = withFields({ role: text, file: text });
+
+/** The launch records a capture holds; undefined when it holds none. */
+const launchesOf = (capture: unknown) =>
+  narrow(capture, withFields({ launches: optional(listOf(launchEntry)) }))
+    .launches;
 
 const isoTime = (ms: number) => new Date(ms).toISOString();
 
@@ -324,6 +331,25 @@ test("Copilot native replacement clears primary effort in persistence and saved 
     const capture = readCapture(path.join(directory, defined(file)));
     assert.ok(Array.isArray(capture["invocations"]));
     const invocations: unknown[] = capture["invocations"];
+
+    // The primary's native prompt and the reserve's replacement prompt are each a reviewer launch.
+    const launchedFiles = launchesOf(capture)
+      ?.map((launch) => launch.file)
+      .toSorted();
+
+    assert.deepEqual(
+      launchedFiles,
+      [pending, replacement]
+        .map((outcome) =>
+          launchDigest(
+            path
+              .relative(f.session, outcome.promptPath)
+              .split(path.sep)
+              .join("/")
+          )
+        )
+        .toSorted()
+    );
 
     const native = invocations.find(
       (invocation) => isRecord(invocation) && invocation["surface"] === "native"
@@ -1584,7 +1610,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
     assert.match(report, /code review/u);
     assert.match(report, /plan review/u);
-    assert.match(report, /subject [a-f0-9]{16}/u);
+    assert.match(report, /review-[a-f0-9]{16}/u);
     assert.match(report, /unknown historical/u);
 
     for (let i = 0; i < files.length; i += 1) {
@@ -2090,8 +2116,8 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
     );
 
     assert.deepEqual(pastCapLines(report), [
-      `- Rounds past cap: subject ${alphaKey.slice(7)} (cap 2): R3 fix-induced, R4 coverage, R5 unknown-origin, R6 unrecorded`,
-      `- Rounds past cap: subject ${betaKey.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
+      `- Rounds past cap: review-${alphaKey.slice(7)} (cap 2): R3 fix-induced, R4 coverage, R5 unknown-origin, R6 unrecorded`,
+      `- Rounds past cap: review-${betaKey.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
     ]);
   } finally {
     fixture.cleanup();
@@ -2186,7 +2212,7 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
         fs.readFileSync(writeDiagnostics(fixture.session, facts), "utf-8")
       ),
       [
-        `- Rounds past cap: subject ${key.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
+        `- Rounds past cap: review-${key.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
       ]
     );
   } finally {
@@ -4809,6 +4835,263 @@ test("H11 stage churn fires at 120 non-review turns and stays silent at 119", ()
   assert.equal(stageChurnFindingsAt(60).length, 1);
 });
 
+const turnPricer = () =>
+  resolvePricing(
+    { asOf: "2026-11-24", source: [], models: {} },
+    { "claude-haiku-5": { rates: { input: 1_000_000, output: 1_000_000 } } }
+  );
+
+type HeuristicRun = Parameters<typeof heuristics>[0];
+
+type HostResponse = NonNullable<
+  NonNullable<HeuristicRun["hostUsage"]>["responses"]
+>[number];
+
+const turnResponse = (
+  agent: string,
+  overrides: Partial<HostResponse> = {}
+): HostResponse => ({
+  stage: "plan",
+  role: "subagent",
+  agent,
+  basis: "claude-assistant-message",
+  coverage: "complete",
+  observed: 60,
+  ...overrides,
+});
+
+const turnRun = (
+  responses: HostResponse[],
+  overrides: Partial<NonNullable<HeuristicRun["hostUsage"]>> = {}
+): HeuristicRun => ({
+  phases: [{ key: "plan", name: "plan" }],
+  reviews: [],
+  invocations: [],
+  hostUsage: { platform: "claude", rows: [], responses, ...overrides },
+});
+
+const agentTurnFindings = (
+  responses: HostResponse[],
+  pricer?: ReturnType<typeof turnPricer>
+) =>
+  heuristics(turnRun(responses), pricer).filter(
+    (f) => f.source === "H11" && f.kind === "agent-turns"
+  );
+
+test("turn-count finding: explorer, utility, writer and unknown agents over the threshold are named with their role", () => {
+  const findings = agentTurnFindings([
+    turnResponse("subagent-1", { dispatchRole: "explorer" }),
+    turnResponse("subagent-2", { dispatchRole: "utility" }),
+    turnResponse("subagent-3", { dispatchRole: "writer" }),
+    turnResponse("subagent-4", { dispatchRole: "unknown" }),
+    turnResponse("subagent-5"),
+  ]);
+
+  assert.deepEqual(
+    findings.map((f) => f.dispatchRole),
+    ["explorer", "utility", "writer", "unknown", "unknown"]
+  );
+  assert.equal(
+    findings[0]?.evidence,
+    "subagent-1 (explorer): 60 LLM turns across non-review stages; estimated cost unavailable."
+  );
+});
+
+test("turn-count finding: reviewer and child-orchestrator agents over the threshold are not named", () => {
+  assert.deepEqual(
+    agentTurnFindings([
+      turnResponse("subagent-1", { dispatchRole: "reviewer" }),
+      turnResponse("subagent-2", { dispatchRole: "child-orchestrator" }),
+    ]),
+    []
+  );
+});
+
+test("turn-count finding: a labelled subagent of a delegate over the threshold is named with an unavailable cost", () => {
+  const run: HeuristicRun = {
+    phases: [{ key: "build", name: "implementation" }],
+    reviews: [],
+    invocations: [
+      {
+        phase: "build",
+        provider: "codex",
+        model: "m",
+        surface: "cli",
+        launched: true,
+        outcome: "ok",
+        usageSource: "session",
+        responses: [
+          {
+            stage: "implementation",
+            role: "subagent",
+            agent: "delegate-child-0000000000000001",
+            basis: "codex-token-count",
+            coverage: "complete",
+            observed: 60,
+          },
+        ],
+      },
+    ],
+  };
+
+  const turnFinding = heuristics(run, turnPricer()).find(
+    (f) => f.kind === "agent-turns"
+  );
+
+  assert.equal(
+    turnFinding?.evidence,
+    "delegate-child-1 (unknown): 60 LLM turns across non-review stages; estimated cost unavailable."
+  );
+  assert.equal(turnFinding?.sources.state, "listed");
+});
+
+test("turn-count finding: a partial record at the threshold is a lower bound with its unmeasured count", () => {
+  const [turnFinding] = agentTurnFindings([
+    turnResponse("subagent-1", { observed: 50 }),
+    turnResponse("subagent-1", { coverage: "partial", observed: 10 }),
+  ]);
+
+  assert.deepEqual(turnFinding?.turns, {
+    state: "lowerBound",
+    value: 60,
+    unmeasured: 1,
+  });
+  assert.match(
+    defined(turnFinding).evidence,
+    /^subagent-1 \(unknown\): ≥60 \(1 unmeasured\) LLM turns across non-review stages; estimated cost unavailable\.$/u
+  );
+});
+
+test("turn-count finding: an agent with no measured record gives no finding", () => {
+  // The unmeasured record omits observed, the same as an absent count.
+  const { observed: _observed, ...unmeasured } = turnResponse("subagent-1", {
+    coverage: "partial",
+  });
+
+  assert.deepEqual(agentTurnFindings([unmeasured]), []);
+});
+
+test("turn-count finding: the stage finding counts a child orchestrator's turns and states the stage cost", () => {
+  const findings = heuristics(
+    turnRun(
+      [
+        turnResponse("subagent-1", {
+          stage: "implementation",
+          dispatchRole: "child-orchestrator",
+          observed: 120,
+        }),
+      ],
+      {
+        rows: [
+          {
+            stage: "implementation",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 100,
+            output: 10,
+            turns: 120,
+          },
+        ],
+      }
+    ),
+    turnPricer()
+  ).filter((f) => f.source === "H11");
+
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0]?.kind, "stage-turns");
+  assert.equal(findings[0]?.stage, "implementation");
+  assert.equal(
+    findings[0]?.evidence,
+    "implementation: 120 LLM turns across host, subagents, and session-measured delegates; estimated cost unavailable."
+  );
+});
+
+test("turn-count finding: agent and stage findings print the pinned impact and proposed fix", () => {
+  const [agent] = agentTurnFindings([turnResponse("subagent-1")]);
+
+  const stage = heuristics(
+    turnRun([], {
+      rows: [
+        {
+          stage: "plan",
+          role: "host",
+          model: "m",
+          effort: null,
+          input: 100,
+          output: 10,
+          turns: 130,
+        },
+      ],
+    })
+  ).find((f) => f.kind === "stage-turns");
+
+  for (const turnFinding of [agent, stage]) {
+    assert.equal(
+      turnFinding?.impact,
+      "Turn count and estimated cost are stated as measured; they do not judge the work."
+    );
+    assert.equal(
+      turnFinding?.proposedFix,
+      "Check first whether the task was large; tighten the brief or scope only when turns were repeated or unproductive."
+    );
+  }
+});
+
+test("turn-count finding: an agent beyond the label cap is never named", () => {
+  const findings = agentTurnFindings(
+    Array.from({ length: 33 }, (_, index) =>
+      turnResponse(`subagent-${index + 1}`)
+    )
+  );
+
+  assert.equal(findings.length, 32);
+  assert.ok(
+    findings.every((f) => !f.evidence.includes("subagent-33 ")),
+    "the thirty-third identity has no label and must not be named"
+  );
+});
+
+test("turn-count finding: a priced agent states its estimated cost", () => {
+  const [turnFinding] = agentTurnFindings(
+    [
+      turnResponse("subagent-1", {
+        models: { "claude-haiku-5": { input: 1_000_000, output: 1_000_000 } },
+      }),
+    ],
+    turnPricer()
+  );
+
+  assert.match(
+    defined(turnFinding).evidence,
+    /^subagent-1 \(unknown\): 60 LLM turns across non-review stages; estimated cost ~\$.+\.$/u
+  );
+});
+
+test("turn-count finding: a stage whose rows are priced states its estimated cost", () => {
+  const turnFinding = heuristics(
+    turnRun([], {
+      rows: [
+        {
+          stage: "implementation",
+          role: "host",
+          model: "claude-haiku-5",
+          effort: null,
+          input: 1_000_000,
+          output: 1_000_000,
+          turns: 120,
+        },
+      ],
+    }),
+    turnPricer()
+  ).find((f) => f.kind === "stage-turns");
+
+  assert.match(
+    defined(turnFinding).evidence,
+    /^implementation: 120 LLM turns across host, subagents, and session-measured delegates; estimated cost ~\$.+\.$/u
+  );
+});
+
 test("keeps bounded recovery facts and strips raw text and locators", () => {
   const ref = "01234567-89ab-4def-8123-0123456789ab";
   const base = { phases: [], invocations: [], reviews: [] };
@@ -4932,7 +5215,7 @@ test("review choices count the latest fix choice per finding and list every step
 
     assert.match(
       fs.readFileSync(writeDiagnostics(fixture.session, facts), "utf-8"),
-      /- Fix choices: subject .*: 1 proposed, 2 alternative\n- Step-backs: subject .*: R2 patch, R1 rewrite, R2 patch/u
+      /- Fix choices: review-.*: 1 proposed, 2 alternative\n- Step-backs: review-.*: R2 patch, R1 rewrite, R2 patch/u
     );
   } finally {
     fixture.cleanup();
@@ -5662,4 +5945,474 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
     single.cleanup();
     repeated.cleanup();
   }
+});
+
+const launchDigest = (relativePath: string) =>
+  crypto.createHash("sha256").update(relativePath).digest("hex").slice(0, 16);
+
+const onlyCapture = (session: string) => {
+  const directory = path.join(session, ".state", "diagnostics");
+  const [file] = fs.readdirSync(directory);
+
+  return readCapture(path.join(directory, defined(file)));
+};
+
+test("launch record: a capture stores the role and a digest of each launched file", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    f.deps.skillRoot = skill;
+
+    const observer = defined(
+      observeTool(f.session, "brief", "explorer", undefined, f.deps)
+    );
+
+    observer.deps.launch?.(
+      "explorer",
+      path.join(f.session, ".state", "briefs", "explorer-1.md")
+    );
+    observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+
+    assert.deepEqual(onlyCapture(f.session)["launches"], [
+      { role: "explorer", file: launchDigest(".state/briefs/explorer-1.md") },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("launch record: a disabled capture opens no observer and writes no record", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
+    f.deps.skillRoot = skill;
+
+    assert.equal(
+      observeTool(f.session, "brief", "explorer", undefined, f.deps),
+      undefined
+    );
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state", "diagnostics")),
+      false
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("launch record: the allowlist drops a role outside the launch roles or a malformed digest and bounds the list at 256", () => {
+  const valid = Array.from({ length: 300 }, (_, index) => ({
+    role: "utility",
+    file: index.toString(16).padStart(16, "0"),
+  }));
+
+  const facts = sanitizeFacts({
+    phases: [],
+    invocations: [],
+    reviews: [],
+    launches: [
+      { role: "explorer", file: "9f2c41d07ab3e655" },
+      { role: "delegate", file: "9f2c41d07ab3e655" },
+      { role: "writer", file: "9f2c41d07ab3e65" },
+      { role: "reviewer", file: "zzzzzzzzzzzzzzzz" },
+      ...valid,
+    ],
+  });
+
+  assert.deepEqual(facts.launches?.[0], {
+    role: "explorer",
+    file: "9f2c41d07ab3e655",
+  });
+  assert.equal(facts.launches?.length, 256);
+  assert.ok(
+    facts.launches?.every((launch): boolean => {
+      const role: string = launch.role;
+
+      return role !== "delegate";
+    })
+  );
+});
+
+test("launch record: review run and ask run invocations hold the reviewer dispatch role", async () => {
+  for (const [tool, kind] of [
+    ["review", "code"],
+    ["ask", undefined],
+  ] as const) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const skill = path.join(f.root, "skill");
+      fs.mkdirSync(skill);
+      writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+      f.deps.skillRoot = skill;
+      f.deps.hostUsageFs = memoryFs({});
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve({
+          outcome: {
+            status: "ok",
+            text: "answer",
+            sessionId: null,
+            resume: null,
+          },
+          invocations: [
+            {
+              provider: "claude",
+              model: null,
+              mode: "cli",
+              effort: null,
+              launched: true,
+              outcome: "ok",
+            },
+          ],
+        });
+
+      const observer = defined(
+        observeTool(f.session, tool, "run", kind, f.deps)
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await observer.deps.delegate(
+        "claude",
+        requestForLog(path.join(f.session, "logs", "claude[0].log")),
+        "cli"
+      );
+      observer.finish({ ok: true, exit: 0, summary: "done", value: null });
+
+      const { invocations } = onlyCapture(f.session);
+      assert.ok(Array.isArray(invocations));
+      assert.equal(
+        isRecord(invocations[0]) ? invocations[0]["dispatchRole"] : undefined,
+        "reviewer",
+        `${tool} run invocation dispatch role`
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+interface LaunchEntry {
+  role: string;
+  file: string;
+}
+
+const byFile = (a: LaunchEntry, b: LaunchEntry) => a.file.localeCompare(b.file);
+
+const launchesOfSession = (session: string): LaunchEntry[] => {
+  const directory = path.join(session, ".state", "diagnostics");
+
+  if (!fs.existsSync(directory)) {
+    return [];
+  }
+
+  return fs
+    .readdirSync(directory)
+    .flatMap(
+      (name) => launchesOf(readCapture(path.join(directory, name))) ?? []
+    );
+};
+
+const orchestratorValues = {
+  controllerPaths: "`skills/dispatch` (fixed controller paths)",
+  designSession: "`docs/design-session` with `design.md`",
+  specPath: "`docs/design-session/spec.md`",
+  incrementSession: "`docs/increment-session` (increment `one`)",
+  level: "medium",
+  parentModelEffort: "claude-sonnet, high",
+  priorWalkthroughs: "none",
+  launchAuthority: "native subagents, inherited from the parent",
+  incrementFacts: ["Scope: brief actions"],
+};
+
+const skillWithConfig = (
+  root: string,
+  sourceRoot: string,
+  enabled: boolean
+) => {
+  const skill = path.join(root, "skill");
+
+  fs.cpSync(
+    path.join(sourceRoot, "references"),
+    path.join(skill, "references"),
+    {
+      recursive: true,
+    }
+  );
+  writeJson(path.join(skill, "config.jsonc"), { diagnostics: enabled });
+
+  return skill;
+};
+
+test("launch record: brief explorer and brief orchestrator each record the brief they wrote", async () => {
+  const f = sessionFixture();
+
+  try {
+    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const deps = { ...f.deps, skillRoot: skill };
+    const values = path.join(f.session, "orchestrator-values.json");
+    fs.writeFileSync(values, JSON.stringify(orchestratorValues));
+
+    const explorerExit = await main(
+      [
+        "brief",
+        "explorer",
+        "--json",
+        '{"objective":"Explore","questions":["How?"]}',
+        "--session",
+        f.session,
+        "--host",
+        "codex",
+      ],
+      deps
+    );
+
+    assert.equal(explorerExit, 0, f.lines.join(" | "));
+
+    const orchestratorExit = await main(
+      [
+        "brief",
+        "orchestrator",
+        values,
+        "--session",
+        f.session,
+        "--host",
+        "codex",
+      ],
+      deps
+    );
+
+    assert.equal(orchestratorExit, 0, f.lines.join(" | "));
+    assert.deepEqual(
+      launchesOfSession(f.session).toSorted(byFile),
+      [
+        {
+          role: "explorer",
+          file: launchDigest(".state/briefs/explorer-1.md"),
+        },
+        {
+          role: "child-orchestrator",
+          file: launchDigest(".state/briefs/orchestrator-1.md"),
+        },
+      ].toSorted(byFile)
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("launch record: brief verifier records the utility brief it wrote", async () => {
+  const f = sessionFixture();
+
+  try {
+    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    f.artifact("mission.spec.md", "# Mission\n");
+
+    const exit = await main(
+      [
+        "brief",
+        "verifier",
+        "--json",
+        JSON.stringify({
+          checkoutPath: "chk",
+          base: "abc",
+          specPath: "mission.spec.md",
+          cycle: "1",
+          focus: "Check the first increment goal",
+        }),
+        "--session",
+        f.session,
+        "--host",
+        "codex",
+      ],
+      { ...f.deps, skillRoot: skill }
+    );
+
+    assert.equal(exit, 0, f.lines.join(" | "));
+    assert.deepEqual(launchesOfSession(f.session), [
+      { role: "utility", file: launchDigest(".state/briefs/verifier-1.md") },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("launch record: a failed brief orchestrator and a disabled capture write no record", async () => {
+  const f = sessionFixture();
+
+  try {
+    const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
+    const { level: _omitted, ...missingLevel } = orchestratorValues;
+    const values = path.join(f.session, "orchestrator-values.json");
+    fs.writeFileSync(values, JSON.stringify(missingLevel));
+
+    assert.notEqual(
+      await main(
+        [
+          "brief",
+          "orchestrator",
+          values,
+          "--session",
+          f.session,
+          "--host",
+          "codex",
+        ],
+        { ...f.deps, skillRoot: skill }
+      ),
+      0
+    );
+    assert.deepEqual(launchesOfSession(f.session), []);
+  } finally {
+    f.cleanup();
+  }
+
+  const disabled = sessionFixture();
+
+  try {
+    const skill = skillWithConfig(
+      disabled.root,
+      disabled.deps.skillRoot,
+      false
+    );
+
+    assert.equal(
+      await main(
+        [
+          "brief",
+          "explorer",
+          "--json",
+          '{"objective":"Explore","questions":["How?"]}',
+          "--session",
+          disabled.session,
+          "--host",
+          "codex",
+        ],
+        { ...disabled.deps, skillRoot: skill }
+      ),
+      0,
+      disabled.lines.join(" | ")
+    );
+    assert.equal(
+      fs.existsSync(path.join(disabled.session, ".state", "diagnostics")),
+      false
+    );
+  } finally {
+    disabled.cleanup();
+  }
+});
+
+const roleResponse = (dispatchRole: string) => ({
+  stage: "implementation",
+  role: "delegate",
+  basis: "claude-assistant-message",
+  coverage: "complete",
+  agent: "delegate-0123456789abcdef",
+  observed: 5,
+  dispatchRole,
+});
+
+test("dispatch role: the allowlist keeps the invocation and delegate response roles and drops a bad response role", () => {
+  const facts = sanitizeFacts({
+    phases: [],
+    reviews: [],
+    invocations: [
+      {
+        phase: "ask-run",
+        provider: "claude",
+        model: "custom/model",
+        mode: "cli",
+        surface: "cli",
+        launched: true,
+        outcome: "ok",
+        dispatchRole: "reviewer",
+        responses: [roleResponse("reviewer"), roleResponse("bogus")],
+      },
+    ],
+  });
+
+  assert.equal(facts.invocations[0]?.dispatchRole, "reviewer");
+  assert.equal(facts.invocations[0]?.responses?.[0]?.dispatchRole, "reviewer");
+  assert.equal(facts.invocations[0]?.responses?.[1]?.dispatchRole, undefined);
+});
+
+const delegateResponse = (index: number) => ({
+  stage: "implementation",
+  role: "delegate",
+  basis: "claude-assistant-message",
+  coverage: "complete",
+  agent: `delegate-${index.toString(16).padStart(16, "0")}`,
+  observed: 1,
+});
+
+const agentInvocation = (responses: unknown[], agentsDropped?: boolean) => ({
+  phase: "ask-run",
+  provider: "claude",
+  model: "custom/model",
+  mode: "cli",
+  surface: "cli",
+  launched: true,
+  outcome: "ok",
+  agentsDropped,
+  responses,
+});
+
+test("agents dropped: the allowlist keeps a false invocation flag and sets it when delegate responses exceed the cap", () => {
+  const facts = sanitizeFacts({
+    phases: [],
+    reviews: [],
+    invocations: [
+      agentInvocation([delegateResponse(1)], false),
+      agentInvocation(
+        Array.from({ length: 34 }, (_, index) => delegateResponse(index))
+      ),
+    ],
+  });
+
+  assert.equal(facts.invocations[0]?.agentsDropped, false);
+  assert.equal(facts.invocations[1]?.responses?.length, 32);
+  assert.equal(facts.invocations[1]?.agentsDropped, true);
+});
+
+test("agents dropped: the allowlist keeps the host usage flag", () => {
+  const facts = sanitizeFacts({
+    phases: [],
+    invocations: [],
+    reviews: [],
+    hostUsage: { platform: "claude", rows: [], agentsDropped: true },
+  });
+
+  assert.equal(facts.hostUsage?.agentsDropped, true);
+});
+
+test("model counters: the allowlist keeps per-model counters on host response records", () => {
+  const facts = sanitizeFacts({
+    phases: [],
+    invocations: [],
+    reviews: [],
+    hostUsage: {
+      platform: "claude",
+      rows: [],
+      responses: [
+        {
+          stage: "implementation",
+          role: "subagent",
+          agent: "subagent-1",
+          basis: "claude-assistant-message",
+          coverage: "complete",
+          observed: 5,
+          models: { "model-a": { input: 2, output: 3, turns: 1 } },
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(facts.hostUsage?.responses?.[0]?.models, {
+    "model-a": { input: 2, output: 3, turns: 1 },
+  });
 });

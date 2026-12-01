@@ -93,6 +93,9 @@ test("diagnostics retain privacy and measurement guidance", () => {
     "Tool calls (tool turns)",
     "Rate basis",
     "Uncached input / turn",
+    "Dispatch role",
+    "Attempt id",
+    "diagnostics.json",
   ]) {
     assert.ok(toolkit.includes(`\`${label}\``), label);
   }
@@ -146,7 +149,7 @@ test("diagnostics instructions specify grounding retro items and yield format", 
 
 test("diagnostics code and docs hold no removed report label", () => {
   const removed =
-    /Measured duration|billed tokens|observed rows|total subagent coverage unknown|reviewerTurnsPartial/iu;
+    /Measured duration|billed tokens|observed rows|total subagent coverage unknown|reviewerTurnsPartial|subject [0-9a-f]{16}|· attempt /iu;
 
   const lines = read("references/toolkit.md").split(/\r?\n/u);
   const start = lines.indexOf("### diagnostics render");
@@ -170,6 +173,12 @@ test("diagnostics code and docs hold no removed report label", () => {
     ),
     "scripts/toolkit/domain/diagnostics-gates.ts": read(
       "scripts/toolkit/domain/diagnostics-gates.ts"
+    ),
+    "scripts/toolkit/domain/diagnostics-heuristics.ts": read(
+      "scripts/toolkit/domain/diagnostics-heuristics.ts"
+    ),
+    "scripts/toolkit/domain/diagnostics-json.ts": read(
+      "scripts/toolkit/domain/diagnostics-json.ts"
     ),
     "references/toolkit.md#diagnostics-render": section,
     "references/readme/troubleshooting.md": read(

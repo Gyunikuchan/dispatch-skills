@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 
+import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
 import { failureDisposition } from "../../policy/cascade.ts";
 import { normalizeProvider } from "../../policy/roster.ts";
 import { nodeRunnerFs } from "../../providers/node-process.ts";
@@ -172,6 +173,7 @@ export const nativeVoice = (
     claimReserve: (logical: string) => void;
     ownerOfReserve: () => string | undefined;
     voiceCLI: ReturnType<typeof cliVoice>;
+    launch?: (role: LaunchRole, file: string) => void;
   }
 ) => {
   const {
@@ -186,6 +188,7 @@ export const nativeVoice = (
     claimReserve,
     ownerOfReserve,
     voiceCLI,
+    launch,
   } = ports;
 
   const {
@@ -221,22 +224,27 @@ export const nativeVoice = (
     promptPath: string,
     replyPath: string,
     attempt: string
-  ): Extract<SlotOutcome, { state: "native" }> => ({
-    slot: logical.slot,
-    state: "native",
-    promptPath,
-    replyPath,
-    provider: physical.provider,
-    attempt,
-    cwd,
-    ...(physical.model !== undefined && { model: physical.model }),
-    ...(physical.effort !== undefined && { effort: physical.effort }),
-    launchAs: nativeLaunchAs(
-      physical.provider,
-      physical.model,
-      physical.effort
-    ),
-  });
+  ): Extract<SlotOutcome, { state: "native" }> => {
+    // Every native route builds its descriptor after writing the prompt, so the record follows the write.
+    launch?.("reviewer", promptPath);
+
+    return {
+      slot: logical.slot,
+      state: "native",
+      promptPath,
+      replyPath,
+      provider: physical.provider,
+      attempt,
+      cwd,
+      ...(physical.model !== undefined && { model: physical.model }),
+      ...(physical.effort !== undefined && { effort: physical.effort }),
+      launchAs: nativeLaunchAs(
+        physical.provider,
+        physical.model,
+        physical.effort
+      ),
+    };
+  };
 
   const appendNativeReply = (
     baseFile: string,

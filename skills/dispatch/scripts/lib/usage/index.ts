@@ -8,6 +8,7 @@ import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
 import { readAgySqliteGenMetadata } from "./agy.ts";
 import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
+import type { DispatchRole, LaunchRecord } from "./dispatch-role.ts";
 import { MAX_TOTAL_BYTES, phaseAt, readErrorReason } from "./read.ts";
 import {
   mergeCopilot,
@@ -38,6 +39,20 @@ const hostRoleOf = (role: UsageRow["role"]) =>
 
 const hasText = (value: string | null | undefined): value is string =>
   value !== undefined && value !== null && value !== "";
+
+// One role across the members gives that role; mixed or missing roles, or an agent with no label, give `unknown`.
+const commonDispatchRole = (
+  members: readonly { dispatchRole?: DispatchRole }[],
+  labelled: boolean
+): DispatchRole => {
+  const roles = new Set<DispatchRole>(
+    members.map((member) => member.dispatchRole ?? "unknown")
+  );
+
+  const [only] = roles;
+
+  return labelled && roles.size === 1 && only !== undefined ? only : "unknown";
+};
 
 // oxlint-disable-next-line eslint/complexity -- host row folding mirrors every role/phase/coverage combination; refactor deferred.
 const foldHostRows = (
@@ -162,9 +177,10 @@ const foldHostRows = (
           ? active.reduce((total, r) => total + (r.toolTurns ?? 0), 0)
           : undefined;
 
-      const precise =
-        inputs.every((r) => r.depth !== undefined) &&
-        (!inputs.some((r) => r.copilot) || group.agent !== undefined);
+      const labelled =
+        !inputs.some((r) => r.copilot) || group.agent !== undefined;
+
+      const precise = inputs.every((r) => r.depth !== undefined) && labelled;
 
       let maxDepth: number | undefined;
 
@@ -206,6 +222,9 @@ const foldHostRows = (
         ...(copilot !== undefined && { copilot }),
         ...(!(group.phase === undefined) && { phase: group.phase }),
         role: group.role,
+        ...(group.role === "subagent" && {
+          dispatchRole: commonDispatchRole(inputs, labelled),
+        }),
         model,
         effort: hasText(effort) ? effort : null,
         input: typed.input,
@@ -242,7 +261,12 @@ const foldHostRows = (
 const foldHostResponses = (
   result: HostUsageResult,
   stages: readonly Milestone[]
-): HostResponseAggregate[] | undefined => {
+):
+  | {
+      responses: HostResponseAggregate[];
+      agentsDropped: boolean;
+    }
+  | undefined => {
   const source = result.response;
 
   if (source === undefined) {
@@ -258,11 +282,13 @@ const foldHostResponses = (
   const aliases = new Map<string, string>();
   const serial = { host: 0, subagent: 0 };
   const hasHostNotes = Object.keys(result.notes?.host ?? {}).length > 0;
+  let agentsDropped = false;
 
   const groups = new Map<
     string,
     {
       aggregate: HostResponseAggregate;
+      members: UsageRow[];
       toolCalls: number;
       toolTurns: number;
       allToolCalls: boolean;
@@ -290,6 +316,8 @@ const foldHostResponses = (
     ) {
       serial[role] += 1;
       aliases.set(actor, `${role}-${serial[role]}`);
+    } else if (actor !== undefined && !aliases.has(actor)) {
+      agentsDropped = true;
     }
 
     const agent = actor === undefined ? undefined : aliases.get(actor);
@@ -316,6 +344,7 @@ const foldHostResponses = (
           uncachedInput: 0,
           ...(!(agent === undefined) && { agent }),
         },
+        members: [],
         toolCalls: 0,
         toolTurns: 0,
         allToolCalls: true,
@@ -324,6 +353,7 @@ const foldHostResponses = (
       groups.set(key, entry);
     }
 
+    entry.members.push(row);
     const group = entry.aggregate;
     group.observed = (group.observed ?? 0) + 1;
     const input = (group.uncachedInput ?? Number.NaN) + row.input;
@@ -348,7 +378,14 @@ const foldHostResponses = (
   }
 
   const aggregates = [...groups.values()].map(
-    ({ aggregate, toolCalls, toolTurns, allToolCalls, allToolTurns }) => {
+    ({
+      aggregate,
+      members,
+      toolCalls,
+      toolTurns,
+      allToolCalls,
+      allToolTurns,
+    }) => {
       if (aggregate.coverage === "complete" && !hasHostNotes) {
         if (allToolCalls) {
           aggregate.toolCalls = toolCalls;
@@ -358,6 +395,15 @@ const foldHostResponses = (
           aggregate.toolTurns = toolTurns;
         }
       }
+
+      if (aggregate.role === "subagent") {
+        aggregate.dispatchRole = commonDispatchRole(
+          members,
+          aggregate.agent !== undefined
+        );
+      }
+
+      aggregate.models = boundModels(foldRows(members).models);
 
       return aggregate;
     }
@@ -380,7 +426,7 @@ const foldHostResponses = (
     }
   }
 
-  return aggregates;
+  return { responses: aggregates, agentsDropped };
 };
 
 export const hostSessionId = (
@@ -402,6 +448,8 @@ interface HostUsageInput {
   env: (name: string) => string | undefined;
   stages: readonly Milestone[];
   phases?: readonly PhaseMilestone[];
+  launches?: readonly LaunchRecord[];
+  sessionName?: string;
 }
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
@@ -412,23 +460,24 @@ export const readHostUsage: (
   adapters?: Partial<Record<ProviderKey, HostUsageAdapter>>
 ) => HostUsageFacts = (platform, input, fsPort, adapters = USAGE_ADAPTERS) => {
   const adapter = platform ? adapters[platform] : undefined;
+  const empty = { platform, rows: [], agentsDropped: false };
 
   if (!adapter) {
-    return { platform, rows: [], unavailable: "no adapter" };
+    return { ...empty, unavailable: "no adapter" };
   }
 
   const sessionId = adapter.sessionEnv.map(input.env).find(Boolean);
 
   if (!hasText(sessionId)) {
-    return { platform, rows: [], unavailable: "no host id" };
+    return { ...empty, unavailable: "no host id" };
   }
 
   if (validSessionId(sessionId) === null) {
-    return { platform, rows: [], unavailable: "invalid host id" };
+    return { ...empty, unavailable: "invalid host id" };
   }
 
   if (!Number.isFinite(input.startMs)) {
-    return { platform, rows: [], unavailable: "invalid session start" };
+    return { ...empty, unavailable: "invalid session start" };
   }
 
   try {
@@ -473,7 +522,7 @@ export const readHostUsage: (
       }
     }
 
-    const responses = foldHostResponses(res, input.stages);
+    const responseFold = foldHostResponses(res, input.stages);
 
     return {
       platform,
@@ -494,10 +543,11 @@ export const readHostUsage: (
       ...(!(maxSubagentDepth === undefined) && { maxSubagentDepth }),
       ...(!(unavailable === undefined) && { unavailable }),
       ...(!(notes === undefined) && { notes }),
-      ...(!(responses === undefined) && { responses }),
+      ...(responseFold !== undefined && { responses: responseFold.responses }),
+      agentsDropped: responseFold?.agentsDropped === true,
     };
   } catch (error) {
-    return { platform, rows: [], unavailable: readErrorReason(error) };
+    return { ...empty, unavailable: readErrorReason(error) };
   }
 };
 /* oxlint-enable eslint/complexity */

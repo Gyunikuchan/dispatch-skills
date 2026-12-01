@@ -1,5 +1,6 @@
 import { formatCost, sumCost } from "../../lib/pricing.ts";
 import type { Cost, CostReason, Pricer } from "../../lib/pricing.ts";
+import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import {
   addCounters,
   HOST_ROLES,
@@ -11,6 +12,7 @@ import type {
   CopilotEvidence,
   Counters,
   CoverageReason,
+  DiagnosticModelUsage,
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
 import { defined } from "./defined.ts";
@@ -22,13 +24,16 @@ import {
 } from "./diagnostics-gates.ts";
 import {
   bySeverity,
+  NON_REVIEW_STAGES,
   num,
   pct,
   phaseName,
   plural,
+  reviewSubjectKey,
   selectFindings,
   sum,
 } from "./diagnostics-heuristics.ts";
+import type { FindingInputs } from "./diagnostics-heuristics.ts";
 import {
   addYield,
   CATEGORIES,
@@ -36,19 +41,39 @@ import {
   DASH,
   DIAGNOSTIC_LIMITS,
   isSessionDelegate,
+  LIST_CAPS,
   NA,
 } from "./diagnostics-types.ts";
 import type {
+  AgentRow,
+  AgentResponseRowValues,
+  AgentRowValues,
+  CostDriverValues,
+  InvocationRowValues,
+  PastCapRowValues,
+  ReviewChoiceRowValues,
+  ReviewHealthValues,
+  ReviewRoundRowValues,
+  ReviewYieldRowValues,
+  RoleCoverageValues,
+  SummaryValues,
   CountValue,
+  CostValue,
   DelegateResponseFacts,
   Finding,
+  FindingSources,
+  FindingValues,
   InvocationFacts,
   ModelUsage,
   PhaseFacts,
+  RatioValue,
+  ReportModel,
   RetroObservation,
   RunFacts,
   SlotYieldAttempt,
   SlotYieldFacts,
+  SourceRef,
+  TurnRowValues,
   Usage,
 } from "./diagnostics-types.ts";
 
@@ -130,8 +155,9 @@ const configuredModelOf = (model: string, configured: boolean | undefined) => {
   return configured === true ? `${model} (configured)` : model;
 };
 
-export const heuristics = (run: RunFacts) =>
-  selectFindings(run, formatDuration);
+/** One run's findings, with its labelled agents and stage costs as the tables print them. */
+export const heuristics = (run: RunFacts, pricer?: Pricer, runNumber = 1) =>
+  selectFindings(run, formatDuration, findingInputsOf(run, pricer), runNumber);
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
@@ -150,6 +176,23 @@ const tokenCells = (t: Totals | undefined, prefix = "") =>
 
 const unique = (values: readonly string[]) =>
   [...new Set(values)].join(", ") || DASH;
+
+/** The first `cap` items of a list and the number of items past it. */
+const capList = <T>(items: readonly T[], cap: number) => ({
+  kept: items.slice(0, cap),
+  omitted: Math.max(0, items.length - cap),
+});
+
+const omittedAtCap = (omitted: number) => `+${omitted} omitted at the list cap`;
+
+const cappedText = (cut: { kept: readonly string[]; omitted: number }) =>
+  [...cut.kept, ...(cut.omitted === 0 ? [] : [omittedAtCap(cut.omitted)])].join(
+    ", "
+  ) || DASH;
+
+/** The marker line of a bullet list at its cap; no line when the list is whole. */
+const capMarkerLines = (prefix: string, omitted: number) =>
+  omitted === 0 ? [] : [`${prefix} ${omittedAtCap(omitted)}`];
 
 const sourceOf = (f: Finding) =>
   f.source === "retro" ? `host retro \`${f.id ?? DASH}\`` : f.source;
@@ -228,7 +271,7 @@ const usageCountsOf = (
 const exactOf = (count: CountValue) =>
   count.state === "exact" ? count.value : undefined;
 
-const countText = (count: CountValue, limited = false) => {
+export const countText = (count: CountValue, limited = false) => {
   if (count.state === "exact") {
     return `${num(count.value)}${limited ? " (limited)" : ""}`;
   }
@@ -242,6 +285,50 @@ const countText = (count: CountValue, limited = false) => {
   }
 
   return NA;
+};
+
+const addOmitted = (count: CountValue, extra: number): CountValue =>
+  count.state === "exact" || count.state === "lowerBound"
+    ? { ...count, value: count.value + extra }
+    : count;
+
+/** Attempt rows print only in the appendix, so a report that drops it counts its cited attempts as omitted. */
+const printedSourcesOf = (
+  sources: FindingSources,
+  appendixPrinted: boolean
+): FindingSources =>
+  sources.state === "notRecorded" || appendixPrinted
+    ? sources
+    : {
+        ...sources,
+        attempts: [],
+        omitted: addOmitted(sources.omitted, sources.attempts.length),
+      };
+
+/** The Source line's sources: each cited list, the record kind, and `omitted` unless it is an exact zero. */
+const sourcesTextOf = (sources: FindingSources, multiRun: boolean) => {
+  if (sources.state === "notRecorded") {
+    return "not recorded";
+  }
+
+  const cited = (label: string, refs: readonly SourceRef[]) =>
+    refs.length === 0
+      ? []
+      : [
+          `${label} ${refs.map((ref) => (multiRun ? `run ${ref.run} ${ref.id}` : ref.id)).join(", ")}`,
+        ];
+
+  const parts = [
+    ...cited("agents", sources.agents),
+    ...cited("reviews", sources.reviews),
+    ...cited("attempts", sources.attempts),
+    ...(sources.recordKind === undefined ? [] : [sources.recordKind]),
+    ...(sources.omitted.state === "exact" && sources.omitted.value === 0
+      ? []
+      : [`omitted ${countText(sources.omitted)}`]),
+  ];
+
+  return parts.length === 0 ? "none" : parts.join(" · ");
 };
 
 /** One side of a tool cell: a lower bound keeps its `≥`, every other state prints as `countText` does. */
@@ -270,7 +357,11 @@ const unmeasuredText = (calls: CountValue, turns: CountValue) => {
 };
 
 /** `<calls> (<tool turns>)` with one suffix that states the unmeasured counts, then `limited`. */
-const toolCellOf = (calls: CountValue, turns: CountValue, limited = false) => {
+export const toolCellOf = (
+  calls: CountValue,
+  turns: CountValue,
+  limited = false
+) => {
   if (calls.state === "unavailable" && turns.state === "unavailable") {
     return DASH;
   }
@@ -302,14 +393,17 @@ const cacheMissing = (
 const cacheReporting = (units: readonly { usage?: ModelUsage | undefined }[]) =>
   units.flatMap((u) => (u.usage?.cacheRead === undefined ? [] : [u.usage]));
 
+const UNAVAILABLE_RATIO: RatioValue = { state: "unavailable" };
+const NOT_APPLICABLE_RATIO: RatioValue = { state: "notApplicable" };
+
 const cacheHitOf = (
   units: readonly { usage?: ModelUsage | undefined }[],
   scopePartial = false
-) => {
+): RatioValue => {
   const reporting = cacheReporting(units);
 
   if (!reporting.length) {
-    return DASH;
+    return UNAVAILABLE_RATIO;
   }
 
   const inp = reporting.reduce((n, usage) => n + usage.input, 0);
@@ -318,10 +412,14 @@ const cacheHitOf = (
   const d = inp + cr + cw;
 
   if (d === 0) {
-    return NA;
+    return NOT_APPLICABLE_RATIO;
   }
 
-  return `${pct(cr / d)}${cacheMissing(units, scopePartial) ? " (partial)" : ""}`;
+  return {
+    state: "exact",
+    value: cr / d,
+    partial: cacheMissing(units, scopePartial),
+  };
 };
 
 /** Cache-read tokens over the role's token total, which is `null` without a unit and 0 for a measured zero. */
@@ -329,24 +427,50 @@ const cacheReadShareOf = (
   units: readonly { usage?: ModelUsage | undefined }[],
   roleTokens: number | null,
   scopePartial: boolean
-) => {
+): RatioValue => {
   if (roleTokens === null) {
-    return DASH;
+    return UNAVAILABLE_RATIO;
   }
 
   if (roleTokens === 0) {
-    return NA;
+    return NOT_APPLICABLE_RATIO;
   }
 
   const reporting = cacheReporting(units);
 
   if (!reporting.length) {
-    return DASH;
+    return UNAVAILABLE_RATIO;
   }
 
   const cr = reporting.reduce((n, usage) => n + (usage.cacheRead ?? 0), 0);
 
-  return `${pct(cr / roleTokens)}${cacheMissing(units, scopePartial) ? " (partial)" : ""}`;
+  return {
+    state: "exact",
+    value: cr / roleTokens,
+    partial: cacheMissing(units, scopePartial),
+  };
+};
+
+/** The printed form of a ratio cell: the rounded percentage, with `(partial)` when an unmeasured unit lies inside it. */
+export const ratioText = (ratio: RatioValue) => {
+  if (ratio.state === "unavailable") {
+    return DASH;
+  }
+
+  if (ratio.state === "notApplicable") {
+    return NA;
+  }
+
+  return `${pct(ratio.value)}${ratio.partial ? " (partial)" : ""}`;
+};
+
+/** The share cell as a count: its printed integer percentage, or the state that prints `—` or `n/a`. */
+const shareValueOf = (share: number | typeof NA | null): CountValue => {
+  if (share === NA) {
+    return NOT_APPLICABLE_COUNT;
+  }
+
+  return share === null ? UNAVAILABLE_COUNT : { state: "exact", value: share };
 };
 
 const shareBar = (percent: number | typeof NA | null) => {
@@ -707,6 +831,68 @@ const costsOf = (units: readonly { cost?: Cost | undefined }[]) =>
 const costText = (units: readonly { cost?: Cost | undefined }[]) =>
   formatCost(sumCost(costsOf(units)));
 
+/** A cost cell's value: the priced range, or `unavailable` where `formatCost` prints `—`. */
+const costValueOf = (cost: Cost | undefined): CostValue =>
+  cost?.priced === true
+    ? { low: cost.low, high: cost.high }
+    : { state: "unavailable" };
+
+/** The values of a Role or Stage row; each field is the value its cell formats. */
+const turnValuesOf = (
+  g: {
+    cost: Cost | undefined;
+    tokens: number;
+    hasUsage: boolean;
+    cacheHit: RatioValue;
+    userTurns: CountValue;
+    llmTurns: CountValue;
+    toolCalls: CountValue;
+    toolTurns: CountValue;
+  },
+  share: number | typeof NA | null
+): TurnRowValues => ({
+  share: shareValueOf(share),
+  cost: costValueOf(g.cost),
+  tokens: g.hasUsage
+    ? { state: "exact", value: g.tokens }
+    : { state: "unavailable" },
+  cacheHit: g.cacheHit,
+  userTurns: g.userTurns,
+  llmTurns: g.llmTurns,
+  toolCalls: g.toolCalls,
+  toolTurns: g.toolTurns,
+});
+
+const findingValuesOf = (f: Finding): FindingValues => {
+  const { cost, ...rest } = f;
+
+  return {
+    ...rest,
+    code: f.source === "retro" ? (f.id ?? f.source) : f.source,
+    ...(cost !== undefined && { cost: costValueOf(cost ?? undefined) }),
+  };
+};
+
+// NOTE: An agent row holds a cost only when its cost is priced; an unpriced agent has no cost key.
+const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
+  run: agentRow.run,
+  id: agentRow.id,
+  dispatchRole: agentRow.dispatchRole,
+  ...(agentRow.cost?.priced === true && { cost: costValueOf(agentRow.cost) }),
+});
+
+const yieldModelOf = (
+  kind: string,
+  model: string | null | undefined,
+  isToolRow: boolean
+) => {
+  if (kind === "native") {
+    return "native";
+  }
+
+  return isToolRow ? NA : (model ?? DASH);
+};
+
 const ROLE_LABELS = {
   host: "Host",
   subagent: "Subagents",
@@ -782,9 +968,9 @@ const sourcesOf = (items: readonly UsageEvidence[]) => {
   return counts;
 };
 
-const sourceCountsText = (counts: ReturnType<typeof sourcesOf>) =>
+const sourceCountsText = (counts: Readonly<Record<string, number>>) =>
   USAGE_SOURCES.flatMap((source) =>
-    counts[source] ? [`${num(counts[source])} ${source}`] : []
+    (counts[source] ?? 0) > 0 ? [`${num(counts[source])} ${source}`] : []
   );
 
 const basesOf = (units: readonly Unit[]) =>
@@ -825,22 +1011,29 @@ const gapRolesOf = (run: RunFacts) => [
 ];
 
 /** Earliest span start to latest span end, never summed; a lower bound when a span is one or a run has none beside a span. */
-const captureSpanText = (runs: readonly RunFacts[]) => {
+const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
   const spans = runs.flatMap((run) => run.captureSpan ?? []);
 
   if (spans.length === 0) {
-    return DASH;
+    return UNAVAILABLE_COUNT;
   }
 
   const duration =
     Math.max(...spans.map((span) => span.end)) -
     Math.min(...spans.map((span) => span.start));
 
-  const lowerBound =
-    spans.length < runs.length || spans.some((span) => span.lowerBound);
+  const open =
+    runs.length - spans.length + spans.filter((span) => span.lowerBound).length;
 
-  return `${lowerBound ? "≥" : ""}${formatDuration(duration)}`;
+  return open > 0
+    ? { state: "lowerBound", value: duration, unmeasured: open }
+    : { state: "exact", value: duration };
 };
+
+const captureSpanText = (span: CountValue) =>
+  span.state === "exact" || span.state === "lowerBound"
+    ? `${span.state === "lowerBound" ? "≥" : ""}${formatDuration(span.value)}`
+    : DASH;
 
 // Inputs are sanitized by the report or by sessionFacts before comparison.
 export const costCoverage = (
@@ -948,23 +1141,28 @@ export const costCoverage = (
     return gaps;
   };
 
+  // The Coverage cell's counts come from the row's `counts` field; notes text stays beside them.
   const roleCoverageNotesOf = (
     role: string,
     gaps: Set<string>,
-    unpriced: number,
-    observedLength: number
+    counts: RoleCoverageValues
   ) => {
     const notes =
       role === "delegate"
-        ? [...sourceCountsText(sources), ...delegateReasons]
+        ? [
+            ...("state" in counts.sources
+              ? []
+              : sourceCountsText(counts.sources)),
+            ...delegateReasons,
+          ]
         : [...gaps];
 
-    if (unpriced > 0) {
-      notes.push(`${plural(unpriced, "observed unit")} unpriced`);
+    if (counts.unpricedUnits > 0) {
+      notes.push(`${plural(counts.unpricedUnits, "observed unit")} unpriced`);
     }
 
-    if (role !== "delegate" && observedLength > 0) {
-      notes.unshift(`${num(observedLength)} usage groups`);
+    if (counts.usageGroups.state === "exact" && counts.usageGroups.value > 0) {
+      notes.unshift(`${num(counts.usageGroups.value)} usage groups`);
     }
 
     if (role === "host") {
@@ -1005,14 +1203,18 @@ export const costCoverage = (
       (u) => u.usage !== undefined && u.cost !== undefined && !u.cost.priced
     ).length;
 
-    const coverageNotes = roleCoverageNotesOf(
-      role,
-      gaps,
-      unpriced,
-      observed.length
-    );
+    const counts: RoleCoverageValues = {
+      usageGroups:
+        role === "delegate"
+          ? NOT_APPLICABLE_COUNT
+          : { state: "exact", value: observed.length },
+      unpricedUnits: unpriced,
+      sources: role === "delegate" ? sources : { state: "notApplicable" },
+    };
 
-    return { role, tokens, cost, coverage: coverageNotes };
+    const coverageNotes = roleCoverageNotesOf(role, gaps, counts);
+
+    return { role, tokens, cost, coverage: coverageNotes, counts };
   });
 
   const bases = basesOf(units);
@@ -1218,7 +1420,11 @@ const costDrivers = (units: readonly Unit[]) => {
   const totalTokens = all.reduce((n, g) => n + g.tokens, 0);
 
   if (!hasPriced && totalTokens === 0) {
-    return ["## Cost drivers", "", "No priced cost or tokens.", ""];
+    return {
+      lines: ["## Cost drivers", "", "No priced cost or tokens.", ""],
+      drivers: [],
+      more: undefined,
+    };
   }
 
   const byTokens = (a: (typeof all)[number], b: (typeof all)[number]) =>
@@ -1237,11 +1443,11 @@ const costDrivers = (units: readonly Unit[]) => {
   const rest = ordered.slice(5);
   const display = [...listed];
 
-  if (rest.length > 0) {
-    const restUnpriced = hasPriced
-      ? rest.filter((g) => !g.cost.priced).length
-      : 0;
+  const restUnpriced = hasPriced
+    ? rest.filter((g) => !g.cost.priced).length
+    : 0;
 
+  if (rest.length > 0) {
     const label = restUnpriced
       ? `${rest.length} more (${restUnpriced} unpriced)`
       : `${rest.length} more`;
@@ -1277,7 +1483,7 @@ const costDrivers = (units: readonly Unit[]) => {
       formatCost(g.cost),
       shareBar(shares[idx] ?? null),
       g.hasUsage ? num(g.tokens) : DASH,
-      cacheHitOf(g.units),
+      ratioText(cacheHitOf(g.units)),
       countText(countOf(g.units.map((u) => u.usage?.turns))),
       sourceNotes(g.units),
     ])
@@ -1285,32 +1491,57 @@ const costDrivers = (units: readonly Unit[]) => {
 
   const note = liftedRateNote(units);
 
-  return [
-    "## Cost drivers",
-    "",
-    ...tableHeader([
-      "Stage",
-      "Platform",
-      "Role",
-      "Model",
-      "Effort",
-      ":Cost",
-      "Share",
-      ":Tokens (all classes)",
-      ":Cache hit",
-      ":LLM turns",
-      "Source and rate notes",
-    ]),
-    ...rows,
-    ...(note === undefined || note === "" ? [] : ["", note]),
-    "",
-  ];
+  return {
+    lines: [
+      "## Cost drivers",
+      "",
+      ...tableHeader([
+        "Stage",
+        "Platform",
+        "Role",
+        "Model",
+        "Effort",
+        ":Cost",
+        "Share",
+        ":Tokens (all classes)",
+        ":Cache hit",
+        ":LLM turns",
+        "Source and rate notes",
+      ]),
+      ...rows,
+      ...(note === undefined || note === "" ? [] : ["", note]),
+      "",
+    ],
+    drivers: listed.map((g, idx): CostDriverValues => ({
+      stage: g.stage,
+      platform: g.platform,
+      role: g.role,
+      model: g.model,
+      effort: g.effort,
+      configured: g.configured,
+      cost: costValueOf(g.cost),
+      share: shareValueOf(shares[idx] ?? null),
+      tokens: g.hasUsage
+        ? { state: "exact", value: g.tokens }
+        : { state: "unavailable" },
+      cacheHit: cacheHitOf(g.units),
+      llmTurns: countOf(g.units.map((u) => u.usage?.turns)),
+    })),
+    more:
+      rest.length > 0
+        ? { count: rest.length, unpriced: restUnpriced }
+        : undefined,
+  };
 };
 
 // SECTION: Folding
 
 type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   role: "host" | "subagent" | "delegate";
+  models?: Record<string, DiagnosticModelUsage>;
+  // NOTE: run and id are set only on a labelled identity; an unlabelled row has neither.
+  run?: number;
+  id?: string;
 };
 
 // NOTE: each label prefix numbers from 1 independently; MAX_RESPONSE_AGENTS still caps all aliases together.
@@ -1352,11 +1583,30 @@ const registerResponse = (
     : {
         ...rest,
         agent: runCount > 1 ? `run ${index + 1} ${label}` : label,
+        run: index + 1,
+        id: label,
       };
+};
+
+// NOTE: Rule 12: a record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
+const recordsHidingAgentsOf = (run: RunFacts) => {
+  const host =
+    run.hostUsage !== undefined && run.hostUsage.agentsDropped !== false
+      ? 1
+      : 0;
+
+  return host + run.invocations.filter((i) => i.agentsDropped !== false).length;
 };
 
 const responseEvidence = (runs: readonly RunFacts[]) => {
   const rows: ResponseEvidence[] = [];
+
+  const unlabelled = {
+    identities: 0,
+    unmeasured: 0,
+    // NOTE: distinct unlabelled identities per stage, counted in each stage where the identity has a record.
+    byStage: new Map<string, number>(),
+  };
 
   // NOTE: Each gap unit (a run's host or subagent read, one launch without responses) is its own row; a gap-only group still prints `—`.
   const unknown = (
@@ -1426,9 +1676,18 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
   for (const [index, run] of runs.entries()) {
     const aliases = new Map<string, string>();
     const ordinals = new Map<string, number>();
+    const identities = new Map<string, Set<string>>();
 
-    const register = (entry: ResponseEvidence) =>
-      registerResponse(entry, aliases, ordinals, runs.length, index);
+    const register = (entry: ResponseEvidence) => {
+      if (entry.agent !== undefined && entry.agent !== "") {
+        identities.set(
+          entry.agent,
+          new Set([...(identities.get(entry.agent) ?? []), entry.stage])
+        );
+      }
+
+      return registerResponse(entry, aliases, ordinals, runs.length, index);
+    };
 
     const host = run.hostUsage?.responses ?? [];
     rows.push(...host.map(register));
@@ -1446,9 +1705,24 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
     if ((run.collection?.partial ?? 0) > 0) {
       unknown("delegate");
     }
+
+    // Each run labels its identities up to MAX_RESPONSE_AGENTS; a run's identities are never shared with another run.
+    for (const [agent, stages] of identities) {
+      if (aliases.has(agent)) {
+        continue;
+      }
+
+      unlabelled.identities += 1;
+
+      for (const stage of stages) {
+        unlabelled.byStage.set(stage, (unlabelled.byStage.get(stage) ?? 0) + 1);
+      }
+    }
+
+    unlabelled.unmeasured += recordsHidingAgentsOf(run);
   }
 
-  return rows;
+  return { rows, unlabelled };
 };
 
 const responseTotals = (rows: readonly ResponseEvidence[]) => {
@@ -1545,6 +1819,19 @@ const groupResponses = (
     ...responseTotals(entries),
   }));
 
+/** The one Dispatch role of a group's records; records that disagree, or lack the field, give `unknown`. */
+const groupDispatchRole = (
+  entries: readonly { dispatchRole?: DispatchRole | undefined }[]
+): DispatchRole => {
+  const roles = new Set(
+    entries.map((entry) => entry.dispatchRole ?? "unknown")
+  );
+
+  const [only] = roles;
+
+  return roles.size === 1 && only !== undefined ? only : "unknown";
+};
+
 /** The rendered response groups: the stored totals, with each count as a count value over the group's rows. */
 const responseTableGroups = (
   rows: readonly ResponseEvidence[],
@@ -1556,7 +1843,152 @@ const responseTableGroups = (
     observed: countOf(entries.map((entry) => entry.observed)),
     toolCalls: countOf(entries.map((entry) => entry.toolCalls)),
     toolTurns: countOf(entries.map((entry) => entry.toolTurns)),
+    dispatchRole: groupDispatchRole(entries),
   }));
+
+/** The labelled identities of the rows, each with its records, in first-seen order. */
+const identityGroupsOf = (rows: readonly ResponseEvidence[]) => {
+  const identities = new Map<
+    string,
+    { run: number; id: string; entries: ResponseEvidence[] }
+  >();
+
+  for (const entry of rows) {
+    if (entry.run === undefined || entry.id === undefined) {
+      continue;
+    }
+
+    const key = `${entry.run}\0${entry.id}`;
+
+    const identity = identities.get(key) ?? {
+      run: entry.run,
+      id: entry.id,
+      entries: [],
+    };
+
+    identity.entries.push(entry);
+    identities.set(key, identity);
+  }
+
+  return [...identities.values()];
+};
+
+/** Each labelled identity of each run: its Dispatch role, and its cost over the non-review records when all of them are priced. */
+const agentRowsOf = (
+  runs: readonly RunFacts[],
+  rows: readonly ResponseEvidence[],
+  pricer: Pricer | undefined
+): AgentRow[] =>
+  identityGroupsOf(rows).map(({ run, id, entries }) => ({
+    run,
+    id,
+    dispatchRole: groupDispatchRole(entries),
+    ...opt("cost", agentCostOf(entries, defined(runs[run - 1]), pricer)),
+  }));
+
+/** A partial record's observed turns are a lower bound: they add to the value and add one unmeasured remainder. */
+const agentTurnsOf = (entries: readonly ResponseEvidence[]): CountValue => {
+  const counted = entries.filter((entry) => NON_REVIEW_STAGES.has(entry.stage));
+
+  return countOf(
+    counted.map((entry) => entry.observed),
+    counted.filter(
+      (entry) => entry.coverage !== "complete" && entry.observed !== undefined
+    ).length
+  );
+};
+
+/** An agent's cost sums its non-review records; a record without complete counters or with an unpriced model, or no counted record, makes it unavailable. A delegate's subagent has no cost. */
+const agentCostOf = (
+  entries: readonly ResponseEvidence[],
+  run: RunFacts,
+  pricer: Pricer | undefined
+): Cost | undefined => {
+  const counted = entries.filter((entry) => NON_REVIEW_STAGES.has(entry.stage));
+
+  if (
+    pricer === undefined ||
+    counted.length === 0 ||
+    entries.some((entry) => entry.id?.startsWith("delegate-child-") === true)
+  ) {
+    return undefined;
+  }
+
+  const costs = counted.flatMap((entry) => {
+    const models = Object.entries(entry.models ?? {});
+
+    if (entry.coverage !== "complete" || models.length === 0) {
+      return [];
+    }
+
+    const unitCosts = models.map(([model, usage]) =>
+      priceUnitFor(
+        pricer,
+        run.hostUsage?.platform ?? DASH,
+        model,
+        usage,
+        undefined,
+        run.startedAt
+      )
+    );
+
+    return unitCosts.every((cost) => cost.priced) ? [sumCost(unitCosts)] : [];
+  });
+
+  return costs.length === counted.length ? sumCost(costs) : undefined;
+};
+
+/** One run's labelled agents and stage costs, labelled and priced as its tables print them. */
+const findingInputsOf = (
+  run: RunFacts,
+  pricer: Pricer | undefined
+): FindingInputs => {
+  const { rows, unlabelled } = responseEvidence([run]);
+  const turnRows = turnRowsOf(run, unitsOf(run, pricer));
+
+  return {
+    agents: identityGroupsOf(rows).map(({ id, entries }) => ({
+      id,
+      dispatchRole: groupDispatchRole(entries),
+      stages: [
+        ...new Set(
+          entries
+            .map((entry) => entry.stage)
+            .filter((stage) => NON_REVIEW_STAGES.has(stage))
+        ),
+      ],
+      turns: agentTurnsOf(entries),
+      cost: agentCostOf(entries, run, pricer) ?? null,
+    })),
+    unlabelled: {
+      byStage: unlabelled.byStage,
+      unmeasured: unlabelled.unmeasured,
+    },
+    // NOTE: A stage's cost sums its priced turn rows as the Stage table does, so a partly priced stage prints its priced sum.
+    stageCosts: new Map<string, Cost | null>(
+      [...new Set(turnRows.map((turn) => turn.stage))].map((stage) => {
+        const cost = sumCost(
+          costsOf(turnRows.filter((turn) => turn.stage === stage))
+        );
+
+        return [stage, cost.priced ? cost : null] as const;
+      })
+    ),
+  };
+};
+
+/** The no-label count: identities past the label cap, a lower bound while a record that may hold more is unmeasured. */
+const noLabelCountOf = (unlabelled: {
+  identities: number;
+  unmeasured: number;
+}): CountValue =>
+  unlabelled.unmeasured === 0
+    ? { state: "exact", value: unlabelled.identities }
+    : {
+        state: "lowerBound",
+        value: unlabelled.identities,
+        unmeasured: unlabelled.unmeasured,
+      };
 
 const failureCauses = new Set([
   "quota",
@@ -1840,7 +2272,7 @@ const criticalPathOf = (runs: readonly RunFacts[]) =>
 
 /** Efficiency from sanitized observations. Ratios use only events with paired input. */
 export const efficiencyOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
-  const responses = responseEvidence(runs);
+  const { rows: responses, unlabelled } = responseEvidence(runs);
 
   const {
     observed,
@@ -1867,6 +2299,10 @@ export const efficiencyOf = (runs: readonly RunFacts[], pricer?: Pricer) => {
     matchedUncachedInput,
     uncachedInputPerResponse,
     responses,
+    agents: {
+      rows: agentRowsOf(runs, responses, pricer),
+      noLabel: noLabelCountOf(unlabelled),
+    },
     recovery: recoveryOf(runs, pricer),
     criticalPath: criticalPathOf(runs),
     reviewOutcomes: rounds.length
@@ -1959,9 +2395,27 @@ const responseCells = (
   toolCellOf(entry.toolCalls, entry.toolTurns),
 ];
 
+/** The values of one agent-table row, from the same group that `responseCells` formats. */
+const agentResponseValuesOf = (
+  g: ReturnType<typeof responseTableGroups>[number]
+): AgentResponseRowValues => ({
+  stage: g.stage,
+  role: g.role,
+  basis: g.basis,
+  agent: g.agent ?? null,
+  dispatchRole: g.dispatchRole,
+  observed: g.observed,
+  coverage: g.coverage,
+  matchedObserved: countOf([g.matchedObserved ?? undefined]),
+  matchedUncachedInput: countOf([g.matchedUncachedInput ?? undefined]),
+  uncachedInputPerResponse: g.uncachedInputPerResponse,
+  toolCalls: g.toolCalls,
+  toolTurns: g.toolTurns,
+});
+
 const overviewPhase = (p: PhaseFacts) => {
-  if (/^review-[a-f0-9]{16}$/u.test(p.key)) {
-    return `${p.name} · subject ${p.key.slice(7)}`;
+  if (reviewSubjectKey(p.key) !== undefined) {
+    return `${p.name} · ${p.key}`;
   }
 
   return p.key === p.name || p.key === p.name.replaceAll(" ", "-")
@@ -1971,9 +2425,7 @@ const overviewPhase = (p: PhaseFacts) => {
 
 /** The review name shared by the `Rounds past cap` bullet and the review-choice lines. */
 const reviewLabel = (run: RunFacts, key: string) =>
-  /^review-[a-f0-9]{16}$/u.test(key)
-    ? `subject ${key.slice(7)}`
-    : phaseName(run, key);
+  reviewSubjectKey(key) ?? phaseName(run, key);
 
 const sampleCells = (samples: UsageSample[]) => {
   const t = totals(samples);
@@ -2025,7 +2477,7 @@ const roundTimingLines = (
     for (const [i, slot] of round.slots.entries()) {
       lines.push(
         row([
-          `subject ${round.review.slice(7)}`,
+          round.review,
           String(round.round),
           slot.responder === undefined
             ? slot.slot
@@ -2049,25 +2501,51 @@ const roundTimingLines = (
   return lines;
 };
 
-/** Cost per accepted finding: `0 accepted` without an accepted finding, `n/a` for a tool row, and `—` without a priced total. */
-const costPerAcceptedOf = (
+/** The value of the `Cost / accepted` cell: no meaning on a tool row or with no accepted finding. */
+const costPerAcceptedValueOf = (
   accepted: number,
   isToolRow: boolean,
-  totalCost: Cost,
-  costPartial: string
-) => {
-  if (accepted === 0) {
-    return "0 accepted";
-  }
-
-  if (isToolRow) {
-    return NA;
+  totalCost: Cost
+): ReviewYieldRowValues["costPerAccepted"] => {
+  if (isToolRow || accepted === 0) {
+    return { state: "notApplicable" };
   }
 
   return totalCost.priced
-    ? `${formatCost({ ...totalCost, low: totalCost.low / accepted, high: totalCost.high / accepted })}${costPartial}`
-    : DASH;
+    ? { low: totalCost.low / accepted, high: totalCost.high / accepted }
+    : { state: "unavailable" };
 };
+
+/** A yield cost cell: the priced range with its `partial` suffix, `—` when unavailable, `n/a` when not applicable. */
+export const yieldCostText = (
+  value: ReviewYieldRowValues["cost"],
+  partial: boolean
+) => {
+  if ("low" in value) {
+    return `${formatCost({ low: value.low, high: value.high, priced: true, reasons: new Set() })}${partial ? " partial" : ""}`;
+  }
+
+  return value.state === "unavailable" ? DASH : NA;
+};
+
+/** The `Cost / accepted` cell: `0 accepted` for a row with no accepted finding, else the cost cell's form of the value. */
+export const costPerAcceptedText = (
+  yieldValue: Pick<
+    ReviewYieldRowValues,
+    "accepted" | "costPartial" | "costPerAccepted"
+  >
+) =>
+  yieldValue.accepted === 0 &&
+  "state" in yieldValue.costPerAccepted &&
+  yieldValue.costPerAccepted.state === "notApplicable"
+    ? "0 accepted"
+    : yieldCostText(yieldValue.costPerAccepted, yieldValue.costPartial);
+
+/** A round's wall-span cell; `(CLI only)` marks a span that excludes native rounds. */
+const spanTextOf = (wallMs: number | null, cliOnly: boolean) =>
+  wallMs === null
+    ? DASH
+    : `${formatDuration(wallMs)}${cliOnly ? " (CLI only)" : ""}`;
 
 // oxlint-disable-next-line eslint/complexity -- section assembly branches per run phase shape, fault presence, and unit-row coverage.
 const buildSections = (
@@ -2454,7 +2932,7 @@ const buildSections = (
 
   const showFixInduced = yieldRows.some((entry) => (entry.fixInduced ?? 0) > 0);
 
-  const yieldLines = yieldRows.map((entry) => {
+  const yieldEntries = yieldRows.map((entry) => {
     const key = [entry.kind, entry.provider, entry.model ?? ""].join("\0");
     const units = yieldUnits.get(key) ?? [];
     const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
@@ -2472,18 +2950,6 @@ const buildSections = (
         ? " partial"
         : "");
 
-    // A tool row has no launch and no cost, so its cost cells have no meaning.
-    const costCell = isToolRow
-      ? NA
-      : `${formatCost(totalCost)}${totalCost.priced ? costPartial : ""}`;
-
-    const costPerAccepted = costPerAcceptedOf(
-      entry.accepted,
-      isToolRow,
-      totalCost,
-      costPartial
-    );
-
     const models = [
       ...new Set(
         units
@@ -2494,6 +2960,8 @@ const buildSections = (
       ),
     ];
 
+    const priorLaunchesExcluded = entry.priorLaunches ?? 0;
+
     const costNotes =
       [
         ...totalCost.reasons,
@@ -2502,33 +2970,48 @@ const buildSections = (
         ...(models.length && models.some((m) => m !== entry.model)
           ? [`reported: ${models.join(", ")}`]
           : []),
-        ...(entry.priorLaunches !== undefined && entry.priorLaunches !== 0
-          ? [`${entry.priorLaunches} prior-generation launches excluded`]
+        ...(priorLaunchesExcluded > 0
+          ? [`${priorLaunchesExcluded} prior-generation launches excluded`]
           : []),
       ].join(", ") || "none";
 
-    let model = entry.model ?? DASH;
-
-    if (entry.kind === "native") {
-      model = "native";
-    } else if (isToolRow) {
-      model = NA;
-    }
+    const model = yieldModelOf(entry.kind, entry.model, isToolRow);
 
     const msc = `${entry.raised.MUST}/${entry.raised.SHOULD}/${entry.raised.CONSIDER}`;
 
-    return row([
-      entry.provider,
+    // A tool row has no launch and no cost, so its cost cells are `n/a` through the value.
+    const value: ReviewYieldRowValues = {
+      provider: entry.provider,
       model,
+      raised: entry.raised,
+      fixInduced: entry.fixInduced ?? 0,
+      accepted: entry.accepted,
+      rejected: entry.rejected,
+      duplicate: entry.duplicate,
+      cost: isToolRow ? { state: "notApplicable" } : costValueOf(totalCost),
+      costPartial: totalCost.priced && costPartial !== "",
+      costPerAccepted: costPerAcceptedValueOf(
+        entry.accepted,
+        isToolRow,
+        totalCost
+      ),
+      priorLaunchesExcluded,
+    };
+
+    const line = row([
+      entry.provider,
+      value.model,
       msc,
       ...(showFixInduced ? [String(entry.fixInduced ?? 0)] : []),
-      String(entry.accepted),
-      String(entry.rejected),
-      String(entry.duplicate),
-      costCell,
-      costPerAccepted,
+      String(value.accepted),
+      String(value.rejected),
+      String(value.duplicate),
+      yieldCostText(value.cost, value.costPartial),
+      costPerAcceptedText(value),
       costNotes,
     ]);
+
+    return { line, value };
   });
 
   const timing = runs.flatMap((run) => run.roundTiming ?? []);
@@ -2543,7 +3026,7 @@ const buildSections = (
     runs.some((run) => (run.reviewChoices?.length ?? 0) > 0);
 
   const healthRows: string[] = [];
-  const pastCapBullets: string[] = [];
+  const pastCapRows: PastCapRowValues[] = [];
   const reviewKeys = new Set<string>();
 
   const roundEntries: {
@@ -2551,7 +3034,8 @@ const buildSections = (
     review: string;
     round: number;
     totalRounds: number;
-    spanText: string;
+    wallMs: number | null;
+    cliOnly: boolean;
     hostTurns?: number;
     reviewerTurns?: number;
     reviewerTurnsUnmeasured?: number;
@@ -2599,14 +3083,21 @@ const buildSections = (
       const pastCap = roundNums.filter((rn) => cap !== undefined && rn > cap);
 
       if (cap !== undefined && pastCap.length) {
-        const causes = pastCap.map(
-          (rn) =>
-            `R${rn} ${rList.find((r) => r.round === rn)?.cause ?? "unrecorded"}`
+        const causes = capList(
+          pastCap.map((rn) => ({
+            round: rn,
+            cause: rList.find((r) => r.round === rn)?.cause ?? "unrecorded",
+          })),
+          LIST_CAPS.entriesPerLine
         );
 
-        pastCapBullets.push(
-          `- Rounds past cap: ${singleRun ? "" : `run ${runIndex + 1} `}${review} (cap ${cap}): ${causes.join(", ")}`
-        );
+        pastCapRows.push({
+          run: runIndex + 1,
+          review,
+          cap,
+          rounds: causes.kept,
+          omittedEntries: causes.omitted,
+        });
       }
 
       for (const rn of roundNums) {
@@ -2620,17 +3111,13 @@ const buildSections = (
             s.attempts.some((a) => a.surface === "native")
           ) ?? false;
 
-        const spanText =
-          cp?.elapsedMs === null || cp?.elapsedMs === undefined
-            ? DASH
-            : `${formatDuration(cp.elapsedMs)}${hasNativeUntimed ? " (CLI only)" : ""}`;
-
         roundEntries.push({
           run: runIndex + 1,
           review,
           round: rn,
           totalRounds,
-          spanText,
+          wallMs: cp?.elapsedMs ?? null,
+          cliOnly: hasNativeUntimed,
           ...opt("hostTurns", wl?.hostTurns),
           ...opt("reviewerTurns", wl?.reviewerTurns),
           ...opt("reviewerTurnsUnmeasured", wl?.reviewerTurnsUnmeasured),
@@ -2642,40 +3129,137 @@ const buildSections = (
     }
   }
 
-  const choiceBullets = runs.flatMap((run, runIndex) =>
+  const pastCapCut = capList(pastCapRows, LIST_CAPS.roundsPastCapLines);
+
+  const pastCapLineOf = (line: PastCapRowValues) =>
+    `- Rounds past cap: ${singleRun ? "" : `run ${line.run} `}${line.review} (cap ${line.cap}): ${cappedText({ kept: line.rounds.map((r) => `R${r.round} ${r.cause}`), omitted: line.omittedEntries })}`;
+
+  // Fix choices and Step-backs lines interleave in print order; each kind keeps its own line cap.
+  const choiceLines = runs.flatMap((run, runIndex) =>
     (run.reviewChoices ?? []).flatMap((choice) => {
-      const label = `${singleRun ? "" : `run ${runIndex + 1} `}${reviewLabel(run, choice.phase)}`;
+      const review = reviewLabel(run, choice.phase);
+
+      const steps = capList(
+        choice.stepBacks.map((s) => ({ round: s.round, outcome: s.outcome })),
+        LIST_CAPS.entriesPerLine
+      );
 
       return [
         ...(choice.proposed || choice.alternative
           ? [
-              `- Fix choices: ${label}: ${choice.proposed} proposed, ${choice.alternative} alternative`,
+              {
+                kind: "fix" as const,
+                row: {
+                  kind: "fix" as const,
+                  run: runIndex + 1,
+                  review,
+                  proposed: choice.proposed,
+                  alternative: choice.alternative,
+                },
+              },
             ]
           : []),
         ...(choice.stepBacks.length
           ? [
-              `- Step-backs: ${label}: ${choice.stepBacks.map((s) => `R${s.round} ${s.outcome}`).join(", ")}`,
+              {
+                kind: "step-backs" as const,
+                row: {
+                  kind: "step-backs" as const,
+                  run: runIndex + 1,
+                  review,
+                  steps: steps.kept,
+                  omittedEntries: steps.omitted,
+                },
+              },
             ]
           : []),
       ];
     })
   );
 
-  for (const e of roundEntries) {
+  const choiceLineOf = (choice: ReviewChoiceRowValues) => {
+    const label = `${singleRun ? "" : `run ${choice.run} `}${choice.review}`;
+
+    return choice.kind === "fix"
+      ? `- Fix choices: ${label}: ${choice.proposed} proposed, ${choice.alternative} alternative`
+      : `- Step-backs: ${label}: ${cappedText({ kept: choice.steps.map((s) => `R${s.round} ${s.outcome}`), omitted: choice.omittedEntries })}`;
+  };
+
+  const fixCut = capList(
+    choiceLines.filter((line) => line.kind === "fix"),
+    LIST_CAPS.fixChoiceLines
+  );
+
+  const stepBackCut = capList(
+    choiceLines.filter((line) => line.kind === "step-backs"),
+    LIST_CAPS.stepBackLines
+  );
+
+  // Line objects are compared by identity: each kept line is one object of `choiceLines`.
+  const keptChoices = new Set([...fixCut.kept, ...stepBackCut.kept]);
+
+  const choiceBullets = [
+    ...choiceLines.flatMap((line) =>
+      keptChoices.has(line) ? [choiceLineOf(line.row)] : []
+    ),
+    ...capMarkerLines("- Fix choices:", fixCut.omitted),
+    ...capMarkerLines("- Step-backs:", stepBackCut.omitted),
+  ];
+
+  const roundRowOf = (
+    e: (typeof roundEntries)[number]
+  ): ReviewRoundRowValues => ({
+    run: e.run,
+    review: e.review,
+    round: e.round,
+    totalRounds: e.totalRounds,
+    wallMs: e.wallMs,
+    cliOnly: e.cliOnly,
+    hostTurns: countOf([e.hostTurns]),
+    reviewerTurns: reviewerCountOf([e]),
+    accepted: countOf([e.accepted]),
+    rejected: countOf([e.rejected]),
+    recurring: countOf([e.recurring]),
+  });
+
+  const roundRows = roundEntries.map(roundRowOf);
+
+  for (const v of roundRows) {
     healthRows.push(
       row([
-        ...(singleRun ? [] : [String(e.run)]),
-        e.review,
-        `${e.round}/${e.totalRounds}`,
-        e.spanText,
-        e.hostTurns === undefined ? DASH : num(e.hostTurns),
-        countText(reviewerCountOf([e])),
-        e.accepted === undefined ? DASH : num(e.accepted),
-        e.rejected === undefined ? DASH : num(e.rejected),
-        e.recurring === undefined ? DASH : num(e.recurring),
+        ...(singleRun ? [] : [String(v.run)]),
+        v.review,
+        `${v.round}/${v.totalRounds}`,
+        spanTextOf(v.wallMs, v.cliOnly),
+        countText(v.hostTurns),
+        countText(v.reviewerTurns),
+        countText(v.accepted),
+        countText(v.rejected),
+        countText(v.recurring),
       ])
     );
   }
+
+  // The header counts of the Review health section, shared by its text and its JSON.
+  const reviewHeader = {
+    reviews: reviewKeys.size,
+    rounds: roundEntries.length,
+    hostTurns: countOf(roundEntries.map((e) => e.hostTurns)),
+    reviewerTurns: reviewerCountOf(roundEntries),
+  };
+
+  const reviewHealthValues = (fold: Fold): ReviewHealthValues => ({
+    reviews: reviewHeader.reviews,
+    rounds: reviewHeader.rounds,
+    hostTurns: reviewHeader.hostTurns,
+    reviewerTurns: reviewHeader.reviewerTurns,
+    roundRows: roundRows.slice(0, fold.health),
+    yields: yieldEntries.slice(0, fold.yield).map((y) => y.value),
+    pastCap: pastCapCut.kept,
+    choices: choiceLines.flatMap((line) =>
+      keptChoices.has(line) ? [line.row] : []
+    ),
+  });
 
   const reviewHealth = (fold: Fold) => {
     if (!hasReviewHealth) {
@@ -2687,8 +3271,9 @@ const buildSections = (
     if (roundEntries.length) {
       const kept = healthRows.slice(0, fold.health);
       out.push(
-        `- ${plural(reviewKeys.size, "review")} · ${plural(roundEntries.length, "round")} · Host turns ${countText(countOf(roundEntries.map((e) => e.hostTurns)))} · Reviewer turns ${countText(reviewerCountOf(roundEntries))}`,
-        ...pastCapBullets,
+        `- ${plural(reviewHeader.reviews, "review")} · ${plural(reviewHeader.rounds, "round")} · Host turns ${countText(reviewHeader.hostTurns)} · Reviewer turns ${countText(reviewHeader.reviewerTurns)}`,
+        ...pastCapCut.kept.map(pastCapLineOf),
+        ...capMarkerLines("- Rounds past cap:", pastCapCut.omitted),
         ...choiceBullets,
         "",
         ...tableHeader([
@@ -2718,7 +3303,7 @@ const buildSections = (
     }
 
     if (yieldRows.length) {
-      const kept = yieldLines.slice(0, fold.yield);
+      const kept = yieldEntries.slice(0, fold.yield).map((y) => y.line);
       out.push(
         "### Responder yield",
         "",
@@ -2735,8 +3320,8 @@ const buildSections = (
           "Notes",
         ]),
         ...kept,
-        ...(fold.yield !== undefined && fold.yield < yieldLines.length
-          ? ["", `${yieldLines.length - fold.yield} yield rows omitted.`]
+        ...(fold.yield !== undefined && fold.yield < yieldEntries.length
+          ? ["", `${yieldEntries.length - fold.yield} yield rows omitted.`]
           : []),
         ""
       );
@@ -2744,6 +3329,8 @@ const buildSections = (
 
     return out;
   };
+
+  const groundingCut = capList(grounding, LIST_CAPS.groundingRows);
 
   const groundingLines = () => {
     if (!grounding.length) {
@@ -2762,7 +3349,7 @@ const buildSections = (
       ]),
     ];
 
-    for (const g of grounding) {
+    for (const g of groundingCut.kept) {
       out.push(
         row([
           ...(singleRun ? [] : [String(g.run)]),
@@ -2774,7 +3361,13 @@ const buildSections = (
       );
     }
 
-    return [...out, ""];
+    return [
+      ...out,
+      ...(groundingCut.omitted === 0
+        ? []
+        : ["", omittedAtCap(groundingCut.omitted)]),
+      "",
+    ];
   };
 
   const responseAgentRows = responseTableGroups(efficiency.responses, true);
@@ -2883,12 +3476,19 @@ const buildSections = (
       "",
       "### Turns & context efficiency by agent",
       "",
-      ...tableHeader(["Stage", "Role", "Agent", ...responseColumns]),
+      ...tableHeader([
+        "Stage",
+        "Role",
+        "Agent",
+        "Dispatch role",
+        ...responseColumns,
+      ]),
       ...kept.map((entry) =>
         row([
           entry.stage,
           entry.role,
           entry.agent ?? DASH,
+          entry.dispatchRole,
           entry.basis,
           ...responseCells(entry),
         ])
@@ -2899,6 +3499,8 @@ const buildSections = (
             `${responseAgentRows.length - kept.length} response detail rows omitted. Stage totals include them.`,
           ]
         : []),
+      "",
+      `Agents with no label: ${countText(efficiency.agents.noLabel)}.`,
       "",
       "</details>",
       "",
@@ -2969,9 +3571,7 @@ const buildSections = (
 
       if (fold.workload === undefined) {
         overText = over
-          .map(
-            (round) => `subject ${round.review.slice(7)} round ${round.round}`
-          )
+          .map((round) => `${round.review} round ${round.round}`)
           .join(", ");
       } else if (over.length > 0) {
         overText = plural(over.length, "round");
@@ -2992,7 +3592,7 @@ const buildSections = (
           .slice(0, fold.workload)
           .map((round) =>
             row([
-              `subject ${round.review.slice(7)}`,
+              round.review,
               String(round.round),
               round.calls
                 ? `${num(round.calls.total)}${round.calls.phases.length ? `: ${round.calls.phases.map((p) => `${p.key} ${num(p.count)}`).join(" · ")}` : ""}`
@@ -3030,16 +3630,23 @@ const buildSections = (
 
   return {
     reviewHealth,
+    reviewHealthValues,
     groundingLines,
     tier2Cost,
     tier2Efficiency,
     tier2Execution,
+    omitted: {
+      groundingRows: groundingCut.omitted,
+      roundsPastCapLines: pastCapCut.omitted,
+      fixChoiceLines: fixCut.omitted,
+      stepBackLines: stepBackCut.omitted,
+    },
     counts: {
       responses: responseAgentRows.length,
       timing: timing.length,
       workload: workload.length,
       health: healthRows.length,
-      yield: yieldLines.length,
+      yield: yieldEntries.length,
       stage: sorted.length,
       phase: phaseRows.filter((r) => !r.pinned).length,
       platform: platformRows.length,
@@ -3066,11 +3673,11 @@ const appendixIdentityOf = (
 ) => {
   if (i.subject !== undefined && i.subject !== "") {
     return review
-      ? ` · attempt ${i.subject}/${ordinal ?? DASH}`
-      : ` · subject ${i.subject} · attempt ${ordinal ?? DASH}`;
+      ? ` · launch ${i.subject}/${ordinal ?? DASH}`
+      : ` · subject ${i.subject} · launch ${ordinal ?? DASH}`;
   }
 
-  return ordinal === undefined ? "" : ` · attempt ${ordinal}`;
+  return ordinal === undefined ? "" : ` · launch ${ordinal}`;
 };
 
 const nativeStateOf = (outcome: string) => {
@@ -3103,6 +3710,50 @@ const appendixOutcomeCellOf = (i: InvocationFacts) => {
     : `${i.outcome}${suffix}`;
 };
 
+/** The Phase cell of an appendix row: the phase name, its identity and its slot. */
+const appendixPhaseOf = (run: RunFacts, i: InvocationFacts) => {
+  const review = reviewSubjectKey(i.phase) !== undefined;
+
+  const ordinal =
+    i.attempt !== undefined && i.attempt > 0 ? i.attempt : undefined;
+
+  return (
+    phaseName(run, i.phase) +
+    appendixIdentityOf(i, review, ordinal) +
+    (i.slot === undefined || i.slot === "" ? "" : ` · slot ${i.slot}`)
+  );
+};
+
+/** The Model cell of an appendix row; a reported model that differs from the configured one is named. */
+const appendixModelOf = (i: InvocationFacts) => {
+  const reported = i.reportedModels ?? [];
+
+  const reportedDiffers =
+    reported.length > 0 && !(reported.length === 1 && reported[0] === i.model);
+
+  return reportedDiffers
+    ? `${i.model} (reported: ${reported.join(", ")})`
+    : i.model;
+};
+
+/** One row per invocation of each run, in the order the appendix prints them; the cells come from the same helpers. */
+const invocationRowsOf = (runs: readonly RunFacts[]): InvocationRowValues[] =>
+  runs.flatMap((run, index) =>
+    run.invocations.map((i, attemptIndex): InvocationRowValues => ({
+      run: index + 1,
+      id: String(attemptIndex + 1),
+      phase: appendixPhaseOf(run, i),
+      provider: appendixProviderOf(i),
+      model: appendixModelOf(i),
+      effort: i.effort ?? null,
+      durationMs:
+        i.durationMs === undefined
+          ? UNAVAILABLE_COUNT
+          : { state: "exact", value: i.durationMs },
+      outcome: appendixOutcomeCellOf(i),
+    }))
+  );
+
 // oxlint-disable-next-line eslint/complexity -- appendix branches per invocation usage, reasoning presence, and provenance snapshot.
 const appendix = (runs: readonly RunFacts[]) => {
   const singleRun = runs.length === 1;
@@ -3121,6 +3772,7 @@ const appendix = (runs: readonly RunFacts[]) => {
     ...tableHeader([
       ...(singleRun ? [] : ["Run"]),
       "Phase",
+      "Attempt id",
       "Provider",
       "Model",
       "Effort",
@@ -3137,7 +3789,7 @@ const appendix = (runs: readonly RunFacts[]) => {
   ];
 
   for (const [index, run] of runs.entries()) {
-    for (const i of run.invocations) {
+    for (const [attemptIndex, i] of run.invocations.entries()) {
       const launched = measured(i);
 
       const usage = launched
@@ -3169,29 +3821,13 @@ const appendix = (runs: readonly RunFacts[]) => {
 
       const provider = appendixProviderOf(i);
 
-      const reported = i.reportedModels ?? [];
-
-      const reportedDiffers =
-        reported.length > 0 &&
-        !(reported.length === 1 && reported[0] === i.model);
-
-      const model = reportedDiffers
-        ? `${i.model} (reported: ${reported.join(", ")})`
-        : i.model;
-
-      const review = /^review-[a-f0-9]{16}$/u.test(i.phase);
-
-      const ordinal =
-        i.attempt !== undefined && i.attempt > 0 ? i.attempt : undefined;
-
-      const identity = appendixIdentityOf(i, review, ordinal);
+      const model = appendixModelOf(i);
 
       lines.push(
         row([
           ...(singleRun ? [] : [String(index + 1)]),
-          phaseName(run, i.phase) +
-            identity +
-            (i.slot === undefined || i.slot === "" ? "" : ` · slot ${i.slot}`),
+          appendixPhaseOf(run, i),
+          String(attemptIndex + 1),
           provider,
           model,
           i.surface === "native" && i.effort !== undefined && i.effort !== ""
@@ -3300,8 +3936,11 @@ const recoveryLines = (runs: readonly RunFacts[]) => {
 
 const isGrounding = (o: RetroObservation) => o.id.startsWith("grounding-");
 
-const fitsReport = (text: string) =>
-  Buffer.byteLength(text) <= DIAGNOSTIC_LIMITS.reportBytes;
+const fitsReport = (text: string, limit: number) =>
+  Buffer.byteLength(text) <= limit;
+
+// NOTE: The byte cut keeps 256 bytes for its closing line, so a smaller limit cannot hold a cut report.
+const MIN_REPORT_BYTES = 4096;
 
 /** One aggregate line across runs; the stage table carries the verification tokens and cost. */
 const verificationLine = (runs: readonly RunFacts[]) => {
@@ -3335,8 +3974,14 @@ const verificationLine = (runs: readonly RunFacts[]) => {
 // oxlint-disable-next-line eslint/complexity -- report assembly branches per host/provenance presence and compaction tier.
 export const renderDiagnostics = (
   input: readonly RunFacts[],
-  pricer?: Pricer
+  pricer?: Pricer,
+  reportBytes: number = DIAGNOSTIC_LIMITS.reportBytes
 ) => {
+  if (reportBytes < MIN_REPORT_BYTES) {
+    throw new RangeError(`reportBytes must be at least ${MIN_REPORT_BYTES}`);
+  }
+
+  const fits = (text: string) => fitsReport(text, reportBytes);
   const runs = input.map(sanitizeFacts);
 
   const retro = runs.map((run) =>
@@ -3353,7 +3998,7 @@ export const renderDiagnostics = (
 
   const findings = bySeverity(
     runs.flatMap((run, index) => [
-      ...heuristics(run).map((f) => ({ ...f, run: index + 1 })),
+      ...heuristics(run, pricer, index + 1),
       ...(retro[index]?.values ?? [])
         .filter((o) => !isGrounding(o))
         .map((o) => ({
@@ -3365,6 +4010,7 @@ export const renderDiagnostics = (
           evidence: o.evidence,
           impact: o.impact,
           proposedFix: o.proposedFix,
+          sources: { state: "notRecorded" as const },
         })),
     ])
   );
@@ -3414,13 +4060,23 @@ export const renderDiagnostics = (
     ...new Set(
       runs.flatMap((run) => {
         if ((run.hosts?.length ?? 0) > 0) {
-          return run.hosts;
+          return run.hosts ?? [];
         }
 
         return run.host === undefined || run.host === "" ? [] : [run.host];
       })
     ),
   ];
+
+  const hostCut = capList(hosts, LIST_CAPS.hosts);
+  const hostsText = cappedText(hostCut);
+
+  const osCut = capList(
+    [...new Set(runs.map((run) => run.os ?? DASH))],
+    LIST_CAPS.osValues
+  );
+
+  const osText = cappedText(osCut);
 
   const measuredPlatforms = [
     ...new Set(
@@ -3471,7 +4127,7 @@ export const renderDiagnostics = (
 
   const metadataLines = [
     `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{ version: run.version, build: run.build }]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
-    `- Host: ${hosts.join(", ") || DASH}${hostScope} · OS: ${unique(runs.map((run) => run.os ?? DASH))}`,
+    `- Host: ${hostsText}${hostScope} · OS: ${osText}`,
     ...(pricer
       ? [
           `- Rate basis: table ${rateBasis.tableAsOf} · UTC day ${dayText} · ${rateBasis.originCounts.shipped} shipped, ${rateBasis.originCounts.override} override · ${rateBasis.matchCounts.qualified} qualified, ${rateBasis.matchCounts.wildcard} wildcard, ${rateBasis.matchCounts.generic} generic`,
@@ -3527,12 +4183,19 @@ export const renderDiagnostics = (
     .flatMap((r) => r.roundWorkload ?? [])
     .flatMap((w) => (w.calls ? [w.calls.total] : []));
 
+  // The collection record counts the toolkit calls when every run has one; otherwise the review window does.
+  const toolkitCalls = countOf(
+    allHaveCollection
+      ? [sessionActions]
+      : [workloadCalls.length > 0 ? sum(workloadCalls) : undefined]
+  );
+
   let toolkitCallsText = `Captured toolkit calls ${DASH}`;
 
   if (allHaveCollection) {
-    toolkitCallsText = `Captured toolkit calls ${num(sessionActions)}${collectionPartial ? " (partial)" : ""} (excl. report/diagnostics)`;
+    toolkitCallsText = `Captured toolkit calls ${countText(toolkitCalls)}${collectionPartial ? " (partial)" : ""} (excl. report/diagnostics)`;
   } else if (workloadCalls.length > 0) {
-    toolkitCallsText = `Review-window toolkit calls ${num(sum(workloadCalls))} (excl. report/diagnostics)`;
+    toolkitCallsText = `Review-window toolkit calls ${countText(toolkitCalls)} (excl. report/diagnostics)`;
   }
 
   const subagentCountTotal = countOf(
@@ -3577,7 +4240,7 @@ export const renderDiagnostics = (
   }
 
   if (hosts.length > 1 || runs.some((r) => r.hostUsage?.unavailable)) {
-    warnings.push(`- Host warning: ${hosts.join(", ") || DASH}${hostScope}`);
+    warnings.push(`- Host warning: ${hostsText}${hostScope}`);
   }
 
   if (collectionPartial) {
@@ -3602,10 +4265,9 @@ export const renderDiagnostics = (
     const rUnits = allUnits.filter((u) => u.role === role);
     const meta = defined(roles.find((r) => r.role === role));
 
-    const cov = [
-      ...meta.coverage,
-      ...(tRows.some((r) => r.limited === true) ? ["limited"] : []),
-    ];
+    const roleLimited = tRows.some((r) => r.limited === true);
+
+    const cov = [...meta.coverage, ...(roleLimited ? ["limited"] : [])];
 
     const rPartial =
       (role === "host" && anyHostGap) ||
@@ -3622,6 +4284,8 @@ export const renderDiagnostics = (
       userTurns: role === "host" ? userTurnsTotal : NOT_APPLICABLE_COUNT,
       ...usageCountsOf(tRows, roleGapUnits(role)),
       coverage: cov.join(", ") || "no recorded launches",
+      coverageCounts: meta.counts,
+      limited: roleLimited,
     };
   });
 
@@ -3701,6 +4365,54 @@ export const renderDiagnostics = (
     ...summaryColumns.slice(3),
   ];
 
+  // The Summary numbers: each bullet prints from these values, and the JSON `summary` holds the same ones.
+  const noShareRatio =
+    noShareText === NA ? NOT_APPLICABLE_RATIO : UNAVAILABLE_RATIO;
+
+  const wasteShareRatio =
+    recovery.wasteShare === null
+      ? noShareRatio
+      : {
+          state: "exact" as const,
+          value: recovery.wasteShare,
+          partial: recovery.wastePartial,
+        };
+
+  const summaryValues: SummaryValues = {
+    runs: runs.length,
+    captureSpanMs: captureSpanOf(runs),
+    toolkitMs:
+      sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))) ?? null,
+    cost: costValueOf(total),
+    costPartial: total.priced && scope.partial,
+    priced,
+    unpriced,
+    cacheHit: cacheHitOf(allUnits, !hostTurnsComplete),
+    limited: summaryLimited,
+    userTurns: userTurnsTotal,
+    llmTurns: llmTurnsTotal,
+    toolCalls: toolCallsTotal,
+    toolTurns: toolTurnsTotal,
+    toolkitCalls,
+    subagents: subagentCountTotal,
+    maxSubagentDepth: countOf([maxSubagentDepthTotal]),
+    waste: {
+      cost: recovery.wasteCost
+        ? { low: recovery.wasteCost.low, high: recovery.wasteCost.high }
+        : { state: "unavailable" },
+      costPartial: recovery.wasteCost?.partial === true,
+      share: wasteShareRatio,
+      sharePartial: recovery.wastePartial,
+    },
+    recovery: {
+      extraLaunches: countOf([recovery.extraLaunches ?? undefined]),
+      supersededLaunches: countOf([recovery.reworkLaunches ?? undefined]),
+      nudges: countOf([recovery.nudges ?? undefined]),
+      wrapUps: countOf([recovery.wrapUps ?? undefined]),
+      writerRelaunches: countOf([recovery.writerRelaunches ?? undefined]),
+    },
+  };
+
   const leadHead = [
     "# Dispatch diagnostics",
     "",
@@ -3710,10 +4422,10 @@ export const renderDiagnostics = (
     "",
     "## Summary",
     "",
-    `- Runs: ${runs.length} · Host: ${hosts.join(", ") || DASH} · OS: ${unique(runs.map((run) => run.os ?? DASH))} · Capture span: ${captureSpanText(runs)} · Toolkit time: ${formatDuration(sum(runs.flatMap((run) => run.phases.map((p) => p.wallMs))))}`,
-    `- Estimated cost ${pricer ? formatCost(total) : "not estimated (rate table unavailable)"}${total.priced && scope.partial ? " (partial)" : ""} · priced ${priced} · unpriced ${unpriced} · Cache hit: ${cacheHitOf(allUnits, !hostTurnsComplete)}`,
-    `- Turns: User ${countText(userTurnsTotal)} · LLM ${countText(llmTurnsTotal, summaryLimited)} · Tool calls ${toolCellOf(toolCallsTotal, toolTurnsTotal, summaryLimited)} · ${toolkitCallsText}`,
-    `- Subagents: ${countText(subagentCountTotal)} · max depth ${num(maxSubagentDepthTotal)}`,
+    `- Runs: ${summaryValues.runs} · Host: ${hostsText} · OS: ${osText} · Capture span: ${captureSpanText(summaryValues.captureSpanMs)} · Toolkit time: ${formatDuration(summaryValues.toolkitMs ?? undefined)}`,
+    `- Estimated cost ${pricer ? formatCost(total) : "not estimated (rate table unavailable)"}${summaryValues.costPartial ? " (partial)" : ""} · priced ${summaryValues.priced} · unpriced ${summaryValues.unpriced} · Cache hit: ${ratioText(summaryValues.cacheHit)}`,
+    `- Turns: User ${countText(summaryValues.userTurns)} · LLM ${countText(summaryValues.llmTurns, summaryValues.limited)} · Tool calls ${toolCellOf(summaryValues.toolCalls, summaryValues.toolTurns, summaryValues.limited)} · ${toolkitCallsText}`,
+    `- Subagents: ${countText(summaryValues.subagents)} · max depth ${countText(summaryValues.maxSubagentDepth)}`,
   ];
 
   // Top findings sit in the Summary after the Subagents bullet; `keep` is the number of findings the report keeps.
@@ -3734,13 +4446,23 @@ export const renderDiagnostics = (
     "- Tool calls: each tool invocation. Tool turns: LLM turns that called at least one tool.",
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
     "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
-    "- `none`: a notes cell with no source or rate note.",
+    "- `none`: a notes cell with no source or rate note, or a finding whose Source line cites no row.",
+    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `agents` (agent table), `reviews` (review subject key, on its round rows), `attempts` (attempt id, in the appendix), or a record kind. `omitted N`: cited rows this report does not print. `not recorded`: a retro finding, whose sources are not recorded.",
+    "- `toolkit refusals`: H8 reads rejected toolkit operations; `writer launches`: H9 reads writer relaunches. Neither cites a row.",
+    "- Attempt id: the ordinal of an invocation row in the appendix, per run, in print order.",
+    "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",
+    "- Review subject key: the `review-<16 hex>` key of a review; its round rows print it and findings cite it.",
     "- `partial`: the run has a measured gap. The Summary Coverage warning and the Role table Coverage column name each reason. A cost or share marked `partial` omits that gap. `limited`: a Codex turn count taken from token-count events. Unmeasured unit: a lower-bound count states the number of its unmeasured units; one missing host or subagent read counts in each row it can lower; a lower-bound capture span states no count.",
+    "- Dispatch role: the role Dispatch launched the agent under (`explorer`, `utility`, `writer`, `reviewer`, `child-orchestrator`); `unknown` when no launch record matches, or the records of one agent disagree.",
+    "- Agents with no label: identities past the label cap of a run; a `≥` count has records that may hold more identities.",
+    "- `+N omitted at the list cap`: a list stops at its cap; N values are not printed.",
   ];
+
+  const driverTable = costDrivers(allUnits);
 
   const leadTail = [
     ...recoveryLines(runs),
-    `- Waste / recovery: ${wasteCostText} · share ${wasteShareText} · extra ${recovery.extraLaunches ?? DASH} · superseded ${recovery.reworkLaunches ?? DASH} · nudge ${recovery.nudges ?? DASH} · wrap-up ${recovery.wrapUps ?? DASH} · writer relaunches ${recovery.writerRelaunches ?? DASH}`,
+    `- Waste / recovery: ${wasteCostText} · share ${wasteShareText} · extra ${countText(summaryValues.recovery.extraLaunches)} · superseded ${countText(summaryValues.recovery.supersededLaunches)} · nudge ${countText(summaryValues.recovery.nudges)} · wrap-up ${countText(summaryValues.recovery.wrapUps)} · writer relaunches ${countText(summaryValues.recovery.writerRelaunches)}`,
     ...warnings,
     "",
     ...termsLines,
@@ -3754,8 +4476,8 @@ export const renderDiagnostics = (
         shareBar(roleShares[i] ?? null),
         formatCost(g.cost),
         g.hasUsage ? num(g.tokens) : DASH,
-        g.cacheReadShare,
-        g.cacheHit,
+        ratioText(g.cacheReadShare),
+        ratioText(g.cacheHit),
         countText(g.userTurns),
         countText(g.llmTurns),
         toolCellOf(g.toolCalls, g.toolTurns),
@@ -3779,7 +4501,7 @@ export const renderDiagnostics = (
             shareBar(stageShares[i] ?? null),
             formatCost(g.cost),
             g.hasUsage ? num(g.tokens) : DASH,
-            g.cacheHit,
+            ratioText(g.cacheHit),
             countText(g.userTurns),
             countText(g.llmTurns, g.limited),
             toolCellOf(g.toolCalls, g.toolTurns, g.limited),
@@ -3788,7 +4510,7 @@ export const renderDiagnostics = (
       : [row(new Array<string>(8).fill(NA))]),
     "",
     ...verificationLine(runs),
-    ...costDrivers(allUnits),
+    ...driverTable.lines,
   ];
 
   const sections = buildSections(
@@ -3800,7 +4522,7 @@ export const renderDiagnostics = (
     pricer
   );
 
-  const findingLines = (keep: number) => {
+  const findingLines = (keep: number, appendixPrinted: boolean) => {
     if (!findings.length) {
       return ["## Findings", "", "No findings.", ""];
     }
@@ -3808,10 +4530,15 @@ export const renderDiagnostics = (
     const lines = ["## Findings", ""];
 
     for (const [i, f] of findings.slice(0, keep).entries()) {
+      const sources = sourcesTextOf(
+        printedSourcesOf(f.sources, appendixPrinted),
+        runs.length > 1
+      );
+
       lines.push(
         `### ${i + 1}. ${CATEGORIES[f.category]} · \`${f.component}\``,
         "",
-        `- Source: ${sourceOf(f)} · run ${f.run ?? DASH}`,
+        `- Source: ${sourceOf(f)} · run ${f.run ?? DASH} · ${sources}`,
         `- Evidence: ${md(f.evidence)}`,
         `- Impact: ${md(f.impact)}`,
         `- Proposed fix (unverified): ${md(f.proposedFix)}`,
@@ -3844,7 +4571,7 @@ export const renderDiagnostics = (
       ...leadTail,
       ...sections.reviewHealth(fold),
       ...sections.groundingLines(),
-      ...findingLines(keep),
+      ...findingLines(keep, withAppendix),
       ...sections.tier2Cost(fold),
       ...sections.tier2Efficiency(fold),
       ...sections.tier2Execution(fold),
@@ -3863,24 +4590,24 @@ export const renderDiagnostics = (
           ]),
     ].join("\n");
 
+  // The printed state of the text: whether the appendix prints and how many findings it keeps; the model holds the same.
+  let shown = { appendixPrinted: true, keep: findings.length };
   let text = assemble(true, findings.length);
 
-  if (!fitsReport(text)) {
+  if (!fits(text)) {
+    shown = { appendixPrinted: false, keep: findings.length };
     text = assemble(false, findings.length);
   }
 
-  for (
-    let keep = findings.length - 1;
-    !fitsReport(text) && keep >= 0;
-    keep -= 1
-  ) {
+  for (let keep = findings.length - 1; !fits(text) && keep >= 0; keep -= 1) {
+    shown = { appendixPrinted: false, keep };
     text = assemble(false, keep);
   }
 
   const fold: Fold = {};
 
   for (const table of FOLD_ORDER) {
-    if (fitsReport(text)) {
+    if (fits(text)) {
       break;
     }
 
@@ -3891,10 +4618,10 @@ export const renderDiagnostics = (
     const render = (n: number) => assemble(false, 0, { ...fold, [table]: n });
     let lo = 0;
 
-    for (let hi = fitsReport(render(0)) ? counts[table] - 1 : 0; lo < hi;) {
+    for (let hi = fits(render(0)) ? counts[table] - 1 : 0; lo < hi;) {
       const mid = Math.floor((lo + hi + 1) / 2);
 
-      if (fitsReport(render(mid))) {
+      if (fits(render(mid))) {
         lo = mid;
       } else {
         hi = mid - 1;
@@ -3903,20 +4630,85 @@ export const renderDiagnostics = (
 
     fold[table] = lo;
     text = render(lo);
+    shown = { appendixPrinted: false, keep: 0 };
   }
 
-  if (!fitsReport(text)) {
+  const truncated = !fits(text);
+
+  if (truncated) {
     const cut = Buffer.from(text)
-      .subarray(0, DIAGNOSTIC_LIMITS.reportBytes - 256)
+      .subarray(0, reportBytes - 256)
       .toString();
 
     text = `${cut.slice(0, cut.lastIndexOf("\n"))}\n\nTruncated at the report size limit.\n`;
   }
 
+  // Each folded table holds the rows it kept; the rest print as one merged row, so its omitted count is the rest.
+  const tableRows = Object.fromEntries(
+    FOLD_ORDER.flatMap((table) =>
+      fold[table] === undefined
+        ? []
+        : [[table, counts[table] - fold[table]] as const]
+    )
+  );
+
+  const model: ReportModel = truncated
+    ? { truncated: true }
+    : {
+        truncated: false,
+        summary: summaryValues,
+        reviewHealth: sections.reviewHealthValues(fold),
+        costDrivers: driverTable.drivers,
+        invocations: shown.appendixPrinted ? invocationRowsOf(runs) : [],
+        roles: roleGroups.map((g, i) => ({
+          ...turnValuesOf(g, roleShares[i] ?? null),
+          role: g.role,
+          label: g.label,
+          cacheReadShare: g.cacheReadShare,
+          coverage: g.coverageCounts,
+          limited: g.limited,
+        })),
+        stages: stageGroups.map((g, i) => ({
+          ...turnValuesOf(g, stageShares[i] ?? null),
+          stage: g.stage,
+          limited: g.limited,
+        })),
+        agents: {
+          // The identities of the agent-table rows the fold kept; a row the fold removed is not an agent row of the report.
+          rows: agentRowsOf(
+            runs,
+            groupResponseRows(efficiency.responses, true)
+              .slice(0, fold.responses)
+              .flatMap((group) => group.entries),
+            pricer
+          ).map(agentValuesOf),
+          noLabel: efficiency.agents.noLabel,
+          responseRows: responseTableGroups(efficiency.responses, true)
+            .slice(0, fold.responses)
+            .map(agentResponseValuesOf),
+        },
+        findings: findings.slice(0, shown.keep).map((f) =>
+          findingValuesOf({
+            ...f,
+            sources: printedSourcesOf(f.sources, shown.appendixPrinted),
+          })
+        ),
+        omitted: {
+          ...sections.omitted,
+          hosts: hostCut.omitted,
+          osValues: osCut.omitted,
+          findings: findings.length - shown.keep,
+          costDrivers: driverTable.more?.count ?? 0,
+          costDriversUnpriced: driverTable.more?.unpriced ?? 0,
+          tableRows,
+        },
+      };
+
   return {
     text,
     findings: findings.length,
     ...opt("top", findings[0] && summaryLine(findings[0])),
+    model,
   };
 };
 

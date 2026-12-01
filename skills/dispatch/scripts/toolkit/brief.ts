@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isRecord, loadConfig, validateConfig } from "../lib/config.ts";
 import { launchLine, summaryLaunch } from "../lib/platform.ts";
+import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
   normalizeProvider,
   resolveLevel,
@@ -482,6 +483,7 @@ const publishUtilityBrief = (
   ctx: HandlerContext,
   directory: string,
   kind: string,
+  role: LaunchRole,
   text: string,
   details: Record<string, string | number | null>,
   launchNote = "",
@@ -490,6 +492,7 @@ const publishUtilityBrief = (
 ) => {
   const file = nextBriefPath(directory, kind);
   fs.writeFileSync(file, text);
+  ctx.deps.launch?.(role, file);
   const host = ctx.deps.orchestrator?.platform;
   const launch = utilityLaunchValues(ctx.deps.skillRoot, host);
   // NOTE: an unresolved launch stays null, so the note only decorates a resolved one.
@@ -561,7 +564,10 @@ const validateValues = <
       continue;
     }
 
-    if (key === "questions" && Array.isArray(value)) {
+    if (
+      (key === "questions" || key === "incrementFacts") &&
+      Array.isArray(value)
+    ) {
       if (
         value.length === 0 ||
         !value.every((q) => typeof q === "string" && q.trim() !== "")
@@ -734,6 +740,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
   const directory = prepareBriefDirectory(ctx.session);
   const file = path.join(directory, `${task}-${launch.launch}.md`);
   fs.writeFileSync(file, text);
+  ctx.deps.launch?.("writer", file);
 
   const writerValues = writerLaunchValues(
     ctx.deps.skillRoot,
@@ -876,6 +883,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     ctx,
     directory,
     "explorer",
+    "explorer",
     text,
     { kind, contextLimit },
     mapNote
@@ -927,8 +935,59 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   const directory = prepareBriefDirectory(ctx.session);
 
   return {
-    ...publishUtilityBrief(ctx, directory, "test-cleanup", text, {}),
+    ...publishUtilityBrief(ctx, directory, "test-cleanup", "utility", text, {}),
     postFold: fold,
+  };
+};
+
+const ORCHESTRATOR_REQUIRED_VALUES = [
+  "controllerPaths",
+  "designSession",
+  "specPath",
+  "incrementSession",
+  "level",
+  "parentModelEffort",
+  "priorWalkthroughs",
+  "launchAuthority",
+] as const;
+
+const ORCHESTRATOR_OPTIONAL_VALUES = ["incrementFacts"] as const;
+
+// oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
+export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
+  const values = validateValues(
+    readJsonPayload(ctx, {
+      positional: "values",
+      inlineFlag: "json",
+      label: "orchestrator values",
+    }),
+    ORCHESTRATOR_REQUIRED_VALUES,
+    ORCHESTRATOR_OPTIONAL_VALUES
+  );
+
+  const templates = path.join(ctx.deps.skillRoot, "references", "templates");
+
+  const text = fillSlots(
+    "orchestrator",
+    fs.readFileSync(
+      path.join(templates, "increment-orchestrator-brief.md"),
+      "utf-8"
+    ),
+    { ...values, incrementFacts: values.incrementFacts ?? "none" }
+  );
+
+  assertFilled("orchestrator", text);
+  const directory = prepareBriefDirectory(ctx.session);
+  const file = nextBriefPath(directory, "orchestrator");
+  fs.writeFileSync(file, text);
+  ctx.deps.launch?.("child-orchestrator", file);
+  const bytes = Buffer.byteLength(text);
+
+  return {
+    ok: true,
+    exit: 0,
+    value: { briefPath: file, bytes },
+    summary: `orchestrator brief written to ${file} (${bytes} bytes)`,
   };
 };
 
@@ -1253,6 +1312,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     ctx,
     directory,
     "verifier",
+    "utility",
     firstText,
     { evidenceDir },
     "",
@@ -1267,6 +1327,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   for (const text of laterTexts) {
     const file = nextBriefPath(directory, "verifier");
     fs.writeFileSync(file, text);
+    ctx.deps.launch?.("utility", file);
     files.push(file);
   }
 

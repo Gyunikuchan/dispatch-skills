@@ -23,6 +23,8 @@ export interface OpencodeRead {
   truncated: "sessions" | "rows" | null;
   userMessageTimes?: number[];
   userTurnsTruncated?: true;
+  // Keyed by session id; only the first user message text of each session that has one.
+  userTexts?: Map<string, string>;
 }
 
 export interface OpencodeReadOptions {
@@ -31,10 +33,14 @@ export interface OpencodeReadOptions {
   maxSessions?: number;
   maxRows?: number;
   includeSessionIdentity?: true;
+  includeUserTexts?: true;
 }
 
 const DEFAULT_MAX_SESSIONS = 256;
 const DEFAULT_MAX_ROWS = 100_000;
+
+// NOTE: a launch prompt is matched on its first 16 KiB only; a path past that cut gives no role.
+const USER_TEXT_BYTES = 16_384;
 
 interface SqliteModule {
   DatabaseSync: typeof DatabaseSync;
@@ -220,6 +226,50 @@ const readToolCounts = (
   return counts;
 };
 
+// A text read failure leaves the texts unknown; usage rows never depend on them.
+const readUserTexts = (
+  db: DatabaseSync,
+  placeholders: string,
+  ids: string[]
+): Map<string, string> | undefined => {
+  let texts: Map<string, string> | undefined;
+
+  try {
+    const found = new Map<string, string>();
+
+    const rows = db
+      .prepare(
+        `SELECT session_id, substr(json_extract(data, '$.text'), 1, ?) AS text
+        FROM session_message
+        WHERE type = 'user' AND session_id IN (${placeholders})
+        ORDER BY session_id, time_created, id`
+      )
+      .all(USER_TEXT_BYTES, ...ids);
+
+    for (const row of rows) {
+      const sessionId = row["session_id"];
+      const { text } = row;
+
+      if (
+        typeof sessionId === "string" &&
+        typeof text === "string" &&
+        !found.has(sessionId)
+      ) {
+        found.set(
+          sessionId,
+          Buffer.from(text).subarray(0, USER_TEXT_BYTES).toString("utf-8")
+        );
+      }
+    }
+
+    texts = found;
+  } catch {
+    // NOTE: A read failure leaves the texts unknown.
+  }
+
+  return texts;
+};
+
 const buildMessage = (
   row: OpencodeRow,
   depths: Map<string, number>,
@@ -351,6 +401,10 @@ export const readOpencodeMessages: (
 
     const userTurnsTruncated = userRows.length > maxRows;
 
+    const userTexts = options.includeUserTexts
+      ? readUserTexts(db, placeholders, ids)
+      : undefined;
+
     return {
       messages,
       skipped,
@@ -362,6 +416,7 @@ export const readOpencodeMessages: (
               .map((r) => r["time_created"])
               .filter(token),
           }),
+      ...(userTexts !== undefined && { userTexts }),
     };
   } finally {
     db.close();

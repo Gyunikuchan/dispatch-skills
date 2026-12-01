@@ -69,9 +69,12 @@ Doctor returns a JSON summary and result path. Read the result for integrity, co
 
 In `diagnostics.md`, `—` marks an unavailable value, `n/a` marks a cell with no meaning, `≥` marks a lower bound, and `~` marks a cost estimate in USD. `Tokens (all classes)` includes billed reasoning where the platform reports it apart from output. `partial` names a gap measured in the run; a run without one is not partial.
 
+`diagnostics.json` beside the report holds the same rows as data. Read it only when it exists and parses with `schemaVersion` `1`; otherwise use `diagnostics.md`. A missing file after a render means its write failed: the render warning names the failure, and the report is still current.
+
 - In `Spend & Turns by Role`, compare tokens and priced cost per role, and check `User turns`, `LLM turns`, and `Tool calls (tool turns)`. A lower bound keeps the measured subtotal and states its unmeasured units; `—` means no unit was measured. A partial subtotal can show zero unpriced units when a host thread or subagent has no usable record. Open the `Cost & token breakdown` `<details>` block for `Rate basis`, `Cost notes`, and `Collection health` to locate pricing or collection gaps.
 - Open the `Turn & context efficiency` `<details>` block to read `Context efficiency by stage and role` alongside event basis and coverage. Partial coverage keeps observed counts. Unavailable evidence has no count. A measured zero has a count of zero. Compare input per turn using the matched input and event columns, then use `Turns & context efficiency by agent` to locate the observed agent within the run. Open `Execution & review detail` for per-action phases, per-slot timing, and round workload, and `Invocations, provenance, and configuration` for raw invocation records.
 - After adding a missing rate, render again to reprice stored usage. After a collection gap, inspect the host thread or delegate session before drawing conclusions from the subtotal. See the [toolkit reference](../toolkit.md#diagnostics-render) for field definitions.
+- `Dispatch role` is `unknown` when no launch record matches: under Codex, for a child orchestrator recorded in its increment session (open that session's report), for captures from before launch records, or when the launch prompt cannot be read. A role is never inferred from the model or host agent type.
 
 | Reason | Meaning | What to do |
 | --- | --- | --- |

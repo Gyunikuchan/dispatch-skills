@@ -1417,6 +1417,7 @@ test("response evidence retains verified aliases across captures and distinguish
       stage: "ask",
       role: "delegate",
       agent,
+      dispatchRole: "reviewer",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 1,
@@ -1428,6 +1429,7 @@ test("response evidence retains verified aliases across captures and distinguish
       stage: "ask",
       role: "delegate",
       agent,
+      dispatchRole: "reviewer",
       basis: "claude-assistant-message",
       coverage: "complete",
       observed: 0,
@@ -2219,11 +2221,11 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
     assert.doesNotMatch(report, /✓/u);
     assert.match(
       report,
-      /\| subject [a-f0-9]{16} \| 1\/2 \| 1s \(CLI only\) \|/u
+      /\| review-[a-f0-9]{16} \| 1\/2 \| 1s \(CLI only\) \|/u
     );
     assert.match(
       report,
-      /\| subject [a-f0-9]{16} \| 2\/2 \| 1s \(CLI only\) \|/u
+      /\| review-[a-f0-9]{16} \| 2\/2 \| 1s \(CLI only\) \|/u
     );
   } finally {
     f.cleanup();
@@ -2310,7 +2312,7 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
     assert.doesNotMatch(report, /✓/u);
     assert.match(
       report,
-      /\| subject [a-f0-9]{16} \| 1\/1 \| 5s \(CLI only\) \|/u
+      /\| review-[a-f0-9]{16} \| 1\/1 \| 5s \(CLI only\) \|/u
     );
   } finally {
     f.cleanup();

@@ -71,8 +71,16 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Both changes above merged measure 65945 (65743 + 202). Budget 65961 keeps 16 lines of headroom.
   // NOTE: The count-value type, builder and formatter, the host and subagent gap predicates, per-launch reviewer units, response-table count values and the `n/a` and `none` markers add 147 net lines over 65945, reaching 66092. Budget 66108 keeps 16 lines of headroom.
   // NOTE: The capture span (the `captureSpan` fact, its fold in `sessionFacts`, its allow-list entry and the Summary span text) and the coverage gap reasons add 76 net lines over 66092, reaching 66168. The lint-clean fixes (the `costPerAcceptedOf` helper that brings the yield-row callback under the complexity limit, the `countText` if-chain, the nested-ternary split and blank lines) add 26 more, reaching 66194. Budget 66210 keeps 16 lines of headroom.
-  // NOTE: The legend and labels (one Summary Top findings bullet without evidence, the marker line, the `Terms:` block, the Cache-read share column with the shared `cacheReporting` helper, renamed labels, and the Phases attribution line) add 54 net lines over 66194, reaching 66248. Budget 66264 keeps 16 lines of headroom.
-  const driverLocBudget = 66_264;
+  // NOTE: The legend and labels (one Summary Top findings bullet without evidence, the marker line, the `Terms:` block, the Cache-read share column with the shared `cacheReporting` helper, renamed labels, and the Phases attribution line) add 54 net lines over 66194, reaching 66241 (the tree measured 66241 at HEAD; the earlier 66248 was stale). Budget 66264 keeps 23 lines of headroom.
+  // NOTE: The `brief orchestrator` action (the template-filled handler, the optional list value in `validateValues`, and the action entry and host gate) adds 61 net lines over the 66241 measured at HEAD, reaching 66302. Budget 66318 keeps 16 lines of headroom.
+  // NOTE: Launch records and host dispatch roles (the `dispatch-role.ts` digest and match, the capture launch records and their allow-list, the OpenCode first-user-text read, the agent role folds, `agentsDropped`, and the per-model `models` counters) add 407 net lines over 66302, reaching 66709. Budget 66725 keeps 16 lines of headroom.
+  // NOTE: The agent identity and Dispatch role column, the no-label count and per-agent cost (`agentRowsOf`, `agentCostOf`, `noLabelCountOf`), and the list caps (`LIST_CAPS`, `capList`, the `+N omitted at the list cap` markers and the `model` return) add 272 net lines over 66709, reaching 66981. Budget 66997 keeps 16 lines of headroom.
+  // NOTE: The diagnostics finding sources (the cited agent, review and attempt rows with their `omitted` counts, `sourcesTextOf` and `printedSourcesOf`), the turn-count findings (`h11AgentChurn`, the lower-bound `turnsText`, the rule 29 texts), the stage-cost lookup and the appendix `Attempt id` column add 304 net lines over 66981, reaching 67285. Budget 67301 keeps 16 lines of headroom.
+  // NOTE: The diagnostics JSON (`diagnostics-json.ts`, the model types and the `summary` and `reviewHealth` values built beside each Summary and Review health cell, the appendix `invocations` rows and the shared phase and model cell helpers) and the three-step JSON write (`writeDiagnosticsPair`, `writePrivate`, `joinWarnings`) add 594 net lines over 67301, reaching 67895. The agent response rows (`agentResponseValuesOf` and `agents.responseRows`, the JSON twin of the by-agent table) add 42 net lines, reaching 67937. Budget 67953 keeps 16 lines of headroom.
+  // NOTE: I03 final (T6, integrated tree): measured steps are HEAD 66241, T1 66299, T2 66709, the late T1 fix 66710, T3 66981, T4 67285 and T5 67937. T6 changes no driver line, so the budget stays 67953 with 16 lines of headroom. The `brief orchestrator` figure (66302) and the T5 base (67301) in the notes above are stale; the measured steps govern.
+  // NOTE: I03 integration repair: the T1 to T5 counts above predate the formatter and the linter. `npm run format` and the lint repair (typed narrowing of the response lists, split nested ternaries, extracted `yieldModelOf` and `hostStageOf` helpers) add 94 net lines with no behaviour change, reaching 68031. Budget 68047 keeps 16 lines of headroom.
+  // NOTE: I03 code review (R1-F006, R2-F001): REQ-8 acceptance 2 needs a JSON field for each number of the six sections. The Share field of role and stage rows, the role Coverage counts, the Summary capture span, and the yield cost per accepted and prior-launch count add 61 net lines over 68031, reaching 68092. Budget 68108 keeps 16 lines of headroom.
+  const driverLocBudget = 68_108;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -417,7 +425,7 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     cleanup <= 10_390,
     `test-cleanup pack ${cleanup} exceeds 10390 budget`
   );
-  // NOTE: The hand-filled brief needs its own budget for the child authority and reply contract.
+  // NOTE: The increment orchestrator brief template needs its own budget for the child authority and reply contract.
   const incrementBrief = templateBytes("increment-orchestrator-brief.md");
   assert.ok(
     incrementBrief <= 4096,

@@ -90,9 +90,16 @@ export interface SessionRead {
 
 const actors = new WeakMap<DelegateResponse, string>();
 
+// Responses are returned by identity so that capture can copy the flag without a serialized field on the read.
+const droppedAgents = new WeakSet<object>();
+
 // Keep lineage out of serializable invocation rows.
 export const delegateResponseActor = (response: DelegateResponse) =>
   actors.get(response);
+
+export const delegateAgentsDropped = (
+  responses: readonly DelegateResponse[] | undefined
+) => responses !== undefined && droppedAgents.has(responses);
 
 // oxlint-disable-next-line eslint/complexity -- response attribution mirrors every row role and coverage state; refactor deferred.
 const responseCounts = (
@@ -122,6 +129,7 @@ const responseCounts = (
   >();
 
   const named = new Set<string>();
+  let capped = false;
 
   for (const row of result.rows) {
     if (
@@ -143,6 +151,8 @@ const responseCounts = (
 
     if (actor !== undefined) {
       named.add(actor);
+    } else if (hasText(identity)) {
+      capped = true;
     }
 
     const key = JSON.stringify([role, actor]);
@@ -234,6 +244,10 @@ const responseCounts = (
     ) {
       out.push({ role: "subagent", basis: "unavailable", coverage: "unknown" });
     }
+  }
+
+  if (capped) {
+    droppedAgents.add(out);
   }
 
   return out;

@@ -10,7 +10,11 @@ import { loadRejections, applicableReviewIds } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import { diagnosticsEnabled } from "./diagnostics-capture.ts";
-import { optionalDiagnostics, retroWarning } from "./diagnostics.ts";
+import {
+  joinWarnings,
+  optionalDiagnostics,
+  retroWarning,
+} from "./diagnostics.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parseGlance } from "./domain/plan.ts";
 import type { ParsedPlan } from "./domain/types.ts";
@@ -1075,17 +1079,21 @@ const publishReport = (
     );
   }
 
-  const diagnosticsPath = diagnostics
+  const written = diagnostics
     ? optionalDiagnostics(ctx.session, facts.fold, outcome, {
         manifest: ctx.manifest,
         deps: ctx.deps,
       })
     : undefined;
 
+  const diagnosticsPath = written?.path;
+
   const complete = outcome === "complete";
 
-  const warning =
-    complete && diagnostics ? retroWarning(ctx.session) : undefined;
+  const warning = joinWarnings(
+    written?.jsonWarning,
+    complete && diagnostics ? retroWarning(ctx.session) : undefined
+  );
 
   const counts = criterionStatusCounts(facts.statuses);
 

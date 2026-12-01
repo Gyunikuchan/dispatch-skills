@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { validSessionId } from "../session.ts";
+import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   count,
   note,
@@ -83,6 +84,7 @@ export const collectCopilotUsage: (
   const sourceUsageIds = new Map<string, string>();
   const sourceSequences = new Map<string, string>();
   const links = new Map<string, Link>();
+  const launchPrompts = new Map<string, string>();
   const conflicting = new Set<string>();
   const rootRole = options.rootRole ?? "host";
 
@@ -93,7 +95,7 @@ export const collectCopilotUsage: (
 
     // Parse only telemetry/lifecycle lines; conversation fields never become retained facts.
     if (
-      !/"(?:session\.usage_record|assistant\.usage|subagent\.started)"/u.test(
+      !/"(?:session\.usage_record|assistant\.usage|subagent\.started|user\.message)"/u.test(
         line
       )
     ) {
@@ -117,6 +119,22 @@ export const collectCopilotUsage: (
     }
 
     if (!event) {
+      continue;
+    }
+
+    // The first prompt of each agent is its launch prompt; the text is matched and never stored.
+    if (event["type"] === "user.message") {
+      const actor = identity(event["agentId"]);
+      const content = row(event["data"])?.["content"];
+
+      if (
+        hasText(actor) &&
+        typeof content === "string" &&
+        !launchPrompts.has(actor)
+      ) {
+        launchPrompts.set(actor, content);
+      }
+
       continue;
     }
 
@@ -457,6 +475,13 @@ export const collectCopilotUsage: (
       effort,
       reasoningInOutput: true,
       turns: 1,
+      ...(role === "subagent" && {
+        dispatchRole: dispatchRoleOf(
+          hasText(actor) ? launchPrompts.get(actor) : undefined,
+          query.sessionName,
+          query.launches
+        ),
+      }),
       ...responseActorFor(actor, receipt.actorSupplied, query.sessionId),
       ...(hasText(graph.parent) && { parentActor: graph.parent }),
       copilot: {

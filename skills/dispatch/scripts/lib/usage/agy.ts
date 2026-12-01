@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
 import { getSqlite } from "../opencode-db.ts";
+import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   MAX_FILE_BYTES,
   count,
@@ -203,6 +204,7 @@ export const collectAgyUsage: (
 
     const steps: ParsedStep[] = [];
     const pendingInvokeModels: string[] = [];
+    let launchPrompt: string | undefined;
 
     for (const line of text.split("\n")) {
       if (!line.trim()) {
@@ -223,6 +225,17 @@ export const collectAgyUsage: (
       }
 
       const createdAt = entry["created_at"];
+
+      // The launch prompt is the system message of step 0 only; a brief named at a later step is not matched.
+      const systemContent = entry["content"];
+
+      if (
+        entry["type"] === "SYSTEM_MESSAGE" &&
+        entry["step_index"] === 0 &&
+        typeof systemContent === "string"
+      ) {
+        launchPrompt = systemContent;
+      }
 
       if (
         entry["type"] === "USER_INPUT" &&
@@ -474,6 +487,14 @@ export const collectAgyUsage: (
         input: s.input_tokens,
         output: s.output_tokens,
       };
+
+      if (role === "subagent") {
+        hostRow.dispatchRole = dispatchRoleOf(
+          launchPrompt,
+          query.sessionName,
+          query.launches
+        );
+      }
 
       if (s.cache_read_tokens !== undefined) {
         hostRow.cacheRead = s.cache_read_tokens;

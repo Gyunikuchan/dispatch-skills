@@ -4061,3 +4061,209 @@ test("verifier lanes: unknown resources in two lanes do not refuse, and claim an
     f.cleanup();
   }
 });
+
+// SECTION: orchestrator brief
+const ORCHESTRATOR_VALUES = {
+  controllerPaths: "`skills/dispatch` (fixed controller paths)",
+  designSession: "`docs/design-session` with `design.md`",
+  specPath: "`docs/design-session/spec.md`",
+  incrementSession: "`docs/increment-session` (increment `one`)",
+  level: "medium",
+  parentModelEffort: "claude-sonnet, high",
+  priorWalkthroughs: "none",
+  launchAuthority: "native subagents, inherited from the parent",
+  incrementFacts: [
+    "Plan pinned at governed hash sha256:abc",
+    "Scope: brief actions",
+  ],
+};
+
+const orchestratorBriefCheck = withFields({
+  briefPath: text,
+  bytes: numeric,
+});
+
+// The template is the only file the action reads, so a copy with a chosen config sets the diagnostics state.
+const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
+  const root = path.join(f.root, name);
+  const templates = path.join(root, "references", "templates");
+
+  fs.mkdirSync(templates, { recursive: true });
+  fs.copyFileSync(
+    path.join(
+      f.deps.skillRoot,
+      "references",
+      "templates",
+      "increment-orchestrator-brief.md"
+    ),
+    path.join(templates, "increment-orchestrator-brief.md")
+  );
+
+  if (config !== undefined) {
+    fs.writeFileSync(path.join(root, "config.jsonc"), config);
+  }
+
+  return root;
+};
+
+/** Runs `brief orchestrator` on the given values and returns the exit code, the output and, on success, the stored value. */
+const runOrchestratorBrief = async (
+  f: Fixture,
+  payload: unknown,
+  skillRoot = f.deps.skillRoot
+) => {
+  const values = path.join(f.session, "orchestrator-values.json");
+
+  fs.writeFileSync(values, JSON.stringify(payload));
+  f.lines.length = 0;
+
+  const exit = await main(
+    [
+      "brief",
+      "orchestrator",
+      values,
+      "--session",
+      f.session,
+      "--host",
+      "codex",
+    ],
+    { ...f.deps, skillRoot }
+  );
+
+  const out = f.output();
+
+  return {
+    exit,
+    out,
+    value:
+      exit === 0
+        ? readJson(defined(out.path), orchestratorBriefCheck)
+        : undefined,
+  };
+};
+
+const orchestratorBriefs = (f: Fixture) =>
+  path.join(f.session, ".state", "briefs");
+
+test("brief orchestrator renders every value into the first orchestrator brief", async () => {
+  const f = sessionFixture();
+
+  try {
+    const { exit, out, value } = await runOrchestratorBrief(
+      f,
+      ORCHESTRATOR_VALUES
+    );
+
+    assert.equal(exit, 0, out.summary);
+    const file = path.join(orchestratorBriefs(f), "orchestrator-1.md");
+    const brief = fs.readFileSync(file, "utf-8");
+
+    assert.equal(defined(value).briefPath, file);
+    assert.equal(defined(value).bytes, Buffer.byteLength(brief));
+    assert.ok(
+      brief.includes(`- Governing spec: ${ORCHESTRATOR_VALUES.specPath}`)
+    );
+    assert.ok(
+      brief.includes(`- Inherited level: ${ORCHESTRATOR_VALUES.level}`)
+    );
+    assert.ok(
+      brief.includes(
+        `- Launch authority: ${ORCHESTRATOR_VALUES.launchAuthority}`
+      )
+    );
+
+    for (const fact of ORCHESTRATOR_VALUES.incrementFacts) {
+      assert.ok(brief.includes(fact), fact);
+    }
+
+    assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
+    assert.doesNotMatch(brief, /\]\(\.\.\//u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator states that no increment facts are given when the list is absent", async () => {
+  const f = sessionFixture();
+
+  try {
+    const { incrementFacts: _incrementFacts, ...payload } = ORCHESTRATOR_VALUES;
+
+    const { exit, value, out } = await runOrchestratorBrief(f, payload);
+
+    assert.equal(exit, 0, out.summary);
+    assert.match(
+      fs.readFileSync(defined(value).briefPath, "utf-8"),
+      /- Increment facts:\nnone\n/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator refuses a missing or unknown value and writes no brief", async () => {
+  const f = sessionFixture();
+
+  try {
+    const { specPath: _specPath, ...missing } = ORCHESTRATOR_VALUES;
+
+    const refusedMissing = await runOrchestratorBrief(f, missing);
+
+    assert.equal(refusedMissing.exit, 1);
+    assert.match(refusedMissing.out.summary, /Missing value specPath/u);
+
+    const unknown = { ...ORCHESTRATOR_VALUES, extra: "value" };
+    const refusedUnknown = await runOrchestratorBrief(f, unknown);
+
+    assert.equal(refusedUnknown.exit, 1);
+    assert.match(refusedUnknown.out.summary, /Unknown value extra/u);
+    assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator takes the next number on each render", async () => {
+  const f = sessionFixture();
+
+  try {
+    const first = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES);
+    const second = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES);
+
+    assert.equal(first.exit, 0, first.out.summary);
+    assert.equal(second.exit, 0, second.out.summary);
+    assert.equal(
+      defined(second.value).briefPath,
+      path.join(orchestratorBriefs(f), "orchestrator-2.md")
+    );
+    assert.ok(fs.existsSync(defined(first.value).briefPath));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator writes the same brief with diagnostics disabled and enabled", async () => {
+  const f = sessionFixture();
+
+  try {
+    const disabled = orchestratorSkillRoot(f, "skill-disabled");
+
+    const enabled = orchestratorSkillRoot(
+      f,
+      "skill-enabled",
+      '{ "diagnostics": true }'
+    );
+
+    const off = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES, disabled);
+    const on = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES, enabled);
+
+    assert.equal(off.exit, 0, off.out.summary);
+    assert.equal(on.exit, 0, on.out.summary);
+    assert.equal(
+      fs.readFileSync(defined(on.value).briefPath, "utf-8"),
+      fs.readFileSync(defined(off.value).briefPath, "utf-8")
+    );
+  } finally {
+    f.cleanup();
+  }
+});

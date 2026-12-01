@@ -42,6 +42,10 @@ export const ACTION_CONTRACTS: ActionContracts = {
     arguments:
       "brief fix-review-lite <artifact> --session <session> --host <platform>",
   },
+  "brief orchestrator": {
+    arguments:
+      "brief orchestrator [<values.json|->] [--json <json>] --session <session> --host <platform>",
+  },
   "brief test-cleanup": {
     arguments:
       "brief test-cleanup [<values.json|->] [--json <json>] [--base <ref> --integration-path <path>] --session <session> --host <platform>",

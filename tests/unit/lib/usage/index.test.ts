@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { zstdCompressSync } from "node:zlib";
 
+import type { DispatchRole } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import {
   hostSessionId,
   nodeHostUsageFs,
@@ -17,6 +18,10 @@ import {
   readTranscript,
   stageAt,
 } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
+import type {
+  HostUsageAdapter,
+  HostUsageQuery,
+} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { memoryFs, query, lines } from "./helpers/memory-fs.ts";
 
@@ -783,6 +788,14 @@ test("response overflow keeps the observed count and same-subset input by stage"
         coverage: "partial",
         observed: 2,
         uncachedInput: 8,
+        dispatchRole: "unknown",
+        models: {
+          "m#": {
+            input: 8,
+            output: 4,
+            bands: { le100k: { input: 8, output: 4 } },
+          },
+        },
       },
     ]
   );
@@ -1027,5 +1040,148 @@ test("hostSessionId validates env session ids and returns undefined when absent 
   assert.equal(
     hostSessionId(null, () => "sess-123"),
     undefined
+  );
+});
+
+const launches = [{ role: "explorer" as const, file: "9f2c41d07ab3e655" }];
+
+const agentRow = (
+  actor: string,
+  model: string,
+  inputTokens: number,
+  dispatchRole?: DispatchRole
+) => ({
+  stage: "spec" as const,
+  role: "subagent" as const,
+  model,
+  effort: null,
+  input: inputTokens,
+  output: 2,
+  cacheRead: 3,
+  atMs: 3000,
+  depth: 1,
+  reasoningInOutput: false,
+  turns: 1,
+  responseActor: actor,
+  ...(dispatchRole !== undefined && { dispatchRole }),
+});
+
+// The reads the adapter received, kept for the assertions that follow.
+interface SeenQuery {
+  query?: HostUsageQuery;
+}
+
+type HostRows = ReturnType<HostUsageAdapter["read"]>["rows"];
+
+const agentAdapter = (rows: HostRows, seen: SeenQuery = {}) => ({
+  codex: {
+    sessionEnv: ["CODEX_THREAD_ID"],
+    read: (request: HostUsageQuery) => {
+      seen.query = request;
+
+      return {
+        rows,
+        response: { basis: "codex-token-count" as const },
+      };
+    },
+  },
+});
+
+const subagentResponses = (rows: HostRows) =>
+  readHostUsage(
+    "codex",
+    { ...input, env: () => "host" },
+    memoryFs({}),
+    agentAdapter(rows)
+  ).responses?.filter((response) => response.role === "subagent");
+
+test("dispatch role: the host read passes the launch records and the session folder name to the adapter", () => {
+  const seen: SeenQuery = {};
+
+  readHostUsage(
+    "codex",
+    {
+      ...input,
+      env: () => "host",
+      launches,
+      sessionName: "design-session",
+    },
+    memoryFs({}),
+    agentAdapter([], seen)
+  );
+
+  assert.deepEqual(seen.query?.launches, launches);
+  assert.equal(seen.query?.sessionName, "design-session");
+});
+
+test("dispatch role: each subagent response record takes the role of its agent and unknown without one", () => {
+  const responses = subagentResponses([
+    agentRow("a", "m", 1, "explorer"),
+    agentRow("a", "m", 2, "explorer"),
+    agentRow("b", "m", 3),
+  ]);
+
+  assert.deepEqual(
+    responses?.map((response) => [response.agent, response.dispatchRole]),
+    [
+      ["subagent-1", "explorer"],
+      ["subagent-2", "unknown"],
+    ]
+  );
+});
+
+test("dispatch role: an agent beyond the label cap is unlabelled and its role is unknown", () => {
+  const rows = Array.from({ length: 33 }, (_, index) =>
+    agentRow(`actor-${index}`, "m", 1, "writer")
+  );
+
+  const responses = subagentResponses(rows);
+
+  assert.equal(responses?.length, 33);
+  assert.equal(responses?.at(-1)?.agent, undefined);
+  assert.equal(responses?.at(-1)?.dispatchRole, "unknown");
+});
+
+test("agents dropped: a read with more than 32 distinct agents reports agentsDropped and 32 or fewer do not", () => {
+  const many = Array.from({ length: 33 }, (_, index) =>
+    agentRow(`actor-${index}`, "m", 1)
+  );
+
+  assert.equal(
+    readHostUsage(
+      "codex",
+      { ...input, env: () => "host" },
+      memoryFs({}),
+      agentAdapter(many)
+    ).agentsDropped,
+    true
+  );
+  assert.equal(
+    readHostUsage(
+      "codex",
+      { ...input, env: () => "host" },
+      memoryFs({}),
+      agentAdapter(many.slice(0, 32))
+    ).agentsDropped,
+    false
+  );
+});
+
+test("model counters: each subagent response record carries summed counters for each model", () => {
+  const [response] =
+    subagentResponses([
+      agentRow("a", "m1", 1),
+      agentRow("a", "m1", 1),
+      agentRow("a", "m2", 5),
+    ]) ?? [];
+
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(response?.models ?? {}).map(([key, counters]) => [
+        key,
+        [counters.input, counters.output, counters.cacheRead],
+      ])
+    ),
+    { "m1#": [2, 4, 6], "m2#": [5, 2, 3] }
   );
 });
