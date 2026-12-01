@@ -1,14 +1,5 @@
 Review the implementation plan adversarially: challenge the requirement, its premise, and the plan. Judge whether this unimplemented plan delivers the requested features or technical-design increment: concrete files and symbols, step order, error behavior, prerequisite evidence, exact verification, and bounded blast radius. Inspect critically.
 
-### Context
-- Plan: .scratch/example/example.plan.md
-- Spec Path: .scratch/example/example.spec.md
-- Spec Hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
-- Focus: General review
-- Scope: Full review
-- Advisory Tool Turn Target: 10
-
 ### Review against
 - Governing targets: every spec REQ and DEC for a standalone plan; inherited acceptance criteria and applicable REQs for an increment plan, using the approved design's increment mapping to check remaining coverage.
 - Use the quality criteria below to judge those targets. Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.
@@ -70,7 +61,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-CLI delegates get a `[DEADLINE]` header: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+CLI delegates get a `[DEADLINE]` line: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
 
 ### Severity
 Rate each finding on two dimensions; the toolkit derives severity from them. Report `impact` and `trigger`, never `severity`.
@@ -106,3 +97,12 @@ Otherwise use status `FINDINGS`, each finding with every field:
 ```
 
 Cite existing code as `path/to/file:L<line>` inside `defect`. For an adjacent finding, use the nearest plan heading as locus.
+
+### Context
+- Plan: .scratch/example/example.plan.md
+- Spec Path: .scratch/example/example.spec.md
+- Spec Hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
+- Focus: General review
+- Scope: Full review
+- Advisory Tool Turn Target: 10

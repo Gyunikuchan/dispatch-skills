@@ -1939,6 +1939,67 @@ test("scope-round carry-forward and settled-decision deduplication contracts hol
   assert.match(append, /findings refresh/iu);
 });
 
+test("explorer brief marks scope-round and nesting rules as selectable blocks", () => {
+  const explorer = read(`${root}references/templates/explorer-brief.md`);
+
+  // Text of every marked block of one selector, joined; the rest is what every render keeps.
+  const marked = (name: string) =>
+    [
+      ...explorer.matchAll(
+        new RegExp(`<!-- ${name} -->\\r?\\n([\\s\\S]*?)<!-- /${name} -->`, "gu")
+      ),
+    ]
+      .map((match) => match[1])
+      .join("\n");
+
+  const kept = (name: string) =>
+    explorer.replaceAll(
+      new RegExp(`<!-- ${name} -->[\\s\\S]*?<!-- /${name} -->`, "gu"),
+      ""
+    );
+
+  const scope = marked("phase: scope");
+  const nesting = marked("nesting");
+  const solo = marked("solo");
+
+  for (const rule of [
+    "For a scope round, use the confirmed spec",
+    "carry forward an entry from the spec-phase map",
+    "<slug>.plan.context.md",
+    "scope round also includes its delta",
+  ]) {
+    assert.ok(scope.includes(rule), `scope block: ${rule}`);
+    assert.ok(!kept("phase: scope").includes(rule), `kept scope: ${rule}`);
+  }
+
+  for (const rule of [
+    "Launch nested explorers exactly as: {{nestedLaunch}}",
+    "hand off only an independent sub-topic",
+    "no tool to launch a subagent",
+    "assign one nested explorer the objective",
+    "Assign each nested explorer a partial map path",
+    "Add the per-nested-explorer model and token report to that reply",
+    "Nested map explorers reply only with their assigned partial-map path",
+  ]) {
+    assert.ok(nesting.includes(rule), `nesting block: ${rule}`);
+    assert.ok(!kept("nesting").includes(rule), `kept nesting: ${rule}`);
+  }
+
+  // Every map render keeps the lead's lint run and reply sentence, and solo keeps the limit and overrun rule.
+  for (const rule of [
+    "lint run {{outputPath}} --session {{session}}",
+    "reply only with its path, lint status",
+    "<slug>.spec.context.md",
+  ]) {
+    assert.ok(kept("nesting").includes(rule), rule);
+    assert.ok(kept("phase: scope").includes(rule), rule);
+  }
+
+  assert.ok(solo.includes("Token limit for this host: {{limit}}"));
+  assert.ok(solo.includes("report the expected overrun"));
+  assert.ok(!solo.includes("{{splitAt}}"));
+});
+
 const listOverlayFiles = (dir: string): string[] => {
   const full = path.join(OVERLAY_ROOT, dir);
 
@@ -4047,4 +4108,40 @@ test("every resume route has an action, one implement recovery-table row, and no
   }
 
   assert.deepEqual(errors, []);
+});
+
+test("toolkit contract: brief explorer names solo and review prose links its canonical owners", () => {
+  const toolkit = read(`${root}references/toolkit.md`);
+  const explorer = section(toolkit, "brief explorer");
+
+  assert.match(explorer, /optional `outputPath` and `solo`/u);
+  assert.match(explorer, /`solo` is the string `"true"`/u);
+  assert.match(explorer, /`solo` without `outputPath`, is `invalid-input`/u);
+
+  const reviewRun = section(toolkit, "review run");
+
+  for (const target of [
+    "review-coverage.md#failed-slot-coverage",
+    "review-rules.md#review-provenance-and-applicability",
+    "review-rules.md#rulings-and-fix-scope",
+    "decision-frame.md#review-escalation",
+  ]) {
+    assert.ok(links(reviewRun).includes(target), `review run links ${target}`);
+  }
+
+  const ledger =
+    toolkit.split("## Ledger records\n")[1]?.split("\n## ")[0] ?? "";
+
+  for (const target of [
+    "review-rules.md#step-back-procedure",
+    "review-coverage.md#failed-slot-coverage",
+    "decision-frame.md#review-escalation",
+  ]) {
+    assert.ok(links(ledger).includes(target), `ledger links ${target}`);
+  }
+
+  assert.doesNotMatch(
+    reviewRun,
+    /An open rejection escalation blocks launches while/u
+  );
 });

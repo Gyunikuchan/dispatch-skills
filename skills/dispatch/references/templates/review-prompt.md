@@ -12,13 +12,6 @@ Populate the template variables (kind blocks declare the rest):
 ````markdown
 <<slot:opener>>
 
-### Context
-<<slot:context>>
-The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
-- Focus: <User Focus Areas>
-- Scope: <Review Scope>
-- Advisory Tool Turn Target: <Tool Turn Budget>
-
 ### Review against
 <<slot:against>>
 
@@ -27,14 +20,12 @@ Inspect by reading and searching files, running read-only commands in the foregr
 Read directly; launch no subagents.
 Verification evidence comes from the orchestrator; run no test or build commands.
 Read the whole spec at Spec Path first.
-<<slot:preregister>>
 Report host-rule violations on changed lines or sections as `standards`; elsewhere, report them as `adjacent`.
 A pattern that matches established local convention is not a finding;
 when the convention itself is defective, report it once and name the other instances in `defect`.
 <<slot:inspection>>
 For every review kind, findings apply to the captured revision and Scope. Inspect required callers, interfaces, host rules and governing material even outside Scope. Report concrete existing-code defects encountered in the selected target or during that required inspection; inspect other adjacent material only to substantiate a defect. Spend no extra turns hunting for adjacent findings. Preserve original provenance; the host selects applicability to later content under review rules.
 The governing spec's Decisions and Non-goals, and decisions recorded in an approved governing design or plan other than the artifact under review, are settled: contest one only by naming it and citing concrete evidence it did not weigh; do not re-raise style preferences or checks enforced by configured linters, formatters or type checkers.
-<<slot:rereview>>
 <<slot:quality>>
 
 ### Tags
@@ -43,7 +34,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-CLI delegates get a `[DEADLINE]` header: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+CLI delegates get a `[DEADLINE]` line: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
 <<slot:budget>>
 
 ### Severity
@@ -68,6 +59,15 @@ Otherwise use status `FINDINGS`, each finding with every field:
 ```
 
 <<slot:closing>>
+<<slot:rereview>>
+<<slot:preregister>>
+
+### Context
+<<slot:context>>
+The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
+- Focus: <User Focus Areas>
+- Scope: <Review Scope>
+- Advisory Tool Turn Target: <Tool Turn Budget>
 ````
 
 ## Re-review template

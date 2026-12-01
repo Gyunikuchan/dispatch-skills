@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   mkdtempSync,
@@ -26,6 +27,7 @@ import type {
   QualityConsumer,
   Settled,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
+import { REVIEW_TAGS_BY_KIND } from "../../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import {
   confirmationPrompt,
   reviewPrompt,
@@ -62,7 +64,20 @@ function gcd(left: number, right: number) {
   return a;
 }
 
-function compliantBar() {
+const SHARED_FAMILY_AUDIENCE = [
+  ["intent", "code,plan,design,writer"],
+  ["maintainability", "code,plan,design,writer"],
+  ["correctness", "code,plan,design,writer,cleanup,verifier"],
+  ["reliability", "code,plan,design,writer,cleanup"],
+  ["security", "design,plan"],
+  ["security", "code,writer"],
+  ["performance", "code,plan,design,writer"],
+  ["compatibility", "code,plan,design,writer"],
+  ["operability", "code,plan,design,writer"],
+  ["usability", "code,plan,design,writer"],
+] as const;
+
+function sharedBarLines() {
   return [
     "## shared",
     "<!-- for: all -->",
@@ -83,25 +98,49 @@ function compliantBar() {
     "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
     "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
-    "- Untagged shared.",
+    "<!-- for: code,plan,design,writer -->",
+    "- Reviewer and writer shared.",
     "<!-- for: code,plan,design,writer,cleanup -->",
     "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
     "<!-- for: author -->",
     "- Author-only: never rendered.",
-    "## spec",
-    "- Spec rule.",
-    "## code",
-    "- Code rule.",
+    ...SHARED_FAMILY_AUDIENCE.flatMap(([family, audience]) => [
+      `<!-- for: ${audience} -->`,
+      `- **${family}** — ${family} rule.`,
+    ]),
+  ];
+}
+
+function testingBarLines() {
+  return [
     "## testing",
+    "<!-- for: code,plan,writer,cleanup,verifier -->",
+    "- **testing** — Testing gates.",
+    "  1. Gate one.",
+    "<!-- for: code,plan,writer,cleanup -->",
+    "- Shape: shape.",
     "<!-- for: writer -->",
     "- Writer focus.",
     "<!-- for: code,plan,design,cleanup -->",
     "- Prune: prune.",
-    "- Untagged testing.",
+  ];
+}
+
+function compliantBar() {
+  return [
+    ...sharedBarLines(),
+    "## spec",
+    "- **spec** — Spec rule.",
+    "## code",
+    "- **spec** — Code rule.",
+    ...testingBarLines(),
     "## plan",
-    "- Plan rule.",
+    "- **architecture** — Plan rule.",
+    "- **decomposition** — Plan decomposition.",
     "## design",
-    "- Design rule.",
+    "- **architecture** — Design rule.",
+    "- **testing** — Design testing.",
+    "- **decomposition** — Design decomposition.",
   ].join("\n");
 }
 
@@ -151,40 +190,15 @@ function emptySection(bar: string, section: string) {
 
 function fencedBar() {
   return [
-    "## shared",
-    "<!-- for: all -->",
-    "- Host rule files: host rules.",
-    "<!-- for: all -->",
-    "- Precedence: precedence.",
-    "<!-- for: all -->",
-    "- Evidence: evidence.",
-    "<!-- for: code,plan,design,explorer -->",
-    "- Fix bar: fix bar.",
-    "<!-- for: code,plan,design,explorer -->",
-    "- New-mechanism bar: mechanism bar.",
-    "<!-- for: writer,cleanup,verifier -->",
-    "- Report host-rule/brief conflicts under concerns or limits.",
-    "<!-- for: code,plan,design -->",
-    "- Exclude host-rule/brief conflicts from findings.",
-    "<!-- for: code,plan,design,writer,cleanup -->",
-    "- Maintainability: maintainability.",
-    "<!-- for: writer,cleanup -->",
-    "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
-    "- Untagged shared.",
-    "<!-- for: code,plan,design,writer,cleanup -->",
-    "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
+    ...sharedBarLines(),
     "## code",
+    "- **spec** — Code rule.",
     "```markdown",
     "## code",
     "fenced",
     "```",
     "real",
-    "## testing",
-    "<!-- for: writer -->",
-    "- Writer focus.",
-    "<!-- for: code,plan,design,cleanup -->",
-    "- Prune: prune.",
-    "- Untagged testing.",
+    ...testingBarLines(),
   ].join("\n");
 }
 
@@ -1126,7 +1140,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
       const emptyBar = emptySection(bar, section);
       assert.throws(
         () => qualityBar(emptyBar, consumer, 0, specStage),
-        /Empty quality section|Tagged bullet count/u
+        /Empty quality section/u
       );
     }
   }
@@ -1174,7 +1188,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
         0,
         specStage
       ),
-    /Empty quality section|Tagged bullet count/u
+    /Empty quality section/u
   );
   assert.throws(
     () =>
@@ -1184,7 +1198,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
         0,
         specStage
       ),
-    /document layers|Tagged bullet count/u
+    /Untagged bullet in quality section "shared"/u
   );
 
   const noLayers = criteriaBar.replace(
@@ -1212,7 +1226,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
 
   assert.throws(
     () => qualityCriteria(dangling, "writer", 0, specStage),
-    /Audience tag|Tagged bullet count|Empty quality section/u
+    /Audience tag|Empty quality section/u
   );
   assert.throws(
     () =>
@@ -1225,7 +1239,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
         0,
         specStage
       ),
-    /Tagged bullet count/u
+    /Untagged bullet in quality section "testing"/u
   );
   assert.throws(
     () =>
@@ -1238,7 +1252,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
         0,
         specStage
       ),
-    /Tagged bullet count/u
+    /Untagged bullet in quality section "shared"/u
   );
 
   // Audience tags select bullets per consumer and hide tags and author text.
@@ -1324,12 +1338,19 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   );
   assert.doesNotMatch(verifier, /Writer focus/u, "verifier no writer focus");
   assert.doesNotMatch(verifier, /^- Prune:/mu, "verifier no prune");
-  assert.ok(verifier.includes("Untagged testing."), "verifier testing");
+  assert.ok(
+    verifier.includes("**testing** — Testing gates."),
+    "verifier testing"
+  );
   const explorer = qualityCriteria(bar, "explorer", 0, specStage);
   assert.ok(explorer.includes("Host rule files"), "explorer host rules");
   assert.ok(explorer.includes("Precedence"), "explorer precedence");
   assert.ok(explorer.includes("Evidence"), "explorer evidence");
-  assert.doesNotMatch(explorer, /Untagged shared/u, "explorer drops untagged");
+  assert.doesNotMatch(
+    explorer,
+    /Reviewer and writer shared/u,
+    "explorer drops reviewer and writer text"
+  );
   assert.doesNotMatch(
     explorer,
     /Report host-rule/u,
@@ -1358,13 +1379,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     );
   }
 
-  for (const consumer of [
-    "code",
-    "writer",
-    "plan",
-    "design",
-    "cleanup",
-  ] as const) {
+  for (const consumer of ["code", "writer", "plan", "design"] as const) {
     assert.match(
       qualityCriteria(realBar, consumer, 0, specStage),
       /\*\*maintainability\*\*/u,
@@ -1372,7 +1387,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     );
   }
 
-  for (const consumer of ["verifier", "explorer"] as const) {
+  for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
     assert.doesNotMatch(
       qualityCriteria(realBar, consumer, 0, specStage),
       /\*\*maintainability\*\*/u,
@@ -1391,6 +1406,243 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
       "Run no Git write commands"
     ),
     "real cleanup git"
+  );
+});
+
+const qualityConsumers = Object.keys(qualitySections).map(rawConsumer);
+
+const bareFamilies = (criteria: string) =>
+  [...criteria.matchAll(/^- \*\*(?<g4>[^*]+)\*\* —/gmu)].map((match) =>
+    defined(match[1])
+  );
+
+const REAL_BAR_FAMILIES = {
+  code: [...familyOrder.shared, "spec", "testing"],
+  writer: [...familyOrder.shared, "spec", "testing"],
+  plan: [
+    ...familyOrder.shared,
+    "spec",
+    "architecture",
+    "decomposition",
+    "testing",
+  ],
+  design: [
+    ...familyOrder.shared,
+    "spec",
+    "architecture",
+    "testing",
+    "decomposition",
+  ],
+  cleanup: ["correctness", "reliability", "testing"],
+  verifier: ["correctness", "testing"],
+  explorer: [],
+} as const satisfies Record<QualityConsumer, readonly string[]>;
+
+test("REQUIRED_RULES_BY_CONSUMER: every consumer slice of the real bar holds exactly its bold families once", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  for (const consumer of qualityConsumers) {
+    assert.deepEqual(
+      bareFamilies(qualityCriteria(bar, consumer, 0, specStage)).toSorted(),
+      [...REAL_BAR_FAMILIES[consumer]].toSorted(),
+      consumer
+    );
+  }
+});
+
+test("REQUIRED_RULES_BY_CONSUMER: a tag edit that drops, leaks or doubles a required family throws for the consumer", () => {
+  const bar = compliantBar();
+
+  const droppedFromCleanup = bar.replace(
+    "<!-- for: code,plan,design,writer,cleanup,verifier -->\n- **correctness**",
+    "<!-- for: code,plan,design,writer,verifier -->\n- **correctness**"
+  );
+
+  assert.notEqual(droppedFromCleanup, bar);
+  assert.throws(
+    () => qualityCriteria(droppedFromCleanup, "cleanup", 0, specStage),
+    /Quality families mismatch for consumer "cleanup": expected correctness, reliability, testing, got reliability, testing/u
+  );
+  assert.doesNotThrow(() =>
+    qualityCriteria(droppedFromCleanup, "verifier", 0, specStage)
+  );
+
+  const leakedIntoVerifier = bar.replace(
+    "<!-- for: code,plan,design,writer -->\n- **intent**",
+    "<!-- for: code,plan,design,writer,verifier -->\n- **intent**"
+  );
+
+  assert.notEqual(leakedIntoVerifier, bar);
+  assert.throws(
+    () => qualityCriteria(leakedIntoVerifier, "verifier", 0, specStage),
+    /Quality families mismatch for consumer "verifier".*got intent, correctness, testing/u
+  );
+
+  const doubledSecurity = bar.replace(
+    "<!-- for: code,writer -->",
+    "<!-- for: code,plan,writer -->"
+  );
+
+  assert.notEqual(doubledSecurity, bar);
+  assert.throws(
+    () => qualityCriteria(doubledSecurity, "plan", 0, specStage),
+    /Quality families mismatch for consumer "plan"/u
+  );
+});
+
+test("untagged bullets in shared and testing throw for every reading consumer, while other sections stay open to all readers", () => {
+  const bar = compliantBar();
+
+  for (const [tagged, section] of [
+    ["<!-- for: all -->\n- Host rule files: host rules.", "shared"],
+    ["<!-- for: code,plan,design,cleanup -->\n- Prune: prune.", "testing"],
+    [
+      "<!-- for: code,plan,writer,cleanup,verifier -->\n- **testing** — Testing gates.",
+      "testing",
+    ],
+  ] as const) {
+    const untagged = bar.replace(tagged, tagged.split("\n")[1] ?? "");
+
+    assert.notEqual(untagged, bar, tagged);
+
+    for (const consumer of qualityConsumers) {
+      const readSections: readonly string[] = qualitySections[consumer];
+
+      if (!readSections.includes(section)) {
+        continue;
+      }
+
+      assert.throws(
+        () => qualityCriteria(untagged, consumer, 0, specStage),
+        new RegExp(`Untagged bullet in quality section "${section}"`, "u"),
+        `${consumer}: ${tagged}`
+      );
+    }
+  }
+
+  // Bullets in the other sections stay untagged and reach every reader.
+  for (const consumer of ["code", "writer"] as const) {
+    assert.ok(
+      qualityCriteria(bar, consumer, 0, specStage).includes(
+        "- **spec** — Code rule."
+      ),
+      consumer
+    );
+  }
+});
+
+test("quality bar: a bullet's wrapped continuation lines are hidden with the bullet", () => {
+  const bar = compliantBar().replace(
+    "<!-- for: code,plan,writer,cleanup -->\n- Shape: shape.",
+    "<!-- for: code,plan,writer,cleanup -->\n- Shape: shape.\n  wrapped shape tail."
+  );
+
+  for (const consumer of ["code", "plan", "writer", "cleanup"] as const) {
+    assert.ok(
+      qualityCriteria(bar, consumer, 0, specStage).includes(
+        "- Shape: shape.\n  wrapped shape tail."
+      ),
+      consumer
+    );
+  }
+
+  const verifier = qualityCriteria(bar, "verifier", 0, specStage);
+  assert.doesNotMatch(verifier, /wrapped shape tail|Shape:/u);
+  assert.ok(verifier.includes("  1. Gate one."), "verifier keeps the gates");
+});
+
+test("security rule: code and writer hold one OWASP/CWE-only bullet, plan and design add STRIDE, and utility actors and explorers hold none", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  const securityBullets = (consumer: QualityConsumer) =>
+    qualityCriteria(bar, consumer, 0, specStage)
+      .split("\n")
+      .filter((line) => line.startsWith("- **security** —"));
+
+  for (const consumer of ["code", "writer"] as const) {
+    const bullets = securityBullets(consumer);
+    assert.equal(bullets.length, 1, consumer);
+    assert.match(defined(bullets[0]), /OWASP\/CWE/u, consumer);
+    assert.doesNotMatch(defined(bullets[0]), /STRIDE/u, consumer);
+  }
+
+  for (const consumer of ["plan", "design"] as const) {
+    const bullets = securityBullets(consumer);
+    assert.equal(bullets.length, 1, consumer);
+    assert.match(defined(bullets[0]), /STRIDE[\s\S]*OWASP\/CWE/u, consumer);
+  }
+
+  for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
+    assert.deepEqual(securityBullets(consumer), [], consumer);
+  }
+});
+
+test("utility quality slices keep exactly their audience keep-lists and the explorer slice stays byte-identical", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  const slice = (consumer: QualityConsumer) =>
+    qualityCriteria(bar, consumer, 0, specStage);
+
+  const keptByBoth = [
+    "- Host rule files:",
+    "- Precedence:",
+    "- Report host-rule/brief conflicts under concerns or limits.",
+    "- Evidence:",
+    "- **correctness** —",
+    "- **testing** —",
+    "4. Unique kill:",
+  ];
+
+  const keptByCleanupOnly = [
+    "- Altitude:",
+    "- **reliability** —",
+    "- Run no Git write commands",
+    "- Shape:",
+    "- Prune:",
+    "- Naming:",
+  ];
+
+  const keptByNeither = [
+    "- **intent** —",
+    "- **maintainability** —",
+    "- **security** —",
+    "- **performance** —",
+    "- **compatibility** —",
+    "- **operability** —",
+    "- **usability** —",
+    "- Writer focus",
+    "- Exclude host-rule/brief conflicts",
+    "- Fix bar:",
+    "- New-mechanism bar:",
+  ];
+
+  for (const consumer of ["cleanup", "verifier"] as const) {
+    const rendered = slice(consumer);
+
+    for (const rule of keptByBoth) {
+      assert.ok(rendered.includes(rule), `${consumer} keeps ${rule}`);
+    }
+
+    for (const rule of keptByNeither) {
+      assert.ok(!rendered.includes(rule), `${consumer} drops ${rule}`);
+    }
+
+    for (const rule of keptByCleanupOnly) {
+      assert.equal(
+        rendered.includes(rule),
+        consumer === "cleanup",
+        `${consumer}: ${rule}`
+      );
+    }
+  }
+
+  // The explorer slice bytes and digest at 07909ac8.
+  const explorer = qualityBar(bar, "explorer", 0, specStage);
+  assert.equal(Buffer.byteLength(explorer), 1339);
+
+  assert.equal(
+    createHash("sha256").update(explorer).digest("hex"),
+    "b88841bc47e733b70a0fc2e456ca3dabdc91f8764c84ab4eb07ac56f9063eaab"
   );
 });
 
@@ -1565,8 +1817,8 @@ test("writer quality criteria omit prune directive while code and plan keep it",
     assert.ok(verifier.includes(gate), `verifier: ${gate}`);
   }
 
-  assert.ok(verifier.includes("Shape:"), "verifier: Shape");
-  assert.ok(verifier.includes("Naming:"), "verifier: Naming");
+  assert.doesNotMatch(verifier, /^- Shape:/mu, "verifier omits Shape");
+  assert.doesNotMatch(verifier, /^- Naming:/mu, "verifier omits Naming");
   assert.ok(
     verifier.includes(
       "Report host-rule/brief conflicts under concerns or limits."
@@ -1723,13 +1975,7 @@ test("code and writer receive naming, comments, and safe DRY rules", () => {
 test("testing consumers receive stack-neutral test design and setup amortization rules", () => {
   const bar = read(templates, "quality-bar.md");
 
-  for (const consumer of [
-    "code",
-    "writer",
-    "plan",
-    "cleanup",
-    "verifier",
-  ] as const) {
+  for (const consumer of ["code", "writer", "plan", "cleanup"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage);
 
     const shapeLine = defined(
@@ -2157,6 +2403,200 @@ test("user decision: re-review prompt lists decisions and closes them unless new
     );
     assert.ok(prompt.includes(CLOSED), `${kind}: closed sentence`);
   }
+});
+
+// SECTION: Static-first layout
+
+const FIRST_ROUND_SCOPE = "Full review";
+
+const SECOND_ROUND_SCOPE =
+  "Re-review round 2 (narrowed) — changed: New work; comparison: a..b";
+
+const ACCEPTED_ROW = {
+  id: "R1-F001",
+  locus: "§ Work",
+  defect: "Defect text",
+  ruling: "accepted",
+  reason: "Fixed",
+} as const;
+
+const VOLATILE_MARKERS = [
+  "### Context",
+  "Before you open the artifact under review or the context map,",
+  "On re-review, treat",
+];
+
+const slotNames = (markdown: string) =>
+  [...markdown.matchAll(/\{\{(?<g1>\w+)\}\}/gu)]
+    .map((match) => defined(match[1]))
+    .toSorted((left, right) => left.localeCompare(right));
+
+/** Text before the first per-round field of a rendered review prompt, without its trailing blank line. */
+const staticBlockOf = (prompt: string) =>
+  prompt
+    .slice(
+      0,
+      Math.min(
+        ...VOLATILE_MARKERS.flatMap((marker) => {
+          const index = prompt.indexOf(marker);
+
+          return index === -1 ? [] : [index];
+        })
+      )
+    )
+    .trimEnd();
+
+test("review prompts: static before volatile — every static line precedes the first per-round field and repeats across rounds", () => {
+  for (const kind of reviewKinds) {
+    const first = reviewPrompt(kind, {
+      ...reviewContext(kind),
+      round: 1,
+      scope: FIRST_ROUND_SCOPE,
+    });
+
+    const second = reviewPrompt(kind, {
+      ...reviewContext(kind),
+      round: 2,
+      scope: SECOND_ROUND_SCOPE,
+      settled: [ACCEPTED_ROW],
+      interRound: { diff: "a..b", accepted: [{ id: "R1-F001", locus: "§ W" }] },
+    });
+
+    const staticFirst = staticBlockOf(first);
+    assert.equal(staticBlockOf(second), staticFirst, `${kind}: static block`);
+
+    for (const heading of [
+      "### Review against",
+      "### Inspection",
+      "### Tags",
+      "### Budget",
+      "### Severity",
+      "### Reply",
+    ]) {
+      assert.ok(staticFirst.includes(heading), `${kind}: ${heading} is static`);
+    }
+
+    const closing = defined(
+      defined(
+        read(templates, `review-prompt-${kind}.md`).split(/^## closing$/mu)[1]
+      ).trim()
+    );
+
+    assert.ok(
+      staticFirst.endsWith(closing),
+      `${kind}: closing ends the static block`
+    );
+
+    for (const field of [
+      "Spec Path:",
+      "Spec Hash:",
+      "- Focus:",
+      "- Scope:",
+      "Advisory Tool Turn Target",
+    ]) {
+      assert.ok(!staticFirst.includes(field), `${kind}: ${field} is volatile`);
+      assert.ok(first.includes(field), `${kind}: ${field} renders`);
+    }
+
+    const order = [
+      "On re-review, treat",
+      "### Context",
+      "\n### Settled in earlier rounds\n",
+      "\n### Since the previous round\n",
+    ].map((marker) => second.indexOf(marker));
+
+    assert.ok(order[0] !== undefined && order[0] >= staticFirst.length);
+    assert.deepEqual(
+      order,
+      order.toSorted((left, right) => left - right),
+      `${kind}: volatile order`
+    );
+    assert.ok(!order.includes(-1), `${kind}: every volatile block renders`);
+    assert.ok(
+      staticBlockOf(first).length < first.indexOf("### Context"),
+      `${kind}: Context follows the static block`
+    );
+  }
+
+  const preregister = reviewPrompt("plan", {
+    ...reviewContext("plan"),
+    round: 1,
+    scope: FIRST_ROUND_SCOPE,
+  });
+
+  assert.ok(
+    preregister.indexOf("Before you open the artifact under review") >
+      defined(preregister.split("### Reply")[0]).length &&
+      preregister.indexOf("Before you open the artifact under review") <
+        preregister.indexOf("### Context"),
+    "pre-registration sits between the static block and Context"
+  );
+});
+
+test("review prompts: static before volatile — quality rotation differs across voices while tag parity holds", () => {
+  for (const kind of reviewKinds) {
+    const base = staticBlockOf(reviewPrompt(kind, reviewContext(kind, 0)));
+    const next = staticBlockOf(reviewPrompt(kind, reviewContext(kind, 1)));
+
+    assert.notEqual(next, base, `${kind}: rotation changes the static block`);
+    assert.equal(
+      staticBlockOf(reviewPrompt(kind, reviewContext(kind, 1))),
+      next,
+      `${kind}: a fixed voice repeats its static block`
+    );
+    assert.deepEqual(
+      new Set([...familyBullets(base), "standards", "adjacent"]),
+      REVIEW_TAGS_BY_KIND[kind],
+      `${kind}: tag parity`
+    );
+  }
+});
+
+test("fix-review-lite static: the brief template puts static sections before per-round sections", () => {
+  const template = read(templates, "fix-review-lite-brief.md");
+
+  assert.deepEqual(
+    [...template.matchAll(/^## (?<g1>.+)$/gmu)].map((match) => match[1]),
+    [
+      "Objective",
+      "Reading bound",
+      "Reply",
+      "Evidence",
+      "Accepted findings",
+      "Inputs",
+    ]
+  );
+
+  const [staticPart = "", volatilePart = ""] = template.split(
+    "\n## Accepted findings\n"
+  );
+
+  assert.deepEqual(slotNames(staticPart), [
+    "consumerSearch",
+    "evidence",
+    "fixBar",
+    "mechanismBar",
+    "replyLimit",
+  ]);
+  assert.deepEqual(slotNames(volatilePart), [
+    "artifact",
+    "citations",
+    "diffPath",
+    "questions",
+    "repositoryRoot",
+    "spec",
+    "unresolved",
+    "withheld",
+  ]);
+  assert.match(
+    defined(staticPart.split("## Objective")[1]).split("## Reading bound")[0] ??
+      "",
+    /\{\{fixBar\}\}\n\{\{mechanismBar\}\}/u
+  );
+  assert.match(
+    defined(staticPart.split("## Reading bound")[1]).split("## Reply")[0] ?? "",
+    /matches below,/u
+  );
 });
 
 test("plan and design context map renders locator wording with own-search instruction", () => {

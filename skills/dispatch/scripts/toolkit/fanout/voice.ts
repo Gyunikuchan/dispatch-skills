@@ -133,7 +133,10 @@ const reportResumePrompt = (reason: string) =>
   `Your previous answer did not include a valid final report.\n\nValidation failure: ${reason}\n\nReply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId, decision and rationale for every assigned confirmation request). Do not repeat the review.\n`;
 
 export const cliVoice = (
-  input: Pick<FanOutInput, "dir" | "quota" | "sessionRoot" | "validate">,
+  input: Pick<
+    FanOutInput,
+    "dir" | "quota" | "sessionRoot" | "spillDir" | "validate"
+  >,
   deps: Pick<CliDeps, "clock" | "modes" | "delegate" | "env">,
   ports: {
     cwd: string;
@@ -668,6 +671,16 @@ export const cliVoice = (
                 attachments: [],
                 logPath,
                 briefPath: `${logPath}.spill.md`,
+                // Fresh launches only: a resume keeps its per-attempt spill file.
+                ...(input.spillDir !== undefined &&
+                  !crossRun &&
+                  pending === "stall" &&
+                  resumeSessionId === null && {
+                    stableBriefPath: path.join(
+                      input.spillDir,
+                      `brief-${logicalSlot.replaceAll(/[^A-Za-z0-9._-]/gu, "-")}.md`
+                    ),
+                  }),
                 // oxlint-disable-next-line eslint/no-loop-func -- onResume intentionally mutates this iteration's resume state during the in-iteration delegate call.
                 onResume: (id, count) => {
                   resumeCallback = true;

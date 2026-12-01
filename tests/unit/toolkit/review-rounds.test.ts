@@ -89,6 +89,51 @@ const promptsOf = (f: RoundFixture) =>
     fs.readFileSync(launch.request.promptPath, "utf-8")
   );
 
+const spillDirectory = (f: RoundFixture) => path.join(f.directory, "spill");
+
+test("review round passes a stableBriefPath per slot beside the review spill directory", async () => {
+  const f = await fixture();
+
+  try {
+    script(f, () => CLEAN);
+    const result = await f.call();
+    assert.equal(result.exit, 0);
+    assert.ok(fs.statSync(spillDirectory(f)).isDirectory());
+    assert.ok(f.launches.length > 0);
+
+    for (const { request } of f.launches) {
+      const stable = defined(request.stableBriefPath);
+      assert.equal(path.dirname(stable), spillDirectory(f));
+      assert.match(path.basename(stable), /^brief-[\w.-]+\.md$/u);
+      assert.equal(request.briefPath, `${request.logPath}.spill.md`);
+    }
+
+    assert.equal(
+      new Set(f.launches.map(({ request }) => request.stableBriefPath)).size,
+      f.launches.length
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review round still runs when its stableBriefPath directory cannot be created", async () => {
+  const f = await fixture();
+
+  try {
+    // A file at the spill path makes the directory creation fail.
+    fs.mkdirSync(f.directory, { recursive: true });
+    fs.writeFileSync(spillDirectory(f), "");
+    script(f, () => CLEAN);
+    const result = await f.call();
+    assert.equal(result.exit, 0);
+    assert.ok(f.launches.length > 0);
+    assert.ok(fs.statSync(spillDirectory(f)).isFile());
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("roster: later rounds roster scoping and labeling reflect finding severity", async () => {
   // CONSIDER narrows next round to first target and labels narrowed scope
   {

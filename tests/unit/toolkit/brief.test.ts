@@ -1309,9 +1309,12 @@ describe("explorer brief", () => {
       );
       assert.match(
         gatesBrief,
-        /Write only your assigned map .*\.scratch\/session\/work\.spec\.context\.md.*assigned partial maps/iu
+        /Write only your assigned map .*\.scratch\/session\/work\.spec\.context\.md.*except host tool caches or indexes/iu
       );
-      assert.match(gatesBrief, /except host tool caches or indexes/iu);
+      assert.match(
+        gatesBrief,
+        /^A nested explorer writes its assigned partial map in `[^`]+`\.$/mu
+      );
       assert.ok(gatesBrief.includes("lint run"));
       assert.doesNotMatch(gatesBrief, /Apply the shared evidence rule below/u);
 
@@ -1589,6 +1592,307 @@ describe("explorer brief", () => {
     } finally {
       f.cleanup();
     }
+  });
+});
+
+/** Explorer values as a caller may send them, including the malformed `solo` forms the toolkit refuses. */
+interface ExplorerValues {
+  objective: string;
+  questions: string;
+  outputPath?: string;
+  solo?: boolean | string;
+}
+
+/** Renders an explorer brief on a codex host and returns the exit code, refusal reason and brief text. */
+const renderExplorer = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  name: string,
+  values: ExplorerValues
+) => {
+  const valuesPath = path.join(f.session, `${name}.json`);
+  fs.writeFileSync(valuesPath, JSON.stringify(values));
+  f.lines.length = 0;
+
+  const exit = await main(
+    [
+      "brief",
+      "explorer",
+      valuesPath,
+      "--session",
+      f.session,
+      "--host",
+      "codex",
+    ],
+    f.deps
+  );
+
+  const output = f.output();
+
+  if (exit !== 0) {
+    return { exit, reason: output.reason, brief: "" };
+  }
+
+  const { briefPath } = readJson(
+    defined(output.path),
+    withFields({ briefPath: text })
+  );
+
+  return {
+    exit,
+    reason: output.reason,
+    brief: fs.readFileSync(briefPath, "utf-8"),
+  };
+};
+
+const LEAD_SENTENCE =
+  /After the lead writes the consolidated map at .*lint run .*--session .*fix every reported defect before returning/su;
+
+const NESTING_RULES = [
+  /Split threshold: /u,
+  /Launch nested explorers exactly as: /u,
+  /Work solo by default/u,
+  /hand off only an independent sub-topic/u,
+  /nested explorer launches nothing/u,
+  /no tool to launch a subagent/u,
+  /assign one nested explorer the objective/u,
+  /Assign each nested explorer a partial map path/u,
+  /Nested map explorers reply only with their assigned partial-map path/u,
+  /per-nested-explorer model and token report/u,
+] as const;
+
+const SCOPE_ROUND_RULES = [
+  /For a scope round, use the confirmed spec/u,
+  /<slug>\.plan\.context\.md/u,
+  /<slug>\.design\.context\.md/u,
+  /carries forward an entry from the spec-phase map|carry forward an entry from the spec-phase map/u,
+  /scope round also includes its delta/iu,
+] as const;
+
+describe("explorer map brief selection", () => {
+  test("pre-spec solo map brief omits scope-round and nesting rules and keeps the lint run sentence and overrun rule", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const { exit, brief } = await renderExplorer(f, "explorer-solo-pre", {
+        objective: "Map a shared interface change.",
+        questions: "- Which callers cover the interface?",
+        outputPath: ".scratch/session/work.spec.context.md",
+        solo: "true",
+      });
+
+      assert.equal(exit, 0, JSON.stringify(f.lines));
+
+      for (const rule of [...SCOPE_ROUND_RULES, ...NESTING_RULES]) {
+        assert.doesNotMatch(brief, rule);
+      }
+
+      assert.doesNotMatch(brief, /<!--/u);
+      assert.doesNotMatch(brief, /partial map/iu);
+
+      assert.match(
+        brief,
+        /Write only your assigned map \(`[^`]+`\), except host tool caches or indexes; edit no other file\./u
+      );
+
+      assert.match(brief, /<slug>\.spec\.context\.md/u);
+      assert.match(brief, LEAD_SENTENCE);
+      assert.match(
+        brief,
+        /reply only with its path, lint status, counts of `Surprises` and `Not covered` entries/u
+      );
+      assert.match(brief, /Token limit for this host: [^\n]*\n/u);
+      assert.match(brief, /report the expected overrun/u);
+      assert.match(brief, /Keep this map within 16,384 UTF-8 bytes/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("pre-spec non-solo map brief keeps nesting rules and omits the scope-round paragraph", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const { exit, brief } = await renderExplorer(f, "explorer-nested-pre", {
+        objective: "Map a shared interface change.",
+        questions: "- Which callers cover the interface?",
+        outputPath: ".scratch/session/work.spec.context.md",
+      });
+
+      assert.equal(exit, 0, JSON.stringify(f.lines));
+
+      for (const rule of NESTING_RULES) {
+        assert.match(brief, rule);
+      }
+
+      for (const rule of SCOPE_ROUND_RULES) {
+        assert.doesNotMatch(brief, rule);
+      }
+
+      assert.doesNotMatch(brief, /<!--/u);
+      assert.match(brief, LEAD_SENTENCE);
+
+      assert.match(
+        brief,
+        /Write only your assigned map \(`[^`]+`\), except host tool caches or indexes; edit no other file\.\nA nested explorer writes its assigned partial map in `[^`]+`\./u
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("scope-round map briefs keep the scope-round paragraph and solo drops only the nesting rules", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      for (const suffix of ["plan", "design"]) {
+        const outputPath = `.scratch/session/work.${suffix}.context.md`;
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const nested = await renderExplorer(f, `explorer-scope-${suffix}`, {
+          objective: "Map.",
+          questions: "- Q?",
+          outputPath,
+        });
+
+        assert.equal(nested.exit, 0, JSON.stringify(f.lines));
+
+        for (const rule of [...SCOPE_ROUND_RULES, ...NESTING_RULES]) {
+          assert.match(nested.brief, rule, `${suffix} nested`);
+        }
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const solo = await renderExplorer(f, `explorer-scope-solo-${suffix}`, {
+          objective: "Map.",
+          questions: "- Q?",
+          outputPath,
+          solo: "true",
+        });
+
+        assert.equal(solo.exit, 0, JSON.stringify(f.lines));
+
+        for (const rule of SCOPE_ROUND_RULES) {
+          assert.match(solo.brief, rule, `${suffix} solo`);
+        }
+
+        for (const rule of NESTING_RULES) {
+          assert.doesNotMatch(solo.brief, rule, `${suffix} solo`);
+        }
+
+        assert.match(solo.brief, LEAD_SENTENCE);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("research brief renders its nesting rules and no map text", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const { exit, brief } = await renderExplorer(
+        f,
+        "explorer-research-markers",
+        { objective: "Research logs.", questions: "- Why did step 3 fail?" }
+      );
+
+      assert.equal(exit, 0, JSON.stringify(f.lines));
+      assert.doesNotMatch(brief, /<!--/u);
+      assert.match(brief, /Work solo by default/u);
+      assert.match(brief, /Split threshold: /u);
+      assert.match(brief, /8,192 UTF-8 bytes/u);
+      assert.doesNotMatch(brief, /lint run/u);
+      assert.doesNotMatch(brief, /confirmed spec/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("solo refuses a boolean, another string and a research brief without writing", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+      const briefs = path.join(f.session, ".state", "briefs");
+
+      const before = fs.existsSync(briefs)
+        ? fs.readdirSync(briefs).toSorted()
+        : [];
+
+      const map = {
+        objective: "Map.",
+        questions: "- Q?",
+        outputPath: "out.md",
+      };
+
+      const cases: ExplorerValues[] = [
+        { ...map, solo: true },
+        { ...map, solo: "false" },
+        { ...map, solo: "TRUE" },
+        { ...map, solo: "" },
+        { objective: "Research.", questions: "- Q?", solo: "true" },
+      ];
+
+      for (const [index, values] of cases.entries()) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const refused = await renderExplorer(
+          f,
+          `explorer-solo-bad-${index}`,
+          values
+        );
+
+        assert.equal(refused.exit, 1, JSON.stringify(values));
+        assert.equal(refused.reason, "invalid-input", JSON.stringify(values));
+      }
+
+      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
+      const after = fs.existsSync(briefs)
+        ? fs.readdirSync(briefs).toSorted()
+        : [];
+
+      assert.deepEqual(after, before);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("explorer brief states no map citation rule that the context map states", () => {
+    const templates = path.join(
+      import.meta.dirname,
+      "../../../skills/dispatch/references/templates"
+    );
+
+    const explorer = fs.readFileSync(
+      path.join(templates, "explorer-brief.md"),
+      "utf-8"
+    );
+
+    const contextMap = fs.readFileSync(
+      path.join(templates, "context-map.md"),
+      "utf-8"
+    );
+
+    for (const duplicate of [
+      "Every backticked ref is a repository-relative file path",
+      "Cite Map, Flow and Invariant entries with",
+      "plain-text description rule",
+    ]) {
+      assert.ok(!explorer.includes(duplicate), duplicate);
+    }
+
+    assert.match(
+      contextMap,
+      /never a bare filename, bare `:line`, directory or non-path token/u
+    );
+    assert.match(contextMap, /Quote invariant source text verbatim/u);
+    assert.match(contextMap, /plain text before the/u);
   });
 });
 
@@ -2730,14 +3034,7 @@ test("brief test-cleanup and verifier render updated pruning and gap-filling gui
       "utf-8"
     );
 
-    for (const gate of [
-      "Contract:",
-      "Defect:",
-      "Oracle:",
-      "Unique kill:",
-      "Shape:",
-      "Naming:",
-    ]) {
+    for (const gate of ["Contract:", "Defect:", "Oracle:", "Unique kill:"]) {
       assert.ok(
         verifierBrief.includes(gate),
         `verifier brief includes ${gate}`
@@ -2749,7 +3046,7 @@ test("brief test-cleanup and verifier render updated pruning and gap-filling gui
         "Report host-rule/brief conflicts under concerns or limits."
       )
     );
-    assert.doesNotMatch(verifierBrief, /^- Prune:/mu);
+    assert.doesNotMatch(verifierBrief, /^- (?:Prune|Shape|Naming):/mu);
     assert.doesNotMatch(verifierBrief, /Writer focus/u);
 
     const verifierQuality = defined(

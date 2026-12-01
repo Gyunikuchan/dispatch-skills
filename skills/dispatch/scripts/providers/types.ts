@@ -68,6 +68,8 @@ export interface DelegateRequest {
   logPath: string;
   /** Spill target when the prompt cannot ride on argv. */
   briefPath: string;
+  /** Per-slot spill file a fresh initial launch writes instead of `briefPath`, so Turn 1 stays identical across rounds. */
+  stableBriefPath?: string;
   /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default provider. */
   endpoint?: string | null;
   agent?: string | null;

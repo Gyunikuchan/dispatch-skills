@@ -1205,6 +1205,45 @@ test("resume: stall: win32 cmd resume spills continue prompt and starts", async 
   assert.equal(h.launches.length, 2);
 });
 
+test("stable spill: an in-run continue resume spills to briefPath and leaves the stable file unchanged", async () => {
+  const h = harness(windows);
+  h.ports.binary = "C:/bin/tool.cmd";
+  const stable = "/r/spill/brief-codex-0-.md";
+
+  const request = {
+    ...req,
+    briefPath: "/r/log.spill.md",
+    stableBriefPath: stable,
+  };
+
+  const run = runDelegate(makeNudgeSpec("sess1"), request, "cli", h.ports);
+
+  await flush();
+  const initial = h.fs.files.get(stable) ?? "";
+  assert.ok(initial.startsWith(GUARDRAIL_HEADER));
+  assert.ok(!initial.includes(CONTINUE_PROMPT));
+  h.finish(ok({ exit: 1, stdout: "empty" }));
+  await flush();
+  await flush();
+  h.finish(ok({ stdout: "FINAL answer" }));
+  const done = await run;
+
+  assert.equal(done.outcome.status, "ok");
+  assert.equal(h.fs.files.get(stable), initial);
+  assert.ok(
+    (h.fs.files.get("/r/log.spill.md") ?? "").includes(CONTINUE_PROMPT)
+  );
+  assert.equal(done.briefFile, "/r/log.spill.md");
+  assert.match(
+    h.launches[0]?.argv[2] ?? "",
+    /Brief file: \/r\/spill\/brief-codex-0-\.md$/u
+  );
+  assert.match(
+    h.launches[1]?.argv[2] ?? "",
+    /Brief file: \/r\/log\.spill\.md$/u
+  );
+});
+
 test("resume: stall: copilot preset flag on fresh launch only", async () => {
   const h = harness(posix);
   h.ports.nonce = () => "preset123";

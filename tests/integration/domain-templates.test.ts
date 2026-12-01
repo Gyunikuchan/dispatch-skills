@@ -70,6 +70,75 @@ test("code review evidence is actionable with and without a bound plan", () => {
   }
 });
 
+test("review-prompt.md frame orders static slots before per-round slots", () => {
+  const frame = defined(
+    /````markdown\n(?<body>[\s\S]*?)\n````/u.exec(
+      readFileSync(new URL("review-prompt.md", root), "utf-8")
+    )?.groups?.["body"]
+  );
+
+  const at = (marker: string) => {
+    const index = frame.indexOf(marker);
+    assert.notEqual(index, -1, marker);
+
+    return index;
+  };
+
+  const staticOrder = [
+    "<<slot:opener>>",
+    "### Review against",
+    "### Inspection",
+    "<<slot:inspection>>",
+    "<<slot:quality>>",
+    "### Tags",
+    "### Budget",
+    "### Severity",
+    "### Reply",
+    "<<slot:closing>>",
+  ].map(at);
+
+  const volatileOrder = [
+    "<<slot:rereview>>",
+    "<<slot:preregister>>",
+    "### Context",
+    "<Review Scope>",
+  ].map(at);
+
+  assert.deepEqual(
+    [...staticOrder, ...volatileOrder],
+    [...staticOrder, ...volatileOrder].toSorted((a, b) => a - b)
+  );
+  assert.ok(
+    frame.endsWith("- Advisory Tool Turn Target: <Tool Turn Budget>"),
+    "Context is the last frame section"
+  );
+});
+
+test("fix-review-lite-brief.md puts the objective bars, reading bound, reply and evidence above the per-round inputs", () => {
+  const brief = readFileSync(
+    new URL("fix-review-lite-brief.md", root),
+    "utf-8"
+  );
+
+  const order = [
+    "## Objective",
+    "{{fixBar}}\n{{mechanismBar}}",
+    "## Reading bound",
+    "## Reply",
+    "## Evidence",
+    "{{evidence}}",
+    "## Accepted findings",
+    "## Inputs",
+    "{{withheld}}",
+  ].map((marker) => brief.indexOf(marker));
+
+  assert.ok(!order.includes(-1), String(order));
+  assert.deepEqual(
+    order,
+    order.toSorted((a, b) => a - b)
+  );
+});
+
 const headings = (text: string) =>
   [...text.matchAll(/^##? .+$/gmu)].flatMap((match) =>
     match[0].startsWith("## ") ? [match[0]] : []
@@ -610,6 +679,10 @@ test("templates: every kept template exists and none are extra", () => {
   assert.deepEqual(files.toSorted(), [...KEPT].toSorted());
 });
 
+// Explorer selectors: `kind: map|research`, `phase: scope`, `nesting` and `solo` blocks, each marker on its own line.
+const EXPLORER_MARKER =
+  /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope|nesting|solo)\s*-->\s*$/u;
+
 test("templates: no kept template contains <!--, rebuttal, or consensus", () => {
   for (const name of KEPT) {
     let text = readFileSync(new URL(name, root), "utf-8");
@@ -643,14 +716,13 @@ test("templates: no kept template contains <!--, rebuttal, or consensus", () => 
     if (name === "explorer-brief.md") {
       const stripped = text
         .split("\n")
-        .filter(
-          (line) =>
-            // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
-            !/^\s*<!--\s*\/?kind:\s*(map|research)\s*-->\s*$/u.test(line)
-        )
+        .filter((line) => !EXPLORER_MARKER.test(line))
         .join("\n");
 
-      assert.ok(!stripped.includes("<!--"), `${name} contains non-kind <!--`);
+      assert.ok(
+        !stripped.includes("<!--"),
+        `${name} contains non-selector <!--`
+      );
 
       for (const line of text
         .split("\n")
@@ -658,9 +730,8 @@ test("templates: no kept template contains <!--, rebuttal, or consensus", () => 
         .filter((line) => line.includes("<!--"))) {
         assert.match(
           line,
-          // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
-          /^\s*<!--\s*\/?kind:\s*(map|research)\s*-->\s*$/u,
-          `${name}: invalid kind tag ${line.trim()}`
+          EXPLORER_MARKER,
+          `${name}: invalid selector marker ${line.trim()}`
         );
       }
 
@@ -1332,6 +1403,17 @@ test("review prompt scope strings calibrate CLEAN, replace textbook smells, and 
     "INVEST",
   ]) {
     assert.ok(hay.includes(term), `missing dense term: ${term}`);
+  }
+
+  // The split security bullet keeps STRIDE for plan and design and sends OWASP/CWE to every kind.
+  for (const kind of ["code", "plan", "design"] as const) {
+    const golden = readFileSync(
+      new URL(`../fixtures/review-prompt-golden/${kind}.md`, import.meta.url),
+      "utf-8"
+    );
+
+    assert.ok(golden.includes("OWASP/CWE"), `${kind}: OWASP/CWE`);
+    assert.equal(golden.includes("STRIDE"), kind !== "code", `${kind}: STRIDE`);
   }
 
   const codeDoc = readFileSync(new URL("review-prompt-code.md", root), "utf-8");

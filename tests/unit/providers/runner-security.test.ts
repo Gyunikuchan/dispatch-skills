@@ -13,6 +13,7 @@ import {
 } from "../../../skills/dispatch/scripts/providers/process-policy.ts";
 import {
   buildAttachmentBlock,
+  denylist,
   findSensitiveMatch,
   formatSafetyPrompt,
   GUARDRAIL_HEADER,
@@ -339,7 +340,71 @@ test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail
     prompt,
     /MUST NOT execute modifying shell commands or external network requests/u
   );
-  assert.ok(prompt.endsWith("Review it"));
+  assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
+});
+
+test("guarded order: guard, body, deadline, attachments, then the attached-file list", async () => {
+  const session = "/sessions/s1";
+  const file = `${session}/notes.md`;
+
+  const guarded = formatSafetyPrompt("BODY", {
+    workspaceRoot: "/repo",
+    sessionRoot: session,
+    attachedFiles: [file],
+  });
+
+  const positions = [
+    GUARDRAIL_HEADER,
+    "[PRIMARY WORKSPACE]: /repo",
+    "[DENIED FILE PATTERNS]",
+    "[SESSION ARTIFACTS]",
+    "--------------------------------------------------",
+    "BODY",
+    `[ATTACHED FILES]: ${file}`,
+  ].map((marker) => guarded.indexOf(marker));
+
+  assert.ok(!positions.includes(-1), String(positions));
+  assert.deepEqual(
+    positions,
+    positions.toSorted((left, right) => left - right)
+  );
+  assert.ok(guarded.endsWith(`[ATTACHED FILES]: ${file}`));
+  assert.equal(guarded.split("[ATTACHED FILES]").length - 1, 1);
+  assert.ok(formatSafetyPrompt("BODY").endsWith("\n\nBODY"));
+
+  const h = harness(posix, { "/r/p.md": "BODY", [file]: "artifact notes" });
+
+  const run = runDelegate(
+    claude,
+    { ...req, attachments: [file], sessionRoot: session },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.finish(ok());
+  await run;
+
+  const delivered = h.launches[0]?.argv[2] ?? "";
+
+  const order = [
+    "\nBODY\n",
+    "[DEADLINE]:",
+    "[Attached Context File:",
+    "[ATTACHED FILES]:",
+  ].map((marker) => delivered.indexOf(marker));
+
+  assert.ok(!order.includes(-1), delivered);
+  assert.deepEqual(
+    order,
+    order.toSorted((left, right) => left - right),
+    delivered
+  );
+  assert.ok(
+    delivered.indexOf("[SESSION ARTIFACTS]") < delivered.indexOf("\nBODY\n"),
+    "the guard stays above the body"
+  );
+  assert.ok(delivered.endsWith(`[ATTACHED FILES]: ${file}`), delivered);
 });
 
 const unresolved = (f: string) => f;
@@ -375,34 +440,39 @@ test("delegates-sensitive-file-guardrail: sensitive symlink targets are checked 
   }
 });
 
-test("denylist prose names every denied extension and the basename word rule", () => {
+test("denylist block: every canonical array entry appears in the generated text", () => {
+  const { block, extensions, file, basename, directory } = denylist();
   const prompt = formatSafetyPrompt("Review it");
+  assert.ok(prompt.includes(block));
 
-  for (const extension of [
-    "pem",
-    "key",
-    "pkcs12",
-    "pfx",
-    "p12",
-    "kdbx",
-    "keystore",
-    "jks",
-    "ovpn",
-  ]) {
+  for (const extension of extensions) {
     assert.equal(
-      findSensitiveMatch(`x.${extension}`, (file) => file),
+      findSensitiveMatch(`x.${extension}`, (path) => path),
       "file",
       `.${extension} remains denied`
     );
-    assert.match(
-      prompt,
-      new RegExp(`\\.${extension}(?=,|\\s|$)`, "u"),
-      `prompt names .${extension}`
+  }
+
+  assert.ok(block.includes(`(?:${extensions.join("|")})`));
+
+  for (const pattern of [...file, ...basename, ...directory]) {
+    assert.ok(
+      block.includes(`/${pattern.source}/${pattern.flags}`),
+      `block names ${pattern}`
     );
   }
 
-  assert.match(prompt, /whole basename words token, secret, or secrets/u);
-  assert.match(prompt, /ASCII letters and digits/u);
+  // Entries the former hand-written prose omitted.
+  for (const omitted of [
+    String.raw`/\.git[/\\]credentials/iu`,
+    String.raw`/\.aws[/\\]credentials/iu`,
+    String.raw`/id_(?<rg1>rsa|dsa|ecdsa|ed25519)(?<rg2>$|\.)/iu`,
+  ]) {
+    assert.ok(block.includes(omitted), omitted);
+  }
+
+  assert.match(block, /ASCII letters and digits/u);
+  assert.equal(block.split("[DENIED DIRECTORIES]").length - 1, 1);
 });
 
 const inside = (path: string) => path;
@@ -820,6 +890,115 @@ test("Windows Claude exe receives a one-line pointer to the complete prompt", as
   );
   assert.match(h.launches[0]?.argv[2] ?? "", /Brief file: \/r\/brief\.md/u);
   assert.doesNotMatch(h.launches[0]?.argv[2] ?? "", /[\r\n%]/u);
+});
+
+const STABLE_BRIEF = "/r/spill/brief-claude-0-.md";
+
+/** Runs one fresh win32 launch (every prompt spills there) and returns what the runner wrote and sent. */
+const spilledLaunch = async (
+  h: ReturnType<typeof harness>,
+  request: DelegateRequest
+) => {
+  const run = runDelegate(claude, request, "cli", h.ports);
+  await flush();
+  h.finish(ok());
+  const done = await run;
+
+  return { done, turnOne: h.launches.at(-1)?.argv[2] ?? "" };
+};
+
+test("stable spill: the initial launch writes stableBriefPath and names it in the pointer", async () => {
+  const h = harness(windows, { "/r/p.md": "Review it\nReply exactly: hi" });
+  h.ports.binary = "C:/bin/claude.exe";
+
+  const { done, turnOne } = await spilledLaunch(h, {
+    ...req,
+    stableBriefPath: STABLE_BRIEF,
+  });
+
+  assert.equal(done.briefFile, STABLE_BRIEF);
+  assert.equal(
+    h.fs.files.get(STABLE_BRIEF)?.startsWith(GUARDRAIL_HEADER),
+    true
+  );
+  assert.equal(h.fs.files.has(req.briefPath), false);
+  assert.match(turnOne, /Brief file: \/r\/spill\/brief-claude-0-\.md$/u);
+});
+
+test("stable spill: Turn 1 and the static prefix are byte-identical across rounds", async () => {
+  const staticBlock = "Inspect the target.\n\nSeverity and reply rules.";
+
+  const h = harness(windows, {
+    "/r/p.md": `${staticBlock}\n\nROUND ONE CONTEXT`,
+  });
+
+  h.ports.binary = "C:/bin/claude.exe";
+  const request = { ...req, stableBriefPath: STABLE_BRIEF };
+  const first = await spilledLaunch(h, request);
+  const firstFile = h.fs.files.get(STABLE_BRIEF) ?? "";
+
+  h.fs.files.set("/r/p.md", `${staticBlock}\n\nROUND TWO CONTEXT, LONGER`);
+  const second = await spilledLaunch(h, request);
+  const secondFile = h.fs.files.get(STABLE_BRIEF) ?? "";
+
+  assert.equal(second.turnOne, first.turnOne);
+  assert.notEqual(secondFile, firstFile);
+  const staticEnd = firstFile.indexOf("ROUND ONE CONTEXT");
+  assert.ok(staticEnd > staticBlock.length);
+  assert.equal(secondFile.slice(0, staticEnd), firstFile.slice(0, staticEnd));
+  assert.ok(secondFile.startsWith(GUARDRAIL_HEADER));
+});
+
+test("stable spill: a write error on stableBriefPath spills to briefPath", async () => {
+  const h = harness(windows, { "/r/p.md": "Review it\nReply exactly: hi" });
+  h.ports.binary = "C:/bin/claude.exe";
+  const realWrite = h.fs.writeText;
+  h.fs.writeText = (file: string, text: string) => {
+    if (file === STABLE_BRIEF) {
+      throw new Error("stable boom");
+    }
+
+    realWrite(file, text);
+  };
+
+  const { done, turnOne } = await spilledLaunch(h, {
+    ...req,
+    stableBriefPath: STABLE_BRIEF,
+  });
+
+  assert.equal(done.outcome.status, "ok");
+  assert.equal(done.briefFile, req.briefPath);
+  assert.equal(
+    h.fs.files.get(req.briefPath)?.startsWith(GUARDRAIL_HEADER),
+    true
+  );
+  assert.match(turnOne, /Brief file: \/r\/brief\.md$/u);
+});
+
+test("stable spill: failed writes to both paths throw the stableBriefPath error and record a failed launch", async () => {
+  const h = harness(windows, { "/r/p.md": "Review it\nReply exactly: hi" });
+  h.ports.binary = "C:/bin/claude.exe";
+  h.fs.writeText = (file: string) => {
+    throw new Error(file === STABLE_BRIEF ? "stable boom" : "fallback boom");
+  };
+
+  await assert.rejects(
+    runDelegate(
+      claude,
+      { ...req, stableBriefPath: STABLE_BRIEF },
+      "cli",
+      h.ports
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, "stable boom");
+      assert.ok("invocations" in error);
+      assert.match(JSON.stringify(error.invocations), /launch-failed/u);
+
+      return true;
+    }
+  );
+  assert.equal(h.launches.length, 0);
 });
 
 test("timeout on POSIX: SIGTERM to the group, SIGKILL after 1 s, partial output kept (fake clock)", async () => {

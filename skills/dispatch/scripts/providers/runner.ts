@@ -184,10 +184,11 @@ const runAttempts = async (
     }),
   };
 
+  // The deadline and attachments follow the body so the body stays a stable prefix across launches.
   const guarded = formatSafetyPrompt(
-    attachments.text
-      ? `${deadlineLine}\n\n${attachments.text}\n\n${body}`
-      : `${deadlineLine}\n\n${body}`,
+    [body, deadlineLine, ...(attachments.text ? [attachments.text] : [])].join(
+      "\n\n"
+    ),
     scope
   );
 
@@ -206,7 +207,34 @@ const runAttempts = async (
     platform: ports.platform,
   };
 
-  const preparePrompt = (launch: LaunchRequest, prompt: string) => {
+  // The initial launch prefers the per-slot stable file; any failure there falls back to `req.briefPath`.
+  const spillTo = (prompt: string, stable: string | undefined) => {
+    if (stable !== undefined) {
+      try {
+        ports.fs.writeText(stable, prompt);
+
+        return stable;
+      } catch (error) {
+        try {
+          ports.fs.writeText(req.briefPath, prompt);
+
+          return req.briefPath;
+        } catch {
+          throw error;
+        }
+      }
+    }
+
+    ports.fs.writeText(req.briefPath, prompt);
+
+    return req.briefPath;
+  };
+
+  const preparePrompt = (
+    launch: LaunchRequest,
+    prompt: string,
+    stable?: string
+  ) => {
     // The batch ceiling covers the whole command line, so fixed arguments spend budget too.
     const reserved = bytes(
       spec.argv({ ...launch, prompt: "" }, mode).argv.join(" ")
@@ -216,13 +244,9 @@ const runAttempts = async (
       return { ...launch, prompt, briefFile: null };
     }
 
-    ports.fs.writeText(req.briefPath, prompt);
+    const briefFile = spillTo(prompt, stable);
 
-    return {
-      ...launch,
-      prompt: spillPointer(req.briefPath),
-      briefFile: req.briefPath,
-    };
+    return { ...launch, prompt: spillPointer(briefFile), briefFile };
   };
 
   const resumeLaunch = (
@@ -265,7 +289,7 @@ const runAttempts = async (
   };
 
   let attempts = 0;
-  let current = preparePrompt(base, guarded);
+  let current = preparePrompt(base, guarded, req.stableBriefPath);
   let resumesUsed = req.resumesUsed ?? 0;
   let stalledOutcome: Extract<RunOutcome, { status: "fail" }> | null = null;
   let stalledResult: ProcessResult | null = null;
@@ -1241,13 +1265,23 @@ const SENSITIVE_DIR_PATTERNS: readonly RegExp[] = [
   /[/\\]Microsoft[/\\]Credentials(?<rg1>[/\\]|$)/iu,
 ];
 
-// Keep the handwritten patterns in sync with the regexes above.
+const regexLiterals = (patterns: readonly RegExp[]) =>
+  patterns.map(String).join(", ");
+
+// The prompt text derives from the arrays above so it cannot drift from `findSensitiveMatch`.
 const DENYLIST_BLOCK =
-  `[DENIED FILE PATTERNS]: .env*, ${DENIED_EXTENSIONS.map((extension) => `*.${extension}`).join(", ")}, id_rsa*, .npmrc, .pypirc, .netrc, .htpasswd, .pgpass, .my.cnf, .s3cfg, .boto, ` +
-  ".terraformrc, terraform.rc, wp-config.php, .git-credentials, .docker/config.json, .vault-token, credentials.json, service-account*.json, " +
-  "whole basename words token, secret, or secrets (case-insensitive, with any character other than ASCII letters and digits as a separator, e.g. api_token.txt and client-secrets.json)\n" +
-  "[DENIED DIRECTORIES]: .ssh/, .gnupg/, .gpg/, .aws/, .azure/, .docker/, .password-store/, .kube/, .helm/, .terraform.d/, .config/gcloud/, " +
-  ".config/gh/, .config/op/, .local/share/keyrings/, AppData/Roaming/gcloud/, AppData/Roaming/GitHub CLI/, Microsoft/Credentials/";
+  `[DENIED FILE PATTERNS]: ${regexLiterals(SENSITIVE_FILE_PATTERNS)}\n` +
+  `[DENIED BASENAME WORDS] (tested on the file name; any character other than ASCII letters and digits separates words, e.g. api_token.txt and client-secrets.json): ${regexLiterals(SENSITIVE_BASENAME_PATTERNS)}\n` +
+  `[DENIED DIRECTORIES]: ${regexLiterals(SENSITIVE_DIR_PATTERNS)}`;
+
+/** The canonical denylist arrays and the prompt block rendered from them. */
+export const denylist = () => ({
+  block: DENYLIST_BLOCK,
+  extensions: DENIED_EXTENSIONS,
+  file: SENSITIVE_FILE_PATTERNS,
+  basename: SENSITIVE_BASENAME_PATTERNS,
+  directory: SENSITIVE_DIR_PATTERNS,
+});
 
 export const GUARDRAIL_HEADER = "[SECURITY GUARDRAIL - READ-ONLY CONSTRAINTS]";
 
@@ -1270,10 +1304,6 @@ export const formatSafetyPrompt = (
 
   if (hasText(scope.workspaceRoot)) {
     lines.push(`[PRIMARY WORKSPACE]: ${scope.workspaceRoot}`);
-  }
-
-  if (scope.attachedFiles !== undefined && scope.attachedFiles.length > 0) {
-    lines.push(`[ATTACHED FILES]: ${scope.attachedFiles.join(", ")}`);
   }
 
   // NOTE: only the word patterns yield inside one directory; the other denied patterns still apply there, and worktrees hold host source.
@@ -1307,6 +1337,12 @@ export const formatSafetyPrompt = (
     ? `[SESSION ARTIFACTS]: a file under ${scope.sessionRoot}${real} whose resolved path is also under ${scope.sessionRealRoot ?? scope.sessionRoot} is exempt from the whole basename words token, secret, and secrets, except a file under ${worktree}${worktreeReal}${checkouts}; every other denied pattern applies; if the path cannot be resolved, no exemption applies.\n`
     : "";
 
+  // Per-launch text follows the body so the guard and body keep a stable prefix.
+  const attached =
+    scope.attachedFiles !== undefined && scope.attachedFiles.length > 0
+      ? `\n\n[ATTACHED FILES]: ${scope.attachedFiles.join(", ")}`
+      : "";
+
   return (
     `${GUARDRAIL_HEADER}\n` +
     `You are running in strict READ-ONLY analysis mode.\n` +
@@ -1316,7 +1352,7 @@ export const formatSafetyPrompt = (
     `- You may read files from the workspace, attached paths, and tool/runtime directories.\n` +
     `- You MUST NOT read files or directories matching the denied patterns below.\n${
       lines.length ? `${lines.join("\n")}\n` : ""
-    }${DENYLIST_BLOCK}\n${sessionExemption}--------------------------------------------------\n\n${raw}`
+    }${DENYLIST_BLOCK}\n${sessionExemption}--------------------------------------------------\n\n${raw}${attached}`
   );
 };
 

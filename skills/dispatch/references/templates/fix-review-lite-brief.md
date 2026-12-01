@@ -7,6 +7,20 @@ Judge each accepted fix to the artifact below against its finding's defect and g
 {{fixBar}}
 {{mechanismBar}}
 
+## Reading bound
+
+Read only the diff, the artifact, the spec paths, the listed citations and matches below, and consumer search hits; never read a withheld path, even as a search hit.
+
+Run the consumer search from the repository root, replacing `<name>` with one argument quoted for your shell: `{{consumerSearch}}`. When the name starts and ends with a word character, add `-w` before `-e`.
+
+## Reply
+
+Reply inline within {{replyLimit}} UTF-8 bytes. List any unread remainder as open items.
+
+## Evidence
+
+{{evidence}}
+
 ## Accepted findings
 
 {{questions}}
@@ -28,17 +42,3 @@ Judge each accepted fix to the artifact below against its finding's defect and g
 - Withheld paths. Do not read them:
 
 {{withheld}}
-
-## Reading bound
-
-Read only the diff, the artifact, the spec paths above, the listed citations and matches, and consumer search hits; never read a withheld path, even as a search hit.
-
-Run the consumer search from the repository root, replacing `<name>` with one argument quoted for your shell: `{{consumerSearch}}`. When the name starts and ends with a word character, add `-w` before `-e`.
-
-## Reply
-
-Reply inline within {{replyLimit}} UTF-8 bytes. List any unread remainder as open items.
-
-## Evidence
-
-{{evidence}}

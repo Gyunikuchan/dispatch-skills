@@ -194,6 +194,12 @@ const cappedText = (cut: { kept: readonly string[]; omitted: number }) =>
 const capMarkerLines = (prefix: string, omitted: number) =>
   omitted === 0 ? [] : [`${prefix} ${omittedAtCap(omitted)}`];
 
+/** A blank line and the omitted-row note when a folded table kept fewer rows than it holds. */
+const foldNote = (kept: number | undefined, total: number, label: string) =>
+  kept !== undefined && kept < total
+    ? ["", `${total - kept} ${label} omitted.`]
+    : [];
+
 const sourceOf = (f: Finding) =>
   f.source === "retro" ? `host retro \`${f.id ?? DASH}\`` : f.source;
 
@@ -3025,7 +3031,6 @@ const buildSections = (
     yieldRows.length > 0 ||
     runs.some((run) => (run.reviewChoices?.length ?? 0) > 0);
 
-  const healthRows: string[] = [];
   const pastCapRows: PastCapRowValues[] = [];
   const reviewKeys = new Set<string>();
 
@@ -3224,21 +3229,19 @@ const buildSections = (
 
   const roundRows = roundEntries.map(roundRowOf);
 
-  for (const v of roundRows) {
-    healthRows.push(
-      row([
-        ...(singleRun ? [] : [String(v.run)]),
-        v.review,
-        `${v.round}/${v.totalRounds}`,
-        spanTextOf(v.wallMs, v.cliOnly),
-        countText(v.hostTurns),
-        countText(v.reviewerTurns),
-        countText(v.accepted),
-        countText(v.rejected),
-        countText(v.recurring),
-      ])
-    );
-  }
+  const healthRows = roundRows.map((v) =>
+    row([
+      ...(singleRun ? [] : [String(v.run)]),
+      v.review,
+      `${v.round}/${v.totalRounds}`,
+      spanTextOf(v.wallMs, v.cliOnly),
+      countText(v.hostTurns),
+      countText(v.reviewerTurns),
+      countText(v.accepted),
+      countText(v.rejected),
+      countText(v.recurring),
+    ])
+  );
 
   // The header counts of the Review health section, shared by its text and its JSON.
   const reviewHeader = {
@@ -3288,12 +3291,7 @@ const buildSections = (
           ":Recurring",
         ]),
         ...kept,
-        ...(fold.health !== undefined && fold.health < healthRows.length
-          ? [
-              "",
-              `${healthRows.length - fold.health} review round rows omitted.`,
-            ]
-          : []),
+        ...foldNote(fold.health, healthRows.length, "review round rows"),
         ""
       );
     }
@@ -3320,9 +3318,7 @@ const buildSections = (
           "Notes",
         ]),
         ...kept,
-        ...(fold.yield !== undefined && fold.yield < yieldEntries.length
-          ? ["", `${yieldEntries.length - fold.yield} yield rows omitted.`]
-          : []),
+        ...foldNote(fold.yield, yieldEntries.length, "yield rows"),
         ""
       );
     }
@@ -3337,7 +3333,7 @@ const buildSections = (
       return [];
     }
 
-    const out = [
+    return [
       "### Grounding",
       "",
       ...tableHeader([
@@ -3347,10 +3343,7 @@ const buildSections = (
         "Assessment",
         "Proposed change",
       ]),
-    ];
-
-    for (const g of groundingCut.kept) {
-      out.push(
+      ...groundingCut.kept.map((g) =>
         row([
           ...(singleRun ? [] : [String(g.run)]),
           g.id.slice("grounding-".length),
@@ -3358,11 +3351,7 @@ const buildSections = (
           g.impact,
           g.proposedFix,
         ])
-      );
-    }
-
-    return [
-      ...out,
+      ),
       ...(groundingCut.omitted === 0
         ? []
         : ["", omittedAtCap(groundingCut.omitted)]),

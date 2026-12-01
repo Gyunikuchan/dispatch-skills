@@ -1313,6 +1313,15 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       ]);
     };
 
+    // Fail open: a missing directory only sends each launch to its per-attempt spill file.
+    const spillDir = path.join(directory, "spill");
+
+    try {
+      fs.mkdirSync(spillDir, { recursive: true });
+    } catch {
+      // The runner falls back to `${logPath}.spill.md`.
+    }
+
     const replies = await fanOutComplete(
       {
         dir: fanoutDir,
@@ -1321,6 +1330,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
         validate,
         cwd: current.cwd,
         sessionRoot: session,
+        spillDir,
         onFailed,
         nativeFirstProviders: roster.nativeFirstProviders,
         nativeFailures,

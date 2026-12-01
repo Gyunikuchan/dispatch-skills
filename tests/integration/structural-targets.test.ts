@@ -80,7 +80,8 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: I03 final (T6, integrated tree): measured steps are HEAD 66241, T1 66299, T2 66709, the late T1 fix 66710, T3 66981, T4 67285 and T5 67937. T6 changes no driver line, so the budget stays 67953 with 16 lines of headroom. The `brief orchestrator` figure (66302) and the T5 base (67301) in the notes above are stale; the measured steps govern.
   // NOTE: I03 integration repair: the T1 to T5 counts above predate the formatter and the linter. `npm run format` and the lint repair (typed narrowing of the response lists, split nested ternaries, extracted `yieldModelOf` and `hostStageOf` helpers) add 94 net lines with no behaviour change, reaching 68031. Budget 68047 keeps 16 lines of headroom.
   // NOTE: I03 code review (R1-F006, R2-F001): REQ-8 acceptance 2 needs a JSON field for each number of the six sections. The Share field of role and stage rows, the role Coverage counts, the Summary capture span, and the yield cost per accepted and prior-launch count add 61 net lines over 68031, reaching 68092. Budget 68108 keeps 16 lines of headroom.
-  const driverLocBudget = 68_108;
+  // NOTE: I01 landed checkpoint (DEC-14): measured steps over 68094 (HEAD 07909ac8) are T6 -11 (Slice 1 consolidations), T1 +25 (quality-bar tags and consumer registry), T2 +38 (explorer render selector), T5 0, T3 +13 (static-first order and generated denylist) and T4 +50 (stable-path spill), reaching 68209; T7 changes no driver line. That is above the 68181 projection (the remaining expected deltas of -88 re-project I05 to 68121). Escalation `loc-checkpoint:I01` (ledger seq 110) carries 27 lines past the projection to later increments, so the REQ-10 exit below 68094 at I05 stays binding. Budget 68225 keeps 16 lines of headroom.
+  const driverLocBudget = 68_225;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -357,9 +358,10 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   // NOTE: The plan ceiling rose 17260 -> 17527 B for the quality-bar `Pins:` bullet (+267 B); `## plan` renders into neither the code prompt nor the writer pack.
   // NOTE: The Fix bar and New-mechanism bar lines (+341 B in the code, plan and design prompts) raise code 16067 -> 16408, plan 17527 -> 17868 and design 12745 -> 12777 (measured 16407, 17867 and 12776).
   // NOTE: Code (16067) and plan (17260) ceilings reflect quality-bar.md compression (-299 B net in shared after restoring "partial failures and updates", +12 B), naming/comments and safe-DRY rules (+1174 B in code), and Shape/Prune updates (+280 B net in testing after restoring "for coverage", +24 B).
+  // NOTE: The code-only security bullet (OWASP/CWE without STRIDE) lowers code 16408 -> 16272 (measured); plan (17867) and design (12776) keep their STRIDE and OWASP/CWE bullet and their ceilings.
   assert.ok(
-    promptBytes("code") <= 16_408,
-    `code reviewer prompt exceeds 16408 budget`
+    promptBytes("code") <= 16_272,
+    `code reviewer prompt exceeds 16272 budget`
   );
   assert.ok(
     promptBytes("plan") <= 17_868,
@@ -373,10 +375,11 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     `design reviewer prompt exceeds 12777 budget`
   );
   const writer = templateBytes("writer-brief.md") + qualityBytes("writer");
+  // NOTE: 11622 (-135 B from 11757) reflects the writer's OWASP/CWE-only security bullet; the notes below describe the earlier measure.
   // NOTE: 11757 reflects writer-brief.md compression + post-GREEN self-clean (3048 -> 3138 B, +90 B) and quality-bar updates (-299 B net shared after "partial failures and updates" restoration, +1174 B code, +256 B net testing excluding Prune).
   assert.ok(
-    writer <= 11_757,
-    `writer brief pack ${writer} exceeds 11757 budget`
+    writer <= 11_622,
+    `writer brief pack ${writer} exceeds 11622 budget`
   );
   const explorerBrief = templateBytes("explorer-brief.md");
   // NOTE: 7977 covers the explorer brief's split threshold, coherence, validation, reading, and output requirements.
@@ -393,27 +396,26 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     `explorer pack ${explorer} exceeds 12638 budget`
   );
   const cleanupQuality = qualityBytes("cleanup");
+  // NOTE: 5051 (-2913 B from 7964) drops the intent, maintainability, security, performance, compatibility, operability and usability families from the test-cleanup slice by explicit audience tags.
   // NOTE: 7964 (+3 B over 7961) reflects shared compression (-299 B net after "partial failures and updates" restoration) and Shape/Prune updates (+280 B net after "for coverage" restoration in Prune).
   assert.ok(
-    cleanupQuality <= 7964,
-    `test-cleanup rendered quality ${cleanupQuality} exceeds 7964 budget`
+    cleanupQuality <= 5051,
+    `test-cleanup rendered quality ${cleanupQuality} exceeds 5051 budget`
   );
   const verifierBrief = templateBytes("verifier-brief.md");
   // NOTE: 4453 (+1171 B over 3282 B) holds the five grades, the claims file, the check-evidence directory and the method rules; the 5220 quality NOTE below states the pack pin.
   // NOTE: 5072 (+619 B over 4453) holds the assignment path and its read-only write scope, the grade-under-assigned-id and `none` claim rule with the `A<cycle>.<k>` row ID, the `added` row flag, the concern definition with its `concerns` fields, the concern list in the report, the `concerns: <n>` reply count and the `concerns` claims example; cuts: the repeated host-rule discovery sentence and the "rerunning passing tests" sentence that the `tested` grade states.
   // NOTE: The lane slots (`{{cycleRel}}`, `{{idBase}}`) and the `the focus` rewrite move the template 5048 -> 5069 B (+21 B), inside the 5072 pin.
   assert.ok(verifierBrief <= 5072, "verifier brief exceeds 5072 bytes");
+  // NOTE: 2329 (-2891 B from 5220) keeps only the host rules, precedence, report-conflicts, evidence, correctness and testing rules for the verifier; the pack pin 7398 is the 5069 B template plus that slice.
   // NOTE: 5220 (-373 B from 5593) drops the document layers `Altitude` bullet, which the verifier does not judge; every other consumer's quality text is byte-identical. The pack pin 10292 rises 245 B over 10047 (template +619 B, quality -373 B, 1 B of earlier headroom) because the cuts do not fund the new assignment and concern rules.
   const verifierQuality = qualityBytes("verifier");
   assert.ok(
-    verifierQuality <= 5220,
-    `verifier rendered quality ${verifierQuality} exceeds 5220 budget`
+    verifierQuality <= 2329,
+    `verifier rendered quality ${verifierQuality} exceeds 2329 budget`
   );
   const verifier = verifierBrief + verifierQuality;
-  assert.ok(
-    verifier <= 10_292,
-    `verifier pack ${verifier} exceeds 10292 budget`
-  );
+  assert.ok(verifier <= 7398, `verifier pack ${verifier} exceeds 7398 budget`);
   const cleanupBrief = templateBytes("test-cleanup-brief.md");
   // NOTE: 2426 and 10390 reflect test-cleanup-brief.md compression (2711 -> 2426 B, -285 B; net +183 B over 2243 B baseline) with cited-proof, keep-on-doubt, no-production-mutation, defect-concern, and Prune-aligned rules paired with cleanup quality (7964 B).
   assert.ok(
@@ -422,8 +424,8 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   );
   const cleanup = cleanupBrief + cleanupQuality;
   assert.ok(
-    cleanup <= 10_390,
-    `test-cleanup pack ${cleanup} exceeds 10390 budget`
+    cleanup <= 7477,
+    `test-cleanup pack ${cleanup} exceeds 7477 budget`
   );
   // NOTE: The increment orchestrator brief template needs its own budget for the child authority and reply contract.
   const incrementBrief = templateBytes("increment-orchestrator-brief.md");

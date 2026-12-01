@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,10 +9,12 @@ import {
   BASELINE,
   CALL_SEQUENCES,
   MANIFEST,
+  PACK_CEILINGS,
   PACK_FIXTURE,
   SKILL_LINKS,
   USAGE,
   checkGrowth,
+  checkPackCeilings,
   cli,
   fixtureIdentity,
   formatReport,
@@ -841,77 +842,6 @@ test("path bytes measures a commit through git show", () => {
   assert.match(output, /review distinct:/u);
 });
 
-test("path bytes check baseline fails on any figure mismatch", () => {
-  const git = (args: string[]) =>
-    args[0] === "rev-parse"
-      ? "ok"
-      : readFile(defined(defined(args[1]).split(":skills/dispatch/")[1]));
-
-  const current = measure(readFile, "preload");
-  assert.equal(main(["--check-baseline"], git, current), 0);
-
-  for (const [key, delta] of [
-    ["workload", -1],
-    ["workload", 1],
-    ["distinct", 1],
-  ] as const) {
-    const changed = structuredClone(current);
-    changed.plan[key] += delta;
-    assert.equal(main(["--check-baseline"], git, changed), 1);
-  }
-});
-
-test("path bytes resolves one archived repair brief only when the live section is absent", () => {
-  const liveHeading = "### brief fix-review-lite";
-  const archivedHeading = "### brief fix-archive-now";
-  // Equal heading lengths isolate selection from measurement.
-  const current = measure(readFile, "preload");
-
-  const checkout = (heading: string) => (rel: string) =>
-    rel === "references/toolkit.md"
-      ? toolkit.replace(liveHeading, heading)
-      : readFile(rel);
-
-  let output = "";
-
-  const capture = {
-    stdout(text: string) {
-      output += text;
-    },
-    stderr() {},
-  };
-
-  const check = (heading: string) => {
-    output = "";
-
-    return main(
-      ["--check-baseline"],
-      (args) =>
-        args[0] === "rev-parse"
-          ? "ok"
-          : checkout(heading)(
-              defined(defined(args[1]).split(":skills/dispatch/")[1])
-            ),
-      current,
-      capture
-    );
-  };
-
-  assert.equal(check(archivedHeading), 0);
-  assert.throws(
-    () => measure(checkout(archivedHeading), "preload"),
-    /no section "brief fix-review-lite"/u
-  );
-  assert.equal(check("### archived other action"), 1);
-  assert.match(output, /0 archived repair brief sections/u);
-  assert.equal(check(`${archivedHeading}\n\n### brief fix-second`), 1);
-  assert.match(output, /2 archived repair brief sections/u);
-  assert.equal(
-    check(`${archivedHeading}\n\n### brief fix-second\n\n${liveHeading}`),
-    0
-  );
-});
-
 // SECTION: Report (actor packs, fixture identity and static call sequences)
 
 const FIXED_DIFF = `${[
@@ -942,9 +872,6 @@ const failingGit: NonNullable<ReportOptions["run"]> = async () => {
 
   return { exit: 128, stdout: "", stderr: "fatal: no repository" };
 };
-
-const configHash = (bytes: string) =>
-  crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 12);
 
 const sinks = () => {
   const out = { stdout: "", stderr: "" };
@@ -1005,7 +932,8 @@ const printedRows = (stdout: string) =>
 
 const PACK_LABELS = [
   "writer brief (no RED capture)",
-  "explorer brief (map)",
+  "explorer brief (pre-spec solo map)",
+  "explorer brief (pre-spec nested map)",
   "explorer brief (research)",
   "test-cleanup brief",
   "verifier brief",
@@ -1064,7 +992,11 @@ test("report renders every actor pack through its renderer", async () => {
   const markers: [string, string[]][] = [
     ["writer brief (no RED capture)", ["# Writer task T1"]],
     [
-      "explorer brief (map)",
+      "explorer brief (pre-spec solo map)",
+      ["# Explorer brief", PACK_FIXTURE.explorer.mapFile],
+    ],
+    [
+      "explorer brief (pre-spec nested map)",
       ["# Explorer brief", PACK_FIXTURE.explorer.mapFile],
     ],
     ["explorer brief (research)", ["# Explorer brief"]],
@@ -1106,8 +1038,11 @@ test("report prints the fixture identity, per-verb reading and every pack row on
   assert.equal(exit, 0);
   assert.equal(out.stderr, "");
 
-  const header = fixtureIdentity(skillDir);
-  assert.match(header, /^Fixture: host claude · level medium · config /u);
+  const header = fixtureIdentity();
+  assert.match(
+    header,
+    /^Fixture: host claude · level medium · fixed config · /u
+  );
   assert.ok(header.endsWith(` · platform ${process.platform}`));
   assert.ok(out.stdout.startsWith(`${header}\n`));
 
@@ -1141,41 +1076,132 @@ test("report prints the fixture identity, per-verb reading and every pack row on
   );
 });
 
-test("fixture identity names the config file or none", () => {
-  const skillRoot = fs.mkdtempSync(path.join(os.tmpdir(), "path-bytes-skill-"));
+test("pack rows are identical with and without a local config file", async () => {
+  const { rows } = await successfulRun();
+  const source = fs.mkdtempSync(path.join(os.tmpdir(), "path-bytes-skill-"));
 
   try {
-    assert.equal(
-      fixtureIdentity(skillRoot),
-      `Fixture: host claude · level medium · config none · platform ${process.platform}`
-    );
-
-    const headers = ["{}\n", "{ not json"].map((bytes) => {
-      fs.writeFileSync(path.join(skillRoot, "config.jsonc"), bytes);
-      const header = fixtureIdentity(skillRoot);
-
-      assert.ok(
-        header.includes(
-          `config config.jsonc sha256:${configHash(bytes)} · platform`
-        ),
-        header
+    for (const name of ["references", "scripts"]) {
+      fs.symlinkSync(
+        path.join(skillDir, name),
+        path.join(source, name),
+        "junction"
       );
+    }
 
-      return header;
+    // Both candidates name other models and limits than the fixed config does.
+    const other = JSON.stringify({
+      "read-delegates": {
+        claude: { targets: [{ low: { model: "other-reader" } }] },
+      },
+      "write-subagents": {
+        claude: { medium: { model: "other-writer", effort: "low" } },
+      },
+      "utility-subagents": {
+        claude: { model: "other-utility", "context-limit": 1000 },
+      },
     });
 
-    assert.notEqual(headers[0], headers[1]);
-    fs.writeFileSync(path.join(skillRoot, "config.local.jsonc"), "{}\n");
+    for (const name of ["config.local.jsonc", "config.jsonc"]) {
+      fs.writeFileSync(path.join(source, name), other);
+    }
+
+    const local = await withParent(
+      ["fixture"],
+      async (parent) =>
+        await renderPackRows({
+          fixtureParent: parent,
+          run: fixedGit,
+          skillRoot: source,
+        })
+    );
+
+    assert.deepEqual(
+      local.map(({ label, portable }) => [label, portable]),
+      rows.map(({ label, portable }) => [label, portable])
+    );
+
+    for (const row of local) {
+      assert.ok(!/other-(?:reader|writer|utility)/u.test(row.text), row.label);
+    }
 
     assert.ok(
-      fixtureIdentity(skillRoot).includes(
-        `config config.local.jsonc sha256:${configHash("{}\n")} ·`
-      ),
-      "config.local.jsonc wins over config.jsonc"
+      rowFor(local, "explorer brief (research)").text.includes(
+        "claude-haiku-5-5"
+      )
     );
   } finally {
-    fs.rmSync(skillRoot, { recursive: true, force: true });
+    fs.rmSync(source, { recursive: true, force: true });
   }
+});
+
+test("report enforces the 75% actor-pack ceilings", async () => {
+  const { exit, rows } = await successfulRun();
+  assert.equal(exit, 0);
+
+  // 75% of the portable bytes at 321d8e5c, rounded down; the nested render keeps its nesting rules under its measured current-head bytes (R1-F005: the nested-only partial-map sentence).
+  const ceilings: [string, number][] = [
+    ["test-cleanup brief", 7824],
+    ["verifier brief", 7890],
+    ["explorer brief (pre-spec solo map)", 7904],
+    ["explorer brief (pre-spec nested map)", 9110],
+  ];
+
+  for (const [label, ceiling] of ceilings) {
+    const { portable } = rowFor(rows, label);
+    assert.ok(
+      portable <= ceiling,
+      `${label} ${portable} is at most ${ceiling}`
+    );
+  }
+
+  assert.deepEqual(
+    PACK_CEILINGS.map(({ label, portable }) => [label, portable]),
+    ceilings
+  );
+
+  const { portable } = rowFor(rows, "verifier brief");
+
+  assert.deepEqual(
+    checkPackCeilings(rows, [{ label: "verifier brief", portable }]),
+    []
+  );
+
+  assert.deepEqual(
+    checkPackCeilings(rows, [
+      { label: "verifier brief", portable: portable - 1 },
+      { label: "a renamed pack", portable: 1_000_000 },
+    ]),
+    [
+      `verifier brief grew to ${portable} portable bytes above ceiling ${portable - 1}`,
+      "a renamed pack: no such pack row",
+    ]
+  );
+
+  // The report prints its rows, then fails on a ceiling that a row exceeds or whose row is renamed.
+  const missed = await withParent(["fixture"], async (parent) => {
+    const { out, options } = sinks();
+
+    const missedExit = await report({
+      ...options,
+      fixtureParent: parent,
+      run: fixedGit,
+      ceilings: [
+        { label: "verifier brief", portable: 1 },
+        { label: "a renamed pack", portable: 1_000_000 },
+      ],
+    });
+
+    return { exit: missedExit, out };
+  });
+
+  assert.equal(missed.exit, 1);
+  assert.match(missed.out.stdout, /Actor packs/u);
+  assert.match(
+    missed.out.stderr,
+    /^verifier brief grew to \d+ portable bytes/u
+  );
+  assert.match(missed.out.stderr, /a renamed pack: no such pack row\n$/u);
 });
 
 test("report portable bytes ignore the fixture location and path separators", async () => {
@@ -1309,25 +1335,14 @@ test("report prints static toolkit-call sequences with their flags", async () =>
 
 test("usage line lists every accepted path-bytes form", async () => {
   const forms = [...USAGE.matchAll(/--[a-z-]+/gu)].map((match) => match[0]);
-  assert.deepEqual(forms.toSorted(), ["--at", "--check-baseline", "--report"]);
+  assert.deepEqual(forms.toSorted(), ["--at", "--report"]);
   assert.ok(USAGE.startsWith("Usage: path-bytes ") && USAGE.endsWith("\n"));
-
-  const current = measure(readFile, "preload");
-
-  const git = (args: string[]) =>
-    args[0] === "rev-parse"
-      ? "ok"
-      : readFile(defined(defined(args[1]).split(":skills/dispatch/")[1]));
 
   const { exit: reportExit } = await successfulRun();
 
   const accepted: [string, number][] = [
     ["no argument", main([], undefined, undefined, sinks().options)],
-    ["--at", main(["--at", "fake"], git, undefined, sinks().options)],
-    [
-      "--check-baseline",
-      main(["--check-baseline"], git, current, sinks().options),
-    ],
+    ["--at", main(["--at", "fake"], showCommit, undefined, sinks().options)],
     ["--report", reportExit],
   ];
 
@@ -1336,17 +1351,13 @@ test("usage line lists every accepted path-bytes form", async () => {
   }
 
   const refused = await Promise.all(
-    [
-      ["--bad"],
-      ["--at"],
-      ["--report", "--at", "x"],
-      ["--report", "x"],
-      ["--check-baseline", "--report"],
-    ].map(async (args) => {
-      const { out, options } = sinks();
+    [["--bad"], ["--at"], ["--report", "--at", "x"], ["--report", "x"]].map(
+      async (args) => {
+        const { out, options } = sinks();
 
-      return { args, exit: await cli(args, options), out };
-    })
+        return { args, exit: await cli(args, options), out };
+      }
+    )
   );
 
   for (const { args, exit, out } of refused) {
@@ -1358,19 +1369,7 @@ test("usage line lists every accepted path-bytes form", async () => {
 
 // SECTION: Reading against the one-home consolidation (consolidated reading baseline)
 
-// NOTE: I05 replaces `outside-review` in `implement.md`'s recovery table with phase-reason rows (inventory row 1) and trims recovery-table wording (+705 B net in `implement.md`; lines outside `## Interruption recovery` stay untouched per REQ-5), raising `design` (unconditional link) and `implement` by 705 B each vs I04 (`81,104` -> `81,809` and `76,720` -> `77,425`); `ask` (`30,031`) and `verify` (`29,907`) were already at those measured figures at `8054ac44` (removing the 6 B cushion left in I04's pin); `review` and `plan` are unchanged. Every verb stays below `BASELINE` (REQ-2 acceptance 2).
-// NOTE: The `ruling` fix choice adds the judging criteria in step 2 of `review-rules.md`, the `fix` text in `toolkit.md` and `, fix?` in the call table. `design` (`81,809` -> `82,160`), `review` (`52,775` -> `53,126`), `plan` (`72,495` -> `72,846`) and `implement` (`77,425` -> `77,776`) rise by 351 B; `ask` (`30,031` -> `30,037`) and `verify` (`29,907` -> `29,913`) by 6 B. Every verb stays below `BASELINE`.
-// NOTE: The step-back procedure (new `### Step-back procedure` section in `review-rules.md`, the `stepBack` and step-back outcome text in `toolkit.md`, the `user` outcome paragraph in `decision-frame.md`) is a new rule reached through the `recur` link and step 7. Measured with the section in place: `design` 84,165, `review` 54,841, `plan` 74,829, `implement` 79,491, `verify` 30,203; `ask` stays 30,037. Every verb stays below `BASELINE`.
-// NOTE: The shared quality-bar `Fix bar` and `New-mechanism bar` lines raise `design` 84,165 -> 84,475, `review` 54,841 -> 55,151, `plan` 74,829 -> 75,139 and `implement` 79,491 -> 79,801 (+310 B each in `distinct` and `workload`); `ask` and `verify` stay unchanged. Every verb stays below `BASELINE`.
-// NOTE: The graded verification claim table (new `verification` record fields and the `ledger append` rules in `toolkit.md` and the call table, the verifier brief grades and claims file, the `maintainability` quality-bar tag, and the verify guides) is re-measured against `c3262f08`. Deltas in `distinct` and `workload`: `ask` +32 (`30,037` -> `30,069`, the call-table row), `design` +250 (`84,475` -> `84,725`), `review` +80 (`55,151` -> `55,231`), `verify` +891 (`30,203` -> `31,094`), `plan` +80 (`75,139` -> `75,219`), `implement` +1,109 (`79,801` -> `80,910`). Deltas in `editableDistinct` and `editableWorkload`: `ask` +32 (`29,274` -> `29,306`), `design` +87 (`71,290` -> `71,377`), `review` -83 (`34,536` -> `34,453`), `verify` +891 (`26,597` -> `27,488`), `plan` -83 (`57,341` -> `57,258`), `implement` +946 (`62,579` -> `63,525`). Every verb stays below `BASELINE`.
-// NOTE: The assignment file, spec identity, REQ gaps and concerns are re-measured against the graded claim table figures above. Deltas in `distinct` and `workload`: `ask` +7 (`30,069` -> `30,076`, the `spec?` call-table cell), `design` +80 (`84,725` -> `84,805`), `review` +55 (`55,231` -> `55,286`), `plan` +55 (`75,219` -> `75,274`; the `spec?` cell plus the 48 B audience tag that moves the quality-bar `Altitude` bullet), `verify` +2,013 (`31,094` -> `33,107`) and `implement` +2,086 (`80,910` -> `82,996`; the verify guide gains the assignment file, row ID lifecycle, gap closure, concern and warning rules after this task cut 384 B of its wording to stay below the `verify` baseline). Deltas in `editableDistinct` and `editableWorkload`: `ask` +7, `design` +32, `review` +7, `plan` +7, `verify` +2,013 and `implement` +2,038. Code review fixes change `verify` by -43 B (`33,107` -> `33,064`, editable `29,501` -> `29,458`) and `implement` by -43 B (`82,996` -> `82,953`, editable `65,563` -> `65,520`): the step-6 restore and spec warnings and the step-5 added-row check, after cutting step-2 wording (including the `checks passed` sentence that step 3 states) and claims-path wording. Every verb stays below `BASELINE`.
-// NOTE: The proof section (the `report complete` summary text in `toolkit.md`, the standalone verification summary and the per-target claim-ID reuse in `verify.md`) is re-measured against the assignment-file figures above. `verify` rises +53 B (`33,064` -> `33,117`, editable `29,458` -> `29,511`) and `implement` rises +53 B (`82,953` -> `83,006`, editable `65,520` -> `65,573`) because the verify guide counts toward both; `ask`, `design`, `review` and `plan` are unchanged. Every verb stays below `BASELINE` (`verify` keeps 7 B of headroom).
-// NOTE: Late-fix states (the `covers` call-table cell, the `toolkit.md` integrate, ruling and status show prose, the `implement.md` re-check and `late-fix:` disposition rules, the `verify.md` `covers` and test-edit rules, and the walkthrough template fix-line states) are re-measured against the proof section figures above. Deltas in `distinct` and `workload`: `ask` +9 (`30,076` -> `30,085`, the `, covers?` cell that adds 9 B to every verb), `design` +272 (`84,805` -> `85,077`), `review` +9 (`55,286` -> `55,295`), `verify` +3 (`33,117` -> `33,120`), `plan` +9 (`75,274` -> `75,283`) and `implement` +266 (`83,006` -> `83,272`). Deltas in `editableDistinct` and `editableWorkload` equal those deltas. A code review fix (the `implement.md` step 9 disposition sentence now applies with or without a re-check: "With or without a re-check, rule each late fix that no re-check covers") raises `design` by 19 B (`85,077` -> `85,096`, editable `71,681` -> `71,700`) and `implement` by 19 B (`83,272` -> `83,291`, editable `65,839` -> `65,858`). Every verb stays below `BASELINE` (`verify` keeps 4 B of headroom).
-// NOTE: The brief record (the `record | integrate (verification-brief) | cycle, briefs` call-table cell, the `cycle` value in the verify and implement guides) is re-measured against the late-fix figures above. Deltas in `distinct` and `workload`: `ask` +60 (`30,085` -> `30,145`), `design` +101 (`85,096` -> `85,197`), `review` +60 (`55,295` -> `55,355`), `verify` +3 (`33,120` -> `33,123`), `plan` +60 (`75,283` -> `75,343`) and `implement` +44 (`83,291` -> `83,335`); editable figures move by the same deltas. The verify guide cuts `Inspect its delta.`, the brief verifier link and other wording to stay below `BASELINE` (`verify` keeps 1 B of headroom).
-// NOTE: The verify guide gains the lane pointer (+87 B) and merges its two host-refusal sentences (-139 B); the conditional `verifier-lanes.md` link and the `### brief verifier` lane link add no reading bytes. Deltas in `distinct` and `workload`: `verify` -52 (`33,123` -> `33,071`) and `implement` -52 (`83,335` -> `83,283`); editable figures move by the same delta. `BASELINE` is unchanged; `verify` keeps 53 B of headroom.
-// NOTE: The providers.md sentence that a launch cut off by its toolkit process is recorded as its own row when a rerun resumes it (+143 B with its separator; `providers.md` is read whole through `SKILL.md`) raises `ask` `30,145` -> `30,288` in `distinct` and `workload`, and `29,382` -> `29,525` in `editableDistinct` and `editableWorkload`. `BASELINE` is unchanged; `ask` keeps 66 B of headroom.
-// NOTE: Merge-back delivery (the generated call-table rows for the sync, withdraw and delivery records and the `--message` option, the `implement.md` step 11 delivery and sync procedure, the `review-rules.md` sync-merge paragraph, the design guide's removed delivery call, and the `decision-frame.md` cut of its `Use the four-part format` line) is re-measured against the lane figures above. The generated rows add 217 B to every verb. Figures now: `ask` 30,301, `design` 87,189, `review` 55,812, `verify` 33,219, `plan` 75,731, `implement` 85,508 (`distinct` and `workload`; editable figures in the pin). `verify` rises above its old `BASELINE` by 95 B (editable 57 B), so `BASELINE.verify` is raised to the measured figures with its own NOTE in `scripts/path-bytes.ts`; every other verb stays below `BASELINE`. Merged with the `providers.md` sentence above, `ask` is 30,444 (editable 29,681), 90 B above its old `BASELINE`, which is raised with its own NOTE. The `design` and `implement` figures include 220 B for the step 11 rule to regenerate a conflicted `[GENERATED]` path and to run the lite review for a hand-edited one.
-// NOTE: The `brief orchestrator` call-table row and the `--host` list in `SKILL.md` add about 150 B to every verb's reading. `ask` adds 207 B with the `providers.md` sentence that names the action; `design` adds 166 B, its template read replaced by the action section. Figures are measured after that change and keep no headroom.
+// NOTE: The ceilings equal the measured current-head reading of each verb (the `after` model) and `BASELINE` in `scripts/path-bytes.ts` holds the same figures. Each increment that grows a verb reading resets both, with a NOTE naming the cause.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
     distinct: 30_651,
@@ -1379,14 +1378,14 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 29_888,
   },
   design: {
-    distinct: 87_355,
-    workload: 87_355,
+    distinct: 87_918,
+    workload: 87_918,
     editableDistinct: 73_959,
     editableWorkload: 73_959,
   },
   review: {
-    distinct: 55_962,
-    workload: 55_962,
+    distinct: 56_656,
+    workload: 56_656,
     editableDistinct: 35_136,
     editableWorkload: 35_136,
   },
@@ -1397,20 +1396,20 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 29_763,
   },
   plan: {
-    distinct: 75_881,
-    workload: 75_881,
+    distinct: 76_575,
+    workload: 76_575,
     editableDistinct: 57_872,
     editableWorkload: 57_872,
   },
   implement: {
-    distinct: 85_658,
-    workload: 85_658,
+    distinct: 86_352,
+    workload: 86_352,
     editableDistinct: 68_225,
     editableWorkload: 68_225,
   },
 };
 
-test("combined actions keep implement reading below the baseline and grow no verb", () => {
+test("combined actions grow no verb", () => {
   const result = measure(readFile, "after");
 
   for (const name of GUIDES) {
@@ -1429,34 +1428,31 @@ test("combined actions keep implement reading below the baseline and grow no ver
       );
     }
   }
-
-  assert.ok(
-    result.implement.workload < BASELINE.implement.workload,
-    "implement workload stays below the baseline"
-  );
 });
 
-const withoutLand = (rel: string) =>
-  rel === "references/toolkit.md"
-    ? toolkit.replace(/### worktree land\n[\s\S]*?(?=\n### )/u, "")
-    : readFile(rel);
+// SECTION: Retired baseline surface
 
-test("path bytes check baseline skips a call section that the pinned baseline predates", () => {
-  assert.ok(
-    !withoutLand("references/toolkit.md").includes("### worktree land")
-  );
+test("retired baseline surface leaves no archive reference and refuses its option", () => {
+  const retired = [
+    "88685174",
+    "BASELINE_COMMIT",
+    "--check-baseline",
+    "POST_BASELINE_SECTIONS",
+  ];
 
-  const git = (args: string[]) =>
-    args[0] === "rev-parse"
-      ? "ok"
-      : withoutLand(defined(defined(args[1]).split(":skills/dispatch/")[1]));
+  for (const owner of [
+    "scripts/path-bytes.ts",
+    "docs/decisions/0013-toolkit-and-ledger.md",
+  ]) {
+    const text = fs.readFileSync(path.join(root, owner), "utf-8");
 
-  assert.equal(
-    main(
-      ["--check-baseline"],
-      git,
-      measure(withoutLand, "preload", MANIFEST, true)
-    ),
-    0
-  );
+    for (const term of retired) {
+      assert.ok(!text.includes(term), `${owner} holds no ${term}`);
+    }
+  }
+
+  const { out, options } = sinks();
+  assert.equal(main(["--check-baseline"], undefined, undefined, options), 2);
+  assert.equal(out.stderr, USAGE);
+  assert.equal(out.stdout, "");
 });

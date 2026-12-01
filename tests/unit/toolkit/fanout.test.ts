@@ -8936,3 +8936,175 @@ test("mixed native and cli recovery replays a saved failure once across repeated
     f.cleanup();
   }
 });
+
+const finalReportOnly = (text: string): Validation =>
+  text === "FINAL"
+    ? { ok: true, text }
+    : { ok: false, cls: "no-report", reason: "uncovered-scope: none" };
+
+test("stableBriefPath is set only on a fresh launch of a fan-out with a spill directory", async () => {
+  // fresh launch: the spill directory names one stable file per sanitized slot key
+  {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const dir = path.join(f.session, "stable-fresh");
+      const spillDir = path.join(f.session, "spill");
+
+      f.script("claude", "good", "answer");
+      await fanOut(
+        {
+          dir,
+          slots: [slot("claude")],
+          prompt: "question",
+          validate,
+          quota,
+          spillDir,
+        },
+        f.deps
+      );
+      const { request } = defined(f.launches[0]);
+      assert.equal(
+        request.stableBriefPath,
+        path.join(spillDir, "brief-claude-0-.md")
+      );
+      assert.equal(
+        request.briefPath,
+        path.join(dir, "logs", "claude[0].log.spill.md")
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // no spill directory: no stable path
+  {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.script("claude", "good", "answer");
+      await fanOut(
+        {
+          dir: path.join(f.session, "stable-none"),
+          slots: [slot("claude")],
+          prompt: "question",
+          validate,
+          quota,
+        },
+        f.deps
+      );
+      assert.equal(defined(f.launches[0]).request.stableBriefPath, undefined);
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // a report resume in the same run keeps only the first launch on the stable path
+  {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const texts = ["Draft one", "FINAL"];
+
+      f.deps.delegate = async (provider, request, mode) => {
+        await Promise.resolve();
+        f.launches.push({ provider, request, mode });
+        const index = f.launches.length - 1;
+        fs.appendFileSync(request.logPath, `launch ${index + 1}\n`);
+
+        return {
+          outcome: {
+            status: "ok",
+            text: defined(texts[index]),
+            resume: null,
+            sessionId: "session-one",
+          },
+          invocations: [],
+        };
+      };
+
+      await fanOut(
+        {
+          dir: path.join(f.session, "stable-report"),
+          slots: [slot("claude")],
+          prompt: "question",
+          validate: finalReportOnly,
+          quota,
+          spillDir: path.join(f.session, "spill"),
+        },
+        f.deps
+      );
+      assert.deepEqual(
+        f.launches.map(
+          (launch) => launch.request.stableBriefPath !== undefined
+        ),
+        [true, false]
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // cross-run continue and report resumes carry no stable path
+  for (const pending of ["stall", "report"] as const) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const dir = path.join(f.session, `stable-${pending}`);
+      const logs = path.join(dir, "logs");
+      const prompts = path.join(dir, "prompts");
+
+      fs.mkdirSync(logs, { recursive: true });
+      fs.mkdirSync(prompts, { recursive: true });
+      fs.writeFileSync(
+        path.join(prompts, "opencode[0].no-report.md"),
+        "report prompt"
+      );
+      fs.writeFileSync(
+        path.join(logs, "opencode[0].state.json"),
+        JSON.stringify({
+          physicalSlot: "opencode[0]",
+          provider: "opencode",
+          model: "good",
+          position: { model: 0, mode: 0 },
+          pending,
+          resumesUsed: 1,
+          reportResumes: 1,
+          sessionId: "ses_abc",
+        })
+      );
+      f.deps.delegate = async (provider, request, mode) => {
+        await Promise.resolve();
+        f.launches.push({ provider, request, mode });
+
+        return {
+          outcome: {
+            status: "ok",
+            text: "answer",
+            sessionId: "ses_abc",
+            resume: null,
+          },
+          invocations: [],
+        };
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await fanOut(
+        {
+          dir,
+          slots: [slot("opencode")],
+          prompt: "question",
+          validate,
+          quota,
+          spillDir: path.join(f.session, "spill"),
+        },
+        f.deps
+      );
+      assert.equal(f.launches.length, 1);
+      assert.equal(defined(f.launches[0]).request.resume, "ses_abc");
+      assert.equal(defined(f.launches[0]).request.stableBriefPath, undefined);
+    } finally {
+      f.cleanup();
+    }
+  }
+});

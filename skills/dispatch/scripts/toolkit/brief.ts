@@ -771,25 +771,65 @@ export const renderBrief = async (ctx: HandlerContext) => {
   };
 };
 
-const selectExplorerKind = (text: string, kind: "map" | "research") => {
-  const other = kind === "map" ? "research" : "map";
+/** Keeps a marked block's text and drops its markers, or drops the whole block; markers sit on their own lines. */
+const selectBlock = (text: string, marker: string, keep: boolean) =>
+  keep
+    ? text.replaceAll(
+        new RegExp(`<!--\\s*/?${marker}\\s*-->\\r?\\n?`, "gu"),
+        ""
+      )
+    : text.replaceAll(
+        new RegExp(
+          `<!--\\s*${marker}\\s*-->[\\s\\S]*?<!--\\s*/${marker}\\s*-->\\r?\\n?`,
+          "gu"
+        ),
+        ""
+      );
 
-  return text
-    .replaceAll(
-      new RegExp(
-        `<!--\\s*kind:\\s*${other}\\s*-->[\\s\\S]*?<!--\\s*/kind:\\s*${other}\\s*-->\\r?\\n?`,
-        "gu"
-      ),
-      ""
-    )
-    .replaceAll(
-      new RegExp(`<!--\\s*/?kind:\\s*${kind}\\s*-->\\r?\\n?`, "gu"),
-      ""
+/** Which explorer render a values object selects: `outputPath` selects a map, a `.spec.context.md` map has no spec to scope against, and `solo` marks a map that expects to launch no nested explorer. */
+const explorerRender = (values: { outputPath?: string; solo?: string }) => {
+  const kind =
+    values.outputPath !== undefined && values.outputPath !== ""
+      ? "map"
+      : "research";
+
+  // NOTE: validateValues already refused a non-string; only the string "true" selects solo, and only a map has nesting to omit.
+  if (values.solo !== undefined && (values.solo !== "true" || kind !== "map")) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      'Value solo must be the string "true" on a map brief (with outputPath)'
     );
+  }
+
+  return {
+    kind,
+    preSpec: values.outputPath?.endsWith(".spec.context.md") ?? false,
+    solo: values.solo === "true",
+  } as const;
+};
+
+const selectExplorerBlocks = (
+  text: string,
+  render: ReturnType<typeof explorerRender>
+) => {
+  let out = text;
+
+  for (const [marker, keep] of [
+    [String.raw`kind:\s*map`, render.kind === "map"],
+    [String.raw`kind:\s*research`, render.kind === "research"],
+    [String.raw`phase:\s*scope`, !render.preSpec],
+    ["nesting", !render.solo],
+    ["solo", render.solo],
+  ] as const) {
+    out = selectBlock(out, marker, keep);
+  }
+
+  return out;
 };
 
 const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
-const EXPLORER_OPTIONAL_VALUES = ["outputPath"] as const;
+const EXPLORER_OPTIONAL_VALUES = ["outputPath", "solo"] as const;
 const TEST_CLEANUP_VALUES = ["base", "integrationPath"] as const;
 
 // NOTE: Antigravity map explorers write the map file, so they need the write-capable `self` type.
@@ -808,10 +848,8 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     EXPLORER_OPTIONAL_VALUES
   );
 
-  const kind =
-    values.outputPath !== undefined && values.outputPath !== ""
-      ? "map"
-      : "research";
+  const render = explorerRender(values);
+  const { kind } = render;
 
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
@@ -850,7 +888,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     "utf-8"
   );
 
-  const kindTemplate = selectExplorerKind(templateText, kind);
+  const kindTemplate = selectExplorerBlocks(templateText, render);
 
   const slots = {
     objective: values.objective,

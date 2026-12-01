@@ -186,6 +186,21 @@ test("ask run returns sanitized source answers and launches a new completed atte
   }
 });
 
+test("ask run launches without stableBriefPath and spills beside the slot log", async () => {
+  const f = fixture();
+
+  try {
+    f.script("codex", "answer", "Useful answer");
+    const result = await f.call();
+    assert.equal(result.exit, 0);
+    const { request } = defined(f.launches[0]);
+    assert.equal(request.stableBriefPath, undefined);
+    assert.equal(request.briefPath, `${request.logPath}.spill.md`);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("ask run refuses missing input and unapproved high levels before launch", async () => {
   const f = fixture();
 

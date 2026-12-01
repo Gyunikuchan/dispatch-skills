@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +8,6 @@ import {
   CONFIG_CANDIDATES,
   isRecord,
 } from "../skills/dispatch/scripts/lib/config.ts";
-import { nodeErrorCode } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import type { Manifest } from "../skills/dispatch/scripts/lib/session.ts";
 import type {
   CliDeps,
@@ -282,7 +280,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       call("check run", 4),
       call("worktree create", 2),
       call("brief render", 2),
-      // NOTE: submit and integrate stay listed so the archived baseline reproduces; the normal path calls `worktree land`.
+      // NOTE: submit and integrate stay listed while both commands exist; the normal path calls `worktree land`.
       call("worktree submit", 2),
       call("worktree integrate", 2),
       call("worktree land", 2),
@@ -504,11 +502,8 @@ export const SKILL_LINKS = {
   },
 } satisfies Record<string, Record<PathName, boolean>>;
 
-/** Figures at BASELINE_COMMIT; reproduce with --check-baseline. */
-export const BASELINE_COMMIT = "88685174";
-
+// NOTE: current-head ceilings of the per-verb reading (the `after` model); each increment resets them to its measured figures.
 export const BASELINE: Record<PathName, Figures> = {
-  // NOTE: `ask` is raised from `30,444` to `30,651` (+207 B) in `distinct` and `workload` and from `29,681` to `29,888` in the editable figures by the new `brief orchestrator` call-table row, the `--host` list in `SKILL.md` and the `providers.md` sentence that names the action. Earlier, `ask` was raised from `30,354` to `30,444` (+90 B): the generated call-table rows of merge-back delivery (+217 B, less 61 B and 69 B of cuts) and the `providers.md` sentence on a launch cut off by its toolkit process (+143 B); each fitted the old baseline alone. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
   ask: {
     distinct: 30_651,
     workload: 30_651,
@@ -516,18 +511,17 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 29_888,
   },
   design: {
-    distinct: 89_006,
-    workload: 89_006,
-    editableDistinct: 76_238,
-    editableWorkload: 76_238,
+    distinct: 87_918,
+    workload: 87_918,
+    editableDistinct: 73_959,
+    editableWorkload: 73_959,
   },
   review: {
-    distinct: 59_293,
-    workload: 59_293,
-    editableDistinct: 41_415,
-    editableWorkload: 41_415,
+    distinct: 56_656,
+    workload: 56_656,
+    editableDistinct: 35_136,
+    editableWorkload: 35_136,
   },
-  // NOTE: `verify` is raised from `33,219` to `33,369` (+150 B) in `distinct` and `workload` and from `29,613` to `29,763` in the editable figures by the new `brief orchestrator` call-table row and the `--host` list in `SKILL.md`. Earlier, `verify` was raised from `33,124` to `33,219` (+95 B): the generated call-table rows for the new `integrate` phases (`sync-started`, `sync-conflict`, `synced`, `withdrawn`) and the changed `worktree deliver` arguments are new behaviour that every verb reads through the record rows (+217 B); the redundant `Use the four-part format` line cut from `decision-frame.md` recovers 69 B (and a duplicate sentence cut from `providers.md` 61 B for `ask`), and the remaining 95 B is that raise. `--check-baseline` no longer reproduces this verb at `BASELINE_COMMIT`.
   verify: {
     distinct: 33_369,
     workload: 33_369,
@@ -535,16 +529,16 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 29_763,
   },
   plan: {
-    distinct: 85_118,
-    workload: 85_118,
-    editableDistinct: 68_781,
-    editableWorkload: 68_781,
+    distinct: 76_575,
+    workload: 76_575,
+    editableDistinct: 57_872,
+    editableWorkload: 57_872,
   },
   implement: {
-    distinct: 100_102,
-    workload: 100_102,
-    editableDistinct: 85_248,
-    editableWorkload: 85_248,
+    distinct: 86_352,
+    workload: 86_352,
+    editableDistinct: 68_225,
+    editableWorkload: 68_225,
   },
 };
 
@@ -781,70 +775,22 @@ const pathReads = (spec: PathManifest, name: string) => {
 
 // SECTION: Measure
 
-// NOTE: the pinned baseline predates these sections, so the archived measure counts them as 0.
-const POST_BASELINE_SECTIONS: ReadonlySet<string> = new Set(["worktree land"]);
-
 export function measure(read: Read, model: Model): Record<PathName, Figures>;
 export function measure<K extends string>(
   read: Read,
   model: Model,
-  manifest: Record<K, PathManifest>,
-  archive?: boolean
+  manifest: Record<K, PathManifest>
 ): Record<K, Figures>;
 export function measure(
   read: Read,
   model: Model,
-  manifest: Record<string, PathManifest> = MANIFEST,
-  archive = false
+  manifest: Record<string, PathManifest> = MANIFEST
 ) {
   const toolkit = read(TOOLKIT);
   const help = stripGeneratedMarkers(toolkit);
 
   const section = (heading: string) => {
-    let text = sectionOf(help, slug(heading));
-
-    if (text === null && archive && POST_BASELINE_SECTIONS.has(heading)) {
-      return 0;
-    }
-
-    if (text === null && archive && heading === "brief fix-review-lite") {
-      // The pinned baseline predates the rename.
-      const candidates: string[] = [];
-      let fence = false;
-
-      for (const line of help.split(/\r?\n/u)) {
-        if (/^ {0,3}(?<fence>```|~~~)/u.test(line)) {
-          fence = !fence;
-          continue;
-        }
-
-        if (fence) {
-          continue;
-        }
-
-        const headingText = /^###\s+(?<heading>.*?)\s*$/u.exec(line)?.[1];
-
-        if (headingText === undefined) {
-          continue;
-        }
-
-        const anchor = slug(headingText);
-
-        if (anchor.startsWith("brief-fix-")) {
-          candidates.push(anchor);
-        }
-      }
-
-      const [candidate] = candidates;
-
-      if (candidates.length !== 1 || candidate === undefined) {
-        throw new Error(
-          `toolkit.md has ${candidates.length} archived repair brief sections; expected one`
-        );
-      }
-
-      text = sectionOf(help, candidate, 3);
-    }
+    const text = sectionOf(help, slug(heading));
 
     if (text === null) {
       throw new Error(`toolkit.md has no section "${heading}"`);
@@ -1027,10 +973,9 @@ const PROCESS_OUTPUT: Output = {
   },
 };
 
-export const USAGE =
-  "Usage: path-bytes [--at <commit> | --check-baseline | --report]\n";
+export const USAGE = "Usage: path-bytes [--at <commit> | --report]\n";
 
-/** Measures the checkout or a Git revision and checks the selected baseline. */
+/** Measures the checkout against the current-head ceilings, or reports a Git revision without gating it. */
 export const main = (
   args: string[] = process.argv.slice(2),
   git: (command: string[]) => string = (command) =>
@@ -1049,8 +994,7 @@ export const main = (
     return 2;
   }
 
-  const archive = args[0] === "--check-baseline";
-  const commit = archive ? BASELINE_COMMIT : args[1];
+  const [, commit] = args;
   let objectId = "";
 
   if (commit !== undefined) {
@@ -1069,13 +1013,9 @@ export const main = (
       : (rel) => git(["show", `${objectId}:skills/dispatch/${rel}`]);
 
   const result: Partial<Record<PathName, Figures>> = {};
-  const missing = measureManifest(read, archive, commit, io, result);
+  measureManifest(read, commit, io, result);
 
   io.stdout(formatReport(result, baseline));
-
-  if (archive) {
-    return checkArchiveBaseline(result, baseline, missing, io);
-  }
 
   if (commit !== undefined) {
     return 0;
@@ -1110,26 +1050,17 @@ const formatGitError = (error: unknown) => {
 
 const isValidMainArgs = (args: string[]) =>
   args.length === 0 ||
-  (args.length === 1 && args[0] === "--check-baseline") ||
   (args.length === 2 && args[0] === "--at" && args[1] !== undefined);
 
 const measureManifest = (
   read: Read,
-  archive: boolean,
   commit: string | undefined,
   output: { stdout: (text: string) => void; stderr: (text: string) => void },
   result: Partial<Record<PathName, Figures>>
 ) => {
-  let missing = false;
-
   for (const name of Object.keys(MANIFEST).filter(isPathName)) {
     try {
-      const figures = measure(
-        read,
-        archive ? "preload" : "after",
-        { [name]: MANIFEST[name] },
-        archive
-      )[name];
+      const figures = measure(read, "after", { [name]: MANIFEST[name] })[name];
 
       if (figures === undefined) {
         throw new Error(`No figures recorded for ${name}`);
@@ -1141,35 +1072,11 @@ const measureManifest = (
         throw error;
       }
 
-      missing = true;
       output.stdout(
         `${name}: missing ${error instanceof Error ? error.message : String(error)}\n`
       );
     }
   }
-
-  return missing;
-};
-
-const checkArchiveBaseline = (
-  result: Partial<Record<PathName, Figures>>,
-  baseline: Record<PathName, Figures>,
-  missing: boolean,
-  output: { stdout: (text: string) => void; stderr: (text: string) => void }
-) => {
-  const unequal =
-    missing ||
-    Object.entries(result).some(
-      ([name, figures]) =>
-        isPathName(name) &&
-        LABELS.some(([key]) => figures[key] !== baseline[name][key])
-    );
-
-  if (unequal) {
-    output.stderr("Baseline differs from commit measure\n");
-  }
-
-  return unequal ? 1 : 0;
 };
 
 // SECTION: Actor-pack report
@@ -1181,6 +1088,27 @@ export interface PackRow {
   portable: number;
 }
 
+/** Portable-byte ceiling of one pack row; rendered bytes follow the temp path length, so no ceiling gates them. */
+export interface PackCeiling {
+  label: string;
+  portable: number;
+}
+
+// NOTE: REQ-1 portable figures at 321d8e5c (rendered: 10,583, 10,871 and 11,032). The test-cleanup, verifier and pre-spec solo map briefs render at most 75% of them, rounded down. The pre-spec nested map keeps its nesting rules (DEC-15), so it holds a current-head ceiling instead (R1-F005: +26 B for the nested-only partial-map sentence).
+const REQ1_BASELINE: readonly PackCeiling[] = [
+  { label: "test-cleanup brief", portable: 10_433 },
+  { label: "verifier brief", portable: 10_521 },
+  { label: "explorer brief (pre-spec solo map)", portable: 10_539 },
+];
+
+export const PACK_CEILINGS: readonly PackCeiling[] = [
+  ...REQ1_BASELINE.map(({ label, portable }) => ({
+    label,
+    portable: Math.floor(portable * 0.75),
+  })),
+  { label: "explorer brief (pre-spec nested map)", portable: 9110 },
+];
+
 export interface ReportOptions {
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
@@ -1188,6 +1116,10 @@ export interface ReportOptions {
   fixtureParent?: string;
   /** Git port for the renderers; defaults to the fixed answers of PACK_FIXTURE, so rendering spawns nothing. */
   run?: GitDeps["run"];
+  /** Skill tree that the fixture mirrors; defaults to this checkout's. Its config files never reach a renderer. */
+  skillRoot?: string;
+  /** Pack ceilings that `--report` enforces; defaults to PACK_CEILINGS. */
+  ceilings?: readonly PackCeiling[];
 }
 
 export interface SequenceCall {
@@ -1280,7 +1212,7 @@ export const PACK_FIXTURE = {
   explorer: {
     objective: "Map the fixture area before planning.",
     questions: ["Which module owns the fixture state?", "Who consumes it?"],
-    mapFile: "explorer-map.md",
+    mapFile: "explorer-map.spec.context.md",
   },
   commit: "a".repeat(40),
   verifier: { focus: "The first module serves the fixture state." },
@@ -1379,29 +1311,9 @@ const sequenceLines = () =>
 
 // SECTION: Fixture identity and portable bytes
 
-/** Names the config file that the renderers read, with the first 12 hex digits of the SHA-256 of its raw bytes. */
-export const fixtureIdentity = (skillRoot: string) => {
-  let config = "config none";
-
-  for (const name of CONFIG_CANDIDATES) {
-    try {
-      const digest = crypto
-        .createHash("sha256")
-        .update(fs.readFileSync(path.join(skillRoot, name)))
-        .digest("hex")
-        .slice(0, 12);
-
-      config = `config ${name} sha256:${digest}`;
-      break;
-    } catch (error) {
-      if (nodeErrorCode(error) !== "ENOENT") {
-        throw error;
-      }
-    }
-  }
-
-  return `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · ${config} · platform ${process.platform}`;
-};
+/** Names the fixed inputs of every pack row. */
+export const fixtureIdentity = () =>
+  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · platform ${process.platform}`;
 
 interface PathRoot {
   root: string;
@@ -1516,9 +1428,59 @@ const briefFile = async (
   return fs.readFileSync(file, "utf-8");
 };
 
+// NOTE: renderers read `config.local.jsonc`, then `config.jsonc`, under the skill root. The first is git-ignored, so a checkout that holds it and a linked worktree that does not differed in the writer and explorer rows (119 B in the explorer rows). Pack rows render against this fixed config instead.
+const FIXED_CONFIG = JSON.stringify({
+  "read-delegates": {
+    claude: {
+      targets: [{ low: { model: "claude-haiku-5-5", effort: "high" } }],
+    },
+  },
+  "write-subagents": {
+    claude: {
+      low: { model: "claude-haiku-5-5", effort: "high" },
+      medium: { model: "claude-haiku-5-5", effort: "xhigh" },
+      high: { model: "claude-sonnet-5-5", effort: "high" },
+      max: { model: "claude-opus-5-5", effort: "medium" },
+    },
+  },
+  "utility-subagents": {
+    claude: {
+      model: "claude-haiku-5-5",
+      effort: "medium",
+      "context-limit": 150_000,
+    },
+  },
+});
+
+const isConfigFile = (name: string) =>
+  CONFIG_CANDIDATES.some((candidate) => candidate === name);
+
+/** Mirrors the skill tree without its config files and adds FIXED_CONFIG; directories link to the source instead of copying it. */
+const mirrorSkillRoot = (source: string, target: string) => {
+  fs.mkdirSync(target);
+
+  for (const name of fs.readdirSync(source)) {
+    if (isConfigFile(name)) {
+      continue;
+    }
+
+    const from = path.join(source, name);
+    const to = path.join(target, name);
+
+    if (fs.statSync(from).isDirectory()) {
+      fs.symlinkSync(from, to, "junction");
+    } else {
+      fs.copyFileSync(from, to);
+    }
+  }
+
+  fs.writeFileSync(path.join(target, "config.jsonc"), FIXED_CONFIG);
+};
+
 /** Seeds the fixture session and repository, then lists each pack with the production renderer that builds it. */
 const seedPacks = (
   fixtureRoot: string,
+  skillRoot: string,
   kit: Toolkit,
   run: GitDeps["run"]
 ): Pack[] => {
@@ -1649,7 +1611,7 @@ const seedPacks = (
     pid: process.pid,
     host: "path-bytes",
     isAlive: () => true,
-    skillRoot: SKILL_ROOT,
+    skillRoot,
   };
 
   const context = (
@@ -1658,7 +1620,7 @@ const seedPacks = (
   ): HandlerContext => ({ session, manifest, args, values, deps });
 
   const reviewContext = {
-    skillRoot: SKILL_ROOT,
+    skillRoot,
     spec: { path: specPath, hash: specHash },
     scope: fixture.review.scope,
     turnTarget: fixture.review.turnTarget,
@@ -1667,6 +1629,15 @@ const seedPacks = (
 
   const { questions, objective } = fixture.explorer;
 
+  // A map whose `outputPath` ends in `.spec.context.md` is pre-spec; `solo` selects the render that omits the nesting rules.
+  const mapValues = (extra: { solo?: string } = {}) =>
+    json({
+      objective,
+      questions,
+      outputPath: path.join(fixtureRoot, fixture.explorer.mapFile),
+      ...extra,
+    });
+
   return [
     {
       label: "writer brief (no RED capture)",
@@ -1674,19 +1645,20 @@ const seedPacks = (
         await briefFile(kit.brief.renderBrief(context([fixture.task])), "path"),
     },
     {
-      label: "explorer brief (map)",
+      label: "explorer brief (pre-spec solo map)",
       render: async () =>
         await briefFile(
           kit.brief.renderExplorerBrief(
-            context(
-              [],
-              json({
-                objective,
-                questions,
-                outputPath: path.join(fixtureRoot, fixture.explorer.mapFile),
-              })
-            )
+            context([], mapValues({ solo: "true" }))
           ),
+          "briefPath"
+        ),
+    },
+    {
+      label: "explorer brief (pre-spec nested map)",
+      render: async () =>
+        await briefFile(
+          kit.brief.renderExplorerBrief(context([], mapValues())),
           "briefPath"
         ),
     },
@@ -1774,6 +1746,25 @@ const seedPacks = (
   ];
 };
 
+/** One message per ceiling a row exceeds, and one per ceiling whose row is absent. */
+export const checkPackCeilings = (
+  rows: readonly PackRow[],
+  ceilings: readonly PackCeiling[] = PACK_CEILINGS
+) =>
+  ceilings.flatMap(({ label, portable }) => {
+    const row = rows.find((candidate) => candidate.label === label);
+
+    if (row === undefined) {
+      return [`${label}: no such pack row`];
+    }
+
+    return row.portable > portable
+      ? [
+          `${label} grew to ${row.portable} portable bytes above ceiling ${portable}`,
+        ]
+      : [];
+  });
+
 const failureReason = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -1787,12 +1778,22 @@ export const renderPackRows = async (options: ReportOptions = {}) => {
     // NOTE: the real path matches the paths the renderers resolve (Windows short names, macOS /var).
     const fixtureRoot = fs.realpathSync.native(created);
     const kit = await loadToolkit();
-    const packs = seedPacks(fixtureRoot, kit, options.run ?? fixtureGit);
+    const skillRoot = path.join(fixtureRoot, "skill");
+    mirrorSkillRoot(options.skillRoot ?? SKILL_ROOT, skillRoot);
+
+    const packs = seedPacks(
+      fixtureRoot,
+      skillRoot,
+      kit,
+      options.run ?? fixtureGit
+    );
 
     const roots = [...new Set([fixtureRoot, created])].map((root) => ({
       root,
       placeholder: "<fixture>",
     }));
+
+    roots.push({ root: skillRoot, placeholder: "<skill-root>" });
 
     for (const [dir, placeholder] of [
       [SKILL_ROOT, "<skill-root>"],
@@ -1853,11 +1854,13 @@ export const report = async (options: ReportOptions = {}) => {
   }
 
   const figures: Partial<Record<PathName, Figures>> = {};
-  measureManifest(readSkillFile, false, undefined, io, figures);
+  measureManifest(readSkillFile, undefined, io, figures);
+
+  const misses = checkPackCeilings(rows, options.ceilings);
 
   io.stdout(
     [
-      fixtureIdentity(SKILL_ROOT),
+      fixtureIdentity(),
       "",
       "Per-verb mandatory reading (after model, bytes)",
       formatReport(figures),
@@ -1873,7 +1876,11 @@ export const report = async (options: ReportOptions = {}) => {
     ].join("\n")
   );
 
-  return 0;
+  for (const miss of misses) {
+    io.stderr(`${miss}\n`);
+  }
+
+  return misses.length ? 1 : 0;
 };
 
 /** Runs `--report`, or one of the synchronous forms through `main`. */

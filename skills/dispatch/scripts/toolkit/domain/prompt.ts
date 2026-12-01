@@ -166,7 +166,7 @@ export const askPrompt = (question: string, context: string) =>
     "Read the workspace read-only. Cite each claim with `<file>:L<line>` or a command you ran.",
     "",
     "### Stop condition",
-    "Stop once the objective is answered or evidence is exhausted; say what remains unknown. CLI delegates receive a `[DEADLINE]` header: return your final answer before it, and if a wrap-up prompt arrives (~5m before the run deadline), stop tool calls and answer from work completed so far.",
+    "Stop once the objective is answered or evidence is exhausted; say what remains unknown. CLI delegates receive a `[DEADLINE]` line: return your final answer before it, and if a wrap-up prompt arrives (~5m before the run deadline), stop tool calls and answer from work completed so far.",
     "",
     "### Output",
     "Plain text: a short answer first, then the supporting claims, one per line.",
@@ -321,15 +321,43 @@ export const qualitySections = {
   explorer: ["shared"],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
 
-const REQUIRED_TAGGED = {
-  code: 9,
-  writer: 8,
-  plan: 9,
-  design: 8,
-  cleanup: 8,
-  verifier: 4,
-  explorer: 5,
-} as const satisfies Record<QualityConsumer, number>;
+const SHARED_FAMILIES = [
+  "intent",
+  "maintainability",
+  "correctness",
+  "reliability",
+  "security",
+  "performance",
+  "compatibility",
+  "operability",
+  "usability",
+] as const;
+
+/** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a tag edit that moves one throws. */
+const REQUIRED_RULES_BY_CONSUMER = {
+  code: [...SHARED_FAMILIES, "spec", "testing"],
+  writer: [...SHARED_FAMILIES, "spec", "testing"],
+  plan: [
+    ...SHARED_FAMILIES,
+    "spec",
+    "architecture",
+    "decomposition",
+    "testing",
+  ],
+  design: [
+    ...SHARED_FAMILIES,
+    "spec",
+    "architecture",
+    "testing",
+    "decomposition",
+  ],
+  cleanup: ["correctness", "reliability", "testing"],
+  verifier: ["correctness", "testing"],
+  explorer: [],
+} as const satisfies Record<QualityConsumer, readonly string[]>;
+
+// NOTE: the audience tag of these sections' bullets is mandatory; other sections default to every reader.
+const TAGGED_SECTIONS: ReadonlySet<string> = new Set(["shared", "testing"]);
 
 const FOR_TAG_PATTERN = /^\s*<!--\s*for:\s*(?<cap1>[^>]+?)\s*-->\s*$/u;
 
@@ -354,7 +382,7 @@ const audienceAllows = (
   consumer: QualityConsumer
 ) => {
   if (tags === null) {
-    return consumer !== "explorer";
+    return true;
   }
 
   if (tags.includes("author")) {
@@ -414,7 +442,6 @@ export const qualityCriteria = (
 
   const { sections } = parseKindBlock(markdown);
   const layers = extractDocumentLayers(specStageMarkdown);
-  let totalTagged = 0;
 
   const rendered = qualitySections[consumer]
     .map((section) => {
@@ -428,9 +455,7 @@ export const qualityCriteria = (
         throw new Error(`Empty quality section: ${section}`);
       }
 
-      const { body, tagged } = filterSection(raw, consumer, section);
-      totalTagged += tagged;
-      let out = body;
+      let out = filterSection(raw, consumer, section);
 
       if (!out.trim()) {
         throw new Error(`Empty quality section: ${section}`);
@@ -458,11 +483,17 @@ export const qualityCriteria = (
     })
     .join("\n\n");
 
-  const expected = REQUIRED_TAGGED[consumer];
+  const families = [...rendered.matchAll(/^- \*\*(?<cap1>[^*]+)\*\* —/gmu)].map(
+    (match) => match[1] ?? ""
+  );
 
-  if (totalTagged !== expected) {
+  const expected = REQUIRED_RULES_BY_CONSUMER[consumer];
+
+  if (
+    [...families].toSorted().join(",") !== [...expected].toSorted().join(",")
+  ) {
     throw new Error(
-      `Tagged bullet count mismatch for consumer "${consumer}": expected ${expected}, got ${totalTagged}`
+      `Quality families mismatch for consumer "${consumer}": expected ${expected.join(", ")}, got ${families.join(", ")}`
     );
   }
 
@@ -492,13 +523,14 @@ const validateAudienceTags = (line: string) => {
 const filterSection = (
   body: string,
   consumer: QualityConsumer,
-  _section: string
+  section: string
 ) => {
   const lines = body.replaceAll("\r\n", "\n").split("\n");
   const out: string[] = [];
-  let tagged = 0;
   let pending: string[] | null = null;
   let active: string[] | null = null;
+  // Audience of the last bullet, so its wrapped continuation lines share its fate.
+  let bullet: string[] | null = null;
 
   for (const line of lines) {
     if (FOR_TAG_PATTERN.test(line)) {
@@ -526,6 +558,8 @@ const filterSection = (
         active = null;
       }
 
+      bullet = null;
+
       if (!audienceAllows(active, consumer)) {
         continue;
       }
@@ -545,37 +579,28 @@ const filterSection = (
         );
       }
 
-      const tags = pending;
+      bullet = pending;
       pending = null;
 
-      if (!audienceAllows(tags, consumer)) {
+      if (!audienceAllows(bullet, consumer)) {
         continue;
       }
 
       out.push(line);
-      tagged += 1;
       continue;
     }
 
     if (line.startsWith("- ")) {
-      const tags = active;
-
-      if (!audienceAllows(tags, consumer)) {
-        continue;
+      if (TAGGED_SECTIONS.has(section)) {
+        throw new Error(
+          `Untagged bullet in quality section "${section}": ${line.slice(0, 60)}`
+        );
       }
 
-      out.push(line);
-
-      if (tags !== null) {
-        tagged += 1;
-      }
-
-      continue;
+      bullet = active;
     }
 
-    const tags = active;
-
-    if (!audienceAllows(tags, consumer)) {
+    if (!audienceAllows(bullet ?? active, consumer)) {
       continue;
     }
 
@@ -586,7 +611,7 @@ const filterSection = (
     throw new Error(`Audience tag without target: ${pending.join(",")}`);
   }
 
-  return { body: out.join("\n"), tagged };
+  return out.join("\n");
 };
 
 /** Selects the consumer's criteria as the frame's single `quality` slot section. */

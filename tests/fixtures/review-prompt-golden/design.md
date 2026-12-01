@@ -1,14 +1,5 @@
 Review the technical design adversarially: challenge the requirement, its premise, and the design. Review the proposed architecture and its increments.
 
-### Context
-- Design: .scratch/example/example.design.md
-- Spec Path: .scratch/example/example.spec.md
-- Spec Hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
-- Focus: General review
-- Scope: Full review
-- Advisory Tool Turn Target: 10
-
 ### Review against
 - Governing targets: every spec REQ and DEC, the design, and its per-increment acceptance criteria.
 - Use the quality criteria below to judge those targets. Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.
@@ -56,7 +47,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-CLI delegates get a `[DEADLINE]` header: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+CLI delegates get a `[DEADLINE]` line: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
 
 ### Severity
 Rate each finding on two dimensions; the toolkit derives severity from them. Report `impact` and `trigger`, never `severity`.
@@ -92,3 +83,12 @@ Otherwise use status `FINDINGS`, each finding with every field:
 ```
 
 Cite existing code as `path/to/file:L<line>` inside `defect`. For an adjacent finding, use the nearest design heading as locus.
+
+### Context
+- Design: .scratch/example/example.design.md
+- Spec Path: .scratch/example/example.spec.md
+- Spec Hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
+- Focus: General review
+- Scope: Full review
+- Advisory Tool Turn Target: 10

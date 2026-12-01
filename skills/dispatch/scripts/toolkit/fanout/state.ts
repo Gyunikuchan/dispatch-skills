@@ -138,6 +138,8 @@ export interface FanOutInput {
   cwd?: string;
   /** Active session directory; forwarded so the delegate guard can exempt its artifacts. */
   sessionRoot?: string;
+  /** Review spill directory; set only by review rounds so fresh CLI launches get a stable per-slot brief file. */
+  spillDir?: string;
   quota?: ReturnType<typeof quotaSnapshot>;
   onFailed?: (
     slot: string,
