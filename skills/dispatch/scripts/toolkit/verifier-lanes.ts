@@ -8,9 +8,6 @@ export interface Lane {
   readonly testEdits: boolean;
 }
 
-/** At most this many verifiers run at the same time. */
-const WAVE_LIMIT = 4;
-
 const LANE_KEYS = new Set(["claims", "resources", "testEdits"]);
 
 const isNonblankText = (item: unknown): item is string =>
@@ -104,8 +101,8 @@ export const sharedResource = (lanes: readonly Lane[]) => {
   return null;
 };
 
-/** Launch waves as lane numbers: at most 4 lanes, at most one `testEdits` lane, and an `unknown` lane alone. */
-export const laneWaves = (lanes: readonly Lane[]) => {
+/** Launch waves as lane numbers: at most `limit` lanes, at most one `testEdits` lane, and an `unknown` lane alone. */
+export const laneWaves = (lanes: readonly Lane[], limit: number) => {
   const waves: number[][] = [];
   let open: number[] = [];
   let openEdits = false;
@@ -126,7 +123,7 @@ export const laneWaves = (lanes: readonly Lane[]) => {
       close();
       waves.push([number]);
     } else {
-      if (open.length >= WAVE_LIMIT || (lane.testEdits && openEdits)) {
+      if (open.length >= limit || (lane.testEdits && openEdits)) {
         close();
       }
 

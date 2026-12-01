@@ -3943,12 +3943,61 @@ const LANE_CLAIMS = [
   { id: "A3", req: "REQ-1", claim: "third works" },
 ];
 
-/** Writes the assignment and renders `brief verifier` over it; the default cycle 3 warns that it is not the next cycle. */
+const LANE_CONFIG = {
+  "read-delegates": { codex: { targets: [{ low: { model: "reader" } }] } },
+};
+
+const withLimit = (limit: number) => ({
+  ...LANE_CONFIG,
+  "write-concurrency": limit,
+});
+
+const plainLanes = (count: number) =>
+  Array.from({ length: count }, () => ({ claims: [], resources: [] }));
+
+/** Points `f` at a skill root with the verifier templates and a `config.jsonc` (none when `config` is null; a string is written as is). */
+const laneSkill = (f: Fixture, config: unknown) => {
+  const source = path.resolve("skills/dispatch");
+  const skill = path.join(f.root, "lane-skill");
+  const templates = path.join(skill, "references", "templates");
+
+  fs.mkdirSync(templates, { recursive: true });
+
+  for (const name of ["verifier-brief.md", "quality-bar.md"]) {
+    fs.copyFileSync(
+      path.join(source, "references", "templates", name),
+      path.join(templates, name)
+    );
+  }
+
+  fs.copyFileSync(
+    path.join(source, "references", "spec-stage.md"),
+    path.join(skill, "references", "spec-stage.md")
+  );
+
+  const configFile = path.join(skill, "config.jsonc");
+
+  fs.rmSync(configFile, { force: true });
+
+  if (config !== null) {
+    fs.writeFileSync(
+      configFile,
+      typeof config === "string" ? config : JSON.stringify(config)
+    );
+  }
+
+  f.deps.skillRoot = skill;
+};
+
+/** Writes the assignment and renders `brief verifier` over it on a skill root holding `config`; the default cycle 3 warns that it is not the next cycle. */
 const runLanes = async (
   f: Fixture,
   lanes: unknown,
-  extra: Record<string, string> = {}
+  extra: Record<string, string> = {},
+  config: unknown = LANE_CONFIG
 ) => {
+  laneSkill(f, config);
+
   const file = path.join(f.session, LANE_ASSIGNMENT);
   fs.mkdirSync(path.dirname(file), { recursive: true });
 
@@ -4354,6 +4403,120 @@ test("verifier lanes: unknown resources in two lanes do not refuse, and claim an
     ]);
     assert.match(warned.out.summary, /4 warnings/u);
     assert.equal(briefRecords(f).length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: write-concurrency 2 splits five plain lanes into waves of two", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, out, lanes } = await runLanes(
+      f,
+      plainLanes(5),
+      {},
+      withLimit(2)
+    );
+
+    assert.equal(exit, 0, out.summary);
+    assert.deepEqual(defined(lanes).waves, [[1, 2], [3, 4], [5]]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: an omitted write-concurrency splits six plain lanes into waves of five", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, out, lanes } = await runLanes(f, plainLanes(6));
+
+    assert.equal(exit, 0, out.summary);
+    assert.deepEqual(defined(lanes).waves, [[1, 2, 3, 4, 5], [6]]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: a missing or invalid config splits six plain lanes into waves of five", async () => {
+  for (const config of [null, '{"unknown":true}']) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, out, lanes } = await runLanes(f, plainLanes(6), {}, config);
+
+      assert.equal(exit, 0, out.summary);
+      assert.deepEqual(defined(lanes).waves, [[1, 2, 3, 4, 5], [6]]);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("verifier lanes: write-concurrency 1 renders one brief for independent lanes and warns", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("one.spec.md", assignmentSpec(1));
+
+    const { exit, out, lanes } = await runLanes(
+      f,
+      [
+        { claims: ["A1"], resources: ["db"] },
+        { claims: ["A2"], resources: ["port 5432"], testEdits: true },
+      ],
+      { cycle: "1", specPath: spec },
+      withLimit(1)
+    );
+
+    assert.equal(exit, 0, out.summary);
+    const result = defined(lanes);
+    assert.equal("lanes" in result, false);
+    assert.equal("waves" in result, false);
+    assert.deepEqual(result.warnings, [
+      "claim A3 is in no lane",
+      "write-concurrency is 1; lanes ignored; one brief rendered",
+    ]);
+    assert.equal(briefRecords(f).length, 1);
+    assert.deepEqual(fs.readdirSync(path.join(f.session, ".state", "briefs")), [
+      "verifier-1.md",
+    ]);
+    assert.equal(
+      fs.existsSync(path.join(f.session, "verification", "1", "lane-1")),
+      false
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: write-concurrency 1 still refuses two lanes that name one resource", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, out } = await runLanes(
+      f,
+      [
+        { claims: ["A1"], resources: ["db"] },
+        { claims: ["A2"], resources: ["DB"] },
+      ],
+      {},
+      withLimit(1)
+    );
+
+    assert.equal(exit, 1);
+    assert.equal(out.reason, "invalid-input");
+    assert.ok(
+      out.summary.includes("lanes 1 and 2 both name resource db"),
+      out.summary
+    );
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state", "briefs")),
+      false
+    );
+    assert.equal(foldLedger(f.session).records.length, 0);
   } finally {
     f.cleanup();
   }

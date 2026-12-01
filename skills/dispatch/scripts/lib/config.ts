@@ -706,3 +706,32 @@ export const validateConfig = (config: unknown) => {
 
   return problems;
 };
+
+// SECTION: Write concurrency
+
+/** Active task writers and verifier lanes in one wave when `write-concurrency` is omitted or unusable. */
+export const DEFAULT_WRITE_CONCURRENCY = 5;
+
+/** The validated `write-concurrency` of the loaded config, else the default; only a parse or validation fault falls back. */
+export const resolveWriteConcurrency = (
+  skillRoot: string,
+  read: ReadFile = readReal
+) => {
+  // The absence pass reads the candidates that loadConfig reads, so a read fault throws here, outside the guard.
+  if (
+    CONFIG_CANDIDATES.every((name) => read(path.join(skillRoot, name)) === null)
+  ) {
+    return DEFAULT_WRITE_CONCURRENCY;
+  }
+
+  try {
+    const { config } = loadConfig(skillRoot, read);
+    const value = config["write-concurrency"];
+
+    return validateConfig(config).length === 0 && typeof value === "number"
+      ? value
+      : DEFAULT_WRITE_CONCURRENCY;
+  } catch {
+    return DEFAULT_WRITE_CONCURRENCY;
+  }
+};

@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord, loadConfig, validateConfig } from "../lib/config.ts";
+import {
+  isRecord,
+  loadConfig,
+  resolveWriteConcurrency,
+  validateConfig,
+} from "../lib/config.ts";
 import { launchLine, summaryLaunch } from "../lib/platform.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
@@ -1154,7 +1159,8 @@ interface LanePlan {
 
 /** The lanes to render (none for a single brief), their launch waves and warnings; a shared resource refuses. */
 const planLanes = (
-  assignment: ReturnType<typeof loadAssignment> | undefined
+  assignment: ReturnType<typeof loadAssignment> | undefined,
+  limit: number
 ): LanePlan => {
   const single: LanePlan = { lanes: [], waves: [], warnings: [] };
 
@@ -1189,11 +1195,20 @@ const planLanes = (
     );
   }
 
-  return {
-    lanes,
-    waves: laneWaves(lanes),
-    warnings: laneWarnings(assignment.claimIds, lanes),
-  };
+  const warnings = laneWarnings(assignment.claimIds, lanes);
+
+  // Serial lanes add orientation cost without parallelism, so a limit of 1 renders one brief.
+  if (limit === 1) {
+    return {
+      ...single,
+      warnings: [
+        ...warnings,
+        "write-concurrency is 1; lanes ignored; one brief rendered",
+      ],
+    };
+  }
+
+  return { lanes, waves: laneWaves(lanes, limit), warnings };
 };
 
 /** Tool-derived paths render with `/` so the brief reads the same on every platform. */
@@ -1268,7 +1283,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const assignment =
     assignmentFile === undefined ? undefined : loadAssignment(assignmentFile);
 
-  const { lanes, waves, warnings: planWarnings } = planLanes(assignment);
+  const limit = resolveWriteConcurrency(ctx.deps.skillRoot);
+  const { lanes, waves, warnings: planWarnings } = planLanes(assignment, limit);
 
   // One slot set per brief: a lane owns its own directory, ID base and focus.
   const briefSlots =

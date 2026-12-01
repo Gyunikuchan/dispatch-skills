@@ -69,35 +69,43 @@ describe("verifier lanes: parseLanes", () => {
 });
 
 describe("verifier lanes: laneWaves", () => {
-  test("groups lanes by the four-lane cap, the test-edit lane limit and the unknown lane rule", () => {
+  test("groups lanes by the write-concurrency limit, the test-edit lane limit and the unknown lane rule", () => {
     const plain = lane();
 
-    const cases: [string, readonly Lane[], number[][]][] = [
-      ["three plain lanes", [plain, plain, plain], [[1, 2, 3]]],
+    const plainLanes = (count: number) =>
+      Array.from({ length: count }, () => plain);
+
+    const cases: [string, number, readonly Lane[], number[][]][] = [
+      ["three plain lanes", 4, plainLanes(3), [[1, 2, 3]]],
       [
-        "six plain lanes",
-        [plain, plain, plain, plain, plain, plain],
+        "six plain lanes at limit 4",
+        4,
+        plainLanes(6),
         [
           [1, 2, 3, 4],
           [5, 6],
         ],
       ],
+      ["five plain lanes at limit 2", 2, plainLanes(5), [[1, 2], [3, 4], [5]]],
+      ["six plain lanes at limit 5", 5, plainLanes(6), [[1, 2, 3, 4, 5], [6]]],
       [
         "an unknown lane in the middle",
+        4,
         [plain, unknownLane, plain],
         [[1], [2], [3]],
       ],
-      ["two test-edit lanes", [editLane, editLane], [[1], [2]]],
+      ["two test-edit lanes", 4, [editLane, editLane], [[1], [2]]],
       [
         "a test-edit lane after a plain lane",
+        4,
         [editLane, plain, editLane],
         [[1, 2], [3]],
       ],
-      ["no lanes", [], []],
+      ["no lanes", 4, [], []],
     ];
 
-    for (const [label, lanes, waves] of cases) {
-      assert.deepEqual(laneWaves(lanes), waves, label);
+    for (const [label, limit, lanes, waves] of cases) {
+      assert.deepEqual(laneWaves(lanes, limit), waves, label);
     }
   });
 });

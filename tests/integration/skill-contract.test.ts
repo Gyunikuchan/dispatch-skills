@@ -856,7 +856,7 @@ test("human manuals retain portable links and current operational guidance", () 
     "OPENCODE_CONFIG_DIR",
     "sandbox:false",
     "positive safe integer",
-    "omission defaults to one",
+    "omission defaults to `5`",
   ]) {
     assert.ok(config.includes(term), term);
   }

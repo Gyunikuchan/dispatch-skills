@@ -124,7 +124,7 @@ flowchart TD
 | `write-subagents` | Native writer models per platform (required for your host) |
 | `utility-subagents` | Native explorer and utility models per platform (`context-limit` required) |
 | `phases` | Optional review target counts, round limits, and provider filters |
-| `write-concurrency` | Max concurrent task writers (default `1`) |
+| `write-concurrency` | Max active task writers and lane verifiers in one wave (default `5`) |
 | `read-commands` | Optional host read commands (e.g. `codegraph explore`) allowed for read delegates |
 | `diagnostics` | Optional `diagnostics.md` retrospective with time, token, and cost tables |
 | `pricing` | Optional USD rate overrides for `diagnostics.md` cost estimates |

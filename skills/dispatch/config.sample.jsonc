@@ -15,8 +15,8 @@
 {
   // Optional; true writes a session diagnostics.md retrospective but incurs some token costs.
   "diagnostics": false,
-  // Optional; max concurrent implementation task writers (default 1).
-  "write-concurrency": 3,
+  // Optional; max active task writers and lane verifiers in one wave (default 5).
+  "write-concurrency": 5,
   // Optional; read-only command prefixes delegates may run (e.g code-index query).
   "read-commands": ["codegraph explore"],
   // Optional; USD per 1M token overrides over references/pricing.json (key: model id or "provider/*").

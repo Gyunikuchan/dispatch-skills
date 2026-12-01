@@ -3,6 +3,7 @@ import path from "node:path";
 
 import {
   CONFIG_CANDIDATES,
+  DEFAULT_WRITE_CONCURRENCY,
   HINT,
   loadConfig,
   validateConfig,
@@ -80,7 +81,7 @@ const readDoctor = (
   const utility: Record<string, ResolvedUtility & { launchAs: string }> = {};
 
   let sandboxRemoved: string[] = [];
-  let writeConcurrency = 1;
+  let writeConcurrency = DEFAULT_WRITE_CONCURRENCY;
 
   let readDelegates: Readonly<Record<string, ReadDelegate>> = {};
 
@@ -92,7 +93,10 @@ const readDoctor = (
 
     if (!problems.length) {
       const concurrency = loaded.config["write-concurrency"];
-      writeConcurrency = typeof concurrency === "number" ? concurrency : 1;
+      writeConcurrency =
+        typeof concurrency === "number"
+          ? concurrency
+          : DEFAULT_WRITE_CONCURRENCY;
       const writerSection = loaded.config["write-subagents"];
 
       for (const [platform, levels] of Object.entries(

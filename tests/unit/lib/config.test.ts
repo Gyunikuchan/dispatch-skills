@@ -8,9 +8,11 @@ import type {
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/config.ts";
 import {
+  DEFAULT_WRITE_CONCURRENCY,
   loadConfig,
   loadReadCommands,
   parseJsonc,
+  resolveWriteConcurrency,
   stripJsonc,
   validateConfig,
 } from "../../../skills/dispatch/scripts/lib/config.ts";
@@ -245,6 +247,74 @@ test("write-concurrency validates positive integers and accepts omission", () =>
       /write-concurrency must be a positive integer/u
     );
   }
+});
+
+const onlyConfig = (text: string | null) => (file: string) =>
+  file.endsWith("config.jsonc") ? text : null;
+
+test("write-concurrency resolves to the configured value and to the default 5 when omitted", () => {
+  assert.equal(DEFAULT_WRITE_CONCURRENCY, 5);
+  assert.equal(
+    resolveWriteConcurrency(
+      "/skill",
+      onlyConfig(JSON.stringify({ ...minimal, "write-concurrency": 2 }))
+    ),
+    2
+  );
+  assert.equal(
+    resolveWriteConcurrency("/skill", onlyConfig(JSON.stringify(minimal))),
+    5
+  );
+});
+
+test("write-concurrency keeps the configured value when optional tables are null", () => {
+  assert.equal(
+    resolveWriteConcurrency(
+      "/skill",
+      onlyConfig(
+        JSON.stringify({
+          ...minimal,
+          "write-concurrency": 2,
+          "write-subagents": null,
+          phases: null,
+        })
+      )
+    ),
+    2
+  );
+});
+
+test("write-concurrency falls back to the default 5 when no config file exists", () => {
+  assert.equal(
+    resolveWriteConcurrency("/skill", () => null),
+    5
+  );
+});
+
+test("write-concurrency falls back to the default 5 for an unparsable, non-object or invalid config", () => {
+  for (const text of [
+    "{",
+    "[]",
+    JSON.stringify({ ...minimal, "write-concurrency": 0 }),
+    JSON.stringify({ "write-concurrency": 2 }),
+    '{"unknown":true}',
+  ]) {
+    assert.equal(resolveWriteConcurrency("/skill", onlyConfig(text)), 5, text);
+  }
+});
+
+test("write-concurrency read faults propagate instead of falling back to the default", () => {
+  assert.throws(
+    () =>
+      resolveWriteConcurrency("/skill", (file) => {
+        if (file.endsWith("config.local.jsonc")) {
+          throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+        }
+
+        return onlyConfig(JSON.stringify(minimal))(file);
+      }),
+    /EACCES/u
+  );
 });
 
 // SECTION: Read delegates nativeSubagents opt-out

@@ -595,7 +595,7 @@ test("doctor lists sandbox removals only for dropped delegates excluding the hos
   }
 });
 
-test("doctor reports configured writeConcurrency defaulting to 1 when omitted or invalid", async () => {
+test("doctor reports configured writeConcurrency defaulting to 5 when omitted or invalid", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -650,11 +650,11 @@ test("doctor reports configured writeConcurrency defaulting to 1 when omitted or
       })
     );
     const omitted = await run();
-    assert.equal(omitted.writeConcurrency, 1);
+    assert.equal(omitted.writeConcurrency, 5);
 
     fs.writeFileSync(config, '{"unknown":true}');
     const invalid = await run();
-    assert.equal(invalid.writeConcurrency, 1);
+    assert.equal(invalid.writeConcurrency, 5);
   } finally {
     f.cleanup();
   }

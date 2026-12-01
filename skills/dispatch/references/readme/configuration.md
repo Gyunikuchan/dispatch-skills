@@ -11,7 +11,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | Setting | Needed for | What it controls |
 | --- | --- | --- |
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
-| `write-concurrency` | Optional | Maximum number of task writers active at once; defaults to `1` |
+| `write-concurrency` | Optional | Maximum number of active task writers and lane verifiers in one wave; defaults to `5` |
 | `read-delegates` | Questions and reviews | Provider targets and their model choices |
 | `write-subagents` | Required per platform in use | Native writer models available to each host platform |
 | `utility-subagents` | Required per platform in use | One native entry per platform for explorer and utility subagents, with `context-limit` (tokens) |
@@ -19,7 +19,7 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `read-commands` | Optional | Host read commands, such as a code-index query, that read delegates may run |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
-The `write-concurrency` value must be a positive safe integer; omission defaults to one.
+The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
 
 For example, a host agent running on Codex can use one configured read target and a native writer:
 
@@ -117,7 +117,7 @@ Use the strongest available model for the orchestrator, because cheap explorers 
   - Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. (When migrating older configs, rename the explorer table to `utility-subagents` and add `context-limit`.)
   - Independent topics can run in parallel, and the host agent can continue a subagent for a related follow-up ([routing](../../SKILL.md#routing)).
 
-- Set `"write-concurrency"` above `1` only when your host platform can support that many native writers. It is an admission limit, not a capacity check.
+- It bounds active task writers and lane verifiers in one wave. Lower `"write-concurrency"` below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
 - Set `"read-commands"` to host read-command prefixes, such as `["codegraph explore"]`, so read delegates can query a code index instead of reading many files. Name the read subcommand; a bare tool name also permits its write subcommands. List only commands that write at most their own cache or index: Claude delegates can still write in the working directory, even with `sandbox: true`. The host agent creates or refreshes the index before it launches delegates. Claude and Copilot add listed commands to their allowlist, except Copilot emits `shell(<entry>:*)` rules only for single-word entries and leaves multi-word entries to its approval judge; Codex, Antigravity and OpenCode do not apply `read-commands`.
 - Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. At each verb handoff with observations, the host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 

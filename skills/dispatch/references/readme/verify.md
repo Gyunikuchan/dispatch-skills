@@ -7,7 +7,7 @@ Use `/dispatch verify: <target>` to run deterministic checks and prove delivered
 ```mermaid
 flowchart TD
     Target(["🎯 Target or bound plan"]) --> Checks["✅ Layer 1: Deterministic checks<br/>(plan checks or repo test command)"]
-    Checks --> Runtime["🧪 Layer 2: Runtime verification<br/>(one verifier, or up to 4 lane verifiers at once, drive real behavior)"]
+    Checks --> Runtime["🧪 Layer 2: Runtime verification<br/>(one verifier, or up to `write-concurrency` lane verifiers at once, drive real behavior)"]
     Runtime --> Report["📋 verification/report.md<br/>(notes) + claims file<br/>(lanes: verification/&lt;cycle&gt;/lane-&lt;n&gt;/)"]
     Report --> Proof["🧾 Walkthrough Runtime Proof<br/>(claim table, screenshots, limits)"]
 ```
