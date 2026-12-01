@@ -811,12 +811,12 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
   )) {
     add({
       source: "H8",
-      category: "correctness",
+      category: "instruction-clarity",
       component,
       evidence: `${plural(items.length, "toolkit operation")} rejected (${tally(items.map(rejection))}).`,
-      impact: "Rejected operations can require another host turn.",
+      impact: "Each repeated refusal costs another host turn.",
       proposedFix:
-        "Return the allowed input shape and current preconditions with the rejection.",
+        "State the refused precondition at the step that calls the action, or return the allowed input and next action with the refusal.",
       sources: { recordKind: "toolkit refusals" },
     });
   }

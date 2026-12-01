@@ -615,18 +615,33 @@ test("elapsed waits and partial usage remain explicit", () => {
 test("H8 names the handling module of repeated rejections and ignores one-offs", () => {
   const verify = assertStructure(
     h8(rejections("check", "run", "invalid-input"))[0],
-    "correctness"
+    "instruction-clarity"
   );
 
   assert.equal(verify.component, "scripts/toolkit/check.ts");
+  assert.equal(verify.impact, "Each repeated refusal costs another host turn.");
+  assert.equal(
+    verify.proposedFix,
+    "State the refused precondition at the step that calls the action, or return the allowed input and next action with the refusal."
+  );
   assert.match(
     verify.evidence,
     /2 toolkit operations rejected \(check run: invalid-input ×2\)/u
   );
 
+  const pending = assertStructure(
+    h8(rejections("check", "run", "prerequisite-pending"))[0],
+    "instruction-clarity"
+  );
+
+  assert.match(
+    pending.evidence,
+    /2 toolkit operations rejected \(check run: prerequisite-pending ×2\)/u
+  );
+
   const unknown = assertStructure(
     h8(rejections("record", "append", "invalid-record"))[0],
-    "correctness"
+    "instruction-clarity"
   );
 
   assert.equal(unknown.component, "scripts/toolkit/cli.ts");
@@ -654,7 +669,7 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
 
     const finding = assertStructure(
       h8(rejections(tool, action, "invalid-input"))[0],
-      "correctness"
+      "instruction-clarity"
     );
 
     assert.notEqual(
@@ -894,6 +909,73 @@ test("diagnostics report: renders per-model token rows across launch states", ()
   assert.doesNotMatch(multi, /\(configured\)/u);
 });
 
+test("retro rejection reasons name each rejected item", () => {
+  const attributed = retroObservations([
+    observation({ id: "ok" }),
+    observation({ id: "ok" }),
+    observation({ id: "bad id" }),
+    observation({ id: "readme", component: "README.md" }),
+    observation({ id: "vibes", category: "vibes" }),
+    observation({ id: "empty-text", evidence: "" }),
+    // A duplicate id is attributed before its unknown component.
+    observation({ id: "ok", component: "README.md" }),
+    // An unknown category is attributed before its empty text.
+    observation({ id: "fine", category: "vibes", evidence: "" }),
+  ]);
+
+  assert.deepEqual(attributed.rejectedBy, {
+    "invalid id": 1,
+    "duplicate id": 2,
+    "unknown component": 1,
+    "unknown category": 2,
+    "invalid text": 1,
+  });
+  assert.equal(
+    Object.values(attributed.rejectedBy).reduce((sum, n) => sum + n, 0),
+    attributed.rejected
+  );
+
+  const overCap = retroObservations(
+    Array.from({ length: 21 }, (_, i) => observation({ id: `o${i + 1}` }))
+  );
+
+  assert.deepEqual(overCap.rejectedBy, { "over cap": 1 });
+  assert.equal(overCap.rejected, 1);
+
+  assert.deepEqual(retroObservations("bad").rejectedBy, {});
+  assert.deepEqual(retroObservations([observation({})]).rejectedBy, {});
+
+  const rejectionLine = (observations: unknown[]) =>
+    renderDiagnostics([facts({ observations })])
+      .text.split("\n")
+      .find((line) => line.startsWith("- Host retro:"));
+
+  assert.equal(
+    rejectionLine([
+      observation({ id: "ok" }),
+      observation({ id: "ok" }),
+      observation({ id: "other", component: "README.md" }),
+    ]),
+    "- Host retro: collected · 1 accepted · 2 rejected (duplicate id 1, unknown component 1)"
+  );
+  assert.equal(
+    rejectionLine([observation({ id: "ok" })]),
+    "- Host retro: collected · 1 accepted · 0 rejected"
+  );
+
+  const twoRuns = renderDiagnostics([
+    facts({
+      observations: [observation({ id: "a" }), observation({ id: "a" })],
+    }),
+    facts({ observations: [observation({ id: "b", component: "README.md" })] }),
+  ]).text;
+
+  assert.match(
+    twoRuns,
+    /- Host retro: collected · 1 accepted · 2 rejected \(duplicate id 1, unknown component 1\)/u
+  );
+});
+
 test("retro observations: validates ids, components, categories, content, and size", () => {
   const ids = Array.from({ length: 21 }, (_, i) => `o${i + 1}`);
   const result = retroObservations(ids.map((id) => observation({ id })));
@@ -906,6 +988,7 @@ test("retro observations: validates ids, components, categories, content, and si
     state: "empty",
     values: [],
     rejected: 0,
+    rejectedBy: {},
   });
 
   for (const component of [
@@ -917,7 +1000,12 @@ test("retro observations: validates ids, components, categories, content, and si
   ]) {
     assert.deepEqual(
       retroObservations([observation({ component })]),
-      { state: "collected", values: [], rejected: 1 },
+      {
+        state: "collected",
+        values: [],
+        rejected: 1,
+        rejectedBy: { "unknown component": 1 },
+      },
       component
     );
   }

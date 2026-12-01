@@ -390,6 +390,59 @@ export interface RetroObservation {
   proposedFix: string;
 }
 
+/** Retro gate rejection reasons, in the order the Summary lists them. */
+export const RETRO_REJECTIONS = [
+  "over cap",
+  "invalid id",
+  "duplicate id",
+  "unknown component",
+  "unknown category",
+  "invalid text",
+] as const;
+
+export type RetroRejection = (typeof RETRO_REJECTIONS)[number];
+
+/**
+ * Refusals a host could have avoided by checking a documented precondition before the call: the
+ * refusal-reason set for capture and H8. Waits, faults, work outcomes and user-gate stops are excluded.
+ * A reason outside this set is not counted; the set is maintained by hand, not checked for completeness.
+ */
+export const REFUSED_REQUESTS: ReadonlySet<string> = new Set([
+  // Input
+  "invalid-input",
+  "invalid-record",
+  "invalid-review-fix",
+  "usage",
+  "key-conflict",
+  "missing-key",
+  "test-cleanup-empty",
+  // Record authority
+  "approval-stale",
+  "user-only",
+  // Call order
+  "out-of-scope",
+  "review-required",
+  "checks-required",
+  "verification-required",
+  "unrecorded-change",
+  "wrong-task",
+  "no-open-launch",
+  "no-candidate",
+  "no-pending-integration",
+  "no-integration",
+  "prerequisite-pending",
+  "sync-review-required",
+  "test-cleanup-evidence-required",
+  "test-cleanup-paths-unchanged",
+  "test-cleanup-removed",
+  "caller-dirty",
+  "caller-moved",
+  "staged-changes",
+  "stale-worktree",
+  "writer-open",
+  "missing-worktree",
+]);
+
 /** The record a heuristic reads with no report row: toolkit refusals (H8) and writer launches (H9). */
 export type RecordKind = "toolkit refusals" | "writer launches";
 
@@ -429,12 +482,12 @@ export interface Finding {
   cost?: Cost | null;
 }
 
-// NOTE: 1640 leaves room for the grounding token-source rule in references/diagnostics.md.
+// NOTE: 1886 is the measured CRLF size of references/diagnostics.md with the instruction-clarity triggers, contradiction rule and category themes.
 export const DIAGNOSTIC_LIMITS = {
   observations: 20,
   fieldBytes: 512,
   reportBytes: 131_072,
-  instructionBytes: 1640,
+  instructionBytes: 1886,
 } as const;
 
 // NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.

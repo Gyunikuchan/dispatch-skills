@@ -40,6 +40,7 @@ import {
   DASH,
   DIAGNOSTIC_LIMITS,
   PHASE_NAMES,
+  REFUSED_REQUESTS,
 } from "./diagnostics-types.ts";
 import type {
   Category,
@@ -48,6 +49,7 @@ import type {
   ModelUsage,
   RecoveryExecution,
   RetroObservation,
+  RetroRejection,
   RunFacts,
   Usage,
 } from "./diagnostics-types.ts";
@@ -118,7 +120,7 @@ const match = (re: RegExp) => (v: unknown) =>
 
 const responseAgent = match(/^(?:host|subagent)-(?:[1-9]|[12][0-9]|3[0-2])$/u);
 const slotLabel = match(/^[A-Za-z0-9_.-]{1,40}(?:\[\d{1,3}\])?$/u);
-const token = match(/^[a-z][a-z0-9-]{0,39}$/u);
+export const token = match(/^[a-z][a-z0-9-]{0,39}$/u);
 const phaseKey = match(/^[a-z0-9][a-z0-9/._-]{0,127}$/u);
 
 const modelNameOf = (v: string) => {
@@ -563,16 +565,29 @@ export const measured = (i: InvocationFacts) =>
 
 // SECTION: Gates
 
-/** Gates host retro items: at most `DIAGNOSTIC_LIMITS.observations`, valid id, dispatch-owned component, known category, bounded locator-free text. */
+/** Gates host retro items: at most `DIAGNOSTIC_LIMITS.observations`, valid id, dispatch-owned component, known category, bounded locator-free text. Each rejection counts once under the first rule it breaks. */
 
 export const retroObservations = (value: unknown) => {
+  const rejectedBy: Partial<Record<RetroRejection, number>> = {};
+
   if (!Array.isArray(value)) {
-    return { state: "invalid", values: [], rejected: 0 };
+    return { state: "invalid", values: [], rejected: 0, rejectedBy };
   }
 
   const items = list(value);
   const values: RetroObservation[] = [];
-  let rejected = Math.max(0, items.length - DIAGNOSTIC_LIMITS.observations);
+  let rejected = 0;
+
+  const reject = (reason: RetroRejection, n = 1) => {
+    rejected += n;
+    rejectedBy[reason] = (rejectedBy[reason] ?? 0) + n;
+  };
+
+  const overCap = items.length - DIAGNOSTIC_LIMITS.observations;
+
+  if (overCap > 0) {
+    reject("over cap", overCap);
+  }
 
   for (const item of items.slice(0, DIAGNOSTIC_LIMITS.observations)) {
     const row = record(item) ? item : {};
@@ -583,23 +598,31 @@ export const retroObservations = (value: unknown) => {
     const impact = safeText(row["impact"]);
     const proposedFix = safeText(row["proposedFix"]);
 
-    if (
-      id === undefined ||
-      values.some((v) => v.id === id) ||
-      component === undefined ||
-      category === undefined ||
+    if (id === undefined) {
+      reject("invalid id");
+    } else if (values.some((v) => v.id === id)) {
+      reject("duplicate id");
+    } else if (component === undefined) {
+      reject("unknown component");
+    } else if (category === undefined) {
+      reject("unknown category");
+    } else if (
       evidence === undefined ||
       impact === undefined ||
       proposedFix === undefined
     ) {
-      rejected += 1;
-      continue;
+      reject("invalid text");
+    } else {
+      values.push({ id, component, category, evidence, impact, proposedFix });
     }
-
-    values.push({ id, component, category, evidence, impact, proposedFix });
   }
 
-  return { state: items.length ? "collected" : "empty", values, rejected };
+  return {
+    state: items.length ? "collected" : "empty",
+    values,
+    rejected,
+    rejectedBy,
+  };
 };
 
 const pricingKeyOk = (key: string) =>
@@ -1413,18 +1436,14 @@ const sanitizeRejectedToolsOf = (value: unknown) =>
         .slice(0, 1000)
         .filter(record)
         .flatMap((v) => {
-          const cls = [
-            "invalid-input",
-            "invalid-record",
-            "approval-stale",
-            "key-conflict",
-            "user-only",
-          ].find((x) => x === v["cls"]);
-
+          const cls = token(v["cls"]);
           const tool = token(v["tool"]);
           const action = token(v["action"]);
 
-          return cls !== undefined && tool !== undefined && action !== undefined
+          return cls !== undefined &&
+            REFUSED_REQUESTS.has(cls) &&
+            tool !== undefined &&
+            action !== undefined
             ? [{ tool, action, cls }]
             : [];
         })

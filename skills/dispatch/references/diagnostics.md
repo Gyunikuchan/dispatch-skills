@@ -1,13 +1,17 @@
 # Diagnostics
 
-If enabled, at each verb's final handoff, merge your terse notes into the JSON array at `<session>/.state/retro.json` yourself (unique ids, max 20 defects); investigating logs/chat follows the [context guard](../SKILL.md#context-guard) and may use a research explorer. Without notes, add nothing; if no file, write `[]`. Then run `diagnostics render` ([cost and recovery](toolkit.md#diagnostics-render)). `[]` is valid empty; missing, unreadable, malformed or non-array input is uncollected.
+If enabled, at each verb's final handoff, merge your terse notes into the JSON array at `<session>/.state/retro.json` yourself (unique ids, max 20 defects). Without notes, add nothing; if no file, write `[]`. Then run `diagnostics render` ([cost and recovery](toolkit.md#diagnostics-render)). `[]` is valid empty; missing, unreadable, malformed or non-array input is uncollected.
 
 Item: `{id,component,category,evidence,impact,proposedFix}`.
 
 - `id`: 1-48 A-Za-z0-9_- chars.
 - `component`: skill-relative file.
-- `category`: `correctness`, `token-economy`, `speed`, `review-convergence`, `instruction-clarity`, `information-access`.
+- `category`: `correctness`, `token-economy`, `speed`, `review-convergence`, `instruction-clarity`, `information-access`. Themes: recovery, handoff, workflow-order to `correctness`; tool friction to `instruction-clarity`.
 - `evidence`, `impact`, `proposedFix`: one line each, at most 512 bytes.
+
+`instruction-clarity`: two Dispatch rules conflict; wording forced a guess; stale or dangling reference; missing step; misleading refusal or hint text.
+
+Contradiction: `component` is one rule home; `evidence` cites the other as skill-relative file and heading. Quote no rule text.
 
 Grounding-phase retro item, shown in the `### Grounding` table:
 

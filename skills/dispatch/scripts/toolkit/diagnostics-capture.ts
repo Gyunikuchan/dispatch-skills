@@ -20,7 +20,8 @@ import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import type { Invocation } from "../providers/types.ts";
 import type { CliDeps, HandlerResult } from "./cli.ts";
-import { recoveryRef } from "./domain/diagnostics-gates.ts";
+import { recoveryRef, token } from "./domain/diagnostics-gates.ts";
+import { REFUSED_REQUESTS } from "./domain/diagnostics-types.ts";
 import { normalizeUsage, sanitizeFacts } from "./domain/diagnostics.ts";
 import type { RunFacts } from "./domain/diagnostics.ts";
 import { containedSessionPath } from "./ledger.ts";
@@ -697,18 +698,10 @@ export const observeTool = (
             }
           }
 
-          const rejection = outcome.ok ? "" : (outcome.reason ?? "");
+          const refusal = outcome.ok ? undefined : token(outcome.reason);
 
-          if (
-            [
-              "invalid-input",
-              "invalid-record",
-              "approval-stale",
-              "key-conflict",
-              "user-only",
-            ].includes(rejection)
-          ) {
-            facts.rejectedTools = [{ tool, action, cls: rejection }];
+          if (refusal !== undefined && REFUSED_REQUESTS.has(refusal)) {
+            facts.rejectedTools = [{ tool, action, cls: refusal }];
           }
 
           persist();

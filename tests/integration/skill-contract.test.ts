@@ -3497,7 +3497,7 @@ test("each preserved rule has one canonical home; review fix procedure and light
   assert.match(config, /Claude and Copilot[^\n]*allowlist/iu);
   assert.doesNotMatch(config, /Only Claude has a command allowlist/u);
 
-  // Diagnostics explorer use: readme/concepts.md matches diagnostics.md.
+  // Diagnostics explorer use: readme/concepts.md states the host may use a research explorer for retro log investigation.
   const concepts = ref("readme/concepts.md");
   assert.match(concepts, /research explorer/iu);
   assert.doesNotMatch(concepts, /launches no subagent for it/u);

@@ -43,6 +43,7 @@ import {
   isSessionDelegate,
   LIST_CAPS,
   NA,
+  RETRO_REJECTIONS,
 } from "./diagnostics-types.ts";
 import type {
   AgentRow,
@@ -4045,6 +4046,12 @@ export const renderDiagnostics = (
 
   const collected = retro.filter((r) => r !== undefined);
 
+  const retroRejections = RETRO_REJECTIONS.flatMap((reason) => {
+    const count = sum(collected.map((r) => r.rejectedBy[reason])) ?? 0;
+
+    return count > 0 ? [`${reason} ${count}`] : [];
+  });
+
   const hosts = [
     ...new Set(
       runs.flatMap((run) => {
@@ -4130,7 +4137,7 @@ export const renderDiagnostics = (
     hasHostRows
       ? "- Full conversation totals: host/subagent cover current host thread in window; other threads, full collection, and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
-    `- Host retro: ${retroStates} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected`,
+    `- Host retro: ${retroStates} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
     `- Collection health: ${collectionState} · corrupt ${num(sum(runs.map((r) => r.collection?.corrupt)))} · unreadable ${num(sum(runs.map((r) => r.collection?.unreadable)))} · incomplete ${num(sum(runs.map((r) => r.collection?.incomplete)))} · storage-failed ${num(sum(runs.map((r) => r.collection?.storageFailed)))}`,
   ];
 

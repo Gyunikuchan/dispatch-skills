@@ -190,3 +190,27 @@ test("diagnostics code and docs hold no removed report label", () => {
     assert.doesNotMatch(text, removed, name);
   }
 });
+
+test("retro guidance defines instruction-clarity triggers", () => {
+  const instruction = read("references/diagnostics.md");
+
+  for (const trigger of [
+    /two Dispatch rules conflict/u,
+    /wording forced a guess/u,
+    /stale or dangling reference/u,
+    /missing step/u,
+    /misleading refusal or hint text/u,
+  ]) {
+    assert.match(instruction, trigger);
+  }
+
+  assert.match(
+    instruction,
+    /`component` is one rule home; `evidence` cites the other as skill-relative file and heading\. Quote no rule text\./u
+  );
+  assert.match(
+    instruction,
+    /recovery, handoff, workflow-order[^\n]*`correctness`/u
+  );
+  assert.match(instruction, /tool friction[^\n]*`instruction-clarity`/u);
+});

@@ -1708,6 +1708,68 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
   }
 });
 
+test("refusal capture keeps refused-request reasons only", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":true}');
+    f.deps.skillRoot = skill;
+
+    const kept = ["out-of-scope", "prerequisite-pending", "caller-moved"];
+
+    const dropped = [
+      "missing-confirmation",
+      "no-changes",
+      "integration-pending",
+      "fault",
+      "Not A Token",
+    ];
+
+    for (const reason of [...kept, ...dropped]) {
+      defined(observeTool(f.session, "ask", "run", undefined, f.deps)).finish({
+        ok: false,
+        exit: 2,
+        reason,
+        summary: "private",
+        value: null,
+      });
+    }
+
+    const directory = path.join(f.session, ".state", "diagnostics");
+
+    const captured = fs
+      .readdirSync(directory)
+      .map((file) => readCapture(path.join(directory, file)));
+
+    const capturedReasons = captured.flatMap((capture) =>
+      Array.isArray(capture["rejectedTools"])
+        ? capture["rejectedTools"].flatMap((row) =>
+            isRecord(row) && typeof row["cls"] === "string" ? [row["cls"]] : []
+          )
+        : []
+    );
+
+    assert.deepEqual(capturedReasons.toSorted(), kept.toSorted());
+
+    const sanitized = sanitizeFacts({
+      rejectedTools: [...kept, ...dropped].map((cls) => ({
+        tool: "ask",
+        action: "run",
+        cls,
+      })),
+    }).rejectedTools;
+
+    assert.deepEqual(
+      sanitized,
+      kept.map((cls) => ({ tool: "ask", action: "run", cls }))
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("session diagnostics include producer rounds, invocations, and gated retro findings", () => {
   const fixture = sessionFixture({ memory: true });
   const empty = sessionFixture({ memory: true });
