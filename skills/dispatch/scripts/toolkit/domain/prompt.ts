@@ -133,6 +133,8 @@ export const settledSection = (
 export interface InterRound {
   diff: string;
   accepted: readonly { id: string; locus: string }[];
+  /** Round-2+ lookup lines from the shared builder; only a full review prompt renders them. */
+  packet?: readonly string[];
 }
 
 const acceptedLines = (accepted: readonly { id: string; locus: string }[]) =>
@@ -143,9 +145,11 @@ const acceptedLines = (accepted: readonly { id: string; locus: string }[]) =>
       ]
     : ["No accepted findings since the previous round."];
 
-/** The section's text serves both prompt builders; the compact confirmation prompt has no template to carry it. */
+/** The section's text serves both prompt builders; the compact confirmation prompt has no template to carry it. A full review prompt already lists accepted findings under Settled, so it carries the packet instead. */
 export const interRoundSection = (info: InterRound, includeAccepted = true) => {
-  const list = includeAccepted ? acceptedLines(info.accepted) : [];
+  const list = includeAccepted
+    ? acceptedLines(info.accepted)
+    : (info.packet ?? []);
 
   return [
     "### Since the previous round",

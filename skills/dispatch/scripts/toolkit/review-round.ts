@@ -42,6 +42,7 @@ import {
   stepBackMark,
 } from "./findings.ts";
 import type { Finalized, FindingsValue, RoundCauseScope } from "./findings.ts";
+import { inputDiff, reviewerPacket } from "./fix-review-lite.ts";
 import { git, gitPaths } from "./git.ts";
 import {
   currentRuntimeVerification,
@@ -95,6 +96,7 @@ import type { BlockedState } from "./review-notices.ts";
 import {
   INTEGRATION_REVIEW,
   baseOf,
+  canonical,
   headOf,
   label,
   readStoredJson,
@@ -683,9 +685,9 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const interRoundDiff = async (
     captured: Capture,
     confirmationOnlyRound: boolean
-  ) => {
+  ): Promise<{ text: string; patch?: string }> => {
     if (confirmationOnlyRound) {
-      return UNCHANGED_TARGET;
+      return { text: UNCHANGED_TARGET };
     }
 
     try {
@@ -694,47 +696,44 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       );
 
       if (!previous) {
-        return "unavailable.";
+        return { text: "unavailable." };
       }
 
       if (kind === "code") {
-        return label(previous.target) === label(captured.target)
-          ? UNCHANGED_TARGET
-          : `\`git diff ${label(previous.target)} ${label(captured.target)}\``;
+        return {
+          text:
+            label(previous.target) === label(captured.target)
+              ? UNCHANGED_TARGET
+              : `\`git diff ${label(previous.target)} ${label(captured.target)}\``,
+        };
       }
 
       const before = reviewerInputPath(directory, n - 1);
       const after = reviewerInputPath(directory, n);
 
       if (!fs.existsSync(before) || !fs.existsSync(after)) {
-        return "unavailable.";
+        return { text: "unavailable." };
       }
 
       if (fs.readFileSync(before).equals(fs.readFileSync(after))) {
-        return UNCHANGED_TEXT;
+        return { text: UNCHANGED_TEXT };
       }
 
-      const result = await git(deps, directory, [
-        "diff",
-        "--no-index",
-        "--no-color",
-        "--no-ext-diff",
-        "--",
-        before,
-        after,
-      ]);
+      const result = await inputDiff(deps, directory, before, after);
 
-      // --no-index also exits 1 on an inaccessible path, so exit 1 needs output.
-      if (result.exit !== 1 || !result.stdout) {
-        return "unavailable.";
+      if (!result.ok || !result.changed) {
+        return { text: "unavailable." };
       }
 
       const file = path.resolve(dir, "inter-round.diff");
       fs.writeFileSync(file, result.stdout);
 
-      return `\`${file}\` (unified diff of the governed text)`;
+      return {
+        text: `\`${file}\` (unified diff of the governed text)`,
+        patch: result.stdout,
+      };
     } catch {
-      return "unavailable.";
+      return { text: "unavailable." };
     }
   };
 
@@ -956,9 +955,29 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     }
 
     if (n > 1) {
+      const since = await interRoundDiff(captured, confirmationOnlyRound);
+      const accepted = acceptedSinceReview();
+      const ids = new Set(accepted.map((entry) => entry.id));
+
+      // A confirmation-only round renders no packet, so it builds none.
+      const packet = confirmationOnlyRound
+        ? []
+        : await reviewerPacket({
+            deps,
+            root: canonical(manifest.repositoryRoot),
+            session,
+            patch: since.patch,
+            fold: foldLedger(session),
+            review,
+            findings: prior.flatMap((entry) =>
+              entry.findings.filter((finding) => ids.has(finding.id))
+            ),
+          });
+
       value.interRound = {
-        diff: await interRoundDiff(captured, confirmationOnlyRound),
-        accepted: acceptedSinceReview(),
+        diff: since.text,
+        accepted,
+        ...(packet.length > 0 && { packet }),
       };
     }
 

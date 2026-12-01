@@ -76,6 +76,11 @@ export const blockedEntry = (
   raw: string
 ): BlockedAttempt => ({ provider, model, ...failureReasonEvidence(raw) });
 
+export const blockedEntryOf = (
+  voice: { provider: string; model?: string | readonly string[] },
+  raw: string
+) => blockedEntry(voice.provider, firstModelOf(voice), raw);
+
 // Display form of a failure reason: reported BLOCKED evidence wins, the
 // protocol marker recovers its raw text, anything else keeps its wording.
 const blockedDisplayOf = (reason: string, evidence?: BlockedAttempt[]) => {
@@ -356,6 +361,23 @@ export const nativeVoice = (
     return pending;
   };
 
+  // Validation event for a native reply, attributed to the voice that launched.
+  const emitNativeValidation = (
+    slot: RosterSlot,
+    native: Parameters<typeof attemptOf>[1],
+    checked: Validation
+  ) => {
+    emit(attemptOf(slot, native), {
+      kind: "validation",
+      surface: "native",
+      outcome: checked.ok ? "ok" : checked.cls,
+    });
+  };
+
+  // A launched native reserve stays unsaved (its reply is consumed later); any other launched outcome is saved.
+  const saveLaunched = async (slot: RosterSlot, launched: SlotOutcome) =>
+    launched.state === "native" ? launched : await saveLogical(slot, launched);
+
   // One fallback transition for a saved native attempt, in this order:
   // (1) atomic slot file write with cliFallback, the native error and merged
   // blocked evidence; (2) rename any reply to .invalid-<n>; (3) run the
@@ -409,9 +431,7 @@ export const nativeVoice = (
         const launched = await takeReserveWithFreshPrompt(logical, failed);
 
         if (launched) {
-          return launched.state === "native"
-            ? launched
-            : await saveLogical(logical, launched);
+          return await saveLaunched(logical, launched);
         }
       }
 
@@ -447,9 +467,7 @@ export const nativeVoice = (
         const launched = await takeReserve(logical, cliOutcome, baseFile);
 
         if (launched) {
-          return launched.state === "native"
-            ? launched
-            : await saveLogical(logical, launched);
+          return await saveLaunched(logical, launched);
         }
       }
     }
@@ -763,9 +781,7 @@ export const nativeVoice = (
       const launched = await takeReserveWithFreshPrompt(slot, failed);
 
       if (launched) {
-        return launched.state === "native"
-          ? launched
-          : await saveLogical(slot, launched);
+        return await saveLaunched(slot, launched);
       }
     }
 
@@ -800,13 +816,15 @@ export const nativeVoice = (
     return done;
   };
 
-  const prepareHostBlocked = (
+  // Settles a host-blocked native attempt: a launched reserve replaces the
+  // failed outcome, and only a launched non-native outcome is saved here.
+  const settleHostBlocked = async (
     slot: RosterSlot,
     native: Extract<SlotOutcome, { state: "native" }>,
     raw: string,
     voice: Parameters<Emit>[0]
-  ) => {
-    const entry = blockedEntry(native.provider, firstModelOf(native), raw);
+  ): Promise<SlotOutcome> => {
+    const entry = blockedEntryOf(native, raw);
     emit(voice, { kind: "validation", surface: "native", outcome: "blocked" });
     emit(voice, { kind: "native", state: "failed", replay: true });
     invalidateReply(native.replyPath);
@@ -824,10 +842,16 @@ export const nativeVoice = (
       native.attempt.split("#")[0] !== slot.slot ||
       !reserveAllowed(slot.slot, failed.cls)
     ) {
-      return { failed };
+      return await saveLogical(slot, failed);
     }
 
-    return { failed, reserve: takeReserveWithFreshPrompt(slot, failed) };
+    const launched = await takeReserveWithFreshPrompt(slot, failed);
+
+    if (launched) {
+      return await saveLaunched(slot, launched);
+    }
+
+    return await saveLogical(slot, failed);
   };
 
   return {
@@ -845,6 +869,7 @@ export const nativeVoice = (
     takeReserve,
     saveReportFailure,
     saveDoneFromNative,
-    prepareHostBlocked,
+    settleHostBlocked,
+    emitNativeValidation,
   };
 };

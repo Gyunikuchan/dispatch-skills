@@ -205,13 +205,20 @@ export const cliVoice = (
     logicalSlot: string,
     promptPath: string
   ): Promise<SlotOutcome> => {
+    const failed = (
+      cls: Extract<SlotOutcome, { state: "failed" }>["cls"],
+      reason: string,
+      attempts: BlockedAttempt[] = []
+    ): SlotOutcome => ({
+      slot: physical.slot,
+      state: "failed",
+      cls,
+      reason,
+      ...(attempts.length && { blocked: attempts }),
+    });
+
     if (!isProviderId(physical.provider)) {
-      return {
-        slot: physical.slot,
-        state: "failed",
-        cls: "config",
-        reason: `Unknown provider ${physical.provider}`,
-      };
+      return failed("config", `Unknown provider ${physical.provider}`);
     }
 
     const { provider } = physical;
@@ -228,12 +235,7 @@ export const cliVoice = (
     }
 
     if (!modes.length) {
-      return {
-        slot: physical.slot,
-        state: "failed",
-        cls: "not-found",
-        reason: `No launchable ${provider} binary`,
-      };
+      return failed("not-found", `No launchable ${provider} binary`);
     }
 
     let blocked: BlockedAttempt[] = [];
@@ -498,12 +500,7 @@ export const cliVoice = (
     );
 
     if (breakerOpen) {
-      return {
-        slot: physical.slot,
-        state: "failed",
-        cls: "empty-output",
-        reason: "empty-output-breaker",
-      };
+      return failed("empty-output", "empty-output-breaker");
     }
 
     // Each settled attempt group counts once: empty-output extends the streak, any other outcome resets it. Store faults fail open.
@@ -521,13 +518,7 @@ export const cliVoice = (
       const remaining = voiceDeadline - deps.clock();
 
       if (remaining <= 0) {
-        return {
-          slot: physical.slot,
-          state: "failed",
-          cls: "timeout",
-          reason: "Fan-out deadline passed",
-          ...(blocked.length && { blocked }),
-        };
+        return failed("timeout", "Fan-out deadline passed", blocked);
       }
 
       const model = models[position.model] ?? null;
@@ -882,13 +873,7 @@ export const cliVoice = (
         continue;
       }
 
-      return {
-        slot: physical.slot,
-        state: "failed",
-        cls: failure.cls,
-        reason: failure.reason,
-        ...(blocked.length && { blocked }),
-      };
+      return failed(failure.cls, failure.reason, blocked);
     }
   };
 

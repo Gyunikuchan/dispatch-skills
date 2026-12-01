@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
 import {
   appendRecord,
   appendRecords,
@@ -12,7 +13,10 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { clipBytes } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defined } from "../../helpers/guards.ts";
-import { fixture } from "../../helpers/review-fixture.ts";
+import {
+  fixture,
+  report as findingsReport,
+} from "../../helpers/review-fixture.ts";
 import {
   jsonObject,
   listOf,
@@ -1007,6 +1011,107 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
   }
 });
 
+const diffCiting = (cited: string) =>
+  `${[
+    "--- a/work.plan.md",
+    "+++ b/work.plan.md",
+    "@@ -1 +1,2 @@",
+    " # Work",
+    `+Cites \`${cited}\`.`,
+  ].join("\n")}\n`;
+
+const gitRuns = (result: GitResult | Error) => async () => {
+  await Promise.resolve();
+
+  if (result instanceof Error) {
+    throw result;
+  }
+
+  return result;
+};
+
+test("fix-review-lite consumer search: an unrenderable exclude from one diff never reaches the brief of a later diff", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "{{x}}/a.md");
+    put(f, "skills/writer.ts");
+    let current = diffCiting("{{x}}/a.md:1");
+
+    gitStub(f, ["{{x}}/a.md", "skills/writer.ts"], () => ({
+      exit: 1,
+      stdout: current,
+      stderr: "",
+    }));
+    const first = await brief(f);
+    assert.equal(first.exit, 0);
+    assert.ok(first.text.includes('":(exclude,glob)??x??/a.md"'));
+
+    current = diffCiting("skills/writer.ts:1");
+    fs.appendFileSync(f.plan, "\nAnother edit.\n");
+    const second = await brief(f);
+    assert.equal(second.exit, 0);
+    assert.ok(second.text.includes("`skills/writer.ts:1`"));
+    assert.ok(!second.text.includes("??x??"));
+    assert.ok(!second.text.includes("unrenderable name"));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("input diff: a Git failure comes back as a result and never throws", async () => {
+  const f = await fixture();
+
+  const inputs = [
+    {
+      name: "exit 0 is unchanged",
+      result: { exit: 0, stdout: "", stderr: "" },
+      expected: { ok: true, changed: false, stdout: "" },
+    },
+    {
+      name: "exit 1 with output is changed",
+      result: { exit: 1, stdout: DIFF, stderr: "" },
+      expected: { ok: true, changed: true, stdout: DIFF },
+    },
+    {
+      name: "exit 1 without output reports the Git exit",
+      result: { exit: 1, stdout: "", stderr: "" },
+      expected: { ok: false, reason: "git diff exited 1" },
+    },
+    {
+      name: "another exit reports stderr",
+      result: { exit: 128, stdout: "", stderr: "fatal: bad path" },
+      expected: { ok: false, reason: "fatal: bad path" },
+    },
+    {
+      name: "a spawn failure reports its message",
+      result: new Error("spawn git ENOENT"),
+      expected: { ok: false, reason: "spawn git ENOENT" },
+    },
+  ];
+
+  try {
+    const results = await Promise.all(
+      inputs.map(
+        async ({ result }) =>
+          await inputDiff(
+            { ...f.deps, run: gitRuns(result) },
+            f.root,
+            "before.md",
+            "after.md"
+          )
+      )
+    );
+
+    for (const [index, { name, expected }] of inputs.entries()) {
+      assert.deepEqual(results[index], expected, name);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("fix-review-lite citations: a leading ./ normalizes to the repository path, so one citation is kept once", async () => {
   const f = await fixture();
 
@@ -1708,6 +1813,79 @@ test("fix-review-lite repeat: a repeat after a further edit diffs from the same 
       defined(first.value)["noteKey"],
       defined(second.value)["noteKey"]
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite verification: an accepted MUST renders, launches the utility explorer and carries its question on a first, repeat and later-batch render", async () => {
+  const f = await fixture();
+
+  try {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () =>
+      Promise.resolve({
+        outcome: {
+          status: "ok",
+          text: findingsReport("§ Work", "Writes are lost", "MUST"),
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      });
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const launched: [string, string][] = [];
+
+    f.deps.launch = (role, file) => {
+      launched.push([role, file]);
+    };
+
+    const renders = [];
+    renders.push(await brief(f));
+    fs.appendFileSync(f.plan, "\nAnother edit.\n");
+    renders.push(await brief(f));
+    const { noteKey } = defined(renders[1]?.value);
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "note",
+        by: "orchestrator",
+        key: narrow(noteKey, textCheck),
+        data: { text: "Checked" },
+      },
+      f.deps
+    );
+
+    renders.push(await brief(f));
+
+    assert.deepEqual(
+      renders.map(({ exit }) => exit),
+      [0, 0, 0]
+    );
+
+    assert.equal(
+      defined(renders[0]?.value)["noteKey"],
+      defined(renders[1]?.value)["noteKey"]
+    );
+
+    assert.match(
+      narrow(defined(renders[2]?.value)["noteKey"], textCheck),
+      /:2$/u
+    );
+    assert.deepEqual(
+      launched,
+      renders.map(({ value }) => [
+        "utility",
+        narrow(defined(value)["briefPath"], textCheck),
+      ])
+    );
+
+    for (const { text } of renders) {
+      assert.ok(text.includes("- R1-F001 MUST § Work: Writes are lost"));
+    }
   } finally {
     f.cleanup();
   }

@@ -38,7 +38,11 @@ const roundCheck = withFields({
   roster: listOf(withFields({ slot: text, reserve: flag })),
   rulingSnapshot: optional(text),
   interRound: optional(
-    withFields({ diff: text, accepted: listOf(jsonObject) })
+    withFields({
+      diff: text,
+      accepted: listOf(jsonObject),
+      packet: optional(listOf(text)),
+    })
   ),
 });
 
@@ -251,6 +255,76 @@ test("roster: an accepted MUST past the round cap keeps every target", async () 
     assert.deepEqual(targetSlots(readRound(f, 3)), everyTarget);
   } finally {
     f.cleanup();
+  }
+});
+
+test("roster: a Round-2 accepted SHOULD below cap1 keeps every target", async () => {
+  // Round 2 raises and accepts a SHOULD; only the saved cap decides whether Round 3 runs.
+  for (const cap of [3, 2]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      const file = path.join(f.deps.skillRoot, "config.jsonc");
+      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+      const config = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      config.phases["plan-review"].rounds.medium = cap;
+      fs.writeFileSync(file, JSON.stringify(config));
+      let step = 0;
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve({
+          outcome: {
+            status: "ok",
+            text: report("§ Work", `Defect ${step}`, "SHOULD"),
+            resume: null,
+            sessionId: null,
+          },
+          invocations: [],
+        });
+
+      for (step = 1; step <= 2; step += 1) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const ran = await f.call();
+
+        assert.equal(ran.exit, 0);
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await f.add("ruling", {
+          subject: `review:plan-work.plan:R${step}-F001`,
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Resolution",
+        });
+        fs.appendFileSync(
+          f.plan,
+          `
+## Fix ${step}
+Changed.
+`
+        );
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const third = await f.call();
+
+      if (cap === 3) {
+        assert.equal(third.exit, 0);
+
+        assert.deepEqual(
+          targetSlots(readRound(f, 3)),
+          targetSlots(readRound(f, 1))
+        );
+
+        assert.match(readRound(f, 3).scope, /^Re-review round 3 \(full\)/u);
+      } else {
+        assert.equal(third.exit, 4);
+        assert.equal(third.output.reason, "round-cap");
+      }
+    } finally {
+      f.cleanup();
+    }
   }
 });
 
@@ -986,6 +1060,8 @@ const UNCHANGED_TEXT =
 
 const NO_ACCEPTED = "No accepted findings since the previous round.";
 
+const FIX_HEADER = "Accepted-fix choices since the previous review:";
+
 const diffGit = (f: RoundFixture, result: { exit: number; stdout: string }) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.run = (argv) =>
@@ -1100,6 +1176,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
     assert.deepEqual(readRound(f, 2).interRound, {
       diff,
       accepted: [{ id: "R1-F001", locus: "§ Work" }],
+      packet: [FIX_HEADER, "- R1-F001\n  - Fix choice: proposed"],
     });
     assert.equal(readRound(f, 1).interRound, undefined);
   } finally {
@@ -1150,6 +1227,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       assert.deepEqual(roundOf(2).interRound, {
         diff: "`git diff feature-1 feature-2`",
         accepted: [{ id: "R1-F001", locus: "src/a.ts:L3" }],
+        packet: [FIX_HEADER, "- R1-F001\n  - Fix choice: proposed"],
       });
 
       for (const prompt of promptsOf(f).slice(launched)) {
@@ -1453,6 +1531,522 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
         f.cleanup();
       }
     }
+  }
+});
+
+// SECTION: Round-2+ packet
+
+/** Git stub for packet rounds: the inter-round diff text, the file listing (or its failure) and every call made. */
+const packetGit = (
+  f: RoundFixture,
+  diff: string,
+  listing: readonly string[] | Error
+) => {
+  const calls: string[][] = [];
+
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv) => {
+    calls.push(argv);
+
+    if (argv.includes("--no-index")) {
+      return Promise.resolve({ exit: 1, stdout: diff, stderr: "" });
+    }
+
+    if (argv.includes("ls-files")) {
+      return listing instanceof Error
+        ? Promise.reject(listing)
+        : Promise.resolve({
+            exit: 0,
+            stdout: listing.map((name) => `${name}\0`).join(""),
+            stderr: "",
+          });
+    }
+
+    return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
+  };
+
+  return calls;
+};
+
+const putFiles = (f: RoundFixture, names: readonly string[]) => {
+  for (const name of names) {
+    const file = path.join(f.root, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "content\n");
+  }
+};
+
+const findingsOf = (
+  ...items: readonly { defect: string; fix: string; locus?: string }[]
+) =>
+  JSON.stringify({
+    status: "FINDINGS",
+    findings: items.map((item) => ({
+      impact: "degrades",
+      trigger: "realistic",
+      tag: "reliability",
+      locus: item.locus ?? "§ Work",
+      defect: item.defect,
+      proposedFix: item.fix,
+    })),
+  });
+
+/** Round 1 with one reviewer reporting `body`; every later reply is clean. */
+const reviewOnce = async (f: RoundFixture, body: string) => {
+  let first = true;
+  script(f, (provider) => (first && provider === "agy" ? body : CLEAN));
+  const result = await f.call();
+  first = false;
+  assert.equal(result.exit, 0, JSON.stringify(f.output()));
+};
+
+const acceptWith = async (f: RoundFixture, id: string, fix: string) => {
+  await f.add("ruling", {
+    subject: `review:plan-work.plan:${id}`,
+    ruling: "accepted",
+    fix,
+    rationale: "Fixed",
+  });
+};
+
+const savedFindings = (f: RoundFixture, round: number) =>
+  narrow(
+    f.read(round, "findings.json"),
+    withFields({
+      findings: listOf(
+        withFields({
+          id: text,
+          defect: text,
+          proposedFix: text,
+          alternateFixes: optional(listOf(text)),
+        })
+      ),
+    })
+  ).findings;
+
+const numbered = (prefix: string, suffix: string, count = 13) =>
+  Array.from(
+    { length: count },
+    (_unused, index) =>
+      `${prefix}${String(index + 1).padStart(2, "0")}${suffix}`
+  );
+
+const bytes = (value: string) => Buffer.byteLength(value, "utf-8");
+
+/** The lines a full review prompt renders after its `Inter-round diff:` line. */
+const renderedPacket = (prompt: string) => {
+  const section = prompt.slice(prompt.indexOf(SINCE)).trimEnd().split("\n");
+  assert.match(section[1] ?? "", /^Inter-round diff: /u);
+
+  return section.slice(2);
+};
+
+const changeInput = (f: RoundFixture) => {
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+};
+
+const interDiffText = (f: RoundFixture) =>
+  `\`${path.join(f.directory, "round-2", "inter-round.diff")}\` (unified diff of the governed text)`;
+
+test("packet: a plan round 2 prompt lists changed citations, the check and accepted fix choices after the diff line", async () => {
+  const f = await fixture();
+
+  try {
+    putFiles(f, ["src/git.ts", ".env"]);
+
+    const calls = packetGit(
+      f,
+      "+Cites `src/git.ts:14-30`, `nowhere.ts` and `.env`.\n",
+      ["src/git.ts", ".env"]
+    );
+
+    await reviewOnce(
+      f,
+      findingsOf(
+        { defect: "Writes overwrite results", fix: "Isolate writes" },
+        { defect: "Writes overwrite results", fix: "Queue the writes" },
+        { defect: "Names drift", fix: "Rename them", locus: "§ Notes" }
+      )
+    );
+
+    const saved = savedFindings(f, 1);
+
+    const front = defined(
+      saved.find((finding) => finding.defect === "Writes overwrite results")
+    );
+
+    const back = defined(
+      saved.find((finding) => finding.defect === "Names drift")
+    );
+
+    assert.equal((front.alternateFixes ?? []).length, 1);
+    await acceptWith(f, front.id, "alternative: use X");
+    await acceptWith(f, back.id, "proposed");
+    changeInput(f);
+    const before = f.launches.length;
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(f.output()));
+    assert.ok(calls.some((argv) => argv.includes("ls-files")));
+
+    const expected = [
+      "Changed citations (readable and listed):",
+      "- `src/git.ts:14-30`",
+      "Citation check: 1 resolved, 1 unresolved, 1 withheld.",
+      "- `nowhere.ts`: no match",
+      "- `.env`: sensitive",
+      FIX_HEADER,
+      [
+        `- ${front.id}`,
+        "  - Fix choice: alternative: use X",
+        `  - Defect: ${front.defect}`,
+        `  - Alternate fix: ${defined(front.alternateFixes?.[0])}`,
+      ].join("\n"),
+      `- ${back.id}\n  - Fix choice: proposed`,
+    ];
+
+    assert.deepEqual(readRound(f, 2).interRound, {
+      diff: interDiffText(f),
+      accepted: [
+        { id: front.id, locus: "§ Work" },
+        { id: back.id, locus: "§ Notes" },
+      ],
+      packet: expected,
+    });
+
+    const delivered = promptsOf(f).slice(before);
+    assert.ok(delivered.length > 0);
+
+    for (const prompt of delivered) {
+      assert.deepEqual(renderedPacket(prompt), expected.join("\n").split("\n"));
+      assert.ok(
+        prompt.includes(
+          `${sinceStandard(interDiffText(f))}\n${expected.join("\n")}\n`
+        )
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("packet: a code round 2 holds fix entries only and lists no files", async () => {
+  const f = await fixture();
+
+  try {
+    roomy(f);
+    const state = { feature: "feature-1" };
+
+    rangeGit(f, state, {
+      "main-id..feature-1": ["src/a.ts"],
+      "main-id..feature-2": ["src/b.ts"],
+      "feature-1..feature-2": ["src/b.ts"],
+    });
+
+    const { run } = f.deps;
+    const calls: string[][] = [];
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv, options) => {
+      calls.push(argv);
+
+      return run(argv, options);
+    };
+
+    script(f, () => report("src/a.ts:L3", "Retries never stop", "SHOULD"));
+    const first = await f.call("code", "main..feature", "low");
+    assert.equal(first.exit, 0, JSON.stringify(first.output));
+    await f.add("ruling", {
+      subject: `review:${narrow(first.value, withFields({ review: text })).review}:R1-F001`,
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Fixed",
+    });
+    state.feature = "feature-2";
+    const before = f.launches.length;
+    const second = await f.call("code", "main..feature", "low");
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+    const expected = `${FIX_HEADER}\n- R1-F001\n  - Fix choice: proposed`;
+    const range = "`git diff feature-1 feature-2`";
+    const delivered = promptsOf(f).slice(before);
+    assert.ok(delivered.length > 0);
+
+    for (const prompt of delivered) {
+      assert.ok(
+        prompt.includes(`${sinceStandard(range)}\n${expected}\n`),
+        prompt
+      );
+      assert.doesNotMatch(prompt, /Changed citations|Citation check/u);
+    }
+
+    assert.equal(
+      calls.some((argv) => argv.includes("ls-files")),
+      false
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("packet: round 1 and a confirmation-only round store and render none", async () => {
+  const f = await fixture();
+
+  try {
+    roomy(f);
+    packetGit(f, DIFF, []);
+    let phase = "finding";
+
+    script(f, (provider, prompt) => {
+      if (phase === "finding" && provider === "agy") {
+        return replyOf(
+          ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
+          ["§ Notes", "Naming could be clearer today", "CONSIDER"]
+        );
+      }
+
+      const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
+        (match) => defined(match[1])
+      );
+
+      return JSON.stringify({
+        status: "CLEAN",
+        findings: [],
+        confirmations: ids.map((requestId) => ({
+          requestId,
+          decision: "agree",
+          rationale: "Checked the captured isolation",
+        })),
+      });
+    });
+    const firstRun = await f.call();
+    assert.equal(firstRun.exit, 0);
+    assert.equal(readRound(f, 1).interRound, undefined);
+    assert.ok(promptsOf(f).every((prompt) => !prompt.includes(SINCE)));
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "rejected",
+      rationale: "The captured implementation prevents this",
+    });
+    await acceptWith(f, "R1-F002", "proposed");
+    phase = "later";
+    const before = f.launches.length;
+    const second = await f.call();
+    assert.equal(second.exit, 0);
+    assert.match(readRound(f, 2).scope, /\(confirmation-only\)/u);
+    assert.equal(readRound(f, 2).interRound?.packet, undefined);
+
+    const delivered = promptsOf(f).slice(before);
+    assert.ok(delivered.length > 0);
+
+    for (const prompt of delivered) {
+      assert.ok(prompt.includes(SINCE), prompt);
+      assert.doesNotMatch(prompt, /Accepted-fix choices|Fix choice:/u);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("packet: a file listing failure omits the packet while the round completes", async () => {
+  const f = await fixture();
+
+  try {
+    putFiles(f, ["src/git.ts"]);
+    packetGit(f, "+Cites `src/git.ts:1`.\n", new Error("ls-files failed"));
+    await reviewOnce(
+      f,
+      findingsOf({ defect: "Writes overwrite", fix: "Isolate" })
+    );
+    await acceptWith(f, "R1-F001", "proposed");
+    changeInput(f);
+    const before = f.launches.length;
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(f.output()));
+
+    assert.deepEqual(readRound(f, 2).interRound, {
+      diff: interDiffText(f),
+      accepted: [{ id: "R1-F001", locus: "§ Work" }],
+    });
+
+    const delivered = promptsOf(f).slice(before);
+    assert.ok(delivered.length > 0);
+
+    for (const prompt of delivered) {
+      assert.deepEqual(renderedPacket(prompt), []);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("packet: a cited untracked env file is withheld by name and never resolved", async () => {
+  const f = await fixture();
+
+  try {
+    putFiles(f, [".env"]);
+    packetGit(f, "+Reads `.env`.\n", [".env"]);
+    script(f, () => CLEAN);
+    const firstRun = await f.call();
+    assert.equal(firstRun.exit, 0);
+    changeInput(f);
+    const before = f.launches.length;
+    const second = await f.call();
+    assert.equal(second.exit, 0, JSON.stringify(f.output()));
+
+    const expected = [
+      "Citation check: 0 resolved, 0 unresolved, 1 withheld.",
+      "- `.env`: sensitive",
+    ];
+
+    assert.deepEqual(readRound(f, 2).interRound?.packet, expected);
+
+    for (const prompt of promptsOf(f).slice(before)) {
+      assert.deepEqual(renderedPacket(prompt), expected);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("packet bounds: each list shows 12 entries then a count and every line and entry stays within its byte cap", async () => {
+  const f = await fixture();
+
+  try {
+    const resolved = numbered("src/r", ".ts");
+    const sensitive = numbered("keys/k", ".pem");
+    const longName = `lib/${"x".repeat(450)}.ts`;
+    const missing = [longName, ...numbered("missing/m", ".ts", 12)];
+    putFiles(f, [...resolved, ...sensitive]);
+
+    const diff = [...resolved, ...missing, ...sensitive]
+      .map((name) => `+See \`${name}:1\`.\n`)
+      .join("");
+
+    packetGit(f, diff, [...resolved, ...sensitive]);
+
+    const longDefect = `${"A".repeat(600)}\n${"B".repeat(600)}`;
+
+    const body = findingsOf(
+      { defect: longDefect, fix: "Base fix" },
+      ...["1", "2", "3", "4"].map((mark) => ({
+        defect: longDefect,
+        fix: `${mark.repeat(399)}z`,
+      })),
+      { defect: "Choice is blank", fix: "Blank base" },
+      { defect: "Choice is blank", fix: "Blank alternate" },
+      ...numbered("", "", 11).map((mark) => ({
+        defect: `Plain defect ${mark}`,
+        fix: `Plain fix ${mark}`,
+        locus: `§ Part ${mark}`,
+      }))
+    );
+
+    await reviewOnce(f, body);
+    const saved = savedFindings(f, 1);
+
+    const withAlternates = (defect: string) =>
+      defined(
+        saved.find(
+          (finding) =>
+            finding.defect.startsWith(defect) &&
+            (finding.alternateFixes ?? []).length > 0
+        )
+      );
+
+    const heavy = withAlternates("A");
+    const blank = withAlternates("Choice is blank");
+    const plain = saved.filter((finding) => finding.defect.startsWith("Plain"));
+    assert.equal(plain.length, 11);
+    assert.equal(defined(heavy.alternateFixes).length, 4);
+    await acceptWith(f, heavy.id, "alternative: use the long form");
+    await acceptWith(f, blank.id, "proposed");
+
+    // An earlier version stored this ruling without a fix choice.
+    const ledger = path.join(f.session, "ledger.jsonl");
+
+    const rows = fs
+      .readFileSync(ledger, "utf-8")
+      .trimEnd()
+      .split("\n")
+      .map((row) => parseJson(row, jsonObject));
+
+    const target = defined(rows.findLast((row) => row["kind"] === "ruling"));
+
+    rows[rows.indexOf(target)] = {
+      ...target,
+      data: Object.fromEntries(
+        Object.entries(narrow(target["data"], jsonObject)).filter(
+          ([key]) => key !== "fix"
+        )
+      ),
+    };
+    fs.writeFileSync(
+      ledger,
+      `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`
+    );
+
+    for (const finding of plain) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await acceptWith(f, finding.id, "proposed");
+    }
+
+    changeInput(f);
+    const before = f.launches.length;
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(f.output()));
+    const prompt = defined(promptsOf(f).slice(before)[0]);
+    const lines = renderedPacket(prompt);
+
+    const count = (pattern: RegExp) =>
+      lines.filter((line) => pattern.test(line)).length;
+
+    assert.ok(
+      lines.includes("Citation check: 13 resolved, 13 unresolved, 13 withheld.")
+    );
+    assert.equal(count(/^- `src\/r\d\d\.ts:1`$/u), 12);
+    assert.equal(count(/^- `keys\/k\d\d\.pem`: sensitive$/u), 12);
+    assert.equal(count(/^- `(?:lib|missing)\//u), 12);
+    assert.equal(count(/^- \+1 more$/u), 4);
+
+    // A citation line over 400 B renders clipped.
+    const clipped = defined(lines.find((line) => line.startsWith("- `lib/")));
+    assert.equal(bytes(clipped), 400);
+    assert.ok(clipped.endsWith("…"));
+    assert.ok(bytes(lines.join("\n")) < 40_000);
+
+    const entries = lines
+      .slice(lines.indexOf(FIX_HEADER) + 1)
+      .join("\n")
+      .split(/\n(?=- )/u);
+
+    assert.equal(entries.length, 13);
+    assert.equal(entries.at(-1), "- +1 more");
+    assert.ok(entries.every((entry) => bytes(entry) <= 2048));
+
+    const entryOf = (id: string) =>
+      defined(entries.find((entry) => entry.startsWith(`- ${id}\n`)));
+
+    // The choice-less ruling renders its alternate and no `Fix choice:` line.
+    const blankLines = entryOf(blank.id).split("\n");
+    assert.equal(blankLines[0], `- ${blank.id}`);
+    assert.equal(blankLines.length, 2);
+    assert.equal(blankLines[1], "  - Alternate fix: Blank alternate");
+
+    // An alternative choice adds its one-line defect before the alternates, and the 2,048 B clip cuts only the tail.
+    const heavyLines = entryOf(heavy.id).split("\n");
+    assert.equal(
+      heavyLines[1],
+      "  - Fix choice: alternative: use the long form"
+    );
+    assert.ok(
+      defined(heavyLines[2]).startsWith(`  - Defect: ${"A".repeat(600)} B`)
+    );
+    assert.ok(bytes(defined(heavyLines[2])) <= 1024);
+    assert.ok(defined(heavyLines[2]).endsWith("…"));
+    assert.match(defined(heavyLines[3]), /^ {2}- Alternate fix: /u);
+    assert.ok(entryOf(heavy.id).endsWith("…"));
+  } finally {
+    f.cleanup();
   }
 });
 

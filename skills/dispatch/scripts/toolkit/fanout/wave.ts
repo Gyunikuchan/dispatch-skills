@@ -6,7 +6,7 @@ import { parseBlockedReply } from "../domain/blocker.ts";
 import type { RosterSlot } from "../domain/types.ts";
 import {
   attemptOf,
-  blockedEntry,
+  blockedEntryOf,
   firstModelOf,
   isNativeFirstSlot,
   reportEvidence,
@@ -102,7 +102,8 @@ export const runNativeWave = async (
       takeReserve,
       saveReportFailure,
       saveDoneFromNative,
-      prepareHostBlocked,
+      settleHostBlocked,
+      emitNativeValidation,
     },
     emit,
     voiceCLI,
@@ -845,42 +846,25 @@ export const runNativeWave = async (
           const { isBlocked, raw } = parseBlockedReply(text);
 
           if (isBlocked && isCurrentHost(nativeSaved.provider)) {
-            const { failed, reserve } = prepareHostBlocked(
+            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+            const outcome = await settleHostBlocked(
               slot,
               nativeSaved,
               raw,
               attemptOf(slot, nativeSaved)
             );
 
-            if (reserve) {
-              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              const launched = await reserve;
+            outcomes.set(slot.slot, outcome);
 
-              if (launched) {
-                if (launched.state === "native") {
-                  outcomes.set(slot.slot, launched);
-                  pendingRemains = true;
-                } else {
-                  // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                  const savedLaunched = await saveLogical(slot, launched);
-                  outcomes.set(slot.slot, savedLaunched);
-                }
-
-                continue;
-              }
+            if (outcome.state === "native") {
+              pendingRemains = true;
             }
 
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            outcomes.set(slot.slot, await saveLogical(slot, failed));
             continue;
           }
 
           const checked = input.validate(text, slot.slot);
-          emit(attemptOf(slot, nativeSaved), {
-            kind: "validation",
-            surface: "native",
-            outcome: checked.ok ? "ok" : checked.cls,
-          });
+          emitNativeValidation(slot, nativeSaved, checked);
 
           if (checked.ok) {
             emit(attemptOf(slot, nativeSaved), {
@@ -991,44 +975,24 @@ export const runNativeWave = async (
 
           if (isBlocked) {
             if (isCurrentHost(nativeSaved.provider)) {
-              const { failed, reserve } = prepareHostBlocked(
+              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+              const outcome = await settleHostBlocked(
                 slot,
                 nativeSaved,
                 raw,
                 attemptOf(slot, nativeSaved)
               );
 
-              if (reserve) {
-                // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                const launched = await reserve;
+              outcomes.set(slot.slot, outcome);
 
-                if (launched) {
-                  if (launched.state === "native") {
-                    outcomes.set(slot.slot, launched);
-                    pendingRemains = true;
-                  } else {
-                    // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                    outcomes.set(slot.slot, await saveLogical(slot, launched));
-                  }
-
-                  continue;
-                }
+              if (outcome.state === "native") {
+                pendingRemains = true;
               }
 
-              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              outcomes.set(slot.slot, await saveLogical(slot, failed));
               continue;
             }
 
-            const entry = blockedEntry(
-              nativeSaved.provider,
-              firstModelOf({
-                // SAFETY: nativeSaved is a native outcome parameter; the assertion only reads its optional model field.
-                model: (nativeSaved as { model?: string | readonly string[] })
-                  .model,
-              }),
-              raw
-            );
+            const entry = blockedEntryOf(nativeSaved, raw);
 
             emit(attemptOf(slot, nativeSaved), {
               kind: "validation",
@@ -1056,11 +1020,7 @@ export const runNativeWave = async (
           }
 
           const checked = input.validate(text, slot.slot);
-          emit(attemptOf(slot, nativeSaved), {
-            kind: "validation",
-            surface: "native",
-            outcome: checked.ok ? "ok" : checked.cls,
-          });
+          emitNativeValidation(slot, nativeSaved, checked);
 
           if (checked.ok) {
             emit(attemptOf(slot, nativeSaved), {
@@ -1091,15 +1051,7 @@ export const runNativeWave = async (
           const { isBlocked, raw } = parseBlockedReply(text);
 
           if (isBlocked) {
-            const entry = blockedEntry(
-              nativeSaved.provider,
-              firstModelOf({
-                // SAFETY: nativeSaved is a native outcome parameter; the assertion only reads its optional model field.
-                model: (nativeSaved as { model?: string | readonly string[] })
-                  .model,
-              }),
-              raw
-            );
+            const entry = blockedEntryOf(nativeSaved, raw);
 
             emit(attemptOf(slot, nativeSaved), {
               kind: "validation",
@@ -1115,11 +1067,7 @@ export const runNativeWave = async (
           }
 
           const checked = input.validate(text, slot.slot);
-          emit(attemptOf(slot, nativeSaved), {
-            kind: "validation",
-            surface: "native",
-            outcome: checked.ok ? "ok" : checked.cls,
-          });
+          emitNativeValidation(slot, nativeSaved, checked);
 
           if (checked.ok) {
             emit(attemptOf(slot, nativeSaved), {

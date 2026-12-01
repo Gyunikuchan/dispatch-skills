@@ -2641,6 +2641,43 @@ test("fix bar: review rules link the quality bar, and each fix-bar line and crit
   }
 });
 
+test("convergence rules stay in grounding and fix discipline", () => {
+  const grounding = referenceDoc("grounding");
+  const check = grounding.split("## Check and recover")[1] ?? "";
+  const checkSection = check.split("\n## ")[0] ?? "";
+
+  assert.match(
+    checkSection,
+    /sweep[^.]*callers[^.]*(?:else|otherwise) search[^.]*print site/iu
+  );
+
+  const rules = referenceDoc("review-rules");
+
+  const fixDiscipline =
+    (rules.split("## Rulings and fix scope")[1] ?? "").split(
+      "### Step-back procedure"
+    )[0] ?? "";
+
+  for (const phrase of [
+    /Reject only with source evidence that the requirement holds/u,
+    /refusal names the requirement or contract it protects/u,
+    /every failing state passes, not only the listed case; update every print site of the changed fact/u,
+    /trim keeps every pinned rule and invariant/u,
+    /do not silently drop their claims/u,
+    /selected bounded work/u,
+    /resolved escalation ledger record/u,
+  ]) {
+    assert.match(fixDiscipline, phrase);
+  }
+});
+
+test("toolkit review run names the Round-2+ packet and the stored packet field", () => {
+  const toolkit = referenceDoc("toolkit");
+
+  assert.match(toolkit, /a full Round-2\+ prompt adds the `packet` lines/u);
+  assert.match(toolkit, /`packet` when nonempty/u);
+});
+
 test("review rules state the step-back procedure once and the other references link to it", () => {
   const rules = read(`${root}references/review-rules.md`);
   const scope = rules.split("## Rulings and fix scope")[1] ?? "";

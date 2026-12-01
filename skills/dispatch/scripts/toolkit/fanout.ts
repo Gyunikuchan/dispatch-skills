@@ -17,7 +17,7 @@ import { parseBlockedReply } from "./domain/blocker.ts";
 import type { RosterSlot } from "./domain/types.ts";
 import {
   attemptOf,
-  blockedEntry,
+  blockedEntryOf,
   firstModelOf,
   isNativeFirstProvider,
   isNativeFirstSlot,
@@ -373,7 +373,8 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     takeReserve,
     saveReportFailure,
     saveDoneFromNative,
-    prepareHostBlocked,
+    settleHostBlocked,
+    emitNativeValidation,
   } = native;
 
   // CLI-only path: the roster has no native-first target. Keeps today's immediate
@@ -452,42 +453,21 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         const { isBlocked, raw } = parseBlockedReply(text);
 
         if (isBlocked && isCurrentHost(nativeSaved.provider)) {
-          const { failed, reserve } = prepareHostBlocked(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+          const outcome = await settleHostBlocked(
             slot,
             nativeSaved,
             raw,
             attemptOf(slot, nativeSaved)
           );
 
-          if (reserve) {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            const launched = await reserve;
-
-            if (launched) {
-              const outcome =
-                launched.state === "native"
-                  ? launched
-                  : // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-                    await saveLogical(slot, launched);
-
-              savedOutcomes.set(slot.slot, outcome);
-              prepassDone.add(slot.slot);
-              continue;
-            }
-          }
-
-          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          savedOutcomes.set(slot.slot, await saveLogical(slot, failed));
+          savedOutcomes.set(slot.slot, outcome);
           prepassDone.add(slot.slot);
           continue;
         }
 
         const checked = input.validate(text, slot.slot);
-        emit(attemptOf(slot, nativeSaved), {
-          kind: "validation",
-          surface: "native",
-          outcome: checked.ok ? "ok" : checked.cls,
-        });
+        emitNativeValidation(slot, nativeSaved, checked);
         emit(attemptOf(slot, nativeSaved), {
           kind: "native",
           state: checked.ok ? "completed" : "invalid",
@@ -541,22 +521,14 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         const { isBlocked, raw } = parseBlockedReply(text);
 
         if (isBlocked) {
-          const entry = blockedEntry(
-            nativeSaved.provider,
-            firstModelOf({ model: nativeSaved.model }),
-            raw
-          );
+          const entry = blockedEntryOf(nativeSaved, raw);
 
           deferFallback(slot, nativeSaved, `blocked: ${entry.reason}`, [entry]);
           continue;
         }
 
         const checked = input.validate(text, slot.slot);
-        emit(attemptOf(slot, nativeSaved), {
-          kind: "validation",
-          surface: "native",
-          outcome: checked.ok ? "ok" : checked.cls,
-        });
+        emitNativeValidation(slot, nativeSaved, checked);
 
         if (checked.ok) {
           emit(attemptOf(slot, nativeSaved), {

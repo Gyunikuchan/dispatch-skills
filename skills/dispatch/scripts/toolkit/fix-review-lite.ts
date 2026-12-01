@@ -29,7 +29,9 @@ import { qualityCriteria } from "./domain/prompt.ts";
 import { effectiveSeverity, RANK } from "./domain/severity.ts";
 import type { Severity } from "./domain/types.ts";
 import { git, gitPaths } from "./git.ts";
+import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
+import type { Fold } from "./ledger.ts";
 import { safeRepoPath, within } from "./lint.ts";
 import { present, strings } from "./narrow.ts";
 import { clipBytes, ToolError } from "./output.ts";
@@ -105,6 +107,388 @@ const list = (items: readonly string[]) =>
 const subLine = (text: string, limit: number) =>
   `\n${clipBytes(safeText(text), limit)}`;
 
+/** Where this session sits in the repository; the sessions root counts only when it is inside. */
+export const packetScope = (root: string, session: string) => {
+  const sessionRel = toPosix(path.relative(root, session));
+  const rootRel = toPosix(path.relative(root, path.dirname(session)));
+
+  const inside =
+    rootRel !== "" && !rootRel.startsWith("..") && !path.isAbsolute(rootRel);
+
+  return {
+    rootRel,
+    inside,
+    inSessions: (rel: string) =>
+      inside && (rel === rootRel || rel.startsWith(`${rootRel}/`)),
+    ownSession: (rel: string) =>
+      rel.startsWith(`${sessionRel}/`) &&
+      rel !== `${sessionRel}/.state` &&
+      !rel.startsWith(`${sessionRel}/.state/`),
+  };
+};
+
+export type PacketScope = ReturnType<typeof packetScope>;
+
+/** `git diff --no-index` of two files; a Git failure comes back as a result, and each caller owns its policy. */
+export const inputDiff = async (
+  deps: GitDeps,
+  cwd: string,
+  before: string,
+  after: string
+) => {
+  try {
+    const result = await git(deps, cwd, [
+      "diff",
+      "--no-index",
+      "--no-color",
+      "--no-ext-diff",
+      "--",
+      before,
+      after,
+    ]);
+
+    if (result.exit === 0) {
+      return { ok: true, changed: false, stdout: "" } as const;
+    }
+
+    // --no-index also exits 1 on an unreadable path, so exit 1 needs output.
+    return result.exit === 1 && result.stdout
+      ? ({ ok: true, changed: true, stdout: result.stdout } as const)
+      : ({
+          ok: false,
+          reason: result.stderr || `git diff exited ${result.exit}`,
+        } as const);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : String(error),
+    } as const;
+  }
+};
+
+/** Paths Git lists, tracked or untracked and not ignored: the set a citation or a search may reach. */
+export const listFiles = async (deps: GitDeps, root: string) =>
+  await gitPaths(deps, root, [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+  ]);
+
+/** Sorts each citation the diff adds into kept, unresolved or withheld; `unrenderable` names the listed paths to keep out of any search. */
+export const resolveCitations = ({
+  root,
+  diff,
+  listing,
+  scope,
+}: {
+  root: string;
+  diff: string;
+  listing: readonly string[];
+  scope: PacketScope;
+}) => {
+  const listed = new Set(listing);
+  const kept = new Set<string>();
+  const unresolved: string[] = [];
+  const withheld: string[] = [];
+  const seen = new Set<string>();
+  const unrenderable = new Set<string>();
+
+  const citationReason = (rel: string) => {
+    // Names must fit a Markdown list line and pass template validation.
+    if (/[\r\n`]|\{\{|\}\}|\]\(/u.test(rel)) {
+      return "unrenderable name";
+    }
+
+    const abs = path.resolve(root, rel);
+
+    if (!safeRepoPath(rel) || !within(root, abs)) {
+      return "outside repository";
+    }
+
+    if (scope.inSessions(rel) && !scope.ownSession(rel)) {
+      return "session";
+    }
+
+    const real = realpathOrNull(abs);
+
+    if (real === null) {
+      return "no match";
+    }
+
+    if (!within(root, real)) {
+      return "outside repository";
+    }
+
+    if (fs.statSync(real, { throwIfNoEntry: false })?.isFile() !== true) {
+      return "not a file";
+    }
+
+    if (findSensitiveMatch(abs, realpathOrNull)) {
+      return "sensitive";
+    }
+
+    return listed.has(rel) ? null : "not listed";
+  };
+
+  for (const citation of addedCitations(diff)) {
+    // NOTE: normalize to the repository-relative POSIX path so `./a.ts:1` and `a.ts:1` share one entry and one check.
+    const normalized: Citation = {
+      ...citation,
+      path: path.posix.normalize(citation.path),
+    };
+
+    const key = span(normalized);
+
+    if (seen.has(key)) {
+      continue;
+    }
+
+    seen.add(key);
+    let reason = citationReason(normalized.path);
+
+    if (reason === "no match") {
+      const matches = [...listed].filter(
+        (rel) => rel === normalized.path || rel.endsWith(`/${normalized.path}`)
+      );
+
+      if (matches.length === 1) {
+        const match = present(matches[0], "citation match");
+        const real = realpathOrNull(path.resolve(root, match));
+
+        if (
+          real !== null &&
+          fs.statSync(real, { throwIfNoEntry: false })?.isFile() === true
+        ) {
+          normalized.path = match;
+          reason = citationReason(match);
+        }
+      } else if (matches.length > 1) {
+        const readable = matches.filter((rel) => citationReason(rel) === null);
+        const shown = readable.slice(0, 5);
+
+        if (readable.length > 5) {
+          shown.push(`+${readable.length - 5} more`);
+        }
+
+        unresolved.push(
+          `- \`${normalized.path}\`: several matches${shown.length ? `: ${shown.join(", ")}` : ""}`
+        );
+        continue;
+      }
+    }
+
+    if (reason === null) {
+      kept.add(`- \`${span(normalized)}\``);
+    } else if (reason === "no match" || reason === "not a file") {
+      unresolved.push(`- \`${normalized.path}\`: ${reason}`);
+    } else {
+      const display = normalized.path
+        .replaceAll("\r", String.raw`\r`)
+        .replaceAll("\n", String.raw`\n`)
+        .replaceAll("`", "%60");
+
+      withheld.push(safeText(`- \`${display}\`: ${reason}`));
+
+      if (reason === "unrenderable name") {
+        unrenderable.add(normalized.path);
+      }
+    }
+  }
+
+  return { kept: [...kept], unresolved, withheld, unrenderable };
+};
+
+/** Flagged listed paths drop out of a search: the sessions root, then each sensitive or unrenderable listed path (glob-rendered when unsafe); an unsafe sensitive one is also withheld. Scans afresh on every call, so no result outlives its diff. */
+export const sensitiveScan = (
+  root: string,
+  listing: readonly string[],
+  scope: PacketScope,
+  unrenderable: ReadonlySet<string>
+) => {
+  const excludes: string[] = scope.inside ? [scope.rootRel] : [];
+  const withheld: string[] = [];
+
+  for (const rel of listing) {
+    if (scope.inSessions(rel)) {
+      continue;
+    }
+
+    const sensitive = findSensitiveMatch(
+      path.resolve(root, rel),
+      realpathOrNull
+    );
+
+    if (!(sensitive || unrenderable.has(rel))) {
+      continue;
+    }
+
+    excludes.push(rel);
+
+    if (sensitive && !safePathspec(rel)) {
+      withheld.push(safeText(`- \`${rel}\`: sensitive`));
+    }
+  }
+
+  return { excludes, withheld };
+};
+
+/** One question per accepted finding with its alternates and fix choice; an empty list means none accepted. `lean` lists only the fix choice, its defect for an alternative choice and the alternates under each id, for a reader that already holds the finding. */
+export const acceptedFixes = (
+  fold: Fold,
+  review: string,
+  findings: readonly object[],
+  lean = false
+) => {
+  const questions: string[] = [];
+
+  for (const finding of findings) {
+    const id = isRecord(finding) ? finding["id"] : undefined;
+
+    if (!isRecord(finding) || typeof id !== "string") {
+      continue;
+    }
+
+    const history = fold.records.filter(
+      (record) =>
+        record.kind === "ruling" &&
+        record.data["subject"] === `review:${review}:${id}`
+    );
+
+    const ruling = history.at(-1);
+
+    if (!ruling || ruling.data["ruling"] !== "accepted") {
+      continue;
+    }
+
+    // A nonblank fix choice is judged as text; only an alternative choice adds the whole defect.
+    const choice = ruling.data["fix"];
+    const chosen = typeof choice === "string" && choice.trim() !== "";
+
+    const choiceLine = chosen
+      ? subLine(`  - Fix choice: ${line(choice)}`, 400)
+      : "";
+
+    const defectLine =
+      chosen &&
+      isAlternativeFix(choice) &&
+      typeof finding["defect"] === "string"
+        ? subLine(`  - Defect: ${line(finding["defect"])}`, 1024)
+        : "";
+
+    const alternates = strings(finding, "alternateFixes")
+      .map((fix) => subLine(`  - Alternate fix: ${line(fix)}`, 400))
+      .join("");
+
+    if (lean) {
+      // The id, choice and defect fit the clip, so only trailing alternates can be cut.
+      if (choiceLine || alternates) {
+        questions.push(
+          clipBytes(
+            safeText(`- ${line(id)}`) + choiceLine + defectLine + alternates,
+            2048
+          )
+        );
+      }
+
+      continue;
+    }
+
+    const stored =
+      typeof finding["severity"] === "string" ? finding["severity"] : "unknown";
+
+    const severity = isSeverity(stored)
+      ? effectiveSeverity({ severity: stored }, history)
+      : stored;
+
+    questions.push(
+      clipBytes(
+        safeText(
+          `- ${line(id)} ${line(severity)} ${line(finding["locus"])}: ${line(finding["defect"])}` +
+            ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(ruling.data["rationale"])}`
+        ),
+        400
+      ) +
+        alternates +
+        choiceLine +
+        defectLine
+    );
+  }
+
+  return questions;
+};
+
+const PACKET_LIST = 12;
+
+const capped = (items: readonly string[]) =>
+  items.length > PACKET_LIST
+    ? [...items.slice(0, PACKET_LIST), `- +${items.length - PACKET_LIST} more`]
+    : items;
+
+// Unresolved and withheld lines carry the raw cited span, so every list item clips.
+const cappedItems = (items: readonly string[]) =>
+  capped(items.map((item) => clipBytes(safeText(item), 400)));
+
+/** Round-2+ lookup lines: the citations the governed-text diff adds with their check, and the fix choices accepted since the last review. They never narrow a review, so a failed build yields no lines. */
+export const reviewerPacket = async ({
+  deps,
+  root,
+  session,
+  patch,
+  fold,
+  review,
+  findings,
+}: {
+  deps: GitDeps;
+  root: string;
+  session: string;
+  /** The inter-round diff of governed text; absent for a code review, whose diff is a git range. */
+  patch: string | undefined;
+  fold: Fold;
+  review: string;
+  /** The findings accepted since the last review. */
+  findings: readonly object[];
+}) => {
+  try {
+    const lines: string[] = [];
+
+    if (patch !== undefined) {
+      const { kept, unresolved, withheld } = resolveCitations({
+        root,
+        diff: patch,
+        listing: await listFiles(deps, root),
+        scope: packetScope(root, session),
+      });
+
+      if (kept.length + unresolved.length + withheld.length > 0) {
+        lines.push(
+          ...(kept.length
+            ? ["Changed citations (readable and listed):", ...cappedItems(kept)]
+            : []),
+          `Citation check: ${kept.length} resolved, ${unresolved.length} unresolved, ${withheld.length} withheld.`,
+          ...cappedItems(unresolved),
+          ...cappedItems(withheld)
+        );
+      }
+    }
+
+    const fixes = acceptedFixes(fold, review, findings, true);
+
+    if (fixes.length > 0) {
+      lines.push(
+        "Accepted-fix choices since the previous review:",
+        ...capped(fixes)
+      );
+    }
+
+    return lines;
+  } catch {
+    // NOTE: a packet failure must never refuse the round.
+    return [];
+  }
+};
+
 // Completed rounds of one review, newest first; a round without findings.json is still running.
 const completedRounds = (reviewDir: string) => {
   if (!fs.existsSync(reviewDir)) {
@@ -178,59 +562,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
   }
 
   const fold = foldLedger(ctx.session);
-  const questions: string[] = [];
-
-  for (const finding of round.findings) {
-    const { id } = finding;
-
-    if (typeof id !== "string") {
-      continue;
-    }
-
-    const history = fold.records.filter(
-      (record) =>
-        record.kind === "ruling" &&
-        record.data["subject"] === `review:${review}:${id}`
-    );
-
-    const ruling = history.at(-1);
-
-    if (!ruling || ruling.data["ruling"] !== "accepted") {
-      continue;
-    }
-
-    const stored =
-      typeof finding["severity"] === "string" ? finding["severity"] : "unknown";
-
-    const severity = isSeverity(stored)
-      ? effectiveSeverity({ severity: stored }, history)
-      : stored;
-
-    // A nonblank fix choice is judged as text; only an alternative choice adds the whole defect.
-    const choice = ruling.data["fix"];
-
-    const choiceLines =
-      typeof choice === "string" && choice.trim() !== ""
-        ? subLine(`  - Fix choice: ${line(choice)}`, 400) +
-          (isAlternativeFix(choice) && typeof finding["defect"] === "string"
-            ? subLine(`  - Defect: ${line(finding["defect"])}`, 1024)
-            : "")
-        : "";
-
-    questions.push(
-      clipBytes(
-        safeText(
-          `- ${line(id)} ${line(severity)} ${line(finding["locus"])}: ${line(finding["defect"])}` +
-            ` — Proposed fix: ${line(finding["proposedFix"])} — ruling: ${line(ruling.data["rationale"])}`
-        ),
-        400
-      ) +
-        strings(finding, "alternateFixes")
-          .map((fix) => subLine(`  - Alternate fix: ${line(fix)}`, 400))
-          .join("") +
-        choiceLines
-    );
-  }
+  const questions = acceptedFixes(fold, review, round.findings);
 
   if (!questions.length) {
     throw new ToolError(
@@ -277,35 +609,8 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
         : `Governing spec: \`${specPath}\`, changed since the round. The reviewed spec text is unavailable.`;
   }
 
-  const listing = await gitPaths(ctx.deps, root, [
-    "ls-files",
-    "-z",
-    "--cached",
-    "--others",
-    "--exclude-standard",
-  ]);
-
-  const listed = new Set(listing);
-  const sessionRel = toPosix(path.relative(root, ctx.session));
-
-  const sessionsRootRel = toPosix(
-    path.relative(root, path.dirname(ctx.session))
-  );
-
-  // The sessions root is excluded from search only when it sits inside the repository.
-  const sessionsInside =
-    sessionsRootRel !== "" &&
-    !sessionsRootRel.startsWith("..") &&
-    !path.isAbsolute(sessionsRootRel);
-
-  const inSessions = (rel: string) =>
-    sessionsInside &&
-    (rel === sessionsRootRel || rel.startsWith(`${sessionsRootRel}/`));
-
-  const ownSession = (rel: string) =>
-    rel.startsWith(`${sessionRel}/`) &&
-    rel !== `${sessionRel}/.state` &&
-    !rel.startsWith(`${sessionRel}/.state/`);
+  const listing = await listFiles(ctx.deps, root);
+  const scope = packetScope(root, ctx.session);
 
   const directory = path.join(ctx.session, ".state", "briefs");
   fs.mkdirSync(directory, { recursive: true });
@@ -323,17 +628,13 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
     );
     written.push(governedFile);
 
-    const diff = await git(ctx.deps, root, [
-      "diff",
-      "--no-index",
-      "--no-color",
-      "--no-ext-diff",
-      "--",
-      inputFile,
-      governedFile,
-    ]);
+    const diff = await inputDiff(ctx.deps, root, inputFile, governedFile);
 
-    if (diff.exit === 0) {
+    if (!diff.ok) {
+      throw new ToolError(2, "fault", diff.reason);
+    }
+
+    if (!diff.changed) {
       throw new ToolError(
         4,
         "nothing-to-review",
@@ -341,151 +642,21 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       );
     }
 
-    // --no-index also exits 1 on an unreadable path, so exit 1 needs output.
-    if (diff.exit !== 1 || !diff.stdout) {
-      throw new ToolError(
-        2,
-        "fault",
-        diff.stderr || `git diff exited ${diff.exit}`
-      );
-    }
-
     fs.writeFileSync(diffFile, diff.stdout);
     written.push(diffFile);
 
-    const kept = new Set<string>();
-    const unresolved: string[] = [];
-    const withheld: string[] = [];
-    const seen = new Set<string>();
-    const unrenderable = new Set<string>();
+    const citations = resolveCitations({
+      root,
+      diff: diff.stdout,
+      listing,
+      scope,
+    });
 
-    const citationReason = (rel: string) => {
-      // Names must fit a Markdown list line and pass template validation.
-      if (/[\r\n`]|\{\{|\}\}|\]\(/u.test(rel)) {
-        return "unrenderable name";
-      }
+    const { kept, unresolved } = citations;
+    const scan = sensitiveScan(root, listing, scope, citations.unrenderable);
+    const withheld = [...citations.withheld, ...scan.withheld];
 
-      const abs = path.resolve(root, rel);
-
-      if (!safeRepoPath(rel) || !within(root, abs)) {
-        return "outside repository";
-      }
-
-      if (inSessions(rel) && !ownSession(rel)) {
-        return "session";
-      }
-
-      const real = realpathOrNull(abs);
-
-      if (real === null) {
-        return "no match";
-      }
-
-      if (!within(root, real)) {
-        return "outside repository";
-      }
-
-      if (fs.statSync(real, { throwIfNoEntry: false })?.isFile() !== true) {
-        return "not a file";
-      }
-
-      if (findSensitiveMatch(abs, realpathOrNull)) {
-        return "sensitive";
-      }
-
-      return listed.has(rel) ? null : "not listed";
-    };
-
-    for (const citation of addedCitations(diff.stdout)) {
-      // NOTE: normalize to the repository-relative POSIX path so `./a.ts:1` and `a.ts:1` share one entry and one check.
-      const normalized: Citation = {
-        ...citation,
-        path: path.posix.normalize(citation.path),
-      };
-
-      const key = span(normalized);
-
-      if (seen.has(key)) {
-        continue;
-      }
-
-      seen.add(key);
-      let reason = citationReason(normalized.path);
-
-      if (reason === "no match") {
-        const matches = [...listed].filter(
-          (rel) =>
-            rel === normalized.path || rel.endsWith(`/${normalized.path}`)
-        );
-
-        if (matches.length === 1) {
-          const match = present(matches[0], "citation match");
-          const real = realpathOrNull(path.resolve(root, match));
-
-          if (
-            real !== null &&
-            fs.statSync(real, { throwIfNoEntry: false })?.isFile() === true
-          ) {
-            normalized.path = match;
-            reason = citationReason(match);
-          }
-        } else if (matches.length > 1) {
-          const readable = matches.filter(
-            (rel) => citationReason(rel) === null
-          );
-
-          const shown = readable.slice(0, 5);
-
-          if (readable.length > 5) {
-            shown.push(`+${readable.length - 5} more`);
-          }
-
-          unresolved.push(
-            `- \`${normalized.path}\`: several matches${shown.length ? `: ${shown.join(", ")}` : ""}`
-          );
-          continue;
-        }
-      }
-
-      if (reason === null) {
-        kept.add(`- \`${span(normalized)}\``);
-      } else if (reason === "no match" || reason === "not a file") {
-        unresolved.push(`- \`${normalized.path}\`: ${reason}`);
-      } else {
-        const display = normalized.path
-          .replaceAll("\r", String.raw`\r`)
-          .replaceAll("\n", String.raw`\n`)
-          .replaceAll("`", "%60");
-
-        withheld.push(safeText(`- \`${display}\`: ${reason}`));
-
-        if (reason === "unrenderable name") {
-          unrenderable.add(normalized.path);
-        }
-      }
-    }
-
-    // Flagged listed paths drop out of the search: sensitive ones and listed ones cited as unrenderable are excludes (glob-rendered when unsafe); an unsafe sensitive one is also withheld.
-    const excludes: string[] = sessionsInside ? [sessionsRootRel] : [];
-
-    for (const rel of listing) {
-      const sensitive = findSensitiveMatch(
-        path.resolve(root, rel),
-        realpathOrNull
-      );
-
-      if (inSessions(rel) || !(sensitive || unrenderable.has(rel))) {
-        continue;
-      }
-
-      excludes.push(rel);
-
-      if (sensitive && !safePathspec(rel)) {
-        withheld.push(safeText(`- \`${rel}\`: sensitive`));
-      }
-    }
-
-    const consumerSearch = consumerSearchText(excludes);
+    const consumerSearch = consumerSearchText(scan.excludes);
 
     const notePrefix = `fix-review-lite:${review}:${round.number}:`;
 
@@ -558,7 +729,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       diffPath: safeText(diffFile),
       artifact: safeText(artifact),
       spec: safeText(specLine),
-      citations: list([...kept]),
+      citations: list(kept),
       unresolved: unresolved.length ? list(unresolved) : "- none",
       withheld: list(withheld),
       consumerSearch,
@@ -585,14 +756,14 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       noteKey,
       noteSkeleton,
       diffPath: diffFile,
-      citations: kept.size,
+      citations: kept.length,
       unresolved: unresolved.length,
       withheld: withheld.length,
       contextLimit: entry ? entry.contextLimit : null,
       ...launch,
     };
 
-    const summary = `fix-review-lite brief ${review} round ${round.number}: ${questions.length} accepted, ${kept.size} citations, ${unresolved.length} unresolved, ${withheld.length} withheld`;
+    const summary = `fix-review-lite brief ${review} round ${round.number}: ${questions.length} accepted, ${kept.length} citations, ${unresolved.length} unresolved, ${withheld.length} withheld`;
 
     return {
       ok: true,

@@ -317,6 +317,54 @@ test("brief fix-review-lite keeps a listed unrenderable citation out of the cons
   }
 });
 
+test("brief fix-review-lite scans per render: a new untracked or staged sensitive file is withheld on the next render and not after deletion", async () => {
+  const { f, g } = await startRepo();
+
+  try {
+    await reviewAndAccept(f, g);
+
+    const render = async (edit: string) => {
+      fs.appendFileSync(path.join(f.root, "work.plan.md"), edit);
+
+      const brief = await g.run(["brief", "fix-review-lite", "work.plan.md"]);
+
+      assert.equal(brief.exit, 0, JSON.stringify(brief.output));
+
+      return fs.readFileSync(
+        narrow(brief.value, objectWith({ briefPath: isString })).briefPath,
+        "utf-8"
+      );
+    };
+
+    const first = await render("\n## Fix\nSee `src/consumer.ts:1`.\n");
+
+    assert.ok(!first.includes("`.env`: sensitive"));
+    assert.ok(!first.includes(":(exclude,literal).env"));
+
+    fs.writeFileSync(path.join(f.root, ".env"), "TOKEN=1\n");
+    fs.writeFileSync(path.join(f.root, "api-token.txt"), "TOKEN=1\n");
+    f.git(["add", "--", "api-token.txt"]);
+
+    const second = await render("\nAlso `.env:1` and `api-token.txt:1`.\n");
+
+    for (const name of [".env", "api-token.txt"]) {
+      assert.ok(second.includes(`\`${name}\`: sensitive`), name);
+      assert.ok(second.includes(`":(exclude,literal)${name}"`), name);
+    }
+
+    fs.rmSync(path.join(f.root, ".env"));
+    f.git(["rm", "-f", "--", "api-token.txt"]);
+
+    const third = await render("\nStill `.env:1` and `api-token.txt:1`.\n");
+
+    assert.ok(!third.includes(": sensitive"));
+    assert.ok(!third.includes(":(exclude,literal).env"));
+    assert.ok(!third.includes(":(exclude,literal)api-token.txt"));
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("brief fix-review-lite withholds a symlink that resolves outside the repository", async (t) => {
   const outside = fs.mkdtempSync(
     path.join(os.tmpdir(), "fix-review-lite-outside-")

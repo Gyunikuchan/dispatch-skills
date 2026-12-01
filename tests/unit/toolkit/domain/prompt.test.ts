@@ -2533,6 +2533,75 @@ test("review prompts: static before volatile — every static line precedes the 
   );
 });
 
+const beforeSince = (prompt: string) =>
+  prompt.slice(0, prompt.indexOf("### Since the previous round"));
+
+const PACKET = [
+  "Changed citations (readable and listed):",
+  "- `src/a.ts:1-2`",
+  "Citation check: 1 resolved, 0 unresolved, 0 withheld.",
+  "Accepted-fix choices since the previous review:",
+  "- R1-F001\n  - Fix choice: proposed",
+];
+
+const ROUND_TWO = { diff: "a..b", accepted: [{ id: "R1-F001", locus: "§ W" }] };
+
+test("packet: a review prompt differs from one without it only by the lines after the inter-round diff line", () => {
+  for (const kind of reviewKinds) {
+    const context = {
+      ...reviewContext(kind),
+      round: 2,
+      scope: SECOND_ROUND_SCOPE,
+      settled: [ACCEPTED_ROW],
+    };
+
+    const plain = reviewPrompt(kind, { ...context, interRound: ROUND_TWO });
+
+    const packed = reviewPrompt(kind, {
+      ...context,
+      interRound: { ...ROUND_TWO, packet: PACKET },
+    });
+
+    const lines = PACKET.join("\n");
+    assert.equal(beforeSince(packed), beforeSince(plain), kind);
+    assert.ok(
+      packed.includes(
+        `### Since the previous round\nInter-round diff: a..b\n${lines}\n`
+      ),
+      kind
+    );
+    assert.equal(packed.replace(`${lines}\n`, ""), plain, kind);
+    assert.doesNotMatch(packed, /Check these accepted-finding loci/u);
+  }
+});
+
+test("packet: a confirmation prompt is byte-identical with and without it", () => {
+  const context = {
+    spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
+    artifact: "work.plan.md",
+    target: { base: "b".repeat(40), head: "c".repeat(40) },
+    scope: "Re-review round 2 (confirmation-only)",
+    requests: [],
+  };
+
+  const plain = confirmationPrompt("plan", {
+    ...context,
+    interRound: ROUND_TWO,
+  });
+
+  const packed = confirmationPrompt("plan", {
+    ...context,
+    interRound: { ...ROUND_TWO, packet: PACKET },
+  });
+
+  assert.equal(packed, plain);
+  assert.ok(
+    plain.includes(
+      "Check these accepted-finding loci and their interactions first:\n- R1-F001 § W"
+    )
+  );
+});
+
 test("review prompts: static before volatile — quality rotation differs across voices while tag parity holds", () => {
   for (const kind of reviewKinds) {
     const base = staticBlockOf(reviewPrompt(kind, reviewContext(kind, 0)));
