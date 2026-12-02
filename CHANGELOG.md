@@ -8,14 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.8.7] - 2026-12-02
 
-- **Breaking:** `worktree deliver` lands the verified result as one local caller commit in a single call (`--commit <message-file|->` or `--message <text>`). A caller that moved is merged into the integration worktree first, then needs fresh checks and, for a hand-resolved conflict or sync repair, a lite review; a commit that a hook changed refuses `commit-differs`. Unstaged delivery, the record-only phase and `mode` records are removed; sessions with such records need a new run. Delivery needs Git 2.38 or later.
+- **Breaking:** `worktree deliver` lands the verified result as one caller commit per call (`--commit <message-file|->` or `--message <text>`). Delivery needs Git 2.38 or later. A moved caller is merged first and then rechecked; unstaged delivery, the record-only phase and `mode` records are removed, so sessions with such records need a new run.
+- **Breaking:** `worktree submit` and `worktree integrate` are removed. `worktree land` runs both steps; `worktree continue` or `worktree abort` recover a retained conflict.
 - Increment sessions of a design land their own commit; the all-increments opt-in covers plan approval only.
-- **Breaking:** The `worktree submit` and `worktree integrate` actions are removed; `worktree land` runs both steps and its check, and `worktree continue` or `worktree abort` recover a retained conflict. A mistyped or removed action lists the actions of its tool.
-- Refusals name the next step: `caller-moved` names `git switch <branch>` and the delivery rerun, `review-ceiling` names the user escalation that resolves it, and `check run` names the `Parallel: yes` criteria it reran one by one after a wave changed the tree. The walkthrough Runtime Proof shows a grade count line and folds the claim table, open when a claim failed or embeds a screenshot.
-- Diagnostics no longer emit turn-count findings; agent and stage tables keep turns and cost.
-- With diagnostics enabled, each counted toolkit refusal keeps a clipped, locator-free message in the capture, and the repeated-refusal finding quotes up to three messages with counts.
-- A review slot whose cascade ends in `timeout` in two consecutive rounds trips the dead-CLI breaker, so the next round routes it to its reserve.
-- Input refusals name the accepted form (`Unknown value` lists allowed values, `Missing value` and `Malformed value` name the expected shape), `check run` drops empty summary segments, and `native-pending` names the reply path. Reference steps for implement, verify, the verifier and the child orchestrator name the required `report`, claims-record split and `source` arrays.
+- Refusals name the next step (`caller-moved`, `review-ceiling`, `native-pending`) and the accepted input form (`Unknown value`, `Missing value`, `Malformed value`).
+- `check run` reruns `Parallel: yes` criteria one by one after a wave changes the tree and drops empty summary segments.
+- Review slots that time out in two consecutive rounds trip the dead-CLI breaker and move to their reserve.
+- Diagnostics drop turn-count findings, keep turns and cost in the agent and stage tables, and quote up to three refused-call messages in the repeated-refusal finding.
+- The walkthrough Runtime Proof shows a grade count line and folds the claim table when a claim failed or embeds a screenshot.
+- Reference steps for implement, verify, the verifier and the child orchestrator name the required `report`, claims-record split and `source` arrays.
 
 ## [0.8.6] - 2026-11-23
 
