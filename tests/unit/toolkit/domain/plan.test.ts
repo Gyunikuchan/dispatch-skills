@@ -524,6 +524,54 @@ test("implement-plan-lint: rejects fenced automated commands, invalid Pre-existi
   assert.ok(defects(review).includes("criterion-review"));
 });
 
+const flags = (source: string) => {
+  const result = parsePlan(source);
+
+  assert.ok(result.ok, JSON.stringify(result));
+
+  return result.plan.criteria.map((criterion) => criterion.parallel);
+};
+
+test("Parallel field parses and validates: stored only when declared, invalid use blocked", () => {
+  const withParallel = (value: string) =>
+    PLAN.replace(
+      "  - Evidence: check\n",
+      `  - Evidence: check\n  - Parallel: ${value}\n`
+    );
+
+  // An absent key keeps the task-section hash of plans without the field unchanged.
+  const plain = parsePlan(PLAN);
+
+  assert.ok(plain.ok);
+  assert.ok(
+    plain.plan.criteria.every((criterion) => !("parallel" in criterion))
+  );
+  assert.deepEqual(flags(withParallel("yes")), [undefined, true]);
+  assert.deepEqual(flags(withParallel("No")), [undefined, false]);
+
+  const invalid = defectsOf(withParallel("maybe"), "criterion-format");
+
+  assert.equal(invalid.length, 1);
+  assert.match(invalid[0]?.message ?? "", /Parallel must be yes or no/u);
+
+  const onReview = PLAN.replace(
+    "  - Evidence: check\n",
+    "  - Evidence: review\n  - Parallel: yes\n  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit\n"
+  );
+
+  const withoutCheck = withParallel("yes").replace(
+    "  - Check: `npm test`\n",
+    ""
+  );
+
+  for (const source of [onReview, withoutCheck]) {
+    assert.match(
+      defectsOf(source, "criterion-format")[0]?.message ?? "",
+      /Parallel: yes needs a Check/u
+    );
+  }
+});
+
 // SECTION: Task graph and ownership
 
 const TASKS = `# Shared contract with consumers

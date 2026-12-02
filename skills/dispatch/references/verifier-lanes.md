@@ -44,4 +44,4 @@ Append one `integrate` verification record for the cycle:
 
 - `claims`: the latest claims file of each returned lane. Never name two files of one lane: they repeat row IDs and refuse the append.
 - `report`: the notes of the lowest-numbered returned lane. `artifacts`: the notes of the other returned lanes.
-- In the corrections file, grade `not proved` with a reason each assigned claim of a lane that did not return, also when a carried row of an earlier cycle holds it. With no returned lane, name the corrections file as `report`.
+- The append grades `not proved` each assigned claim of a launched lane with no claims file, also when a carried row holds it. With no returned lane, name an empty corrections file `{}` as `corrections` and `report`.

@@ -1373,3 +1373,40 @@ test("a combined-form failure with an oversized message keeps the step, reason a
     f.cleanup();
   }
 });
+
+test("review run accepts a one-item note array and refuses a longer one with the shape", async () => {
+  const { f, g } = await startRepo();
+
+  try {
+    await reviewAndAccept(f, g);
+    await call(f, g, combined(f, fixPlan(f, g)));
+
+    const file = noteFile(f, KEY);
+    const record: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+    const wrap = (...items: unknown[]) => {
+      fs.writeFileSync(file, JSON.stringify(items));
+
+      return file;
+    };
+
+    const target = ["review", "run", "work.plan.md", "--kind", "plan"];
+    const next = [...target, "--level", "medium", "--host", "opencode"];
+    const two = await call(f, g, [...next, "--note", wrap(record, record)]);
+
+    assert.equal(two.exit, 1, JSON.stringify(two.envelope));
+    assert.equal(two.envelope.step, "note");
+    assert.match(two.envelope.summary, /a JSON object or a one-item array/u);
+    assert.equal(rowsOf(g.session, "note").length, 0);
+
+    const one = await call(f, g, [...next, "--note", wrap(record)]);
+
+    assert.equal(one.exit, 0, JSON.stringify(one.envelope));
+    assert.equal(
+      rowsOf(g.session, "note").filter((row) => row.key === KEY).length,
+      1
+    );
+  } finally {
+    f.cleanup();
+  }
+});

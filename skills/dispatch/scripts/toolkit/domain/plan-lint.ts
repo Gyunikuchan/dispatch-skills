@@ -301,7 +301,7 @@ const TEST_PATH =
 export const isTestPath = (value: string) => TEST_PATH.test(value);
 
 // Lint hint only: paths under these segments look like support files, so the `undeclared-test-path` check skips them.
-const TEST_SUPPORT_PATH = /(?:^|\/)(?:fixtures|helpers|mocks)\//iu;
+export const TEST_SUPPORT_PATH = /(?:^|\/)(?:fixtures|helpers|mocks)\//iu;
 /** A test-like support path (fixture, helper, mock): exempt from the `undeclared-test-path` lint; a RED stage that changes or needs it must still list it in `Tests:`. */
 
 export const isTestSupportPath = (value: string) =>

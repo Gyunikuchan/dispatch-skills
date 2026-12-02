@@ -133,10 +133,14 @@ const appendNote = async (
   review: string,
   artifact: string
 ) => {
-  const note = readJsonPayload(ctx, {
+  const payload = readJsonPayload(ctx, {
     fileFlag: "note",
     label: "--note record",
   });
+
+  // `ledger append` takes a one-item array of records, so `--note` does too.
+  const note =
+    Array.isArray(payload) && payload.length === 1 ? payload[0] : payload;
 
   if (
     !isRecord(note) ||
@@ -146,7 +150,7 @@ const appendNote = async (
     throw new ToolError(
       1,
       "invalid-input",
-      "--note takes one note record by orchestrator"
+      "--note takes one note record by orchestrator (a JSON object or a one-item array)"
     );
   }
 

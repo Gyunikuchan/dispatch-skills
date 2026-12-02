@@ -85,7 +85,7 @@ const collect = (
   skillDir: string,
   sub: string,
   pattern: RegExp,
-  into: Record<string, string>
+  into: Map<string, fs.Stats>
 ) => {
   const root = path.join(skillDir, sub);
 
@@ -95,38 +95,58 @@ const collect = (
 
   for (const entry of fs.readdirSync(root, { recursive: true })) {
     const relative = `${sub}/${forward(String(entry))}`;
-    const absolute = path.join(skillDir, relative);
 
-    if (pattern.test(relative) && fs.statSync(absolute).isFile()) {
-      into[relative] = hashSkillFile(absolute);
+    if (!pattern.test(relative)) {
+      continue;
+    }
+
+    const stats = fs.statSync(path.join(skillDir, relative));
+
+    if (stats.isFile()) {
+      into.set(relative, stats);
     }
   }
 };
 
-/** Hashes SKILL.md, scripts (.ts plus the package manifest), and references (.md/.json), sorted by path. */
-export const generateSkillHashes = (skillDir: string) => {
-  const entries: Record<string, string> = {};
-  const skillMd = path.join(skillDir, "SKILL.md");
+// One walker for the hashed file set, so hashing and fingerprinting never disagree on inclusion.
+const skillFiles = (skillDir: string) => {
+  const entries = new Map<string, fs.Stats>();
 
-  if (fs.existsSync(skillMd)) {
-    entries["SKILL.md"] = hashSkillFile(skillMd);
+  for (const file of ["SKILL.md", "scripts/package.json"]) {
+    const absolute = path.join(skillDir, file);
+
+    if (fs.existsSync(absolute)) {
+      entries.set(file, fs.statSync(absolute));
+    }
   }
 
   collect(skillDir, "scripts", SCRIPT_EXTENSION, entries);
-  const packageManifest = path.join(skillDir, "scripts", "package.json");
-
-  if (fs.existsSync(packageManifest)) {
-    entries["scripts/package.json"] = hashSkillFile(packageManifest);
-  }
-
   collect(skillDir, "references", REFERENCE_EXTENSION, entries);
 
-  return Object.fromEntries(
-    Object.keys(entries)
-      .toSorted()
-      .map((key) => [key, entries[key] ?? ""])
-  );
+  return new Map([...entries].toSorted(([a], [b]) => (a < b ? -1 : 1)));
 };
+
+/** Hashes SKILL.md, scripts (.ts plus the package manifest), and references (.md/.json), sorted by path. */
+export const generateSkillHashes = (skillDir: string) =>
+  Object.fromEntries(
+    [...skillFiles(skillDir).keys()].map((relative) => [
+      relative,
+      hashSkillFile(path.join(skillDir, relative)),
+    ])
+  );
+
+/** Stat-only identity of the hashed file set: changes when a file is added, removed, resized, or rewritten. */
+// `ctimeMs` catches a same-size rewrite whose `mtimeMs` is coarse or restored.
+export const skillFingerprint = (skillDir: string) =>
+  sha256(
+    [
+      skillDir,
+      ...[...skillFiles(skillDir)].map(
+        ([relative, stats]) =>
+          `${relative}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`
+      ),
+    ].join("\n")
+  );
 
 type IntegrityResult =
   | { status: "ok" }

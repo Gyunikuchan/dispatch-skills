@@ -1444,7 +1444,8 @@ test("diagnostics aggregate subjects provenance and partial collection determini
 
     for (const [version, concurrency] of [
       ["1.2.3", 2],
-      ["1.2.4", 3],
+      // The memory file system reports no timestamps, so the cached build only refreshes when the size changes.
+      ["1.2.40", 3],
     ] as const) {
       fs.writeFileSync(path.join(skill, "SKILL.md"), `skill ${version}`);
       writeJson(path.join(skill, "skill-hashes.json"), { $version: version });
@@ -1476,7 +1477,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
 
     const versions = captures.map((capture) => capture["version"]);
     assert.equal(versions.length, 2);
-    assert.deepEqual(new Set(versions), new Set(["1.2.3", "1.2.4"]));
+    assert.deepEqual(new Set(versions), new Set(["1.2.3", "1.2.40"]));
     assert.notEqual(captures[0]?.["build"], captures[1]?.["build"]);
 
     for (const capture of captures) {
@@ -1574,7 +1575,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
         ),
       [
         ["1.2.3", 2],
-        ["1.2.4", 3],
+        ["1.2.40", 3],
       ]
     );
     assert.ok((facts.collection?.corrupt ?? 0) >= 3);

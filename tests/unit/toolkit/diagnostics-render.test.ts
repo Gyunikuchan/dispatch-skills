@@ -325,6 +325,166 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
   assert.match(text, /USD estimate/u);
 });
 
+test("renders copilot actor stages", () => {
+  const evidence = {
+    tokenCoverage: "complete",
+    lineageCoverage: "complete",
+    actorCoverage: "complete",
+    billing: { coverage: "complete", totalNanoAiu: 5 },
+  } as const;
+
+  // Actor counters sum to the invocation's counters, so the allow-list keeps the actors.
+  const { text: report } = renderDiagnostics([
+    {
+      phases: [{ key: "phase-impl", name: "implementation" }],
+      reviews: [],
+      invocations: [
+        {
+          phase: "phase-impl",
+          provider: "copilot",
+          model: "m",
+          surface: "cli",
+          launched: true,
+          outcome: "ok",
+          usage: {
+            input: 11,
+            output: 6,
+            copilot: evidence,
+            actors: [
+              {
+                role: "delegate",
+                agent: "actor-1",
+                model: "m",
+                effort: "high",
+                depth: 1,
+                copilot: evidence,
+                input: 10,
+                output: 5,
+              },
+              {
+                role: "subagent",
+                agent: "actor-2",
+                parent: "actor-1",
+                model: "m2",
+                effort: null,
+                depth: 2,
+                copilot: evidence,
+                input: 1,
+                output: 1,
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
+
+  const details = report.slice(report.indexOf("Copilot accounting evidence"));
+
+  assert.deepEqual(
+    details
+      .slice(0, details.indexOf("</details>"))
+      .split("\n")
+      .filter((line) => line.startsWith("| implementation |")),
+    [
+      "| implementation | delegate | actor-1 | m | high | 1 | complete / complete / complete | 5 | — | — / partial |",
+      "| implementation | subagent | actor-2 | m2 | — | 2 | complete / complete / complete | 5 | — | — / partial |",
+    ]
+  );
+});
+
+test("renders integration review usage under code review", () => {
+  const { text: report } = renderDiagnostics([
+    {
+      phases: [{ key: "phase-ir", name: "integration review" }],
+      reviews: [],
+      invocations: [
+        {
+          phase: "phase-ir",
+          provider: "codex",
+          model: "m",
+          surface: "cli",
+          launched: true,
+          outcome: "ok",
+          usage: { input: 100, output: 10 },
+        },
+      ],
+    },
+  ]);
+
+  const stages = report.slice(report.indexOf("### Spend & Turns by Stage"));
+
+  assert.deepEqual(
+    stages
+      .slice(0, stages.indexOf("\n## "))
+      .split("\n")
+      .filter((line) => /^\| [a-z]/u.test(line)),
+    ["| code review | ██████████ 100% | — | 110 | — | — | — | — |"]
+  );
+});
+
+const hostRun = (hosts: readonly string[], host: string, measure = false) =>
+  sanitizeFacts({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    hosts,
+    host,
+    ...(measure && {
+      hostUsage: {
+        platform: "claude",
+        rows: [
+          {
+            stage: "implementation",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 5,
+            output: 1,
+          },
+        ],
+      },
+    }),
+  });
+
+const hostSummaryLines = (runs: readonly RunFacts[]) =>
+  renderDiagnostics(runs)
+    .text.split("\n")
+    .filter(
+      (line) =>
+        line.startsWith("- Host:") || line.startsWith("- Coverage warning:")
+    );
+
+test("renders host lists from one and several hosts", () => {
+  // An empty list falls back to the single host; a measured matching host leaves no other thread.
+  assert.deepEqual(hostSummaryLines([hostRun([], "claude", true)]), [
+    "- Coverage warning: partial (rate table unavailable)",
+    "- Host: claude · OS: —",
+  ]);
+  assert.deepEqual(hostSummaryLines([hostRun([], "codex", true)]), [
+    "- Coverage warning: partial (other host threads unmeasured, rate table unavailable)",
+    "- Host: codex · OS: —",
+  ]);
+  // Hosts repeated across runs list once.
+  assert.deepEqual(
+    hostSummaryLines([
+      hostRun([], "claude"),
+      hostRun(["claude", "codex"], "x"),
+    ]),
+    [
+      "- Coverage warning: partial (host usage unavailable, other host threads unmeasured, rate table unavailable, subagent usage unavailable)",
+      "- Host: claude, codex · no host thread is measured · OS: —",
+    ]
+  );
+  assert.deepEqual(
+    hostSummaryLines([hostRun(["claude", "codex"], "claude", true)]),
+    [
+      "- Coverage warning: partial (other host threads unmeasured, rate table unavailable)",
+      "- Host: claude, codex · host rows measure the claude thread; other hosts' threads are unmeasured · OS: —",
+    ]
+  );
+});
+
 const writeJson = (file: string, value: unknown) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(value)}\n`);

@@ -4894,6 +4894,8 @@ test("repository changes carry the baseline across a superseded round", async ()
     const launched = await run();
 
     assert.equal(launched.output.reason, "native-pending");
+    // A native-first-only roster has no CLI work: one wait, one consume call.
+    assert.equal(pendingRun(launched).cliWave, "done");
 
     const review = text(defined(reviewResult(launched).review, "review"));
 
@@ -4938,20 +4940,6 @@ test("repository changes carry the baseline across a superseded round", async ()
 
     for (const slot of pendingRun(superseded).pending) {
       fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-    }
-
-    const waved = await run();
-
-    assert.equal(
-      waved.output.reason,
-      "native-pending",
-      JSON.stringify(waved.output)
-    );
-
-    for (const slot of pendingRun(waved).pending) {
-      if (!fs.existsSync(slot.replyPath)) {
-        fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-      }
     }
 
     const done = await run();
@@ -5077,20 +5065,6 @@ test("repository changes carry the baseline across a superseded round", async ()
 
     for (const slot of pendingRun(superseded).pending) {
       fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-    }
-
-    const waved = await run();
-
-    assert.equal(
-      waved.output.reason,
-      "native-pending",
-      JSON.stringify(waved.output)
-    );
-
-    for (const slot of pendingRun(waved).pending) {
-      if (!fs.existsSync(slot.replyPath)) {
-        fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
-      }
     }
 
     const done = await run();

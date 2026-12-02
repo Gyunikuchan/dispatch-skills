@@ -2,9 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { loadConfig } from "../lib/config.ts";
+import { isRecord, loadConfig } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { generateSkillHashes, readVersion } from "../lib/integrity.ts";
+import {
+  generateSkillHashes,
+  readVersion,
+  skillFingerprint,
+} from "../lib/integrity.ts";
+import { nodeLinkFs } from "../lib/node-fs-ext.ts";
 import type { ProviderKey } from "../lib/platform.ts";
 import {
   delegateAgentsDropped,
@@ -64,7 +69,8 @@ export const hostThreadId = (
     .slice(0, 16);
 };
 
-export const diagnosticsEnabled = (skillRoot: string) => {
+// One config load yields the flag and the captured config; no config file means disabled with an empty config.
+const readDiagnosticsConfig = (skillRoot: string) => {
   let candidateSeen = false;
 
   const read = (file: string) => {
@@ -84,16 +90,17 @@ export const diagnosticsEnabled = (skillRoot: string) => {
   };
 
   try {
-    const value = loadConfig(skillRoot, read).config["diagnostics"];
+    const { config } = loadConfig(skillRoot, read);
+    const value = config["diagnostics"];
 
     if (value !== undefined && typeof value !== "boolean") {
       throw new Error("diagnostics must be a boolean");
     }
 
-    return value === true;
+    return { enabled: value === true, config };
   } catch (error) {
     if (!candidateSeen) {
-      return false;
+      return { enabled: false, config: {} };
     }
 
     throw new ToolError(
@@ -102,6 +109,58 @@ export const diagnosticsEnabled = (skillRoot: string) => {
       error instanceof Error ? error.message : String(error)
     );
   }
+};
+
+export const diagnosticsEnabled = (skillRoot: string) =>
+  readDiagnosticsConfig(skillRoot).enabled;
+
+const BUILD_CACHE_FILE = ".state/build-cache.json";
+
+// `generateSkillHashes` already returns its entries sorted by path.
+const computeBuild = (skillRoot: string) =>
+  crypto
+    .createHash("sha256")
+    .update(JSON.stringify(Object.entries(generateSkillHashes(skillRoot))))
+    .digest("hex");
+
+// The build hash reads every skill file; reuse it while the stat fingerprint of the hashed set is unchanged.
+const cachedBuild = (session: string, skillRoot: string) => {
+  const file = path.join(session, BUILD_CACHE_FILE);
+  let fingerprint: string | undefined;
+
+  try {
+    fingerprint = skillFingerprint(skillRoot);
+    const cached: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+    if (
+      isRecord(cached) &&
+      cached["schemaVersion"] === 1 &&
+      cached["skillRoot"] === skillRoot &&
+      cached["fingerprint"] === fingerprint &&
+      typeof cached["build"] === "string"
+    ) {
+      return cached["build"];
+    }
+  } catch {
+    void 0;
+    // A missing, corrupt, or unreadable cache falls through to a fresh hash.
+  }
+
+  const build = computeBuild(skillRoot);
+
+  if (fingerprint !== undefined) {
+    try {
+      nodeLinkFs.writeAtomic(
+        file,
+        `${JSON.stringify({ schemaVersion: 1, skillRoot, fingerprint, build })}\n`
+      );
+    } catch {
+      void 0;
+      // The cache is best-effort; the computed build still serves this call.
+    }
+  }
+
+  return build;
 };
 
 export interface DiagnosticInstructions {
@@ -162,7 +221,9 @@ export const observeTool = (
   | { deps: CliDeps; finish: (outcome: HandlerResult) => string | undefined }
   | undefined => {
   try {
-    if (!diagnosticsEnabled(deps.skillRoot)) {
+    const { enabled, config } = readDiagnosticsConfig(deps.skillRoot);
+
+    if (!enabled) {
       // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the disabled and observer branches.
       return undefined;
     }
@@ -192,6 +253,7 @@ export const observeTool = (
     const ref = crypto.randomUUID();
     const file = path.join(session, capturePointer(ref));
     facts.capture = { state: "opened", start: started };
+    facts.config = config;
 
     try {
       const version = readVersion(deps.skillRoot);
@@ -200,27 +262,7 @@ export const observeTool = (
         facts.version = version;
       }
 
-      facts.build = crypto
-        .createHash("sha256")
-        .update(
-          JSON.stringify(
-            Object.entries(generateSkillHashes(deps.skillRoot)).toSorted(
-              ([a], [b]) => {
-                if (a < b) {
-                  return -1;
-                }
-
-                if (a > b) {
-                  return 1;
-                }
-
-                return 0;
-              }
-            )
-          )
-        )
-        .digest("hex");
-      facts.config = loadConfig(deps.skillRoot).config;
+      facts.build = cachedBuild(session, deps.skillRoot);
     } catch {
       void 0;
       // Version and build identity are optional capture facts.

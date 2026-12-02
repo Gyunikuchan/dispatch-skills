@@ -346,7 +346,7 @@ test("ask run promotes native replies before publishing answers", async () => {
   }
 });
 
-test("ask run follows native-first launch wave consume order", async () => {
+test("ask run consumes a native-first-only roster after one launch call", async () => {
   const f = fixture();
 
   try {
@@ -363,28 +363,65 @@ test("ask run follows native-first launch wave consume order", async () => {
     f.deps.liveness = { claude: true, agy: true };
     const launched = await f.call();
     assert.equal(launched.output.reason, "native-pending");
-    assert.equal(launched.value.cliWave, "pending");
+    // No CLI work remains, so the launch result carries no pending wave.
+    assert.equal(launched.value.cliWave, "done");
     assert.equal(launched.value.native?.length, 1);
     assert.equal(f.launches.length, 0);
     assert.match(launched.output.summary, /1 native slot/u);
+    assert.doesNotMatch(launched.output.summary, /CLI wave/iu);
+    assert.match(launched.output.summary, /rerun to consume/u);
+    const replyPath = launched.value.native?.[0]?.replyPath;
+    fs.writeFileSync(defined(replyPath), "Native answer");
+    const done = await f.call();
+    assert.equal(done.exit, 0);
+    assert.equal(done.value.answers?.length, 1);
+    assert.equal(f.launches.length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("ask run follows native-first launch wave consume order with a cli slot", async () => {
+  const f = fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        "read-delegates": {
+          claude: { targets: [{ medium: { model: "target" } }] },
+          agy: { targets: [{ medium: { model: "answer" } }] },
+        },
+        phases: { ask: { targets: { medium: 2 } } },
+      })
+    );
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.liveness = { claude: true, agy: true };
+    f.script("agy", "answer", "Cli answer");
+    const pins = ["--pins", "(claude,agy)"];
+    const launched = await f.call(...pins);
+    assert.equal(launched.output.reason, "native-pending");
+    assert.equal(launched.value.cliWave, "pending");
+    assert.equal(launched.value.native?.length, 1);
+    assert.equal(f.launches.length, 0);
     const lower = launched.output.summary.toLowerCase();
     assert.ok(
       lower.includes("launch") &&
         lower.indexOf("launch") < lower.indexOf("rerun"),
       launched.output.summary
     );
-    const waved = await f.call();
+    const waved = await f.call(...pins);
     assert.equal(waved.output.reason, "native-pending");
     assert.equal(waved.value.cliWave, "done");
-    assert.equal(f.launches.length, 0);
+    assert.ok(f.launches.some((launch) => launch.provider === "agy"));
     assert.doesNotMatch(waved.output.summary, /at once/iu);
     assert.doesNotMatch(waved.output.summary, /launch them now/iu);
     const wavedReplyPath = waved.value.native?.[0]?.replyPath;
     assert.ok((wavedReplyPath ?? "").length > 0);
     fs.writeFileSync(defined(wavedReplyPath), "Native answer");
-    const done = await f.call();
+    const done = await f.call(...pins);
     assert.equal(done.exit, 0);
-    assert.equal(done.value.answers?.length, 1);
+    assert.equal(done.value.answers?.length, 2);
   } finally {
     f.cleanup();
   }
@@ -552,12 +589,8 @@ test("host native failures persist reports in failed saves", async () => {
           f.deps.liveness = { claude: true, agy: true };
           const launched = await f.call();
           assert.equal(launched.output.reason, "native-pending");
-          assert.equal(launched.value.cliWave, "pending");
-          const waved = await f.call();
-          assert.equal(waved.output.reason, "native-pending");
-          assert.equal(waved.value.cliWave, "done");
-          const replyPath = waved.value.native?.[0]?.replyPath;
-          assert.ok((replyPath ?? "").length > 0);
+          assert.equal(launched.value.cliWave, "done");
+          const replyPath = launched.value.native?.[0]?.replyPath;
           fs.writeFileSync(
             defined(replyPath),
             "BLOCKED: cannot access\npartial"

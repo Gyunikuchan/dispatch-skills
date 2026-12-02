@@ -503,42 +503,43 @@ export const SKILL_LINKS = {
 } satisfies Record<string, Record<PathName, boolean>>;
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model); each increment resets them to its measured figures.
+// NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
 export const BASELINE: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_651,
-    workload: 30_651,
-    editableDistinct: 29_888,
-    editableWorkload: 29_888,
+    distinct: 30_646,
+    workload: 30_646,
+    editableDistinct: 29_883,
+    editableWorkload: 29_883,
   },
   design: {
-    distinct: 87_918,
-    workload: 87_918,
-    editableDistinct: 73_959,
-    editableWorkload: 73_959,
+    distinct: 87_329,
+    workload: 87_329,
+    editableDistinct: 73_370,
+    editableWorkload: 73_370,
   },
   review: {
-    distinct: 56_656,
-    workload: 56_656,
-    editableDistinct: 35_136,
-    editableWorkload: 35_136,
+    distinct: 56_623,
+    workload: 56_623,
+    editableDistinct: 35_103,
+    editableWorkload: 35_103,
   },
   verify: {
-    distinct: 33_369,
-    workload: 33_369,
-    editableDistinct: 29_763,
-    editableWorkload: 29_763,
+    distinct: 33_173,
+    workload: 33_173,
+    editableDistinct: 29_567,
+    editableWorkload: 29_567,
   },
   plan: {
-    distinct: 76_575,
-    workload: 76_575,
-    editableDistinct: 57_872,
-    editableWorkload: 57_872,
+    distinct: 76_725,
+    workload: 76_725,
+    editableDistinct: 58_022,
+    editableWorkload: 58_022,
   },
   implement: {
-    distinct: 86_352,
-    workload: 86_352,
-    editableDistinct: 68_225,
-    editableWorkload: 68_225,
+    distinct: 85_594,
+    workload: 85_594,
+    editableDistinct: 67_467,
+    editableWorkload: 67_467,
   },
 };
 
@@ -1369,6 +1370,15 @@ const fixtureGit: GitDeps["run"] = async (argv) => {
     return { exit: 0, stdout: "", stderr: "" };
   }
 
+  // The test-cleanup pack classifies the open integration's diff: a HEAD past the opening base and one code path.
+  if (argv[1] === "rev-parse") {
+    return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
+  }
+
+  if (argv[1] === "diff" && argv.includes("--name-only")) {
+    return { exit: 0, stdout: "src/fixture.ts\0", stderr: "" };
+  }
+
   if (argv[1] === "diff") {
     return { exit: 1, stdout: PACK_FIXTURE.diff, stderr: "" };
   }
@@ -1507,7 +1517,9 @@ const seedPacks = (
   const specHash = kit.artifacts.artifactHash("spec", fixture.spec);
 
   fs.mkdirSync(repo);
-  fs.mkdirSync(session);
+  fs.mkdirSync(path.join(session, ".state/worktrees/integration"), {
+    recursive: true,
+  });
   // The verifier brief appends a record, which reads the manifest and needs the folder name to match.
   writeJson(path.join(session, "manifest.json"), manifest);
   fs.writeFileSync(specPath, fixture.spec);
@@ -1553,6 +1565,17 @@ const seedPacks = (
       data: { spec: specHash },
     },
     { kind: "level", data: { level: fixture.level } },
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "integration",
+        base: fixture.commit,
+        dest: { path: repo, branch: "main" },
+      },
+    },
     {
       kind: "approval",
       by: "user",

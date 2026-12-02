@@ -32,6 +32,7 @@ import {
   deriveOutcome,
   KINDS,
   parseClaimDocument,
+  readAssignment,
   storedTable,
   tableData,
   uncoveredReqs,
@@ -50,6 +51,8 @@ import {
   reviewRoot,
   reviewRoundDirectory,
 } from "./review-state.ts";
+import { parseLanes } from "./verifier-lanes.ts";
+import type { Lane } from "./verifier-lanes.ts";
 
 export interface Fold {
   records: LedgerRecord[];
@@ -526,6 +529,19 @@ export const sessionRegularFile = (session: string, relative: string) => {
   return regular;
 };
 
+/** The assignment file read once: its parse problem, or its claims, uncovered entries, REQs, claim IDs and raw `lanes` value. */
+export const loadAssignment = (file: string) => {
+  let bytes: Buffer;
+
+  try {
+    bytes = fs.readFileSync(file);
+  } catch {
+    return { problem: "cannot be read" };
+  }
+
+  return readAssignment(bytes);
+};
+
 /** The real path of a session-contained regular file; the refusal names the field and the path. */
 const sessionFile = (session: string, field: string, relative: string) =>
   sessionRegularFile(session, relative) ??
@@ -717,6 +733,136 @@ const readVerificationFiles = (
   return { documents, correctionsDocument };
 };
 
+// SECTION: Owed not proved rows
+
+/** The assigned claims of launched lanes that returned no claims file, with the lane number of each. */
+const silentLaneClaims = (
+  session: string,
+  cycleRel: string,
+  lanes: readonly Lane[],
+  claimPaths: readonly string[]
+) => {
+  const silent = new Map<string, number>();
+
+  // One lane is the single-brief case: its claims file sits in the cycle directory.
+  if (lanes.length < 2) {
+    return silent;
+  }
+
+  for (const [index, lane] of lanes.entries()) {
+    const laneRel = `${cycleRel}/lane-${index + 1}`;
+
+    const returned = claimPaths.some((claim) =>
+      claim.replaceAll("\\", "/").startsWith(`${laneRel}/`)
+    );
+
+    // `brief verifier` creates the lane directory, so an absent one marks a lane that never launched.
+    if (!returned && fs.existsSync(path.join(session, laneRel))) {
+      for (const id of lane.claims) {
+        silent.set(id, index + 1);
+      }
+    }
+  }
+
+  return silent;
+};
+
+const notProved = (
+  cycle: number,
+  [id, req, claim, reason]: readonly [string, string, string, string]
+): ClaimRow => ({
+  id,
+  req,
+  claim,
+  grade: "not proved",
+  reason,
+  cycle,
+  evidence: [],
+  source: [],
+});
+
+/** The `not proved` rows that the cycle assignment owes the table: each assigned claim and each uncovered REQ that no row grades. */
+const owedRows = (
+  session: string,
+  cycle: number,
+  claimPaths: readonly string[],
+  table: ClaimTable,
+  retired: readonly string[],
+  warnings: string[]
+) => {
+  const cycleRel = `verification/${cycle}`;
+  const file = sessionRegularFile(session, `${cycleRel}/assignment.json`);
+
+  // An absent assignment owes nothing: it is optional input of `brief verifier`.
+  if (file === undefined) {
+    return [];
+  }
+
+  const assignment = loadAssignment(file);
+
+  if (assignment.claims === undefined) {
+    warnings.push(
+      `${cycleRel}/assignment.json cannot be parsed: ${assignment.problem}; owed not proved rows not assembled`
+    );
+
+    return [];
+  }
+
+  const silent = silentLaneClaims(
+    session,
+    cycleRel,
+    parseLanes(assignment.lanes).lanes ?? [],
+    claimPaths
+  );
+
+  // NOTE: a silent lane demotes a carried row of an earlier cycle; only a row of this cycle grades its claim.
+  const graded = (id: string) =>
+    table.rows.some(
+      (row) => row.id === id && (row.cycle === cycle || !silent.has(id))
+    );
+
+  const rows = assignment.claims
+    .filter(({ id }) => !graded(id))
+    .map(({ id, req, claim }) =>
+      notProved(cycle, [
+        id,
+        req,
+        claim,
+        silent.has(id)
+          ? `lane ${silent.get(id)} returned no claims file`
+          : "no claims or corrections row grades this assigned claim",
+      ])
+    );
+
+  const covering = [...table.rows, ...rows].map(({ req }) => req);
+  // NOTE: BigInt keeps the next A<n> exact for any accepted digit count.
+  let next = 1n;
+
+  // A retired ID stays used: a new row under it would be retired again.
+  for (const id of [
+    ...[...table.rows, ...assignment.claims].map((row) => row.id),
+    ...retired,
+  ]) {
+    const used = /^A(?<n>\d+)$/u.exec(id)?.groups?.["n"];
+
+    if (used !== undefined && BigInt(used) >= next) {
+      next = BigInt(used) + 1n;
+    }
+  }
+
+  for (const { req, reason } of assignment.uncovered) {
+    if (uncoveredReqs([req], covering).length > 0) {
+      rows.push(
+        notProved(cycle, [`A${next}`, req, `${req} is not proved`, reason])
+      );
+      covering.push(req);
+      next += 1n;
+    }
+  }
+
+  return rows;
+};
+
 /** The fields the append adds: the table when the record stores one, and the spec identity. */
 const appendedFields = (
   session: string,
@@ -779,12 +925,44 @@ const prepareVerification = (
       )
     : undefined;
 
-  const { table, warnings } = assembleTable(
-    source ? storedTable(source.data) : { rows: [], limits: [], concerns: [] },
-    documents,
-    correctionsDocument,
-    cycle
-  );
+  const carried = source
+    ? storedTable(source.data)
+    : { rows: [], limits: [], concerns: [] };
+
+  let assembled = assembleTable(carried, documents, correctionsDocument, cycle);
+
+  // Only a named file makes the record a verification, so only then does the assignment owe rows.
+  const owed = named
+    ? owedRows(
+        session,
+        cycle,
+        strings(data, "claims"),
+        assembled.table,
+        [...documents, correctionsDocument].flatMap(
+          (document) => document?.retire ?? []
+        ),
+        assembled.warnings
+      )
+    : [];
+
+  // The owed rows join before the corrections file, so its rows and `retire` win.
+  if (owed.length > 0) {
+    assembled = assembleTable(
+      carried,
+      [...documents, { rows: owed, limits: [], retire: [], concerns: [] }],
+      correctionsDocument,
+      cycle
+    );
+  }
+
+  const { table, warnings } = assembled;
+  const stored = owed.filter((row) => table.rows.includes(row));
+
+  if (stored.length > 0) {
+    warnings.push(
+      `assembled not proved rows ${stored.map(({ id }) => id).join(", ")}; stored in the record`
+    );
+  }
 
   for (const row of table.rows) {
     for (const [index, evidence] of row.evidence.entries()) {
@@ -1373,6 +1551,32 @@ const cleanupPaths = async (
   ]);
 
   return diff.toSorted();
+};
+
+/** The open integration's recorded base, absolute checkout, HEAD and the paths changed since that base: the set a `skip` checkpoint proves. */
+export const integrationDelta = async (
+  session: string,
+  fold: Fold,
+  deps: GitDeps
+) => {
+  const opened = integrationRecord(fold);
+  const base: unknown = opened?.data["base"];
+  let cwd: string | undefined;
+
+  try {
+    cwd =
+      opened && containedSessionPath(session, textValue(opened.data["path"]));
+  } catch {
+    // A recorded checkout that no longer resolves leaves no integration to classify.
+  }
+
+  if (!gitObjectId(base) || cwd === undefined) {
+    throw new ToolError(4, "nothing-to-review", "No open integration checkout");
+  }
+
+  const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
+
+  return { base, cwd, head, paths: await cleanupPaths(deps, cwd, base, head) };
 };
 
 const cleanCheckout = async (deps: GitDeps, cwd: string) =>

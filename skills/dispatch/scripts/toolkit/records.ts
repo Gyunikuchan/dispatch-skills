@@ -232,7 +232,20 @@ const object = (
     if (Object.hasOwn(value, key)) {
       rule(value[key], `${prefix}.${key}`);
     } else if (!optional.includes(key)) {
-      invalid(`${prefix}.${key}`, `required ${shapeOf(rule)}`);
+      // Fields before `key` passed or threw already, so every other absent field follows it; one message lets one retry fix them all.
+      const others = Object.entries(fields)
+        .filter(
+          ([name]) =>
+            name !== key &&
+            !Object.hasOwn(value, name) &&
+            !optional.includes(name)
+        )
+        .map(([name, other]) => `${prefix}.${name} (${shapeOf(other)})`);
+
+      invalid(
+        `${prefix}.${key}`,
+        `required ${shapeOf(rule)}${others.length > 0 ? `; also missing: ${others.join(", ")}` : ""}`
+      );
     }
   }
 };
@@ -787,7 +800,10 @@ const rowCore = (given: JsonObject, correction: boolean, refuse: Refuse) => {
   }
 
   if (!isTextList(source, isCitation)) {
-    refuse("source", "an array of path, path:<n> or path:<n>-<m> citations");
+    refuse(
+      "source",
+      'an array of path, path:<n> or path:<n>-<m> citations, for example ["src/a.ts:12"]'
+    );
   }
 
   return { req, claim, grade, evidence, source };
@@ -984,6 +1000,74 @@ export const parseClaimDocument = (
       Object.hasOwn(parsed, "concerns") ? parsed["concerns"] : [],
       refuse
     ),
+  };
+};
+
+// SECTION: Assignment file
+
+const textFields =
+  <const Key extends string>(keys: readonly Key[]) =>
+  (entry: unknown): entry is Record<Key, string> =>
+    isRecord(entry) &&
+    keys.every((key) => {
+      const value = entry[key];
+
+      return typeof value === "string" && value.trim() !== "";
+    });
+
+const isClaim = textFields(["id", "req", "claim"]);
+const isUncovered = textFields(["req", "reason"]);
+
+/** The first reason an assignment is unusable, else its claims, uncovered entries, claim IDs, the `req` fields of both and the raw `lanes` value. */
+export const readAssignment = (bytes: Buffer) => {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    );
+  } catch {
+    return { problem: "is not UTF-8 JSON" };
+  }
+
+  if (!isRecord(parsed)) {
+    return { problem: "top level is not an object" };
+  }
+
+  const { claims, uncovered = [], lanes } = parsed;
+
+  if (!Array.isArray(claims) || !claims.every(isClaim)) {
+    return {
+      problem: "claims is not an array of objects with id, req and claim",
+    };
+  }
+
+  const ids = new Set<string>();
+
+  for (const { id } of claims) {
+    if (/\s/u.test(id)) {
+      return { problem: `claim id ${id} holds whitespace` };
+    }
+
+    if (ids.has(id)) {
+      return { problem: `claim id ${id} is not unique` };
+    }
+
+    ids.add(id);
+  }
+
+  if (!Array.isArray(uncovered) || !uncovered.every(isUncovered)) {
+    return {
+      problem: "uncovered is not an array of objects with req and reason",
+    };
+  }
+
+  return {
+    claims,
+    uncovered,
+    reqs: [...claims, ...uncovered].map(({ req }) => req),
+    claimIds: [...ids],
+    lanes,
   };
 };
 

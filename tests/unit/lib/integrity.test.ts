@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import {
   checkIntegrity,
@@ -10,6 +10,7 @@ import {
   integrityDiagnostic,
   MANIFEST_NAME,
   readVersion,
+  skillFingerprint,
 } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 
 test("hash drift is reported before dispatch", () => {
@@ -158,4 +159,55 @@ test("integrity tracks the scripts package manifest", () => {
     status: "drift",
     violations: ["scripts/package.json"],
   });
+});
+
+const fingerprintSkill = () => {
+  const skill = fs.mkdtempSync(path.join(os.tmpdir(), "skill-"));
+  fs.mkdirSync(path.join(skill, "scripts"));
+  fs.mkdirSync(path.join(skill, "references"));
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "# skill\n");
+  fs.writeFileSync(path.join(skill, "scripts", "a.ts"), "export {};\n");
+  fs.writeFileSync(path.join(skill, "references", "r.md"), "# ref\n");
+
+  return skill;
+};
+
+test("skill fingerprint changes on a same-size rewrite whose mtime is restored", () => {
+  const skill = fingerprintSkill();
+  const file = path.join(skill, "scripts", "a.ts");
+  const pinned = new Date("2026-01-01T00:00:00Z");
+  fs.utimesSync(file, pinned, pinned);
+  const before = fs.statSync(file);
+  const fingerprint = skillFingerprint(skill);
+
+  // The ctime clock ticks coarsely (up to 15.6 ms on NTFS); wait well past one tick.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  fs.writeFileSync(file, "export {}/\n");
+  fs.utimesSync(file, pinned, pinned);
+  const after = fs.statSync(file);
+
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.notEqual(skillFingerprint(skill), fingerprint);
+});
+
+test("skill fingerprint is stable for an untouched tree and keyed on the skill directory", () => {
+  const skill = fingerprintSkill();
+  const other = fingerprintSkill();
+
+  assert.equal(skillFingerprint(skill), skillFingerprint(skill));
+
+  // Identical stats for both trees isolate the skill directory as the only difference.
+  const stat = mock.method(fs, "statSync", () => ({
+    size: 1,
+    mtimeMs: 1,
+    ctimeMs: 1,
+    isFile: () => true,
+  }));
+
+  try {
+    assert.notEqual(skillFingerprint(other), skillFingerprint(skill));
+  } finally {
+    stat.mock.restore();
+  }
 });

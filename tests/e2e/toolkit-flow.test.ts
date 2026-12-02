@@ -1416,3 +1416,117 @@ test("standalone verification summary renders through the CLI without a bound pl
     f.cleanup();
   }
 });
+
+test("verification append through the CLI stores the owed not proved rows from the assignment", async () => {
+  const f = await toolkitRepo();
+
+  try {
+    const located: unknown = initSession({
+      repositoryRoot: f.root,
+      sessionId: "owed",
+      sessionTitle: "owed",
+      now: new Date("2026-10-23T00:03:00Z"),
+    });
+
+    assert.ok(isRecord(located) && isString(located["path"]));
+
+    const session = located["path"];
+
+    const put = (relative: string, body: string) => {
+      fs.mkdirSync(path.dirname(path.join(session, relative)), {
+        recursive: true,
+      });
+      fs.writeFileSync(path.join(session, relative), body);
+    };
+
+    put("verification/report.txt", "# Report\n");
+    put(
+      "verification/1/assignment.json",
+      JSON.stringify({
+        claims: [
+          { id: "A1", req: "REQ-1", claim: "one" },
+          { id: "A2", req: "REQ-2", claim: "two" },
+        ],
+        uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
+      })
+    );
+    put(
+      "verification/1/claims.json",
+      JSON.stringify({
+        rows: [
+          {
+            id: "A1",
+            req: "REQ-1",
+            claim: "one",
+            grade: "inspected",
+            source: ["README.md:1"],
+          },
+        ],
+      })
+    );
+
+    const record = {
+      kind: "integrate",
+      by: "orchestrator",
+      data: {
+        phase: "verification",
+        cycle: 1,
+        outcome: "partial",
+        head: "a".repeat(40),
+        reason: "named revision",
+        open: [],
+        report: "verification/report.txt",
+        claims: ["verification/1/claims.json"],
+        target: "other",
+      },
+    };
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.resolve("skills/dispatch/scripts/toolkit/cli.ts"),
+        "ledger",
+        "append",
+        "-",
+        "--session",
+        session,
+      ],
+      {
+        input: JSON.stringify(record),
+        encoding: "utf-8",
+        windowsHide: true,
+      }
+    );
+
+    assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+
+    const output = narrow(
+      parseJson(result.stdout.trim()),
+      objectWith({ ok: isBoolean, summary: isString })
+    );
+
+    assert.equal(output.ok, true);
+    assert.ok(
+      output.summary.includes(
+        "assembled not proved rows A2, A3; stored in the record"
+      ),
+      output.summary
+    );
+
+    const stored = foldLedger(session).records.findLast(
+      (row) => row.kind === "integrate"
+    );
+
+    assert.deepEqual(
+      Array.isArray(stored?.data["rows"]) &&
+        stored.data["rows"].map((row) => isRecord(row) && row["id"]),
+      ["A1", "A2", "A3"]
+    );
+    assert.equal(
+      fs.existsSync(path.join(session, "verification/1/corrections.json")),
+      false
+    );
+  } finally {
+    f.cleanup();
+  }
+});

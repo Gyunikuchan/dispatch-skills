@@ -105,6 +105,8 @@ export interface PlanCriterion {
   verify: readonly PlanCommand[];
   evidence: EvidenceClass | null;
   preExisting: boolean | null;
+  /** `Parallel: yes` opts into the concurrent `check run` wave; absent unless declared, so task-section hashes of plans without the field stay unchanged. */
+  parallel?: boolean;
   redException: string | null;
   /** Focused failing-test command from `RED:`; `{files}` expands to declared `Tests:` paths. A missing command downgrades red evidence to check. */
   red: string | null;

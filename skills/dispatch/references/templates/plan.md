@@ -114,6 +114,7 @@ Text summary: Optional visual under the visual-aid bar.
   - RED: `<focused command>`
   - Evidence: <red|check|review>
   - Pre-existing: <yes|no>
+  - Parallel: <yes|no>
   - RED exception: <behavior-preserving|already-satisfied>
   - Review: <artifact: path; scenario: bounded inspection; pass: observable condition>
   - Enforcement infeasibility: <why deterministic enforcement is infeasible>
@@ -171,7 +172,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.
 
-- Optional: Pre-existing `yes` identifies a baseline red failure; RED exception (red only) records a no-failing-state rationale; Review is required for review; missing Enforcement infeasibility for critical review is a warning.
+- Optional: Pre-existing `yes` identifies a baseline red failure; RED exception (red only) records a no-failing-state rationale; Review is required for review; missing Enforcement infeasibility for critical review is a warning; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
 
 - Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Put task behaviour bullets before `<details>` and file entries inside it. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries and which decisions the plan binds. Record shared-resource dependencies (ports, caches, outputs) as prerequisites with a rationale.
 

@@ -87,7 +87,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "check run": {
     arguments:
-      "check run --session <session> [--criteria SC1,SC2,contract | --task T<n>] [--reuse | --fresh]",
+      "check run --session <session> [--criteria SC1,SC2,contract | --task T<n> | --affected] [--reuse | --fresh]",
   },
   "brief verifier": {
     arguments:

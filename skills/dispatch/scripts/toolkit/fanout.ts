@@ -348,6 +348,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
   if (useNativeWave) {
     return await runNativeWave(input, {
+      dir: input.dir,
       targets,
       nativeFirstProviders,
       nativeFailures,

@@ -26,14 +26,19 @@ import { structuralLines } from "./domain/markdown-structure.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { qualityCriteria } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
+import { cleanupRequiredPaths } from "./evidence.ts";
+import { git } from "./git.ts";
 import { readJsonPayload } from "./input.ts";
 import { verificationCycles } from "./integration-state.ts";
 import {
+  appendCleanupCheckpoint,
   appendRecord,
   currentSnapshot,
   foldLedger,
   gate,
+  integrationDelta,
   latest,
+  loadAssignment,
   sessionRegularFile,
   withLedger,
 } from "./ledger.ts";
@@ -51,7 +56,7 @@ import {
   summaryWithItems,
   ToolError,
 } from "./output.ts";
-import { checks } from "./plan-view.ts";
+import { checks, loadPlan } from "./plan-view.ts";
 import { uncoveredReqs } from "./records.ts";
 import type { Level } from "./types.ts";
 import {
@@ -933,38 +938,115 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   );
 };
 
-// oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
+/** Warns for each given test-cleanup value that names another commit or checkout than the recorded opening, which the action uses. */
+const cleanupValueWarnings = async (
+  ctx: HandlerContext,
+  given: Partial<Record<(typeof TEST_CLEANUP_VALUES)[number], string>>,
+  recorded: { base: string; cwd: string }
+) => {
+  const warnings: string[] = [];
+
+  if (given.base !== undefined && given.base !== recorded.base) {
+    const resolved = await git(ctx.deps, recorded.cwd, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `${given.base}^{commit}`,
+    ]);
+
+    if (resolved.exit !== 0 || resolved.stdout.trim() !== recorded.base) {
+      warnings.push(
+        `base ${given.base} differs from the recorded integration base; used ${recorded.base}`
+      );
+    }
+  }
+
+  if (given.integrationPath !== undefined) {
+    let resolved: string | null = null;
+
+    try {
+      resolved = fs.realpathSync(path.resolve(given.integrationPath));
+    } catch {
+      // An unresolvable path names no checkout, so it differs from the recorded one.
+    }
+
+    if (resolved !== recorded.cwd) {
+      warnings.push(
+        `integrationPath ${given.integrationPath} differs from the recorded integration checkout; used ${recorded.cwd}`
+      );
+    }
+  }
+
+  return warnings;
+};
+
 export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
-  const values = validateValues(
-    readJsonPayload(ctx, {
-      positional: "values",
-      inlineFlag: "json",
-      direct: [
-        { flag: "base", key: "base" },
-        { flag: "integration-path", key: "integrationPath" },
-      ],
-      label: "test-cleanup values",
-    }),
-    TEST_CLEANUP_VALUES
-  );
+  const given = readJsonPayload(ctx, {
+    positional: "values",
+    inlineFlag: "json",
+    direct: [
+      { flag: "base", key: "base" },
+      { flag: "integration-path", key: "integrationPath" },
+    ],
+    label: "test-cleanup values",
+    optional: true,
+  });
 
+  const values =
+    given === undefined ? {} : validateValues(given, TEST_CLEANUP_VALUES);
+
+  // loadPlan refuses an unbound or unparsable plan before any write.
+  const plan = loadPlan(ctx.session, ctx.manifest);
   const fold = foldLedger(ctx.session);
-  const bind = latest(fold, "bind");
+  const bind = present(latest(fold, "bind"), "bind record");
 
-  if (
-    !bind ||
-    typeof bind.data["plan"] !== "string" ||
-    !bind.data["plan"].trim()
-  ) {
-    throw new ToolError(4, "lint-errors", "No bound plan");
+  // The ledger's integration base and path decide the set, so the skip record proves the paths judged here.
+  const delta = await integrationDelta(ctx.session, fold, ctx.deps);
+  const { head, paths } = delta;
+  const required = cleanupRequiredPaths(paths, plan.criteria);
+  const warnings = await cleanupValueWarnings(ctx, values, delta);
+
+  if (required.length === 0) {
+    const { result, fold: postFold } = await appendCleanupCheckpoint(
+      ctx.session,
+      "skip",
+      { head },
+      ctx.deps
+    );
+
+    // The checkpoint's own late-fix warnings surface as `ledger append - --cleanup skip` surfaces them.
+    const skipWarnings = [...warnings, ...(result.warnings ?? [])];
+
+    return {
+      ok: true,
+      exit: 0,
+      value: {
+        skipped: true,
+        head,
+        paths,
+        required,
+        seq: result.seq,
+        ...(skipWarnings.length > 0 && { warnings: skipWarnings }),
+      },
+      summary: capSummary(
+        summaryWithItems(
+          `test cleanup skipped: ${paths.length} doc-only path(s) at ${head}`,
+          skipWarnings
+        )
+      ),
+      postFold,
+    };
   }
 
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
   const slots = {
-    base: values.base,
-    integrationPath: values.integrationPath,
-    planPath: path.resolve(ctx.manifest.repositoryRoot, bind.data["plan"]),
+    base: delta.base,
+    integrationPath: delta.cwd,
+    planPath: path.resolve(
+      ctx.manifest.repositoryRoot,
+      textValue(bind.data["plan"])
+    ),
     quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
   };
 
@@ -977,8 +1059,21 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   assertFilled("test-cleanup", text);
   const directory = prepareBriefDirectory(ctx.session);
 
+  const published = publishUtilityBrief(
+    ctx,
+    directory,
+    "test-cleanup",
+    "utility",
+    text,
+    {},
+    "",
+    warnings,
+    `; ${required.length} path(s) need cleanup`
+  );
+
   return {
-    ...publishUtilityBrief(ctx, directory, "test-cleanup", "utility", text, {}),
+    ...published,
+    value: { ...published.value, skipped: false, head, paths, required },
     postFold: fold,
   };
 };
@@ -1045,83 +1140,6 @@ const VERIFIER_VALUES = [
 const VERIFIER_OPTIONAL_VALUES = ["assignmentPath"] as const;
 
 // SECTION: Assignment file warnings
-
-const textFields =
-  <const Key extends string>(keys: readonly Key[]) =>
-  (entry: unknown): entry is Record<Key, string> =>
-    isRecord(entry) &&
-    keys.every((key) => {
-      const value = entry[key];
-
-      return typeof value === "string" && value.trim() !== "";
-    });
-
-const isClaim = textFields(["id", "req", "claim"]);
-const isUncovered = textFields(["req", "reason"]);
-
-/** The first reason an assignment is unusable, else its claim IDs, the `req` fields of its claims and uncovered entries, and the raw `lanes` value. */
-const readAssignment = (bytes: Buffer) => {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-    );
-  } catch {
-    return { problem: "is not UTF-8 JSON" };
-  }
-
-  if (!isRecord(parsed)) {
-    return { problem: "top level is not an object" };
-  }
-
-  const { claims, uncovered = [], lanes } = parsed;
-
-  if (!Array.isArray(claims) || !claims.every(isClaim)) {
-    return {
-      problem: "claims is not an array of objects with id, req and claim",
-    };
-  }
-
-  const ids = new Set<string>();
-
-  for (const { id } of claims) {
-    if (/\s/u.test(id)) {
-      return { problem: `claim id ${id} holds whitespace` };
-    }
-
-    if (ids.has(id)) {
-      return { problem: `claim id ${id} is not unique` };
-    }
-
-    ids.add(id);
-  }
-
-  if (!Array.isArray(uncovered) || !uncovered.every(isUncovered)) {
-    return {
-      problem: "uncovered is not an array of objects with req and reason",
-    };
-  }
-
-  return {
-    reqs: [...claims, ...uncovered].map(({ req }) => req),
-    claimIds: [...ids],
-    lanes,
-  };
-};
-
-/** The assignment file read once: its parse problem, or its REQs, claim IDs and raw `lanes` value. */
-const loadAssignment = (file: string) => {
-  let bytes: Buffer;
-
-  try {
-    bytes = fs.readFileSync(file);
-  } catch {
-    return { problem: "cannot be read" };
-  }
-
-  return readAssignment(bytes);
-};
 
 /** Warnings for one loaded assignment: its parse problem, or the spec REQs it leaves out. */
 const assignmentWarnings = (

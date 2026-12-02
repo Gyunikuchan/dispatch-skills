@@ -19,6 +19,8 @@ export interface Check {
   commands: string[];
   commandDigest: string;
   evidenceClass: CheckEvidenceClass;
+  /** Present only for a declared `Parallel: yes`, so rows of plans without the field keep their shape; not part of `commandDigest`. */
+  parallel?: boolean;
 }
 
 export const commandDigest = (check: {
@@ -125,6 +127,7 @@ export const checks = (plan: ParsedPlan) => {
     criterion: c.id,
     commands: c.verify.map((v) => v.command),
     evidenceClass: c.evidence,
+    ...(c.parallel === true && { parallel: true }),
   }));
 
   rows.push({

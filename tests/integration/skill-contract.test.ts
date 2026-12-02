@@ -2179,7 +2179,7 @@ test("implement runs verification before test cleanup and verify states the appr
 
   for (const term of [
     "check run --task",
-    "check run --criteria",
+    "check run --affected",
     "Any verifier-added test launches cleanup",
     "all review rounds settle",
     "accepted review fixes changed proved behaviour",
@@ -2428,9 +2428,9 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
 
   for (const term of [
     "`spec`",
-    "`uncovered` REQ",
-    "assigned claim ID",
-    "rebuild the corrections",
+    "`uncovered` entry",
+    "assigned claim",
+    "stores them in the record",
     "REQ gaps",
     "concern stored under a new ID",
     "replaces a carried row",
@@ -2444,7 +2444,7 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
 
   assert.match(
     step6,
-    /corrections file a `not proved` row[^\n]*each `uncovered` REQ that no row of the assembled table covers/u
+    /append adds a `not proved` row for each assigned claim and `uncovered` entry[^\n]*no row of the assembled table grades, and stores them in the record/u
   );
   assert.match(
     step6,
@@ -3565,18 +3565,23 @@ test("each preserved rule has one canonical home; review fix procedure and light
 
 test("implement runs the pre-cleanup check by changed-path class", () => {
   const implement = read(`${root}references/verbs/implement.md`);
-  assert.match(implement, /when no path changed[^.]*run no check/iu);
   assert.match(
     implement,
-    /matches no criterion's declared `Changes:` or `Tests:`[^.]*all-criteria `check run`/iu
-  );
-  assert.match(
-    implement,
-    /check run --criteria[^.]*automated criteria whose declared paths match/iu
+    /run \[`check run --affected`\]\([^)]+\)[^.]*picks the checks for paths changed since the last all-criteria run/iu
   );
   assert.match(
     implement,
     /review-only criteria keep their user-evidence path/iu
+  );
+
+  const affectedToolkit = read(`${root}references/toolkit.md`);
+  assert.match(
+    affectedToolkit,
+    /No changed path runs no check; a path no criterion's `Changes:` or `Tests:` declares[^.]*runs every check/u
+  );
+  assert.match(
+    affectedToolkit,
+    /refuses `checks-required` before any contract evidence exists/u
   );
   assert.match(
     implement,
@@ -3798,14 +3803,14 @@ test("implement step 7 and 8 synchronize stale-test cleanup and shared testing b
     "implement steps 7 and 8 exist"
   );
 
-  // Fail-safe cleanup trigger: launches on Tests:, test/fixture/helper, source-code, or contract/spec diffs; skips only non-code/non-contract doc-only diffs.
-  assert.match(step7, /git diff --name-only --no-renames <base>\.\.HEAD/u);
-  assert.match(
-    step7,
-    /Tests:|test\/fixture\/helper|test, fixture, helper|source|contract|spec/iu
-  );
-  assert.match(step7, /doc-only|non-code\/non-contract/iu);
-  assert.match(step7, /ledger append - --cleanup skip/u);
+  // The cleanup trigger moved into `brief test-cleanup`: it classifies the integration diff and records the doc-only skip itself, so the step names the result field and no longer spells the rule.
+  assert.match(step7, /`brief test-cleanup`/u);
+  assert.match(step7, /classifies the integration diff itself/u);
+  assert.match(step7, /skipped: true/u);
+  assert.match(step7, /recorded integration opening sets its range/u);
+  assert.doesNotMatch(step7, /values file/u);
+  assert.doesNotMatch(step7, /git diff --name-only/u);
+  assert.doesNotMatch(step7, /ledger append - --cleanup skip/u);
   assert.match(step7, /ledger append - --cleanup zero/u);
 
   // Pre-review handling of cleanup-flagged concerns (test-only helpers and uncovered/Check-pinned tier downgrades).

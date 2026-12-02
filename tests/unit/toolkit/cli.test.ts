@@ -11,6 +11,7 @@ import type {
   HandlerContext,
 } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { ACTION_CONTRACTS } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { landFailure } from "../../../skills/dispatch/scripts/toolkit/land.ts";
 import {
   appendRecord,
@@ -533,6 +534,58 @@ describe("toolkit CLI contract", () => {
         1
       );
       assert.equal(f.output().path, null);
+    } finally {
+      f.cleanup();
+    }
+  });
+  test("usage refusal names the action synopsis", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const cases: [string[], string][] = [
+        [
+          ["review", "run", "worktree", "--bogus", "--session", f.session],
+          "Unknown option '--bogus'",
+        ],
+        [["ledger", "append", "-"], "Missing --session"],
+        [
+          ["ledger", "query", "--session", f.session, "--since"],
+          "Option '--since",
+        ],
+      ];
+
+      for (const [args, detail] of cases) {
+        f.lines.length = 0;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        assert.equal(await main(args, f.deps), 1);
+
+        const { summary, reason } = narrow(
+          f.output(),
+          withFields({ summary: text, reason: text })
+        );
+
+        const action = `${defined(args[0])} ${defined(args[1])}`;
+
+        assert.equal(reason, "usage");
+        assert.ok(summary.includes(detail), summary);
+        assert.ok(
+          summary.endsWith(
+            `\nUsage: ${defined(ACTION_CONTRACTS[action]).arguments}`
+          ),
+          summary
+        );
+      }
+
+      // An unknown tool or action has no grammar to name.
+      for (const args of [
+        ["unknown", "run"],
+        ["lint", "unknown"],
+      ]) {
+        f.lines.length = 0;
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        assert.equal(await main(args, f.deps), 1);
+        assert.doesNotMatch(f.output().summary, /Usage:/u);
+      }
     } finally {
       f.cleanup();
     }

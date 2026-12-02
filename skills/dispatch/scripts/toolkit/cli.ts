@@ -96,6 +96,7 @@ import { create, submit, abandon } from "./writers.ts";
 const earlyExclusiveFlags = ["probe", "resume-ref", "resume", "cleanup"];
 
 const exclusiveFlags = [
+  "affected",
   "reuse",
   "fresh",
   "edit",
@@ -117,6 +118,7 @@ const exclusiveFlags = [
 ];
 
 const booleanFlags = new Set([
+  "affected",
   "relaunch",
   "reuse",
   "fresh",
@@ -1116,9 +1118,16 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
       });
     }
 
+    // A usage refusal names the action grammar so one retry can fix the flag.
+    const synopsis = ACTION_CONTRACTS[`${argv[0] ?? ""} ${argv[1] ?? ""}`];
+    const detail = error instanceof Error ? error.message : String(error);
+
     return print({
       ok: false,
-      summary: error instanceof Error ? error.message : String(error),
+      summary:
+        synopsis === undefined
+          ? detail
+          : `${detail}\nUsage: ${synopsis.arguments}`,
       path: null,
       reason: "usage",
       exit: 1,

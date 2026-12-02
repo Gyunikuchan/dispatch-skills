@@ -998,6 +998,12 @@ const hostReadComplete = (r: RunFacts) =>
 const hostReadFailed = (r: RunFacts) =>
   !r.hostUsage || r.hostUsage.unavailable !== undefined;
 
+/** The hosts a run names: its `hosts` list, else its single non-empty `host`. */
+const hostsOf = (run: RunFacts) =>
+  run.hosts && run.hosts.length > 0
+    ? run.hosts
+    : [run.host ?? ""].filter(Boolean);
+
 const hasCompleteHost = (r: RunFacts) =>
   hostReadComplete(r) &&
   (r.hostUsage?.rows.some((entry) => entry.role === "host") ?? false);
@@ -1065,14 +1071,9 @@ export const costCoverage = (
     ...new Set(delegates.flatMap((i) => i.coverage ?? [])),
   ].toSorted();
 
-  const otherHostThreads = runs.some((run) => {
-    const hosts =
-      (run.hosts?.length ?? 0) > 0
-        ? run.hosts
-        : [run.host].filter((h): h is string => h !== undefined && h !== "");
-
-    return (hosts ?? []).some((host) => host !== run.hostUsage?.platform);
-  });
+  const otherHostThreads = runs.some((run) =>
+    hostsOf(run).some((host) => host !== run.hostUsage?.platform)
+  );
 
   const priced = costs.filter((c) => c.priced).length;
   const reasons = new Set<string>(total.reasons);
@@ -1091,7 +1092,7 @@ export const costCoverage = (
     reasons.add("captures partial");
   }
 
-  const roleGapsOf = (role: string) => {
+  const roleGapsOf = (role: (typeof ROLE_KEYS)[number]) => {
     const gaps = new Set<string>();
 
     if (role === "delegate") {
@@ -1134,16 +1135,8 @@ export const costCoverage = (
       }
 
       for (const run of runs) {
-        for (const [noteRole, values] of Object.entries(
-          run.hostUsage?.notes ?? {}
-        )) {
-          if (noteRole !== role) {
-            continue;
-          }
-
-          for (const note of Object.keys(values ?? {})) {
-            gaps.add(note);
-          }
+        for (const note of Object.keys(run.hostUsage?.notes?.[role] ?? {})) {
+          gaps.add(note);
         }
       }
     }
@@ -1416,7 +1409,7 @@ const costDrivers = (units: readonly Unit[]) => {
   }
 
   const all = [...map.values()].map((g) => {
-    const cost = sumCost(g.units.flatMap((u) => u.cost ?? []));
+    const cost = sumCost(costsOf(g.units));
 
     return {
       ...g,
@@ -1440,14 +1433,13 @@ const costDrivers = (units: readonly Unit[]) => {
   const byTokens = (a: (typeof all)[number], b: (typeof all)[number]) =>
     b.tokens - a.tokens || a.key.localeCompare(b.key);
 
-  const ordered = hasPriced
-    ? [
-        ...all
-          .filter((g) => g.cost.priced)
-          .toSorted((a, b) => b.mid - a.mid || byTokens(a, b)),
-        ...all.filter((g) => !g.cost.priced).toSorted(byTokens),
-      ]
-    : [...all].toSorted(byTokens);
+  // NOTE: With no priced group, the priced half is empty and every group sorts by tokens.
+  const ordered = [
+    ...all
+      .filter((g) => g.cost.priced)
+      .toSorted((a, b) => b.mid - a.mid || byTokens(a, b)),
+    ...all.filter((g) => !g.cost.priced).toSorted(byTokens),
+  ];
 
   const listed = ordered.slice(0, 5);
   const rest = ordered.slice(5);
@@ -1472,7 +1464,7 @@ const costDrivers = (units: readonly Unit[]) => {
       configured: false,
       units: rest.flatMap((g) => g.units),
       tokens: rest.reduce((n, g) => n + g.tokens, 0),
-      cost: sumCost(rest.flatMap((g) => g.units.flatMap((u) => u.cost ?? []))),
+      cost: sumCost(costsOf(rest.flatMap((g) => g.units))),
       mid: 0,
       hasUsage: rest.some((g) => g.hasUsage),
     });
@@ -4017,17 +4009,7 @@ export const renderDiagnostics = (
     return count > 0 ? [`${reason} ${count}`] : [];
   });
 
-  const hosts = [
-    ...new Set(
-      runs.flatMap((run) => {
-        if ((run.hosts?.length ?? 0) > 0) {
-          return run.hosts ?? [];
-        }
-
-        return run.host === undefined || run.host === "" ? [] : [run.host];
-      })
-    ),
-  ];
+  const hosts = [...new Set(runs.flatMap(hostsOf))];
 
   const hostCut = capList(hosts, LIST_CAPS.hosts);
   const hostsText = cappedText(hostCut);
@@ -4080,6 +4062,8 @@ export const renderDiagnostics = (
     collectionState = "complete for observed captures";
   }
 
+  const collectionCounts = `corrupt ${num(sum(runs.map((r) => r.collection?.corrupt)))} · unreadable ${num(sum(runs.map((r) => r.collection?.unreadable)))} · incomplete ${num(sum(runs.map((r) => r.collection?.incomplete)))} · storage-failed ${num(sum(runs.map((r) => r.collection?.storageFailed)))}`;
+
   const retroStates = unique(
     runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
   );
@@ -4103,7 +4087,7 @@ export const renderDiagnostics = (
       ? "- Full conversation totals: host/subagent cover current host thread in window; other threads, full collection, and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
     `- Host retro: ${retroStates} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
-    `- Collection health: ${collectionState} · corrupt ${num(sum(runs.map((r) => r.collection?.corrupt)))} · unreadable ${num(sum(runs.map((r) => r.collection?.unreadable)))} · incomplete ${num(sum(runs.map((r) => r.collection?.incomplete)))} · storage-failed ${num(sum(runs.map((r) => r.collection?.storageFailed)))}`,
+    `- Collection health: ${collectionState} · ${collectionCounts}`,
   ];
 
   const efficiency = efficiencyOf(runs, pricer);
@@ -4205,9 +4189,7 @@ export const renderDiagnostics = (
   }
 
   if (collectionPartial) {
-    warnings.push(
-      `- Collection warning: partial · corrupt ${num(sum(runs.map((r) => r.collection?.corrupt)))} · unreadable ${num(sum(runs.map((r) => r.collection?.unreadable)))} · incomplete ${num(sum(runs.map((r) => r.collection?.incomplete)))} · storage-failed ${num(sum(runs.map((r) => r.collection?.storageFailed)))}`
-    );
+    warnings.push(`- Collection warning: partial · ${collectionCounts}`);
   }
 
   if (
@@ -4687,15 +4669,7 @@ const copilotDetails = (runs: readonly RunFacts[]) => {
   for (const run of runs) {
     if (run.hostUsage?.platform === "copilot") {
       for (const r of run.hostUsage.rows) {
-        values.push({
-          stage: r.stage,
-          role: r.role,
-          agent: r.agent,
-          model: r.model,
-          effort: r.effort,
-          depth: r.maxDepth,
-          copilot: r.copilot,
-        });
+        values.push({ ...r, depth: r.maxDepth });
       }
     }
 
@@ -4705,15 +4679,7 @@ const copilotDetails = (runs: readonly RunFacts[]) => {
 
         if (actors.length > 0) {
           for (const a of actors) {
-            values.push({
-              stage: phaseName(run, i.phase),
-              role: a.role,
-              agent: a.agent,
-              model: a.model,
-              effort: a.effort,
-              depth: a.depth,
-              copilot: a.copilot,
-            });
+            values.push({ ...a, stage: phaseName(run, i.phase) });
           }
         } else {
           values.push({

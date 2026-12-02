@@ -1891,3 +1891,72 @@ test("a verification record input refuses the fields that only the append stores
     )
   );
 });
+
+const refusalMessage = (input: unknown) => {
+  try {
+    validateRecord(input);
+  } catch (error) {
+    return narrow(error, toolFailure).message;
+  }
+
+  return assert.fail("record was accepted");
+};
+
+test("refusal lists every missing field with its shape after the first", () => {
+  // The first missing field keeps the one-field wording; the rest follow it.
+  assert.equal(
+    refusalMessage({
+      kind: "ruling",
+      by: "orchestrator",
+      data: { subject: "x" },
+    }),
+    "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?"
+  );
+
+  const several = refusalMessage({
+    kind: "integrate",
+    by: "orchestrator",
+    data: { phase: "verification" },
+  });
+
+  assert.ok(
+    several.startsWith(
+      "data.cycle is invalid; expected required a positive integer; also missing: data.outcome (one of proved, partial, no-op), data.head (a full 40- or 64-hex Git object id), data.reason (a non-blank string), data.open (an array of non-blank strings);"
+    ),
+    several
+  );
+
+  // One missing field keeps today's bytes.
+  assert.equal(
+    refusalMessage({
+      kind: "ruling",
+      by: "orchestrator",
+      data: { subject: "x", ruling: "y" },
+    }),
+    "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?"
+  );
+
+  // An invalid earlier field refuses before any missing field is named.
+  assert.match(
+    refusalMessage({
+      kind: "ruling",
+      by: "orchestrator",
+      data: { subject: 1 },
+    }),
+    /^data\.subject is invalid; expected a non-blank string;/u
+  );
+});
+
+test("a nested object refusal lists every missing field under its prefix", () => {
+  const git = "a".repeat(40);
+
+  assert.ok(
+    refusalMessage({
+      kind: "integrate",
+      by: "orchestrator",
+      data: { phase: "withdrawn", dest: {}, from: git, source: git },
+    }).startsWith(
+      "data.dest.branch is invalid; expected required a non-blank string; also missing: data.dest.path (a non-blank string);"
+    )
+  );
+});

@@ -117,6 +117,14 @@ describe("CLI payload matrix and shell quoting", () => {
 
       const base = r.git(["rev-parse", "HEAD"]);
 
+      // test-cleanup classifies the integration diff, so the open integration holds one code commit.
+      const made = await r.run(["worktree", "create", "T1"]);
+      assert.equal(made.output.ok, true, JSON.stringify(made));
+      fs.mkdirSync(path.join(r.integration, "src"), { recursive: true });
+      fs.writeFileSync(path.join(r.integration, "src/extra.ts"), "extra\n");
+      r.git(["add", "."], r.integration);
+      r.git(["commit", "-m", "code"], r.integration);
+
       // 1. brief explorer
       const expPayload = {
         objective: "Map inputs",

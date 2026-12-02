@@ -128,6 +128,7 @@ export type Criterion = PlanCriterion & {
   mapped: boolean;
   evidenceRaw: string | null;
   evidenceLine: number;
+  parallelLine: number;
   redLine: number;
   reviewLine: number;
   critical: boolean;
@@ -248,6 +249,7 @@ export const parsePlan = (
         verify,
         evidence,
         preExisting,
+        parallel,
         redException,
         red,
         review,
@@ -262,6 +264,7 @@ export const parsePlan = (
         verify,
         evidence,
         preExisting,
+        ...(parallel !== undefined && { parallel }),
         redException,
         red,
         review,
@@ -1522,6 +1525,7 @@ const startCriterion = (
     mapped: false,
     evidenceRaw: null,
     evidenceLine: line,
+    parallelLine: line,
     redLine: line,
     reviewLine: line,
     critical: CRITICAL.test(text),
@@ -1783,6 +1787,19 @@ const readMapping = (
     }
 
     current.preExisting = /^yes$/iu.test(preExisting);
+  }
+
+  const parallel = field("Parallel");
+
+  if (parallel !== undefined) {
+    if (!/^(?<cap1>yes|no)$/iu.test(parallel)) {
+      out.push(
+        lint("criterion-format", entry.line, "Parallel must be yes or no.")
+      );
+    }
+
+    current.parallel = /^yes$/iu.test(parallel);
+    current.parallelLine = entry.line;
   }
 
   const review = field("Review");
@@ -2051,6 +2068,21 @@ const reviewEvidenceDefects = (current: Criterion, out: LintDefect[]) => {
   }
 };
 
+const parallelDefects = (current: Criterion, out: LintDefect[]) => {
+  if (
+    current.parallel === true &&
+    (current.evidence === "review" || !current.verify.length)
+  ) {
+    out.push(
+      lint(
+        "criterion-format",
+        current.parallelLine,
+        "Parallel: yes needs a Check: command and cannot apply to Evidence: review."
+      )
+    );
+  }
+};
+
 const finishCriterion = (current: Criterion, out: LintDefect[]) => {
   if (
     !current.satisfies?.length &&
@@ -2156,5 +2188,6 @@ const finishCriterion = (current: Criterion, out: LintDefect[]) => {
     );
   }
 
+  parallelDefects(current, out);
   reviewEvidenceDefects(current, out);
 };

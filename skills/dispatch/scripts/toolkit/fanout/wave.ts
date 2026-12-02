@@ -16,6 +16,7 @@ import {
   atomic,
   mergeBlocked,
   persistDeferredMarker,
+  savedOrphanTargets,
   throwRejected,
 } from "./state.ts";
 import type {
@@ -57,6 +58,7 @@ const claimReplayEmit = (marker: string) => {
 export const runNativeWave = async (
   input: Pick<FanOutInput, "validate" | "onIgnoredReport">,
   ports: {
+    dir: string;
     targets: readonly RosterSlot[];
     nativeFirstProviders: readonly string[];
     nativeFailures: readonly NativeFailure[];
@@ -77,6 +79,7 @@ export const runNativeWave = async (
   }
 ) => {
   const {
+    dir,
     targets,
     nativeFirstProviders,
     nativeFailures,
@@ -321,7 +324,22 @@ export const runNativeWave = async (
       continue;
     }
 
+    // Every target holds a native outcome, no report and no orphaned voice
+    // waits, so the CLI wave has nothing to run: mark it done and the host
+    // waits on its handles and consumes in one call.
+    const cliWaveIdle =
+      nativeFailures.length === 0 &&
+      outcomes.length === targets.length &&
+      targets.every((slot) => isOnly(slot) || isFirst(slot)) &&
+      !savedOrphanTargets(dir).some(
+        (orphan) => !targets.some((slot) => slot.slot === orphan.slot)
+      );
+
     patchState({ nativeFirst: true });
+
+    if (cliWaveIdle) {
+      finishCliWave();
+    }
 
     // Reports that matched a saved host-changed attempt were consumed above;
     // only a truly stale report is ignored.

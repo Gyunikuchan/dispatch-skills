@@ -1,3 +1,4 @@
+import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-lint.ts";
 import type { PlanCriterion } from "./domain/types.ts";
 import type { Fold } from "./ledger.ts";
 import { stringList, stringMap, textValue } from "./narrow.ts";
@@ -66,6 +67,52 @@ export const matchesDeclared = (
 
     return !!base && (target === base || target.startsWith(`${base}/`));
   });
+};
+
+const DOC_PATH = /\.(?:md|mdx|txt|rst|adoc)$/iu;
+
+/** Changed paths that need test cleanup: all but docs that no test or automated criterion pins (a pinned doc is contract). */
+export const cleanupRequiredPaths = (
+  paths: readonly string[],
+  criteria: readonly Pick<PlanCriterion, "changes" | "tests" | "evidence">[]
+) => {
+  const pinned = criteria.flatMap((criterion) => [
+    ...criterion.tests,
+    ...(criterion.evidence === "review" ? [] : criterion.changes),
+  ]);
+
+  return paths.filter((file) => {
+    const target = normalizePath(file);
+
+    return (
+      !DOC_PATH.test(target) ||
+      isTestPath(target) ||
+      TEST_SUPPORT_PATH.test(target) ||
+      matchesDeclared(target, pinned)
+    );
+  });
+};
+
+/** Splits changed paths by declared `Changes:`/`Tests:` ownership: `unmatched` paths need every check; `ids` own the rest. */
+export const affectedCriteria = (
+  paths: readonly string[],
+  criteria: readonly Pick<PlanCriterion, "id" | "changes" | "tests">[]
+) => {
+  const declared = (criterion: (typeof criteria)[number]) => [
+    ...criterion.changes,
+    ...criterion.tests,
+  ];
+
+  const everything = criteria.flatMap(declared);
+
+  return {
+    unmatched: paths.filter((file) => !matchesDeclared(file, everything)),
+    ids: criteria.flatMap((criterion) =>
+      paths.some((file) => matchesDeclared(file, declared(criterion)))
+        ? [criterion.id]
+        : []
+    ),
+  };
 };
 
 /** Cleanup evidence rule: latest clean passing evidence per criterion, with no declared-own or undeclared path changes since that tree. */

@@ -852,12 +852,20 @@ const FIXED_DIFF = `${[
   "+Writes are serialized.",
 ].join("\n")}\n`;
 
-// Spawn-free Git port with the two answers fix-review-lite needs: the repository listing and the round diff.
+// Spawn-free Git port with the answers the packs need: the repository listing, the round diff, and the test-cleanup pack's HEAD and changed code path.
 const fixedGit: NonNullable<ReportOptions["run"]> = async (argv) => {
   await Promise.resolve();
 
   if (argv[1] === "ls-files") {
     return { exit: 0, stdout: "", stderr: "" };
+  }
+
+  if (argv[1] === "rev-parse") {
+    return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
+  }
+
+  if (argv[1] === "diff" && argv.includes("--name-only")) {
+    return { exit: 0, stdout: "src/fixture.ts\0", stderr: "" };
   }
 
   if (argv[1] === "diff") {
@@ -1267,7 +1275,7 @@ test("report fails naming the pack and removes its fixture when a render fails",
     );
     assert.match(
       failed.out.stderr,
-      /^fix-review-lite brief: .*fatal: no repository/u
+      /^test-cleanup brief: .*fatal: no repository/u
     );
     assert.doesNotMatch(failed.out.stdout, /rendered|Actor packs/u);
     assert.deepEqual(fs.readdirSync(parent), []);
@@ -1370,42 +1378,43 @@ test("usage line lists every accepted path-bytes form", async () => {
 // SECTION: Reading against the one-home consolidation (consolidated reading baseline)
 
 // NOTE: The ceilings equal the measured current-head reading of each verb (the `after` model) and `BASELINE` in `scripts/path-bytes.ts` holds the same figures. Each increment that grows a verb reading resets both, with a NOTE naming the cause.
+// NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_651,
-    workload: 30_651,
-    editableDistinct: 29_888,
-    editableWorkload: 29_888,
+    distinct: 30_646,
+    workload: 30_646,
+    editableDistinct: 29_883,
+    editableWorkload: 29_883,
   },
   design: {
-    distinct: 87_918,
-    workload: 87_918,
-    editableDistinct: 73_959,
-    editableWorkload: 73_959,
+    distinct: 87_329,
+    workload: 87_329,
+    editableDistinct: 73_370,
+    editableWorkload: 73_370,
   },
   review: {
-    distinct: 56_656,
-    workload: 56_656,
-    editableDistinct: 35_136,
-    editableWorkload: 35_136,
+    distinct: 56_623,
+    workload: 56_623,
+    editableDistinct: 35_103,
+    editableWorkload: 35_103,
   },
   verify: {
-    distinct: 33_369,
-    workload: 33_369,
-    editableDistinct: 29_763,
-    editableWorkload: 29_763,
+    distinct: 33_173,
+    workload: 33_173,
+    editableDistinct: 29_567,
+    editableWorkload: 29_567,
   },
   plan: {
-    distinct: 76_575,
-    workload: 76_575,
-    editableDistinct: 57_872,
-    editableWorkload: 57_872,
+    distinct: 76_725,
+    workload: 76_725,
+    editableDistinct: 58_022,
+    editableWorkload: 58_022,
   },
   implement: {
-    distinct: 86_352,
-    workload: 86_352,
-    editableDistinct: 68_225,
-    editableWorkload: 68_225,
+    distinct: 85_594,
+    workload: 85_594,
+    editableDistinct: 67_467,
+    editableWorkload: 67_467,
   },
 };
 

@@ -8,6 +8,8 @@ import {
   verifiedStage,
   cleanupEvidence,
   matchesDeclared,
+  cleanupRequiredPaths,
+  affectedCriteria,
 } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
   gitPaths,
@@ -881,6 +883,136 @@ describe("cleanup evidence rule", () => {
       {
         ok: false,
         stale: ["SC1"],
+      }
+    );
+  });
+});
+
+describe("cleanup path classification", () => {
+  const criteria = [
+    {
+      id: "SC1",
+      changes: ["src/one.ts", "docs/pinned.md", "docs/spec/"],
+      tests: ["tests/one.test.ts", "docs/proof.md"],
+      evidence: "check" as const,
+    },
+    {
+      id: "SC2",
+      changes: ["docs/manual.md"],
+      tests: [],
+      evidence: "review" as const,
+    },
+    {
+      id: "SC3",
+      changes: ["docs/untyped.md"],
+      tests: [],
+      evidence: null,
+    },
+  ];
+
+  test("an empty diff needs no cleanup", () => {
+    assert.deepEqual(cleanupRequiredPaths([], criteria), []);
+  });
+
+  test("doc paths no test or automated criterion pins are skipped", () => {
+    assert.deepEqual(
+      cleanupRequiredPaths(
+        ["README.md", "docs/guide.MD", "notes.txt", "docs/manual.md", "a.rst"],
+        criteria
+      ),
+      []
+    );
+  });
+
+  test("code, contract and extensionless paths need cleanup", () => {
+    assert.deepEqual(
+      cleanupRequiredPaths(
+        ["src/other.ts", "schema.json", "LICENSE", "docs/guide.md"],
+        criteria
+      ),
+      ["src/other.ts", "schema.json", "LICENSE"]
+    );
+  });
+
+  test("a doc that is a test path, a support path or a declared test is cleanup", () => {
+    assert.deepEqual(
+      cleanupRequiredPaths(
+        ["tests/fixtures/input.md", "helpers/notes.md", "docs/proof.md"],
+        criteria
+      ),
+      ["tests/fixtures/input.md", "helpers/notes.md", "docs/proof.md"]
+    );
+  });
+
+  test("a doc pinned by an automated criterion is contract, even untyped", () => {
+    assert.deepEqual(
+      cleanupRequiredPaths(
+        ["docs/pinned.md", "docs/spec/deep/page.md", "docs/untyped.md"],
+        criteria
+      ),
+      ["docs/pinned.md", "docs/spec/deep/page.md", "docs/untyped.md"]
+    );
+  });
+
+  test("Windows separators classify like forward slashes", () => {
+    assert.deepEqual(
+      cleanupRequiredPaths(
+        [
+          String.raw`docs\spec\page.md`,
+          String.raw`tests\notes.md`,
+          String.raw`docs\guide.md`,
+        ],
+        criteria
+      ),
+      [String.raw`docs\spec\page.md`, String.raw`tests\notes.md`]
+    );
+  });
+});
+
+describe("affected criteria selection", () => {
+  const criteria = [
+    { id: "SC1", changes: ["src/one.ts"], tests: ["tests/one.test.ts"] },
+    { id: "SC2", changes: ["src/two/", "src/shared.ts"], tests: [] },
+    { id: "SC3", changes: ["src/shared.ts"], tests: [] },
+  ];
+
+  test("no changed path selects nothing and flags nothing", () => {
+    assert.deepEqual(affectedCriteria([], criteria), {
+      unmatched: [],
+      ids: [],
+    });
+  });
+
+  test("matched paths select only their criteria, by file or directory", () => {
+    assert.deepEqual(
+      affectedCriteria(["tests/one.test.ts", "src/two/deep/file.ts"], criteria),
+      { unmatched: [], ids: ["SC1", "SC2"] }
+    );
+  });
+
+  test("a path two criteria declare selects both", () => {
+    assert.deepEqual(affectedCriteria(["src/shared.ts"], criteria), {
+      unmatched: [],
+      ids: ["SC2", "SC3"],
+    });
+  });
+
+  test("an undeclared path is unmatched even beside matched ones", () => {
+    assert.deepEqual(
+      affectedCriteria(
+        ["src/one.ts", "package.json", "src/twofold.ts"],
+        criteria
+      ),
+      { unmatched: ["package.json", "src/twofold.ts"], ids: ["SC1"] }
+    );
+  });
+
+  test("Windows separators match declared directories", () => {
+    assert.deepEqual(
+      affectedCriteria([String.raw`src\two\file.ts`], criteria),
+      {
+        unmatched: [],
+        ids: ["SC2"],
       }
     );
   });

@@ -210,6 +210,37 @@ const fixture = async (design = false, source = PLAN) => {
     throw new Error("Brief must not run Git");
   };
 
+  /** Opens an integration whose stubbed Git reports one code path, so `brief test-cleanup` classifies and renders. */
+  const openIntegration = async (changed = ["src/file.ts"]) => {
+    fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+      recursive: true,
+    });
+
+    await add(
+      "integrate",
+      {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "dispatch/test/integration",
+        base: "a".repeat(40),
+        dest: { path: f.root, branch: "main" },
+      },
+      { by: "tool" }
+    );
+
+    f.deps.run = async (argv) => {
+      await Promise.resolve();
+
+      return {
+        exit: 0,
+        stdout: argv.includes("rev-parse")
+          ? `${"b".repeat(40)}\n`
+          : changed.map((file) => `${file}\0`).join(""),
+        stderr: "",
+      };
+    };
+  };
+
   const call = async (level?: string, task = "T1") => {
     f.lines.length = 0;
 
@@ -245,7 +276,16 @@ const fixture = async (design = false, source = PLAN) => {
     };
   };
 
-  return { ...f, planPath, hashes, add, approve, launch, call };
+  return {
+    ...f,
+    planPath,
+    hashes,
+    add,
+    approve,
+    launch,
+    openIntegration,
+    call,
+  };
 };
 
 const captureSection = (brief: string) => {
@@ -1978,6 +2018,7 @@ describe("test-cleanup brief", () => {
 
     try {
       await f.approve();
+      await f.openIntegration();
       const base = "a".repeat(40);
       const integrationPath = ".scratch/worktrees/integration";
       const valuesPath = path.join(f.session, "cleanup-values.json");
@@ -2008,7 +2049,7 @@ describe("test-cleanup brief", () => {
       // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
       assertCompleteBrief(brief, value, output.summary, [
         base,
-        integrationPath,
+        `\`${fs.realpathSync(path.join(f.session, ".state/worktrees/integration"))}\``,
         "work.plan.md",
         "Run no Git write commands",
         "- Prune:",
@@ -2118,6 +2159,7 @@ describe("test-cleanup brief", () => {
 
 test("brief results name the host model and effort", async () => {
   const f = await fixture(false, PLAN);
+  await f.openIntegration();
   const { skillRoot, orchestrator } = f.deps;
   const skill = path.join(f.root, "launch-skill");
   const templates = path.join(skill, "references", "templates");
@@ -2772,6 +2814,7 @@ test("rendered briefs state the git-write rule once and carry one host-rule prec
 
   try {
     await f.approve();
+    await f.openIntegration();
     await f.launch();
     const writerResult = await f.call();
     assert.equal(writerResult.exit, 0);
@@ -2939,6 +2982,7 @@ test("brief test-cleanup and verifier render updated pruning and gap-filling gui
 
   try {
     await f.approve();
+    await f.openIntegration();
     const cleanupValues = path.join(f.session, "cleanup-guidance-values.json");
     fs.writeFileSync(
       cleanupValues,
@@ -3127,6 +3171,7 @@ test("test-cleanup brief requires cited surviving proof and forbids production m
 
   try {
     await f.approve();
+    await f.openIntegration();
     const valuesPath = path.join(f.session, "cleanup-cited-values.json");
     fs.writeFileSync(
       valuesPath,

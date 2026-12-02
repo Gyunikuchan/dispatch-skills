@@ -31,6 +31,31 @@ import { defined } from "../../helpers/guards.ts";
 import { narrow, withFields, text } from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
+const MINIMAL_PLAN = [
+  "# Work",
+  "",
+  "## Task Map",
+  "| ID | Title | Outcome | Prerequisites | Criteria |",
+  "| --- | --- | --- | --- | --- |",
+  "| T1 | File | Works | none | SC1 |",
+  "",
+  "## Proposed Changes",
+  "### T1 — File",
+  "#### [MODIFY] src/file.ts",
+  "- Purpose: implements behavior.",
+  "",
+  "## Success Criteria",
+  "- [SC1] File works",
+  "  - Changes: src/file.ts",
+  '  - Check: `node -e "process.exit(0)"`',
+  "  - Evidence: check",
+  "",
+  "## Verification Plan",
+  "### Automated Tests",
+  "- `node -e \"process.stdout.write('contract')\"`",
+  "",
+].join("\n");
+
 const makeContext = (
   f: ReturnType<typeof sessionFixture>,
   args: string[],
@@ -351,7 +376,7 @@ describe("unified payload input reader and handlers", () => {
 
     try {
       f.artifact("mission.spec.md", "# Mission\n");
-      f.artifact("work.plan.md", "# Work\n");
+      f.artifact("work.plan.md", MINIMAL_PLAN);
       await appendRecord(
         f.session,
         {
@@ -363,6 +388,39 @@ describe("unified payload input reader and handlers", () => {
         f.deps
       );
       f.deps.orchestrator = { platform: "codex", model: null };
+
+      // test-cleanup classifies the open integration's diff through Git; this stub reports one code path.
+      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+        recursive: true,
+      });
+
+      await appendRecord(
+        f.session,
+        {
+          kind: "integrate",
+          by: "tool",
+          data: {
+            phase: "opened",
+            path: ".state/worktrees/integration",
+            branch: "integration",
+            base: "a".repeat(40),
+            dest: { path: f.root, branch: "main" },
+          },
+        },
+        f.deps
+      );
+
+      f.deps.run = async (argv) => {
+        await Promise.resolve();
+
+        return {
+          exit: 0,
+          stdout: argv.includes("rev-parse")
+            ? `${"b".repeat(40)}\n`
+            : "src/file.ts\0",
+          stderr: "",
+        };
+      };
 
       // explorer via stdin - (BOM) and --json
       f.deps.readStdin = () =>

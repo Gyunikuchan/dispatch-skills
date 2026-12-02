@@ -2005,6 +2005,155 @@ test("stale and replayed reports are ignored without ending a later launch", asy
   }
 });
 
+// A launch with no CLI work marks the wave done; the host then waits on its
+// handles and consumes in one call.
+test("native-only and native-first rosters skip the empty cli wave call", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.script("claude", "good", "cli answer");
+    f.script("codex", "good", "cli answer");
+
+    for (const [name, slots, providers] of [
+      ["native-first", [slot("claude")], ["claude"]],
+      [
+        "native-first and native-only",
+        [slot("claude"), { ...slot("codex"), native: true }],
+        ["claude"],
+      ],
+    ] as const) {
+      const dir = path.join(f.session, `idle-${name}`);
+
+      const input = {
+        dir,
+        slots,
+        prompt: "question",
+        validate,
+        quota,
+        sessionRoot: f.session,
+        nativeFirstProviders: providers,
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const launched = await fanOutComplete(input, f.deps);
+      const pending = launched.filter((outcome) => outcome.state === "native");
+      assert.equal(pending.length, slots.length, name);
+      assert.equal(cliWaveState(dir), "done", name);
+
+      for (const outcome of pending) {
+        assert.ok(outcome.state === "native");
+        fs.writeFileSync(outcome.replyPath, `${outcome.slot} reply`);
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const consumed = await fanOutComplete(input, f.deps);
+
+      assert.deepEqual(
+        consumed.map((outcome) => outcome.state),
+        slots.map(() => "done"),
+        name
+      );
+    }
+
+    assert.equal(f.launches.length, 0, "no cli launches without cli work");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("launch keeps the cli wave pending when cli work remains", async () => {
+  const cases: {
+    name: string;
+    slots: RosterSlot[];
+    seed?: (dir: string, f: ReturnType<typeof sessionFixture>) => void;
+    reports?: FanOutInput["nativeFailures"];
+  }[] = [
+    {
+      name: "cli target beside a native-first slot",
+      slots: [slot("claude"), slot("agy")],
+    },
+    {
+      name: "saved fallback marker for the native-first slot",
+      slots: [slot("claude")],
+      seed: (dir, f) => {
+        fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, "slots", "claude[0].json"),
+          JSON.stringify({
+            slot: "claude[0]",
+            state: "native",
+            promptPath: path.join(dir, "prompts", "claude[0].native.md"),
+            replyPath: path.join(dir, "replies", "claude[0].m1.md"),
+            provider: "claude",
+            attempt: "claude[0]#m1",
+            cwd: f.session,
+            model: "good",
+            cliFallback: true,
+            nativeError: "host changed",
+          })
+        );
+      },
+    },
+    {
+      name: "saved orphan voice outside the roster",
+      slots: [slot("claude")],
+      seed: (dir) => {
+        fs.mkdirSync(path.join(dir, "slots"), { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, "slots", "codex[0].json"),
+          JSON.stringify({
+            slot: "codex[0]",
+            state: "done",
+            text: "kept",
+            responder: {
+              slot: "codex[0]",
+              provider: "codex",
+              model: "good",
+              native: false,
+            },
+          })
+        );
+      },
+    },
+    {
+      name: "failure report in the call",
+      slots: [slot("claude")],
+      reports: [{ attempt: "claude[0]#gone", reason: "gone", reasonHash: "h" }],
+    },
+  ];
+
+  for (const { name, slots, seed, reports } of cases) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.deps.orchestrator = { platform: "claude", model: null };
+      f.script("agy", "good", "cli answer");
+      const dir = path.join(f.session, "pending-wave");
+      seed?.(dir, f);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await fanOut(
+        {
+          dir,
+          slots,
+          prompt: "question",
+          validate,
+          quota,
+          sessionRoot: f.session,
+          nativeFirstProviders: ["claude"],
+          ...(reports && { nativeFailures: reports }),
+        },
+        f.deps
+      );
+
+      assert.equal(cliWaveState(dir), "pending", name);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("cli-only roster reports no wave state", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -2052,18 +2201,6 @@ test("blocked report shares one identity with a native reply and wins over the f
     fs.writeFileSync(pending.replyPath, "valid answer");
     const raw = "denied access";
     const hash = createHash("sha256").update(raw).digest("hex");
-    await fanOut(
-      {
-        dir,
-        slots,
-        prompt: "question",
-        validate,
-        quota,
-        sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
-      },
-      f.deps
-    );
     const ignored: string[] = [];
 
     const third = await fanOut(
@@ -2865,18 +3002,6 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
       assert.ok(pending?.state === "native");
       assert.ok(pending !== undefined && pending !== null);
       fs.writeFileSync(pending.replyPath, "   ");
-      await fanOut(
-        {
-          dir,
-          slots,
-          prompt: "question",
-          validate,
-          quota,
-          sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
-        },
-        f.deps
-      );
 
       return pending;
     };
@@ -4751,12 +4876,15 @@ test("wave creates a newly eligible native-only target after a host and roster c
   try {
     f.deps.orchestrator = { platform: "claude", model: null };
     f.script("claude", "good", "claude cli answer");
+    // A cli target keeps the wave pending after launch; a native-only roster
+    // would already be marked done there.
+    f.script("agy", "good", "agy cli answer");
     const dir = path.join(f.session, "wave-new-native-only");
 
     const first = await fanOut(
       {
         dir,
-        slots: [slot("claude")],
+        slots: [slot("claude"), slot("agy")],
         prompt: "question",
         validate,
         quota,
@@ -4778,7 +4906,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
     const waved = await fanOut(
       {
         dir,
-        slots: [slot("claude"), only],
+        slots: [slot("claude"), slot("agy"), only],
         prompt: "question",
         validate,
         quota,
@@ -4803,7 +4931,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
     const settled = await fanOut(
       {
         dir,
-        slots: [slot("claude"), only],
+        slots: [slot("claude"), slot("agy"), only],
         prompt: "question",
         validate,
         quota,

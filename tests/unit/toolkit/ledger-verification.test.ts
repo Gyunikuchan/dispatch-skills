@@ -2053,3 +2053,388 @@ test("covers moves a late-fix ruling to unmatched when the zero cleanup note exc
     ]);
   });
 });
+
+// SECTION: owed not proved rows assembled from the assignment
+const putAssignment = (f: Fixture, cycle: number, body: unknown) => {
+  put(f, `verification/${cycle}/assignment.json`, body);
+};
+
+const assigned = (id: string, req: string) => ({
+  id,
+  req,
+  claim: `claim ${id}`,
+});
+
+const storedRows = (f: Fixture) =>
+  storedTable(lastRecord(f).data).rows.map(
+    ({ id, req, grade, cycle, reason }) => ({ id, req, grade, cycle, reason })
+  );
+
+test("owed rows: a missing claim and an uncovered REQ are stored in the record with one warning", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(3));
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+      uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
+    });
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+    // The derived outcome reads the full table, so the owed rows refuse `proved`.
+    await refused(
+      f,
+      { outcome: "proved", spec: SPEC_PATH },
+      "invalid-record",
+      'expected "partial"'
+    );
+
+    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
+      "assembled not proved rows A2, A3; stored in the record",
+    ]);
+    assert.deepEqual(storedRows(f), [
+      {
+        id: "A1",
+        req: "REQ-1",
+        grade: "inspected",
+        cycle: 1,
+        reason: undefined,
+      },
+      {
+        id: "A2",
+        req: "REQ-2",
+        grade: "not proved",
+        cycle: 1,
+        reason: "no claims or corrections row grades this assigned claim",
+      },
+      {
+        id: "A3",
+        req: "REQ-3",
+        grade: "not proved",
+        cycle: 1,
+        reason: "needs a browser",
+      },
+    ]);
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.equal(lastRecord(f).data["corrections"], undefined);
+    assert.equal(
+      fs.existsSync(path.join(f.session, "verification/1/corrections.json")),
+      false
+    );
+
+    // An exact retry dedupes instead of conflicting on the stored rows.
+    const before = foldLedger(f.session).lastSeq;
+    await append(f, { spec: SPEC_PATH });
+    assert.equal(foldLedger(f.session).lastSeq, before);
+  });
+});
+
+test("owed rows: a named corrections file stays byte-identical and the additions live in the record", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+      uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
+    });
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/1/corrections.json", {
+      rows: [notProved("A2", "REQ-2", "own reason")],
+    });
+
+    const read = () =>
+      fs.readFileSync(
+        path.join(f.session, "verification/1/corrections.json"),
+        "utf-8"
+      );
+
+    const before = read();
+
+    assert.deepEqual(
+      await warned(f, { corrections: "verification/1/corrections.json" }),
+      ["assembled not proved rows A3; stored in the record"]
+    );
+    assert.deepEqual(
+      storedRows(f).map(({ id, reason }) => [id, reason]),
+      [
+        ["A1", undefined],
+        ["A3", "needs a browser"],
+        ["A2", "own reason"],
+      ]
+    );
+    assert.equal(read(), before);
+  });
+});
+
+test("owed rows: nothing missing, no assignment or a no-op record adds no row", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1")],
+      uncovered: [{ req: "REQ-2", reason: "later" }],
+    });
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("A1", "REQ-1"), notProved("A2", "REQ-2", "later"))
+    );
+
+    assert.equal(await warned(f), undefined);
+    assert.equal(storedRows(f).length, 2);
+  });
+
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+    assert.equal(await warned(f), undefined);
+    assert.equal(storedRows(f).length, 1);
+  });
+
+  // No file is named: the record stays a no-op and the assignment owes nothing.
+  await withFixture(async (f) => {
+    putAssignment(f, 1, { claims: [assigned("A1", "REQ-1")] });
+
+    const warnings = await warned(f, {
+      outcome: "no-op",
+      claims: undefined,
+      report: undefined,
+    });
+
+    assert.equal(warnings, undefined);
+    assert.equal(lastRecord(f).data["rows"], undefined);
+  });
+});
+
+test("owed rows: an unparsable assignment warns and assembles nothing", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/assignment.json", "{broken");
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+
+    assert.deepEqual(await warned(f), [
+      "verification/1/assignment.json cannot be parsed: is not UTF-8 JSON; owed not proved rows not assembled",
+    ]);
+    assert.equal(storedRows(f).length, 1);
+  });
+});
+
+test("owed rows: an empty claims file leaves every assigned claim to the owed rows", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, { claims: [assigned("A1", "REQ-1")], uncovered: [] });
+    put(f, "verification/1/claims.json", claims());
+
+    assert.deepEqual(await warned(f), [
+      "assembled not proved rows A1; stored in the record",
+    ]);
+    assert.deepEqual(
+      storedRows(f).map(({ id, grade }) => [id, grade]),
+      [["A1", "not proved"]]
+    );
+  });
+});
+
+test("owed rows: the next A<n> skips assigned, carried and added IDs and a repeat REQ is added once", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A4", "REQ-4")],
+      uncovered: [
+        { req: "REQ-5", reason: "r5" },
+        { req: "REQ-5", reason: "r5 again" },
+        { req: "REQ-6", reason: "r6" },
+      ],
+    });
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("A1", "REQ-1"), claim("A7", "REQ-4"))
+    );
+
+    await append(f);
+    assert.deepEqual(
+      storedRows(f).map(({ id, req }) => `${id}:${req}`),
+      ["A1:REQ-1", "A7:REQ-4", "A4:REQ-4", "A8:REQ-5", "A9:REQ-6"]
+    );
+  });
+});
+
+test("owed rows: a carried row grades an omitted claim of a single brief", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(claim("A2", "REQ-2")));
+    await append(f);
+
+    putAssignment(f, 2, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+    });
+    put(f, "verification/2/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/2/report.txt", "# Report\n");
+
+    assert.equal(
+      await warned(f, {
+        cycle: 2,
+        claims: ["verification/2/claims.json"],
+        report: "verification/2/report.txt",
+      }),
+      undefined
+    );
+    assert.deepEqual(
+      storedRows(f).map(({ id, cycle }) => `${id}:${cycle}`),
+      ["A2:1", "A1:2"]
+    );
+  });
+});
+
+test("owed rows: a launched lane without a claims file demotes its carried rows and an unlaunched lane does not", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("A2", "REQ-2"), claim("A3", "REQ-3"))
+    );
+    await append(f);
+
+    putAssignment(f, 2, {
+      claims: [
+        assigned("A1", "REQ-1"),
+        assigned("A2", "REQ-2"),
+        assigned("A3", "REQ-3"),
+      ],
+      lanes: [
+        { claims: ["A1"], resources: [] },
+        { claims: ["A2"], resources: [] },
+        { claims: ["A3"], resources: [] },
+      ],
+    });
+    // Lane 1 returned, lane 2 started and returned nothing, lane 3 never started.
+    put(f, "verification/2/lane-1/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/2/lane-1/report.txt", "# Lane report\n");
+    put(f, "verification/2/lane-2/report.txt", "# Lane report\n");
+
+    const warnings = await warned(f, {
+      cycle: 2,
+      claims: ["verification/2/lane-1/claims.json"],
+      report: "verification/2/lane-1/report.txt",
+    });
+
+    assert.deepEqual(warnings, [
+      "assembled not proved rows A2; stored in the record",
+    ]);
+    // The replaced carried row keeps its place in the table.
+    assert.deepEqual(
+      storedRows(f).map(({ id, grade, cycle, reason }) => [
+        id,
+        grade,
+        cycle,
+        reason,
+      ]),
+      [
+        ["A2", "not proved", 2, "lane 2 returned no claims file"],
+        ["A3", "inspected", 1, undefined],
+        ["A1", "inspected", 2, undefined],
+      ]
+    );
+  });
+});
+
+test("owed rows: no returned lane with an empty corrections file owes every assigned claim", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+      lanes: [
+        { claims: ["A1"], resources: [] },
+        { claims: ["A2"], resources: [] },
+      ],
+    });
+    put(f, "verification/1/lane-1/report.txt", "# Lane report\n");
+    put(f, "verification/1/lane-2/notes.txt", "started\n");
+    put(f, "verification/1/corrections.json", {});
+
+    const warnings = await warned(f, {
+      claims: undefined,
+      corrections: "verification/1/corrections.json",
+      report: "verification/1/corrections.json",
+    });
+
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.deepEqual(
+      storedRows(f).map(({ id, reason }) => [id, reason]),
+      [
+        ["A1", "lane 1 returned no claims file"],
+        ["A2", "lane 2 returned no claims file"],
+      ]
+    );
+    assert.deepEqual(warnings, [
+      "assembled not proved rows A1, A2; stored in the record",
+    ]);
+  });
+});
+
+test("owed rows: a corrections retire of an assigned claim wins over the owed row", async () => {
+  await withFixture(async (f) => {
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+    });
+    put(f, "verification/1/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/1/corrections.json", { retire: ["A2"] });
+
+    const warnings = await warned(f, {
+      corrections: "verification/1/corrections.json",
+    });
+
+    assert.deepEqual(
+      storedRows(f).map(({ id }) => id),
+      ["A1"]
+    );
+    assert.ok(
+      !(warnings ?? []).some((warning) => warning.startsWith("assembled")),
+      String(warnings)
+    );
+  });
+});
+
+test("owed rows: an uncovered REQ never takes an ID that a corrections retire removes", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(claim("A1", "REQ-1"), claim("A2", "REQ-2"))
+    );
+    await append(f);
+
+    putAssignment(f, 2, {
+      claims: [assigned("A1", "REQ-1")],
+      uncovered: [{ req: "REQ-3", reason: "needs a browser" }],
+    });
+    put(f, "verification/2/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/2/corrections.json", { retire: ["A2"] });
+    put(f, "verification/2/report.txt", "# Report\n");
+
+    const warnings = await warned(f, {
+      cycle: 2,
+      claims: ["verification/2/claims.json"],
+      corrections: "verification/2/corrections.json",
+      report: "verification/2/report.txt",
+    });
+
+    assert.deepEqual(warnings, [
+      "assembled not proved rows A3; stored in the record",
+    ]);
+    assert.deepEqual(
+      storedRows(f).map(({ id, req }) => `${id}:${req}`),
+      ["A1:REQ-1", "A3:REQ-3"]
+    );
+  });
+});
+
+test("source refusal shows an example for a string or object source", async () => {
+  for (const source of ["src/a.ts:12", { path: "src/a.ts", line: 12 }]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      put(
+        f,
+        "verification/1/claims.json",
+        claims({ ...SAMPLE.inspected, source })
+      );
+      await refused(
+        f,
+        {},
+        "invalid-record",
+        "field source",
+        'expected an array of path, path:<n> or path:<n>-<m> citations, for example ["src/a.ts:12"]'
+      );
+    });
+  }
+});
