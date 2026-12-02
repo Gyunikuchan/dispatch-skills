@@ -319,7 +319,7 @@ export const lintCitations = (
           code: "broken-citation",
           severity: "defect",
           line,
-          message: `Unsafe repository citation path: ${prefix}`,
+          message: `Unsafe repository citation path: ${prefix}; a citation path is repo-relative`,
         });
         continue;
       }
@@ -329,7 +329,7 @@ export const lintCitations = (
           code: "broken-citation",
           severity: "defect",
           line,
-          message: `Missing or unreadable cited file: ${prefix}`,
+          message: `Missing or unreadable cited file: ${prefix}; a citation path is repo-relative`,
         });
         continue;
       }

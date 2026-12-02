@@ -627,6 +627,26 @@ describe("dead-CLI store", () => {
   });
 });
 
+test("timed-out round failure is stored and reads back", () => {
+  const f = setup();
+
+  try {
+    const target: DeadCliKey = { provider: "codex", slot: "codex[0]" };
+
+    const stored = publishDeadCli(
+      f.options,
+      target,
+      { ...deadFailure, cls: "timeout" },
+      now
+    );
+
+    assert.deepEqual(readDeadCliBreaker(f.options, target).records, [stored]);
+    assert.ok(stored.kind === "round-failure" && stored.cls === "timeout");
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("dead-CLI store reprobe resets only the slots of the named provider", () => {
   const f = setup();
 

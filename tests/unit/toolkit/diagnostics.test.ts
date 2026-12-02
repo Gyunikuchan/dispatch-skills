@@ -1651,7 +1651,7 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
         ok: false,
         exit: 4,
         reason,
-        summary: "private",
+        summary: "/private/path",
         value: null,
       });
     }
@@ -2726,7 +2726,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
       ok: false,
       exit: 2,
       reason: "invalid-input",
-      summary: "private",
+      summary: "/private/path",
       value: null,
     });
     const completed = readCapture(path.join(directory, defined(file)));
@@ -4678,8 +4678,8 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
   );
 });
 
-test("H11 emits non-review turn churn finding above threshold and stays silent on review stages, below floor, or incomplete groups", () => {
-  const fired = heuristics({
+test("turn counts produce no finding", () => {
+  const overThresholds = heuristics({
     phases: [{ key: "impl", name: "implementation" }],
     reviews: [],
     invocations: [
@@ -4704,380 +4704,10 @@ test("H11 emits non-review turn churn finding above threshold and stays silent o
           effort: null,
           input: 100,
           output: 10,
-          turns: 60,
-        },
-      ],
-      responses: [
-        {
-          stage: "spec",
-          role: "subagent",
-          agent: "subagent-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 30,
+          turns: 130,
         },
         {
-          stage: "plan",
-          role: "subagent",
-          agent: "subagent-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 30,
-        },
-      ],
-    },
-  });
-
-  const h11 = fired.filter((f) => f.source === "H11");
-  assert.equal(h11.length, 2);
-  assert.ok(h11.every((f) => f.category === "token-economy"));
-  assert.ok(
-    h11.some(
-      (f) => f.evidence.includes("implementation") && f.evidence.includes("120")
-    )
-  );
-  assert.ok(
-    h11.some(
-      (f) => f.evidence.includes("subagent-1") && f.evidence.includes("60")
-    )
-  );
-
-  const silent = heuristics({
-    phases: [
-      { key: "rev", name: "code review" },
-      { key: "impl", name: "implementation" },
-    ],
-    reviews: [],
-    invocations: [
-      {
-        phase: "impl",
-        provider: "codex",
-        model: "m",
-        surface: "cli",
-        launched: true,
-        outcome: "ok",
-        usageSource: "stdout",
-        usage: { input: 100, output: 10 },
-      },
-    ],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "code review",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 60,
-        },
-        {
-          stage: "plan",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 39,
-        },
-        {
-          stage: "implementation",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 50,
-        },
-        {
-          stage: "spec",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 50,
-        },
-        {
-          stage: "spec",
-          role: "subagent",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-        },
-      ],
-      responses: [
-        {
-          stage: "code review",
-          role: "host",
-          agent: "host-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 60,
-        },
-        {
-          stage: "plan",
-          role: "host",
-          agent: "host-1",
-          basis: "claude-assistant-message",
-          coverage: "partial",
-          observed: 50,
-        },
-      ],
-    },
-  });
-
-  assert.deepEqual(
-    silent.filter((f) => f.source === "H11"),
-    []
-  );
-});
-
-const singleAgentChurnFindingsAt = (observed: number) =>
-  heuristics({
-    phases: [{ key: "plan", name: "plan" }],
-    reviews: [],
-    invocations: [],
-    hostUsage: {
-      platform: "claude",
-      rows: [],
-      responses: [
-        {
-          stage: "plan",
-          role: "subagent",
-          agent: "subagent-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed,
-        },
-      ],
-    },
-  }).filter((f) => f.source === "H11");
-
-const stageChurnFindingsAt = (delegateTurns: number) =>
-  heuristics({
-    phases: [{ key: "impl", name: "implementation" }],
-    reviews: [],
-    invocations: [
-      {
-        phase: "impl",
-        provider: "codex",
-        model: "m",
-        surface: "cli",
-        launched: true,
-        outcome: "ok",
-        usageSource: "session",
-        usage: { input: 100, output: 10, turns: delegateTurns },
-      },
-    ],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "implementation",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 60,
-        },
-      ],
-    },
-  }).filter((f) => f.source === "H11");
-
-test("H11 single-agent churn fires at 60 non-review turns and stays silent at 59", () => {
-  assert.deepEqual(singleAgentChurnFindingsAt(59), []);
-  assert.equal(singleAgentChurnFindingsAt(60).length, 1);
-});
-
-test("H11 stage churn fires at 120 non-review turns and stays silent at 119", () => {
-  assert.deepEqual(stageChurnFindingsAt(59), []);
-  assert.equal(stageChurnFindingsAt(60).length, 1);
-});
-
-const turnPricer = () =>
-  resolvePricing(
-    { asOf: "2026-11-24", source: [], models: {} },
-    { "claude-haiku-5": { rates: { input: 1_000_000, output: 1_000_000 } } }
-  );
-
-type HeuristicRun = Parameters<typeof heuristics>[0];
-
-type HostResponse = NonNullable<
-  NonNullable<HeuristicRun["hostUsage"]>["responses"]
->[number];
-
-const turnResponse = (
-  agent: string,
-  overrides: Partial<HostResponse> = {}
-): HostResponse => ({
-  stage: "plan",
-  role: "subagent",
-  agent,
-  basis: "claude-assistant-message",
-  coverage: "complete",
-  observed: 60,
-  ...overrides,
-});
-
-const turnRun = (
-  responses: HostResponse[],
-  overrides: Partial<NonNullable<HeuristicRun["hostUsage"]>> = {}
-): HeuristicRun => ({
-  phases: [{ key: "plan", name: "plan" }],
-  reviews: [],
-  invocations: [],
-  hostUsage: { platform: "claude", rows: [], responses, ...overrides },
-});
-
-const agentTurnFindings = (
-  responses: HostResponse[],
-  pricer?: ReturnType<typeof turnPricer>
-) =>
-  heuristics(turnRun(responses), pricer).filter(
-    (f) => f.source === "H11" && f.kind === "agent-turns"
-  );
-
-test("turn-count finding: explorer, utility, writer and unknown agents over the threshold are named with their role", () => {
-  const findings = agentTurnFindings([
-    turnResponse("subagent-1", { dispatchRole: "explorer" }),
-    turnResponse("subagent-2", { dispatchRole: "utility" }),
-    turnResponse("subagent-3", { dispatchRole: "writer" }),
-    turnResponse("subagent-4", { dispatchRole: "unknown" }),
-    turnResponse("subagent-5"),
-  ]);
-
-  assert.deepEqual(
-    findings.map((f) => f.dispatchRole),
-    ["explorer", "utility", "writer", "unknown", "unknown"]
-  );
-  assert.equal(
-    findings[0]?.evidence,
-    "subagent-1 (explorer): 60 LLM turns across non-review stages; estimated cost unavailable."
-  );
-});
-
-test("turn-count finding: reviewer and child-orchestrator agents over the threshold are not named", () => {
-  assert.deepEqual(
-    agentTurnFindings([
-      turnResponse("subagent-1", { dispatchRole: "reviewer" }),
-      turnResponse("subagent-2", { dispatchRole: "child-orchestrator" }),
-    ]),
-    []
-  );
-});
-
-test("turn-count finding: a labelled subagent of a delegate over the threshold is named with an unavailable cost", () => {
-  const run: HeuristicRun = {
-    phases: [{ key: "build", name: "implementation" }],
-    reviews: [],
-    invocations: [
-      {
-        phase: "build",
-        provider: "codex",
-        model: "m",
-        surface: "cli",
-        launched: true,
-        outcome: "ok",
-        usageSource: "session",
-        responses: [
-          {
-            stage: "implementation",
-            role: "subagent",
-            agent: "delegate-child-0000000000000001",
-            basis: "codex-token-count",
-            coverage: "complete",
-            observed: 60,
-          },
-        ],
-      },
-    ],
-  };
-
-  const turnFinding = heuristics(run, turnPricer()).find(
-    (f) => f.kind === "agent-turns"
-  );
-
-  assert.equal(
-    turnFinding?.evidence,
-    "delegate-child-1 (unknown): 60 LLM turns across non-review stages; estimated cost unavailable."
-  );
-  assert.equal(turnFinding?.sources.state, "listed");
-});
-
-test("turn-count finding: a partial record at the threshold is a lower bound with its unmeasured count", () => {
-  const [turnFinding] = agentTurnFindings([
-    turnResponse("subagent-1", { observed: 50 }),
-    turnResponse("subagent-1", { coverage: "partial", observed: 10 }),
-  ]);
-
-  assert.deepEqual(turnFinding?.turns, {
-    state: "lowerBound",
-    value: 60,
-    unmeasured: 1,
-  });
-  assert.match(
-    defined(turnFinding).evidence,
-    /^subagent-1 \(unknown\): ≥60 \(1 unmeasured\) LLM turns across non-review stages; estimated cost unavailable\.$/u
-  );
-});
-
-test("turn-count finding: an agent with no measured record gives no finding", () => {
-  // The unmeasured record omits observed, the same as an absent count.
-  const { observed: _observed, ...unmeasured } = turnResponse("subagent-1", {
-    coverage: "partial",
-  });
-
-  assert.deepEqual(agentTurnFindings([unmeasured]), []);
-});
-
-test("turn-count finding: the stage finding counts a child orchestrator's turns and states the stage cost", () => {
-  const findings = heuristics(
-    turnRun(
-      [
-        turnResponse("subagent-1", {
-          stage: "implementation",
-          dispatchRole: "child-orchestrator",
-          observed: 120,
-        }),
-      ],
-      {
-        rows: [
-          {
-            stage: "implementation",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 100,
-            output: 10,
-            turns: 120,
-          },
-        ],
-      }
-    ),
-    turnPricer()
-  ).filter((f) => f.source === "H11");
-
-  assert.equal(findings.length, 1);
-  assert.equal(findings[0]?.kind, "stage-turns");
-  assert.equal(findings[0]?.stage, "implementation");
-  assert.equal(
-    findings[0]?.evidence,
-    "implementation: 120 LLM turns across host, subagents, and session-measured delegates; estimated cost unavailable."
-  );
-});
-
-test("turn-count finding: agent and stage findings print the pinned impact and proposed fix", () => {
-  const [agent] = agentTurnFindings([turnResponse("subagent-1")]);
-
-  const stage = heuristics(
-    turnRun([], {
-      rows: [
-        {
-          stage: "plan",
+          stage: "verification",
           role: "host",
           model: "m",
           effort: null,
@@ -5086,72 +4716,134 @@ test("turn-count finding: agent and stage findings print the pinned impact and p
           turns: 130,
         },
       ],
-    })
-  ).find((f) => f.kind === "stage-turns");
-
-  for (const turnFinding of [agent, stage]) {
-    assert.equal(
-      turnFinding?.impact,
-      "Turn count and estimated cost are stated as measured; they do not judge the work."
-    );
-    assert.equal(
-      turnFinding?.proposedFix,
-      "Check first whether the task was large; tighten the brief or scope only when turns were repeated or unproductive."
-    );
-  }
-});
-
-test("turn-count finding: an agent beyond the label cap is never named", () => {
-  const findings = agentTurnFindings(
-    Array.from({ length: 33 }, (_, index) =>
-      turnResponse(`subagent-${index + 1}`)
-    )
-  );
-
-  assert.equal(findings.length, 32);
-  assert.ok(
-    findings.every((f) => !f.evidence.includes("subagent-33 ")),
-    "the thirty-third identity has no label and must not be named"
-  );
-});
-
-test("turn-count finding: a priced agent states its estimated cost", () => {
-  const [turnFinding] = agentTurnFindings(
-    [
-      turnResponse("subagent-1", {
-        models: { "claude-haiku-5": { input: 1_000_000, output: 1_000_000 } },
-      }),
-    ],
-    turnPricer()
-  );
-
-  assert.match(
-    defined(turnFinding).evidence,
-    /^subagent-1 \(unknown\): 60 LLM turns across non-review stages; estimated cost ~\$.+\.$/u
-  );
-});
-
-test("turn-count finding: a stage whose rows are priced states its estimated cost", () => {
-  const turnFinding = heuristics(
-    turnRun([], {
-      rows: [
+      responses: [
         {
-          stage: "implementation",
-          role: "host",
-          model: "claude-haiku-5",
-          effort: null,
-          input: 1_000_000,
-          output: 1_000_000,
-          turns: 120,
+          stage: "plan",
+          role: "subagent",
+          agent: "subagent-1",
+          basis: "claude-assistant-message",
+          coverage: "complete",
+          observed: 61,
         },
       ],
-    }),
-    turnPricer()
-  ).find((f) => f.kind === "stage-turns");
+    },
+  });
 
-  assert.match(
-    defined(turnFinding).evidence,
-    /^implementation: 120 LLM turns across host, subagents, and session-measured delegates; estimated cost ~\$.+\.$/u
+  assert.deepEqual(overThresholds, []);
+});
+
+test("refusal message is captured when enabled and absent when disabled", () => {
+  const summary =
+    "Unknown value incrementFacts in /Users/alice/Client Acme/plan.md";
+
+  const captureOf = (enabled: boolean) => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const skill = path.join(f.root, "skill");
+      fs.mkdirSync(skill);
+      writeJson(path.join(skill, "config.jsonc"), { diagnostics: enabled });
+      f.deps.skillRoot = skill;
+
+      const observer = observeTool(f.session, "ask", "run", undefined, f.deps);
+
+      observer?.finish({
+        ok: false,
+        exit: 2,
+        reason: "invalid-input",
+        summary,
+        value: null,
+      });
+
+      const directory = path.join(f.session, ".state", "diagnostics");
+
+      return fs.existsSync(directory)
+        ? fs
+            .readdirSync(directory)
+            .map((file) => readCapture(path.join(directory, file)))
+        : undefined;
+    } finally {
+      f.cleanup();
+    }
+  };
+
+  const [capture] = defined(captureOf(true));
+
+  assert.deepEqual(defined(capture)["rejectedTools"], [
+    {
+      tool: "ask",
+      action: "run",
+      cls: "invalid-input",
+      message: "Unknown value incrementFacts in <redacted>",
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(capture), /alice|Acme|plan\.md/u);
+  assert.equal(captureOf(false), undefined);
+
+  // A hand-edited capture passes the same allowlist on read.
+  assert.deepEqual(
+    sanitizeFacts({
+      rejectedTools: [
+        { tool: "ask", action: "run", cls: "invalid-input", message: "ok 42" },
+        {
+          tool: "ask",
+          action: "run",
+          cls: "invalid-input",
+          message: "/Users/alice/secret",
+        },
+        { tool: "ask", action: "run", cls: "invalid-input", message: 7 },
+      ],
+    }).rejectedTools,
+    [
+      {
+        tool: "ask",
+        action: "run",
+        cls: "invalid-input",
+        message: "ok <redacted>",
+      },
+      { tool: "ask", action: "run", cls: "invalid-input" },
+      { tool: "ask", action: "run", cls: "invalid-input" },
+    ]
+  );
+});
+
+const refusedCheck = (message?: string, count = 1) =>
+  Array.from({ length: count }, () => {
+    const row = { tool: "check", action: "run", cls: "invalid-input" };
+
+    return message === undefined ? row : { ...row, message };
+  });
+
+test("H8 refusal message evidence quotes at most three messages with counts", () => {
+  const findings = heuristics({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    rejectedTools: [
+      ...refusedCheck("accepts only one input form"),
+      ...refusedCheck("Unknown value incrementFacts", 3),
+      ...refusedCheck(undefined, 2),
+      ...refusedCheck("Missing required key", 2),
+      ...refusedCheck("Empty segment"),
+    ],
+  }).filter((f) => f.source === "H8");
+
+  assert.equal(findings.length, 1);
+  assert.equal(
+    defined(findings[0]).evidence,
+    '9 toolkit operations rejected (check run: invalid-input ×9). Messages: "Unknown value incrementFacts" ×3, "Missing required key" ×2, "accepts only one input form" ×1.'
+  );
+
+  const [unmessaged] = heuristics({
+    phases: [],
+    reviews: [],
+    invocations: [],
+    rejectedTools: refusedCheck(undefined, 2),
+  });
+
+  assert.equal(
+    defined(unmessaged).evidence,
+    "2 toolkit operations rejected (check run: invalid-input ×2)."
   );
 });
 
@@ -5677,35 +5369,6 @@ test("verification stage sanitizeFacts keeps counts and drops malformed values",
       phases: [{ key: "brief-verifier", name: "verification" }],
     }).phases.map((phase) => phase.name),
     ["verification"]
-  );
-});
-
-test("verification stage raises the stage-churn finding for verification rows", () => {
-  const findings = heuristics({
-    phases: [],
-    reviews: [],
-    invocations: [],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "verification",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 130,
-        },
-      ],
-    },
-  });
-
-  const churn = findings.filter((item) => item.source === "H11");
-  assert.equal(churn.length, 1);
-  assert.ok(
-    defined(churn[0]).evidence.includes("verification") &&
-      defined(churn[0]).evidence.includes("130")
   );
 });
 

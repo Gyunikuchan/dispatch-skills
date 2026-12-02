@@ -3753,7 +3753,7 @@ test("brief record: the cycle value renders the cycle directory, the claims path
           "templates",
           "verifier-brief.md"
         )
-      ).size <= 5072
+      ).size <= 5149
     );
   } finally {
     f.cleanup();
@@ -4785,6 +4785,107 @@ test("brief orchestrator writes the same brief with diagnostics disabled and ena
       fs.readFileSync(defined(on.value).briefPath, "utf-8"),
       fs.readFileSync(defined(off.value).briefPath, "utf-8")
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief value refusals name the accepted form", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { specPath: _specPath, ...missing } = ORCHESTRATOR_VALUES;
+    const refusedMissing = await runOrchestratorBrief(f, missing);
+
+    assert.equal(refusedMissing.exit, 1);
+    assert.equal(refusedMissing.out.reason, "invalid-input");
+    assert.match(refusedMissing.out.summary, /^Missing value specPath/u);
+    assert.match(refusedMissing.out.summary, /a non-blank string is required/u);
+
+    const unknown = await runOrchestratorBrief(f, {
+      ...ORCHESTRATOR_VALUES,
+      extra: "value",
+    });
+
+    assert.equal(unknown.exit, 1);
+    assert.equal(unknown.out.reason, "invalid-input");
+    assert.match(unknown.out.summary, /^Unknown value extra/u);
+
+    for (const key of [
+      "controllerPaths",
+      "specPath",
+      "parentModelEffort",
+      "incrementFacts",
+    ]) {
+      assert.ok(unknown.out.summary.includes(key), unknown.out.summary);
+    }
+
+    const blank = await runOrchestratorBrief(f, {
+      ...ORCHESTRATOR_VALUES,
+      level: "  ",
+    });
+
+    assert.equal(blank.exit, 1);
+    assert.match(blank.out.summary, /^Malformed value level/u);
+    assert.match(blank.out.summary, /a non-blank string is required/u);
+
+    for (const incrementFacts of [[], ["fact", " "]]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one fixture session
+      const list = await runOrchestratorBrief(f, {
+        ...ORCHESTRATOR_VALUES,
+        incrementFacts,
+      });
+
+      assert.equal(list.exit, 1);
+      assert.equal(list.out.reason, "invalid-input");
+      assert.match(list.out.summary, /^Malformed value incrementFacts/u);
+      assert.match(
+        list.out.summary,
+        /a non-blank string or a non-empty array of non-blank strings is required/u
+      );
+    }
+
+    const verifierBase = {
+      checkoutPath: "checkout",
+      base: "base",
+      specPath: "spec.md",
+      cycle: "1",
+    };
+
+    const focus = await runVerifierValues(f, {
+      ...verifierBase,
+      focus: ["one", "two"],
+    });
+
+    assert.equal(focus.exit, 1);
+    assert.match(focus.out.summary, /^Malformed value focus/u);
+    assert.match(focus.out.summary, /focus is one string/u);
+
+    const absentFocus = await runVerifierValues(f, verifierBase);
+
+    assert.equal(absentFocus.exit, 1);
+    assert.match(absentFocus.out.summary, /^Missing value focus/u);
+    assert.match(absentFocus.out.summary, /focus is one string/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief assignmentPath refusal names the accepted form", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, out } = await runVerifierBrief(f, {
+      assignmentPath: "../outside.json",
+    });
+
+    assert.equal(exit, 1);
+    assert.equal(out.reason, "invalid-input");
+    assert.match(
+      out.summary,
+      /^assignmentPath must name an existing file in the session: \.\.\/outside\.json/u
+    );
+    assert.match(out.summary, /session-relative path/u);
   } finally {
     f.cleanup();
   }

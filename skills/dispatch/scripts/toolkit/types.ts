@@ -71,7 +71,7 @@ export type DeadCliEntry =
       kind: "round-failure";
       review: string;
       round: number;
-      cls: "empty-output" | "not-found";
+      cls: "empty-output" | "not-found" | "timeout";
     }
   | {
       kind: "round-reset";

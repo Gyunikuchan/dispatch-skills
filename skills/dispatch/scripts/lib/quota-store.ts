@@ -618,7 +618,9 @@ const validDeadCli = (value: unknown, seq: number): value is DeadCliRecord =>
   (value["kind"] === "round-failure"
     ? typeof value["review"] === "string" &&
       safeInt(value["round"]) &&
-      (value["cls"] === "empty-output" || value["cls"] === "not-found")
+      (value["cls"] === "empty-output" ||
+        value["cls"] === "not-found" ||
+        value["cls"] === "timeout")
     : value["kind"] === "round-reset" &&
       (value["reason"] === "settled" || value["reason"] === "reprobe") &&
       (value["review"] === undefined || typeof value["review"] === "string") &&

@@ -842,4 +842,64 @@ describe("unified payload input reader and handlers", () => {
       f.cleanup();
     }
   });
+
+  test("multi-form input refusal names the accepted form and the forms given", () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const file = f.artifact("values.json", "{}");
+
+      const spec = {
+        positional: "values",
+        inlineFlag: "json",
+        direct: [
+          { flag: "base", key: "base" },
+          { flag: "integration-path", key: "integrationPath" },
+        ] as const,
+        label: "test-cleanup values",
+      };
+
+      const refusalOf = (
+        args: string[],
+        values: HandlerContext["values"]
+      ): string => {
+        try {
+          readJsonPayload(makeContext(f, args, values), spec);
+        } catch (error) {
+          assert.ok(error instanceof ToolError);
+          assert.equal(error.exit, 1);
+          assert.equal(error.reason, "invalid-input");
+
+          return error.message;
+        }
+
+        return assert.fail("expected a refusal");
+      };
+
+      const positionalAndInline = refusalOf([file], { json: "{}" });
+
+      assert.match(
+        positionalAndInline,
+        /^test-cleanup values accepts only one input form/u
+      );
+      assert.match(positionalAndInline, /given: <values>, --json;/u);
+      assert.match(
+        positionalAndInline,
+        /accepted: .*values.*--json.*--base.*--integration-path/u
+      );
+
+      const inlineAndDirect = refusalOf([], {
+        json: "{}",
+        base: "a",
+        "integration-path": "b",
+      });
+
+      assert.match(
+        inlineAndDirect,
+        /given: --json, --base, --integration-path;/u
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
 });

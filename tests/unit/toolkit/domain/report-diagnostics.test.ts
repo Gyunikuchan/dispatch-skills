@@ -3349,6 +3349,7 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
 
 // NOTE: The Summary now prints the capture span and toolkit time, and the subagent coverage reason on every run with subagents is gone; the legend marker, Terms block, and cache-read share column add bytes, the widened `partial` Terms clause adds 114 bytes, so the multi-round report measures 11089 bytes. The Dispatch role column, the no-label line, the three new Terms lines and the list-cap marker add 528 bytes, so it measures 11617 bytes and the baseline is that size plus 1.
 // NOTE: The Source line of each finding (cited agent, review and attempt rows, `omitted` counts, the `not recorded` retro marker), the appendix `Attempt id` column, the turn-count finding texts and the new Terms lines add 810 bytes over 11617, so the multi-round report measures 12427 bytes and the baseline is that size plus 1.
+// NOTE: The turn-count finding texts left the report and H8 evidence gained its quoted refusal messages; this fixture raises no turn-count or refusal finding, so it still measures 12427 bytes.
 const BASELINE_MULTI_ROUND_BYTES = 12_428;
 
 test("multi-round report stays within its byte ceiling", () => {
@@ -5409,30 +5410,121 @@ test("fixed part: sixty-four runs at every bound stay within the report limit wi
 const sourceLinesOf = (text: string) =>
   text.split("\n").filter((line) => line.startsWith("- Source: "));
 
-const agentSourceFacts = () =>
-  facts({
-    hostUsage: hostUsageWith([
-      hostAgent({
-        agent: "subagent-1",
-        observed: 60,
-        dispatchRole: "explorer",
-      }),
-    ]),
-  });
-
 // SAFETY: bare omits usage on purpose; a failed launch reports none, and the report reads it as absent.
 const failedInvocation = () => bare({ outcome: "timeout" }) as InvocationFacts;
 
-test("finding sources: an agent source lists the id of a row of the agent table", () => {
-  const { text } = renderDiagnostics([agentSourceFacts()], testPricer());
+// An agent at 60 non-review turns and a stage at 130, both past the former turn-count thresholds.
+const overThresholdFacts = () =>
+  facts({
+    hostUsage: hostUsageWith(
+      [
+        hostAgent({
+          agent: "subagent-1",
+          observed: 60,
+          dispatchRole: "explorer",
+        }),
+      ],
+      {
+        rows: [
+          {
+            stage: "implementation",
+            role: "host",
+            model: "claude-haiku-5",
+            effort: null,
+            input: 1_000_000,
+            output: 1_000_000,
+            turns: 130,
+          },
+        ],
+      }
+    ),
+  });
+
+test("turn counts produce no finding while the tables and JSON rows keep turns and cost", () => {
+  const { text, model } = renderDiagnostics(
+    [overThresholdFacts()],
+    testPricer()
+  );
+
+  const json = serializeJson(model);
+
+  assert.deepEqual(json.findings, []);
+  assert.doesNotMatch(text, /Top findings|- Source: H[0-9]/u);
+  assert.ok(
+    agentTableOf(text).includes(
+      "| implementation | subagent | subagent-1 | explorer |"
+    )
+  );
+  assert.deepEqual(
+    json.agents.responseRows
+      .filter((row) => row.agent === "subagent-1")
+      .map((row) => row.observed),
+    [{ state: "exact", value: 60 }]
+  );
+
+  const stage = defined(
+    json.stages.find((row) => row.stage === "implementation")
+  );
+
+  assert.deepEqual(stage.llmTurns, { state: "exact", value: 130 });
+  assert.ok(
+    "low" in stage.cost && stage.cost.low > 0,
+    "the stage keeps its cost"
+  );
+});
+
+test("diagnostics json: a finding's sources and the rows they cite hold run and id with no run prefix", () => {
+  const key = "review-0123456789abcdef";
+
+  const { model } = renderDiagnostics(
+    [
+      facts({
+        reviews: [{ phase: key, round: 1, accepted: 1, rejected: 3 }],
+        invocations: [invocation(), failedInvocation(), failedInvocation()],
+      }),
+    ],
+    testPricer()
+  );
+
+  const json = serializeJson(model);
+
+  const listed = json.findings.flatMap((finding) =>
+    finding.sources.state === "listed" ? [finding.sources] : []
+  );
 
   assert.ok(
-    sourceLinesOf(text).includes("- Source: H11 · run 1 · agents subagent-1")
+    listed.some((sources) => sources.reviews.length > 0),
+    "a finding cites review rows"
   );
-  assert.match(
-    agentTableOf(text),
-    /\| implementation \| subagent \| subagent-1 \| explorer \|/u
+  assert.ok(
+    listed.some((sources) => sources.attempts.length > 0),
+    "a finding cites attempt rows"
   );
+
+  for (const sources of listed) {
+    for (const source of [...sources.reviews, ...sources.attempts]) {
+      assert.equal(typeof source.run, "number");
+      assert.equal(source.id.startsWith("run "), false);
+    }
+
+    for (const source of sources.reviews) {
+      assert.ok(
+        json.reviewHealth.roundRows.some(
+          (row) => row.run === source.run && row.review === source.id
+        ),
+        `${source.id} resolves to a round row`
+      );
+    }
+
+    for (const source of sources.attempts) {
+      assert.ok(
+        json.invocations.some(
+          (row) => row.run === source.run && row.id === source.id
+        ),
+        `${source.id} resolves to an invocation row`
+      );
+    }
+  }
 });
 
 test("finding sources: an attempt source lists the ordinal of an invocation row in print order", () => {
@@ -5507,30 +5599,6 @@ test("finding sources: a retro finding prints not recorded for its sources", () 
   );
 });
 
-test("finding sources: a two-run report prints run-prefixed ids, each resolving to one agent row", () => {
-  const { text } = renderDiagnostics(
-    [agentSourceFacts(), agentSourceFacts()],
-    testPricer()
-  );
-
-  assert.ok(
-    sourceLinesOf(text).includes(
-      "- Source: H11 · run 1 · agents run 1 subagent-1"
-    )
-  );
-  assert.ok(
-    sourceLinesOf(text).includes(
-      "- Source: H11 · run 2 · agents run 2 subagent-1"
-    )
-  );
-  assert.equal(
-    agentTableOf(text)
-      .split("\n")
-      .filter((line) => line.includes("| run 2 subagent-1 |")).length,
-    1
-  );
-});
-
 test("finding sources: a two-run review source resolves to the round row of its own run", () => {
   const key = "review-0123456789abcdef";
 
@@ -5591,79 +5659,6 @@ test("finding sources: attempt sources are counted as omitted when compaction dr
   assert.ok(sourceLinesOf(text).includes("- Source: H1 · run 1 · omitted 2"));
 });
 
-// Thirty-two host subagents hold every label of the run; a delegate subagent past them has none. The implementation stage passes the stage threshold.
-const unlabelledAgentFacts = (overrides: Partial<InvocationFacts>) =>
-  facts({
-    phases: [
-      { key: "implementation", name: "implementation", outcome: "complete" },
-    ],
-    invocations: [
-      invocation({
-        phase: "implementation",
-        usageSource: "session",
-        usage: {
-          input: 1000,
-          cacheRead: 2000,
-          cacheWrite: 300,
-          output: 40,
-          turns: 0,
-        },
-        responses: [
-          {
-            stage: "implementation",
-            role: "subagent",
-            basis: "claude-assistant-message",
-            coverage: "complete",
-            observed: 4,
-            uncachedInput: 3,
-            agent: "delegate-child-0123456789abcdef",
-          },
-        ],
-        ...overrides,
-      }),
-    ],
-    hostUsage: hostUsageWith(
-      Array.from({ length: 32 }, (_, index) =>
-        hostAgent({ agent: `subagent-${index + 1}`, observed: 4 })
-      ),
-      {
-        rows: [
-          {
-            stage: "implementation",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 100,
-            output: 10,
-            turns: 120,
-          },
-        ],
-      }
-    ),
-  });
-
-const stageAgentSourceLine = (text: string) =>
-  sourceLinesOf(text).find((line) =>
-    line.startsWith("- Source: H11 · run 1 · agents ")
-  ) ?? "";
-
-test("finding sources: an agent with no label is counted as an omitted source of its stage finding", () => {
-  const { text } = renderDiagnostics(
-    [unlabelledAgentFacts({ agentsDropped: false })],
-    testPricer()
-  );
-
-  assert.ok(stageAgentSourceLine(text).endsWith(" · omitted 1"));
-});
-
-test("finding sources: the omitted count of a stage finding is a lower bound while a record may hide agents", () => {
-  const { text } = renderDiagnostics([unlabelledAgentFacts({})], testPricer());
-
-  assert.ok(
-    stageAgentSourceLine(text).endsWith(" · omitted ≥1 (1 unmeasured)")
-  );
-});
-
 test("finding sources: invocation rows print an attempt id in print order and the stored launch ordinal as launch", () => {
   // A review invocation's phase key is `review-<subject>`, so the subject is the key's 16-hex suffix.
   const { text } = renderDiagnostics(
@@ -5700,7 +5695,15 @@ test("finding sources: invocation rows print an attempt id in print order and th
 });
 
 test("finding sources: the legend defines the source, attempt id, launch and review subject key terms", () => {
-  const { text } = renderDiagnostics([agentSourceFacts()], testPricer());
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        invocations: [invocation(), failedInvocation(), failedInvocation()],
+      }),
+    ],
+    testPricer()
+  );
+
   const terms = defined(defined(text.split("Terms:")[1]).split("### Spend")[0]);
 
   for (const term of [
@@ -5965,30 +5968,6 @@ test("diagnostics json: each omitted count equals the count its report line prin
     compact.text.includes(`${json.omitted.findings} lower-severity finding`),
     json.omitted.findings > 0
   );
-});
-
-test("diagnostics json: a finding's sources and the rows they cite hold run and id with no run prefix", () => {
-  const { model } = renderDiagnostics([agentSourceFacts()], testPricer());
-  const json = serializeJson(model);
-
-  const listed = json.findings.flatMap((finding) =>
-    finding.sources.state === "listed" ? [finding.sources] : []
-  );
-
-  assert.ok(listed.length > 0, "a finding cites rows");
-
-  for (const sources of listed) {
-    for (const source of sources.agents) {
-      assert.equal(typeof source.run, "number");
-      assert.equal(source.id.startsWith("run "), false);
-      assert.ok(
-        json.agents.rows.some(
-          (row) => row.run === source.run && row.id === source.id
-        ),
-        `${source.id} resolves to a row`
-      );
-    }
-  }
 });
 
 test("diagnostics json: summary numbers equal the Summary bullet cells on a full and a compacted report", () => {

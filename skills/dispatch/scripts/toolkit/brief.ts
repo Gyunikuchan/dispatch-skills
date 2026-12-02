@@ -535,6 +535,17 @@ const publishUtilityBrief = (
   };
 };
 
+/** The accepted form of one brief value, appended to its refusal so the next call can fix it. */
+const valueForm = (key: string) => {
+  if (key === "questions" || key === "incrementFacts") {
+    return "a non-blank string or a non-empty array of non-blank strings is required";
+  }
+
+  return key === "focus"
+    ? "a non-blank string is required; focus is one string"
+    : "a non-blank string is required";
+};
+
 /** Validates a parsed brief values object; an unknown, missing or blank value refuses before anything is written. */
 const validateValues = <
   const Req extends string,
@@ -556,7 +567,11 @@ const validateValues = <
 
   for (const key of Object.keys(parsed)) {
     if (!allowed.has(key)) {
-      throw new ToolError(1, "invalid-input", `Unknown value ${key}`);
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `Unknown value ${key}; allowed values: ${[...allowed].join(", ")}`
+      );
     }
   }
 
@@ -568,7 +583,11 @@ const validateValues = <
     if (value === undefined) {
       // SAFETY: Req extends string so readonly Req[] widens element-wise; the assertion only widens the element type for includes.
       if ((required as readonly string[]).includes(key)) {
-        throw new ToolError(1, "invalid-input", `Missing value ${key}`);
+        throw new ToolError(
+          1,
+          "invalid-input",
+          `Missing value ${key}; ${valueForm(key)}`
+        );
       }
 
       continue;
@@ -582,7 +601,11 @@ const validateValues = <
         value.length === 0 ||
         !value.every((q) => typeof q === "string" && q.trim() !== "")
       ) {
-        throw new ToolError(1, "invalid-input", `Malformed value ${key}`);
+        throw new ToolError(
+          1,
+          "invalid-input",
+          `Malformed value ${key}; ${valueForm(key)}`
+        );
       }
 
       // oxlint-disable-next-line typescript/no-base-to-string -- array elements are runtime-validated strings; join renders their text.
@@ -590,7 +613,11 @@ const validateValues = <
     } else if (typeof value === "string" && value.trim()) {
       out[key] = value;
     } else {
-      throw new ToolError(1, "invalid-input", `Malformed value ${key}`);
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `Malformed value ${key}; ${valueForm(key)}`
+      );
     }
   }
 
@@ -1270,7 +1297,7 @@ const refuseAssignment = (assignmentPath: string): never => {
   throw new ToolError(
     1,
     "invalid-input",
-    `assignmentPath must name an existing file in the session: ${assignmentPath}`
+    `assignmentPath must name an existing file in the session: ${assignmentPath}; give a session-relative path`
   );
 };
 

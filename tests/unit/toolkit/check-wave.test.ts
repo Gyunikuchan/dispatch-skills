@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
-import { settleBounded } from "../../../skills/dispatch/scripts/toolkit/check.ts";
+import {
+  checkRunSummary,
+  settleBounded,
+} from "../../../skills/dispatch/scripts/toolkit/check.ts";
 
 const flush = async () => {
   await setImmediate();
@@ -110,4 +113,32 @@ test("settleBounded resolves an empty list without running anything", async () =
 
   assert.deepEqual(await settleBounded([], 4, h.run), []);
   assert.deepEqual(h.started, []);
+});
+
+test("check summary prints no empty segment", () => {
+  const summary = checkRunSummary({
+    checks: 2,
+    executed: 2,
+    failed: [],
+    mutated: [],
+    dirty: [],
+    tail: "; reused 1",
+  });
+
+  assert.equal(summary, "2 checks (2 commands); reused 1");
+  assert.doesNotMatch(summary, /failed|mutated|dirty/u);
+});
+
+test("check summary lists the members of a non-empty segment", () => {
+  assert.equal(
+    checkRunSummary({
+      checks: 3,
+      executed: 4,
+      failed: ["SC1", "SC2"],
+      mutated: [],
+      dirty: ["SC3"],
+      tail: "",
+    }),
+    "3 checks (4 commands); failed SC1,SC2; dirty SC3"
+  );
 });

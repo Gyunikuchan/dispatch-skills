@@ -105,6 +105,47 @@ const list = (v: unknown) => {
 
 const locatorFree = (v: string) => !PROHIBITED.some((re) => re.test(v));
 
+// A refusal word is a plain word, an option name or a quoted key: no digit, slash, backslash, `@`, `_`, `=` or other symbol, so no locator or credential shape matches.
+const REFUSAL_WORD = /^[`'"(]?-{0,2}[A-Za-z][A-Za-z-]{0,23}[`'")]?[.,;:]?$/u;
+const REFUSAL_REDACTED = "<redacted>";
+const REFUSAL_MESSAGE_BYTES = 160;
+
+/**
+ * The refusal summary's leading allowlisted words; from the first other token to the end, one `<redacted>`, so no word after an echoed value survives. Clips at a word boundary; `undefined` when no word is kept.
+ */
+export const refusalMessage = (text: string) => {
+  const tokens = text.split(/\s+/u).filter(Boolean);
+  const stop = tokens.findIndex((token) => !REFUSAL_WORD.test(token));
+  let kept = stop === -1 ? tokens : tokens.slice(0, stop);
+  let redacted = stop !== -1;
+
+  const render = () =>
+    [...kept, ...(redacted ? [REFUSAL_REDACTED] : [])].join(" ");
+
+  if (Buffer.byteLength(render()) > REFUSAL_MESSAGE_BYTES) {
+    const words = kept;
+    let bytes = 0;
+
+    kept = [];
+    redacted = true;
+
+    for (const word of words) {
+      const size = bytes + (kept.length > 0 ? 1 : 0) + Buffer.byteLength(word);
+
+      if (size + 1 + REFUSAL_REDACTED.length > REFUSAL_MESSAGE_BYTES) {
+        break;
+      }
+
+      kept.push(word);
+      bytes = size;
+    }
+  }
+
+  const message = render();
+
+  return kept.length > 0 && locatorFree(message) ? message : undefined;
+};
+
 // Read-command prefixes are space-separated words; slashes are excluded so no path survives.
 const commandText = (v: unknown) =>
   typeof v === "string" &&
@@ -1439,12 +1480,25 @@ const sanitizeRejectedToolsOf = (value: unknown) =>
           const cls = token(v["cls"]);
           const tool = token(v["tool"]);
           const action = token(v["action"]);
+          const { message } = v;
 
           return cls !== undefined &&
             REFUSED_REQUESTS.has(cls) &&
             tool !== undefined &&
             action !== undefined
-            ? [{ tool, action, cls }]
+            ? [
+                {
+                  tool,
+                  action,
+                  cls,
+                  ...opt(
+                    "message",
+                    typeof message === "string"
+                      ? refusalMessage(message)
+                      : undefined
+                  ),
+                },
+              ]
             : [];
         })
     : undefined;

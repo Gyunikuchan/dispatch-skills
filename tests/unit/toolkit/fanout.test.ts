@@ -9313,7 +9313,7 @@ test("dead-CLI breaker records a missing binary and opens on two rounds", async 
     assert.ok(first?.state === "failed");
     assert.equal(first.cls, "not-found");
     assert.ok(third?.state === "failed");
-    assert.equal(third.cls, "empty-output");
+    assert.equal(third.cls, "not-found");
     assert.equal(third.reason, "dead-cli-breaker");
     assert.deepEqual(deadRows(f, "codex[0]"), [
       "round-failure:1:not-found",
@@ -9324,7 +9324,7 @@ test("dead-CLI breaker records a missing binary and opens on two rounds", async 
   }
 });
 
-test("dead-CLI breaker writes nothing when the outer deadline ends the voice", async () => {
+test("dead-CLI breaker records a timeout when the outer deadline ends the voice after an attempt", async () => {
   const f = sessionFixture();
 
   try {
@@ -9347,7 +9347,109 @@ test("dead-CLI breaker writes nothing when the outer deadline ends the voice", a
 
     assert.ok(outcome?.state === "failed");
     assert.equal(outcome.cls, "timeout");
-    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+    assert.deepEqual(deadRows(f, "codex[0]"), ["round-failure:1:timeout"]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// The wave deadline is read once at the start, then once at the loop top and once more before the launch; the clock crosses it on the given read.
+const crossDeadlineAt = (f: Fixture, crossing: number) => {
+  let reads = 0;
+
+  f.deps.clock = () => {
+    reads += 1;
+
+    return reads >= crossing ? 31 * 60 * 1000 : 0;
+  };
+};
+
+test("timed-out exit before any attempt records nothing and keeps a prior failure", async () => {
+  // Crossing read 2 ends the voice at the loop top; read 3 ends it at the inner budget check.
+  for (const crossing of [2, 3]) {
+    const f = sessionFixture();
+
+    try {
+      f.script("codex", "a", "");
+      const slots = [slot("codex", ["a"])];
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each crossing runs on its own fixture
+      await deadRound(f, "r1", slots, 1);
+      f.launches.length = 0;
+      crossDeadlineAt(f, crossing);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each crossing runs on its own fixture
+      const [outcome] = await deadRound(f, "r2", slots, 2);
+
+      assert.ok(outcome?.state === "failed", `crossing ${crossing}`);
+      assert.equal(outcome.cls, "timeout");
+      assert.deepEqual(launched(f, "codex"), []);
+      assert.deepEqual(deadRows(f, "codex[0]"), [
+        "round-failure:1:empty-output",
+      ]);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("timed-out report resume after a live reply records nothing", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", {
+      status: "ok",
+      text: "partial notes",
+      resume: null,
+      sessionId: "ses_abc",
+    });
+
+    // Reads: wave start, loop top, first launch budget, resume check, then the resumed launch budget crosses.
+    crossDeadlineAt(f, 5);
+
+    const [outcome] = await deadRound(f, "r1", [slot("codex", ["a"])], 1, {
+      validate: () => ({
+        ok: false,
+        cls: "no-report" as const,
+        reason: "no report",
+      }),
+    });
+
+    assert.ok(outcome?.state === "failed");
+    assert.equal(outcome.cls, "timeout");
+    assert.deepEqual(launched(f, "codex"), ["a"]);
+    assert.deepEqual(deadRows(f, "codex[0]"), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("timed-out trip skip reports timeout", async () => {
+  const f = sessionFixture();
+
+  try {
+    f.script("codex", "a", {
+      status: "fail",
+      cls: "timeout",
+      detail: "no reply within the window",
+    });
+
+    const slots = [slot("codex", ["a"])];
+
+    await deadRound(f, "r1", slots, 1);
+    await deadRound(f, "r2", slots, 2);
+    f.launches.length = 0;
+
+    const [skipped] = await deadRound(f, "r3", slots, 3);
+
+    assert.deepEqual(launched(f, "codex"), []);
+    assert.ok(skipped?.state === "failed");
+    assert.equal(skipped.cls, "timeout");
+    assert.equal(skipped.reason, "dead-cli-breaker");
+    assert.deepEqual(deadRows(f, "codex[0]"), [
+      "round-failure:1:timeout",
+      "round-failure:2:timeout",
+    ]);
   } finally {
     f.cleanup();
   }

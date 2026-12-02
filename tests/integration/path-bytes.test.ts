@@ -1380,6 +1380,7 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The ceilings equal the measured current-head reading of each verb (the `after` model) and `BASELINE` in `scripts/path-bytes.ts` holds the same figures. Each increment that grows a verb reading resets both, with a NOTE naming the cause.
 // NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
 // NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
+// NOTE: Diagnostics findings (T1-T5) reset design, verify and implement to the integrated-tree reading, as in `BASELINE`: the T4 `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B, verify by 114 B and implement by 187 B, each within the 200 B allowance over the prior reading.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
     distinct: 30_462,
@@ -1388,10 +1389,10 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 29_699,
   },
   design: {
-    distinct: 87_145,
-    workload: 87_145,
-    editableDistinct: 73_186,
-    editableWorkload: 73_186,
+    distinct: 87_218,
+    workload: 87_218,
+    editableDistinct: 73_259,
+    editableWorkload: 73_259,
   },
   review: {
     distinct: 56_439,
@@ -1400,10 +1401,10 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 34_919,
   },
   verify: {
-    distinct: 32_989,
-    workload: 32_989,
-    editableDistinct: 29_383,
-    editableWorkload: 29_383,
+    distinct: 33_103,
+    workload: 33_103,
+    editableDistinct: 29_497,
+    editableWorkload: 29_497,
   },
   plan: {
     distinct: 76_541,
@@ -1412,10 +1413,10 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 57_838,
   },
   implement: {
-    distinct: 85_410,
-    workload: 85_410,
-    editableDistinct: 67_283,
-    editableWorkload: 67_283,
+    distinct: 85_597,
+    workload: 85_597,
+    editableDistinct: 67_470,
+    editableWorkload: 67_470,
   },
 };
 

@@ -2361,6 +2361,46 @@ test("late fix guide rules", () => {
   }
 });
 
+test("re-check, code-review target and child-routing steps name their required fields", () => {
+  const implement = read(`${root}references/verbs/implement.md`);
+  const verify = read(`${root}references/verbs/verify.md`);
+  const verifier = read(`${root}references/templates/verifier-brief.md`);
+
+  const increment = read(
+    `${root}references/templates/increment-orchestrator-brief.md`
+  );
+
+  // The re-check opening record is refused without `report`.
+  assert.match(
+    guideStep(implement, 9),
+    /`partial` record naming `spec`[^.\n]*`report`[^.\n]*`open: \["<cycle>:V0"\]`/u
+  );
+
+  // The code review starts on the one target `review run` resolves first.
+  assert.match(
+    guideStep(implement, 7),
+    /`review run integration --kind code`/u
+  );
+
+  // One claims file per verification record keeps a continuation's rows out of the first record.
+  assert.match(
+    guideStep(verify, 5),
+    /one claims file[^\n]*re-check[^\n]*own follow-up record[^\n]*`A<cycle>\.<k>`/u
+  );
+
+  // A `tested` row takes `evidence` or `source`; `source` is an array of citations.
+  assert.match(verifier, /"source":\["<path>:<n>-<m>"\]/u);
+  assert.match(verifier, /`source` is an array/u);
+  assert.match(verifier, /new row takes `A\{\{cycle\}\}\.<k>`/u);
+  assert.match(verifier, /Add no other keys but `added`/u);
+
+  // A child requests a user record; it never writes one.
+  assert.match(
+    increment,
+    /parent alone owns[^\n]*`manual-complete`[^\n]*`gate-request`/u
+  );
+});
+
 test("late fix toolkit reference", () => {
   const toolkit = read(`${root}references/toolkit.md`);
 
@@ -3589,7 +3629,7 @@ test("implement runs the pre-cleanup check by changed-path class", () => {
   );
   assert.match(
     implement,
-    /start all-criteria and contract \[checks\]\([^)]+\) \(`check run`\) as a background call[^.]*start code review on the same integration HEAD together/iu
+    /start all-criteria and contract \[checks\]\([^)]+\) \(`check run`\) as a background call[^.]*start code review[^.]*on the same integration HEAD together/iu
   );
 
   const toolkit = read(`${root}references/toolkit.md`);

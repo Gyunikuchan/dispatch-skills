@@ -1307,3 +1307,39 @@ test("ask native-pending summary lists distinct summaryLaunch items within 1024 
     f.cleanup();
   }
 });
+
+test("native-pending summaries name replyPath in both waves", async () => {
+  const f = fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        "read-delegates": {
+          claude: { targets: [{ medium: { model: "target" } }] },
+          agy: { targets: [{ medium: { model: "answer" } }] },
+        },
+        phases: { ask: { targets: { medium: 2 } } },
+      })
+    );
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.liveness = { claude: true, agy: true };
+    f.script("agy", "answer", "Cli answer");
+    const pins = ["--pins", "(claude,agy)"];
+    const launched = await f.call(...pins);
+    assert.equal(launched.value.cliWave, "pending");
+    const waved = await f.call(...pins);
+    assert.equal(waved.value.cliWave, "done");
+
+    for (const { output } of [launched, waved]) {
+      assert.equal(output.reason, "native-pending");
+      assert.match(output.summary, /each native entry/u);
+      assert.match(output.summary, /replyPath/u);
+      assert.match(output.summary, /returned inline to that path/u);
+      // The key differs by action (`pending` for review, `native` for ask), so the text names neither.
+      assert.doesNotMatch(output.summary, /`(?:native|pending)`/u);
+    }
+  } finally {
+    f.cleanup();
+  }
+});

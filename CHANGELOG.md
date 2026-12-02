@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Increment sessions of a design land their own commit; the all-increments opt-in covers plan approval only.
 - **Breaking:** The `worktree submit` and `worktree integrate` actions are removed; `worktree land` runs both steps and its check, and `worktree continue` or `worktree abort` recover a retained conflict. A mistyped or removed action lists the actions of its tool.
 - Refusals name the next step: `caller-moved` names `git switch <branch>` and the delivery rerun, `review-ceiling` names the user escalation that resolves it, and `check run` names the `Parallel: yes` criteria it reran one by one after a wave changed the tree. The walkthrough Runtime Proof shows a grade count line and folds the claim table, open when a claim failed or embeds a screenshot.
+- Diagnostics no longer emit turn-count findings; agent and stage tables keep turns and cost.
+- With diagnostics enabled, each counted toolkit refusal keeps a clipped, locator-free message in the capture, and the repeated-refusal finding quotes up to three messages with counts.
+- A review slot whose cascade ends in `timeout` in two consecutive rounds trips the dead-CLI breaker, so the next round routes it to its reserve.
+- Input refusals name the accepted form (`Unknown value` lists allowed values, `Missing value` and `Malformed value` name the expected shape), `check run` drops empty summary segments, and `native-pending` names the reply path. Reference steps for implement, verify, the verifier and the child orchestrator name the required `report`, claims-record split and `source` arrays.
 
 ## [0.8.6] - 2026-11-23
 

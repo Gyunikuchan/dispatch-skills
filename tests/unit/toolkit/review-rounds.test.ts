@@ -5,10 +5,12 @@ import { mock, test } from "node:test";
 
 import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
+import type { RunOutcome } from "../../../skills/dispatch/scripts/providers/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
+import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   CLEAN,
@@ -3618,6 +3620,192 @@ After.
     );
     // Rounds 1 and 2 ran claude in both generations; round 3 is the first to skip it.
     assert.deepEqual(claudeLaunches, [1, 1, 0, 1, 1, 0, 0]);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
+});
+
+// SECTION: Dead-CLI breaker on timed-out slots
+
+const SLOW_CLI_MS = 31 * 60 * 1000;
+
+// claude runs the models `a` then `b`; `claudeReply` scripts each claude attempt, every other provider reports one defect per step.
+const timedOutClaude = (
+  f: RoundFixture,
+  step: () => number,
+  claudeReply: (model: string | null) => RunOutcome
+) => {
+  const restore = memoryQuotaStore(f);
+
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      "read-delegates": {
+        claude: { targets: [{ low: { model: ["a", "b"] } }] },
+        agy: { targets: [{ low: { model: "fake" } }] },
+        copilot: { targets: [{ low: { model: "fake" } }] },
+      },
+      phases: {
+        "plan-review": {
+          targets: { low: 0, medium: 2 },
+          rounds: { low: 0, medium: 6 },
+        },
+        "code-review": { targets: { low: 2 }, rounds: { low: 6 } },
+      },
+    })
+  );
+
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.delegate = (provider, request, mode) => {
+    f.launches.push({ provider, request, mode });
+
+    return Promise.resolve({
+      outcome:
+        provider === "claude"
+          ? claudeReply(request.model)
+          : {
+              status: "ok",
+              text: report("§ Work", `Defect ${step()}`, "SHOULD"),
+              resume: null,
+              sessionId: null,
+            },
+      invocations: [],
+    });
+  };
+
+  return restore;
+};
+
+const slowCli = (cls: FailureClass): RunOutcome => ({
+  status: "fail",
+  cls,
+  detail: `claude ${cls}`,
+});
+
+// Verdicts of the breaker store as `<kind>:<round>:<class or reason>`, per slot directory in write order.
+const deadCliRows = (f: RoundFixture) => {
+  const root = path.join(f.session, ".state/quota/dead-cli");
+
+  if (!fs.existsSync(root)) {
+    return [];
+  }
+
+  return fs.readdirSync(root).flatMap((slotDir) =>
+    fs
+      .readdirSync(path.join(root, slotDir))
+      .toSorted((a, b) => Math.trunc(Number(a)) - Math.trunc(Number(b)))
+      .map((file) => {
+        const row = readJson(
+          path.join(root, slotDir, file),
+          withFields({
+            kind: text,
+            round: optional(numeric),
+            cls: optional(text),
+            reason: optional(text),
+          })
+        );
+
+        return `${row.kind}:${row.round}:${row.cls ?? row.reason}`;
+      })
+  );
+};
+
+test("timed-out cascade trips the breaker after two rounds", async () => {
+  const f = await fixture();
+  let step = 0;
+
+  const restoreStore = timedOutClaude(
+    f,
+    () => step,
+    () => slowCli("timeout")
+  );
+
+  try {
+    const claudeLaunches: number[] = [];
+    const reserveLaunches: number[] = [];
+
+    for (step = 1; step <= 3; step += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const providers = await deadRound(f);
+      claudeLaunches.push(count(providers, "claude"));
+      reserveLaunches.push(count(providers, "copilot"));
+
+      if (step < 3) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await settleRound(f, step);
+      }
+    }
+
+    // Each full cascade tries both models; the tripped round skips claude and the reserve answers all three.
+    assert.deepEqual(claudeLaunches, [2, 2, 0]);
+    assert.deepEqual(reserveLaunches, [1, 1, 1]);
+    assert.deepEqual(deadCliRows(f), [
+      "round-failure:1:timeout",
+      "round-failure:2:timeout",
+    ]);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
+});
+
+test("timed-out deadline exit records a round failure", async () => {
+  const f = await fixture();
+  let now = 0;
+  f.deps.clock = () => now;
+
+  // The first claude attempt outlasts the voice deadline, so the cascade ends at the loop top before model `b`.
+  const restoreStore = timedOutClaude(
+    f,
+    () => 1,
+    () => {
+      now += SLOW_CLI_MS;
+
+      return slowCli("timeout");
+    }
+  );
+
+  try {
+    const providers = await deadRound(f);
+
+    assert.equal(count(providers, "claude"), 1);
+    assert.deepEqual(deadCliRows(f), ["round-failure:1:timeout"]);
+  } finally {
+    restoreStore();
+    f.cleanup();
+  }
+});
+
+test("timed-out cascade with another failure class resets the breaker", async () => {
+  const f = await fixture();
+  let step = 0;
+
+  // Round 1 times out on both models; round 2 times out on `a` and ends on a capacity failure on `b`.
+  const restoreStore = timedOutClaude(
+    f,
+    () => step,
+    (model) => slowCli(step === 2 && model === "b" ? "capacity" : "timeout")
+  );
+
+  try {
+    for (step = 1; step <= 3; step += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const providers = await deadRound(f);
+
+      assert.equal(count(providers, "claude"), 2, `round ${step}`);
+
+      if (step < 3) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await settleRound(f, step);
+      }
+    }
+
+    assert.deepEqual(deadCliRows(f), [
+      "round-failure:1:timeout",
+      "round-reset:2:settled",
+      "round-failure:3:timeout",
+    ]);
   } finally {
     restoreStore();
     f.cleanup();

@@ -40,14 +40,18 @@ Host support:
 - OpenCode and Copilot: matched by fixture tests only; not proved on a real run.
 - Codex: the task is stored encrypted, so its native agents always show `unknown`.
 
-### Turn-count findings
+### Refusal messages
 
-Turn-count findings state measured turns, role and estimated cost, and give no verdict. Their fix says to check first whether the task was large. The per-agent finding skips reviewers and child orchestrators, so the report names no child orchestrator at the per-agent threshold.
+With diagnostics enabled, a counted toolkit refusal stores its summary as `message` beside `tool`, `action` and `cls`. The store keeps a message only when it holds a leading allowlisted word. A word is letters and hyphens, at most 24 characters, with optional leading dashes or a quote and optional trailing quote or punctuation. From the first other token to the end, the text becomes one `<redacted>`, so no word after an echoed path, key, id or credential survives. The result is at most 160 bytes, cut at a word boundary. The sanitizer applies the same rule when it reads a capture, so a hand-edited capture cannot carry other text. The rule is an allowlist because a blocklist needs token boundaries that refusal text does not give.
+
+The message reaches `diagnostics.json` only through the repeated-refusal finding (H8), whose evidence quotes up to three distinct messages with their counts. A refusal below that threshold stays in the raw capture. The JSON schema is unchanged.
+
+Residual: a secret made only of letters and hyphens, at most 24 characters, that a host passes as a key or option name, and the leading plain words of a relative path with spaces, can be stored.
 
 ## Consequences
 
 - Agents read the same rows, numbers, value states and findings as data, without parsing Markdown.
-- Each finding lists the agents, reviews and attempts it cites, and the JSON holds each source with its run.
+- Each finding lists the reviews and attempts it cites, and the JSON holds each source with its run.
 - A reader must not use `diagnostics.json` after an unknown `schemaVersion` or when `truncated` is `true`.
 - Roles on Codex, and roles of agents that a child orchestrator launched in its own session, show `unknown` in the parent report. The increment session's report shows the role it recorded.
 - Older captures hold no launch records, so their agents show `unknown`, and their no-label count is a lower bound.

@@ -1,0 +1,353 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { test } from "node:test";
+
+import type {
+  ChangedSince,
+  Ports,
+  Session,
+} from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
+// NOTE: literal dynamic imports keep each leaf test independently failing before implementation lands.
+import {
+  aggregate,
+  loadSessions,
+  main,
+  renderMarkdown,
+} from "../../.agents/skills/triage-diagnostics/scripts/triage.ts";
+
+const SKILL_DIR = new URL(
+  "../../.agents/skills/triage-diagnostics/",
+  import.meta.url
+);
+
+const unchanged: ChangedSince = () => ({ state: "no" });
+
+const finding = (
+  code: string,
+  component: string,
+  evidence = `${code} evidence`
+) => ({ code, component, evidence });
+
+const ok = (
+  folder: string,
+  findings: ReturnType<typeof finding>[],
+  spanMs: number | null = null
+): Session => ({ folder, findings, spanMs });
+
+const diagnosticsJson = (findings: ReturnType<typeof finding>[]) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    truncated: false,
+    summary: { captureSpanMs: { state: "exact", value: 60_000 } },
+    findings,
+  });
+
+interface JsonTriage {
+  groups: { code: string; changedSince: { state: string } }[];
+}
+
+interface FakeTree {
+  files: Record<string, string>;
+  git?: (args: string[]) => string | null;
+}
+
+const fakePorts = (tree: FakeTree) => {
+  const out: string[] = [];
+  const err: string[] = [];
+
+  const ports: Ports = {
+    listDirs: (dir) => {
+      const prefix = `${dir}/`;
+      const names = new Set<string>();
+
+      for (const file of Object.keys(tree.files)) {
+        if (file.startsWith(prefix)) {
+          names.add(file.slice(prefix.length).split("/")[0] ?? "");
+        }
+      }
+
+      return [...names].toSorted();
+    },
+    readText: (file) => tree.files[file] ?? null,
+    gitLog: tree.git ?? (() => null),
+    stdout: (text) => {
+      out.push(text);
+    },
+    stderr: (text) => {
+      err.push(text);
+    },
+  };
+
+  return { ports, out, err };
+};
+
+test("triage groups findings by code and component", () => {
+  const sessions = [
+    ok("20261201T1134Z-first", [
+      finding("H8", "scripts/toolkit/brief.ts", "refused once"),
+      finding("H8", "scripts/toolkit/brief.ts", "refused twice"),
+      finding("H1", "references/providers.md"),
+    ]),
+    ok("20261202T0528Z-second", [
+      finding("H8", "scripts/toolkit/brief.ts", "refused once"),
+      finding("retro-id", "scripts/toolkit/brief.ts"),
+    ]),
+  ];
+
+  const { groups, sessions: counted } = aggregate(sessions, unchanged);
+
+  const brief = groups.find(
+    (group) =>
+      group.code === "H8" && group.component === "scripts/toolkit/brief.ts"
+  );
+
+  assert.equal(counted, 2);
+  assert.equal(groups.length, 3);
+  assert.deepEqual(
+    brief && {
+      runs: brief.runs,
+      findings: brief.findings,
+      sessions: brief.sessions,
+      evidence: brief.evidence,
+    },
+    {
+      runs: 2,
+      findings: 3,
+      sessions: ["20261201T1134Z-first", "20261202T0528Z-second"],
+      evidence: ["refused once", "refused twice"],
+    }
+  );
+});
+
+test("triage caps each group at three distinct evidence strings", () => {
+  const findings = ["a", "b", "b", "c", "d"].map((evidence) =>
+    finding("H8", "scripts/toolkit/brief.ts", evidence)
+  );
+
+  const [group] = aggregate(
+    [ok("20261201T1134Z-only", findings)],
+    unchanged
+  ).groups;
+
+  assert.deepEqual(group?.evidence, ["a", "b", "c"]);
+});
+
+test("triage ranks groups by runs then findings", () => {
+  const sessions = [
+    ok("20261201T0000Z-a", [
+      finding("H1", "scripts/a.ts"),
+      finding("H1", "scripts/a.ts"),
+      finding("H1", "scripts/a.ts"),
+      finding("H2", "scripts/b.ts"),
+      finding("H3", "scripts/c.ts"),
+    ]),
+    ok("20261201T0100Z-b", [finding("H2", "scripts/b.ts")]),
+    ok("20261201T0200Z-c", [
+      finding("H3", "scripts/c.ts"),
+      finding("H3", "scripts/c.ts"),
+    ]),
+  ];
+
+  const ranked = aggregate(sessions, unchanged).groups.map(
+    (group) => group.code
+  );
+
+  // H3 and H2 each span two runs and H3 holds more findings; H1 spans one run despite most findings.
+  assert.deepEqual(ranked, ["H3", "H2", "H1"]);
+});
+
+test("triage lists skipped sessions with reasons", () => {
+  const { ports, out } = fakePorts({
+    files: {
+      "root/20261201T0000Z-good/diagnostics.json": diagnosticsJson([
+        finding("H8", "scripts/toolkit/brief.ts"),
+      ]),
+      "root/20261201T0100Z-cut/diagnostics.json": JSON.stringify({
+        schemaVersion: 1,
+        truncated: true,
+      }),
+      "root/20261201T0200Z-missing/notes.md": "no diagnostics here",
+      "root/20261201T0300Z-broken/diagnostics.json": "{not json",
+      "root/20261201T0400Z-shape/diagnostics.json": JSON.stringify({
+        schemaVersion: 1,
+        truncated: false,
+        findings: [{ code: "H8" }],
+      }),
+    },
+  });
+
+  const skipped = loadSessions(ports, "root").flatMap((session) =>
+    "skipped" in session ? [[session.folder, session.skipped]] : []
+  );
+
+  assert.deepEqual(
+    skipped.map(([folder]) => folder),
+    [
+      "20261201T0100Z-cut",
+      "20261201T0200Z-missing",
+      "20261201T0300Z-broken",
+      "20261201T0400Z-shape",
+    ]
+  );
+  assert.equal(skipped[0]?.[1], "truncated");
+  assert.equal(skipped[1]?.[1], "no diagnostics.json");
+  assert.match(skipped[2]?.[1] ?? "", /^malformed: /u);
+  assert.match(skipped[3]?.[1] ?? "", /^malformed: /u);
+
+  assert.equal(main(["--dir", "root"], ports), 0);
+
+  const text = out.join("");
+
+  assert.match(text, /^# Diagnostics triage: 1 sessions, 4 skipped$/mu);
+  assert.match(text, /^## Skipped$/mu);
+  assert.match(text, /^- 20261201T0100Z-cut: truncated$/mu);
+  assert.match(text, /^- 20261201T0200Z-missing: no diagnostics\.json$/mu);
+});
+
+test("triage flags a group changed since its newest run", () => {
+  const calls: [string, string][] = [];
+
+  const changedSince: ChangedSince = (component, runEnd) => {
+    calls.push([component, runEnd.toISOString()]);
+
+    return component === "scripts/changed.ts"
+      ? { state: "yes", sha: "abc1234" }
+      : { state: "no" };
+  };
+
+  const triage = aggregate(
+    [
+      ok("20261201T1134Z-early", [
+        finding("H8", "scripts/changed.ts"),
+        finding("H8", "scripts/stable.ts"),
+        finding("H8", "scripts/bare.ts"),
+      ]),
+      // Newest run: folder time plus the captured span.
+      ok("20261202T0528Z-late", [finding("H8", "scripts/changed.ts")], 90_000),
+      // A folder without a timestamp prefix leaves its groups without a run end.
+      ok("no-timestamp-folder", [finding("H8", "scripts/bare.ts")]),
+    ],
+    changedSince
+  );
+
+  const flags = Object.fromEntries(
+    triage.groups.map((group) => [group.component, group.changedSince])
+  );
+
+  assert.deepEqual(flags, {
+    "scripts/changed.ts": { state: "yes", sha: "abc1234" },
+    "scripts/stable.ts": { state: "no" },
+    "scripts/bare.ts": { state: "n/a" },
+  });
+  assert.equal(
+    calls.some(([component]) => component === "scripts/bare.ts"),
+    false
+  );
+  assert.deepEqual(
+    calls.find(([component]) => component === "scripts/changed.ts"),
+    ["scripts/changed.ts", "2026-12-02T05:29:30.000Z"]
+  );
+
+  const text = renderMarkdown(triage);
+
+  assert.match(
+    text,
+    /\| H8 \| scripts\/changed\.ts \| 2 \| 2 \| yes \(abc1234\) \|/u
+  );
+  assert.match(text, /\| H8 \| scripts\/stable\.ts \| 1 \| 1 \| no \|/u);
+});
+
+test("triage reports changed-since n/a without a run end or without Git", () => {
+  const { ports, out } = fakePorts({
+    files: {
+      "root/20261201T0000Z-a/diagnostics.json": diagnosticsJson([
+        finding("H8", "scripts/toolkit/brief.ts"),
+      ]),
+      "root/loose-folder/diagnostics.json": diagnosticsJson([
+        finding("H1", "scripts/other.ts"),
+      ]),
+    },
+    git: () => null,
+  });
+
+  assert.equal(main(["--dir", "root", "--json"], ports), 0);
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture boundary: the asserts below pin the shape.
+  const parsed: JsonTriage = JSON.parse(out.join(""));
+
+  assert.deepEqual(
+    parsed.groups.map((group) => [group.code, group.changedSince.state]),
+    [
+      ["H1", "n/a"],
+      ["H8", "n/a"],
+    ]
+  );
+});
+
+test("triage asks Git for the short sha of a commit after the run end", () => {
+  const seen: string[][] = [];
+
+  const { ports, out } = fakePorts({
+    files: {
+      "root/20261201T1134Z-a/diagnostics.json": diagnosticsJson([
+        finding("H8", "scripts/toolkit/brief.ts"),
+        finding("H8", "../escape.ts"),
+      ]),
+    },
+    git: (args) => {
+      seen.push(args);
+
+      return "abc1234\n";
+    },
+  });
+
+  assert.equal(main(["--dir", "root"], ports), 0);
+  assert.deepEqual(seen, [
+    [
+      "log",
+      "-1",
+      "--format=%h",
+      "--since=2026-12-01T11:35:00.000Z",
+      "--",
+      "skills/dispatch/scripts/toolkit/brief.ts",
+    ],
+  ]);
+
+  const text = out.join("");
+
+  assert.match(
+    text,
+    /\| H8 \| scripts\/toolkit\/brief\.ts \| 1 \| 1 \| yes \(abc1234\) \|/u
+  );
+  assert.match(text, /\| H8 \| \.\.\/escape\.ts \| 1 \| 1 \| n\/a \|/u);
+});
+
+test("triage skill maps to plan and is user-invoked only", () => {
+  const skill = fs.readFileSync(new URL("SKILL.md", SKILL_DIR), "utf-8");
+  const [, frontmatter = "", body = ""] = skill.split(/^---\r?\n/mu);
+
+  assert.match(frontmatter, /^name: triage-diagnostics$/mu);
+  assert.match(frontmatter, /^disable-model-invocation: true$/mu);
+  assert.match(frontmatter, /^metadata:\r?\n {2}internal: true$/mu);
+  assert.match(
+    body,
+    /Missing dependency: dispatch is required by triage-diagnostics/u
+  );
+  assert.match(body, /\[dispatch\]\(\.\.\/dispatch\/SKILL\.md\)/u);
+  assert.match(body, /map this invocation to `plan`/u);
+  assert.match(body, /node <skill-dir>\/scripts\/triage\.ts/u);
+
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture boundary: the asserts below pin the shape.
+  const shipped: { files: string[] } = JSON.parse(
+    fs.readFileSync(new URL("../../package.json", import.meta.url), "utf-8")
+  );
+
+  const dispatchSkill = fs.readFileSync(
+    new URL("../../skills/dispatch/SKILL.md", import.meta.url),
+    "utf-8"
+  );
+
+  assert.ok(shipped.files.includes("skills"));
+  assert.ok(shipped.files.every((entry) => !entry.startsWith(".agents")));
+  assert.doesNotMatch(dispatchSkill, /triage-diagnostics/u);
+});

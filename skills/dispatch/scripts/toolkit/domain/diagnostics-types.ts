@@ -328,7 +328,12 @@ export interface RunFacts {
     storageFailed?: number;
   };
   provenance?: { version?: string; build?: string; config?: JsonObject }[];
-  rejectedTools?: { tool: string; action: string; cls: string }[];
+  rejectedTools?: {
+    tool: string;
+    action: string;
+    cls: string;
+    message?: string;
+  }[];
   relaunches?: number;
   version?: string;
   build?: string;
@@ -457,14 +462,13 @@ export type FindingSources =
   | { state: "notRecorded" }
   | {
       state: "listed";
-      agents: SourceRef[];
       reviews: SourceRef[];
       attempts: SourceRef[];
       recordKind?: RecordKind;
       omitted: CountValue;
     };
 
-/** `source` is a heuristic id (`H1`…) or `retro`. `cost` is `null` when it cannot be estimated. */
+/** `source` is a heuristic id (`H1`…) or `retro`. */
 export interface Finding {
   source: string;
   run?: number;
@@ -475,11 +479,6 @@ export interface Finding {
   impact: string;
   proposedFix: string;
   sources: FindingSources;
-  kind?: "stage-turns" | "agent-turns";
-  stage?: string;
-  dispatchRole?: DispatchRole;
-  turns?: CountValue;
-  cost?: Cost | null;
 }
 
 // NOTE: 1886 is the measured CRLF size of references/diagnostics.md with the instruction-clarity triggers, contradiction rule and category themes.
@@ -664,11 +663,6 @@ export interface FindingValues {
   impact: string;
   proposedFix: string;
   sources: FindingSources;
-  kind?: "stage-turns" | "agent-turns";
-  stage?: string;
-  dispatchRole?: DispatchRole;
-  turns?: CountValue;
-  cost?: CostValue;
 }
 
 /** The Summary section: the value of each number its bullets print. `limited` marks the turn and tool cells that print `(limited)`. */

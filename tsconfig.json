@@ -24,6 +24,7 @@
     "scripts/**/*.ts",
     "tests/**/*.ts",
     ".agents/skills/optimise-tests/**/*.ts",
-    ".agents/skills/link-reader/**/*.ts"
+    ".agents/skills/link-reader/**/*.ts",
+    ".agents/skills/triage-diagnostics/**/*.ts"
   ]
 }

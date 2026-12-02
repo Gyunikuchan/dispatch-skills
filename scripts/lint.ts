@@ -11,6 +11,7 @@ const paths = [
   "tests",
   ".agents/skills/optimise-tests/scripts",
   ".agents/skills/link-reader/scripts",
+  ".agents/skills/triage-diagnostics/scripts",
 ];
 
 const root = fileURLToPath(new URL("../", import.meta.url));

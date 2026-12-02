@@ -121,10 +121,35 @@ const resolveSource = (
     (hasDirect ? 1 : 0);
 
   if (modes > 1) {
+    const positional =
+      spec.positional === undefined ? [] : [`<${spec.positional}>`];
+
+    const fileForm = spec.fileFlag === undefined ? [] : [`--${spec.fileFlag}`];
+
+    const inlineForm =
+      spec.inlineFlag === undefined ? [] : [`--${spec.inlineFlag}`];
+
+    const directFlags = (entries: readonly DirectFieldSpec[]) =>
+      entries.map((entry) => `--${entry.flag}`);
+
+    const given = [
+      ...(posArg === undefined ? [] : positional),
+      ...(fileVal === undefined ? [] : fileForm),
+      ...(inlineVal === undefined ? [] : inlineForm),
+      ...directFlags(presentDirect),
+    ];
+
+    const accepted = [
+      ...positional,
+      ...fileForm,
+      ...inlineForm,
+      ...directFlags(directEntries),
+    ];
+
     throw new ToolError(
       1,
       "invalid-input",
-      `${spec.label} accepts only one input form`
+      `${spec.label} accepts only one input form; given: ${given.join(", ")}; accepted: ${accepted.join(", ")}`
     );
   }
 

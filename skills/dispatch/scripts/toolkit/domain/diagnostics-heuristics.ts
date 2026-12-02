@@ -1,6 +1,3 @@
-import type { Cost } from "../../lib/pricing.ts";
-import { formatCost } from "../../lib/pricing.ts";
-import type { DispatchRole } from "../../lib/usage/dispatch-role.ts";
 import { defined } from "./defined.ts";
 import { measured, uncached } from "./diagnostics-gates.ts";
 import { CATEGORIES, DASH } from "./diagnostics-types.ts";
@@ -23,9 +20,10 @@ const DIAGNOSTIC_THRESHOLDS = {
   cacheReadShare: 0.5,
   invocationShare: 0.5,
   minCacheTokens: 100_000,
-  singleAgentTurnChurn: 60,
-  stageTurnChurn: 120,
 } as const;
+
+// A finding quotes the most frequent messages only; the cap bounds the evidence it adds.
+const MAX_REFUSAL_MESSAGES = 3;
 
 export const NON_REVIEW_STAGES = new Set([
   "spec",
@@ -63,7 +61,6 @@ export const bySeverity = <T extends { category: Category }>(
 
 /** Row ids a finding cites; `selectFindings` adds the run to each. */
 interface DraftSources {
-  agents?: readonly string[];
   reviews?: readonly string[];
   attempts?: readonly string[];
   recordKind?: RecordKind;
@@ -78,28 +75,9 @@ type FindingDraft = Omit<Finding, "run" | "sources"> & {
 
 type AddFinding = (draft: FindingDraft) => void;
 
-/** A labelled agent of a run: its non-review stages, turns and cost (`null` when it cannot be estimated). */
-export interface LabelledAgentFacts {
-  id: string;
-  dispatchRole: DispatchRole;
-  stages: readonly string[];
-  turns: CountValue;
-  cost: Cost | null;
-}
-
-/** The labelled agents, stage costs and no-label counts of a run, as the report tables print them. */
-export interface FindingInputs {
-  agents: readonly LabelledAgentFacts[];
-  stageCosts: ReadonlyMap<string, Cost | null>;
-  /** Distinct unlabelled identities per stage; `unmeasured` counts the records that may hide more. */
-  unlabelled: { byStage: ReadonlyMap<string, number>; unmeasured: number };
-}
-
 type MeteredInvocation = InvocationFacts & {
   usage: NonNullable<InvocationFacts["usage"]>;
 };
-
-type HostRow = NonNullable<RunFacts["hostUsage"]>["rows"][number];
 
 type Escalation = NonNullable<ReviewFacts["escalation"]>;
 
@@ -141,17 +119,6 @@ const reviewSourcesOf = (key: string): DraftSources =>
 /** The invocation row's attempt id: its ordinal in the appendix, which prints every invocation row in order. */
 const attemptIdOf = (run: RunFacts, row: InvocationFacts) =>
   String(run.invocations.indexOf(row) + 1);
-
-/** Turn text of a count value; a lower bound names its unmeasured records. */
-const turnsText = (count: CountValue) => {
-  if (count.state === "exact") {
-    return plural(count.value, "LLM turn");
-  }
-
-  return count.state === "lowerBound"
-    ? `≥${num(count.value)} (${num(count.unmeasured)} unmeasured) LLM turns`
-    : DASH;
-};
 
 export const sum = (values: readonly (number | undefined)[]) =>
   values.some((v) => v !== undefined)
@@ -603,154 +570,6 @@ const h10HostCache = (run: RunFacts, add: AddFinding) => {
   }
 };
 
-const stageOfName = (run: RunFacts, i: InvocationFacts) => {
-  const phase = run.phases.find((p) => p.key === i.phase)?.name;
-
-  return phase === "integration review" ? "code review" : (phase ?? DASH);
-};
-
-const hostStageOk = (run: RunFacts, hRows: readonly HostRow[]) =>
-  !run.hostUsage?.unavailable &&
-  (hRows.length === 0
-    ? !Object.keys(run.hostUsage?.notes?.host ?? {}).length
-    : hRows.every(
-        (r) =>
-          r.turns !== undefined &&
-          !Object.keys(run.hostUsage?.notes?.[r.role] ?? {}).length &&
-          !Object.keys(run.hostUsage?.notes?.host ?? {}).length
-      ));
-
-const delegateStageOk = (dRows: readonly InvocationFacts[]) =>
-  dRows.every(
-    (i) =>
-      i.usageSource === "session" &&
-      i.coverage?.includes("transcript unavailable") !== true &&
-      i.usage?.turns !== undefined
-  );
-
-// NOTE: Rule 29 pins these texts: a turn count is an observation, and the fix is a check, not a verdict.
-const TURN_IMPACT =
-  "Turn count and estimated cost are stated as measured; they do not judge the work.";
-
-const TURN_FIX =
-  "Check first whether the task was large; tighten the brief or scope only when turns were repeated or unproductive.";
-
-const costText = (cost: Cost | null) =>
-  cost === null ? "unavailable" : formatCost(cost);
-
-/** A stage finding's omitted sources: the unlabelled identities of its stage, a lower bound while a record may hide more. */
-const unlabelledOmitted = (
-  inputs: FindingInputs,
-  stage: string
-): CountValue => {
-  const hidden = inputs.unlabelled.byStage.get(stage) ?? 0;
-  const { unmeasured } = inputs.unlabelled;
-
-  return unmeasured === 0
-    ? exactCount(hidden)
-    : { state: "lowerBound", value: hidden, unmeasured };
-};
-
-const h11StageChurn = (
-  run: RunFacts,
-  cli: readonly InvocationFacts[],
-  inputs: FindingInputs,
-  add: AddFinding
-) => {
-  const T = DIAGNOSTIC_THRESHOLDS;
-
-  const hostRowsByStage = groups(
-    (run.hostUsage?.rows ?? []).filter((r) => NON_REVIEW_STAGES.has(r.stage)),
-    (r) => r.stage
-  );
-
-  const cliByStage = groups(
-    cli.filter((i) => NON_REVIEW_STAGES.has(stageOfName(run, i))),
-    (i) => stageOfName(run, i)
-  );
-
-  for (const stage of new Set([
-    ...hostRowsByStage.keys(),
-    ...cliByStage.keys(),
-  ])) {
-    const hRows = hostRowsByStage.get(stage) ?? [];
-    const dRows = cliByStage.get(stage) ?? [];
-
-    if (!hostStageOk(run, hRows) || !delegateStageOk(dRows)) {
-      continue;
-    }
-
-    const turns =
-      (sum(hRows.map((r) => r.turns)) ?? 0) +
-      (sum(dRows.map((i) => i.usage?.turns)) ?? 0);
-
-    if (turns < T.stageTurnChurn) {
-      continue;
-    }
-
-    const turnCount: CountValue = { state: "exact", value: turns };
-    const cost = inputs.stageCosts.get(stage) ?? null;
-
-    add({
-      source: "H11",
-      category: "token-economy",
-      component: "SKILL.md",
-      evidence: `${stage}: ${turnsText(turnCount)} across host, subagents, and session-measured delegates; estimated cost ${costText(cost)}.`,
-      impact: TURN_IMPACT,
-      proposedFix: TURN_FIX,
-      kind: "stage-turns",
-      stage,
-      turns: turnCount,
-      cost,
-      sources: {
-        agents: inputs.agents
-          .filter((agent) => agent.stages.includes(stage))
-          .map((agent) => agent.id),
-        attempts: dRows.map((i) => attemptIdOf(run, i)),
-        omitted: unlabelledOmitted(inputs, stage),
-      },
-    });
-  }
-};
-
-// Reviewer and child-orchestrator agents run their own review or increment budgets; their turns are not one worker's churn.
-const TURN_FINDING_ROLES: ReadonlySet<DispatchRole> = new Set([
-  "explorer",
-  "utility",
-  "writer",
-  "unknown",
-]);
-
-const h11AgentChurn = (inputs: FindingInputs, add: AddFinding) => {
-  const T = DIAGNOSTIC_THRESHOLDS;
-
-  for (const agent of inputs.agents) {
-    const { turns } = agent;
-
-    if (
-      !TURN_FINDING_ROLES.has(agent.dispatchRole) ||
-      (turns.state !== "exact" && turns.state !== "lowerBound") ||
-      turns.value < T.singleAgentTurnChurn
-    ) {
-      continue;
-    }
-
-    add({
-      source: "H11",
-      category: "token-economy",
-      component: "SKILL.md",
-      evidence: `${agent.id} (${agent.dispatchRole}): ${turnsText(turns)} across non-review stages; estimated cost ${costText(agent.cost)}.`,
-      impact: TURN_IMPACT,
-      proposedFix: TURN_FIX,
-      kind: "agent-turns",
-      dispatchRole: agent.dispatchRole,
-      turns,
-      cost: agent.cost,
-      sources: { agents: [agent.id] },
-    });
-  }
-};
-
 const h5DominantInvocation = (
   run: RunFacts,
   metered: readonly MeteredInvocation[],
@@ -797,6 +616,24 @@ const h5DominantInvocation = (
   });
 };
 
+/** The distinct stored refusal messages, most frequent first and at most three, each quoted with its count. */
+const messageEvidence = (items: readonly { message?: string }[]) => {
+  const counts = new Map<string, number>();
+
+  for (const { message } of items) {
+    if (message !== undefined) {
+      counts.set(message, (counts.get(message) ?? 0) + 1);
+    }
+  }
+
+  const top = [...counts]
+    .toSorted(([, left], [, right]) => right - left)
+    .slice(0, MAX_REFUSAL_MESSAGES)
+    .map(([message, count]) => `"${message}" ×${count}`);
+
+  return top.length > 0 ? ` Messages: ${top.join(", ")}.` : "";
+};
+
 const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
   const repeated = [...groups(run.rejectedTools ?? [], rejection).values()]
     .filter((items) => items.length >= 2)
@@ -811,7 +648,7 @@ const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
       source: "H8",
       category: "instruction-clarity",
       component,
-      evidence: `${plural(items.length, "toolkit operation")} rejected (${tally(items.map(rejection))}).`,
+      evidence: `${plural(items.length, "toolkit operation")} rejected (${tally(items.map(rejection))}).${messageEvidence(items)}`,
       impact: "Each repeated refusal costs another host turn.",
       proposedFix:
         "State the refused precondition at the step that calls the action, or return the allowed input and next action with the refusal.",
@@ -842,7 +679,6 @@ const h9Relaunches = (run: RunFacts, add: AddFinding) => {
 
 const listedSources = (
   {
-    agents = [],
     reviews = [],
     attempts = [],
     recordKind,
@@ -852,7 +688,6 @@ const listedSources = (
 ): FindingSources => {
   const listed = {
     state: "listed" as const,
-    agents: agents.map((id) => ({ run, id })),
     reviews: reviews.map((id) => ({ run, id })),
     attempts: attempts.map((id) => ({ run, id })),
   };
@@ -863,11 +698,10 @@ const listedSources = (
     : { ...listed, recordKind, omitted };
 };
 
-/** Deterministic findings (H1–H5, H8–H11) for one run, in severity order; `runNumber` qualifies each cited row. */
+/** Deterministic findings (H1–H5, H8–H10) for one run, in severity order; `runNumber` qualifies each cited row. */
 export const selectFindings = (
   run: RunFacts,
   formatDuration: (ms: number | undefined) => string,
-  inputs: FindingInputs,
   runNumber = 1
 ): Finding[] => {
   const out: Finding[] = [];
@@ -889,8 +723,6 @@ export const selectFindings = (
   h3Rejections(run, add);
   h4ProviderCache(run, metered, add);
   h10HostCache(run, add);
-  h11StageChurn(run, cli, inputs, add);
-  h11AgentChurn(inputs, add);
   h5DominantInvocation(run, metered, add);
   h8RejectedTools(run, add);
   h9Relaunches(run, add);

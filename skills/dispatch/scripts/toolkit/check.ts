@@ -664,6 +664,28 @@ const affectedRun = async (
     : { mode: paths.length > 0 ? "subset" : "none", ids, base: tree, paths };
 };
 
+/** The `check run` summary line; a segment appears only when it has members, so a passing run reads as counts alone. */
+export const checkRunSummary = (parts: {
+  checks: number;
+  executed: number;
+  failed: readonly string[];
+  mutated: readonly string[];
+  dirty: readonly string[];
+  tail: string;
+}) => {
+  const segments = (
+    [
+      ["failed", parts.failed],
+      ["mutated", parts.mutated],
+      ["dirty", parts.dirty],
+    ] as const
+  ).flatMap(([name, members]) =>
+    members.length > 0 ? [`; ${name} ${members.join(",")}`] : []
+  );
+
+  return `${parts.checks} checks (${parts.executed} commands)${segments.join("")}${parts.tail}`;
+};
+
 // oxlint-disable-next-line eslint/complexity -- check-run branches per task/criteria args, reuse/fresh flags, and review presence.
 export const checkRun = async (ctx: HandlerContext) => {
   const { session, manifest, deps, values, args } = ctx;
@@ -883,7 +905,14 @@ export const checkRun = async (ctx: HandlerContext) => {
     ok: reason === undefined,
     exit: 0,
     ...(reason && { reason }),
-    summary: `${records.length} checks (${executed} commands); failed ${failed.join(",")}; mutated ${mutated.join(",")}; dirty ${dirty.join(",")}${reusedSuffix}${rerunSuffix}${affectedSuffix}`,
+    summary: checkRunSummary({
+      checks: records.length,
+      executed,
+      failed,
+      mutated,
+      dirty,
+      tail: `${reusedSuffix}${rerunSuffix}${affectedSuffix}`,
+    }),
     value: {
       checks: records,
       executed,

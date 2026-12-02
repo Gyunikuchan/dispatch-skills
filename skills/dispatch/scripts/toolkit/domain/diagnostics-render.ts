@@ -33,7 +33,6 @@ import {
   selectFindings,
   sum,
 } from "./diagnostics-heuristics.ts";
-import type { FindingInputs } from "./diagnostics-heuristics.ts";
 import {
   addYield,
   CATEGORIES,
@@ -156,9 +155,9 @@ const configuredModelOf = (model: string, configured: boolean | undefined) => {
   return configured === true ? `${model} (configured)` : model;
 };
 
-/** One run's findings, with its labelled agents and stage costs as the tables print them. */
-export const heuristics = (run: RunFacts, pricer?: Pricer, runNumber = 1) =>
-  selectFindings(run, formatDuration, findingInputsOf(run, pricer), runNumber);
+/** One run's findings. */
+export const heuristics = (run: RunFacts, runNumber = 1) =>
+  selectFindings(run, formatDuration, runNumber);
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
@@ -329,7 +328,6 @@ const sourcesTextOf = (sources: FindingSources, multiRun: boolean) => {
         ];
 
   const parts = [
-    ...cited("agents", sources.agents),
     ...cited("reviews", sources.reviews),
     ...cited("attempts", sources.attempts),
     ...(sources.recordKind === undefined ? [] : [sources.recordKind]),
@@ -873,15 +871,10 @@ const turnValuesOf = (
   toolTurns: g.toolTurns,
 });
 
-const findingValuesOf = (f: Finding): FindingValues => {
-  const { cost, ...rest } = f;
-
-  return {
-    ...rest,
-    code: f.source === "retro" ? (f.id ?? f.source) : f.source,
-    ...(cost !== undefined && { cost: costValueOf(cost ?? undefined) }),
-  };
-};
+const findingValuesOf = (f: Finding): FindingValues => ({
+  ...f,
+  code: f.source === "retro" ? (f.id ?? f.source) : f.source,
+});
 
 // NOTE: An agent row holds a cost only when its cost is priced; an unpriced agent has no cost key.
 const agentValuesOf = (agentRow: AgentRow): AgentRowValues => ({
@@ -1888,18 +1881,6 @@ const agentRowsOf = (
     ...opt("cost", agentCostOf(entries, defined(runs[run - 1]), pricer)),
   }));
 
-/** A partial record's observed turns are a lower bound: they add to the value and add one unmeasured remainder. */
-const agentTurnsOf = (entries: readonly ResponseEvidence[]): CountValue => {
-  const counted = entries.filter((entry) => NON_REVIEW_STAGES.has(entry.stage));
-
-  return countOf(
-    counted.map((entry) => entry.observed),
-    counted.filter(
-      (entry) => entry.coverage !== "complete" && entry.observed !== undefined
-    ).length
-  );
-};
-
 /** An agent's cost sums its non-review records; a record without complete counters or with an unpriced model, or no counted record, makes it unavailable. A delegate's subagent has no cost. */
 const agentCostOf = (
   entries: readonly ResponseEvidence[],
@@ -1938,45 +1919,6 @@ const agentCostOf = (
   });
 
   return costs.length === counted.length ? sumCost(costs) : undefined;
-};
-
-/** One run's labelled agents and stage costs, labelled and priced as its tables print them. */
-const findingInputsOf = (
-  run: RunFacts,
-  pricer: Pricer | undefined
-): FindingInputs => {
-  const { rows, unlabelled } = responseEvidence([run]);
-  const turnRows = turnRowsOf(run, unitsOf(run, pricer));
-
-  return {
-    agents: identityGroupsOf(rows).map(({ id, entries }) => ({
-      id,
-      dispatchRole: groupDispatchRole(entries),
-      stages: [
-        ...new Set(
-          entries
-            .map((entry) => entry.stage)
-            .filter((stage) => NON_REVIEW_STAGES.has(stage))
-        ),
-      ],
-      turns: agentTurnsOf(entries),
-      cost: agentCostOf(entries, run, pricer) ?? null,
-    })),
-    unlabelled: {
-      byStage: unlabelled.byStage,
-      unmeasured: unlabelled.unmeasured,
-    },
-    // NOTE: A stage's cost sums its priced turn rows as the Stage table does, so a partly priced stage prints its priced sum.
-    stageCosts: new Map<string, Cost | null>(
-      [...new Set(turnRows.map((turn) => turn.stage))].map((stage) => {
-        const cost = sumCost(
-          costsOf(turnRows.filter((turn) => turn.stage === stage))
-        );
-
-        return [stage, cost.priced ? cost : null] as const;
-      })
-    ),
-  };
 };
 
 /** The no-label count: identities past the label cap, a lower bound while a record that may hold more is unmeasured. */
@@ -3945,7 +3887,7 @@ export const renderDiagnostics = (
 
   const findings = bySeverity(
     runs.flatMap((run, index) => [
-      ...heuristics(run, pricer, index + 1),
+      ...heuristics(run, index + 1),
       ...(retro[index]?.values ?? [])
         .filter((o) => !isGrounding(o))
         .map((o) => ({
@@ -4390,7 +4332,7 @@ export const renderDiagnostics = (
     "- Usage group: one folded host or subagent usage row for a stage, model and effort; not an agent or a message.",
     "- Delegate usage sources: `session` (transcript), `stdout` (delegate output), `stdout fallback` (stdout used when the transcript was unavailable), `legacy source unknown` (usage without a recorded source), `unmeasured` (no usage).",
     "- `none`: a notes cell with no source or rate note, or a finding whose Source line cites no row.",
-    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `agents` (agent table), `reviews` (review subject key, on its round rows), `attempts` (attempt id, in the appendix), or a record kind. `omitted N`: cited rows this report does not print. `not recorded`: a retro finding, whose sources are not recorded.",
+    "- Source: a finding's heuristic or retro id and run, then the rows it cites: `reviews` (review subject key, on its round rows), `attempts` (attempt id, in the appendix), or a record kind. `omitted N`: cited rows this report does not print. `not recorded`: a retro finding, whose sources are not recorded.",
     "- `toolkit refusals`: H8 reads rejected toolkit operations; `writer launches`: H9 reads writer relaunches. Neither cites a row.",
     "- Attempt id: the ordinal of an invocation row in the appendix, per run, in print order.",
     "- Launch: the attempt ordinal Dispatch stored for a launch; the appendix shows it as `launch`.",

@@ -234,3 +234,25 @@ test("lintCitations validates governed line references", () => {
     [3, 7]
   );
 });
+
+test("citation refusals name the accepted form", () => {
+  const defects = lintCitations(
+    ["Unsafe: `../secret.ts:1`.", "Missing: `src/missing.ts:1`."].join("\n"),
+    "plan",
+    repoReader({ "src/app.ts": "line1\n" })
+  );
+
+  const [unsafe, missing] = defects.map((defect) => defect.message);
+
+  assert.equal(defects.length, 2);
+  assert.match(
+    unsafe ?? "",
+    /^Unsafe repository citation path: \.\.\/secret\.ts/u
+  );
+  assert.match(unsafe ?? "", /repo-relative/u);
+  assert.match(
+    missing ?? "",
+    /^Missing or unreadable cited file: src\/missing\.ts/u
+  );
+  assert.match(missing ?? "", /repo-relative/u);
+});

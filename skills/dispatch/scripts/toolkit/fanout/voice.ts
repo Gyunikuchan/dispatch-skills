@@ -48,9 +48,11 @@ import type {
 
 export const VOICE_DEADLINE_MS = 30 * 60 * 1000;
 
-// The classes a dead CLI shows: it returns nothing, or it is not launchable.
-const dead = (cls: FailureClass): cls is "empty-output" | "not-found" =>
-  cls === "empty-output" || cls === "not-found";
+// The classes a dead CLI shows: it returns nothing, is not launchable, or stays silent until its window ends.
+const dead = (
+  cls: FailureClass
+): cls is "empty-output" | "not-found" | "timeout" =>
+  cls === "empty-output" || cls === "not-found" || cls === "timeout";
 
 const hasUsageCounters = (part: unknown) =>
   isRecord(part) &&
@@ -257,6 +259,8 @@ export const cliVoice = (
     const deadKey = { provider, slot: physical.slot };
     // Every attempted (model, mode) ended dead so far; undefined once a resumed voice lacks the earlier classes.
     let allDead: boolean | undefined = true;
+    // A deadline that passes before the first launch says nothing about the CLI.
+    let attemptBegun = false;
 
     // Read once: the open check and the reset skip share it.
     const deadRecords =
@@ -264,6 +268,10 @@ export const cliVoice = (
 
     // A cascade settles once: all-dead exhaustion fails the round, success or a mixed cascade resets.
     const settleRound = (exhausted?: FailureClass) => {
+      if (exhausted === "timeout" && !attemptBegun) {
+        return;
+      }
+
       const failing =
         exhausted !== undefined && dead(exhausted) && allDead === true;
 
@@ -296,7 +304,11 @@ export const cliVoice = (
       input.pinsBypass !== true &&
       deadCliBreakerOpen({ records: deadRecords }, round)
     ) {
-      return failed("empty-output", "dead-cli-breaker");
+      return failed(
+        deadRecords.findLast((row) => row.kind === "round-failure")?.cls ??
+          "empty-output",
+        "dead-cli-breaker"
+      );
     }
 
     if (!modes.length) {
@@ -597,6 +609,8 @@ export const cliVoice = (
       const remaining = voiceDeadline - deps.clock();
 
       if (remaining <= 0) {
+        settleRound("timeout");
+
         return failed("timeout", "Fan-out deadline passed", blocked);
       }
 
@@ -626,6 +640,7 @@ export const cliVoice = (
           }
 
           beginAttempt(logicalSlot);
+          attemptBegun = true;
           stateEnabled = logPreserved;
 
           if (resumeSessionId === null) {
@@ -888,6 +903,8 @@ export const cliVoice = (
               reportResumes < MAX_REPORT_RESUMES &&
               deps.clock() < voiceDeadline
             ) {
+              // A reply without a report is a live CLI; the resume skips the settle below.
+              allDead &&= dead(checked.cls);
               reportResumes += 1;
               pending = "report";
 

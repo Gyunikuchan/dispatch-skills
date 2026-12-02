@@ -14,7 +14,7 @@
    - A continuation may assign new artifact paths in the cycle's subdirectory. The verifier writes them, returns results inline and never rewrites `report.txt`.
    - The reply gives `concerns: <n>`. Check each verifier-added row (`added: true`) and each concern against governing intent and its evidence; when an added claim is wrong or its grade outruns its evidence, grade it `not proved` in the corrections file.
    - When the host refuses the report or claims write, save the text the verifier returns inline unchanged at its path; a refused write needs no user ruling.
-   - A claims file replaces carried rows by `id`; rows it omits carry their grade (integration target only), and a corrections `retire` list removes rows that no longer apply. A re-check continuation writes a new claims path; name the latest.
+   - A claims file replaces carried rows by `id`; rows it omits carry their grade (integration target only), and a corrections `retire` list removes rows that no longer apply. A record names one claims file, so a re-check continuation's claims file goes in its own follow-up record of the cycle; carried rows keep their id and new rows take `A<cycle>.<k>`.
    - Append each continuation result to the report under a follow-up heading with its approval quote or issue IDs; a new cycle appends a cycle heading.
    - Verify each issue claim against intent and evidence; rule it with subject `verification:<cycle>:V<n>` and key `ruling:verification:<cycle>:V<n>` as accepted, rejected, duplicate or deferred.
    - On resume rule any reported issue without a ruling before continuing.

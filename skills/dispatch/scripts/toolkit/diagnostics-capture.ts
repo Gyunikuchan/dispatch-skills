@@ -25,7 +25,12 @@ import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
 import type { Invocation } from "../providers/types.ts";
 import type { CliDeps, HandlerResult } from "./cli.ts";
-import { recoveryRef, token } from "./domain/diagnostics-gates.ts";
+import {
+  opt,
+  recoveryRef,
+  refusalMessage,
+  token,
+} from "./domain/diagnostics-gates.ts";
 import { REFUSED_REQUESTS } from "./domain/diagnostics-types.ts";
 import { normalizeUsage, sanitizeFacts } from "./domain/diagnostics.ts";
 import type { RunFacts } from "./domain/diagnostics.ts";
@@ -743,7 +748,14 @@ export const observeTool = (
           const refusal = outcome.ok ? undefined : token(outcome.reason);
 
           if (refusal !== undefined && REFUSED_REQUESTS.has(refusal)) {
-            facts.rejectedTools = [{ tool, action, cls: refusal }];
+            facts.rejectedTools = [
+              {
+                tool,
+                action,
+                cls: refusal,
+                ...opt("message", refusalMessage(outcome.summary)),
+              },
+            ];
           }
 
           persist();

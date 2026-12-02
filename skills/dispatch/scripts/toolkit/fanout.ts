@@ -200,11 +200,15 @@ export const nativePendingNote = (
 ) => {
   const noun = count === 1 ? "native slot pending" : "native slots pending";
 
+  // Review and ask list native entries under different result keys, so the text names neither.
+  const replyHint =
+    "each native entry in the result carries a replyPath; save a reply returned inline to that path";
+
   if (wave === "pending") {
-    return `${count} ${noun}; launch them now, then rerun this call to start the CLI wave`;
+    return `${count} ${noun}; launch them now, then rerun this call to start the CLI wave; ${replyHint}`;
   }
 
-  return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume`;
+  return `${count} ${noun}; wait for every retained handle to finish or be reported, launch any slot without a handle, then rerun to consume; ${replyHint}`;
 };
 
 // oxlint-disable-next-line eslint/complexity -- fan-out branches per diagnostics presence, slot/reserve split, and saved-state resumption.
