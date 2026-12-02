@@ -53,7 +53,6 @@ test("diagnostics stay observational across CLI recovery and report completion",
         "utility-subagents": {
           codex: { model: "native", effort: "low", "context-limit": 300_000 },
         },
-        phases: { ask: { targets: { low: 1 }, rounds: { low: 1 } } },
       })
     );
 
@@ -146,7 +145,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     fs.writeFileSync(question, "Explain the fixture behavior");
 
-    const pending = run(["ask", "run", question, "--host", "codex"], 4);
+    const pending = run(["delegate", "run", question, "--host", "codex"], 4);
 
     const pendingValue = narrow(
       defined(pending.value),
@@ -175,7 +174,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
       })
     );
 
-    const answered = run(["ask", "run", question, "--host", "codex"]);
+    const answered = run(["delegate", "run", question, "--host", "codex"]);
 
     const answeredValue = narrow(
       defined(answered.value),

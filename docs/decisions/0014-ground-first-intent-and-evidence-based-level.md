@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-29
+- **Updated**: 2026-12-03
 - **Audience**: Maintainers
 
 ## Context
@@ -9,6 +10,8 @@
 Dispatch recommended `plan` or `design` and selected a run level before it understood the problem. Explorers then repeated research already done to make those choices. A spec written from chat alone also lacked a structured round to expose assumptions and open user decisions before planning.
 
 ## Decision
+
+The [base layer](../../skills/dispatch/SKILL.md#base-orchestrator-layer) grounds first on every run, with or without a verb: until grounding completes, the orchestrator gives no multi-file answer and proposes no solution, scope or option list. Standalone review is exempt. The level is re-assessed after grounding.
 
 For every new spec, Dispatch grounds the domain from questions in the request and saves the pre-spec map as `<slug>.spec.context.md`. It invokes `grilling` when the host provides it, writes the spec once no decision is open, then confirms stated and assumed intent in grilling's final shared-understanding exchange, so grilling adds no separate confirmation round trip. It recommends `plan` or `design` from the grounded scope assessment in that confirmation. Before authoring a standalone plan or design, Dispatch grounds the confirmed scope in a second round using the spec and pre-spec map. The scope-round explorer writes `<slug>.plan.context.md` or `<slug>.design.context.md` and returns its path, lint status, counts and a delta of added, corrected and removed entries and new Surprises when the pre-spec map exists. An explicit verb stays unless the grounded scope assessment contradicts it. This applies to `review` when no spec exists.
 
@@ -24,4 +27,4 @@ The `brainstorming` skill was rejected as a whole because it repeats grounding, 
 
 ## Consequences
 
-A standalone plan or design requires one additional explorer turn after confirmation; the scope round writes its phase-named map and sends only the delta to the orchestrator. Premise flaws surface before intent confirmation and plan or design authoring, not at plan or design review. Grounding gives the critique verified facts. Scope and assumptions are checked before planning, and the level follows the artifact that needs reviews. Explorer configuration no longer depends on the level, and the spec template no longer varies by level. Hosts without `grilling` use Confirm for the critique; `ask` and standalone `review` keep their existing level resolution.
+A standalone plan or design requires one additional explorer turn after confirmation; the scope round writes its phase-named map and sends only the delta to the orchestrator. Premise flaws surface before intent confirmation and plan or design authoring, not at plan or design review. Grounding gives the critique verified facts. Scope and assumptions are checked before planning, and the level follows the artifact that needs reviews. Explorer configuration no longer depends on the level, and the spec template no longer varies by level. Hosts without `grilling` use Confirm for the critique; `delegate run` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`.

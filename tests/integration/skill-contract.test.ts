@@ -49,7 +49,7 @@ const refs = [
   "diagnostics",
   "glossary",
   "self-build",
-  ...["ask", "design", "plan", "implement", "review", "verify"].map(
+  ...["design", "plan", "implement", "review", "verify"].map(
     (v) => `verbs/${v}`
   ),
 ];
@@ -95,8 +95,8 @@ test("maintain detects contract block drift without writing", () => {
       .replaceAll(/\r?\n/gu, "\r\n");
 
     const current = original.replace(
-      "<!-- GENERATED: action:ask-run -->`ask run",
-      "<!-- GENERATED: action:ask-run -->`stale run"
+      "<!-- GENERATED: action:delegate-run -->`delegate run",
+      "<!-- GENERATED: action:delegate-run -->`stale run"
     );
 
     const skillFile = path.join(dir, "SKILL.md");
@@ -106,7 +106,7 @@ test("maintain detects contract block drift without writing", () => {
     fs.utimesSync(toolkitFile, new Date(0), new Date(0));
     const driftedMtime = fs.statSync(toolkitFile).mtimeMs;
     assert.deepEqual(maintain(dir, true), [
-      "references/toolkit.md: ### ask run: generated content differs",
+      "references/toolkit.md: ### delegate run: generated content differs",
     ]);
     assert.equal(fs.statSync(toolkitFile).mtimeMs, driftedMtime);
     assert.equal(fs.readFileSync(toolkitFile, "utf-8"), current);
@@ -153,16 +153,16 @@ test("contract regeneration preserves surrounding prose and fails closed on misp
     ),
     "A\r\n\r\n\r\nbeforeafter\n<!-- authored -->\n<!-- GENERATED:keep -->"
   );
-  const opening = "<!-- GENERATED: action:ask-run -->";
-  const closing = "<!-- END GENERATED: action:ask-run -->";
+  const opening = "<!-- GENERATED: action:delegate-run -->";
+  const closing = "<!-- END GENERATED: action:delegate-run -->";
 
   const customized = original.replace(
-    `${closing}. Pass the question`,
-    `${closing} and keep this authored note. Pass the question`
+    `${closing}. Use UTF-8`,
+    `${closing} and keep this authored note. Use UTF-8`
   );
 
   const stale = customized
-    .replace(`${opening}\`ask run`, `${opening}\`old run`)
+    .replace(`${opening}\`delegate run`, `${opening}\`old run`)
     .replace(
       "| Type | Heading | Arguments |",
       "| Type | Obsolete | Arguments |"
@@ -173,7 +173,7 @@ test("contract regeneration preserves surrounding prose and fails closed on misp
     errors: [],
     drift: [
       "references/toolkit.md: ### call table: generated content differs",
-      "references/toolkit.md: ### ask run: generated content differs",
+      "references/toolkit.md: ### delegate run: generated content differs",
     ],
   });
 
@@ -254,11 +254,18 @@ test("skill contract keeps router entries and resolving reference links", () => 
   );
   assert.match(
     skill,
-    /Keep `ask`, `review`, `verify` and `implement` on their requested verb/u
+    /Keep `review`, `verify` and `implement` on their requested verb/u
   );
-  const readPhase = skill.indexOf("Read the phase first");
+  const readPhase = skill.indexOf("Read the requested verb's guide");
   assert.ok(readPhase !== -1 && readPhase < skill.indexOf("## Tool loop"));
-  assert.match(skill, /Ask needs no spec, plan or approval/u);
+
+  for (const retiredGuide of [
+    // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+    "references/verbs/ask.md", // retired verb
+  ]) {
+    assert.ok(!fs.existsSync(path.join(OVERLAY_ROOT, root, retiredGuide)));
+  }
+
   assert.ok(links(skill).includes("references/verbs/review.md"));
   assert.match(
     read(`${root}references/verbs/review.md`),
@@ -419,7 +426,6 @@ test("skill contract keeps router entries and resolving reference links", () => 
 const referenceDoc = (name: string) => read(`${root}references/${name}.md`);
 
 test("phase prose places each workflow rule in its canonical home", () => {
-  assert.ok(links(referenceDoc("verbs/ask")).includes("../toolkit.md#ask-run"));
   assert.match(referenceDoc("spec-stage"), /intent.*user quote/iu);
   assert.match(referenceDoc("spec-stage"), /continue.*unaffected writers/iu);
   assert.ok(referenceDoc("review-rules").includes("review:<review>:<finding>"));
@@ -853,7 +859,7 @@ test("human manuals retain portable links and current operational guidance", () 
     "financial or data-integrity errors",
     "a small rate-precision change can",
     "A large diff, changed external contract, finance repository, or state-machine file alone does not require high",
-    "`ask` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`",
+    "`delegate run` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`",
     "the level never decreases mid-run",
     "nativeSubagentsOnly",
     "write-subagents",
@@ -876,6 +882,118 @@ test("human manuals retain portable links and current operational guidance", () 
     read(`${root}references/readme/design.md`),
     /increments in order/u
   );
+});
+
+test("human docs present the base layer, delegate run and one-call session setup", () => {
+  const humanDocs = ["README.md", ...markdown("skills"), ...markdown("docs")];
+
+  for (const retiredGuide of [
+    // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+    "references/readme/ask.md", // retired verb
+  ]) {
+    const retired = path.join(OVERLAY_ROOT, root, retiredGuide);
+    assert.ok(!fs.existsSync(retired), retiredGuide);
+
+    for (const file of humanDocs) {
+      for (const target of links(read(file))) {
+        const local = defined(target.split("#")[0]);
+        assert.notEqual(
+          path.resolve(OVERLAY_ROOT, path.dirname(file), local),
+          retired,
+          `${file} -> ${target}`
+        );
+      }
+    }
+  }
+
+  const config = read(`${root}references/readme/configuration.md`);
+  const troubleshooting = read(`${root}references/readme/troubleshooting.md`);
+
+  for (const [name, text] of [
+    ["README.md", read("README.md")],
+    ["skill README", read(`${root}README.md`)],
+  ] as const) {
+    assert.match(text, /^\/dispatch: /mu, `${name}: bare base-layer example`);
+    assert.match(text, /base layer/iu, `${name}: base layer`);
+    assert.match(
+      text,
+      /`delegate run --pins "\((?:claude|agy|copilot|opencode|codex)\)" --model [^`\s]+ --effort (?:low|medium|high|xhigh|max)`/u,
+      `${name}: delegate run with one pinned provider, model and effort`
+    );
+    assert.match(
+      text,
+      /`session init`[^\n]*`doctor`/u,
+      `${name}: one-call setup`
+    );
+    assert.match(text, /`doctor\.ok: false`/u, `${name}: doctor recovery`);
+
+    for (const tier of [
+      "utility-subagents",
+      "write-subagents",
+      "read-delegates",
+    ]) {
+      assert.ok(text.includes(`\`${tier}\``), `${name}: ${tier}`);
+    }
+
+    // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+    assert.doesNotMatch(text, /default verb|\[ask\||`ask` \(default\)/u); // retired verb
+  }
+
+  const concepts = read(`${root}references/readme/concepts.md`);
+  assert.match(concepts, /Every work verb uses one governing spec/u);
+  assert.match(concepts, /base layer/iu);
+  assert.match(
+    concepts,
+    /Read delegates[^\n]*`delegate run` and multi-provider reviews/u
+  );
+  assert.match(concepts, /Write subagents[^\n]*`write-subagents`/u);
+
+  assert.match(config, /\| `read-delegates` \| `delegate run` and reviews \|/u);
+  assert.match(config, /A review or delegate voice on the host platform/u);
+  assert.match(
+    config,
+    /`probeSummary\.failed` is above 0[^.]*`failureCategory` and `remediation`[^.]*whatever the `reason`/u
+  );
+  assert.match(config, /`session init`[^\n]*`doctor`/u);
+
+  for (const reason of [
+    "integrity-fault",
+    "integrity-drift",
+    "ledger-corrupt",
+    "config-invalid",
+    "probe-failed",
+    "fault",
+  ]) {
+    assert.match(
+      troubleshooting,
+      new RegExp(`^\\| [^|\\n]*\`${reason}\``, "mu"),
+      `troubleshooting row for doctor reason ${reason}`
+    );
+  }
+
+  assert.match(
+    troubleshooting,
+    /`doctor run`, `review run`, `delegate run` and the `brief` actions/u
+  );
+  assert.match(
+    troubleshooting,
+    /^\| `delegate run` refuses `--model`[^\n]*one provider/mu
+  );
+  assert.match(
+    troubleshooting,
+    /^\| `delegate run` refuses a pinned provider[^\n]*`read-delegates`/mu
+  );
+
+  const glossary = read(`${root}references/glossary.md`);
+  assert.match(glossary, /^\| delegate \|[^\n]*`delegate run`/mu);
+  assert.match(glossary, /^\| base layer \|/mu);
+  assert.match(glossary, /^\| write subagent \|/mu);
+
+  const sample = read(`${root}config.sample.jsonc`);
+  assert.match(sample, /Required for delegate run and reviews/u);
+  assert.match(sample, /Utility tier/u);
+  assert.match(sample, /Write tier/u);
+  assert.match(sample, /Read tier/u);
 });
 
 const REMOVED_DELIVERY_TERMS = [
@@ -1285,7 +1403,7 @@ test("root skill routes work and guards orchestrator context", () => {
     ["Test cleanup", "Utility subagent"],
     ["mechanical fixes", "Utility subagent"],
     ["Plan tasks", "Writer at run level"],
-    ["Differentiated review or ask voices", "Delegate or native slot"],
+    ["Differentiated review or delegate voices", "Delegate or native slot"],
     ["Decisions, rulings, ledger, user gates", "Orchestrator"],
     ["submitted-change inspection", "Orchestrator"],
   ] as const) {
@@ -1310,15 +1428,13 @@ test("root skill routes work and guards orchestrator context", () => {
     "Every verb",
     "files, logs, web, command output, result files, diffs",
     "has a launch cost",
-    "known file, cited range, index query or small read",
+    "known file, cited range, index query, small read or known mechanical edit",
     "about 5 files or 20 KB (~5k tokens)",
     "estimate, not a measured check",
     "one explorer per independent topic in parallel",
     "distilled, cited reply",
     "verify load-bearing claims at source",
     "Orchestrator-row work stays with the orchestrator at any size",
-    "including `ask`",
-    "Run `ask` only on user request",
   ]) {
     assert.ok(guard.includes(phrase), phrase);
   }
@@ -1379,9 +1495,6 @@ test("references keep branch detail and use the utility entry", () => {
   const providers = referenceDoc("providers");
   assert.doesNotMatch(providers, /^## Subagent context$/mu);
   assert.ok(links(providers).includes("../SKILL.md#launch-and-continue"));
-  assert.ok(
-    links(referenceDoc("verbs/ask")).includes("../../SKILL.md#routing")
-  );
 
   const step6 =
     referenceDoc("verbs/implement")
@@ -1450,23 +1563,19 @@ test("native voice launch order failure reports and change rules are documented"
     assert.ok(toolkit.includes(term), term);
   }
 
-  const ask = read(`${root}references/verbs/ask.md`);
-  assert.ok(ask.includes("--native-failed"));
-  assert.ok(links(ask).includes("../providers.md#native-slots"));
-
   const nativeSlotReplies =
     toolkit.split("## Native-slot replies")[1]?.split("\n## ")[0] ?? "";
 
   assert.ok(links(nativeSlotReplies).includes("providers.md#native-slots"));
   const reviewRun = section(toolkit, "review run");
-  const askRun = section(toolkit, "ask run");
+  const delegateRun = section(toolkit, "delegate run");
 
   const nativeSlots =
     providers.split("## Native slots")[1]?.split("\n## ")[0] ?? "";
 
   for (const [name, text] of [
     ["toolkit review run", reviewRun],
-    ["toolkit ask run", askRun],
+    ["toolkit delegate run", delegateRun],
     ["providers native slots", nativeSlots],
   ] as const) {
     assert.ok(
@@ -1533,7 +1642,7 @@ test("native voice launch order failure reports and change rules are documented"
 
   for (const [command, text] of [
     ["review run", reviewRun],
-    ["ask run", askRun],
+    ["delegate run", delegateRun],
     ["check run", section(toolkit, "check run")],
   ] as const) {
     assert.equal(
@@ -1594,15 +1703,11 @@ test("native slots launch by prompt path", () => {
   assert.match(providers, /read and execute[^.]*`promptPath`/iu);
   assert.match(providers, /cannot read files[^.]*inline/iu);
   assert.match(
-    read(`${root}references/verbs/ask.md`),
+    providers,
     /answering a native voice yourself, read its prompt/iu
   );
 
-  for (const file of [
-    "SKILL.md",
-    "references/toolkit.md",
-    "references/verbs/ask.md",
-  ]) {
+  for (const file of ["SKILL.md", "references/toolkit.md"]) {
     assert.doesNotMatch(
       read(root + file),
       /read (?:each|the result's native slots and each) `?promptPath/iu
@@ -2113,10 +2218,10 @@ test("subagent role table, shared rules and delegation contract", () => {
   }
 
   assert.match(skill, /Explorer[^\n]*map[^\n]*research/iu);
-  assert.match(skill, /Child orchestrator[^\n]*(?:inheritance|parent)/iu);
+  assert.match(skill, /Child orchestrator[^\n]*Session `instructions`/iu);
   assert.match(skill, /writes only an assigned map/iu);
   assert.match(skill, /test cleanup/iu);
-  assert.match(skill, /ask voice/iu);
+  assert.match(skill, /delegate voice/iu);
   assert.match(skill, /fresh context without parent history/iu);
   assert.match(skill, /exact.*launchAs/iu);
   assert.match(skill, /retain handles/iu);
@@ -2581,7 +2686,7 @@ test("call table lists every tool action, record kind and session command with i
   assert.match(toolkit, /4,096/u);
 
   for (const [heading, pattern] of [
-    ["ask run", /<question-file\|->.*--text <text>/u],
+    ["delegate run", /<question-file\|->.*--text <text>/u],
     ["brief explorer", /<values\.json\|->.*--json <json>/u],
     ["brief orchestrator", /<values\.json\|->.*--json <json>/u],
     [
@@ -2604,9 +2709,7 @@ test("call table lists every tool action, record kind and session command with i
     );
   }
 
-  const askGuide = read(`${root}references/verbs/ask.md`);
-  assert.match(askGuide, /--text/u);
-  assert.match(askGuide, /stdin \(`-`\)|`?ask run`?/u);
+  assert.match(section(toolkit, "delegate run"), /stdin \(`-`/u);
 });
 
 test("SKILL.md read rule loads the call table once and fetches help on demand or refusal", () => {
@@ -2920,7 +3023,7 @@ test("design increments route isolated sessions", () => {
   const design = read(`${root}references/verbs/design.md`);
   assert.match(
     skill,
-    /\| Design increment \| Child orchestrator where verified; else chain \|/u
+    /\| Design increment \| Child orchestrator when session `instructions` allow; else chain \|/u
   );
 
   for (const term of [
@@ -3432,7 +3535,10 @@ test("each preserved rule has one canonical home; review fix procedure and light
 
   // REQ-4 bounds reads to the diff, artifact, spec and consumer searches; codegraph returns source outside that bound.
   assert.doesNotMatch(fixReviewLiteBrief, /codegraph explore/u);
-  assert.match(skill, /Pass `--host <platform>`[^\n]*`brief fix-review-lite`/u);
+  assert.match(
+    ref("toolkit.md"),
+    /\| action \| brief fix-review-lite \| `brief fix-review-lite [^\n]*--host <platform>`/u
+  );
   assert.match(
     fixRules,
     /code and integration fixes[\s\S]*whoever applied accepted fixes re-reads the changed sections or paths together with the other consumers of each touched contract/u
@@ -3533,7 +3639,7 @@ test("each preserved rule has one canonical home; review fix procedure and light
     /never poll, sleep-loop, or reread output while it runs/u
   );
 
-  // Native-slot procedure: canonical home in providers.md#native-slots; toolkit and verbs/ask link it.
+  // Native-slot procedure: canonical home in providers.md#native-slots; toolkit links it.
   assert.ok(links(toolkit).includes("providers.md#native-slots"));
 
   const nativeReplies =
@@ -3542,13 +3648,6 @@ test("each preserved rule has one canonical home; review fix procedure and light
   assert.doesNotMatch(
     nativeReplies,
     /Stop a timed-out handle before reporting it/u
-  );
-  assert.ok(
-    links(ref("verbs/ask.md")).includes("../providers.md#native-slots")
-  );
-  assert.doesNotMatch(
-    ref("verbs/ask.md"),
-    /the first call returns descriptors before any CLI launch/u
   );
 
   // Writer plan read, affected checks and reply schema: canonical home in writer-brief.md.
@@ -4234,5 +4333,196 @@ test("toolkit contract: brief explorer names solo and review prose links its can
   assert.doesNotMatch(
     reviewRun,
     /An open rejection escalation blocks launches while/u
+  );
+});
+
+test("base orchestrator layer bootstraps once, separates the tiers and scopes base writes", () => {
+  const skill = read(`${root}SKILL.md`);
+
+  const block = (heading: string) =>
+    skill.split(`## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
+
+  const base = block("Base orchestrator layer");
+  assert.ok(base !== "", "SKILL.md has the base orchestrator layer");
+  assert.ok(
+    skill.indexOf("## Invocation") <
+      skill.indexOf("## Base orchestrator layer") &&
+      skill.indexOf("## Base orchestrator layer") <
+        skill.indexOf("## Tool loop"),
+    "the base layer precedes the verb branches"
+  );
+
+  // Invocation: no default verb; verb guides load only for a named verb.
+  assert.match(
+    skill,
+    /Parse `\[level\] \[\(pins\)\] \[verb:\] argument`; without a verb, apply only the base layer\./u
+  );
+  assert.match(skill, /Read the requested verb's guide: \[design\]/u);
+
+  for (const retired of [
+    // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+    /default `ask`|verbs\/ask\.md|`ask run`/u, // retired verb
+  ]) {
+    assert.doesNotMatch(skill, retired);
+  }
+
+  // Session entry: one call returns the doctor; hosts and the per-action `--host` list live in script output.
+  for (const phrase of [
+    "Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init",
+    "take writers, `utility` and read delegates from its `doctor`",
+    "On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.",
+    "re-assess it after grounding",
+  ]) {
+    assert.equal(skill.split(phrase).length - 1, 1, phrase);
+  }
+
+  assert.doesNotMatch(
+    skill,
+    // eslint-disable-next-line eslint/prefer-named-capture-group -- alternation only.
+    /\b(?:claude|agy|copilot|opencode|codex)\b|`brief fix-review-lite`|verified host/iu,
+    "SKILL.md names no host, host branch or per-action --host list"
+  );
+
+  // Base layer: ground first, opt-in ceremonies, scoped writes and the delegate trigger.
+  for (const phrase of [
+    "Ground first: until grounding completes, give no multi-file answer and no solution, scope or option list for a change, plan, design or new spec",
+    "explicit non-overlapping paths, no Git write commands and no file shared with another writer",
+    "verify the disk and diff yourself",
+    "Run `delegate run` only when the user asks to delegate or names pins, a platform, model or effort",
+    "`--level xhigh|max` only on explicit user request",
+  ]) {
+    assert.ok(base.includes(phrase), phrase);
+  }
+
+  // Tiers: job, scaling and write boundary sit in the role tables.
+  const routing = block("Routing");
+
+  for (const tier of [
+    "`utility-subagents`",
+    "`write-subagents`",
+    "`read-delegates`",
+  ]) {
+    assert.ok(routing.includes(tier), tier);
+  }
+
+  assert.match(
+    routing,
+    /low-risk mechanical edits[^\n]*\| Utility subagent \|/u
+  );
+  assert.match(
+    routing,
+    /substantive code or prose edits[^\n]*\| Writer at run level \|/u
+  );
+
+  // Delegation principles: each stated once, merged into the guard and launch sections.
+  const guard = block("Context guard");
+  const launch = block("Launch and continue");
+
+  for (const [text, phrase] of [
+    [guard, "known mechanical edit"],
+    [guard, "Delegate on uncertainty or independent workstreams"],
+    [guard, "launched in one turn"],
+    [
+      guard,
+      "never parallelize related failures, unknown root causes or shared mutable state",
+    ],
+    [launch, "Request fresh context without parent history"],
+    [launch, "owned paths named"],
+    [launch, "never repeat workspace rule files"],
+    [launch, "return early or ask when unsure or out of tier"],
+    [launch, "with a concise targeted reaction"],
+    [
+      launch,
+      'pass `--pins "<pins>"` on `delegate run` and `review run` (every round)',
+    ],
+  ] as const) {
+    assert.ok(text.includes(phrase), phrase);
+    assert.equal(skill.split(phrase).length - 1, 1, `${phrase} stated once`);
+  }
+});
+
+test("references take launches from the session doctor and host eligibility from session instructions", () => {
+  const grounding = referenceDoc("grounding");
+  assert.match(grounding, /session doctor's `utility` entry/u);
+
+  for (const retired of [
+    // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+    /ground before `ask`|doctor run --session/u, // retired verb
+  ]) {
+    assert.doesNotMatch(grounding, retired);
+  }
+
+  const providers = referenceDoc("providers");
+  assert.match(
+    providers,
+    /A review or delegate voice whose provider equals the session host/u
+  );
+  assert.match(
+    providers,
+    /reviewers and delegate voices write only `replyPath`/u
+  );
+
+  const child =
+    providers.split("## Child orchestrators\n")[1]?.split("\n## ")[0] ?? "";
+
+  assert.match(child, /session `instructions`/u);
+  assert.doesNotMatch(child, /verified host/u);
+
+  const stage = referenceDoc("spec-stage");
+
+  for (const retired of [
+    // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+    /Ask needs no spec/u, // retired verb
+  ]) {
+    assert.doesNotMatch(stage, retired);
+  }
+
+  assert.match(
+    stage,
+    /`delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`/u
+  );
+  assert.match(stage, /Re-assess the level after grounding/u);
+
+  const design = referenceDoc("verbs/design");
+  assert.doesNotMatch(design, /verified host|Unverified hosts/u);
+  assert.match(
+    design,
+    /When session `instructions` allow a child orchestrator, run \[`brief orchestrator`\]/u
+  );
+
+  const toolkit = referenceDoc("toolkit");
+  assert.ok(toolkit.includes("<!-- GENERATED: action:delegate-run -->"));
+  const init = section(toolkit, "session init");
+
+  for (const term of [
+    "reused:<boolean>, instructions, doctor}",
+    "host-scoped [doctor run](#doctor-run) report without a liveness probe",
+    "Windows PowerShell stdin note on `win32`",
+    "`Session <action> complete; doctor <reason>`",
+    '`doctor: {ok:false, reason:"fault", error, level:"medium", writers:{}, utility:{}}`',
+  ]) {
+    assert.ok(init.includes(term), term);
+  }
+
+  assert.match(
+    section(toolkit, "session reactivate"),
+    /reused:true, instructions, doctor\}/u
+  );
+
+  const doctor = section(toolkit, "doctor run");
+
+  for (const term of [
+    "`ledger`",
+    "`writersByLevel`",
+    "`readDelegates`",
+    "`instructions`",
+    "`integrity-fault`, `integrity-drift`, `ledger-corrupt` or `fault`, `config-invalid`, then `probe-failed`",
+  ]) {
+    assert.ok(doctor.includes(term), term);
+  }
+
+  assert.match(
+    doctor,
+    /sets `ok: false` and `reason: probe-failed` only when no higher-ranked reason applies, and keeps the probe results/u
   );
 });

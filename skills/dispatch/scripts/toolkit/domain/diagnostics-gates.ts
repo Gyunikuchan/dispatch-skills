@@ -59,7 +59,7 @@ const MAX_REVIEW_ROUND_CAP = 1000;
 
 // SECTION: Field gates
 
-const VERBS = ["ask", "design", "plan", "review", "implement"];
+const VERBS = ["design", "plan", "review", "implement"];
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
 const CONFIG_KEYS = [

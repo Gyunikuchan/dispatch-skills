@@ -1,6 +1,6 @@
 # Governing spec operation
 
-Use for design, plan, implement and every review kind. Ask needs no spec. The [spec template](templates/spec.md) owns format; [review rules](review-rules.md#intent-and-findings) owns intent adjudication.
+Use for design, plan, implement and every review kind. The [spec template](templates/spec.md) owns format; [review rules](review-rules.md#intent-and-findings) owns intent adjudication.
 
 ## Resolve and author
 
@@ -14,7 +14,7 @@ Confirm new-spec intent under [Resolve and author](#resolve-and-author) before p
 
 Preserve an explicit level. Otherwise, after the plan or design is authored and linted, propose a level with a reason and present it for user confirmation in the Plan or design approval Decision Frame. Record the selected level as an orchestrator `level` ledger entry before the first review so `review run` uses it. For design, set the level before design review and carry it to increment plans.
 
-When review or implementation finds more complexity, raise the level up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `ask` and standalone review resolve the level from explicit input, then the ledger, then `medium`. See the [level rubric](readme/configuration.md#understand-levels-and-pins).
+Re-assess the level after grounding. When grounding, review or implementation finds more complexity, raise the level up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`. See the [level rubric](readme/configuration.md#understand-levels-and-pins).
 
 ## Readers and document layers
 

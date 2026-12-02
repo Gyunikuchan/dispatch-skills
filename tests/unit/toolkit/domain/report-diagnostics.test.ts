@@ -321,12 +321,12 @@ test("diagnostics render one subject per phase cell and bound observed collectio
     );
   }
 
-  const ask = render([
+  const delegateRender = render([
     facts({
-      phases: [{ key: "ask", name: "ask" }],
+      phases: [{ key: "delegate", name: "delegate" }],
       invocations: [
         invocation({
-          phase: "ask",
+          phase: "delegate",
           subject: defined(generations[0]),
           attempt: 3,
           slot: "codex[0]",
@@ -336,7 +336,9 @@ test("diagnostics render one subject per phase cell and bound observed collectio
   ]);
 
   assert.ok(
-    ask.includes(`ask · subject ${generations[0]} · launch 3 · slot codex[0]`)
+    delegateRender.includes(
+      `delegate · subject ${generations[0]} · launch 3 · slot codex[0]`
+    )
   );
   assert.match(text, /storage loss are unobservable/u);
   assert.equal(
@@ -2347,7 +2349,7 @@ const multiRoundFixture = () => {
         hostMs: 180_000,
         userMs: 5000,
       },
-      { key: "ask", name: "ask", outcome: "complete", wallMs: 400 },
+      { key: "delegate", name: "delegate", outcome: "complete", wallMs: 400 },
     ],
     hostUsage: {
       platform: "claude",
@@ -3901,7 +3903,7 @@ test("Review health shows per-round rows, CLI-only native span qualifier, unmeas
       facts({
         phases: [
           { key: "plan", name: "plan", outcome: "ok", wallMs: 400 },
-          { key: "ask", name: "ask", outcome: "ok", wallMs: 300 },
+          { key: "delegate", name: "delegate", outcome: "ok", wallMs: 300 },
         ],
         reviews: [
           { phase: review, round: 1, accepted: 1, rejected: 0 },
@@ -3964,7 +3966,7 @@ test("Review health shows per-round rows, CLI-only native span qualifier, unmeas
     /\| review-1234567890abcdef \| 2\/2 \| 3s \(CLI only\) \| — \| 1 \| 0 \| 1 \| — \|/u
   );
   assert.match(text, /\| plan \| ok \| <1s \|/u);
-  assert.match(text, /\| ask \| ok \| <1s \|/u);
+  assert.match(text, /\| delegate \| ok \| <1s \|/u);
 
   // Legacy partial-only collection without completed/incomplete does not emit Toolkit calls 0,
   // and multi-run identical review/round IDs retain separate round rows.

@@ -1001,7 +1001,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
       });
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const dir = path.join(f.session, "work");

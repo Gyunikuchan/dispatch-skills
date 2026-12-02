@@ -1,11 +1,12 @@
 # Dispatch
 
-Orchestrate multi-model research, planning, review, verification, and implementation from your current agent environment. Your **host agent** acts as your deputy: it routes exploration and routine cleanup to native explorer and utility subagents, questions and reviews to independent multi-platform read delegates, and implementation and runtime verification to host-platform writer and verifier subagents—checking all claims against the real code before acting.
+Orchestrate multi-model research, planning, review, verification, and implementation from your current agent environment. Your **host agent** acts as your deputy: it routes exploration and routine cleanup to native explorer and utility subagents, the questions you delegate and reviews to independent multi-platform read delegates, and implementation and runtime verification to host-platform writer and verifier subagents—checking all claims against the real code before acting.
 
 ## Contents
 
 - [Before you start](#before-you-start)
 - [Command pattern and verbs](#command-pattern-and-verbs)
+- [Delegate a question](#delegate-a-question)
 - [Common workflows](#common-workflows)
 - [What to expect in a run](#what-to-expect-in-a-run)
 - [Configure routing](#configure-routing)
@@ -17,16 +18,19 @@ Orchestrate multi-model research, planning, review, verification, and implementa
 Dispatch requires Node.js `^22.18 || >=23.6`, Git 2.38 or later, at least one authenticated provider CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
 
 1. **Create your config:** Copy `config.sample.jsonc` beside this README to `config.local.jsonc` or `config.jsonc` (the sample is not loaded automatically; if both exist, `config.local.jsonc` wins without merging).
-2. **Pick your models:** Keep only the providers you use and replace example model names with ones available to you. See the model hints in `config.sample.jsonc`:
-   - `read-delegates`: required for `ask` and reviews (prefer strong reasoning models at `medium`+).
-   - `utility-subagents`: required per platform in use (use a fast, cheap model with at least `medium` effort so exploration and cleanup are thorough).
-   - `write-subagents`: required per platform in use (`doctor` blocks without it).
+2. **Pick your models:** Keep only the providers you use and replace example model names with ones available to you. Each of the three tiers has its own setting (see the model hints in `config.sample.jsonc`):
+   - `utility-subagents` (utility tier): required per platform in use. Use a fast, cheap model with at least `medium` effort so exploration, verification, test cleanup and low-risk mechanical edits stay thorough.
+   - `write-subagents` (write tier): required per platform in use (`doctor` blocks without it). Scale from fast coding models at `low` to your strongest at `max` for substantive code and prose edits.
+   - `read-delegates` (read tier): required for `delegate run` and reviews. Prefer strong reasoning models at `medium`+.
 3. **Check your setup** from the repository root (`<platform>` is `claude`, `agy`, `copilot`, `opencode`, or `codex`):
 
 ```bash
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
-node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --level high
 ```
+
+One `session init` call returns the session `path`, the host `instructions` and a `doctor` report: skill integrity, ledger and configuration status, writer models for every level (`writersByLevel`), the `utility` entry and a `readDelegates` summary. Your host agent makes the same call at the start of every run.
+
+If the reply shows `doctor.ok: false`, the session path is still valid. Fix the named `doctor.reason` with [Run a configuration check](references/readme/troubleshooting.md#run-a-configuration-check), then rerun `session init`. To check provider CLIs live, run `node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --probe`.
 
 See [Configure Dispatch](references/readme/configuration.md) for levels, pins, and sandbox options.
 
@@ -40,11 +44,11 @@ See [Configure Dispatch](references/readme/configuration.md) for levels, pins, a
 | --- | --- | --- |
 | **Level** | `low`, `medium`, `high`, `xhigh`, `max` | Sets model tier and review depth. If omitted, Dispatch proposes `low`–`high` (`xhigh`/`max` are opt-in). |
 | **Pins** | `(claude,agy)`, `(3)`, `(all)` | Optional per-run filter for providers or target count. |
-| **Verb** | `ask` (default), `design`, `plan`, `implement`, `verify`, `review` | Start at any stage—for example, `implement` an existing plan. |
+| **Verb** | `design`, `plan`, `implement`, `verify`, `review` | Optional; without a verb, the base layer handles the request. Start at any stage—for example, `implement` an existing plan. |
 
 | Verb | When to use it | Output |
 | --- | --- | --- |
-| [`ask`](references/readme/ask.md) | Focused codebase question | Independent analysis verified by your host agent |
+| None (base layer) | Questions, research, small edits, or a question you delegate | Grounded answer or verified edits from parallel subagents |
 | [`design`](references/readme/design.md) | Multi-increment or cross-boundary work | Spec + reviewed strategy & ordered increments |
 | [`plan`](references/readme/plan.md) | One coherent unit of change | Spec + reviewed tactical plan with task criteria |
 | [`implement`](references/readme/implement.md) | Deliver a requirement or approved plan/design | Verified code changes, code review, walkthrough |
@@ -53,11 +57,31 @@ See [Configure Dispatch](references/readme/configuration.md) for levels, pins, a
 
 Not sure between `plan` and `design`? Dispatch grounds the scope and recommends one, or suggests switching if your choice does not fit.
 
+Without a verb, `/dispatch <request>` runs the **base layer**. Your host agent grounds the codebase first, then launches parallel fresh subagents for independent topics and checks their claims at the source. It may assign edits to utility or write subagents with separate file paths and no Git write commands, then checks the changes on disk. It writes no spec, plan or worktree unless you name a verb.
+
+## Delegate a question
+
+Ask for delegation in your own words, or name pins, a platform, a model or an effort. Your host agent then runs `delegate run`, which sends the question to configured read delegates and checks each answer against the code.
+
+```text
+/dispatch (codex): Delegate to gpt-6.1-terra at max effort: could concurrent refreshes issue two valid tokens?
+/dispatch (all): Get a second opinion on the retry policy in src/net/client.ts
+```
+
+For the first line, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max`.
+
+- **Model:** a model ID belongs to one provider, so `--model` needs one pinned provider (or a `read-delegates` table with one provider). Otherwise `delegate run` refuses with `invalid-input`.
+- **Effort:** `--effort` applies to every selected provider.
+- **Providers:** a pinned provider must be in `read-delegates`. Dispatch never sends a question to an unconfigured provider.
+- **Level:** `delegate run` uses the level you name, else the session level, else `medium`. `xhigh` and `max` run only when you ask for them.
+- **Resume:** a rerun with the same question, host, level, pins, model and effort resumes an unfinished set; a finished set or any change starts a new set.
+
 ## Common workflows
 
 ```text
-# 1. Ask every configured model a focused question
-/dispatch high (all): Could concurrent refreshes issue two valid tokens?
+# 1. Ground and answer a question, or delegate it to every configured read delegate
+/dispatch: Trace how expired sessions are removed
+/dispatch high (all): Delegate: could concurrent refreshes issue two valid tokens?
 
 # 2. Plan, optionally re-review, and implement one change
 /dispatch plan: Add idempotency keys to webhook delivery
@@ -103,7 +127,7 @@ flowchart TD
 4. **Build, verify, clean up, and review:** Writers implement each task (RED failing tests first, then GREEN) in isolated worktrees. After integration, Dispatch runs plan checks and **runtime verification**, runs **test cleanup** to prune redundant tests while preserving criterion coverage, then runs **final checks + code review** (with fix and re-check rounds if needed) before delivering and cleaning up worktrees.
 
 > [!NOTE]
-> `ask` skips spec confirmation, and standalone `review code` needs no approval gate. See [levels](references/readme/configuration.md#understand-levels-and-pins) and [document layers and approvals](references/readme/concepts.md#spec-design-and-plan).
+> The base layer skips spec confirmation, and standalone `review code` needs no approval gate. See [levels](references/readme/configuration.md#understand-levels-and-pins) and [document layers and approvals](references/readme/concepts.md#spec-design-and-plan).
 
 ### Canonical documents
 
@@ -120,9 +144,9 @@ flowchart TD
 
 | Setting | Controls |
 | --- | --- |
-| `read-delegates` | Provider targets and models for `ask` and reviews |
-| `write-subagents` | Native writer models per platform (required for your host) |
-| `utility-subagents` | Native explorer and utility models per platform (`context-limit` required) |
+| `read-delegates` | Read tier: provider targets and models for `delegate run` and reviews |
+| `write-subagents` | Write tier: native writer models per platform and level (required for your host) |
+| `utility-subagents` | Utility tier: native explorer and utility models per platform (`context-limit` required) |
 | `phases` | Optional review target counts, round limits, and provider filters |
 | `write-concurrency` | Max active task writers and lane verifiers in one wave (default `5`) |
 | `read-commands` | Optional host read commands (e.g. `codegraph explore`) allowed for read delegates |
@@ -142,7 +166,9 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 
 | Problem | What to check |
 | --- | --- |
-| No delegates available | Run `doctor`; check `read-delegates`, provider CLI auth, and level |
+| `session init` returns `doctor.ok: false` | Fix the named `doctor.reason` ([doctor reasons](references/readme/troubleshooting.md#run-a-configuration-check)), then rerun `session init` |
+| No delegates available | Check `readDelegates` in the `doctor` report, `read-delegates`, provider CLI auth, and level |
+| `delegate run` refuses `--model` or a pin | Pin exactly one provider for a model override; pin only providers in `read-delegates` |
 | Unexpected model or review breadth | Check active config (`config.local.jsonc` vs `config.jsonc`), level, and pins |
 | Doctor blocks or implementation cannot start | Add `write-subagents` and `utility-subagents` for your host platform; complete plan prerequisites |
 | Code review finds no changes | Without a range, it reviews uncommitted changes; pass `base..head` for commits |

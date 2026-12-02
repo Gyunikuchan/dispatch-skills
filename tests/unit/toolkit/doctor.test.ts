@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import { hostInstructions } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import type { ProbeDeps } from "../../../skills/dispatch/scripts/providers/probe.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -26,10 +27,23 @@ import {
 } from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
+const statusCheck = withFields({ status: text, error: optional(text) });
+
 const doctorRunCheck = withFields({
   ok: flag,
   level: optional(text),
   reason: optional(text),
+  integrity: optional(statusCheck),
+  ledger: optional(statusCheck),
+  instructions: optional(text),
+  writersByLevel: optional(
+    dictionaryOf(dictionaryOf(withFields({ launchAs: text })))
+  ),
+  readDelegates: optional(
+    dictionaryOf(
+      withFields({ levels: listOf(text), targets: numeric, sandbox: flag })
+    )
+  ),
   explorers: optional(anything),
   sandboxRemoved: optional(listOf(text)),
   writeConcurrency: optional(numeric),
@@ -377,7 +391,7 @@ test("doctor resolves the utility subagent per canonical platform", async () => 
         effort: null,
         contextLimit: 300_000,
         launchAs:
-          "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to agy-high, no effort set",
+          "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to agy-high, no effort set; TypeName: self (write-capable subagent)",
       },
       opencode: {
         models: ["anthropic/claude-haiku"],
@@ -934,6 +948,327 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
         { ok: 0, failed: 1, unprobeable: 0, unverified: 1 },
       ]
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** A skill root with a valid config across codex, claude and agy and a matching integrity manifest. */
+const doctorSkill = (root: string, name = "skill") => {
+  const skill = path.join(root, name);
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
+  fs.writeFileSync(
+    path.join(skill, "config.jsonc"),
+    JSON.stringify({
+      "read-delegates": {
+        codex: {
+          sandbox: false,
+          targets: [
+            { high: { model: "r-high" } },
+            { low: { model: "r-low" }, medium: { model: "r-mid" } },
+          ],
+        },
+        copilot: { targets: [{ low: { model: "cp" } }] },
+        claude: {
+          nativeSubagentsOnly: true,
+          targets: [{ low: { model: "native", effort: "low" } }],
+        },
+      },
+      "utility-subagents": {
+        codex: { model: "u-codex", "context-limit": 300_000 },
+        claude: { model: "u-claude", "context-limit": 300_000 },
+        agy: { model: "u-agy", effort: "low", "context-limit": 300_000 },
+      },
+      "write-subagents": {
+        codex: {
+          low: { model: "w-low", effort: "low" },
+          high: { model: "w-high", effort: "max" },
+        },
+        claude: { medium: { model: "w-claude" } },
+      },
+    })
+  );
+  fs.writeFileSync(
+    path.join(skill, "skill-hashes.json"),
+    JSON.stringify(generateSkillHashes(skill))
+  );
+
+  return skill;
+};
+
+// A torn final line is recoverable, so corruption needs an invalid line before the last one.
+const corruptLedger = (session: string) => {
+  fs.writeFileSync(
+    path.join(session, "ledger.jsonl"),
+    '{"broken": true\n{"more": "broken"\n'
+  );
+};
+
+test("doctor run on a declared host adds ledger status, per-level writers, delegate summary and host instructions", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = doctorSkill(f.root);
+
+    const run = async (args: string[]) => {
+      f.lines.length = 0;
+      assert.equal(
+        await main(["doctor", "run", "--session", f.session, ...args], {
+          ...f.deps,
+          skillRoot: skill,
+        }),
+        0
+      );
+
+      return { out: f.output(), report: readDoctorOutput(f.output().path) };
+    };
+
+    const { out, report } = await run(["--host", "codex"]);
+
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.ledger, { status: "ok" });
+    assert.equal(
+      report.instructions,
+      hostInstructions("codex", process.platform)
+    );
+    assert.deepEqual(Object.keys(report.writersByLevel ?? {}), ["codex"]);
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(report.writersByLevel?.["codex"] ?? {}).map(
+          ([level, writer]) => [level, writer.launchAs]
+        )
+      ),
+      {
+        low: "launch: model w-low, effort low",
+        medium: "launch: model w-low, effort low",
+        high: "launch: model w-high, effort max",
+        xhigh: "launch: model w-high, effort max",
+        max: "launch: model w-high, effort max",
+      }
+    );
+    assert.deepEqual(report.readDelegates, {
+      codex: { levels: ["low", "medium", "high"], targets: 2, sandbox: false },
+      copilot: { levels: ["low"], targets: 1, sandbox: true },
+    });
+    assert.equal(
+      report.utility?.["agy"]?.launchAs,
+      "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to u-agy, effort low; TypeName: self (write-capable subagent)"
+    );
+    assert.equal(
+      report.utility?.["codex"]?.launchAs,
+      "launch: model u-codex, no effort set"
+    );
+    assert.ok(
+      out.summary.startsWith(
+        '{"ok":true,"host":{"platform":"codex","source":"declared"},"integrity":{"status":"ok"},"ledger":{"status":"ok"},"config":'
+      ),
+      out.summary
+    );
+
+    const { report: claude } = await run(["--host", "claude"]);
+    assert.deepEqual(Object.keys(claude.writersByLevel ?? {}), ["claude"]);
+    assert.deepEqual(claude.readDelegates?.["claude"], {
+      levels: ["low"],
+      targets: 1,
+      sandbox: true,
+    });
+    assert.equal(
+      claude.instructions,
+      hostInstructions("claude", process.platform)
+    );
+
+    const { report: level } = await run(["--host", "codex", "--level", "high"]);
+    assert.deepEqual(level.ledger, { status: "skipped" });
+    assert.equal(level.level, "high");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("doctor run reports a corrupt ledger as a structured finding and skips it under an explicit level", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = doctorSkill(f.root);
+    corruptLedger(f.session);
+
+    const run = async (args: string[]) => {
+      f.lines.length = 0;
+
+      const exit = await main(
+        ["doctor", "run", "--session", f.session, "--host", "codex", ...args],
+        { ...f.deps, skillRoot: skill }
+      );
+
+      return { exit, out: f.output() };
+    };
+
+    const corrupt = await run([]);
+    assert.equal(corrupt.exit, 0, JSON.stringify(corrupt.out));
+    assert.equal(corrupt.out.ok, false);
+    assert.equal(corrupt.out.reason, "ledger-corrupt");
+    const report = readDoctorOutput(corrupt.out.path);
+    assert.equal(report.reason, "ledger-corrupt");
+    assert.equal(report.ledger?.status, "fault");
+    assert.match(report.ledger?.error ?? "", /invalid JSON at line 1/u);
+    assert.equal(report.level, "medium");
+    assert.deepEqual(Object.keys(report.writers ?? {}).toSorted(), [
+      "claude",
+      "codex",
+    ]);
+    assert.ok(report.utility?.["codex"]);
+    assert.deepEqual(report.config.problems, []);
+
+    const skipped = await run(["--level", "low"]);
+    assert.equal(skipped.exit, 0);
+    assert.equal(skipped.out.ok, true);
+    assert.deepEqual(readDoctorOutput(skipped.out.path).ledger, {
+      status: "skipped",
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("doctor isolates ledger and integrity faults and ranks the reported reason", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = doctorSkill(f.root);
+    const ledgerFile = path.join(f.session, "ledger.jsonl");
+    const config = path.join(skill, "config.jsonc");
+    const report = () => doctorReport(f.session, skill, undefined, "codex");
+
+    // A ledger read failure that is not corruption reports `fault`.
+    const read = fs.readFileSync;
+
+    const unreadable = mock.method(
+      fs,
+      "readFileSync",
+      (file: fs.PathOrFileDescriptor, options?: never) => {
+        if (file === ledgerFile) {
+          throw new Error("EACCES: ledger denied");
+        }
+
+        return read(file, options);
+      }
+    );
+
+    try {
+      const value = report();
+      assert.deepEqual(
+        [value.ok, value.reason, value.ledger, value.level],
+        [
+          false,
+          "fault",
+          { status: "fault", error: "EACCES: ledger denied" },
+          "medium",
+        ]
+      );
+      assert.ok(value.writers["codex"]);
+    } finally {
+      unreadable.mock.restore();
+    }
+
+    // A throwing integrity check reports `integrity-fault` and outranks every other cause.
+    corruptLedger(f.session);
+    fs.writeFileSync(config, '{"unknown":true}');
+    const stat = fs.statSync;
+
+    const denied = mock.method(
+      fs,
+      "statSync",
+      (file: fs.PathLike, options?: never) => {
+        if (file === path.join(skill, "SKILL.md")) {
+          throw new Error("EIO: skill unreadable");
+        }
+
+        return stat(file, options);
+      }
+    );
+
+    try {
+      const value = report();
+      assert.equal(value.reason, "integrity-fault");
+      assert.deepEqual(value.integrity, {
+        status: "fault",
+        error: "EIO: skill unreadable",
+      });
+      assert.equal(value.ledger.status, "fault");
+      assert.ok(value.config.problems.length > 0);
+    } finally {
+      denied.mock.restore();
+    }
+
+    // Drift outranks a corrupt ledger, which outranks an invalid config.
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "drift");
+    assert.equal(report().reason, "integrity-drift");
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
+    assert.equal(report().reason, "ledger-corrupt");
+    fs.unlinkSync(ledgerFile);
+    assert.equal(report().reason, "config-invalid");
+
+    // A missing manifest stays a warning.
+    const unmanifested = doctorSkill(f.root, "unmanifested");
+    fs.unlinkSync(path.join(unmanifested, "skill-hashes.json"));
+    const warned = doctorReport(f.session, unmanifested, undefined, "codex");
+    assert.equal(warned.ok, true);
+    assert.equal(warned.integrity.status, "missing-manifest");
+    assert.equal("reason" in warned, false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a failing probe keeps an earlier doctor reason", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = doctorSkill(f.root);
+
+    const probe: ProbeDeps = {
+      platform: {
+        os: "linux",
+        bubblewrap: false,
+        arch: "x64",
+        wsl: false,
+        argvLimit: 10_000,
+        home: "/home/probe",
+        path: [],
+        pathExt: [],
+      },
+      discovery: {
+        resolve: () => ({ status: "missing", path: null }),
+        doctor: () => [],
+        probes: 0,
+      },
+      spawn: () => assert.fail("a missing binary must not spawn"),
+    };
+
+    const probed = async () => {
+      const value = await doctorReportWithProbe(
+        f.session,
+        skill,
+        undefined,
+        "codex",
+        undefined,
+        undefined,
+        undefined,
+        probe
+      );
+
+      assert.ok("probeSummary" in value);
+
+      return [value.ok, value.reason];
+    };
+
+    assert.deepEqual(await probed(), [false, "probe-failed"]);
+    corruptLedger(f.session);
+    assert.deepEqual(await probed(), [false, "ledger-corrupt"]);
+    fs.unlinkSync(path.join(f.session, "ledger.jsonl"));
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "drift");
+    assert.deepEqual(await probed(), [false, "integrity-drift"]);
   } finally {
     f.cleanup();
   }

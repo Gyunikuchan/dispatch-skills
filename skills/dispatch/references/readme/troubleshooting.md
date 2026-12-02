@@ -41,10 +41,18 @@ From the Dispatch skill folder:
 
 ```bash
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
-node scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --level high
 ```
 
-Doctor returns a JSON summary and result path. Read the result for integrity, configuration problems, writer models at the selected level, and the `utility` entry per platform that explorer and utility subagents use. `utility` output does not vary with level. Doctor does not probe provider executables, authentication, native capacity or runtime sandbox activation; inspect provider launch failures for those limits.
+`session init` prints the session path and an embedded `doctor` report: integrity, ledger status, configuration problems, writer models for every level, the `utility` entry that explorer and utility subagents use, and a read-delegate summary. `utility` output does not vary with level. A failed check never blocks the session: the path still returns with `doctor.ok: false`, and the `summary` ends with `doctor <reason>`. Fix the reason below, then rerun `session init` (or `session reactivate --session-dir <session> --host <platform>` for an existing session). The embedded doctor does not probe provider executables, authentication, native capacity or runtime sandbox activation; add `--probe` to `doctor run --session <session> --host <platform>` for a live provider check.
+
+| `doctor.reason` | Cause | What to do |
+| --- | --- | --- |
+| `integrity-fault` | Hashing the skill files failed, for example on an unreadable or locked file; `integrity.error` names the failure. | Check that every file in the skill folder is readable, then rerun. If the error persists, reinstall the skills. |
+| `integrity-drift` | Installed skill files differ from `skill-hashes.json`, or the manifest is not valid JSON; the diagnostic lists the files. | Reinstall the skills to restore the shipped files, and exclude installed skill directories from formatters and linters. If you edited Dispatch on purpose, run `npm run hashes` in the Dispatch repository. |
+| `ledger-corrupt` | The session folder's `ledger.jsonl` has an invalid line before its end; `ledger.error` names the line. The level falls back to `medium`. | Dispatch repairs only a torn final line, on the next append. Restore the ledger from a copy of the session folder if you have one; otherwise keep the folder for inspection and continue in a new chat (the same chat reuses this folder), or have your host agent pass a new `--session-id` to `session init`. |
+| `fault` | The ledger could not be read, or the doctor failed unexpectedly; `ledger.error` or `error` names the failure. | Check that the session folder is readable, then rerun. If the error persists, report it with the error text. |
+| `config-invalid` | The configuration has `problems`, for example no `write-subagents` or `utility-subagents` entry for the host. | Fix each item in `config.problems` in `config.local.jsonc` or `config.jsonc`, then rerun. |
+| `probe-failed` | `doctor run --probe` found a provider that cannot launch, and no higher-ranked problem applies. | Follow each failed probe's `failureCategory` and `remediation`; see [Check providers live](configuration.md#check-providers-live). |
 
 ## Common problems
 
@@ -53,7 +61,9 @@ Doctor returns a JSON summary and result path. Read the result for integrity, co
 | No delegates are available | Add at least one entry to `read-delegates`. Confirm the provider CLI is installed and authenticated, and that a model is configured for the requested level. |
 | The model or number of reviewers is unexpected | Check which configuration file is active, then review the requested level, pins, and `phases` policy. Utility entries are per platform and ignore level; run Doctor to see the declared host, resolved writer models and the `utility` entry for explorer and utility subagents. |
 | Missing or invalid utility subagent configuration | Add a `utility-subagents` entry for the host platform with `model` and a positive integer `context-limit` (tokens) in `config.jsonc` or `config.local.jsonc`. |
-| Fewer reviewers than configured, or a host-sensitive action refuses `usage` for a missing or unknown host | Pass `--host <platform>` with your current host on `doctor run`, `review run`, `ask run` and the `brief` actions, then rerun. Doctor shows `host`. |
+| Fewer reviewers than configured, or a host-sensitive action refuses `usage` for a missing or unknown host | Pass `--host <platform>` with your current host on `doctor run`, `review run`, `delegate run` and the `brief` actions, then rerun. Doctor shows `host`. |
+| `delegate run` refuses `--model` with `invalid-input` | A model ID belongs to one provider. Pin exactly one provider, for example `--pins "(codex)"`, or configure one provider in `read-delegates`. `--effort` needs no pin. |
+| `delegate run` refuses a pinned provider with `invalid-input` | Dispatch delegates only to providers in `read-delegates`. Add the provider there, or pin a configured one. |
 | Doctor reports `config-invalid` for a missing host `write-subagents` entry, or implementation cannot start | Configure `write-subagents` for the host platform (required at every verb). Check that the plan is settled and required design approval is complete. |
 | Code review says there are no changes | Without a range, Dispatch reviews uncommitted changes only. Provide an explicit range such as `main..HEAD` to include committed branch work. |
 | Review findings are reported but no files changed | Review applies accepted, fixable in-scope findings by default. No changes may mean that no fixable in-scope finding was accepted, opt-in findings were declined, or a fix failed before writing. Follow the decision and named log. Verification can fail after changes are written, so inspect the working tree. |

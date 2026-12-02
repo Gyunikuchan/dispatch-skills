@@ -147,7 +147,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
 
       if (enabled) {
         const observer = defined(
-          observeTool(f.session, "ask", "run", undefined, f.deps)
+          observeTool(f.session, "delegate", "run", undefined, f.deps)
         );
 
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -184,7 +184,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
         );
       } else {
         assert.equal(
-          observeTool(f.session, "ask", "run", undefined, f.deps),
+          observeTool(f.session, "delegate", "run", undefined, f.deps),
           undefined
         );
         assert.deepEqual(usageFs.reads, []);
@@ -1081,7 +1081,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
       });
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const dir = path.join(f.session, "work");
@@ -1164,7 +1164,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     f.deps.modes = () => [];
 
     const first = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await fanOut(
@@ -1203,7 +1203,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     f.deps.modes = () => ["cli"];
 
     const cooldown = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await fanOut(
@@ -1233,7 +1233,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     cooldown.finish({
       ok: false,
       exit: 2,
-      reason: "ask-failed",
+      reason: "delegate-failed",
       summary: "failed",
       value: null,
     });
@@ -1265,7 +1265,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     });
 
     const second = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await fanOut(
@@ -1280,7 +1280,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     second.finish({
       ok: false,
       exit: 2,
-      reason: "ask-failed",
+      reason: "delegate-failed",
       summary: "failed",
       value: null,
     });
@@ -1315,7 +1315,7 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
     f.deps.skillRoot = skill;
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     assert.match(render(), /Collection health: partial/u);
@@ -1455,7 +1455,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       });
 
       const o = defined(
-        observeTool(f.session, "ask", "run", undefined, f.deps)
+        observeTool(f.session, "delegate", "run", undefined, f.deps)
       );
 
       now += 1000;
@@ -1505,14 +1505,14 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     const nativeDir = path.join(
       f.session,
       ".state",
-      "asks",
+      "delegates",
       "subject",
       "attempt-1"
     );
 
     for (const state of ["pending", "completed", "completed"] as const) {
       const o = defined(
-        observeTool(f.session, "ask", "run", undefined, f.deps)
+        observeTool(f.session, "delegate", "run", undefined, f.deps)
       );
 
       defined(defined(o).deps.diagnostics)({
@@ -1580,8 +1580,11 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     );
     assert.ok((facts.collection?.corrupt ?? 0) >= 3);
     assert.equal(facts.collection?.incomplete, 1);
-    assert.equal(facts.phases.find((p) => p.name === "ask")?.outcome, "mixed");
-    assert.equal(facts.phases.find((p) => p.name === "ask")?.wallMs, 2000);
+    assert.equal(
+      facts.phases.find((p) => p.name === "delegate")?.outcome,
+      "mixed"
+    );
+    assert.equal(facts.phases.find((p) => p.name === "delegate")?.wallMs, 2000);
     assert.equal(
       facts.invocations.filter((i) => i.surface === "native").length,
       2,
@@ -1729,7 +1732,9 @@ test("refusal capture keeps refused-request reasons only", () => {
     ];
 
     for (const reason of [...kept, ...dropped]) {
-      defined(observeTool(f.session, "ask", "run", undefined, f.deps)).finish({
+      defined(
+        observeTool(f.session, "delegate", "run", undefined, f.deps)
+      ).finish({
         ok: false,
         exit: 2,
         reason,
@@ -1756,7 +1761,7 @@ test("refusal capture keeps refused-request reasons only", () => {
 
     const sanitized = sanitizeFacts({
       rejectedTools: [...kept, ...dropped].map((cls) => ({
-        tool: "ask",
+        tool: "delegate",
         action: "run",
         cls,
       })),
@@ -1764,7 +1769,7 @@ test("refusal capture keeps refused-request reasons only", () => {
 
     assert.deepEqual(
       sanitized,
-      kept.map((cls) => ({ tool: "ask", action: "run", cls }))
+      kept.map((cls) => ({ tool: "delegate", action: "run", cls }))
     );
   } finally {
     f.cleanup();
@@ -2413,7 +2418,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
     f.deps.handler = async ({ deps }) => {
       const value = await fanOut(
         {
-          dir: path.join(f.session, ".state", "ask"),
+          dir: path.join(f.session, ".state", "delegates"),
           slots: [
             { ...rosterSlot("claude[0]", "claude"), index: 0 },
             {
@@ -2435,7 +2440,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await main(
-          ["ask", "run", "--session", f.session, "--host", "claude"],
+          ["delegate", "run", "--session", f.session, "--host", "claude"],
           f.deps
         ),
         0
@@ -2701,7 +2706,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const directory = path.join(f.session, ".state", "diagnostics");
@@ -2733,7 +2738,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     assert.ok(isRecord(completed["capture"]));
     assert.equal(completed["capture"]["state"], "completed");
     assert.deepEqual(completed["rejectedTools"], [
-      { tool: "ask", action: "run", cls: "invalid-input" },
+      { tool: "delegate", action: "run", cls: "invalid-input" },
     ]);
     assert.doesNotMatch(JSON.stringify(completed), /private/u);
   } finally {
@@ -3720,7 +3725,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       });
 
       const observer = defined(
-        observeTool(f.session, "ask", "run", undefined, f.deps)
+        observeTool(f.session, "delegate", "run", undefined, f.deps)
       );
 
       await observer.deps.delegate(
@@ -3821,7 +3826,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         reviews: [],
         invocations: [
           {
-            phase: "ask-run",
+            phase: "delegate-run",
             provider: "claude",
             model: "m",
             surface: "cli",
@@ -4601,11 +4606,11 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
 
 test("H4 and H10 agree on shared cache-read share of non-write input with cacheWrite > 0 and respect floors", () => {
   const findings = heuristics({
-    phases: [{ key: "ask", name: "ask" }],
+    phases: [{ key: "delegate", name: "delegate" }],
     reviews: [],
     invocations: [
       {
-        phase: "ask",
+        phase: "delegate",
         provider: "claude",
         model: "m",
         surface: "cli",
@@ -4623,7 +4628,7 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
       platform: "claude",
       rows: [
         {
-          stage: "ask",
+          stage: "delegate",
           role: "host",
           model: "m",
           effort: null,
@@ -4659,7 +4664,7 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
       platform: "claude",
       rows: [
         {
-          stage: "ask",
+          stage: "delegate",
           role: "host",
           model: "m",
           effort: null,
@@ -4745,7 +4750,13 @@ test("refusal message is captured when enabled and absent when disabled", () => 
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: enabled });
       f.deps.skillRoot = skill;
 
-      const observer = observeTool(f.session, "ask", "run", undefined, f.deps);
+      const observer = observeTool(
+        f.session,
+        "delegate",
+        "run",
+        undefined,
+        f.deps
+      );
 
       observer?.finish({
         ok: false,
@@ -4771,7 +4782,7 @@ test("refusal message is captured when enabled and absent when disabled", () => 
 
   assert.deepEqual(defined(capture)["rejectedTools"], [
     {
-      tool: "ask",
+      tool: "delegate",
       action: "run",
       cls: "invalid-input",
       message: "Unknown value incrementFacts in <redacted>",
@@ -4784,25 +4795,30 @@ test("refusal message is captured when enabled and absent when disabled", () => 
   assert.deepEqual(
     sanitizeFacts({
       rejectedTools: [
-        { tool: "ask", action: "run", cls: "invalid-input", message: "ok 42" },
         {
-          tool: "ask",
+          tool: "delegate",
+          action: "run",
+          cls: "invalid-input",
+          message: "ok 42",
+        },
+        {
+          tool: "delegate",
           action: "run",
           cls: "invalid-input",
           message: "/Users/alice/secret",
         },
-        { tool: "ask", action: "run", cls: "invalid-input", message: 7 },
+        { tool: "delegate", action: "run", cls: "invalid-input", message: 7 },
       ],
     }).rejectedTools,
     [
       {
-        tool: "ask",
+        tool: "delegate",
         action: "run",
         cls: "invalid-input",
         message: "ok <redacted>",
       },
-      { tool: "ask", action: "run", cls: "invalid-input" },
-      { tool: "ask", action: "run", cls: "invalid-input" },
+      { tool: "delegate", action: "run", cls: "invalid-input" },
+      { tool: "delegate", action: "run", cls: "invalid-input" },
     ]
   );
 });
@@ -5765,10 +5781,10 @@ test("launch record: the allowlist drops a role outside the launch roles or a ma
   );
 });
 
-test("launch record: review run and ask run invocations hold the reviewer dispatch role", async () => {
+test("launch record: review run and delegate run invocations hold the reviewer dispatch role", async () => {
   for (const [tool, kind] of [
     ["review", "code"],
-    ["ask", undefined],
+    ["delegate", undefined],
   ] as const) {
     const f = sessionFixture({ memory: true });
 
@@ -6049,7 +6065,7 @@ test("dispatch role: the allowlist keeps the invocation and delegate response ro
     reviews: [],
     invocations: [
       {
-        phase: "ask-run",
+        phase: "delegate-run",
         provider: "claude",
         model: "custom/model",
         mode: "cli",
@@ -6077,7 +6093,7 @@ const delegateResponse = (index: number) => ({
 });
 
 const agentInvocation = (responses: unknown[], agentsDropped?: boolean) => ({
-  phase: "ask-run",
+  phase: "delegate-run",
   provider: "claude",
   model: "custom/model",
   mode: "cli",

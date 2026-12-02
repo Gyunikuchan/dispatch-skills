@@ -2,8 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { goodName, loadConfig } from "../lib/config.ts";
+import { normalizeProvider } from "../policy/roster.ts";
+import type { Pins } from "../policy/roster.ts";
 import type { HandlerContext } from "./cli.ts";
-import { askPrompt } from "./domain/prompt.ts";
+import { delegatePrompt } from "./domain/prompt.ts";
 import { sanitizeText } from "./domain/sanitize.ts";
 import {
   assertHostNotSandboxed,
@@ -19,62 +22,158 @@ import type { SlotOutcome } from "./fanout.ts";
 import { readTextPayload } from "./input.ts";
 import { foldLedger, latest, levelGate } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
-import { isLevel } from "./narrow.ts";
+import { isLevel, isReadDelegateTable } from "./narrow.ts";
 import { summaryWithItems, ToolError, writePrivateOutput } from "./output.ts";
+import type { Level } from "./types.ts";
 
-export const askRun = async (ctx: HandlerContext) => {
+interface Overrides {
+  model?: string;
+  effort?: string;
+}
+
+interface DelegateKeyInput extends Overrides {
+  host: string | null;
+  question: string;
+  level: Level;
+  pins: Pins | null;
+}
+
+/** State key: every input that changes the roster or prompt, so a rerun reuses answers only from the same roster. */
+export const delegateStateKey = (input: DelegateKeyInput) => {
+  const pins =
+    input.pins?.kind === "providers"
+      ? { kind: "providers", keys: input.pins.keys.toSorted() }
+      : input.pins;
+
+  return crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.host,
+        input.question,
+        input.level,
+        pins,
+        input.model ?? null,
+        input.effort ?? null,
+      ])
+    )
+    .digest("hex")
+    .slice(0, 16);
+};
+
+const readOverrides = (values: HandlerContext["values"]) => {
+  const overrides: Overrides = {};
+
+  for (const flag of ["model", "effort"] as const) {
+    const raw = values[flag];
+
+    if (raw === undefined) {
+      continue;
+    }
+
+    if (!goodName(raw) || raw.trim().startsWith("-")) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `--${flag} must be a nonblank name without a trailing ':' or a leading '-'`
+      );
+    }
+
+    overrides[flag] = raw.trim();
+  }
+
+  return overrides;
+};
+
+const SINGLE_PROVIDER_MODEL =
+  "--model needs --pins naming one provider, or read-delegates with one provider";
+
+// A provider-specific model ID must never reach another provider or a fallback reserve.
+const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
+  if (pins?.kind === "providers" && pins.keys.length === 1) {
+    return;
+  }
+
+  const readDelegates: unknown = loadConfig(skillRoot).config["read-delegates"];
+
+  const providers = isReadDelegateTable(readDelegates)
+    ? new Set(Object.keys(readDelegates).map(normalizeProvider))
+    : new Set<string>();
+
+  if (providers.size !== 1) {
+    throw new ToolError(1, "invalid-input", SINGLE_PROVIDER_MODEL);
+  }
+};
+
+export const delegateRun = async (ctx: HandlerContext) => {
   const { session, manifest, values, deps } = ctx;
 
   const question = readTextPayload(ctx, {
     positional: "question",
     inlineFlag: "text",
-    label: "ask question",
+    label: "delegate question",
   });
 
+  const overrides = readOverrides(values);
   const fold = foldLedger(session);
+  const explicitLevel = values["level"];
 
   const selected: unknown =
-    values["level"] ?? latest(fold, "level")?.data["level"] ?? "medium";
+    explicitLevel ?? latest(fold, "level")?.data["level"] ?? "medium";
 
   if (!isLevel(selected)) {
-    throw new ToolError(1, "invalid-input", "invalid ask level");
+    throw new ToolError(1, "invalid-input", "invalid delegate level");
   }
 
-  const decision = levelGate(fold, selected);
-
-  if (!decision.allowed) {
+  // An explicit --level is the user's request; only a folded level needs its record.
+  if (explicitLevel === undefined && !levelGate(fold).allowed) {
     throw new ToolError(
       4,
       "level-unapproved",
-      "ask level requires user selection"
+      "delegate level requires user selection"
     );
   }
 
   const pins = parsePinsFlag(values["pins"]);
-  const slots = resolveSlots("ask", selected, deps, pins);
+
+  if (overrides.model !== undefined) {
+    assertModelPinnable(pins, deps.skillRoot);
+  }
+
+  const slots = resolveSlots("delegate", selected, deps, pins, overrides);
 
   if (!slots.targets.length) {
     throw new ToolError(
       1,
       "invalid-input",
-      `ask requires a read delegate${underfillNote(slots)}`
+      `delegate run requires a read delegate${underfillNote(slots)}`
     );
+  }
+
+  if (
+    overrides.model !== undefined &&
+    new Set([...slots.targets, ...slots.reserves].map((slot) => slot.provider))
+      .size > 1
+  ) {
+    throw new ToolError(1, "invalid-input", SINGLE_PROVIDER_MODEL);
   }
 
   const nativeFailures = ctx.nativeFailures ?? [];
   assertHostNotSandboxed(deps, slots, nativeFailures.length > 0);
 
-  const digest = crypto
-    .createHash("sha256")
-    .update(question)
-    .digest("hex")
-    .slice(0, 16);
+  const digest = delegateStateKey({
+    host: manifest.host ?? null,
+    question,
+    level: selected,
+    pins,
+    ...overrides,
+  });
 
-  const directory = path.join(session, ".state", "asks", digest);
+  const directory = path.join(session, ".state", "delegates", digest);
 
   return await withLockFile(
     path.join(directory, "claim"),
-    "ask",
+    "delegate",
     deps,
     0,
     async () => {
@@ -101,7 +200,7 @@ export const askRun = async (ctx: HandlerContext) => {
         {
           dir,
           slots,
-          prompt: askPrompt(question, ""),
+          prompt: delegatePrompt(question, ""),
           cwd: manifest.repositoryRoot,
           sessionRoot: session,
           validate(raw) {
@@ -163,7 +262,7 @@ export const askRun = async (ctx: HandlerContext) => {
         ...(slots.underfill && { underfill: slots.underfill }),
       };
 
-      const summary = `ask: ${answers.length} answers, ${failed.length} failed${underfillNote(
+      const summary = `delegate: ${answers.length} answers, ${failed.length} failed${underfillNote(
         slots
       )}`;
 
@@ -173,7 +272,7 @@ export const askRun = async (ctx: HandlerContext) => {
           exit: 4,
           reason: "native-pending",
           summary: summaryWithItems(
-            `ask: ${answers.length} answers, ${failed.length} failed: ${nativePendingNote(
+            `delegate: ${answers.length} answers, ${failed.length} failed: ${nativePendingNote(
               native.length,
               wave
             )}${underfillNote(slots)}`,
@@ -184,7 +283,13 @@ export const askRun = async (ctx: HandlerContext) => {
       }
 
       if (!answers.length) {
-        return { ok: false, exit: 2, reason: "ask-failed", summary, value };
+        return {
+          ok: false,
+          exit: 2,
+          reason: "delegate-failed",
+          summary,
+          value,
+        };
       }
 
       writePrivateOutput(

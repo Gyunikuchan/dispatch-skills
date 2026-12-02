@@ -148,10 +148,12 @@ export const skillFingerprint = (skillDir: string) =>
     ].join("\n")
   );
 
+// `fault` comes only from a caller that caught a throwing check; `checkIntegrity` never returns it.
 type IntegrityResult =
   | { status: "ok" }
   | { status: "missing-manifest"; warning: string }
-  | { status: "drift"; violations: string[] };
+  | { status: "drift"; violations: string[] }
+  | { status: "fault"; error: string };
 
 /** Compares the manifest with a fresh hash of the skill; run before any dispatch. */
 export const checkIntegrity = (skillDir: string) => {
@@ -213,8 +215,26 @@ export const readVersion = (skillDir: string) => {
   return typeof version === "string" ? version : undefined;
 };
 
-/** One-line INTEGRITY_VIOLATION diagnostic, or null when clean. */
-export const integrityDiagnostic = (result: IntegrityResult) =>
-  result.status === "drift"
-    ? `INTEGRITY_VIOLATION: skill integrity check failed for ${result.violations.join(", ")}; run npm run hashes if these edits are intended.`
-    : null;
+/** One-line INTEGRITY_VIOLATION or INTEGRITY_FAULT diagnostic, or null when clean or unmanifested. */
+export const integrityDiagnostic = (result: IntegrityResult) => {
+  switch (result.status) {
+    case "drift": {
+      return `INTEGRITY_VIOLATION: skill integrity check failed for ${result.violations.join(", ")}; run npm run hashes if these edits are intended.`;
+    }
+
+    case "fault": {
+      return `INTEGRITY_FAULT: skill integrity check failed: ${result.error}`;
+    }
+
+    case "ok":
+    case "missing-manifest": {
+      return null;
+    }
+
+    default: {
+      throw new Error(
+        `unhandled integrity status: ${String(result satisfies never)}`
+      );
+    }
+  }
+};

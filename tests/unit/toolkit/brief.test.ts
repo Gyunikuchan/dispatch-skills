@@ -1936,7 +1936,23 @@ describe("explorer map brief selection", () => {
   });
 });
 
-test("brief explorer for agy adds write-capable self guidance to map launch values only", async () => {
+/** Copies a real directory tree into the active (possibly in-memory) filesystem. */
+const copyTree = (source: string, target: string) => {
+  fs.mkdirSync(target, { recursive: true });
+
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(target, entry.name);
+
+    if (entry.isDirectory()) {
+      copyTree(from, to);
+    } else {
+      fs.copyFileSync(from, to);
+    }
+  }
+};
+
+test("agy utility briefs carry write-capable self guidance; research explorers and writers do not", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
   const { skillRoot, orchestrator } = f.deps;
@@ -1944,9 +1960,10 @@ test("brief explorer for agy adds write-capable self guidance to map launch valu
   try {
     await f.approve();
 
-    const skill = limitSkill(
-      path.join(f.root, "explorer-agy-skill"),
-      skillRoot
+    const skill = path.join(f.root, "agy-skill");
+    copyTree(
+      path.join(skillRoot, "references"),
+      path.join(skill, "references")
     );
 
     fs.writeFileSync(
@@ -1956,33 +1973,27 @@ test("brief explorer for agy adds write-capable self guidance to map launch valu
         "utility-subagents": {
           agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
         },
+        "write-subagents": { agy: { low: { model: "agy-writer" } } },
       })
     );
     f.deps.skillRoot = skill;
     f.deps.orchestrator = { platform: "agy", model: null };
 
-    const explorer = async (name: string, values: Record<string, string>) => {
-      const valuesPath = path.join(f.session, `${name}.json`);
-      fs.writeFileSync(
-        valuesPath,
-        JSON.stringify({ objective: "Map.", questions: "- Q?", ...values })
-      );
+    const utilityLaunch =
+      "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to agy-exp, effort low";
+
+    const brief = async (kind: string, values: Record<string, string>) => {
+      const valuesPath = path.join(f.session, `${kind}-agy.json`);
+      fs.writeFileSync(valuesPath, JSON.stringify(values));
       f.lines.length = 0;
 
       assert.equal(
         await main(
-          [
-            "brief",
-            "explorer",
-            valuesPath,
-            "--session",
-            f.session,
-            "--host",
-            "agy",
-          ],
+          ["brief", kind, valuesPath, "--session", f.session, "--host", "agy"],
           f.deps
         ),
-        0
+        0,
+        JSON.stringify(f.lines)
       );
 
       const out = f.output();
@@ -1995,19 +2006,112 @@ test("brief explorer for agy adds write-capable self guidance to map launch valu
       return { summary: out.summary, launchAs: launch.launchAs };
     };
 
-    const map = await explorer("map", { outputPath: "out.md" });
-    const research = await explorer("research", {});
+    const map = await brief("explorer", {
+      objective: "Map.",
+      questions: "- Q?",
+      outputPath: "out.md",
+    });
 
-    assert.match(defined(map.launchAs), /TypeName: self/u);
-    assert.match(map.summary, /TypeName: self/u);
+    const research = await brief("explorer", {
+      objective: "Map.",
+      questions: "- Q?",
+    });
+
     assert.equal(
-      research.launchAs,
-      "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to agy-exp, effort low"
+      map.launchAs,
+      `${utilityLaunch}; TypeName: self (write-capable subagent); the map explorer writes its file`
     );
+    assert.match(map.summary, /TypeName: self/u);
+    assert.equal(research.launchAs, utilityLaunch);
     assert.doesNotMatch(research.summary, /TypeName: self/u);
+
+    const verifier = await brief("verifier", {
+      checkoutPath: "checkout",
+      base: "base",
+      specPath: "mission.spec.md",
+      cycle: "1",
+      focus: "Cycle 1. Check the proof.",
+    });
+
+    assert.equal(
+      verifier.launchAs,
+      `${utilityLaunch}; TypeName: self (write-capable subagent)`
+    );
+    assert.match(verifier.summary, /TypeName: self/u);
+
+    await f.openIntegration();
+
+    const cleanup = await brief("test-cleanup", {
+      base: "a".repeat(40),
+      integrationPath: ".scratch/worktrees/integration",
+    });
+
+    assert.equal(
+      cleanup.launchAs,
+      `${utilityLaunch}; TypeName: self (write-capable subagent)`
+    );
+
+    await f.launch();
+    const writer = await f.call();
+    assert.equal(writer.exit, 0);
+    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    assert.doesNotMatch(String(writer.value.launchAs), /TypeName/u);
   } finally {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = orchestrator;
+    f.cleanup();
+  }
+});
+
+test("utility briefs on other hosts carry no self guidance", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "codex-skill");
+    copyTree(
+      path.join(f.deps.skillRoot, "references"),
+      path.join(skill, "references")
+    );
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        "read-delegates": {
+          codex: { targets: [{ low: { model: "reader" } }] },
+        },
+        "utility-subagents": {
+          codex: { model: "codex-exp", "context-limit": 300_000 },
+        },
+        "write-subagents": { codex: { low: { model: "codex-writer" } } },
+      })
+    );
+    const file = path.join(f.session, "values.json");
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        checkoutPath: "checkout",
+        base: "base",
+        specPath: "spec.md",
+        cycle: "1",
+        focus: "Cycle 1. Check the proof.",
+      })
+    );
+
+    assert.equal(
+      await main(
+        ["brief", "verifier", file, "--session", f.session, "--host", "codex"],
+        { ...f.deps, skillRoot: skill }
+      ),
+      0,
+      JSON.stringify(f.lines)
+    );
+
+    const launch = readJson(
+      defined(f.output().path),
+      withFields({ launchAs: nullable(text) })
+    );
+
+    assert.equal(launch.launchAs, "launch: model codex-exp, no effort set");
+  } finally {
     f.cleanup();
   }
 });

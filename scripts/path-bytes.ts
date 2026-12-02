@@ -51,13 +51,7 @@ export type Model = "before" | "preload" | "after";
 
 export type Read = (rel: string) => string;
 
-export type PathName =
-  | "ask"
-  | "design"
-  | "plan"
-  | "implement"
-  | "review"
-  | "verify";
+export type PathName = "design" | "plan" | "implement" | "review" | "verify";
 
 // SECTION: Manifest (fixed normal-path model; counts are representative, not observed averages)
 
@@ -84,19 +78,6 @@ const TOOLKIT = "references/toolkit.md";
 const BAR = "references/templates/quality-bar.md";
 
 export const MANIFEST: Record<PathName, PathManifest> = {
-  ask: {
-    guide: "references/verbs/ask.md",
-    links: {
-      "SKILL.md#routing": unconditional,
-      "references/grounding.md#publish": conditional("only when"),
-      "references/toolkit.md#ask-run": unconditional,
-      "references/grounding.md": conditional("when"),
-      "references/decision-frame.md": conditional("When source checks"),
-      "references/providers.md#native-slots": unconditional,
-      "references/providers.md": unconditional,
-    },
-    calls: [call("ask run", 1)],
-  },
   design: {
     guide: "references/verbs/design.md",
     links: {
@@ -118,9 +99,12 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${TOOLKIT}#edit`]: unconditional,
       "references/verbs/implement.md": unconditional,
       [`${TOOLKIT}#session-commands`]: conditional("For each ready increment"),
-      [`${TOOLKIT}#brief-orchestrator`]: conditional("On a verified host"),
-      "references/providers.md#child-orchestrators":
-        conditional("On a verified host"),
+      [`${TOOLKIT}#brief-orchestrator`]: conditional(
+        "When session `instructions` allow"
+      ),
+      "references/providers.md#child-orchestrators": conditional(
+        "When session `instructions` allow"
+      ),
       "references/grounding.md#design-increments": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
         conditional("user gate"),
@@ -306,7 +290,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
 /** Every relative link in SKILL.md; true marks a read that the path makes on every normal run. */
 export const SKILL_LINKS = {
   "references/decision-frame.md": {
-    ask: false,
     design: true,
     plan: true,
     implement: false,
@@ -314,7 +297,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/decision-frame.md#user-gate-boundaries": {
-    ask: false,
     design: false,
     plan: false,
     implement: true,
@@ -322,15 +304,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/providers.md": {
-    ask: false,
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
-  "references/providers.md#child-orchestrators": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -338,7 +311,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/providers.md#native-slots": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -346,7 +318,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/review-rules.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -354,7 +325,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/self-build.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -362,7 +332,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/spec-stage.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -370,7 +339,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/spec-stage.md#approval": {
-    ask: false,
     design: true,
     plan: true,
     implement: true,
@@ -378,7 +346,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/spec-stage.md#run-level": {
-    ask: true,
     design: true,
     plan: true,
     implement: true,
@@ -386,7 +353,6 @@ export const SKILL_LINKS = {
     verify: true,
   },
   "references/templates/quality-bar.md#shared": {
-    ask: false,
     design: false,
     plan: false,
     implement: true,
@@ -394,7 +360,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   [TOOLKIT]: {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -402,7 +367,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   [`${TOOLKIT}#doctor-run`]: {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -410,7 +374,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   [`${TOOLKIT}#native-slot-replies`]: {
-    ask: true,
     design: true,
     plan: true,
     implement: true,
@@ -418,7 +381,6 @@ export const SKILL_LINKS = {
     verify: true,
   },
   [`${TOOLKIT}#session-commands`]: {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -426,15 +388,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   [`${TOOLKIT}#status-show`]: {
-    ask: false,
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
-  "references/verbs/ask.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -442,7 +395,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/verbs/design.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -450,7 +402,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/verbs/implement.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -458,7 +409,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/verbs/implement.md#procedure": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -466,7 +416,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/verbs/plan.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -474,7 +423,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/verbs/review.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -482,7 +430,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/verbs/verify.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: false,
@@ -490,7 +437,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   "references/worktree-cleanup.md": {
-    ask: false,
     design: false,
     plan: false,
     implement: true,
@@ -503,42 +449,37 @@ export const SKILL_LINKS = {
 // NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
 // NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
 // NOTE: Diagnostics findings (T1-T5) reset every figure to the integrated-tree reading. Only T4 moves bytes: the `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B (87,145 to 87,218; editable 73,186 to 73,259), verify by 114 B (32,989 to 33,103; editable 29,383 to 29,497) and implement by 187 B (85,410 to 85,597; editable 67,283 to 67,470). Ask, review and plan keep their figures. T1 to T3 change only toolkit sections and code that no verb reading loads, so they add no bytes.
+// NOTE: The layered-base increment resets every figure to the integrated-tree reading and drops the retired verb path. `SKILL.md` adds 603 B to every path (review fix R2-F001 scoping the verb-guide line to the requested verb +11 B, base orchestrator layer +690 B with the ground-first rule moved out of invariants -232 B, one-call session entry +72 B, tiers in the routing tables +135 B, delegation principles in the context guard +129 B, launch rules -95 B net after the host list and child-orchestrator clause left, verb list -107 B); the toolkit call table falls by 57 B (the Windows stdin note moves to session `instructions`); `spec-stage.md` run level adds the post-grounding re-assessment (+57 B design, plan and implement; +38 B review and verify; frozen, so editable figures exclude it); `verbs/design.md` adds 29 B to design (the session-`instructions` pointer replaces the verified-host branch).
 export const BASELINE: Record<PathName, Figures> = {
-  ask: {
-    distinct: 30_462,
-    workload: 30_462,
-    editableDistinct: 29_699,
-    editableWorkload: 29_699,
-  },
   design: {
-    distinct: 87_218,
-    workload: 87_218,
-    editableDistinct: 73_259,
-    editableWorkload: 73_259,
+    distinct: 87_850,
+    workload: 87_850,
+    editableDistinct: 73_834,
+    editableWorkload: 73_834,
   },
   review: {
-    distinct: 56_439,
-    workload: 56_439,
-    editableDistinct: 34_919,
-    editableWorkload: 34_919,
+    distinct: 57_023,
+    workload: 57_023,
+    editableDistinct: 35_465,
+    editableWorkload: 35_465,
   },
   verify: {
-    distinct: 33_103,
-    workload: 33_103,
-    editableDistinct: 29_497,
-    editableWorkload: 29_497,
+    distinct: 33_687,
+    workload: 33_687,
+    editableDistinct: 30_043,
+    editableWorkload: 30_043,
   },
   plan: {
-    distinct: 76_541,
-    workload: 76_541,
-    editableDistinct: 57_838,
-    editableWorkload: 57_838,
+    distinct: 77_144,
+    workload: 77_144,
+    editableDistinct: 58_384,
+    editableWorkload: 58_384,
   },
   implement: {
-    distinct: 85_597,
-    workload: 85_597,
-    editableDistinct: 67_470,
-    editableWorkload: 67_470,
+    distinct: 86_200,
+    workload: 86_200,
+    editableDistinct: 68_016,
+    editableWorkload: 68_016,
   },
 };
 
@@ -1221,7 +1162,7 @@ export const PACK_FIXTURE = {
     turnTarget: 40,
     taskSummary: "Review the fixture change.",
   },
-  ask: {
+  delegate: {
     question: "Which module owns the fixture state?",
     context: "The fixture has one module.",
   },
@@ -1761,9 +1702,12 @@ const seedPacks = (
         }),
     },
     {
-      label: "ask prompt",
+      label: "delegate prompt",
       render: () =>
-        kit.domainPrompt.askPrompt(fixture.ask.question, fixture.ask.context),
+        kit.domainPrompt.delegatePrompt(
+          fixture.delegate.question,
+          fixture.delegate.context
+        ),
     },
   ];
 };

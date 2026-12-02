@@ -186,7 +186,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     // Row 2: excluded actions
     for (const action of [
-      "ask run",
+      "delegate run",
       "diagnostics render",
       "worktree cleanup",
       "review run",

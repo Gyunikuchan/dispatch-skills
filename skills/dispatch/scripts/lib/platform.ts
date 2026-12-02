@@ -195,3 +195,34 @@ export const orchestratorFor = (host: unknown, env: EnvGet) => {
 /** True when Claude Code's sandboxed Bash environment variables are present. */
 export const claudeHostSandboxed = (env: EnvGet) =>
   Boolean(env("SANDBOX_RUNTIME")) || env("SANDBOX") === "1";
+
+// SECTION: Host instructions
+
+/** Antigravity launches a write-capable utility subagent only as `TypeName: self`. */
+export const AGY_SELF_NOTE = "; TypeName: self (write-capable subagent)";
+
+const AGY_NOTE =
+  "Launch map explorers, verifiers, test-cleanup and other utility subagents with `TypeName: self` (write-capable subagent); launch writers exactly as `launchAs` states.";
+
+const CLAUDE_NOTE =
+  "Launch each design increment as a child orchestrator from `brief orchestrator` on documented inheritance (references/providers.md#child-orchestrators); on capability-missing, the parent chains that increment directly.";
+
+const CHAIN_NOTE =
+  "Chain design increments directly: the parent orchestrator runs each increment in turn.";
+
+const WIN32_NOTE =
+  "In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before piping non-ASCII stdin (`-`), or pass a file.";
+
+/** Session instructions for the declared host and OS: host launch quirks, design-increment routing and the Windows stdin note. */
+export const hostInstructions = (
+  host: ProviderKey | null,
+  osPlatform: NodeJS.Platform
+) =>
+  [
+    host === "agy" ? AGY_NOTE : "",
+    host === "claude" ? CLAUDE_NOTE : "",
+    host !== null && host !== "claude" ? CHAIN_NOTE : "",
+    osPlatform === "win32" ? WIN32_NOTE : "",
+  ]
+    .filter((note) => note !== "")
+    .join(" ");

@@ -534,7 +534,7 @@ const slotYieldFacts = (
 };
 
 const REVIEW_STAGES = [
-  "ask",
+  "delegate",
   "design review",
   "plan review",
   "code review",

@@ -4,6 +4,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { parseCommand, SESSION_ACTIONS, UsageError } from "./lib/cli.ts";
+import { hostInstructions } from "./lib/platform.ts";
+import type { ProviderKey } from "./lib/platform.ts";
 import {
   reprobeDeadCliBreaker,
   reprobeEmptyOutputBreaker,
@@ -24,10 +26,36 @@ import { main as toolkitMain, nodeDeps } from "./toolkit/cli.ts";
 import type { CliDeps } from "./toolkit/cli.ts";
 import { renderCallTable, stripGeneratedMarkers } from "./toolkit/contracts.ts";
 import { diagnosticInstructions } from "./toolkit/diagnostics-capture.ts";
+import { doctorReport } from "./toolkit/doctor.ts";
 import { capSummary } from "./toolkit/output.ts";
 
-const GROUNDING_INSTRUCTIONS =
-  "When a verb needs a new spec, run `doctor run --session <session> --host <platform>` and ground under references/grounding.md before authoring the spec; after confirming it, ground again before design or plan authoring. Launch explorers on doctor's `utility` entry for this platform; self-ground only when the host has no launch tool or no map survives recovery.";
+/** The host-scoped doctor without a liveness probe, its host block lifted out; a throw becomes a fallback report so the session path still returns. */
+const sessionDoctor = (session: string, host: ProviderKey, deps: EntryDeps) => {
+  try {
+    const { instructions: hostBlock, ...doctor } = doctorReport(
+      session,
+      deps.skillRoot,
+      undefined,
+      host,
+      undefined,
+      deps.sandboxSupported
+    );
+
+    return { doctor, hostBlock };
+  } catch (error) {
+    return {
+      doctor: {
+        ok: false,
+        reason: "fault",
+        error: error instanceof Error ? error.message : String(error),
+        level: "medium",
+        writers: {},
+        utility: {},
+      },
+      hostBlock: undefined,
+    };
+  }
+};
 
 // SECTION: help — prints call table from contracts or one toolkit.md section as raw text; reads no session, config or ledger.
 const printHelp = (heading: string, deps: EntryDeps) => {
@@ -120,6 +148,7 @@ type SessionReply =
       path: string | null;
       reused?: boolean;
       instructions?: string;
+      doctor?: object;
       reason?: string;
       help?: string;
       candidates?: string[];
@@ -273,17 +302,24 @@ export const main = async (
             };
 
       recordHost(session.path, host);
-      const diagnostics = diagnosticInstructions(deps.skillRoot).instructions;
+
+      const { doctor, hostBlock } = sessionDoctor(session.path, host, deps);
+      const complete = `Session ${command.action} complete`;
 
       print({
         ok: true,
-        summary: capSummary(`Session ${command.action} complete`),
+        summary: capSummary(
+          doctor.ok ? complete : `${complete}; doctor ${doctor.reason}`
+        ),
         path: session.path,
         reused: session.reused,
-        instructions:
-          diagnostics === undefined || diagnostics === ""
-            ? GROUNDING_INSTRUCTIONS
-            : `${GROUNDING_INSTRUCTIONS} ${diagnostics}`,
+        instructions: [
+          hostBlock ?? hostInstructions(host, process.platform),
+          diagnosticInstructions(deps.skillRoot).instructions,
+        ]
+          .filter((part) => part !== undefined && part !== "")
+          .join(" "),
+        doctor,
       });
 
       return 0;

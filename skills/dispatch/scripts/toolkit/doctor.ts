@@ -9,10 +9,15 @@ import {
   validateConfig,
 } from "../lib/config.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
-import { launchLine } from "../lib/platform.ts";
+import {
+  AGY_SELF_NOTE,
+  hostInstructions,
+  launchLine,
+} from "../lib/platform.ts";
 import type { ProviderKey } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import {
+  LEVELS,
   normalizeProvider,
   resolveLevel,
   resolveRoster,
@@ -20,9 +25,11 @@ import {
   resolveUtility,
 } from "../policy/roster.ts";
 import type {
+  LevelMap,
   ReadDelegate,
   ResolvedSubagent,
   ResolvedUtility,
+  SubagentEntry,
 } from "../policy/roster.ts";
 import { SPECS, isProviderId } from "../providers/index.ts";
 import { probeProviders } from "../providers/probe.ts";
@@ -46,7 +53,90 @@ const withLaunch = <T extends ResolvedSubagent>(
   launchAs: launchLine(platform, entry.models, entry.effort),
 });
 
-// oxlint-disable-next-line eslint/complexity -- doctor branches per level validity, platform capability table, and integrity drift.
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+// The ledger only supplies the recorded level, so a fold failure falls back to `medium` instead of failing the doctor.
+const readLedgerLevel = (
+  session: string,
+  requested: unknown,
+  fold: Fold | undefined
+) => {
+  if (requested !== undefined) {
+    return { recorded: requested, ledger: { status: "skipped" } } as const;
+  }
+
+  try {
+    return {
+      recorded: latest(fold ?? foldLedger(session), "level")?.data["level"],
+      ledger: { status: "ok" },
+    } as const;
+  } catch (error) {
+    return {
+      recorded: undefined,
+      ledger: { status: "fault", error: errorText(error) },
+      reason:
+        error instanceof ToolError && error.reason === "ledger-corrupt"
+          ? "ledger-corrupt"
+          : "fault",
+    } as const;
+  }
+};
+
+const readIntegrity = (skillRoot: string) => {
+  try {
+    return checkIntegrity(skillRoot);
+  } catch (error) {
+    return { status: "fault", error: errorText(error) } as const;
+  }
+};
+
+/** Writer launch per run level, so the host relaunches after a level re-assessment without another doctor call. */
+const writersPerLevel = (platform: string, levels: LevelMap<SubagentEntry>) =>
+  Object.fromEntries(
+    LEVELS.flatMap((level) => {
+      const entry = resolveLevel(levels, level);
+
+      return entry
+        ? [[level, withLaunch(platform, resolveSubagent(entry))]]
+        : [];
+    })
+  );
+
+/** Pinnable read delegates: a native-only provider serves only its own host. */
+const readDelegateSummary = (
+  table: Readonly<Record<string, ReadDelegate>>,
+  host: ProviderKey | null
+) =>
+  Object.fromEntries(
+    Object.entries(table).flatMap(([key, delegate]) => {
+      const provider = normalizeProvider(key);
+
+      if (host && delegate.nativeSubagentsOnly === true && provider !== host) {
+        return [];
+      }
+
+      const keys = new Set(
+        (delegate.targets ?? []).flatMap((target) => Object.keys(target))
+      );
+
+      return [
+        [
+          provider,
+          {
+            levels: LEVELS.filter((level) => keys.has(level)),
+            targets: delegate.targets?.length ?? 0,
+            sandbox:
+              delegate.sandbox !== false &&
+              isProviderId(provider) &&
+              SPECS[provider].sandbox !== undefined,
+          },
+        ],
+      ];
+    })
+  );
+
+// oxlint-disable-next-line eslint/complexity -- doctor branches per level validity, platform capability table, and the ranked fault reasons.
 const readDoctor = (
   session: string,
   skillRoot: string,
@@ -64,11 +154,9 @@ const readDoctor = (
     );
   }
 
-  const recorded: unknown =
-    requested ?? latest(fold ?? foldLedger(session), "level")?.data["level"];
-
-  const level = isLevel(recorded) ? recorded : "medium";
-  const integrity = checkIntegrity(skillRoot);
+  const ledgerLevel = readLedgerLevel(session, requested, fold);
+  const level = isLevel(ledgerLevel.recorded) ? ledgerLevel.recorded : "medium";
+  const integrity = readIntegrity(skillRoot);
 
   let configPath =
     CONFIG_CANDIDATES.map((name) => path.join(skillRoot, name)).find((file) =>
@@ -78,12 +166,15 @@ const readDoctor = (
   let problems: string[];
   let warnings: string[] = [];
   const writers: Record<string, ResolvedSubagent & { launchAs: string }> = {};
+
+  const writersByLevel: Record<string, ReturnType<typeof writersPerLevel>> = {};
+
   const utility: Record<string, ResolvedUtility & { launchAs: string }> = {};
 
   let sandboxRemoved: string[] = [];
   let writeConcurrency = DEFAULT_WRITE_CONCURRENCY;
 
-  let readDelegates: Readonly<Record<string, ReadDelegate>> = {};
+  let readDelegatesTable: Readonly<Record<string, ReadDelegate>> = {};
 
   try {
     const loaded = loadConfig(skillRoot);
@@ -113,6 +204,11 @@ const readDoctor = (
             )
           )
         );
+
+        if (!host || canonical === host) {
+          // oxlint-disable-next-line typescript/no-unsafe-argument -- writer levels originate from untyped config JSON; resolveLevel tolerates absent levels.
+          writersByLevel[canonical] = writersPerLevel(canonical, levels);
+        }
       }
 
       const utilitySection = loaded.config["utility-subagents"];
@@ -120,7 +216,12 @@ const readDoctor = (
       for (const [platform, entry] of Object.entries(
         resolveUtility(isUtilityTable(utilitySection) ? utilitySection : {})
       )) {
-        utility[platform] = withLaunch(platform, entry);
+        const launch = withLaunch(platform, entry);
+
+        utility[platform] =
+          platform === "agy"
+            ? { ...launch, launchAs: `${launch.launchAs}${AGY_SELF_NOTE}` }
+            : launch;
       }
 
       if (host && !utility[normalizeProvider(host)]) {
@@ -136,27 +237,31 @@ const readDoctor = (
       }
 
       const readSection: unknown = loaded.config["read-delegates"];
-      readDelegates = present(
+      readDelegatesTable = present(
         isReadDelegateTable(readSection) ? readSection : undefined,
         "read-delegates table"
       );
       sandboxRemoved =
         resolveRoster({
           level,
-          readDelegates,
+          readDelegates: readDelegatesTable,
           orchestrator: host ? { platform: host } : null,
           ...(liveness && { liveness }),
           ...(sandboxSupported && { sandboxSupported }),
         }).underfill?.sandboxUnsupported ?? [];
     }
   } catch (error) {
-    problems = [error instanceof Error ? error.message : String(error)];
+    problems = [errorText(error)];
   }
 
   let reason: string | undefined;
 
-  if (integrity.status === "drift") {
+  if (integrity.status === "fault") {
+    reason = "integrity-fault";
+  } else if (integrity.status === "drift") {
     reason = "integrity-drift";
+  } else if ("reason" in ledgerLevel) {
+    ({ reason } = ledgerLevel);
   } else if (problems.length > 0) {
     reason = "config-invalid";
   } else {
@@ -168,15 +273,19 @@ const readDoctor = (
     ...(reason !== undefined && reason !== "" && { reason }),
     host: { platform: host, source: host ? "declared" : "none" },
     integrity,
+    ledger: ledgerLevel.ledger,
     config: { path: configPath, problems, warnings },
     level,
     writers,
     utility,
     sandboxRemoved,
     writeConcurrency,
+    writersByLevel,
+    readDelegates: readDelegateSummary(readDelegatesTable, host),
+    ...(host && { instructions: hostInstructions(host, process.platform) }),
   };
 
-  return { report, readDelegates };
+  return { report, readDelegatesTable };
 };
 
 export const doctorReport = (
@@ -208,7 +317,7 @@ export const doctorReportWithProbe = async (
   fold?: Fold,
   probeDeps?: ProbeDeps
 ) => {
-  const { report, readDelegates } = readDoctor(
+  const { report, readDelegatesTable } = readDoctor(
     session,
     skillRoot,
     requested,
@@ -222,26 +331,30 @@ export const doctorReportWithProbe = async (
     return report;
   }
 
-  const targets = Object.entries(readDelegates).flatMap(([key, delegate]) => {
-    const provider = normalizeProvider(key);
+  const targets = Object.entries(readDelegatesTable).flatMap(
+    ([key, delegate]) => {
+      const provider = normalizeProvider(key);
 
-    return isProviderId(provider)
-      ? [
-          {
-            provider,
-            sandboxRequired:
-              delegate.sandbox !== false &&
-              SPECS[provider].sandbox !== undefined,
-          },
-        ]
-      : [];
-  });
+      return isProviderId(provider)
+        ? [
+            {
+              provider,
+              sandboxRequired:
+                delegate.sandbox !== false &&
+                SPECS[provider].sandbox !== undefined,
+            },
+          ]
+        : [];
+    }
+  );
 
   const probe = await probeProviders(targets, probeDeps);
 
   return {
     ...report,
     ...probe,
-    ...(probe.probeSummary.failed && { ok: false, reason: "probe-failed" }),
+    // A probe failure ranks below every static doctor reason.
+    ...(probe.probeSummary.failed &&
+      report.reason === undefined && { ok: false, reason: "probe-failed" }),
   };
 };

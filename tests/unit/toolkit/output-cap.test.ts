@@ -131,10 +131,10 @@ const sessionFixture = () => {
   };
 };
 
-test("summary byte cap preserves large ask answers review findings and native slots", async () => {
+test("summary byte cap preserves large delegate answers review findings and native slots", async () => {
   const missingReasons: string[] = [];
 
-  for (const scenario of ["ask", "findings", "native"] as const) {
+  for (const scenario of ["delegate", "findings", "native"] as const) {
     const f = sessionFixture();
 
     try {
@@ -199,17 +199,17 @@ test("summary byte cap preserves large ask answers review findings and native sl
       f.script(
         "codex",
         "fixture",
-        scenario === "ask"
+        scenario === "delegate"
           ? answer
           : JSON.stringify({ status: "FINDINGS", findings })
       );
 
       const target = f.artifact(
-        scenario === "ask" ? "question.md" : "work.plan.md",
+        scenario === "delegate" ? "question.md" : "work.plan.md",
         "# Work\n## Work\n日本語\n"
       );
 
-      if (scenario === "ask") {
+      if (scenario === "delegate") {
         f.artifact("work.plan.md", "# Work\n");
       }
 
@@ -246,8 +246,8 @@ test("summary byte cap preserves large ask answers review findings and native sl
       );
 
       const args =
-        scenario === "ask"
-          ? ["ask", "run", target]
+        scenario === "delegate"
+          ? ["delegate", "run", target]
           : ["review", "run", target, "--kind", "plan"];
 
       const host =
@@ -271,7 +271,7 @@ test("summary byte cap preserves large ask answers review findings and native sl
 
       assert.ok((output.path ?? "") !== "");
 
-      if (scenario === "ask") {
+      if (scenario === "delegate") {
         const result = readJson(
           defined(output.path),
           withFields({ answers: listOf(anything) })

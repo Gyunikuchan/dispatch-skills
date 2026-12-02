@@ -1,8 +1,8 @@
 /**
  * Copy to config.jsonc or config.local.jsonc beside this skill. No default is shipped;
  * config.local.jsonc takes priority. Check settings with
- * `node scripts/dispatch.ts doctor run --session <session> --host <platform> [--level <level>]`.
- * `<session>` is the dispatch session folder.
+ * `node scripts/dispatch.ts session init --objective "Check setup" --host <platform>`
+ * and read its `doctor` field.
  *
  * Model references:
  * - claude: https://platform.claude.com/docs/en/models/overview
@@ -31,7 +31,8 @@
       },
     },
   },
-  // Required for ask/review. Keep only providers you use; each target is one voice.
+  // Read tier: level-scaled, read-only reasoning voices. Required for delegate run and reviews.
+  // Keep only providers you use; each target is one voice.
   // Hint: models with higher reasoning effort (e.g. medium+) tends to do better.
   // https://arena.liebig.gg/
   "read-delegates": {
@@ -129,6 +130,7 @@
       ],
     },
   },
+  // Write tier: level-scaled native writers for substantive code and prose edits.
   // Required for each host platform; doctor blocks without it.
   // Hint: scale from fast/mid-tier coding models (low-medium) to your strongest (high-max).
   "write-subagents": {
@@ -158,7 +160,8 @@
       "max": { "model": "gpt-6.1-sol", "effort": "medium" },
     },
   },
-  // Required per host platform; used for explorers and routine tasks (e.g. test cleanup).
+  // Utility tier: cheap, diligent native subagents for exploration, research, verification,
+  // test cleanup and low-risk mechanical edits. Required per host platform; ignores level.
   // The context-limit (in tokens) is a soft limit that encourages nested subagents for larger explorations.
   // Hint: pick a fast, cheap model with at least medium effort.
   "utility-subagents": {

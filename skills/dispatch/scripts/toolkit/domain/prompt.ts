@@ -158,9 +158,9 @@ export const interRoundSection = (info: InterRound, includeAccepted = true) => {
   ].join("\n");
 };
 
-export const askPrompt = (question: string, context: string) =>
+export const delegatePrompt = (question: string, context: string) =>
   [
-    "# Ask",
+    "# Delegate",
     "",
     "### Objective",
     question.trim() || "(empty question)",

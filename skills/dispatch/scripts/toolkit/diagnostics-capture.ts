@@ -196,8 +196,8 @@ const hostStageOf = (
   action: string,
   kind: string | undefined
 ): HostStage => {
-  if (tool === "ask") {
-    return "ask";
+  if (tool === "delegate") {
+    return "delegate";
   }
 
   if (tool === "brief" && action === "verifier") {
@@ -338,7 +338,7 @@ export const observeTool = (
 
     // Reviewer runs launch their delegate with the reviewer role; other runs carry no role on the invocation.
     const invocationRole =
-      action === "run" && (tool === "review" || tool === "ask")
+      action === "run" && (tool === "review" || tool === "delegate")
         ? ("reviewer" as const)
         : undefined;
 

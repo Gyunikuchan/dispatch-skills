@@ -4,7 +4,7 @@
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
-**Turn your coding agent into an end-to-end orchestrator across native subagents and multi-platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer questions and review designs, plans, and code, and native writers build tested changes in isolated worktrees—landing verified code as one local commit, ready to inspect.
+**Turn your coding agent into an end-to-end orchestrator across native subagents and multi-platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer the questions you delegate and review designs, plans, and code, and native writers build tested changes in isolated worktrees—landing verified code as one local commit, ready to inspect.
 
 ## Why dispatch-skills?
 
@@ -24,7 +24,17 @@ Single-agent workflows ask one model to make assumptions, burn its context windo
 
 ## How it works
 
-Every workflow except a quick question (`ask`) starts by grounding the codebase and confirming one **spec**. Large cross-boundary work flows through a **design** and ordered increments; focused changes go straight to a **plan**.
+A bare `/dispatch <request>` runs the **base layer**: your host agent grounds the codebase first, then answers or acts through parallel fresh subagents, with no spec or plan ceremony. Verbs are opt-in. Each work verb starts by grounding the codebase and confirming one **spec**. Large cross-boundary work flows through a **design** and ordered increments; focused changes go straight to a **plan**.
+
+| Tier | Config key | Job |
+| --- | --- | --- |
+| **Utility subagents** | `utility-subagents` | Cheap, diligent grunt work: exploration, research, verification, test cleanup and low-risk mechanical edits |
+| **Write subagents** | `write-subagents` | Substantive code and prose edits, with a model scaled to the run level |
+| **Read delegates** | `read-delegates` | Independent read-only reasoning for reviews and the questions you delegate, scaled to the run level |
+
+Outside `implement`, the base layer gives utility and write subagents separate file paths, no Git write commands, and checks their changes on disk after they return.
+
+Work verbs follow this flow:
 
 ```mermaid
 flowchart TD
@@ -49,18 +59,20 @@ flowchart TD
 ## Quick start
 
 ```text
-/dispatch [level] [(pins)] [ask|design|plan|review|implement|verify]: <argument>
+/dispatch [level] [(pins)] [design|plan|review|implement|verify]: <argument>
 ```
 
-Only the argument is required (default verb: `ask`).
+Only the argument is required. Without a verb, the base layer handles the request.
 
 - **Level** (`low`, `medium`, `high`, `xhigh`, `max`): sets model tiers and review depth. Omit it and Dispatch proposes one.
-- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured providers or target count answer.
+- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured read delegates or how many targets answer.
 
 ```text
-# Ask another model, or every configured model, a focused question
+# Base layer: ground first, then answer with parallel subagents
 /dispatch: Trace discount stacking in src/domain/pricing.ts
-/dispatch (all): Does the cache invalidation flow have a race?
+
+# Delegate a question to one provider with a chosen model and effort
+/dispatch (codex): Delegate to gpt-6.1-terra at max effort: does the cache invalidation flow have a race?
 
 # Write and review a plan
 /dispatch high (claude,agy) plan: Add webhook idempotency
@@ -76,6 +88,8 @@ Only the argument is required (default verb: `ask`).
 # Large change: approve the design, then implement its increments
 /dispatch design: Migrate the billing state machine
 ```
+
+For the delegation example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned provider, or a single configured read delegate; `(all)` with no model asks every configured read delegate at the session level.
 
 > [!NOTE]
 > Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
@@ -96,8 +110,9 @@ Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.j
 
 ```bash
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
-node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --level high
 ```
+
+One `session init` call returns the session path and a `doctor` report: skill integrity, configuration problems, writer models for every level, the `utility` entry and the read delegates. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check provider CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
 
 > [!NOTE]
 >

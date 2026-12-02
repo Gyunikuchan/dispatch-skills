@@ -156,26 +156,20 @@ const toolkitHeadings = () => {
   return map;
 };
 
-const GUIDES = [
-  "ask",
-  "design",
-  "plan",
-  "implement",
-  "review",
-  "verify",
-] as const;
+const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
 
 // SECTION: Manifest completeness and classes
 
 test("path link validation reports missing, stale and bad-anchor destinations for both declaration sources", () => {
   assert.deepEqual(validatePathLinks(readFile), []);
-  const { guide } = MANIFEST.ask;
+  const { guide } = MANIFEST.verify;
   const skill = "SKILL.md";
   const badAnchorSource = "references/providers.md";
   const originalAnchor = "## Native slots";
   assert.ok(readFile(badAnchorSource).includes(originalAnchor));
   const guideText = readFile(guide);
   const skillText = readFile(skill);
+  assert.ok(skillText.includes("## Routing\n"));
   const missing = "references/absent.md";
   const staleGuide = "references/decision-frame.md";
   const staleSkill = "references/decision-frame.md";
@@ -184,7 +178,9 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
     [guide, guideText.replaceAll("](../decision-frame.md)", "](../absent.md)")],
     [
       skill,
-      skillText.replaceAll(`](${staleSkill})`, "](<references/./absent.md>)"),
+      skillText
+        .replaceAll(`](${staleSkill})`, "](<references/./absent.md>)")
+        .replace("## Routing\n", "## Renamed routing\n"),
     ],
     [
       badAnchorSource,
@@ -196,9 +192,9 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
     (file) => edited.get(file) ?? readFile(file)
   );
 
-  for (const [source, stale] of [
-    [guide, staleGuide],
-    [skill, staleSkill],
+  for (const [source, stale, badAnchor] of [
+    [guide, staleGuide, "SKILL.md#routing"],
+    [skill, staleSkill, "references/providers.md#native-slots"],
   ] as const) {
     assert.ok(
       errors.includes(`${source}: undeclared link ${missing}`),
@@ -213,9 +209,7 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
       errors.join("\n")
     );
     assert.ok(
-      errors.includes(
-        `${source}: invalid link anchor references/providers.md#native-slots`
-      ),
+      errors.includes(`${source}: invalid link anchor ${badAnchor}`),
       errors.join("\n")
     );
   }
@@ -223,7 +217,7 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
 
 test("path link classes follow the step text and the stated conditions", () => {
   const [wrapped] = guideOccurrences(
-    "ask",
+    "design",
     "Earlier condition. When the branch applies,\nread [guidance](../grounding.md)."
   );
 
@@ -233,7 +227,7 @@ test("path link classes follow the step text and the stated conditions", () => {
   );
 
   const [first, second] = guideOccurrences(
-    "ask",
+    "design",
     "Read [routing](../../SKILL.md#routing); read [guidance](../grounding.md) only when needed."
   );
 
@@ -781,7 +775,7 @@ const showIncompleteCommit = (args: string[]) => {
 
   const rel = defined(defined(args[1]).split(":skills/dispatch/")[1]);
 
-  if (rel === "references/verbs/ask.md") {
+  if (rel === "references/verbs/verify.md") {
     throw new Error("absent file");
   }
 
@@ -830,15 +824,15 @@ test("path bytes measures a commit through git show", () => {
   };
 
   assert.equal(main(["--at", "fake"], showCommit, undefined, capture), 0);
-  assert.match(output, /ask distinct:/u);
+  assert.match(output, /verify distinct:/u);
   output = "";
   assert.equal(
     main(["--at", "fake"], showIncompleteCommit, undefined, capture),
     0
   );
-  assert.match(output, /ask: missing absent file/u);
+  assert.match(output, /verify: missing absent file/u);
   assert.match(output, /plan: missing .*no section/u);
-  assert.doesNotMatch(output, /ask distinct:|plan distinct:/u);
+  assert.doesNotMatch(output, /verify distinct:|plan distinct:/u);
   assert.match(output, /review distinct:/u);
 });
 
@@ -949,7 +943,7 @@ const PACK_LABELS = [
   "review prompt (code)",
   "review prompt (plan)",
   "review prompt (design)",
-  "ask prompt",
+  "delegate prompt",
 ];
 
 const rowFor = (rows: PackRow[], label: string) =>
@@ -1014,7 +1008,7 @@ test("report renders every actor pack through its renderer", async () => {
     ["review prompt (code)", [PACK_FIXTURE.review.taskSummary]],
     ["review prompt (plan)", [PACK_FIXTURE.planFile]],
     ["review prompt (design)", [PACK_FIXTURE.designFile]],
-    ["ask prompt", ["# Ask", PACK_FIXTURE.ask.question]],
+    ["delegate prompt", ["# Delegate", PACK_FIXTURE.delegate.question]],
   ];
 
   for (const [label, wanted] of markers) {
@@ -1381,56 +1375,51 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
 // NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
 // NOTE: Diagnostics findings (T1-T5) reset design, verify and implement to the integrated-tree reading, as in `BASELINE`: the T4 `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B, verify by 114 B and implement by 187 B, each within the 200 B allowance over the prior reading.
+// NOTE: The layered-base increment resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the per-file deltas.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
-  ask: {
-    distinct: 30_462,
-    workload: 30_462,
-    editableDistinct: 29_699,
-    editableWorkload: 29_699,
-  },
   design: {
-    distinct: 87_218,
-    workload: 87_218,
-    editableDistinct: 73_259,
-    editableWorkload: 73_259,
+    distinct: 87_850,
+    workload: 87_850,
+    editableDistinct: 73_834,
+    editableWorkload: 73_834,
   },
   review: {
-    distinct: 56_439,
-    workload: 56_439,
-    editableDistinct: 34_919,
-    editableWorkload: 34_919,
+    distinct: 57_023,
+    workload: 57_023,
+    editableDistinct: 35_465,
+    editableWorkload: 35_465,
   },
   verify: {
-    distinct: 33_103,
-    workload: 33_103,
-    editableDistinct: 29_497,
-    editableWorkload: 29_497,
+    distinct: 33_687,
+    workload: 33_687,
+    editableDistinct: 30_043,
+    editableWorkload: 30_043,
   },
   plan: {
-    distinct: 76_541,
-    workload: 76_541,
-    editableDistinct: 57_838,
-    editableWorkload: 57_838,
+    distinct: 77_144,
+    workload: 77_144,
+    editableDistinct: 58_384,
+    editableWorkload: 58_384,
   },
   implement: {
-    distinct: 85_597,
-    workload: 85_597,
-    editableDistinct: 67_470,
-    editableWorkload: 67_470,
+    distinct: 86_200,
+    workload: 86_200,
+    editableDistinct: 68_016,
+    editableWorkload: 68_016,
   },
 };
 
 // NOTE: the df19113a gated figures; the I05 reset may raise each by at most 200 B over them.
+// NOTE: The layered-base increment raises each figure by its measured excess over the old figure + 200 B; new base-layer rules alone cause it (workload/editable): design +321/+264, review +200/+162, verify +314/+276, plan +219/+162, implement +406/+349. Per path, `SKILL.md` +603/+603 (base orchestrator layer, the verb-guide line scoped to the requested verb (review fix R2-F001, +11/+11), one-call session entry with the `doctor.ok` stop and level re-assessment, the three tiers in the routing tables, the merged delegation principles and scoped base writes; net of the retired verb, host list and host-branch cuts), toolkit call table -57/-57, `spec-stage.md` run level +57/0 (design, plan, implement) or +38/0 (review, verify) for the post-grounding re-assessment and `verbs/design.md` +29/+29 (design only) for the session-`instructions` pointer.
 const PRIOR_READING: Record<
   PathName,
   Pick<Figures, "workload" | "editableWorkload">
 > = {
-  ask: { workload: 30_646, editableWorkload: 29_883 },
-  design: { workload: 87_329, editableWorkload: 73_370 },
-  review: { workload: 56_623, editableWorkload: 35_103 },
-  verify: { workload: 33_173, editableWorkload: 29_567 },
-  plan: { workload: 76_725, editableWorkload: 58_022 },
-  implement: { workload: 85_594, editableWorkload: 67_467 },
+  design: { workload: 87_650, editableWorkload: 73_634 },
+  review: { workload: 56_823, editableWorkload: 35_265 },
+  verify: { workload: 33_487, editableWorkload: 29_843 },
+  plan: { workload: 76_944, editableWorkload: 58_184 },
+  implement: { workload: 86_000, editableWorkload: 67_816 },
 };
 
 test("combined actions grow no verb", () => {

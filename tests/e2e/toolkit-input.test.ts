@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
 import {
   currentHashes,
   foldLedger,
@@ -921,7 +921,7 @@ describe("CLI payload matrix and shell quoting", () => {
     }
   });
 
-  test("ask run accepts file, stdin -, inline --text, and rejects conflicts", async () => {
+  test("delegate run accepts file, stdin -, inline --text, and rejects conflicts", async () => {
     const f = fixture({
       responses: [
         { text: "answer from file" },
@@ -935,7 +935,7 @@ describe("CLI payload matrix and shell quoting", () => {
         "session",
         "init",
         "--objective",
-        "Ask payload matrix",
+        "Delegate payload matrix",
         "--host",
         "codex",
       ]).done;
@@ -968,7 +968,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
       const fileRes = runCli(
         [
-          "ask",
+          "delegate",
           "run",
           qFile,
           "--session",
@@ -984,18 +984,19 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(fileRes.exit, 0, "file");
       assert.equal(fileRes.output.ok, true, "file");
 
-      const fileDigest = crypto
-        .createHash("sha256")
-        .update("Question via file")
-        .digest("hex")
-        .slice(0, 16);
+      const fileDigest = delegateStateKey({
+        host: "codex",
+        question: "Question via file",
+        level: "low",
+        pins: null,
+      });
 
       assert.equal(
         fs.existsSync(
           path.join(
             session,
             ".state",
-            "asks",
+            "delegates",
             fileDigest,
             "attempt-1",
             "answers.json"
@@ -1007,7 +1008,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
       const stdinRes = runCli(
         [
-          "ask",
+          "delegate",
           "run",
           "-",
           "--session",
@@ -1023,18 +1024,19 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(stdinRes.exit, 0, "stdin");
       assert.equal(stdinRes.output.ok, true, "stdin");
 
-      const stdinDigest = crypto
-        .createHash("sha256")
-        .update("Question via stdin")
-        .digest("hex")
-        .slice(0, 16);
+      const stdinDigest = delegateStateKey({
+        host: "codex",
+        question: "Question via stdin",
+        level: "low",
+        pins: null,
+      });
 
       assert.equal(
         fs.existsSync(
           path.join(
             session,
             ".state",
-            "asks",
+            "delegates",
             stdinDigest,
             "attempt-1",
             "answers.json"
@@ -1046,7 +1048,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
       const inlineRes = runCli(
         [
-          "ask",
+          "delegate",
           "run",
           "--text",
           "Question via inline",
@@ -1063,18 +1065,19 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(inlineRes.exit, 0, "inline");
       assert.equal(inlineRes.output.ok, true, "inline");
 
-      const inlineDigest = crypto
-        .createHash("sha256")
-        .update("Question via inline")
-        .digest("hex")
-        .slice(0, 16);
+      const inlineDigest = delegateStateKey({
+        host: "codex",
+        question: "Question via inline",
+        level: "low",
+        pins: null,
+      });
 
       assert.equal(
         fs.existsSync(
           path.join(
             session,
             ".state",
-            "asks",
+            "delegates",
             inlineDigest,
             "attempt-1",
             "answers.json"
@@ -1086,7 +1089,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
       const conflict = runCli(
         [
-          "ask",
+          "delegate",
           "run",
           qFile,
           "--text",
@@ -1171,7 +1174,7 @@ describe("CLI payload matrix and shell quoting", () => {
         );
         assert.equal(r.git(["log", "-1", "--format=%B"]).trim(), utf8Msg);
 
-        // 2. PowerShell inline quoting for --text (ask run) and --json (lint run) with spaces and quotes
+        // 2. PowerShell inline quoting for --text (delegate run) and --json (lint run) with spaces and quotes
         const initRes = await f.launch([
           "session",
           "init",
@@ -1199,12 +1202,12 @@ describe("CLI payload matrix and shell quoting", () => {
 
         const inlineQuestion = 'Quote "check" & path/to/file?';
 
-        const psAsk = `& '${process.execPath.replaceAll("'", "''")}' '${f.entry.replaceAll("'", "''")}' ask run --text 'Quote \\"check\\" & path/to/file?' --session '${session.replaceAll("'", "''")}' --host codex --level low`;
+        const psDelegate = `& '${process.execPath.replaceAll("'", "''")}' '${f.entry.replaceAll("'", "''")}' delegate run --text 'Quote \\"check\\" & path/to/file?' --session '${session.replaceAll("'", "''")}' --host codex --level low`;
 
-        // NOTE: PowerShell 5.1 passes backslashed double-quotes safely to native executables; assert exact sha256 oracle.
-        const askOut = spawnSync(
+        // NOTE: PowerShell 5.1 passes backslashed double-quotes safely to native executables; assert the exact state key of the question.
+        const delegateOut = spawnSync(
           "powershell.exe",
-          ["-NoProfile", "-Command", psAsk],
+          ["-NoProfile", "-Command", psDelegate],
           {
             cwd: f.repo,
             env,
@@ -1214,24 +1217,25 @@ describe("CLI payload matrix and shell quoting", () => {
         );
 
         assert.equal(
-          askOut.status,
+          delegateOut.status,
           0,
-          defined(askOut.stderr ?? askOut.stdout, "ps output")
+          defined(delegateOut.stderr ?? delegateOut.stdout, "ps output")
         );
 
-        const askDigest = crypto
-          .createHash("sha256")
-          .update(inlineQuestion)
-          .digest("hex")
-          .slice(0, 16);
+        const delegateDigest = delegateStateKey({
+          host: "codex",
+          question: inlineQuestion,
+          level: "low",
+          pins: null,
+        });
 
         assert.equal(
           fs.existsSync(
             path.join(
               session,
               ".state",
-              "asks",
-              askDigest,
+              "delegates",
+              delegateDigest,
               "attempt-1",
               "answers.json"
             )

@@ -12,9 +12,9 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | --- | --- | --- |
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
 | `write-concurrency` | Optional | Maximum number of active task writers and lane verifiers in one wave; defaults to `5` |
-| `read-delegates` | Questions and reviews | Provider targets and their model choices |
-| `write-subagents` | Required per platform in use | Native writer models available to each host platform |
-| `utility-subagents` | Required per platform in use | One native entry per platform for explorer and utility subagents, with `context-limit` (tokens) |
+| `read-delegates` | `delegate run` and reviews | Read tier: provider targets and their model choices per level |
+| `write-subagents` | Required per platform in use | Write tier: native writer models per level for each host platform |
+| `utility-subagents` | Required per platform in use | Utility tier: one native entry per platform for explorer and utility subagents, with `context-limit` (tokens) |
 | `phases` | Optional | Review target counts, rounds, and provider filters |
 | `read-commands` | Optional | Host read commands, such as a code-index query, that read delegates may run |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
@@ -54,7 +54,7 @@ Levels are routing presets: `low`, `medium`, `high`, `xhigh`, and `max`. The lev
 
 - **Explicit vs. proposed level:** An explicit level stays in force. Otherwise, Dispatch proposes a level with a reason after it authors and lints a plan or design, then records it before the first review. That review uses the recorded level; you confirm the proposal with artifact approval after review.
 - **Design runs & raises:** For a design, record the level before design review and carry it to its increment plans. Review or implementation may raise the level up to `high` and record the change when they find more complexity; the level never decreases mid-run.
-- **Opt-in & defaults:** `xhigh` and `max` require your explicit choice. `ask` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`. A level selects your configured routing preset; it does not guarantee a fixed number of models or review rounds.
+- **Opt-in & defaults:** `xhigh` and `max` require your explicit choice. `delegate run` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`. A level selects your configured routing preset; it does not guarantee a fixed number of models or review rounds.
 
 Pins affect one invocation:
 
@@ -78,18 +78,29 @@ From the Dispatch skill folder, run:
 
 ```bash
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
-node scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --level high
 ```
 
-Every tool returns JSON with `ok`, `summary` and a result `path`. Read the result file even when the exit code is zero. Doctor checks skill integrity and configuration, resolves writer models at the selected level, and reports the `utility` entry per platform with its `contextLimit`.
+One `session init` call prints the session `path`, the host `instructions` and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its writers, `utility` entry and read delegates from that report.
 
-If doctor blocks with `config-invalid`, check that `write-subagents` and `utility-subagents` include the host platform. A read delegate is not a substitute for a native writer. A review or ask voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
+| `doctor` field | What it shows |
+| --- | --- |
+| `ok`, `reason` | Whether the setup is usable; `reason` names the highest-ranked problem when `ok` is false |
+| `integrity`, `ledger` | Skill file integrity and whether the session ledger reads cleanly |
+| `config` | Active configuration path, `problems` and `warnings` |
+| `level` | Session level (`medium` until a level is recorded) |
+| `writers`, `writersByLevel` | Host writer launch at the session level and at every level |
+| `utility` | Host `utility-subagents` entry with `contextLimit` and `launchAs` |
+| `readDelegates` | Each pinnable read delegate: configured levels, target count and sandbox |
+
+When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check writer models at one level, or with `--probe` to check providers live. Every tool returns JSON with `ok`, `summary` and a result `path`; read the result file even when the exit code is zero.
+
+If doctor blocks with `config-invalid`, check that `write-subagents` and `utility-subagents` include the host platform. A read delegate is not a substitute for a native writer. A review or delegate voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
 
 ### Check providers live
 
 Add `--probe` to the doctor command to check CLI launch and supported runtime capabilities for configured `read-delegates`, including the host when configured. OpenCode checks standalone configuration, agent discovery, and bubblewrap on Linux when available. Authentication for Claude, Codex, Copilot, and Antigravity is `unprobeable`. Dispatch keeps probe subprocess output in memory. Provider CLIs can still write their own caches.
 
-If doctor returns `probe-failed`, read each failed provider's `failureCategory` and `remediation` in the result file.
+Whenever `probeSummary.failed` is above 0, read each failed provider's `failureCategory` and `remediation` in the result file, whatever the `reason`: a higher-ranked problem can hide `probe-failed`.
 
 | Failure category | Action |
 | --- | --- |

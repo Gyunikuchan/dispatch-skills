@@ -686,7 +686,7 @@ describe("toolkit CLI contract", () => {
 
       for (const args of [
         [
-          "ask",
+          "delegate",
           "run",
           q,
           "--session",
@@ -745,14 +745,14 @@ describe("toolkit CLI contract", () => {
       f.cleanup();
     }
   });
-  test("pins flag is accepted on ask run and review run and rejected on other actions", async () => {
+  test("pins flag is accepted on delegate run and review run and rejected on other actions", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
       const q = f.artifact("q.md", "why");
 
       for (const action of [
-        ["ask", "run", q],
+        ["delegate", "run", q],
         ["review", "run", "worktree"],
       ]) {
         f.lines.length = 0;
@@ -807,6 +807,44 @@ describe("toolkit CLI contract", () => {
         1
       );
       assert.equal(f.output().reason, "invalid-input");
+    } finally {
+      f.cleanup();
+    }
+  });
+  test("model and effort overrides are refused outside delegate run", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      for (const flag of ["--model", "--effort"]) {
+        f.lines.length = 0;
+        assert.equal(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+          await main(
+            [
+              "review",
+              "run",
+              "worktree",
+              "--session",
+              f.session,
+              "--host",
+              "codex",
+              flag,
+              "m",
+            ],
+            f.deps
+          ),
+          1,
+          flag
+        );
+        assert.deepEqual(
+          { reason: f.output().reason, summary: f.output().summary },
+          {
+            reason: "invalid-input",
+            summary: `${flag} is only for delegate run`,
+          },
+          flag
+        );
+      }
     } finally {
       f.cleanup();
     }
@@ -899,7 +937,7 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
     const cases: string[][] = [
       ["doctor", "run"],
       ["review", "run", q, "--kind", "plan"],
-      ["ask", "run", q],
+      ["delegate", "run", q],
       ["brief", "render", "T1"],
       ["brief", "explorer", values],
       ["brief", "test-cleanup", cleanupValues],

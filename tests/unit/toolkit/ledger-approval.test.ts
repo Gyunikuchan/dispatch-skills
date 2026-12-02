@@ -122,7 +122,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       const hostSensitive =
         (args[0] === "doctor" && args[1] === "run") ||
         (args[0] === "review" && args[1] === "run") ||
-        (args[0] === "ask" && args[1] === "run") ||
+        (args[0] === "delegate" && args[1] === "run") ||
         (args[0] === "brief" &&
           (args[1] === "render" ||
             args[1] === "explorer" ||

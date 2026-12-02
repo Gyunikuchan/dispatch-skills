@@ -1151,7 +1151,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await observer.deps.delegate(

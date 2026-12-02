@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
 import { normalizeProvider } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type { ReadDelegate } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecord,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   anything,
@@ -33,7 +37,7 @@ const answerCheck = withFields({
   text,
 });
 
-const askValueCheck = withFields({
+const delegateValueCheck = withFields({
   answers: optional(listOf(answerCheck)),
   failed: optional(listOf(withFields({ cls: text }))),
   cliWave: optional(text),
@@ -122,7 +126,7 @@ const fixture = (native = false) => {
     }
 
     const exit = await main(
-      ["ask", "run", question, "--session", f.session, ...args],
+      ["delegate", "run", question, "--session", f.session, ...args],
       f.deps
     );
 
@@ -137,7 +141,7 @@ const fixture = (native = false) => {
       exit,
       output,
       get value() {
-        return narrow(raw, askValueCheck);
+        return narrow(raw, delegateValueCheck);
       },
     };
   };
@@ -145,7 +149,7 @@ const fixture = (native = false) => {
   return { ...f, question, call };
 };
 
-test("ask run returns sanitized source answers and launches a new completed attempt", async () => {
+test("delegate run returns sanitized source answers and launches a new completed attempt", async () => {
   const f = fixture();
 
   try {
@@ -169,7 +173,7 @@ test("ask run returns sanitized source answers and launches a new completed atte
         text: "Useful answer &lt;!--visible--&gt;",
       },
     ]);
-    assert.match(first.output.summary, /^ask: 1 answers, 0 failed$/u);
+    assert.match(first.output.summary, /^delegate: 1 answers, 0 failed$/u);
     const callResult = await f.call();
 
     assert.equal(callResult.exit, 0);
@@ -186,7 +190,7 @@ test("ask run returns sanitized source answers and launches a new completed atte
   }
 });
 
-test("ask run launches without stableBriefPath and spills beside the slot log", async () => {
+test("delegate run launches without stableBriefPath and spills beside the slot log", async () => {
   const f = fixture();
 
   try {
@@ -201,13 +205,10 @@ test("ask run launches without stableBriefPath and spills beside the slot log", 
   }
 });
 
-test("ask run refuses missing input and unapproved high levels before launch", async () => {
+test("delegate run refuses missing input before launch", async () => {
   const f = fixture();
 
   try {
-    const unapproved = await f.call("--level", "xhigh");
-    assert.equal(unapproved.output.reason, "level-unapproved");
-    assert.equal(unapproved.exit, 4);
     fs.unlinkSync(f.question);
     const missing = await f.call();
     assert.equal(missing.exit, 1);
@@ -218,7 +219,7 @@ test("ask run refuses missing input and unapproved high levels before launch", a
   }
 });
 
-test("ask run exposes provider failures and retries the unfinished attempt", async () => {
+test("delegate run exposes provider failures and retries the unfinished attempt", async () => {
   const f = fixture();
 
   try {
@@ -229,7 +230,7 @@ test("ask run exposes provider failures and retries the unfinished attempt", asy
     });
     const failed = await f.call();
     assert.equal(failed.exit, 2);
-    assert.equal(failed.output.reason, "ask-failed");
+    assert.equal(failed.output.reason, "delegate-failed");
     assert.equal(failed.value.failed?.[0]?.cls, "auth");
     f.script("codex", "answer", "recovered");
     const callResult2 = await f.call();
@@ -241,7 +242,7 @@ test("ask run exposes provider failures and retries the unfinished attempt", asy
   }
 });
 
-test("ask run holds an exclusive claim while a delegate is active", async () => {
+test("delegate run holds an exclusive claim while a delegate is active", async () => {
   const f = fixture();
 
   try {
@@ -271,7 +272,15 @@ test("ask run holds an exclusive claim while a delegate is active", async () => 
     f.deps.isAlive = () => true;
 
     const first = main(
-      ["ask", "run", f.question, "--session", f.session, "--host", "opencode"],
+      [
+        "delegate",
+        "run",
+        f.question,
+        "--session",
+        f.session,
+        "--host",
+        "opencode",
+      ],
       {
         ...f.deps,
         stdout: () => {},
@@ -296,7 +305,7 @@ test("ask run holds an exclusive claim while a delegate is active", async () => 
   }
 });
 
-test("ask run promotes native replies before publishing answers", async () => {
+test("delegate run promotes native replies before publishing answers", async () => {
   const f = fixture(true);
 
   try {
@@ -346,7 +355,7 @@ test("ask run promotes native replies before publishing answers", async () => {
   }
 });
 
-test("ask run consumes a native-first-only roster after one launch call", async () => {
+test("delegate run consumes a native-first-only roster after one launch call", async () => {
   const f = fixture();
 
   try {
@@ -356,7 +365,6 @@ test("ask run consumes a native-first-only roster after one launch call", async 
         "read-delegates": {
           claude: { targets: [{ medium: { model: "target" } }] },
         },
-        phases: { ask: { targets: { medium: 1 } } },
       })
     );
     f.deps.orchestrator = { platform: "claude", model: null };
@@ -381,7 +389,7 @@ test("ask run consumes a native-first-only roster after one launch call", async 
   }
 });
 
-test("ask run follows native-first launch wave consume order with a cli slot", async () => {
+test("delegate run follows native-first launch wave consume order with a cli slot", async () => {
   const f = fixture();
 
   try {
@@ -392,7 +400,6 @@ test("ask run follows native-first launch wave consume order with a cli slot", a
           claude: { targets: [{ medium: { model: "target" } }] },
           agy: { targets: [{ medium: { model: "answer" } }] },
         },
-        phases: { ask: { targets: { medium: 2 } } },
       })
     );
     f.deps.orchestrator = { platform: "claude", model: null };
@@ -427,7 +434,7 @@ test("ask run follows native-first launch wave consume order with a cli slot", a
   }
 });
 
-test("ask run attributes reserve and cross-provider native answers to their actual responder", async () => {
+test("delegate run attributes reserve and cross-provider native answers to their actual responder", async () => {
   for (const native of [false, true]) {
     const f = fixture();
 
@@ -446,7 +453,6 @@ test("ask run attributes reserve and cross-provider native answers to their actu
                 }
               : { copilot: { targets: [{ medium: { model: "reserve" } }] } }),
           },
-          phases: { ask: { targets: { medium: 1 } } },
         })
       );
       f.script("claude", "target", {
@@ -527,7 +533,7 @@ const nativeExclusionFixture = () => {
   return f;
 };
 
-test("ask summary reports underfill for native-only providers excluded for another host", async () => {
+test("delegate summary reports underfill for native-only providers excluded for another host", async () => {
   const f = nativeExclusionFixture();
 
   try {
@@ -542,7 +548,7 @@ test("ask summary reports underfill for native-only providers excluded for anoth
     });
     assert.equal(
       result.output.summary,
-      "ask: 1 answers, 0 failed; underfill 1/1 targets, host claude, excluded native-only: copilot"
+      "delegate: 1 answers, 0 failed; underfill 1/1 targets, host claude, excluded native-only: copilot"
     );
 
     fs.writeFileSync(
@@ -561,7 +567,7 @@ test("ask summary reports underfill for native-only providers excluded for anoth
     assert.equal(refused.output.reason, "invalid-input");
     assert.equal(
       refused.output.summary,
-      "ask requires a read delegate; underfill 0/1 targets, host claude, excluded native-only: copilot"
+      "delegate run requires a read delegate; underfill 0/1 targets, host claude, excluded native-only: copilot"
     );
   } finally {
     f.cleanup();
@@ -582,7 +588,6 @@ test("host native failures persist reports in failed saves", async () => {
               "read-delegates": {
                 claude: { targets: [{ medium: { model: "target" } }] },
               },
-              phases: { ask: { targets: { medium: 1 } } },
             })
           );
           f.deps.orchestrator = { platform: "claude", model: null };
@@ -597,7 +602,7 @@ test("host native failures persist reports in failed saves", async () => {
           );
           const done = await f.call();
           assert.equal(done.exit, 2);
-          assert.equal(done.output.reason, "ask-failed");
+          assert.equal(done.output.reason, "delegate-failed");
           assert.equal(done.value.failed?.[0]?.cls, "blocked");
           assert.equal((done.value.answers ?? []).length, 0);
           assert.ok(fs.existsSync(`${replyPath}.invalid-1`));
@@ -620,7 +625,6 @@ test("host native failures persist reports in failed saves", async () => {
                 claude: { targets: [{ medium: { model: "target" } }] },
                 codex: { targets: [{ medium: { model: "reserve" } }] },
               },
-              phases: { ask: { targets: { medium: 1 } } },
             })
           );
           f.deps.orchestrator = { platform: "codex", model: null };
@@ -647,7 +651,7 @@ test("host native failures persist reports in failed saves", async () => {
           );
 
           assert.equal(done.exit, 2, JSON.stringify(done.output));
-          assert.equal(done.output.reason, "ask-failed");
+          assert.equal(done.output.reason, "delegate-failed");
           assert.ok(f.launches.some((launch) => launch.provider === "claude"));
           assert.ok(!f.launches.some((launch) => launch.provider === "codex"));
         } finally {
@@ -667,7 +671,6 @@ test("host native failures persist reports in failed saves", async () => {
               "read-delegates": {
                 claude: { targets: [{ medium: { model: "target" } }] },
               },
-              phases: { ask: { targets: { medium: 1 } } },
             })
           );
           f.deps.orchestrator = { platform: "claude", model: null };
@@ -683,7 +686,7 @@ test("host native failures persist reports in failed saves", async () => {
           const { attempt } = pending;
           const done = await f.call("--native-failed", `${attempt}=voice gone`);
           assert.equal(done.exit, 2);
-          assert.equal(done.output.reason, "ask-failed");
+          assert.equal(done.output.reason, "delegate-failed");
           assert.ok(
             !JSON.stringify(done.value.answers ?? []).includes("partial")
           );
@@ -710,7 +713,6 @@ test("host native failures persist reports in failed saves", async () => {
                   targets: [{ medium: { model: "reserve" } }],
                 },
               },
-              phases: { ask: { targets: { medium: 1 } } },
             })
           );
           f.deps.orchestrator = { platform: "codex", model: null };
@@ -739,7 +741,7 @@ test("host native failures persist reports in failed saves", async () => {
             `${attempt}=BLOCKED: host reserve denied`
           );
 
-          assert.equal(reported.output.reason, "ask-failed");
+          assert.equal(reported.output.reason, "delegate-failed");
           assert.equal(reported.value.failed?.[0]?.cls, "blocked");
           const nativeEvents = events.filter(nativeEventCheck);
 
@@ -785,10 +787,10 @@ test("host native failures persist reports in failed saves", async () => {
   }
 });
 
-test("host changes and deferred waves reconcile saved state", async () => {
+test("host changes start a new state key and deferred waves reconcile saved state", async () => {
   const cases: { name: string; run: () => Promise<void> }[] = [
     {
-      name: "falls back to cli when the host changes",
+      name: "a host change runs the cli under its own state key",
       run: async () => {
         const f = fixture();
 
@@ -799,7 +801,6 @@ test("host changes and deferred waves reconcile saved state", async () => {
               "read-delegates": {
                 claude: { targets: [{ medium: { model: "target" } }] },
               },
-              phases: { ask: { targets: { medium: 1 } } },
             })
           );
           f.deps.orchestrator = { platform: "claude", model: null };
@@ -818,7 +819,15 @@ test("host changes and deferred waves reconcile saved state", async () => {
           assert.equal(done.exit, 0);
           assert.equal(done.value.answers?.length, 1);
           assert.equal(done.value.answers?.[0]?.text, "Fallback answer");
-          assert.ok(fs.existsSync(`${replyPath}.invalid-1`));
+          // The native reply belongs to the claude-host key and stays unread.
+          assert.equal(
+            fs.readFileSync(defined(replyPath), "utf-8"),
+            "Native answer"
+          );
+          assert.equal(
+            fs.readdirSync(path.join(f.session, ".state", "delegates")).length,
+            2
+          );
         } finally {
           f.cleanup();
         }
@@ -838,7 +847,6 @@ test("host changes and deferred waves reconcile saved state", async () => {
                   claude: { targets: [{ medium: { model: "target" } }] },
                   agy: { targets: [{ medium: { model: "answer" } }] },
                 },
-                phases: { ask: { targets: { medium: 2 } } },
               })
             );
             f.deps.orchestrator = { platform: "claude", model: null };
@@ -850,16 +858,17 @@ test("host changes and deferred waves reconcile saved state", async () => {
 
             // A saved done orphan plus an unsaved cli target: the launch holds no
             // launchable native, so the deferred wave reconciles both at once.
-            const digest = crypto
-              .createHash("sha256")
-              .update(fs.readFileSync(f.question, "utf-8"))
-              .digest("hex")
-              .slice(0, 16);
+            const digest = delegateStateKey({
+              host: "claude",
+              question: fs.readFileSync(f.question, "utf-8"),
+              level: "medium",
+              pins: null,
+            });
 
             const dir = path.join(
               f.session,
               ".state",
-              "asks",
+              "delegates",
               digest,
               "attempt-1"
             );
@@ -928,66 +937,6 @@ test("host changes and deferred waves reconcile saved state", async () => {
         }
       },
     },
-    {
-      name: "saved reserve attempt reconciles after host change",
-      run: async () => {
-        const f = fixture();
-
-        try {
-          fs.writeFileSync(
-            path.join(f.deps.skillRoot, "config.jsonc"),
-            JSON.stringify({
-              "read-delegates": {
-                claude: { targets: [{ medium: { model: "target" } }] },
-                codex: { targets: [{ medium: { model: "reserve" } }] },
-              },
-              phases: { ask: { targets: { medium: 1 } } },
-            })
-          );
-          f.deps.orchestrator = { platform: "codex", model: null };
-          f.deps.liveness = { claude: true, codex: true };
-          f.script("claude", "target", {
-            status: "fail",
-            cls: "not-found",
-            detail: "unavailable",
-          });
-          const launched = await f.call();
-          assert.equal(launched.output.reason, "native-pending");
-          const attempt = launched.value.native?.[0]?.attempt;
-          assert.ok((attempt ?? "").length > 0);
-          assert.ok(
-            defined(attempt).startsWith("codex[0]#"),
-            JSON.stringify(launched.value.native)
-          );
-          // The session moves to the claude host: codex becomes the target, claude
-          // the reserve, and the saved codex attempt under claude[0] reconciles
-          // through its physical cli instead of dropping with its report.
-          f.deps.orchestrator = { platform: "claude", model: null };
-          f.script("codex", "reserve", "Reserve answer");
-          const done = await f.call("--native-failed", `${attempt}=voice gone`);
-          assert.equal(done.exit, 0, JSON.stringify(done.output));
-          assert.equal(
-            done.value.answers?.length,
-            2,
-            `the saved attempt reconciles beside the recomputed target: ${JSON.stringify(done.value.answers)}`
-          );
-
-          const reconciled = done.value.answers?.find(
-            (answer) => answer.slot === "claude[0]"
-          );
-
-          assert.equal(reconciled?.text, "Reserve answer");
-          assert.equal(reconciled?.responder?.provider, "codex");
-          assert.equal(
-            done.value.ignoredFailureReports,
-            undefined,
-            `the matching report is consumed, not ignored: ${JSON.stringify(done.value)}`
-          );
-        } finally {
-          f.cleanup();
-        }
-      },
-    },
   ];
 
   for (const item of cases) {
@@ -996,7 +945,7 @@ test("host changes and deferred waves reconcile saved state", async () => {
   }
 });
 
-test("ask diagnostics name the reserve voice on invalid and completed native replies", async () => {
+test("delegate diagnostics name the reserve voice on invalid and completed native replies", async () => {
   const f = fixture();
 
   try {
@@ -1010,7 +959,6 @@ test("ask diagnostics name the reserve voice on invalid and completed native rep
             targets: [{ medium: { model: ["first-alias", "second-alias"] } }],
           },
         },
-        phases: { ask: { targets: { medium: 1 } } },
       })
     );
     f.deps.orchestrator = { platform: "codex", model: null };
@@ -1080,7 +1028,7 @@ test("ask diagnostics name the reserve voice on invalid and completed native rep
   }
 });
 
-test("ask run honors pins for all, count, and provider selection and rejects invalid pins", async () => {
+test("delegate run honors pins for all, count, and provider selection and rejects invalid pins", async () => {
   const f = fixture();
 
   try {
@@ -1092,7 +1040,6 @@ test("ask run honors pins for all, count, and provider selection and rejects inv
           codex: { targets: [{ medium: { model: "x" } }] },
           agy: { targets: [{ medium: { model: "a" } }] },
         },
-        phases: { ask: { targets: { medium: 1 } } },
       })
     );
     f.deps.liveness = { claude: true, codex: true, agy: true };
@@ -1144,7 +1091,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
           assert.match(refused.output.summary, /sandbox\.excludedCommands/u);
           assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
           assert.equal(
-            fs.existsSync(path.join(f.session, ".state", "asks")),
+            fs.existsSync(path.join(f.session, ".state", "delegates")),
             false
           );
           assert.equal(f.launches.length, 0);
@@ -1257,7 +1204,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
   }
 });
 
-test("ask native-pending summary lists distinct summaryLaunch items within 1024 bytes", async () => {
+test("delegate native-pending summary lists distinct summaryLaunch items within 1024 bytes", async () => {
   const f = fixture();
 
   try {
@@ -1319,7 +1266,6 @@ test("native-pending summaries name replyPath in both waves", async () => {
           claude: { targets: [{ medium: { model: "target" } }] },
           agy: { targets: [{ medium: { model: "answer" } }] },
         },
-        phases: { ask: { targets: { medium: 2 } } },
       })
     );
     f.deps.orchestrator = { platform: "claude", model: null };
@@ -1336,9 +1282,229 @@ test("native-pending summaries name replyPath in both waves", async () => {
       assert.match(output.summary, /each native entry/u);
       assert.match(output.summary, /replyPath/u);
       assert.match(output.summary, /returned inline to that path/u);
-      // The key differs by action (`pending` for review, `native` for ask), so the text names neither.
+      // The key differs by action (`pending` for review, `native` for delegate run), so the text names neither.
       assert.doesNotMatch(output.summary, /`(?:native|pending)`/u);
     }
+  } finally {
+    f.cleanup();
+  }
+});
+
+const writeConfig = (
+  f: ReturnType<typeof fixture>,
+  readDelegates: Record<string, ReadDelegate>
+) => {
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({ "read-delegates": readDelegates })
+  );
+};
+
+const levelTargets = {
+  targets: [
+    {
+      medium: { model: "answer", effort: "medium-effort" },
+      xhigh: { model: "deep", effort: "xhigh-effort" },
+      max: { model: "deepest" },
+    },
+  ],
+};
+
+test("delegate run runs an explicit --level without a user level record", async () => {
+  const f = fixture();
+
+  try {
+    writeConfig(f, { codex: levelTargets });
+    f.script("codex", "deepest", "Max answer");
+    const result = await f.call("--level", "max");
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+    assert.equal(defined(f.launches[0]).request.model, "deepest");
+    assert.deepEqual(foldLedger(f.session).records, []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("delegate run applies --model and --effort on the folded session level", async () => {
+  const unrecorded = fixture();
+
+  try {
+    writeConfig(unrecorded, { codex: levelTargets });
+    unrecorded.script("codex", "custom", "Override answer");
+    const medium = await unrecorded.call("--model", "custom");
+    assert.equal(medium.exit, 0, JSON.stringify(medium.output));
+    assert.deepEqual(
+      {
+        model: defined(unrecorded.launches[0]).request.model,
+        effort: defined(unrecorded.launches[0]).request.effort,
+      },
+      { model: "custom", effort: "medium-effort" }
+    );
+  } finally {
+    unrecorded.cleanup();
+  }
+
+  const recorded = fixture();
+
+  try {
+    writeConfig(recorded, { codex: levelTargets });
+    await appendRecord(
+      recorded.session,
+      {
+        kind: "level",
+        by: "user",
+        key: "level",
+        quote: "use xhigh",
+        data: { level: "xhigh" },
+      },
+      recorded.deps
+    );
+    recorded.script("codex", "custom", "Override answer");
+    const xhigh = await recorded.call("--model", "custom");
+    assert.equal(xhigh.exit, 0, JSON.stringify(xhigh.output));
+    assert.equal(defined(recorded.launches[0]).request.effort, "xhigh-effort");
+    const both = await recorded.call("--model", "custom", "--effort", "low");
+    assert.equal(both.exit, 0, JSON.stringify(both.output));
+    assert.deepEqual(
+      {
+        model: defined(recorded.launches[1]).request.model,
+        effort: defined(recorded.launches[1]).request.effort,
+      },
+      { model: "custom", effort: "low" }
+    );
+  } finally {
+    recorded.cleanup();
+  }
+});
+
+test("delegate run refuses blank, trailing-colon and dash-led overrides before launch", async () => {
+  const f = fixture();
+
+  try {
+    for (const flags of [
+      ["--model", " "],
+      ["--model", "name:"],
+      ["--model=-x"],
+      ["--effort", " "],
+      ["--effort", "low:"],
+      ["--effort=-x"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const refused = await f.call(...flags);
+      assert.equal(refused.exit, 1, flags.join(" "));
+      assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
+    }
+
+    assert.equal(f.launches.length, 0);
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state", "delegates")),
+      false
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("delegate run sends --model to one provider only", async () => {
+  const f = fixture();
+
+  try {
+    writeConfig(f, {
+      codex: { targets: [{ medium: { model: "x" } }] },
+      claude: { targets: [{ medium: { model: "c" } }] },
+    });
+
+    for (const flags of [
+      ["--model", "m"],
+      ["--pins", "(all)", "--model", "m"],
+      ["--pins", "(2)", "--model", "m"],
+      ["--pins", "(codex,claude)", "--model", "m"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const refused = await f.call(...flags);
+      assert.equal(refused.exit, 1, flags.join(" "));
+      assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
+      assert.match(refused.output.summary, /--model/u, flags.join(" "));
+    }
+
+    assert.equal(f.launches.length, 0);
+    f.script("codex", "m", "Pinned answer");
+    const pinned = await f.call("--pins", "(codex)", "--model", "m");
+    assert.equal(pinned.exit, 0, JSON.stringify(pinned.output));
+    assert.deepEqual(
+      f.launches.map((launch) => [launch.provider, launch.request.model]),
+      [["codex", "m"]]
+    );
+    f.script("codex", "x", "Codex answer");
+    f.script("claude", "c", "Claude answer");
+    const effort = await f.call("--pins", "(all)", "--effort", "low");
+    assert.equal(effort.exit, 0, JSON.stringify(effort.output));
+    assert.deepEqual(
+      f.launches.slice(1).map((launch) => launch.request.effort),
+      ["low", "low"]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("delegate run refuses a pinned provider absent from read-delegates", async () => {
+  const f = fixture();
+
+  try {
+    const refused = await f.call("--pins", "(claude)", "--model", "m");
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.output.reason, "invalid-input");
+    assert.match(refused.output.summary, /claude/u);
+    assert.equal(f.launches.length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("delegate run keeps answers apart per host and override set and reuses them for the same inputs", async () => {
+  const f = fixture();
+
+  try {
+    f.script("codex", "answer", "Useful answer");
+
+    const directories = () =>
+      fs.readdirSync(path.join(f.session, ".state", "delegates")).length;
+
+    for (const flags of [
+      [],
+      ["--effort", "low"],
+      ["--host", "claude"],
+      ["--host", "agy"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.call(...flags);
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+    }
+
+    assert.equal(directories(), 4);
+    // An alias of a used host normalizes to the same key and starts the next attempt there.
+    const alias = await f.call("--host", "claude-code");
+    assert.equal(alias.exit, 0, JSON.stringify(alias.output));
+    assert.equal(directories(), 4);
+    assert.match(defined(f.launches.at(-1)).request.promptPath, /attempt-2/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the retired verb run action is unknown", async () => {
+  const f = fixture();
+
+  try {
+    const exit = await main(
+      // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
+      ["ask", "run", f.question, "--session", f.session], // retired verb
+      f.deps
+    );
+
+    assert.equal(exit, 1);
+    assert.equal(f.output().summary, "Unknown tool or action");
   } finally {
     f.cleanup();
   }

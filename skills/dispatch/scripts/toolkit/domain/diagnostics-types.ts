@@ -32,7 +32,7 @@ export const PHASE_NAMES = [
   "design",
   "design review",
   "integration review",
-  "ask",
+  "delegate",
 ] as const;
 
 /** The review machine's halt on a re-raised fix (regression) or a pending rejection re-raised twice (deadlock). */
@@ -510,16 +510,16 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   "SKILL.md",
   ...files("references", ["artifact-readability","decision-frame","diagnostics","glossary","grounding","providers","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
   "references/pricing.json",
-  ...files("references/readme", ["ask","concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
+  ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
   ...files("references/templates", ["context-map","design","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan-field-notes","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
-  ...files("references/verbs", ["ask","design","implement","plan","review","verify"], ".md"),
+  ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
   ...files("scripts/lib", ["canonical-markdown","cli","config","fs-ext","integrity","node-fs-ext","opencode-db","platform","pricing","quota-store","session-paths","session"], ".ts"),
   ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
   "scripts/package.json",
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
   ...files("scripts/providers", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","probe","process-policy","response","runner","session-usage","types"], ".ts"),
-  ...files("scripts/toolkit", ["artifacts","ask","brief","caller-sync","check","cli","confirmations","contracts","coverage","deliver","diagnostics-capture","diagnostics","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","status","types","verifier-lanes","walkthrough","writers"], ".ts"),
+  ...files("scripts/toolkit", ["artifacts","brief","caller-sync","check","cli","confirmations","contracts","coverage","delegate","deliver","diagnostics-capture","diagnostics","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","status","types","verifier-lanes","walkthrough","writers"], ".ts"),
   ...files("scripts/toolkit/domain", ["blocker","citations","context","criterion-id","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-render","diagnostics-types","diagnostics","document-lint","fix-review-lite","markdown-structure","plan-graph","plan-lint","plan-parse","plan","prompt","report","sanitize","severity","spec","stable-value","types"], ".ts"),
   ...files("scripts/toolkit/fanout", ["native","state","voice","wave"], ".ts"),
   // END GENERATED: diagnostic components

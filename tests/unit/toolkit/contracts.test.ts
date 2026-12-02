@@ -497,7 +497,8 @@ describe("contracts and help call table", () => {
       /subagent assigned a map[^\n]*`lint run` on that map only/iu
     );
     assert.match(rendered, /\{ok, summary, path, reason\?\}/u);
-    assert.match(rendered, /Windows PowerShell 5\.1/u);
+    // Host session instructions carry the Windows stdin note only on win32.
+    assert.doesNotMatch(rendered, /PowerShell|\$OutputEncoding/u);
     assert.match(
       rendered,
       /ledger append <record\.json\|-> --session <session>/u

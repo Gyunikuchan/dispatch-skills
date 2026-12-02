@@ -257,7 +257,7 @@ const nonNegativeInt = (value: unknown) =>
 const positiveInt = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-const goodName = (value: unknown): value is string =>
+export const goodName = (value: unknown): value is string =>
   typeof value === "string" &&
   value.trim() !== "" &&
   !value.trim().endsWith(":");

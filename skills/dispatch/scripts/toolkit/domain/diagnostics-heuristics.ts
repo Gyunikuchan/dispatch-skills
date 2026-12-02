@@ -31,7 +31,7 @@ export const NON_REVIEW_STAGES = new Set([
   "plan",
   "implementation",
   "verification",
-  "ask",
+  "delegate",
 ]);
 
 const cacheReadMetrics = (
@@ -196,7 +196,7 @@ const DEFAULT_FIX = [
 
 // The domain layer cannot import cli.ts, so this table mirrors its handler map.
 const TOOL_MODULES: ToolModules = {
-  "ask run": "ask",
+  "delegate run": "delegate",
   "review run": "review",
   "diagnostics render": "diagnostics",
   "brief render": "brief",

@@ -670,7 +670,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
   assert.deepEqual({ ...usage?.models }, { m: { input: 4, output: 3 } });
 
   const rows = [prior, usage].map((value) => ({
-    phase: "ask-run",
+    phase: "delegate-run",
     provider: "agy",
     model: "m",
     surface: "cli" as const,

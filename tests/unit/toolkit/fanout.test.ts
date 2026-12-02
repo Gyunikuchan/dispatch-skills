@@ -584,6 +584,60 @@ test("fan-out native-only roster remains available on its host", () => {
   }
 });
 
+test("resolveSlots for delegate ignores phases and forwards model and effort overrides", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skillRoot = path.join(f.root, "skill");
+    fs.mkdirSync(skillRoot);
+    fs.writeFileSync(
+      path.join(skillRoot, "config.jsonc"),
+      JSON.stringify({
+        "read-delegates": {
+          codex: {
+            targets: [
+              { medium: { model: "x", effort: "high" } },
+              { medium: { model: "y" } },
+            ],
+          },
+        },
+        phases: {
+          "plan-review": { targets: { medium: 0 }, rounds: { medium: 0 } },
+        },
+      })
+    );
+    f.deps.skillRoot = skillRoot;
+    f.deps.orchestrator = { platform: "opencode", model: null };
+    assert.equal(resolveSlots("plan", "medium", f.deps).targets.length, 0);
+
+    const plain = resolveSlots("delegate", "medium", f.deps);
+    assert.equal(plain.rounds, 1);
+    assert.deepEqual(
+      [...plain.targets, ...plain.reserves].map((s) => [s.model, s.effort]),
+      [
+        ["x", "high"],
+        ["y", undefined],
+      ]
+    );
+
+    const overridden = resolveSlots("delegate", "medium", f.deps, null, {
+      model: "m",
+      effort: "low",
+    });
+
+    assert.deepEqual(
+      [...overridden.targets, ...overridden.reserves].map((s) => [
+        s.provider,
+        s.model,
+        s.effort,
+      ]),
+      [["codex", "m", "low"]]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("resolveSlots applies pins and maps invalid pin errors to invalid-input", () => {
   const f = sessionFixture({ memory: true });
 
@@ -9590,7 +9644,7 @@ test("dead-CLI breaker stays off without a review round", async () => {
     f.script("copilot", "good", "reserve answer");
     const slots = [slot("codex", ["a"]), slot("copilot", "good", true)];
 
-    for (const name of ["ask-1", "ask-2", "ask-3"]) {
+    for (const name of ["delegate-1", "delegate-2", "delegate-3"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await fanOut(
         {

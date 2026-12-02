@@ -194,7 +194,7 @@ export const fixture = (scenario: Scenario = EMPTY_SCENARIO) => {
   const HOST_SENSITIVE = new Set([
     "doctor run",
     "review run",
-    "ask run",
+    "delegate run",
     "brief render",
     "brief explorer",
     "brief orchestrator",

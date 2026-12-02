@@ -13,8 +13,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  askPrompt,
   assembleTemplate,
+  delegatePrompt,
   extractDocumentLayers,
   extractTemplate,
   fillTemplate,
@@ -1150,7 +1150,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     /declares section "shared" twice/u
   );
 
-  for (const consumer of ["ask", "__proto__", "toString"]) {
+  for (const consumer of ["bogus-consumer", "__proto__", "toString"]) {
     assert.throws(() => qualityBar(bar, rawConsumer(consumer), 0, specStage), {
       message: `Unknown quality consumer: ${consumer}`,
     });
@@ -1163,7 +1163,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
 
   const criteriaBar = compliantBar();
 
-  for (const consumer of ["ask", "bogus", "__proto__"] as const) {
+  for (const consumer of ["bogus-consumer", "bogus", "__proto__"] as const) {
     assert.throws(
       () => qualityCriteria(criteriaBar, rawConsumer(consumer), 0, specStage),
       /Unknown quality consumer/u
@@ -2716,14 +2716,14 @@ test("reviewPrompt throws when rendered families diverge from REVIEW_TAGS_BY_KIN
   }
 });
 
-test("askPrompt includes deadline and wrap-up stop-tool-calls guidance", () => {
-  const prompt = askPrompt("Why?", "Context");
+test("delegatePrompt includes deadline and wrap-up stop-tool-calls guidance", () => {
+  const prompt = delegatePrompt("Why?", "Context");
   assert.ok(
     prompt.includes("[DEADLINE]"),
-    "askPrompt must reference [DEADLINE]"
+    "delegatePrompt must reference [DEADLINE]"
   );
   assert.ok(
     prompt.includes("stop tool calls"),
-    "askPrompt must instruct stopping tool calls on wrap-up"
+    "delegatePrompt must instruct stopping tool calls on wrap-up"
   );
 });

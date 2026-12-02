@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  AGY_SELF_NOTE,
   claudeHostSandboxed,
+  hostInstructions,
   launchLine,
   orchestratorFor,
   platformFacts,
@@ -152,4 +154,39 @@ test("launchLine and summaryLaunch format host-specific launch instructions", ()
     summaryLaunch("claude", ["claude-haiku-5-5"], "medium"),
     "launch: model claude-haiku-5-5, effort medium"
   );
+});
+
+test("hostInstructions emits only the declared host's notes and the Windows stdin note only on win32", () => {
+  const hosts = [
+    "claude",
+    "agy",
+    "copilot",
+    "opencode",
+    "codex",
+    null,
+  ] as const;
+
+  for (const host of hosts) {
+    for (const osPlatform of ["win32", "linux", "darwin"] as const) {
+      const text = hostInstructions(host, osPlatform);
+      const label = `${String(host)} on ${osPlatform}`;
+
+      assert.equal(text.includes("TypeName: self"), host === "agy", label);
+      assert.equal(/child orchestrator/u.test(text), host === "claude", label);
+      assert.equal(
+        /Chain design increments/u.test(text),
+        host !== null && host !== "claude",
+        label
+      );
+      assert.equal(
+        text.includes("$OutputEncoding = [Text.Encoding]::UTF8"),
+        osPlatform === "win32",
+        label
+      );
+      assert.ok(Buffer.byteLength(text) <= 1024, label);
+    }
+  }
+
+  assert.equal(hostInstructions(null, "linux"), "");
+  assert.equal(AGY_SELF_NOTE, "; TypeName: self (write-capable subagent)");
 });

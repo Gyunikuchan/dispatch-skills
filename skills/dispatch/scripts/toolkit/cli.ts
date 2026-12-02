@@ -35,7 +35,6 @@ import type {
   ProviderId,
   RunResult,
 } from "../providers/types.ts";
-import { askRun } from "./ask.ts";
 import {
   briefSummary,
   renderBrief,
@@ -47,6 +46,7 @@ import {
 import { checkRun } from "./check.ts";
 import { reviewId } from "./confirmations.ts";
 import { ACTION_CONTRACTS, ACTION_FLAGS } from "./contracts.ts";
+import { delegateRun } from "./delegate.ts";
 import { deliver, close, cleanup } from "./deliver.ts";
 import { observeTool } from "./diagnostics-capture.ts";
 import { diagnosticsRender } from "./diagnostics.ts";
@@ -113,6 +113,8 @@ const exclusiveFlags = [
   "commit",
   "pins",
   "native-failed",
+  "model",
+  "effort",
   "fix-review-lite",
   "note",
 ];
@@ -589,7 +591,7 @@ const warnedSummary = (outcome: string, warnings: string[]) =>
   );
 
 const handlers: HandlerTable = {
-  "ask run": askRun,
+  "delegate run": delegateRun,
   "review run": reviewRun,
   "report render": reportRender,
   "report complete": reportComplete,
@@ -803,8 +805,16 @@ const handlers: HandlerTable = {
       throw new ToolError(1, "invalid-input", "doctor takes only options");
     }
 
-    const fold =
-      values["level"] === undefined ? foldLedger(session) : undefined;
+    let fold: Fold | undefined;
+
+    if (values["level"] === undefined) {
+      try {
+        fold = foldLedger(session);
+      } catch {
+        // NOTE: the doctor re-folds inside its own guard and reports the ledger fault as a finding.
+        fold = undefined;
+      }
+    }
 
     const host =
       orchestratorFor(manifest.host, (name) => deps.env[name])?.platform ??
@@ -1108,7 +1118,7 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
       manifest = { ...manifest, host: normalized };
     } else if (hostRaw !== undefined) {
       throw new Error(
-        "--host is only for doctor run, review run, ask run, brief render, brief explorer, brief orchestrator, brief test-cleanup, brief verifier and brief fix-review-lite"
+        "--host is only for doctor run, review run, delegate run, brief render, brief explorer, brief orchestrator, brief test-cleanup, brief verifier and brief fix-review-lite"
       );
     }
   } catch (error) {
@@ -1236,7 +1246,7 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
 
     const reason =
       outcome.reason ??
-      (outcome.ok && (tool === "ask" || tool === "review")
+      (outcome.ok && (tool === "delegate" || tool === "review")
         ? "complete"
         : undefined);
 

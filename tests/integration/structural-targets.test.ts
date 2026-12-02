@@ -89,7 +89,8 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: I04 landed checkpoint (DEC-16): measured steps over the 68688 base (62a7fb9d) are T1 +62 (single config load, shared skill-file walker and persisted build cache), T2 +19 (launch-phase idle CLI wave), T3 +240 (`Parallel:` field, shared criterion body and bounded wave runner), T4 +299 (`check run --affected`, test-cleanup classifier and cleanup checkout warnings), T5 +170 (owed `not proved` rows with lanes) and T7 +27 (actionable refusals), all new behaviour (+817), and T8 -34 (Slice 3 reclaim), reaching 69471. The REQ-10 exit is 68810 plus the itemized I04 adds (+817) = 69627, so the landed tree stays 156 lines under it. The plan projected +734 (exit 69544); the reviewed overage over that projection is T1 +7, T3 +12, T4 +53 and T5 +11, each attributed to listed behaviour, and the tree also stays under 69544. Budget 69487 keeps 16 lines of headroom.
   // NOTE: I05 landed checkpoint (DEC-16): measured steps over the 69471 base (df19113a) are T1 -13 (retired CLI rows, contracts, heuristics rows and step help of the submit and integrate actions, reclaim) and +8 (per-tool action list on an unknown action, new behaviour), T2 0 (tests only), T3 +6 (`caller-moved` switch guidance), +11 (ceiling options single-sourced in `records.ts` for `findings.ts`, `review-identity.ts` and `review-round.ts`), +10 (wave rerun members in the `check run` summary and value) and +29 (Grades line and claim table in `<details>` with the open rule), all new behaviour, and T4 0 (docs and gates), net +51, reaching 69522. The REQ-10 exit is 68094 plus the itemized adds: 69627 after I01 to I04, plus the I05 new-behaviour adds (+64) = 69691, so the landed tree stays 169 lines under it. The plan projected +34 (69505); the measured difference from that projection is the action list -1, the switch guidance +2, the ceiling options +8 and the Grades block +8 (+17), each attributed to listed behaviour. Budget 69538 keeps 16 lines of headroom.
   // NOTE: Diagnostics findings (T1 to T5) measure 69465 against the 69522 of the I05 checkpoint, net -57. T1 removes the turn-count findings (`h11AgentChurn`, its texts, the H11-only finding fields) and nets a fall even after the refusal `message` capture, its word allowlist and the H8 message evidence; T2 (timeout in the dead-CLI record and the loop-top settle) and T3 (refusal texts, empty-segment drop, `native-pending` reply path) add new behaviour inside that net; T4 and T5 add no driver line (the triage script lives outside `skills/dispatch/scripts`). Budget 69481 keeps 16 lines of headroom.
-  const driverLocBudget = 69_481;
+  // NOTE: Layered base orchestrator (I01): the tree measures 69460 at 3b31002c (the 69465 above is 5 lines stale). New behaviour adds 321 net lines, reaching 69781: the session doctor +141 (`readLedgerLevel` and `readIntegrity` fault guards, ranked reasons, `ledger`, `writersByLevel` and `readDelegates` in `doctor.ts` +113; the `fault` variant and exhaustive `integrityDiagnostic` in `integrity.ts` +20; the `doctor run` fold guard in `cli.ts` +8), session init and host instructions +71 (the embedded doctor, fallback and composed `instructions` in `dispatch.ts` +36, `hostInstructions` and `AGY_SELF_NOTE` in `platform.ts` +31, the `agy` self note on utility briefs in `brief.ts` +4), and `delegate run` +109 (`delegate.ts` 303 lines replace the deleted 198-line `ask.ts` of the retired verb, +105, with the override, single-provider and level-gate guards and the state key; the `--model`/`--effort` flags in `cli.ts` +2; the forwarded overrides in `fanout.ts` +2). Budget 69797 keeps 16 lines of headroom.
+  const driverLocBudget = 69_797;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -197,14 +198,7 @@ test("toolkit split modules own declarations behind bounded entry files", () => 
 const STEP_BUDGET = 37_067;
 const PLAN_AUTHORING_BUDGET = 36_914;
 
-const GUIDES = [
-  "ask",
-  "design",
-  "plan",
-  "implement",
-  "review",
-  "verify",
-] as const;
+const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
 
 const slug = (heading: string) =>
   heading

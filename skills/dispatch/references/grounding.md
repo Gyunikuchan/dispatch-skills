@@ -1,6 +1,6 @@
 # Grounding
 
-Initial grounding is required for every new spec, regardless of question size. Follow the [scope round](#scope-round) rule. Ground each design increment before authoring its plan ([design increments](#design-increments)). Also ground before `ask` when understanding needs many files read.
+Initial grounding is required for every new spec, regardless of question size. Follow the [scope round](#scope-round) rule. Ground each design increment before authoring its plan ([design increments](#design-increments)).
 
 Grounding maps the landscape around the planned decision (constraints, consumers, reuse candidates, parallel implementations, conventions and precedent) so grilling, design and planning miss no load-bearing details.
 
@@ -8,7 +8,7 @@ Grounding maps the landscape around the planned decision (constraints, consumers
 
 Dispatch defines two explorer kinds: the map explorer (outputs a linted map file) and the research explorer (returns an inline cited reply within the size limit).
 
-Run `doctor run --session <session> --host <platform>` without `--level` and launch every map explorer on doctor's `utility` entry, including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`. Add `"solo": "true"` when you expect the reading to stay below the split threshold; the brief then omits the nesting rules.
+Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` after a config change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`. Add `"solo": "true"` when you expect the reading to stay below the split threshold; the brief then omits the nesting rules.
 
 Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers in parallel, one per independent topic, alongside the map explorer when the [context guard](../SKILL.md#context-guard) warrants it; each replies inline with cited sources and writes no map. Follow [native slot rules](providers.md#native-slots) and [launch and continue](../SKILL.md#launch-and-continue). Launch the map explorer on an agent type that can write files.
 

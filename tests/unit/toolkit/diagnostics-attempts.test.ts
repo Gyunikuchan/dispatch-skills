@@ -336,7 +336,7 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     for (const provider of ["opencode", "claude"] as const) {
@@ -421,7 +421,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
       });
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const dir = path.join(f.session, "work");
@@ -898,7 +898,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await observer.deps.delegate(
@@ -941,7 +941,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
     };
 
     const observer = defined(
-      observeTool(g.session, "ask", "run", undefined, g.deps)
+      observeTool(g.session, "delegate", "run", undefined, g.deps)
     );
 
     await assert.rejects(
@@ -1006,7 +1006,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
     f.deps.delegate = native.delegate;
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const result = await observer.deps.delegate(
@@ -1055,7 +1055,7 @@ test("attempt persistence retries a failed write without repeating successful wr
     f.deps.skillRoot = skill;
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const rename = fs.renameSync;
@@ -1214,7 +1214,7 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await observer.deps.delegate(
@@ -1358,7 +1358,7 @@ test("response evidence retains verified aliases across captures and distinguish
       });
 
       const observer = defined(
-        observeTool(f.session, "ask", "run", undefined, f.deps)
+        observeTool(f.session, "delegate", "run", undefined, f.deps)
       );
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -1384,7 +1384,7 @@ test("response evidence retains verified aliases across captures and distinguish
         model: "unsafe",
         responses: [
           {
-            stage: "ask",
+            stage: "delegate",
             role: "delegate",
             agent: first,
             basis: "claude-assistant-message",
@@ -1392,7 +1392,7 @@ test("response evidence retains verified aliases across captures and distinguish
             observed: 9,
           },
           {
-            stage: "ask",
+            stage: "delegate",
             role: "delegate",
             basis: "unavailable",
             coverage: "unknown",
@@ -1414,7 +1414,7 @@ test("response evidence retains verified aliases across captures and distinguish
     assert.match(agent ?? "", /^delegate-[a-f0-9]{16}$/u);
     assert.notEqual(observed.get("other")?.agent, agent);
     assert.deepEqual(observed.get("first"), {
-      stage: "ask",
+      stage: "delegate",
       role: "delegate",
       agent,
       dispatchRole: "reviewer",
@@ -1426,7 +1426,7 @@ test("response evidence retains verified aliases across captures and distinguish
       toolTurns: 0,
     });
     assert.deepEqual(observed.get("resume"), {
-      stage: "ask",
+      stage: "delegate",
       role: "delegate",
       agent,
       dispatchRole: "reviewer",
@@ -1555,7 +1555,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     const dir = path.join(f.session, "work");
@@ -1609,11 +1609,11 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     assert.match(report, /### Tokens by stage/u);
     assert.match(
       report,
-      /^\| ask \| agy \| delegate \| gemini-4-argon \| medium \|/mu
+      /^\| delegate \| agy \| delegate \| gemini-4-argon \| medium \|/mu
     );
     assert.match(
       report,
-      /^\| ask \| agy \| delegate \| gemini-3.8-flash \| high \|/mu
+      /^\| delegate \| agy \| delegate \| gemini-3.8-flash \| high \|/mu
     );
     assert.doesNotMatch(report, /gemini-4-argon \(configured\)/u);
     assert.doesNotMatch(report, /gemini-3.8-flash \(configured\)/u);
@@ -1655,7 +1655,7 @@ test("coverage list: observeTool preserves coverage list for copilot", async () 
     };
 
     const observer = defined(
-      observeTool(f.session, "ask", "run", undefined, f.deps)
+      observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
     await observer.deps.delegate(

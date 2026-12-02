@@ -26,7 +26,7 @@ export interface StepHintInput {
 }
 
 const EXCLUDED_ACTIONS = new Set([
-  "ask run",
+  "delegate run",
   "diagnostics render",
   "worktree cleanup",
   "review run",

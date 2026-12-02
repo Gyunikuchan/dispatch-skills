@@ -92,10 +92,11 @@ export const parsePinsFlag = (raw: unknown): Pins | null => {
 };
 
 export const resolveSlots = (
-  kind: "ask" | "plan" | "design" | "code",
+  kind: "delegate" | "plan" | "design" | "code",
   level: Level,
   deps: CliDeps,
-  pins?: Pins | null
+  pins?: Pins | null,
+  overrides?: { model?: string; effort?: string }
 ) => {
   const { config } = loadConfig(deps.skillRoot);
   const phases: unknown = config["phases"];
@@ -119,7 +120,8 @@ export const resolveSlots = (
       liveness: deps.liveness,
       ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
       ...(pins && { pins }),
-      ...(!(kind === "ask") && {
+      ...(overrides && { overrides }),
+      ...(kind !== "delegate" && {
         policy: present(
           isPhaseTable(phases) ? phases : undefined,
           "config phases"
@@ -200,7 +202,7 @@ export const nativePendingNote = (
 ) => {
   const noun = count === 1 ? "native slot pending" : "native slots pending";
 
-  // Review and ask list native entries under different result keys, so the text names neither.
+  // Review and delegate run list native entries under different result keys, so the text names neither.
   const replyHint =
     "each native entry in the result carries a replyPath; save a reply returned inline to that path";
 

@@ -39,7 +39,7 @@ export const STAGE_ORDER = [
   "implementation",
   "verification",
   "code review",
-  "ask",
+  "delegate",
 ] as const;
 
 export type HostStage = (typeof STAGE_ORDER)[number];

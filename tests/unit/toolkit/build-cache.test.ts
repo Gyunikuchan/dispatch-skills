@@ -59,7 +59,7 @@ const fixture = () => {
 
   // The capture file keeps the first 12 hex digits of the build; capture names are random, so the new one is the unseen name.
   const observedBuild = () => {
-    defined(observeTool(f.session, "ask", "run", undefined, f.deps));
+    defined(observeTool(f.session, "delegate", "run", undefined, f.deps));
 
     const fresh = defined(
       fs.readdirSync(directory).find((name) => !seen.has(name))
@@ -219,7 +219,7 @@ test("build cache: disabled diagnostics touch no cache file", () => {
 
   try {
     assert.equal(
-      observeTool(f.session, "ask", "run", undefined, f.deps),
+      observeTool(f.session, "delegate", "run", undefined, f.deps),
       undefined
     );
     assert.equal(fs.existsSync(path.join(f.session, ".state")), false);
@@ -258,12 +258,12 @@ test("config: an invalid diagnostics value disables capture and a missing file s
 
   try {
     assert.equal(
-      observeTool(f.session, "ask", "run", undefined, f.deps),
+      observeTool(f.session, "delegate", "run", undefined, f.deps),
       undefined
     );
     fs.rmSync(path.join(skill, "config.jsonc"));
     assert.equal(
-      observeTool(f.session, "ask", "run", undefined, f.deps),
+      observeTool(f.session, "delegate", "run", undefined, f.deps),
       undefined
     );
   } finally {

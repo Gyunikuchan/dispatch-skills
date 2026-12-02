@@ -7,7 +7,7 @@ import {
   resolveWriteConcurrency,
   validateConfig,
 } from "../lib/config.ts";
-import { launchLine, summaryLaunch } from "../lib/platform.ts";
+import { AGY_SELF_NOTE, launchLine, summaryLaunch } from "../lib/platform.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
   normalizeProvider,
@@ -869,9 +869,11 @@ const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
 const EXPLORER_OPTIONAL_VALUES = ["outputPath", "solo"] as const;
 const TEST_CLEANUP_VALUES = ["base", "integrationPath"] as const;
 
-// NOTE: Antigravity map explorers write the map file, so they need the write-capable `self` type.
-const AGY_MAP_SELF_NOTE =
-  "; TypeName: self (write-capable; the map explorer writes its file)";
+/** The `agy` launch note for a write-capable utility brief; empty on other hosts. */
+const agySelfNote = (ctx: HandlerContext) =>
+  normalizeProvider(ctx.deps.orchestrator?.platform ?? "") === "agy"
+    ? AGY_SELF_NOTE
+    : "";
 
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderExplorerBrief = async (ctx: HandlerContext) => {
@@ -906,11 +908,13 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     ? `${Math.floor(entry.contextLimit * 0.75).toLocaleString("en-US")} tokens`
     : limit;
 
-  const writesMap =
-    kind === "map" &&
-    normalizeProvider(ctx.deps.orchestrator?.platform ?? "") === "agy";
+  // A map explorer writes its map file; a research explorer only replies.
+  const selfNote = agySelfNote(ctx);
 
-  const mapNote = writesMap ? AGY_MAP_SELF_NOTE : "";
+  const mapNote =
+    kind === "map" && selfNote !== ""
+      ? `${selfNote}; the map explorer writes its file`
+      : "";
 
   const nestedLaunch = entry
     ? `${launchLine(
@@ -1093,7 +1097,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     "utility",
     text,
     {},
-    "",
+    agySelfNote(ctx),
     warnings,
     `; ${required.length} path(s) need cleanup`
   );
@@ -1414,7 +1418,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     "utility",
     firstText,
     { evidenceDir },
-    "",
+    agySelfNote(ctx),
     warnings,
     lanes.length > 0
       ? `; ${lanes.length} lane briefs in ${waves.length} wave${waves.length === 1 ? "" : "s"}`

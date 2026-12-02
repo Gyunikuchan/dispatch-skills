@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import {
   isEntry,
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
+import { hostInstructions } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
   publishDeadCli,
   readDeadCliBreaker,
@@ -27,7 +28,15 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { KINDS } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
-import { narrow, optional, withFields, text } from "./helpers/json.ts";
+import {
+  flag,
+  jsonObject,
+  narrow,
+  optional,
+  parseJson,
+  withFields,
+  text,
+} from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
@@ -458,7 +467,16 @@ test("dispatch entry recognizes symlinked launch paths", () => {
   );
 });
 
-test("session instructions always point at grounding and add diagnostics only when enabled", async () => {
+const sessionReplyCheck = withFields({
+  ok: flag,
+  summary: text,
+  path: text,
+  reused: flag,
+  instructions: text,
+  doctor: jsonObject,
+});
+
+test("session commands embed the host doctor and compose one host and diagnostics instruction block", async () => {
   const f = sessionFixture();
 
   try {
@@ -467,85 +485,207 @@ test("session instructions always point at grounding and add diagnostics only wh
     fs.mkdirSync(skill);
     const deps = { ...f.deps, skillRoot: skill, cwd: () => f.root };
 
-    const assertInstructions = (
-      value: { instructions?: unknown },
-      enabled: boolean
-    ) => {
-      const { instructions } = value;
-
-      if (typeof instructions !== "string") {
-        assert.fail("Session instructions must be present");
-      }
-
-      assert.match(
-        instructions,
-        /When a verb needs a new spec, run `doctor run --session <session> --host <platform>` and ground under references\/grounding\.md before authoring the spec; after confirming it, ground again before design or plan authoring\. Launch explorers on doctor's `utility` entry for this platform; self-ground only when the host has no launch tool or no map survives recovery\./u
+    const writeConfig = (diagnostics: boolean) => {
+      fs.writeFileSync(
+        path.join(skill, "config.jsonc"),
+        JSON.stringify({
+          diagnostics,
+          "read-delegates": {
+            codex: { targets: [{ low: { model: "reader" } }] },
+          },
+          "utility-subagents": {
+            claude: { model: "u-claude", "context-limit": 200_000 },
+          },
+          "write-subagents": { claude: { medium: { model: "w-claude" } } },
+        })
       );
-      assert.doesNotMatch(
-        instructions,
-        /Launch explorers only when doctor reports one/u
-      );
-
-      if (enabled) {
-        assert.match(
-          instructions,
-          /references\/diagnostics\.md.*diagnostics render/u
-        );
-      } else {
-        assert.doesNotMatch(instructions, /references\/diagnostics\.md/u);
-      }
-
-      assert.ok(!instructions.includes(f.root));
-      assert.ok(Buffer.byteLength(instructions) <= 2048);
     };
 
+    const session = async (args: string[]) => {
+      f.lines.length = 0;
+      assert.equal(await entryMain(["session", ...args], deps), 0);
+
+      return parseJson(defined(f.lines[0]), sessionReplyCheck);
+    };
+
+    writeConfig(false);
+
+    const created = await session([
+      "init",
+      "--objective",
+      "doctor-embed",
+      "--host",
+      "claude",
+    ]);
+
+    assert.equal(created.ok, true);
+    assert.equal(created.reused, false);
+    assert.equal(created.summary, "Session init complete");
+    assert.equal(
+      created.instructions,
+      hostInstructions("claude", process.platform)
+    );
+    assert.deepEqual(Object.keys(created.doctor), [
+      "ok",
+      "host",
+      "integrity",
+      "ledger",
+      "config",
+      "level",
+      "writers",
+      "utility",
+      "sandboxRemoved",
+      "writeConcurrency",
+      "writersByLevel",
+      "readDelegates",
+    ]);
+    assert.deepEqual(
+      [created.doctor["ok"], created.doctor["host"], created.doctor["ledger"]],
+      [true, { platform: "claude", source: "declared" }, { status: "ok" }]
+    );
+    assert.deepEqual(created.doctor["writers"], {
+      claude: {
+        models: ["w-claude"],
+        effort: null,
+        launchAs: "launch: model w-claude, no effort set",
+      },
+    });
+
+    writeConfig(true);
+    const reactivate = ["reactivate", "--session-dir", created.path];
+    const active = await session([...reactivate, "--host", "claude"]);
+
+    assert.equal(active.path, created.path);
+    assert.equal(active.summary, "Session reactivate complete");
+    assert.ok(
+      active.instructions.startsWith(
+        `${hostInstructions("claude", process.platform)} Read references/diagnostics.md`
+      ),
+      active.instructions
+    );
+    assert.match(active.instructions, /diagnostics render/u);
+    assert.ok(!active.instructions.includes(f.root));
+
+    // The largest host block (claude on win32) plus the diagnostics sentence stays inside the instructions budget.
+    const diagnostics = active.instructions.slice(
+      hostInstructions("claude", process.platform).length + 1
+    );
+
+    assert.ok(
+      Buffer.byteLength(
+        `${hostInstructions("claude", "win32")} ${diagnostics}`
+      ) <= 2048
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("session commands return the path when the doctor finds a corrupt ledger or throws", async () => {
+  const f = sessionFixture();
+
+  try {
+    fs.mkdirSync(path.join(f.root, ".git"));
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    const deps = { ...f.deps, skillRoot: skill, cwd: () => f.root };
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
-      JSON.stringify({ diagnostics: false })
+      JSON.stringify({
+        "read-delegates": {
+          codex: { targets: [{ low: { model: "reader" } }] },
+        },
+        "utility-subagents": {
+          codex: { model: "u-codex", "context-limit": 200_000 },
+        },
+        "write-subagents": { codex: { low: { model: "w-codex" } } },
+      })
     );
-    assert.equal(
-      await entryMain(
-        ["session", "init", "--objective", "test-disabled", "--host", "claude"],
-        deps
-      ),
-      0
-    );
-    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-    assertInstructions(JSON.parse(defined(f.lines[0])), false);
-    f.lines.length = 0;
+
+    const session = async (args: string[]) => {
+      f.lines.length = 0;
+      assert.equal(await entryMain(["session", ...args], deps), 0);
+
+      return parseJson(defined(f.lines[0]), sessionReplyCheck);
+    };
+
+    const created = await session([
+      "init",
+      "--objective",
+      "doctor-faults",
+      "--host",
+      "codex",
+    ]);
+
+    const reactivate = [
+      "reactivate",
+      "--session-dir",
+      created.path,
+      "--host",
+      "codex",
+    ];
+
+    // A torn final line is recoverable, so corruption needs an invalid line before the last one.
     fs.writeFileSync(
-      path.join(skill, "config.jsonc"),
-      JSON.stringify({ diagnostics: true })
+      path.join(created.path, "ledger.jsonl"),
+      "{broken\n{torn\n"
     );
-    assert.equal(
-      await entryMain(
-        ["session", "init", "--objective", "test-enabled", "--host", "claude"],
-        deps
-      ),
-      0
+    const corrupt = await session(reactivate);
+
+    assert.deepEqual(
+      [corrupt.ok, corrupt.path, corrupt.summary],
+      [true, created.path, "Session reactivate complete; doctor ledger-corrupt"]
     );
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const enabledVal = JSON.parse(defined(f.lines[0]));
-    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-    assertInstructions(enabledVal, true);
-    f.lines.length = 0;
-    assert.equal(
-      await entryMain(
-        [
-          "session",
-          "reactivate",
-          "--session-dir",
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          enabledVal.path,
-          "--host",
-          "claude",
-        ],
-        deps
-      ),
-      0
+    assert.deepEqual(
+      [corrupt.doctor["ok"], corrupt.doctor["reason"], corrupt.doctor["level"]],
+      [false, "ledger-corrupt", "medium"]
     );
-    // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-    assertInstructions(JSON.parse(defined(f.lines[0])), true);
+    assert.deepEqual(corrupt.doctor["ledger"], {
+      status: "fault",
+      error: "invalid JSON at line 1",
+    });
+    assert.deepEqual(
+      Object.keys(narrow(corrupt.doctor["writers"], jsonObject)),
+      ["codex"]
+    );
+    assert.deepEqual(
+      Object.keys(narrow(corrupt.doctor["utility"], jsonObject)),
+      ["codex"]
+    );
+
+    // NOTE: the config lookup runs outside every doctor guard, so failing it reaches the fallback doctor.
+    const exists = fs.existsSync;
+
+    const failing = mock.method(fs, "existsSync", (file: fs.PathLike) => {
+      if (file === path.join(skill, "config.local.jsonc")) {
+        throw new Error("EIO: config lookup failed");
+      }
+
+      return exists(file);
+    });
+
+    try {
+      const fallback = await session(reactivate);
+
+      assert.deepEqual(
+        [fallback.ok, fallback.path, fallback.summary],
+        [true, created.path, "Session reactivate complete; doctor fault"]
+      );
+      assert.deepEqual(fallback.doctor, {
+        ok: false,
+        reason: "fault",
+        error: "EIO: config lookup failed",
+        level: "medium",
+        writers: {},
+        utility: {},
+      });
+      assert.equal(
+        fallback.instructions,
+        hostInstructions("codex", process.platform)
+      );
+    } finally {
+      failing.mock.restore();
+    }
   } finally {
     f.cleanup();
   }
@@ -612,7 +752,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
 
     assert.equal(
       await toolkitMain(
-        ["ask", "run", "--session", f.session, "--host", "opencode"],
+        ["delegate", "run", "--session", f.session, "--host", "opencode"],
         f.deps
       ),
       0

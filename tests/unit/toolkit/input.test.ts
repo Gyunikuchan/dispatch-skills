@@ -4,7 +4,6 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { askRun } from "../../../skills/dispatch/scripts/toolkit/ask.ts";
 import {
   renderExplorerBrief,
   renderTestCleanupBrief,
@@ -12,6 +11,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { delegateRun } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { deliver } from "../../../skills/dispatch/scripts/toolkit/deliver.ts";
 import {
   readJsonPayload,
@@ -323,7 +323,7 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("askRun accepts stdin - with BOM and inline --text while rejecting conflicts and blanks", async () => {
+  test("delegateRun accepts stdin - with BOM and inline --text while rejecting conflicts and blanks", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -342,29 +342,30 @@ describe("unified payload input reader and handlers", () => {
       f.script("codex", "answer", "Answer from delegate");
 
       f.deps.readStdin = () => "\uFEFFQuestion from stdin?";
-      const stdinResult = await askRun(makeContext(f, ["-"]));
+      const stdinResult = await delegateRun(makeContext(f, ["-"]));
       assert.equal(stdinResult.ok, true);
       assert.match(
         fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
         /Question from stdin\?/u
       );
 
-      const inlineResult = await askRun(
-        makeContext(f, [], { text: "Inline ask question?" })
+      const inlineResult = await delegateRun(
+        makeContext(f, [], { text: "Inline delegate question?" })
       );
 
       assert.equal(inlineResult.ok, true);
       assert.match(
         fs.readFileSync(defined(f.launches[1]).request.promptPath, "utf-8"),
-        /Inline ask question\?/u
+        /Inline delegate question\?/u
       );
 
       const qFile = f.artifact("q.md", "File question?");
       await assertInvalidInputAsync(
-        async () => await askRun(makeContext(f, [qFile], { text: "Conflict" }))
+        async () =>
+          await delegateRun(makeContext(f, [qFile], { text: "Conflict" }))
       );
       await assertInvalidInputAsync(
-        async () => await askRun(makeContext(f, [], { text: "   " }))
+        async () => await delegateRun(makeContext(f, [], { text: "   " }))
       );
     } finally {
       f.cleanup();

@@ -40,6 +40,18 @@ test("hash drift is reported before dispatch", () => {
   );
 });
 
+test("integrity diagnostics name a failed check and stay silent when clean or unmanifested", () => {
+  assert.equal(
+    integrityDiagnostic({ status: "fault", error: "EACCES: denied" }),
+    "INTEGRITY_FAULT: skill integrity check failed: EACCES: denied"
+  );
+  assert.equal(integrityDiagnostic({ status: "ok" }), null);
+  assert.equal(
+    integrityDiagnostic({ status: "missing-manifest", warning: "absent" }),
+    null
+  );
+});
+
 test("integrity accepts a skill checked out with CRLF line endings against an LF manifest", () => {
   const skill = fs.mkdtempSync(path.join(os.tmpdir(), "skill-"));
   fs.mkdirSync(path.join(skill, "scripts"));
