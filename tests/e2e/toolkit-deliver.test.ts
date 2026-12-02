@@ -13,6 +13,7 @@ import {
 import {
   abandonedRef,
   candidateRef,
+  submit,
 } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   arrayOf,
@@ -92,13 +93,9 @@ const prepared = async (files: Record<string, string> = base) => {
 
   fs.writeFileSync(path.join(writer, "src/file.ts"), "delivered\n");
 
-  const submitted = await r.run(["worktree", "submit", "T1"]);
+  const landed = await r.run(["worktree", "land", "T1"]);
 
-  assert.equal(submitted.exit, 0);
-
-  const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-  assert.equal(integrated.exit, 0);
+  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
   return { r, writer };
 };
@@ -1161,13 +1158,9 @@ describe("toolkit delivery and cleanup", () => {
 
         fs.writeFileSync(path.join(other, "src/file.ts"), "second delivered\n");
 
-        const submitted = await r.run(["worktree", "submit", "T1"]);
+        const landed = await r.run(["worktree", "land", "T1"]);
 
-        assert.equal(submitted.exit, 0);
-
-        const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-        assert.equal(integrated.exit, 0);
+        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
         const delivered = await r.run(DELIVER);
 
@@ -1288,13 +1281,9 @@ describe("toolkit delivery and cleanup", () => {
 
       fs.writeFileSync(path.join(other, "src/file.ts"), "second delivered\n");
 
-      const submitted = await r.run(["worktree", "submit", "T1"]);
+      const landed = await r.run(["worktree", "land", "T1"]);
 
-      assert.equal(submitted.exit, 0);
-
-      const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-      assert.equal(integrated.exit, 0);
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
       const delivered = await r.run(DELIVER);
 
@@ -2230,13 +2219,9 @@ describe("toolkit delivery and cleanup", () => {
             "delivered\n"
           );
 
-          const submitted = await r.run(["worktree", "submit", "T1"]);
+          const landed = await r.run(["worktree", "land", "T1"]);
 
-          assert.equal(submitted.exit, 0);
-
-          const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-          assert.equal(integrated.exit, 0);
+          assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
           const delivered = await r.run(DELIVER);
 
@@ -2309,9 +2294,16 @@ describe("toolkit delivery and cleanup", () => {
         "rejected\n"
       );
 
-      const submitted = await r.run(["worktree", "submit", "T1"]);
+      // The submit step alone leaves a candidate for abort to reject.
+      const submitted = await r.run(
+        ["worktree", "land", "T1"],
+        undefined,
+        true,
+        undefined,
+        { handler: submit }
+      );
 
-      assert.equal(submitted.exit, 0);
+      assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 
       const aborted = await r.run([
         "worktree",

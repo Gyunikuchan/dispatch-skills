@@ -65,6 +65,7 @@ import {
   reviewPrompt,
 } from "./prompts.ts";
 import type { Settled } from "./prompts.ts";
+import { ceilingOptions } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import { redGaps } from "./red.ts";
 import {
@@ -354,7 +355,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     throw new ToolError(
       4,
       "escalation-open",
-      "Resolve the review ceiling escalation before another round"
+      "Resolve the open review escalation (ledger query --kind escalation) before another round"
     );
   }
 
@@ -379,9 +380,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     throw new ToolError(
       4,
       "review-ceiling",
-      `Review reached ceiling ${
-        admitted.ceiling
-      }; resolve the review escalation before another round`
+      `Review reached ceiling ${admitted.ceiling}; ask the user to resolve escalation ${id} (user escalation, state resolved, summary "<${ceilingOptions(review).join("|")}>: <reason>", with their quote), then rerun review run`
     );
   }
 

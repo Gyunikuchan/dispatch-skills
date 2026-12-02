@@ -69,13 +69,9 @@ const integrate = async (r: Session, files: Record<string, string> = {}) => {
     fs.writeFileSync(path.join(writer, name), content);
   }
 
-  const submitted = await r.run(["worktree", "submit", "T1"]);
+  const landed = await r.run(["worktree", "land", "T1"]);
 
-  assert.equal(submitted.exit, 0);
-
-  const didIntegrate = await r.run(["worktree", "integrate", "T1"]);
-
-  assert.equal(didIntegrate.exit, 0);
+  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 };
 
 // Integration fix touching add, edit, delete, mode, binary bytes and both directory/file swaps.
@@ -533,13 +529,9 @@ describe("worktree deliver lands one caller commit", () => {
 
         fs.writeFileSync(file, render(fs.readFileSync(file, "utf-8")));
 
-        const submitted = await s.run(["worktree", "submit", "T1"]);
+        const landed = await s.run(["worktree", "land", "T1"]);
 
-        assert.equal(submitted.exit, 0);
-
-        const didIntegrate = await s.run(["worktree", "integrate", "T1"]);
-
-        assert.equal(didIntegrate.exit, 0);
+        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
       };
 
       await open(r, () => "first\n");

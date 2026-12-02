@@ -141,7 +141,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
     for (const args of [
       ["worktree", "create", "T1"],
       ["brief", "render", "T1"],
-      ["worktree", "integrate", "T1"],
+      ["worktree", "land", "T1"],
       ["worktree", "commit", "--reason", "repair"],
       ["check", "run"],
       ["report", "render"],

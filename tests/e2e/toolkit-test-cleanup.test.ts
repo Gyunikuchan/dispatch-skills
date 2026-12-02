@@ -5,11 +5,13 @@ import { describe, test } from "node:test";
 
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
+import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
 } from "../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   arrayOf,
   defined,
@@ -104,19 +106,33 @@ const integrated = async (verify = true, plan = source) => {
   fs.mkdirSync(path.join(writer, "tests"), { recursive: true });
   fs.writeFileSync(path.join(writer, target), "step\n");
 
-  const submitted = await r.run(["worktree", "submit", "T1"]);
-
-  assert.equal(submitted.exit, 0);
-
-  const didIntegrate = await r.run(["worktree", "integrate", "T1"]);
-
-  assert.equal(didIntegrate.exit, 0);
-
   if (verify) {
+    const landed = await r.run(["worktree", "land", "T1"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+
     const checked = await r.run(["check", "run"]);
 
     assert.equal(checked.output.ok, true);
+
+    return r;
   }
+
+  // Only the submit and integrate steps of `worktree land` run, so the session holds no check evidence.
+  const step = async (handler: typeof submit) => {
+    const result = await r.run(
+      ["worktree", "land", "T1"],
+      undefined,
+      true,
+      undefined,
+      { handler }
+    );
+
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+  };
+
+  await step(submit);
+  await step(integrate);
 
   return r;
 };
@@ -137,13 +153,9 @@ const integrateTaskTwo = async (r: Repo) => {
   fs.writeFileSync(path.join(writer, "src/other.ts"), "other\n");
   fs.writeFileSync(path.join(writer, "tests/other.test.ts"), "other test\n");
 
-  const submitted = await r.run(["worktree", "submit", "T2"]);
+  const landed = await r.run(["worktree", "land", "T2"]);
 
-  assert.equal(submitted.exit, 0);
-
-  const didIntegrate = await r.run(["worktree", "integrate", "T2"]);
-
-  assert.equal(didIntegrate.exit, 0);
+  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 };
 
 const cleanupFile = (r: Repo, data: JsonObject) => {

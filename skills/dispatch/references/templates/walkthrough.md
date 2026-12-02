@@ -75,9 +75,16 @@ See [plan visuals](<relative href>#at-a-glance).
 - **Cycles:**
   - cycle <n>: <span> · verifiers returned <v> · briefs rendered <b>
 
+- **Grades:** <grade> <n> · <grade> <n>
+
+<details>
+<summary>Claims (<n>)</summary>
+
 | ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | <ID> | <REQ> | <claim> | <grade> | <action → observed, reason or issue> | <n> | ![<name>](<relative href>) | `<citation>` |
+
+</details>
 
 - **Limits:**
   - cycle <n>: <limit>
@@ -159,7 +166,7 @@ See [plan visuals](<relative href>#at-a-glance).
 - Review Focus: after Risk, list open escalations, deferred rulings and escalations, open findings, manual/waived/missing criteria, review fixes marked verified but not re-reviewed or not verified, unplanned paths, rejected MUST/SHOULD findings, downgraded findings, and intent-class edits as one-line pointers to their owning sections. Keep authored `focus` bullets with evidence links. When no derived item applies, state on the Risk line that delivery matched the plan and all criteria are verified.
 - Behaviour Changes: give each task its `### T<n> — <task title>` heading and one visible Task Map outcome linked to its plan task, followed by a label-free `<details>` block with compact `path · action` lines. Do not add per-file headings or repeat task titles. Put unplanned paths under Unplanned changes; omit empty entries.
 - Verification: show one status line. Keep Manual, Waived and Missing criteria visible outside `<details>`; omit empty subsections. Keep verified evidence in the Appendix.
-- Runtime Proof: show the latest non-`no-op` integration verification record (else the latest record) with its claim table in stored order; embed image evidence and link other evidence. Cycles lists each cycle of the view with its wall clock (`12m 4s`, `no verifier launched`, `start not recorded` or `pending`); omit it when none. Write `- **Limits:** none` for no limits; omit empty Concerns, Warnings, Later no-op and Fix lines, and the Artifacts block when it holds none; Fix lines list fix commits after the first proof, each in one state form: `re-checked`, `unaffected` with its recorded reason or `unaddressed`; keep only the true form per commit. `No claim rows recorded.` replaces a rowless table; `Not recorded.` replaces the section when no integration record exists. Records of another tree (`target: other`) give the same section in `<session>/verification-summary.md`, not here.
+- Runtime Proof: show the latest non-`no-op` integration verification record (else the latest record). Grades counts rows per grade in the order `failed`, `not proved`, `inspected`, `tested`, `observed` and omits zero counts; the Claims block holds the claim table in stored order, open when a row is `failed` or embeds an image, else closed; embed image evidence and link other evidence. Cycles lists each cycle of the view with its wall clock (`12m 4s`, `no verifier launched`, `start not recorded` or `pending`); omit it when none. Write `- **Limits:** none` for no limits; omit empty Concerns, Warnings, Later no-op and Fix lines, and the Artifacts block when it holds none; Fix lines list fix commits after the first proof, each in one state form: `re-checked`, `unaffected` with its recorded reason or `unaddressed`; keep only the true form per commit. `No claim rows recorded.` replaces a rowless table; `Not recorded.` replaces the section when no integration record exists. Records of another tree (`target: other`) give the same section in `<session>/verification-summary.md`, not here.
 - Deviations & Follow-ups: show open escalations, deferred rulings and deferred escalations first. Collapse recorded edits with diff references, unplanned paths, and review fixes with their status under Deviations when present. Use `None.` when both lists are empty.
 - Review Findings & Resolutions: show the summary and coverage outside details. Collapse rows and round links under Findings table when rows exist. With no rows, keep round links or the no-review message visible.
 - Appendix: keep verified evidence, user-attributed records and quotes, and provenance with linked spec, plan and bound design paths, 12-character hashes, and integration source/ref. Keep wrapper tags on separate lines with blank lines after the opening tag and before the closing tag.

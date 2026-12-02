@@ -280,9 +280,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       call("check run", 4),
       call("worktree create", 2),
       call("brief render", 2),
-      // NOTE: submit and integrate stay listed while both commands exist; the normal path calls `worktree land`.
-      call("worktree submit", 2),
-      call("worktree integrate", 2),
       call("worktree land", 2),
       call("brief verifier", 1),
       call("brief test-cleanup", 1),
@@ -504,42 +501,43 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model); each increment resets them to its measured figures.
 // NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
+// NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
 export const BASELINE: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_646,
-    workload: 30_646,
-    editableDistinct: 29_883,
-    editableWorkload: 29_883,
+    distinct: 30_462,
+    workload: 30_462,
+    editableDistinct: 29_699,
+    editableWorkload: 29_699,
   },
   design: {
-    distinct: 87_329,
-    workload: 87_329,
-    editableDistinct: 73_370,
-    editableWorkload: 73_370,
+    distinct: 87_145,
+    workload: 87_145,
+    editableDistinct: 73_186,
+    editableWorkload: 73_186,
   },
   review: {
-    distinct: 56_623,
-    workload: 56_623,
-    editableDistinct: 35_103,
-    editableWorkload: 35_103,
+    distinct: 56_439,
+    workload: 56_439,
+    editableDistinct: 34_919,
+    editableWorkload: 34_919,
   },
   verify: {
-    distinct: 33_173,
-    workload: 33_173,
-    editableDistinct: 29_567,
-    editableWorkload: 29_567,
+    distinct: 32_989,
+    workload: 32_989,
+    editableDistinct: 29_383,
+    editableWorkload: 29_383,
   },
   plan: {
-    distinct: 76_725,
-    workload: 76_725,
-    editableDistinct: 58_022,
-    editableWorkload: 58_022,
+    distinct: 76_541,
+    workload: 76_541,
+    editableDistinct: 57_838,
+    editableWorkload: 57_838,
   },
   implement: {
-    distinct: 85_594,
-    workload: 85_594,
-    editableDistinct: 67_467,
-    editableWorkload: 67_467,
+    distinct: 85_410,
+    workload: 85_410,
+    editableDistinct: 67_283,
+    editableWorkload: 67_283,
   },
 };
 

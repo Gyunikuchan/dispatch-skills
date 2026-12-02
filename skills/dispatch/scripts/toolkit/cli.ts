@@ -62,7 +62,7 @@ import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { GitDeps } from "./git.ts";
 import { isHintExcludedAction, stepHint } from "./hints.ts";
 import { readJsonPayload } from "./input.ts";
-import { integrate, continueIntegration, commit, abort } from "./integrate.ts";
+import { continueIntegration, commit, abort } from "./integrate.ts";
 import { land } from "./land.ts";
 import {
   appendCleanupCheckpoint,
@@ -91,7 +91,7 @@ import { reviewDirectory } from "./review-state.ts";
 import type { RecoverySelection } from "./review-state.ts";
 import { inStep, reviewRun } from "./review.ts";
 import { resumeStatus, statusReport } from "./status.ts";
-import { create, submit, abandon } from "./writers.ts";
+import { create, abandon } from "./writers.ts";
 
 const earlyExclusiveFlags = ["probe", "resume-ref", "resume", "cleanup"];
 
@@ -600,7 +600,6 @@ const handlers: HandlerTable = {
   "brief test-cleanup": renderTestCleanupBrief,
   "brief verifier": renderVerifierBrief,
   "brief fix-review-lite": renderFixReviewLiteBrief,
-  "worktree integrate": integrate,
   "worktree continue": continueIntegration,
   "worktree commit": commit,
   "worktree abort": abort,
@@ -608,7 +607,6 @@ const handlers: HandlerTable = {
   "worktree close": close,
   "worktree cleanup": cleanup,
   "worktree create": create,
-  "worktree submit": submit,
   "worktree land": land,
   "worktree abandon": abandon,
   "check run": checkRun,
@@ -988,10 +986,8 @@ const handlers: HandlerTable = {
 export const TOOL_ACTIONS = Object.keys(handlers);
 
 // SECTION: Combined actions
-// A stepped outcome points help at the primitive that failed, not at the combined action in argv.
+// A stepped outcome points help at the failing step's action; the submit and integrate steps fall back to the combined action in argv.
 const STEP_HELP = new Map([
-  ["submit", "worktree submit"],
-  ["integrate", "worktree integrate"],
   ["check", "check run"],
   ["edit", "lint run"],
   ["fix-review-lite", "brief fix-review-lite"],
@@ -1062,7 +1058,15 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
     checkExclusiveFlags(earlyExclusiveFlags, parsed.values, fullAction);
 
     if (!handlers[fullAction]) {
-      throw new Error("Unknown tool or action");
+      const toolActions = TOOL_ACTIONS.filter((name) =>
+        name.startsWith(`${tool} `)
+      ).map((name) => name.slice(tool.length + 1));
+
+      throw new Error(
+        action && toolActions.length
+          ? `Unknown action ${fullAction}; ${tool} actions: ${toolActions.join(", ")}`
+          : "Unknown tool or action"
+      );
     }
 
     checkExclusiveFlags(exclusiveFlags, parsed.values, fullAction);

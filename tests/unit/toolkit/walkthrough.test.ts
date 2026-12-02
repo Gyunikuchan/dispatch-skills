@@ -1087,12 +1087,19 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       `- **Spec:** \`docs/x.spec.md\` · sha256:${"c".repeat(12)}`,
       "- **Report:** [verification/report.txt](verification/report.txt)",
       "",
+      "- **Grades:** failed 1 · not proved 1 · inspected 1 · observed 1",
+      "",
+      "<details open>",
+      "<summary>Claims (4)</summary>",
+      "",
       "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
       "| A1 | REQ-1 | Login reaches dashboard | observed | submit form → dashboard shown | 2 | ![login.png](verification/2/login.png) ![dash.png](verification/2/dash.png) |  |",
       "| A2 | REQ-3 | Rule text present | inspected |  | 1 |  | `skills/x.md:41-41` |",
       "| A2.1 (added) | REQ-4 | Paid call | not proved | declined by user | 2 |  |  |",
       "| A3 | REQ-5 | Export works | failed | 2:V1 | 2 |  |  |",
+      "",
+      "</details>",
       "",
       "- **Limits:**",
       "  - cycle 1: no browser tooling for REQ-5",
@@ -1170,6 +1177,63 @@ test("proof section renders each late fix state and escapes its reason and ratio
   ]);
   assert.match(lines[0] ?? "", /^- Fix `a{40}`: .+ — unaffected: .+$/u);
   assert.doesNotMatch(rendered, /(?<!\\)\]\(https:/u);
+});
+
+// The opening tag of the claim block, or undefined without one.
+const claimsTag = (rows: ClaimRow[]) =>
+  proofSection(proof({ rows }))
+    .split("\n")
+    .find((text) => text.startsWith("<details") && !text.includes("Artifacts"));
+
+test("proof section counts every grade worst first, whatever the stored order", () => {
+  const rendered = proofSection(
+    proof({
+      rows: [
+        bareRow({ id: "A0", grade: "observed" }),
+        bareRow({ id: "A1", grade: "tested" }),
+        bareRow({ id: "A6", grade: "inspected" }),
+        bareRow({ id: "A7", grade: "failed", issue: "2:V1" }),
+        bareRow({ id: "A2", grade: "not proved", reason: "owed" }),
+        bareRow({ id: "A3", grade: "tested" }),
+        bareRow({ id: "A4", grade: "not proved", reason: "owed" }),
+        bareRow({ id: "A5", grade: "not proved", reason: "owed" }),
+      ],
+    })
+  );
+
+  assert.ok(
+    rendered.includes(
+      [
+        "- **Reason:** exercised",
+        "",
+        "- **Grades:** failed 1 · not proved 3 · inspected 1 · tested 2 · observed 1",
+        "",
+        "<details open>",
+        "<summary>Claims (8)</summary>",
+        "",
+        "| ID | REQ | Claim | Grade | Detail | Cycle | Evidence | Source |",
+      ].join("\n")
+    ),
+    rendered
+  );
+});
+
+test("proof section opens the claim block only for a failed row or an embedded image", () => {
+  assert.equal(
+    claimsTag([
+      claimRow({ evidence: ["verification/2/log.txt"] }),
+      claimRow({ id: "A2", evidence: ["https://example.com/shot.png"] }),
+    ]),
+    "<details>"
+  );
+  assert.equal(
+    claimsTag([bareRow({ grade: "failed", issue: "2:V1" })]),
+    "<details open>"
+  );
+  assert.equal(
+    claimsTag([claimRow({ evidence: ["verification/2/shot.PNG"] })]),
+    "<details open>"
+  );
 });
 
 test("proof section shows none for empty limits, a no-rows line and Not recorded", () => {

@@ -223,8 +223,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
       "delivered\n"
     );
 
-    run(["worktree", "submit", "T1"]);
-    run(["worktree", "integrate", "T1"]);
+    run(["worktree", "land", "T1"]);
     run(["check", "run"]);
 
     const proof = path.join(f.session, "proof.json");

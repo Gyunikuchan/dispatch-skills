@@ -1379,43 +1379,57 @@ test("usage line lists every accepted path-bytes form", async () => {
 
 // NOTE: The ceilings equal the measured current-head reading of each verb (the `after` model) and `BASELINE` in `scripts/path-bytes.ts` holds the same figures. Each increment that grows a verb reading resets both, with a NOTE naming the cause.
 // NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
+// NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   ask: {
-    distinct: 30_646,
-    workload: 30_646,
-    editableDistinct: 29_883,
-    editableWorkload: 29_883,
+    distinct: 30_462,
+    workload: 30_462,
+    editableDistinct: 29_699,
+    editableWorkload: 29_699,
   },
   design: {
-    distinct: 87_329,
-    workload: 87_329,
-    editableDistinct: 73_370,
-    editableWorkload: 73_370,
+    distinct: 87_145,
+    workload: 87_145,
+    editableDistinct: 73_186,
+    editableWorkload: 73_186,
   },
   review: {
-    distinct: 56_623,
-    workload: 56_623,
-    editableDistinct: 35_103,
-    editableWorkload: 35_103,
+    distinct: 56_439,
+    workload: 56_439,
+    editableDistinct: 34_919,
+    editableWorkload: 34_919,
   },
   verify: {
-    distinct: 33_173,
-    workload: 33_173,
-    editableDistinct: 29_567,
-    editableWorkload: 29_567,
+    distinct: 32_989,
+    workload: 32_989,
+    editableDistinct: 29_383,
+    editableWorkload: 29_383,
   },
   plan: {
-    distinct: 76_725,
-    workload: 76_725,
-    editableDistinct: 58_022,
-    editableWorkload: 58_022,
+    distinct: 76_541,
+    workload: 76_541,
+    editableDistinct: 57_838,
+    editableWorkload: 57_838,
   },
   implement: {
-    distinct: 85_594,
-    workload: 85_594,
-    editableDistinct: 67_467,
-    editableWorkload: 67_467,
+    distinct: 85_410,
+    workload: 85_410,
+    editableDistinct: 67_283,
+    editableWorkload: 67_283,
   },
+};
+
+// NOTE: the df19113a gated figures; the I05 reset may raise each by at most 200 B over them.
+const PRIOR_READING: Record<
+  PathName,
+  Pick<Figures, "workload" | "editableWorkload">
+> = {
+  ask: { workload: 30_646, editableWorkload: 29_883 },
+  design: { workload: 87_329, editableWorkload: 73_370 },
+  review: { workload: 56_623, editableWorkload: 35_103 },
+  verify: { workload: 33_173, editableWorkload: 29_567 },
+  plan: { workload: 76_725, editableWorkload: 58_022 },
+  implement: { workload: 85_594, editableWorkload: 67_467 },
 };
 
 test("combined actions grow no verb", () => {
@@ -1430,6 +1444,22 @@ test("combined actions grow no verb", () => {
     ] as const) {
       const figure = result[name][key];
       const limit = CONSOLIDATED_READING[name][key];
+
+      assert.ok(
+        figure <= limit,
+        `${name} ${key} ${figure} is at most ${limit}`
+      );
+    }
+  }
+});
+
+test("a reset raises no gated figure more than 200 B over the prior reading", () => {
+  const result = measure(readFile, "after");
+
+  for (const name of GUIDES) {
+    for (const key of ["workload", "editableWorkload"] as const) {
+      const figure = result[name][key];
+      const limit = PRIOR_READING[name][key] + 200;
 
       assert.ok(
         figure <= limit,

@@ -1318,6 +1318,16 @@ const assertEnvelope: (
 export const isAlternativeFix = (fix: unknown): fix is string =>
   typeof fix === "string" && fix.startsWith("alternative:");
 
+// Summary options of a user ceiling resolution: a grant adds rounds; close and defer grant none.
+export const CEILING_GRANTS = ["re-author", "model-effort", "relax-split"];
+export const CEILING_CLOSINGS = ["close", "defer"];
+
+/** The ceiling resolution options of a review; only a plan or design review may close or defer. */
+export const ceilingOptions = (review: string) =>
+  /^(?:plan|design)-/u.test(review)
+    ? [...CEILING_GRANTS, ...CEILING_CLOSINGS]
+    : CEILING_GRANTS;
+
 export function validateRecord(input: unknown, stored: true): LedgerRecord;
 export function validateRecord(
   input: unknown,
@@ -1558,28 +1568,26 @@ export function validateRecord(
         );
       }
 
-      const option =
-        /^(?<cap1>re-author|model-effort|relax-split|close|defer):/u.exec(
-          // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-          String(value.data["summary"])
-        );
+      const options = [...CEILING_GRANTS, ...CEILING_CLOSINGS];
 
-      if (!option) {
+      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
+      const summary = String(value.data["summary"]);
+      const option = options.find((name) => summary.startsWith(`${name}:`));
+
+      if (option === undefined) {
         invalid(
           "data.summary",
-          "one of re-author:, model-effort:, relax-split:, close:, defer:"
+          `one of ${options.map((name) => `${name}:`).join(", ")}`
         );
       }
 
-      if (option[1] === "close" || option[1] === "defer") {
-        const review = id.slice("ceiling:".length, id.lastIndexOf(":"));
+      const review = id.slice("ceiling:".length, id.lastIndexOf(":"));
 
-        if (!/^(?<cap1>plan|design)-/u.test(review)) {
-          invalid(
-            "data.id",
-            "a plan or design review id for a close or defer resolution"
-          );
-        }
+      if (!ceilingOptions(review).includes(option)) {
+        invalid(
+          "data.id",
+          "a plan or design review id for a close or defer resolution"
+        );
       }
     }
 

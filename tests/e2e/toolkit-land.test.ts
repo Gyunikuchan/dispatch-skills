@@ -6,10 +6,12 @@ import { describe, it } from "node:test";
 import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   arrayOf,
   defined,
@@ -90,6 +92,23 @@ const rows = (r: Repo, kind: string, phase?: string) =>
       (phase === undefined || record.data["phase"] === phase)
   );
 
+// Runs one land step alone through the handler seam, as the separate calls of a land rerun do.
+const landStep = async (
+  r: Repo,
+  handler: NonNullable<CliDeps["handler"]>,
+  hook?: CliDeps["hook"]
+) => {
+  const { exit } = await r.run(
+    ["worktree", "land", "T1"],
+    hook,
+    true,
+    r.deps.run,
+    { handler }
+  );
+
+  return exit;
+};
+
 const write = async (r: Repo, task = "T1", content = "writer\n") => {
   const made = await r.run(["worktree", "create", task]);
 
@@ -106,7 +125,15 @@ const write = async (r: Repo, task = "T1", content = "writer\n") => {
 const submitted = async (r: Repo, task = "T1", content = "writer\n") => {
   await write(r, task, content);
 
-  const done = await r.run(["worktree", "submit", task]);
+  const done = await r.run(
+    ["worktree", "land", task],
+    undefined,
+    true,
+    r.deps.run,
+    {
+      handler: submit,
+    }
+  );
 
   assert.equal(done.exit, 0);
 };
@@ -219,8 +246,8 @@ describe("worktree land", () => {
         ["SC1"]
       );
 
-      assert.equal(await exited(twin, ["worktree", "submit", "T1"]), 0);
-      assert.equal(await exited(twin, ["worktree", "integrate", "T1"]), 0);
+      assert.equal(await landStep(twin, submit), 0);
+      assert.equal(await landStep(twin, integrate), 0);
       assert.equal(await exited(twin, ["check", "run", "--task", "T1"]), 0);
       assert.deepEqual(shape(landed), shape(twin));
       assert.equal(
@@ -245,7 +272,7 @@ describe("worktree land", () => {
       assert.equal(noLaunch.envelope.ok, false);
       assert.equal(noLaunch.envelope.reason, "no-open-launch");
       assert.equal(noLaunch.envelope.step, "submit");
-      assert.equal(noLaunch.envelope.help, "worktree submit");
+      assert.equal(noLaunch.envelope.help, "worktree land");
       assert.ok(noLaunch.envelope.summary.startsWith("submit: no-open-launch"));
 
       await r.run(["worktree", "create", "T1"]);
@@ -286,7 +313,7 @@ describe("worktree land", () => {
       assert.equal(first.envelope.ok, false);
       assert.equal(first.envelope.reason, "conflict");
       assert.equal(first.envelope.step, "integrate");
-      assert.equal(first.envelope.help, "worktree integrate");
+      assert.equal(first.envelope.help, "worktree land");
       assert.ok(first.envelope.summary.startsWith("integrate: conflict"));
       assert.deepEqual(
         narrow(
@@ -302,9 +329,9 @@ describe("worktree land", () => {
       assert.equal(rerun.envelope.reason, "conflict");
       assert.equal(rerun.envelope.step, "integrate");
 
-      assert.equal(await exited(twin, ["worktree", "submit", "T1"]), 0);
-      await twin.run(["worktree", "integrate", "T1"]);
-      await twin.run(["worktree", "integrate", "T1"]);
+      assert.equal(await landStep(twin, submit), 0);
+      await landStep(twin, integrate);
+      await landStep(twin, integrate);
       assert.deepEqual(shape(landed), shape(twin));
 
       fs.writeFileSync(
@@ -415,7 +442,7 @@ describe("worktree land", () => {
       assert.equal(crashed.exit, 2);
       assert.equal(crashed.envelope.reason, "fault");
       assert.equal(crashed.envelope.step, "integrate");
-      assert.equal(crashed.envelope.help, "worktree integrate");
+      assert.equal(crashed.envelope.help, "worktree land");
       assert.equal(rows(landed, "integrate", "done").length, 0);
 
       const head = landed.git(["rev-parse", "HEAD"], landed.integration);
@@ -428,12 +455,9 @@ describe("worktree land", () => {
       );
       assert.equal(landed.git(["rev-parse", "HEAD"], landed.integration), head);
 
-      assert.equal(await exited(twin, ["worktree", "submit", "T1"]), 0);
-      await twin.run(
-        ["worktree", "integrate", "T1"],
-        crashAt("integrate:after-pick")
-      );
-      assert.equal(await exited(twin, ["worktree", "integrate", "T1"]), 0);
+      assert.equal(await landStep(twin, submit), 0);
+      await landStep(twin, integrate, crashAt("integrate:after-pick"));
+      assert.equal(await landStep(twin, integrate), 0);
       assert.equal(await exited(twin, ["check", "run", "--task", "T1"]), 0);
       assert.deepEqual(shape(landed), shape(twin));
       assert.equal(
@@ -518,7 +542,7 @@ describe("worktree land", () => {
       assert.equal(stale.exit, 4);
       assert.equal(stale.envelope.reason, "stale-candidate");
       assert.equal(stale.envelope.step, "integrate");
-      assert.equal(stale.envelope.help, "worktree integrate");
+      assert.equal(stale.envelope.help, "worktree land");
       assert.ok(
         stale.envelope.summary.startsWith("integrate: stale-candidate")
       );

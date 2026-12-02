@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
+import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   appendRecord,
   foldLedger,
@@ -82,11 +83,9 @@ const prepared = async (
   fs.mkdirSync(path.join(writer, "src"), { recursive: true });
   fs.writeFileSync(path.join(writer, "src/file.ts"), "delivered\n");
 
-  const submitted = await r.run(["worktree", "submit", "T1"]);
-  const integrated = await r.run(["worktree", "integrate", "T1"]);
+  const landed = await r.run(["worktree", "land", "T1"]);
 
-  assert.equal(submitted.exit, 0);
-  assert.equal(integrated.exit, 0);
+  assert.equal(landed.exit, 0, JSON.stringify(landed));
 
   return r;
 };
@@ -321,6 +320,7 @@ describe("caller sync into integration", () => {
       ["other-branch", "detached", "unrelated", "other-branch-with-write"],
       async (mode) => {
         const r = await prepared();
+        const branch = r.git(["symbolic-ref", "--short", "HEAD"]);
 
         try {
           if (mode.endsWith("-with-write")) {
@@ -338,8 +338,6 @@ describe("caller sync into integration", () => {
           }
 
           if (mode === "unrelated") {
-            const branch = r.git(["symbolic-ref", "--short", "HEAD"]);
-
             const orphan = r.git([
               "commit-tree",
               "HEAD^{tree}",
@@ -356,6 +354,14 @@ describe("caller sync into integration", () => {
           const result = await deliver(r);
 
           refused(result, "caller-moved");
+          assert.ok(
+            result.output.summary.endsWith(
+              mode === "unrelated"
+                ? "; ask the user how to continue"
+                : `; ask the user to run git switch ${branch}, then rerun worktree deliver`
+            ),
+            result.output.summary
+          );
           assert.deepEqual(callerState(r), caller);
           assert.equal(integrationHead(r), integration);
           assert.equal(rows(r, "sync-started").length, 0);
@@ -694,7 +700,14 @@ describe("sync conflict in integration", () => {
       });
 
       // Integration-writing actions wait for the sync.
-      const integrated = await r.run(["worktree", "integrate", "T1"]);
+      const integrated = await r.run(
+        ["worktree", "land", "T1"],
+        undefined,
+        true,
+        r.deps.run,
+        { handler: integrate }
+      );
+
       const committed = await r.run(["worktree", "commit", "--reason", "x"]);
 
       refused(integrated, "sync-pending");
@@ -1424,11 +1437,9 @@ const incrementOf = async (s: Session, files: Record<string, string>) => {
     fs.writeFileSync(path.join(writer, name), content);
   }
 
-  const submitted = await s.run(["worktree", "submit", "T1"]);
-  const integrated = await s.run(["worktree", "integrate", "T1"]);
+  const landed = await s.run(["worktree", "land", "T1"]);
 
-  assert.equal(submitted.exit, 0);
-  assert.equal(integrated.exit, 0);
+  assert.equal(landed.exit, 0, JSON.stringify(landed));
 };
 
 describe("parallel sessions delivering into one caller branch", () => {

@@ -799,6 +799,12 @@ const openCeilingRows = (f: ReviewFixture, review = PLAN_REVIEW) => {
   return [...latest].filter(([, state]) => state === "open");
 };
 
+// The ceiling refusal names the escalation to resolve and the summary options of the review kind.
+const ceilingRefusal = (review: string, ceiling: number, options: string) =>
+  `Review reached ceiling ${ceiling}; ask the user to resolve escalation ${ceilingId(review, ceiling)} (user escalation, state resolved, summary "<${options}>: <reason>", with their quote), then rerun review run`;
+
+const PLAN_CEILING_OPTIONS = "re-author|model-effort|relax-split|close|defer";
+
 const addRecord = async (f: ReviewFixture, record: JsonObject) =>
   await appendRecord(f.session, record, f.deps);
 
@@ -1158,6 +1164,15 @@ const codeAccepted = async (
   const id =
     review ?? narrow(result.value, withFields({ review: text })).review;
 
+  // Round 3 and later need a step-back ruling before their accepted rulings.
+  if (step >= 3) {
+    await f.add("ruling", {
+      subject: `step-back:${id}:${step}`,
+      ruling: "patch",
+      rationale: "Narrow fix",
+    });
+  }
+
   await f.add("ruling", {
     subject: `review:${id}:R${step}-F001`,
     ruling: "accepted",
@@ -1197,6 +1212,28 @@ const viaLow = async (f: ReviewFixture) => {
   return { exit, reason: f.output().reason };
 };
 
+// A worktree code review with round cap 1 at level low, so its ceiling is 3.
+const lowCodeCap = (f: ReviewFixture) => {
+  worktreeRun(f);
+  const file = path.join(f.deps.skillRoot, "config.jsonc");
+
+  const config = readJson(
+    file,
+    withFields({
+      phases: dictionaryOf(
+        withFields({
+          rounds: optional(dictionaryOf(numeric)),
+          targets: optional(dictionaryOf(numeric)),
+        })
+      ),
+    })
+  );
+
+  defined(defined(config.phases["code-review"]).targets)["low"] = 1;
+  defined(defined(config.phases["code-review"]).rounds)["low"] = 1;
+  fs.writeFileSync(file, JSON.stringify(config));
+};
+
 type CeilingSeed =
   // eslint-disable-next-line typescript/no-invalid-void-type -- ceiling seeds legitimately resolve with no value; void keeps that contract exact
   void | { launches: number; seq: number } | { review: string };
@@ -1222,6 +1259,10 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       exit: 4,
       reason: "review-ceiling",
       check: (f) => {
+        assert.equal(
+          f.output().summary,
+          ceilingRefusal(PLAN_REVIEW, 4, PLAN_CEILING_OPTIONS)
+        );
         assert.equal(f.launches.length, 0);
         assert.equal(fs.existsSync(path.join(f.directory, "round-5")), false);
         const escalation = defined(foldLedger(f.session).records.at(-1));
@@ -1311,6 +1352,10 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
 
         assert.equal(exit, 4);
         assert.equal(f.output().reason, "escalation-open");
+        assert.equal(
+          f.output().summary,
+          "Resolve the open review escalation (ledger query --kind escalation) before another round"
+        );
       },
     },
     {
@@ -1528,26 +1573,37 @@ test("review ceiling admission grants rounds by resolution and refuses otherwise
       },
     },
     {
+      name: "code review ceiling names only the grant options",
+      seed: async (f) => {
+        lowCodeCap(f);
+        const first = await codeAccepted(f, 1);
+        const { review } = narrow(first.value, withFields({ review: text }));
+
+        await codeAccepted(f, 2, review);
+        await codeAccepted(f, 3, review);
+
+        return { review };
+      },
+      run: async (f) => {
+        const blocked = await f.call("code", "worktree");
+
+        return { exit: blocked.exit, reason: blocked.output.reason ?? "" };
+      },
+      exit: 4,
+      reason: "review-ceiling",
+      check: (f, ctx) => {
+        const { review } = narrow(ctx, withFields({ review: text }));
+
+        assert.equal(
+          f.output().summary,
+          ceilingRefusal(review, 3, "re-author|model-effort|relax-split")
+        );
+      },
+    },
+    {
       name: "code review defer grants nothing",
       seed: async (f) => {
-        worktreeRun(f);
-        const file = path.join(f.deps.skillRoot, "config.jsonc");
-
-        const config = readJson(
-          file,
-          withFields({
-            phases: dictionaryOf(
-              withFields({
-                rounds: optional(dictionaryOf(numeric)),
-                targets: optional(dictionaryOf(numeric)),
-              })
-            ),
-          })
-        );
-
-        defined(defined(config.phases["code-review"]).targets)["low"] = 1;
-        defined(defined(config.phases["code-review"]).rounds)["low"] = 1;
-        fs.writeFileSync(file, JSON.stringify(config));
+        lowCodeCap(f);
         const first = await codeAccepted(f, 1);
 
         const firstReview = narrow(

@@ -16,6 +16,7 @@ import {
   foldLedger,
   latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import { CLEAN } from "../helpers/e2e.ts";
 import { dropProposedFix, treeSnapshot } from "../helpers/review-fixture.ts";
 import type { Guard } from "./helpers/json.ts";
@@ -228,6 +229,15 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
   return fixture;
 };
 
+// Runs only the submit step of `worktree land`, so the task candidate stays unintegrated for a task review.
+const submitOnly = async (
+  f: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "run">,
+  task = "T1"
+) =>
+  await f.run(["worktree", "land", task], undefined, true, undefined, {
+    handler: submit,
+  });
+
 const coverageRepo = async (rounds: number) => {
   const f = await toolkitRepo();
 
@@ -288,13 +298,9 @@ const coverageRepo = async (rounds: number) => {
     "first\n"
   );
 
-  const submitted = await f.run(["worktree", "submit", "T1"]);
+  const landed = await f.run(["worktree", "land", "T1"]);
 
-  assert.equal(submitted.exit, 0);
-
-  const integrated = await f.run(["worktree", "integrate", "T1"]);
-
-  assert.equal(integrated.exit, 0);
+  assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
   const review = async () =>
     await f.run(["review", "run", "integration", "--kind", "code"]);
@@ -1132,7 +1138,7 @@ test("toolkit code review reports missing evidence without admission gates and t
         content
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -1151,9 +1157,9 @@ test("toolkit code review reports missing evidence without admission gates and t
 
     const head = await launch("first\n");
 
-    const integrated = await f.run(["worktree", "integrate", "T1"]);
+    const landed = await f.run(["worktree", "land", "T1"]);
 
-    assert.equal(integrated.exit, 0);
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
     const review = async (target = "T1") => {
       const result = await f.run(["review", "run", target, "--kind", "code"]);
@@ -1354,7 +1360,7 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
         await f.level("high");
         await f.approve();
 
-        const submit = async (task: string, file: string) => {
+        const landTask = async (task: string, file: string) => {
           const made = await f.run(["worktree", "create", task]);
 
           assert.equal(made.exit, 0, JSON.stringify(made.output));
@@ -1363,16 +1369,12 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
             "changed\n"
           );
 
-          const submitted = await f.run(["worktree", "submit", task]);
+          const landed = await f.run(["worktree", "land", task]);
 
-          assert.equal(submitted.exit, 0);
-
-          const integrated = await f.run(["worktree", "integrate", task]);
-
-          assert.equal(integrated.exit, 0);
+          assert.equal(landed.exit, 0, JSON.stringify(landed.output));
         };
 
-        await submit("T1", "src/file.ts");
+        await landTask("T1", "src/file.ts");
 
         const review = async () => {
           const result = await f.run([
@@ -1424,7 +1426,7 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
 
           assert.equal(committed.exit, 0);
         } else {
-          await submit("T2", "src/other.ts");
+          await landTask("T2", "src/other.ts");
           fs.writeFileSync(
             path.join(f.integration, "src/file.ts"),
             "uncommitted attempted fix\n"
@@ -1535,13 +1537,9 @@ test("rejected missing-red ruling settles later rounds after the target moves", 
         content
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const landed = await f.run(["worktree", "land", "T1"]);
 
-      assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
-
-      const integrated = await f.run(["worktree", "integrate", "T1"]);
-
-      assert.equal(integrated.exit, 0, JSON.stringify(integrated.output));
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
     };
 
     const review = async () => {
@@ -1661,7 +1659,7 @@ test("wrapper RED exit suppresses missing-red without a report section", async (
       "changed\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -2218,7 +2216,7 @@ test("repository changes list a tracked edit and rename made during a native rou
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -2334,7 +2332,7 @@ test("repository changes skip ignored and session files while listing untracked 
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -2447,7 +2445,7 @@ test("repository changes report an unavailable check and keep replies when the t
 
     fs.writeFileSync(path.join(worktreePath, "src/file.ts"), "candidate\n");
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -2542,7 +2540,7 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
       fs.writeFileSync(
@@ -2620,7 +2618,7 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -2740,7 +2738,7 @@ test("repository changes list a mode change and an assume-unchanged edit", async
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
     fs.writeFileSync(path.join(f.root, "src/mode.sh"), "echo hi\n");
@@ -2858,7 +2856,7 @@ test("repository changes close with a keep note and admit one rerun round at the
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -3030,7 +3028,7 @@ test("repository changes detect a second edit of an already dirty path", async (
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
     fs.writeFileSync(path.join(f.root, "src/file.ts"), "first dirty edit\n");
@@ -3120,13 +3118,9 @@ test("repository changes list task worktree and nested integration changes from 
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const landed = await f.run(["worktree", "land", "T1"]);
 
-      assert.equal(submitted.exit, 0);
-
-      const integrated = await f.run(["worktree", "integrate", "T1"]);
-
-      assert.equal(integrated.exit, 0);
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
       const run = async () =>
         await f.run([
@@ -3218,7 +3212,7 @@ test("repository changes list task worktree and nested integration changes from 
 
       fs.writeFileSync(path.join(worktree, "src/file.ts"), "candidate\n");
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -3314,7 +3308,7 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -3462,7 +3456,7 @@ test("repository changes list edits from a native-only round", async () => {
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -3541,7 +3535,7 @@ test("repository changes keep review-failed and name paths for an all-failed rou
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -3662,7 +3656,7 @@ test("repository changes report unavailable when baseline capture fails and keep
 
         fs.writeFileSync(path.join(worktree, "src/file.ts"), "candidate\n");
 
-        const submitted = await f.run(["worktree", "submit", "T1"]);
+        const submitted = await submitOnly(f);
 
         assert.equal(submitted.exit, 0);
 
@@ -3925,7 +3919,7 @@ test("repository changes stay open after an interruption between findings and th
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -4051,7 +4045,7 @@ test("repository changes stay open after an interrupted failed check until a clo
 
     fs.writeFileSync(path.join(worktree, "src/file.ts"), "candidate\n");
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -4140,7 +4134,7 @@ test("repository changes keep rerunPending through an interrupted rerun round", 
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -4300,7 +4294,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -4562,7 +4556,7 @@ test("repository changes report unavailable for a dirty submodule re-edit with i
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -4777,7 +4771,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -4874,7 +4868,7 @@ test("repository changes carry the baseline across a superseded round", async ()
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -4994,7 +4988,7 @@ test("repository changes carry the baseline across a superseded round", async ()
       "candidate\n"
     );
 
-    const submitted = await g.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(g);
 
     assert.equal(submitted.exit, 0);
 
@@ -5120,7 +5114,7 @@ test("reused round number keeps a later report open and admits a whole-target re
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -5303,7 +5297,7 @@ test("reused round number keeps a later report open and admits a whole-target re
       "candidate\n"
     );
 
-    const submitted = await g.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(g);
 
     assert.equal(submitted.exit, 0);
 
@@ -5464,7 +5458,7 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -5633,7 +5627,7 @@ test("quoted rerun for an all-failed report starts a fresh whole-target round", 
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -5808,7 +5802,7 @@ test("one per-report note closes a report from normal finalization", async () =>
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -5938,7 +5932,7 @@ test("a suffixed rerun decision admits the next round above the cap", async () =
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -6056,7 +6050,7 @@ test("a suffixed rerun decision restarts an all-failed round at whole-target sco
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -6184,7 +6178,7 @@ test("repository changes list a changed root path named __proto__", async () => 
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -6271,7 +6265,7 @@ test("repository changes hash a multi-chunk file without a full-file read", asyn
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -6764,7 +6758,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -6932,7 +6926,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
         "candidate\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -7119,7 +7113,7 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -7256,7 +7250,7 @@ test("an interrupted cli voice resumes with its saved reserve after a host chang
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -7378,7 +7372,7 @@ test("a partial cli-only round resumed on a new host keeps every voice", async (
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -7930,7 +7924,7 @@ test("an all-failed round surfaces a checkout write failure instead of a quiet r
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 
@@ -8067,7 +8061,7 @@ test("an all-failed round keeps an ignored failure report visible", async () => 
       "candidate\n"
     );
 
-    const submitted = await f.run(["worktree", "submit", "T1"]);
+    const submitted = await submitOnly(f);
 
     assert.equal(submitted.exit, 0);
 

@@ -50,10 +50,6 @@ export const ACTION_CONTRACTS: ActionContracts = {
     arguments:
       "brief test-cleanup [<values.json|->] [--json <json>] [--base <ref> --integration-path <path>] --session <session> --host <platform>",
   },
-  "worktree integrate": {
-    arguments:
-      "worktree integrate <task> --session <session> [--ack-stale <rationale>]",
-  },
   "worktree continue": {
     arguments: "worktree continue <task> --session <session>",
   },
@@ -74,9 +70,6 @@ export const ACTION_CONTRACTS: ActionContracts = {
   "worktree cleanup": { arguments: "worktree cleanup --session <session>" },
   "worktree create": {
     arguments: "worktree create <task> --session <session> [--relaunch]",
-  },
-  "worktree submit": {
-    arguments: "worktree submit <task> --session <session>",
   },
   "worktree land": {
     arguments:

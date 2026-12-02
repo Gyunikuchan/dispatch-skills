@@ -1391,45 +1391,58 @@ test("cli ledger append formats array summary and refreshes findings for new and
 });
 
 // SECTION: refusal pointer
-test("the retired brief action returns unknown action", async () => {
+test("retired worktree actions refuse with the worktree action list", async () => {
   const f = sessionFixture({ memory: true });
 
+  const worktreeActions =
+    "continue, commit, abort, deliver, close, cleanup, create, land, abandon";
+
+  const briefActions =
+    "render, explorer, orchestrator, test-cleanup, verifier, fix-review-lite";
+
+  const retired = ["submit", "integrate"];
+
+  const cases: [string[], string][] = [
+    ...retired.map((action): [string[], string] => [
+      ["worktree", action, "T1"],
+      `Unknown action worktree ${action}; worktree actions: ${worktreeActions}`,
+    ]),
+    [
+      ["brief", ["fix", "check"].join("-"), "work.plan.md"],
+      `Unknown action brief fix-check; brief actions: ${briefActions}`,
+    ],
+    [["bogus", "action"], "Unknown tool or action"],
+    [["worktree"], "Unknown tool or action"],
+  ];
+
+  let dispatched = false;
+
+  const deps = {
+    ...f.deps,
+    // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+    handler: async () => {
+      dispatched = true;
+
+      return { ok: true, summary: "dispatched", value: {}, exit: 0 };
+    },
+  };
+
   try {
-    let dispatched = false;
+    for (const [argv, summary] of cases) {
+      f.lines.length = 0;
 
-    const exit = await main(
-      [
-        "brief",
-        ["fix", "check"].join("-"),
-        "work.plan.md",
-        "--session",
-        f.session,
-        "--host",
-        "claude",
-      ],
-      {
-        ...f.deps,
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        handler: async () => {
-          dispatched = true;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+      const exit = await main([...argv, "--session", f.session], deps);
 
-          return {
-            ok: true,
-            summary: "dispatched",
-            value: {},
-            exit: 0,
-          };
-        },
-      }
-    );
+      assert.equal(exit, 1, argv.join(" "));
+      assert.equal(f.output().reason, "usage");
+      assert.equal(f.output().summary, summary);
+      assert.equal(
+        narrow(f.output(), withFields({ help: optional(text) })).help,
+        "call table"
+      );
+    }
 
-    assert.equal(exit, 1);
-    assert.equal(f.output().reason, "usage");
-    assert.equal(f.output().summary, "Unknown tool or action");
-    assert.equal(
-      narrow(f.output(), withFields({ help: optional(text) })).help,
-      "call table"
-    );
     assert.equal(dispatched, false);
   } finally {
     f.cleanup();
@@ -1892,8 +1905,8 @@ describe("stepped outcomes", () => {
 
     try {
       for (const [step, reason, help] of [
-        ["submit", "no-changes", "worktree submit"],
-        ["integrate", "stale-candidate", "worktree integrate"],
+        ["submit", "no-changes", "worktree land"],
+        ["integrate", "stale-candidate", "worktree land"],
         ["integrate", "integration-abandoned", "worktree create"],
         ["check", "mutated", "check run"],
         ["edit", "lint-errors", "lint run"],
@@ -1938,14 +1951,14 @@ describe("stepped outcomes", () => {
       assert.equal(plain.exit, 4);
       assert.equal(plain.out.summary, "submit: no-open-launch");
       assert.equal(plain.out.step, "submit");
-      assert.equal(plain.out.help, "worktree submit");
+      assert.equal(plain.out.help, "worktree land");
 
       const detailed = await run(f, ["worktree", "land", "T1"], () => {
         throw new ToolError(4, "integration-pending", "T2", "integrate");
       });
 
       assert.equal(detailed.out.summary, "integrate: integration-pending: T2");
-      assert.equal(detailed.out.help, "worktree integrate");
+      assert.equal(detailed.out.help, "worktree land");
 
       const bare = await run(f, ["worktree", "land", "T1"], () => {
         throw new ToolError(4, "no-open-launch", "no-open-launch");

@@ -9,6 +9,7 @@ import {
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { storedTable } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   isString,
@@ -130,7 +131,16 @@ describe("status show --resume across implementation phases", () => {
         cleanup: "unbound",
       });
 
-      assert.equal(await exitOf(r, ["worktree", "submit", "T1"]), 0);
+      // The submit step alone leaves the candidate ready for the land rerun.
+      const submitted = await r.run(
+        ["worktree", "land", "T1"],
+        undefined,
+        true,
+        undefined,
+        { handler: submit }
+      );
+
+      assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
       assert.deepEqual(await resume(r), {
         next: "continue",
         reason: "candidate-ready",
@@ -147,7 +157,7 @@ describe("status show --resume across implementation phases", () => {
         await exitOf(r, ["worktree", "commit", "--reason", "conflict"]),
         0
       );
-      const conflicted = await r.run(["worktree", "integrate", "T1"]);
+      const conflicted = await r.run(["worktree", "land", "T1"]);
       assert.equal(conflicted.output.reason, "conflict");
       assert.deepEqual(await resume(r), {
         next: "inspect",
@@ -204,16 +214,10 @@ describe("status show --resume across implementation phases", () => {
         cleanup: "unbound",
       });
 
-      // Integrate T1 with failing task check, then verify task-check-pending before and after check run.
+      // Land T1 with a failing task check, then verify task-check-pending after the land check step and after check run.
       fs.writeFileSync(path.join(wt3, "src/file.ts"), "fail-sc1\n");
-      assert.equal(await exitOf(r, ["worktree", "submit", "T1"]), 0);
-      const integratedT1 = await r.run(["worktree", "integrate", "T1"]);
-      assert.equal(integratedT1.exit, 0, JSON.stringify(integratedT1.output));
-      assert.equal(
-        integratedT1.output.ok,
-        true,
-        JSON.stringify(integratedT1.output)
-      );
+      const landedT1 = await r.run(["worktree", "land", "T1"]);
+      assert.equal(landedT1.output.reason, "checks-failed");
       assert.deepEqual(await resume(r), {
         next: "inspect",
         reason: "task-check-pending",
@@ -249,8 +253,8 @@ describe("status show --resume across implementation phases", () => {
       assert.equal(createdT2.exit, 0);
       const wtT2 = path.join(r.session, createdPath(createdT2.value));
       fs.writeFileSync(path.join(wtT2, "src/other.ts"), "fail-sc2\n");
-      assert.equal(await exitOf(r, ["worktree", "submit", "T2"]), 0);
-      assert.equal(await exitOf(r, ["worktree", "integrate", "T2"]), 0);
+      const landedT2 = await r.run(["worktree", "land", "T2"]);
+      assert.equal(landedT2.output.reason, "checks-failed");
 
       const failedAll = await r.run(["check", "run"]);
       assert.equal(failedAll.output.ok, false);

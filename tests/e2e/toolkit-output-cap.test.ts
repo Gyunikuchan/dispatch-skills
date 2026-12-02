@@ -8,6 +8,7 @@ import { describe, test } from "node:test";
 import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   arrayOf,
   defined,
@@ -56,7 +57,14 @@ describe("summary byte cap", () => {
         fs.writeFileSync(path.join(f.integration, p), "integration\n");
       }
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      // The submit step alone leaves the candidate unintegrated, so the integration side can diverge first.
+      const submitted = await f.run(
+        ["worktree", "land", "T1"],
+        undefined,
+        true,
+        undefined,
+        { handler: submit }
+      );
 
       assert.equal(submitted.exit, 0);
 
@@ -69,7 +77,7 @@ describe("summary byte cap", () => {
 
       assert.equal(committed.exit, 0);
 
-      const result = await f.concurrent(["worktree", "integrate", "T1"]);
+      const result = await f.concurrent(["worktree", "land", "T1"]);
 
       assert.equal(result.exit, 0);
       assert.equal(result.output.reason, "conflict");

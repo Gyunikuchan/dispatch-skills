@@ -454,7 +454,7 @@ export const submit = async (ctx: HandlerContext) => {
 
   return await withPostFold(
     ctx.session,
-    "worktree submit",
+    "worktree land",
     ctx.deps,
     async (tx) => {
       const launch = launches(tx.fold, id).at(-1);

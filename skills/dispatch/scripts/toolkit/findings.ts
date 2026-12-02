@@ -34,6 +34,7 @@ import type { Fold } from "./ledger.ts";
 import { parseRepositoryNoteKey } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { CEILING_GRANTS } from "./records.ts";
 import type { LedgerRecord, RecordInput } from "./records.ts";
 import {
   INTEGRATION_REVIEW,
@@ -626,7 +627,7 @@ export const findingUnits = (input: {
 };
 
 // SECTION: Review budget
-const CEILING_GRANT = /^(?:re-author|model-effort|relax-split):/u;
+const CEILING_GRANT = new RegExp(`^(?:${CEILING_GRANTS.join("|")}):`, "u");
 
 /**
  * cap₁ + 2 + 2 × R, where R counts ceiling ids that a tool opened and a later quoted user grant resolved.

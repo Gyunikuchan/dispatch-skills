@@ -64,6 +64,8 @@ Doctor returns a JSON summary and result path. Read the result for integrity, co
 | A verification step fails | Open the named log and follow the decision Dispatch presents. Keep the working tree and session folder so the failed check can be repaired or resumed. |
 | A run is interrupted | Continue in the same chat and follow its recovery prompt. Preserve the session folder; it contains the recorded progress and work needed to resume. |
 | Delivery refuses `commit-differs`, `checks-required` or `lock-held` | `commit-differs`: a hook changed the commit; it stays on your branch and the rerun merges it into the integration worktree for new checks. `checks-required`: your host agent runs checks, then reruns delivery. `lock-held`: another delivery in this repository runs; wait, then rerun. |
+| Delivery refuses `caller-moved` | Your checkout is detached or on another branch: run the `git switch <branch>` that the refusal names, then your host agent reruns delivery. If your branch is checked out but no longer descends from the session base, the refusal asks how to continue; decide with your host agent. |
+| A review CLI slot runs its reserve | In two consecutive review rounds, every launch of that CLI slot returned no output or found no launchable binary, so later rounds and later reviews of the session use the reserve. Fix the CLI, then run `session quota-reprobe` for that provider, or pin it with `--pins` for one round; a pinned launch that succeeds or fails another way closes the trip. |
 
 ## Understand diagnostics coverage
 

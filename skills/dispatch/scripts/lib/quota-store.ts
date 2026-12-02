@@ -680,7 +680,7 @@ export const publishDeadCli = (
     observedAt,
   }));
 
-// Explicit reprobe resets every slot of the provider; a write failure surfaces, a missing store is a no-op.
+// Explicit reprobe resets every slot of the provider; a write failure surfaces; an absent store may create `.state/quota`, never `dead-cli`.
 export const reprobeDeadCliBreaker = (
   options: QuotaStoreOptions,
   provider: string,
@@ -689,7 +689,7 @@ export const reprobeDeadCliBreaker = (
   const root = deadCliRoot(options);
 
   realAncestors(root);
-  // A regular file at the quota path fails here on every platform; an absent store stays a no-op below.
+  // A regular file at the quota path fails here on every platform; an absent store gains `.state/quota` only, and `dead-cli` stays absent.
   fs.mkdirSync(path.dirname(root), { recursive: true, mode: 0o700 });
 
   for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {

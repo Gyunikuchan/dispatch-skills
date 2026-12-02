@@ -609,13 +609,9 @@ describe("CLI payload matrix and shell quoting", () => {
 
       fs.writeFileSync(path.join(wt, "src/file.ts"), "updated\n");
 
-      const submitted = await r.run(["worktree", "submit", "T1"]);
+      const landed = await r.run(["worktree", "land", "T1"]);
 
-      assert.equal(submitted.exit, 0);
-
-      const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-      assert.equal(integrated.exit, 0);
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
       const base = r.git(["rev-parse", "HEAD"], r.integration);
 
@@ -872,21 +868,9 @@ describe("CLI payload matrix and shell quoting", () => {
               `update ${mode}\n`
             );
 
-            const subSubmitted = await subRepo.run([
-              "worktree",
-              "submit",
-              "T1",
-            ]);
+            const subLanded = await subRepo.run(["worktree", "land", "T1"]);
 
-            assert.equal(subSubmitted.exit, 0);
-
-            const subIntegrated = await subRepo.run([
-              "worktree",
-              "integrate",
-              "T1",
-            ]);
-
-            assert.equal(subIntegrated.exit, 0);
+            assert.equal(subLanded.exit, 0, JSON.stringify(subLanded.output));
 
             const subCheckedAgain = await subRepo.run(["check", "run"]);
 
@@ -1149,13 +1133,9 @@ describe("CLI payload matrix and shell quoting", () => {
           "ps utf8 change\n"
         );
 
-        const submitted = await r.run(["worktree", "submit", "T1"]);
+        const landed = await r.run(["worktree", "land", "T1"]);
 
-        assert.equal(submitted.exit, 0);
-
-        const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-        assert.equal(integrated.exit, 0);
+        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
         const rechecked = await r.run(["check", "run"]);
 
@@ -1340,13 +1320,9 @@ describe("CLI payload matrix and shell quoting", () => {
           "sh change\n"
         );
 
-        const submitted = await r.run(["worktree", "submit", "T1"]);
+        const landed = await r.run(["worktree", "land", "T1"]);
 
-        assert.equal(submitted.exit, 0);
-
-        const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-        assert.equal(integrated.exit, 0);
+        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
         const rechecked = await r.run(["check", "run"]);
 

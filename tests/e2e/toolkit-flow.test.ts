@@ -17,6 +17,7 @@ import {
   latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { redGaps } from "../../skills/dispatch/scripts/toolkit/red.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   arrayOf,
   defined,
@@ -64,6 +65,12 @@ const conflictRecords = (session: string) =>
       record.kind === "integrate" && record.data["phase"] === "conflict"
   );
 
+// Runs only the submit step of `worktree land`, so the T1 candidate stays unintegrated.
+const submitOnly = async (f: Repo) =>
+  await f.run(["worktree", "land", "T1"], undefined, true, undefined, {
+    handler: submit,
+  });
+
 // Submits the T1 writer with `files` (a path-to-text map) and leaves the candidate unintegrated.
 const submitT1 = async (f: Repo, files: Record<string, string>) => {
   const created = await f.run(["worktree", "create", "T1"]);
@@ -73,9 +80,9 @@ const submitT1 = async (f: Repo, files: Record<string, string>) => {
     fs.writeFileSync(path.resolve(f.session, writerRel, file), text);
   }
 
-  const submitted = await f.run(["worktree", "submit", "T1"]);
+  const submitted = await submitOnly(f);
 
-  assert.equal(submitted.exit, 0);
+  assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 };
 
 // NOTE: destructuring keeps member access off the awaited run result, which lint forbids.
@@ -125,7 +132,7 @@ describe("toolkit status sections", () => {
 
       fs.writeFileSync(path.join(writer, "src/file.ts"), "writer\n");
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -143,7 +150,7 @@ describe("toolkit status sections", () => {
 
       assert.equal(committed.exit, 0);
 
-      const picked = await f.run(["worktree", "integrate", "T1"]);
+      const picked = await f.run(["worktree", "land", "T1"]);
 
       assert.equal(picked.output.reason, "conflict");
 
@@ -179,10 +186,7 @@ describe("toolkit status sections", () => {
         await exitOf(f, ["worktree", "commit", "--reason", "conflict"]),
         0
       );
-      assert.equal(
-        await reasonOf(f, ["worktree", "integrate", "T1"]),
-        "conflict"
-      );
+      assert.equal(await reasonOf(f, ["worktree", "land", "T1"]), "conflict");
       assert.equal(
         await exitOf(f, ["worktree", "abort", "T1", "--reason", "reject"]),
         0
@@ -200,10 +204,7 @@ describe("toolkit status sections", () => {
         await exitOf(f, ["worktree", "commit", "--reason", "conflict again"]),
         0
       );
-      assert.equal(
-        await reasonOf(f, ["worktree", "integrate", "T1"]),
-        "conflict"
-      );
+      assert.equal(await reasonOf(f, ["worktree", "land", "T1"]), "conflict");
 
       const status = await f.run(["status", "show"]);
 
@@ -238,7 +239,7 @@ describe("toolkit status sections", () => {
     }
   });
 
-  test("rerunning integrate after resolving one of two conflicting paths records the rest without key-conflict", async () => {
+  test("rerunning land after resolving one of two conflicting paths records the rest without key-conflict", async () => {
     const f = await toolkitRepo(twoFilePlan, { "src/other.ts": "initial\n" });
 
     try {
@@ -261,10 +262,7 @@ describe("toolkit status sections", () => {
         await exitOf(f, ["worktree", "commit", "--reason", "conflict"]),
         0
       );
-      assert.equal(
-        await reasonOf(f, ["worktree", "integrate", "T1"]),
-        "conflict"
-      );
+      assert.equal(await reasonOf(f, ["worktree", "land", "T1"]), "conflict");
       assert.deepEqual(
         defined(conflictRecords(f.session).at(-1), "conflict record").data[
           "paths"
@@ -275,7 +273,7 @@ describe("toolkit status sections", () => {
       fs.writeFileSync(path.join(f.integration, "src/file.ts"), "resolved\n");
       f.git(["add", "src/file.ts"], f.integration);
 
-      const rerun = await f.run(["worktree", "integrate", "T1"]);
+      const rerun = await f.run(["worktree", "land", "T1"]);
 
       assert.equal(rerun.output.reason, "conflict");
       assert.deepEqual(
@@ -327,7 +325,7 @@ describe("toolkit status sections", () => {
         "ready-to-submit"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const submitted = await submitOnly(f);
 
       assert.equal(submitted.exit, 0);
 
@@ -338,9 +336,9 @@ describe("toolkit status sections", () => {
         "candidate-unintegrated"
       );
 
-      const didIntegrate = await f.run(["worktree", "integrate", "T1"]);
+      const landed = await f.run(["worktree", "land", "T1"]);
 
-      assert.equal(didIntegrate.exit, 0);
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
       s = await status();
 
@@ -617,6 +615,20 @@ describe("toolkit session flow", () => {
       assert.equal(recorded.data["before"], after.plan);
       assert.equal(recorded.data["after"], after.plan);
 
+      // A submitted candidate makes land skip its submit step, so the integrate step meets the intent gate.
+      fs.writeFileSync(
+        path.resolve(
+          f.session,
+          narrow(created.value, isPath).path,
+          "src/file.ts"
+        ),
+        "writer\n"
+      );
+
+      const submitted = await submitOnly(f);
+
+      assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
+
       const bound = currentHashes(
         f.root,
         latest(foldLedger(f.session), "bind")
@@ -647,14 +659,10 @@ describe("toolkit session flow", () => {
       assert.equal(briefBlocked.exit, 4);
       assert.equal(briefBlocked.output.reason, "intent-change");
 
-      const integrateBlocked = await f.concurrent([
-        "worktree",
-        "integrate",
-        "T1",
-      ]);
+      const landBlocked = await f.concurrent(["worktree", "land", "T1"]);
 
-      assert.equal(integrateBlocked.exit, 4);
-      assert.equal(integrateBlocked.output.reason, "intent-change");
+      assert.equal(landBlocked.exit, 4);
+      assert.equal(landBlocked.output.reason, "intent-change");
     } finally {
       f.cleanup();
     }
@@ -703,9 +711,10 @@ describe("toolkit session flow", () => {
       try {
         await ready;
 
-        const submit = await f.concurrent(["worktree", "submit", "T1"]);
+        // In process: a spawned land would wait on its check step behind the unreleased verification command.
+        const submitted = await submitOnly(f);
 
-        assert.equal(submit.exit, 0);
+        assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
       } finally {
         watcher.close();
 
@@ -785,13 +794,9 @@ describe("toolkit session flow", () => {
         "delivered\n"
       );
 
-      const submitted = await f.run(["worktree", "submit", "T1"]);
+      const landed = await f.run(["worktree", "land", "T1"]);
 
-      assert.equal(submitted.output.ok, true);
-
-      const integrated = await f.run(["worktree", "integrate", "T1"]);
-
-      assert.equal(integrated.output.ok, true);
+      assert.equal(landed.output.ok, true, JSON.stringify(landed.output));
 
       const checked = await f.run(["check", "run"]);
 

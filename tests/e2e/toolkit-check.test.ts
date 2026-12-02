@@ -1455,6 +1455,8 @@ describe("toolkit check", () => {
 
           assert.equal(run.exit, 0, JSON.stringify(run));
           assert.equal(run.output.ok, true, JSON.stringify(run));
+          assert.doesNotMatch(run.output.summary, /wave rerun/u);
+          assert.equal(Object.hasOwn(narrow(run.value, isRun), "rerun"), false);
 
           const head = f.git(["rev-parse", "HEAD^{tree}"], f.integration);
 
@@ -1617,7 +1619,7 @@ describe("toolkit check", () => {
       }
     });
 
-    test("a wave that mutates the worktree reruns sequentially and caches nothing from the wave", async () => {
+    test("a wave that mutates the worktree reruns sequentially, names its members and caches nothing from the wave", async () => {
       const f = await toolkitRepo(
         wavePlan([
           { id: "SC1", command: echo("a"), parallel: "yes" },
@@ -1635,6 +1637,14 @@ describe("toolkit check", () => {
         assert.equal(run.exit, 0, JSON.stringify(run));
         assert.equal(run.output.ok, false);
         assert.deepEqual(indexFiles(f.session), []);
+        assert.match(
+          run.output.summary,
+          /; wave rerun one by one \(tree changed\) SC1,SC2(?:;|$)/u
+        );
+        assert.deepEqual(
+          narrow(run.value, objectWith({ rerun: isIds })).rerun,
+          ["SC1", "SC2"]
+        );
 
         const { checks } = narrow(run.value, isRun);
 

@@ -17,7 +17,7 @@ import type { Fold } from "./ledger.ts";
 import { latest, currentHashes } from "./ledger.ts";
 import { ToolError } from "./output.ts";
 import type { ReviewFix } from "./records.ts";
-import { validateReviewFix } from "./records.ts";
+import { CEILING_CLOSINGS, validateReviewFix } from "./records.ts";
 import { reviewFixFromCommit } from "./review-fix.ts";
 import {
   INTEGRATION_REVIEW,
@@ -309,7 +309,10 @@ interface ReviewClosureFacts {
   latestCeiling: { seq: number; state: unknown; summary: unknown } | undefined;
 }
 
-const CEILING_CLOSING_SUMMARY = /^(?:close|defer):/u;
+const CEILING_CLOSING_SUMMARY = new RegExp(
+  `^(?:${CEILING_CLOSINGS.join("|")}):`,
+  "u"
+);
 
 /** Closes a non-active review with no pending MUST rejection and a clean pass or a close/defer ceiling newer than its latest recurrence. */
 export const evaluateReviewClosed = (facts: ReviewClosureFacts) => {

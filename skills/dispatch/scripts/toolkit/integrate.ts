@@ -242,7 +242,7 @@ export const integrate = async (ctx: HandlerContext) => {
 
   return await withPostFold(
     ctx.session,
-    "worktree integrate",
+    "worktree land",
     ctx.deps,
     async (tx) => {
       checkGate(ctx, tx.fold);

@@ -378,18 +378,24 @@ const deliverOnce = async (
     // A pending sync completes against its recorded target, so only the branch is judged then.
     const pending = pendingSync(tx.fold);
 
+    const offBranch = branch.exit !== 0 || branch.stdout.trim() !== dest.branch;
+
     if (
-      branch.exit ||
-      branch.stdout.trim() !== dest.branch ||
+      offBranch ||
       (!pending &&
         head !== from &&
         !(await isAncestor(deps, dest.path, from, head)))
     ) {
+      // Switching back is safe to name only when the branch moved; unrelated history needs a user decision.
       refuse(
         "caller-moved",
         `Caller is ${
           branch.exit ? "detached" : `on ${branch.stdout.trim()}`
-        } at ${head}; delivery needs branch ${dest.branch} at or after ${from}; ask the user how to continue`
+        } at ${head}; delivery needs branch ${dest.branch} at or after ${from}; ${
+          offBranch
+            ? `ask the user to run git switch ${dest.branch}, then rerun worktree deliver`
+            : "ask the user how to continue"
+        }`
       );
     }
 

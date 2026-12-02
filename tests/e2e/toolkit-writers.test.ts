@@ -3,10 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecord,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   isBoolean,
@@ -18,6 +20,15 @@ import {
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isMessage = objectWith({ message: isString });
+
+// Runs only the submit step of `worktree land`, so each case observes the submit outcome alone.
+const submitStep = async (
+  r: Awaited<ReturnType<typeof toolkitRepo>>,
+  hook?: CliDeps["hook"]
+) =>
+  await r.run(["worktree", "land", "T1"], hook, true, undefined, {
+    handler: submit,
+  });
 
 const records = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
   foldLedger(r.session).records.filter((record) => record.kind === "writer");
@@ -105,7 +116,7 @@ describe("toolkit writer worktrees", () => {
     assert.equal(records(r).length, 1);
     assert.equal(r.git(["rev-parse", "HEAD"], cwd), base);
 
-    const noChanges = await r.run(["worktree", "submit", "T1"]);
+    const noChanges = await submitStep(r);
 
     assert.equal(noChanges.output.reason, "no-changes");
 
@@ -221,13 +232,9 @@ describe("toolkit writer worktrees", () => {
 
     fs.writeFileSync(path.join(launchPath(r), "src/file.ts"), "integrated\n");
 
-    const submitted = await r.run(["worktree", "submit", "T1"]);
+    const landed = await r.run(["worktree", "land", "T1"]);
 
-    assert.equal(submitted.exit, 0);
-
-    const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-    assert.equal(integrated.exit, 0);
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
     const second = await r.run(["worktree", "create", "T2"]);
 
@@ -262,13 +269,9 @@ describe("toolkit writer worktrees", () => {
 
     fs.writeFileSync(path.join(launchPath(r), "src/file.ts"), "integrated\n");
 
-    const submitted = await r.run(["worktree", "submit", "T1"]);
+    const landed = await r.run(["worktree", "land", "T1"]);
 
-    assert.equal(submitted.exit, 0);
-
-    const integrated = await r.run(["worktree", "integrate", "T1"]);
-
-    assert.equal(integrated.exit, 0);
+    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
     const refused = await r.run(["worktree", "create", "T2"]);
 
@@ -402,10 +405,7 @@ describe("toolkit writer worktrees", () => {
     fs.unlinkSync(path.join(cwd, "src/delete.ts"));
     fs.writeFileSync(path.join(cwd, "src/untracked.ts"), "new");
 
-    const interrupted = await r.run(
-      ["worktree", "submit", "T1"],
-      crash("submit:after-commit")
-    );
+    const interrupted = await submitStep(r, crash("submit:after-commit"));
 
     assert.equal(interrupted.exit, 2, JSON.stringify(interrupted));
     assert.equal(
@@ -416,7 +416,7 @@ describe("toolkit writer worktrees", () => {
 
     const committed = r.git(["rev-parse", "HEAD"], cwd);
 
-    const submitted = await r.run(["worktree", "submit", "T1"]);
+    const submitted = await submitStep(r);
 
     assert.equal(submitted.exit, 0);
     assert.equal(r.git(["rev-parse", "HEAD"], cwd), committed);
@@ -461,7 +461,7 @@ describe("toolkit writer worktrees", () => {
 
     fs.writeFileSync(path.join(cwd, "outside"), "outside");
 
-    const refused = await r.run(["worktree", "submit", "T1"]);
+    const refused = await submitStep(r);
 
     assert.equal(
       refused.output.reason,
@@ -477,7 +477,7 @@ describe("toolkit writer worktrees", () => {
     fs.unlinkSync(path.join(cwd, "outside"));
     fs.writeFileSync(path.join(cwd, "src/file.ts"), "submitted");
 
-    const interrupted = await r.run(["worktree", "submit", "T1"], (at) => {
+    const interrupted = await submitStep(r, (at) => {
       if (at === "submit:after-commit") {
         fs.writeFileSync(path.join(cwd, "src/file.ts"), "later");
 
@@ -516,7 +516,7 @@ describe("toolkit writer worktrees", () => {
       JSON.stringify(abandoned)
     );
 
-    const recovered = await r.run(["worktree", "submit", "T1"]);
+    const recovered = await submitStep(r);
 
     assert.equal(recovered.exit, 0, JSON.stringify(recovered));
     assert.equal(r.git(["rev-parse", "HEAD"], cwd), committed);
@@ -543,10 +543,7 @@ describe("toolkit writer worktrees", () => {
 
     fs.writeFileSync(path.join(cwd, "src/file.ts"), "submitted");
 
-    const interrupted = await r.run(
-      ["worktree", "submit", "T1"],
-      crash("submit:after-commit")
-    );
+    const interrupted = await submitStep(r, crash("submit:after-commit"));
 
     assert.equal(interrupted.exit, 2, JSON.stringify(interrupted));
     assert.equal(
@@ -560,7 +557,7 @@ describe("toolkit writer worktrees", () => {
     r.git(["add", "outside"], cwd);
     r.git(["commit", "--amend", "--no-edit"], cwd);
 
-    const refused = await r.run(["worktree", "submit", "T1"]);
+    const refused = await submitStep(r);
 
     assert.equal(refused.output.reason, "out-of-scope");
     assert.equal(r.git(["rev-parse", "HEAD"], cwd), base);

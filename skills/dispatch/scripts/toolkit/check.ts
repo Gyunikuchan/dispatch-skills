@@ -818,6 +818,7 @@ export const checkRun = async (ctx: HandlerContext) => {
   fs.mkdirSync(env.directory, { recursive: true });
   const state: RunState = { records: [], executed: 0, reused: 0 };
   const withinRun = new Map<string, ResolvedCommand>();
+  const rerun: string[] = [];
 
   const sequential = async (check: Check) => {
     const run = await runCriterion(env, check, withinRun, (write) => {
@@ -831,6 +832,10 @@ export const checkRun = async (ctx: HandlerContext) => {
     // oxlint-disable-next-line eslint/no-await-in-loop -- waves run in plan order.
     const runs = wave.length > 1 ? await runWave(env, wave) : null;
     const waveIds = runs && wave.map((check) => check.criterion);
+
+    if (wave.length > 1 && !runs) {
+      rerun.push(...wave.map((check) => check.criterion));
+    }
 
     for (const [index, member] of wave.entries()) {
       const run = runs?.[index];
@@ -866,6 +871,10 @@ export const checkRun = async (ctx: HandlerContext) => {
 
   const reusedSuffix = reused > 0 ? `; reused ${reused}` : "";
 
+  const rerunSuffix = rerun.length
+    ? `; wave rerun one by one (tree changed) ${rerun.join(",")}`
+    : "";
+
   const affectedSuffix = affected
     ? `; affected ${affected.mode} (${affected.paths.length} paths)${affected.reason === undefined ? "" : `: ${affected.reason}`}`
     : "";
@@ -874,7 +883,7 @@ export const checkRun = async (ctx: HandlerContext) => {
     ok: reason === undefined,
     exit: 0,
     ...(reason && { reason }),
-    summary: `${records.length} checks (${executed} commands); failed ${failed.join(",")}; mutated ${mutated.join(",")}; dirty ${dirty.join(",")}${reusedSuffix}${affectedSuffix}`,
+    summary: `${records.length} checks (${executed} commands); failed ${failed.join(",")}; mutated ${mutated.join(",")}; dirty ${dirty.join(",")}${reusedSuffix}${rerunSuffix}${affectedSuffix}`,
     value: {
       checks: records,
       executed,
@@ -882,6 +891,7 @@ export const checkRun = async (ctx: HandlerContext) => {
       failed,
       mutated,
       dirty,
+      ...(rerun.length > 0 && { rerun }),
       ...(affected && { affected }),
     },
     ...(postFold && { postFold }),

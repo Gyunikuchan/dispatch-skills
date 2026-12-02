@@ -3201,7 +3201,11 @@ test("verifier brief and verify prose cover screenshots, per-target claim IDs an
   assert.doesNotMatch(step(6), /\[[^\]]*report render[^\]]*\]\(/u);
 
   const manual = read(`${root}references/readme/verify.md`);
-  assert.match(manual, /`Runtime Proof` section shows the claim table/u);
+  assert.match(manual, /`Runtime Proof` section shows a `Grades:` count line/u);
+  assert.match(
+    manual,
+    /claim table in a collapsed block that opens when a claim `failed`/u
+  );
   assert.match(manual, /embedded screenshots/u);
   assert.match(manual, /`verification-summary\.md`/u);
   assert.match(
@@ -4063,13 +4067,6 @@ test("one home: landing a finished task is one call in the implement procedure",
   assert.ok(links(step).includes("../toolkit.md#worktree-land"));
   assert.match(step, /`worktree continue`/u);
   assert.match(step, /`check run --task <task>`/u);
-
-  for (const primitive of ["worktree-submit", "worktree-integrate"]) {
-    assert.ok(
-      !links(implement).includes(`../toolkit.md#${primitive}`),
-      primitive
-    );
-  }
 
   assert.match(
     guideLine(implement, "| Submit, integrate, and verify criteria"),

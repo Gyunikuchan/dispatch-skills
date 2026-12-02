@@ -3,10 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   arrayOf,
   defined,
@@ -46,12 +49,38 @@ const candidate = async (r: Repo, task = "T1", content = "writer\n") => {
 
   fs.writeFileSync(path.join(r.session, wtPath, "src/file.ts"), content);
 
-  const submitted = await r.run(["worktree", "submit", task]);
+  // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
+  const submitted = await r.run(
+    ["worktree", "land", task],
+    undefined,
+    true,
+    undefined,
+    { handler: submit }
+  );
 
-  assert.equal(submitted.exit, 0);
+  assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 
   return narrow(submitted.value, objectWith({ candidate: isString })).candidate;
 };
+
+// Runs only the integrate step of `worktree land`, the same function the retired integrate action ran, so a conflict it leaves is the state an older version left for continue and abort.
+const integrateStep = async (
+  r: Repo,
+  task: string,
+  { hook, ackStale }: { hook?: CliDeps["hook"]; ackStale?: string } = {}
+) =>
+  await r.run(
+    [
+      "worktree",
+      "land",
+      task,
+      ...(ackStale === undefined ? [] : ["--ack-stale", ackStale]),
+    ],
+    hook,
+    true,
+    undefined,
+    { handler: integrate }
+  );
 
 const crash = (point: string) => (at: string) => {
   if (at === point) {
@@ -59,27 +88,26 @@ const crash = (point: string) => (at: string) => {
   }
 };
 
-describe("toolkit integration", () => {
+describe("toolkit integrate step", () => {
   it("gates picks and reconciles a completed pick once", async () => {
     const r = await toolkitRepo();
 
     try {
       const hash = await candidate(r);
 
-      const missing = await r.run(["worktree", "integrate", "T1"]);
+      const missing = await integrateStep(r, "T1");
 
       assert.equal(missing.output.reason, "missing-approval");
 
       await r.approve();
 
-      const crashed = await r.run(
-        ["worktree", "integrate", "T1"],
-        crash("integrate:after-pick")
-      );
+      const crashed = await integrateStep(r, "T1", {
+        hook: crash("integrate:after-pick"),
+      });
 
       assert.equal(crashed.exit, 2);
 
-      const integrated = await r.run(["worktree", "integrate", "T1"]);
+      const integrated = await integrateStep(r, "T1");
 
       assert.equal(integrated.exit, 0);
       assert.equal(rows(r, "done").length, 1);
@@ -89,7 +117,7 @@ describe("toolkit integration", () => {
           .includes(`(cherry picked from commit ${hash})`)
       );
 
-      const repeated = await r.run(["worktree", "integrate", "T1"]);
+      const repeated = await integrateStep(r, "T1");
 
       assert.equal(repeated.output.reason, "no-candidate");
     } finally {
@@ -119,15 +147,15 @@ describe("toolkit integration", () => {
         return await base(argv, opts);
       };
 
-      const failed = await r.run(["worktree", "integrate", "T1"]);
+      const failed = await integrateStep(r, "T1");
 
       assert.equal(failed.exit, 2);
 
-      const blocked = await r.run(["worktree", "integrate", "T2"]);
+      const blocked = await integrateStep(r, "T2");
 
       assert.equal(blocked.output.reason, "integration-pending");
 
-      const integrated = await r.run(["worktree", "integrate", "T1"]);
+      const integrated = await integrateStep(r, "T1");
 
       assert.equal(integrated.exit, 0);
       assert.equal(rows(r, "done").length, 1);
@@ -158,7 +186,7 @@ describe("toolkit integration", () => {
 
       assert.equal(prepared.exit, 0);
 
-      const conflict = await r.run(["worktree", "integrate", "T1"]);
+      const conflict = await integrateStep(r, "T1");
 
       assert.equal(conflict.exit, 0);
       assert.equal(conflict.output.reason, "conflict");
@@ -167,7 +195,7 @@ describe("toolkit integration", () => {
         ["src/file.ts"]
       );
 
-      const repeated = await r.run(["worktree", "integrate", "T1"]);
+      const repeated = await integrateStep(r, "T1");
 
       assert.equal(repeated.output.reason, "conflict");
 
@@ -252,31 +280,19 @@ describe("toolkit integration", () => {
         diffRef: "none",
       });
 
-      const stale = await r.run(["worktree", "integrate", "T1"]);
+      const stale = await integrateStep(r, "T1");
 
       assert.equal(stale.output.reason, "stale-candidate");
 
       fs.writeFileSync(path.join(r.integration, "extra"), "dirty");
 
-      const dirty = await r.run([
-        "worktree",
-        "integrate",
-        "T1",
-        "--ack-stale",
-        "reviewed",
-      ]);
+      const dirty = await integrateStep(r, "T1", { ackStale: "reviewed" });
 
       assert.equal(dirty.output.reason, "integration-dirty");
 
       fs.rmSync(path.join(r.integration, "extra"));
 
-      const integrated = await r.run([
-        "worktree",
-        "integrate",
-        "T1",
-        "--ack-stale",
-        "reviewed",
-      ]);
+      const integrated = await integrateStep(r, "T1", { ackStale: "reviewed" });
 
       assert.equal(integrated.exit, 0);
 
@@ -316,7 +332,7 @@ describe("toolkit integration", () => {
 
       assert.equal(prepared.exit, 0);
 
-      await r.run(["worktree", "integrate", "T1"]);
+      await integrateStep(r, "T1");
 
       const aborted = await r.run([
         "worktree",
@@ -348,7 +364,7 @@ describe("toolkit integration", () => {
         diffRef: "none",
       });
 
-      const stale = await r.run(["worktree", "integrate", "T2"]);
+      const stale = await integrateStep(r, "T2");
 
       assert.equal(stale.output.reason, "stale-candidate");
 
@@ -405,10 +421,7 @@ describe("toolkit integration", () => {
       await r.level();
       await candidate(r);
 
-      await r.run(
-        ["worktree", "integrate", "T1"],
-        crash("integrate:after-pick")
-      );
+      await integrateStep(r, "T1", { hook: crash("integrate:after-pick") });
 
       const aborted = await r.run([
         "worktree",

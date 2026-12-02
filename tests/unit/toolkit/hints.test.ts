@@ -623,7 +623,7 @@ describe("stepHint state machine and router hint envelope", () => {
           conflictT2
         ),
         current: baseHashes,
-        action: "worktree submit",
+        action: "worktree land",
         result: okResult(),
       }),
       undefined
@@ -978,15 +978,15 @@ describe("stepHint state machine and router hint envelope", () => {
             spec: "s.spec.md",
             plan: "p.plan.md",
           }),
-          action: "worktree submit",
+          action: "worktree land",
           result: okResult(),
           session: f.session,
           manifest,
         }),
-        "Integrate T2 — help worktree integrate — worktree integrate T2 --session <session>"
+        "Land T2 — help worktree land — worktree land T2 --session <session>"
       );
 
-      // Integrate T2 without later passing clean evidence for T2's SC2 omits T1 integrate hint
+      // Integrate T2 without later passing clean evidence for T2's SC2 omits the T1 land hint
       await appendRecord(
         f.session,
         {
@@ -1004,7 +1004,7 @@ describe("stepHint state machine and router hint envelope", () => {
             spec: "s.spec.md",
             plan: "p.plan.md",
           }),
-          action: "worktree integrate",
+          action: "worktree continue",
           result: okResult(),
           session: f.session,
           manifest,
@@ -1044,10 +1044,10 @@ describe("stepHint state machine and router hint envelope", () => {
           session: f.session,
           manifest,
         }),
-        "Integrate T1 — help worktree integrate — worktree integrate T1 --session <session>"
+        "Land T1 — help worktree land — worktree land T1 --session <session>"
       );
 
-      // Verify done T1 requires action === 'check run' and passing clean non-mutating evidence on the live check tree before suggesting Integrate T2
+      // Verify done T1 requires action === 'check run' and passing clean non-mutating evidence on the live check tree before suggesting Land T2
       const fDone = sessionFixture({ memory: true });
 
       try {
@@ -1285,7 +1285,7 @@ describe("stepHint state machine and router hint envelope", () => {
           }),
           undefined
         );
-        // Matching live check run on COMMIT_B emits Integrate T2
+        // Matching live check run on COMMIT_B emits Land T2
         assert.equal(
           stepHint({
             fold: withEvidence("SC1", {}),
@@ -1295,7 +1295,7 @@ describe("stepHint state machine and router hint envelope", () => {
             session: fDone.session,
             manifest: mDone,
           }),
-          "Integrate T2 — help worktree integrate — worktree integrate T2 --session <session>"
+          "Land T2 — help worktree land — worktree land T2 --session <session>"
         );
       } finally {
         fDone.cleanup();
@@ -1862,7 +1862,7 @@ describe("stepHint state machine and router hint envelope", () => {
         undefined
       );
 
-      // Rerun SC1 on the same post-fix tree as SC2 -> emits Integrate T2
+      // Rerun SC1 on the same post-fix tree as SC2 -> emits Land T2
       await appendRecord(
         f.session,
         {
@@ -1891,7 +1891,7 @@ describe("stepHint state machine and router hint envelope", () => {
           session: f.session,
           manifest,
         }),
-        "Integrate T2 — help worktree integrate — worktree integrate T2 --session <session>"
+        "Land T2 — help worktree land — worktree land T2 --session <session>"
       );
 
       // worktree land carries the check run value under `check`, so it earns the same next-task hint
@@ -1908,7 +1908,7 @@ describe("stepHint state machine and router hint envelope", () => {
           session: f.session,
           manifest,
         }),
-        "Integrate T2 — help worktree integrate — worktree integrate T2 --session <session>"
+        "Land T2 — help worktree land — worktree land T2 --session <session>"
       );
       assert.equal(
         stepHint({
@@ -2176,7 +2176,7 @@ describe("stepHint state machine and router hint envelope", () => {
             session: fPostFix.session,
             manifest: mPF,
           }),
-          "Integrate T2 — help worktree integrate — worktree integrate T2 --session <session>"
+          "Land T2 — help worktree land — worktree land T2 --session <session>"
         );
       } finally {
         fPostFix.cleanup();
@@ -2222,7 +2222,7 @@ describe("stepHint state machine and router hint envelope", () => {
       f.cleanup();
     }
 
-    // Review-only done task (zero automated criteria) vacuously passes verification check and emits Integrate T2
+    // Review-only done task (zero automated criteria) vacuously passes verification check and emits Land T2
     const reviewOnlyPlan = [
       "# Plan",
       "",
@@ -2399,12 +2399,12 @@ describe("stepHint state machine and router hint envelope", () => {
         stepHint({
           fold: foldLedger(fRev.session),
           current: hRev,
-          action: "worktree integrate",
+          action: "worktree land",
           result: okResult(),
           session: fRev.session,
           manifest: mRev,
         }),
-        "Integrate T2 — help worktree integrate — worktree integrate T2 --session <session>"
+        "Land T2 — help worktree land — worktree land T2 --session <session>"
       );
     } finally {
       fRev.cleanup();
@@ -2518,7 +2518,7 @@ describe("stepHint state machine and router hint envelope", () => {
       const clipped = stepHint({
         fold: foldLedger(fCap.session),
         current: capHashes,
-        action: "worktree submit",
+        action: "worktree land",
         result: okResult(),
         session: fCap.session,
         manifest: capManifest,

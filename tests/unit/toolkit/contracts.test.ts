@@ -454,15 +454,12 @@ describe("contracts and help call table", () => {
     );
   });
 
-  test("worktree land is a contract that shares --ack-stale with integrate", () => {
+  test("worktree land is the only owner of --ack-stale", () => {
     assert.equal(
       ACTION_CONTRACTS["worktree land"]?.arguments,
       "worktree land <task> --session <session> [--ack-stale <rationale>]"
     );
-    assert.deepEqual(ACTION_FLAGS.get("ack-stale"), [
-      "worktree integrate",
-      "worktree land",
-    ]);
+    assert.deepEqual(ACTION_FLAGS.get("ack-stale"), ["worktree land"]);
     assert.ok(
       renderCallTable().includes(
         "| action | worktree land | `worktree land <task> --session <session> [--ack-stale <rationale>]` |"

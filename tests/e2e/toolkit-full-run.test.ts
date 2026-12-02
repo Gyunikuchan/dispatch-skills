@@ -197,10 +197,11 @@ test("one caller commit through public entry preserves standalone review", async
       "export const value = 2;\n"
     );
 
-    await tool(["worktree", "submit", "T1"]);
-    await tool(["worktree", "integrate", "T1"]);
+    await tool(["worktree", "land", "T1"]);
 
     const beforeReviewVerify = foldLedger(session).records.length;
+    const evidenceDir = path.join(session, ".state", "evidence");
+    const evidenceBefore = fs.readdirSync(evidenceDir);
 
     const reviewRefusal = await run(
       ["check", "run", "--criteria", "SC2", "--session", session],
@@ -210,10 +211,7 @@ test("one caller commit through public entry preserves standalone review", async
     assert.equal(reviewRefusal.reason, "invalid-input");
     assert.match(reviewRefusal.summary, /review/iu);
     assert.equal(foldLedger(session).records.length, beforeReviewVerify);
-    assert.equal(
-      fs.existsSync(path.join(session, ".state", "evidence")),
-      false
-    );
+    assert.deepEqual(fs.readdirSync(evidenceDir), evidenceBefore);
 
     await tool(["check", "run"]);
 
@@ -223,7 +221,8 @@ test("one caller commit through public entry preserves standalone review", async
 
     assert.deepEqual(
       toolEvidence.map((record) => text(defined(record.data["criterion"]))),
-      ["SC1", "contract"]
+      // The land check step records SC1 first; the plan-wide run records SC1 and the contract.
+      ["SC1", "SC1", "contract"]
     );
 
     const integrationReview = await review(["integration", "--kind", "code"]);

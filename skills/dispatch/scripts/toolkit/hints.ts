@@ -325,7 +325,7 @@ export const stepHint = ({
         const chosen = first.task;
 
         return formatHint(
-          `Integrate ${chosen} — help worktree integrate — worktree integrate ${chosen} --session <session>`
+          `Land ${chosen} — help worktree land — worktree land ${chosen} --session <session>`
         );
       }
     } catch {

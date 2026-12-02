@@ -10,6 +10,7 @@ import { neutralizeComments, stripControls } from "./domain/sanitize.ts";
 import { criterionStatusCounts } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import type { LateFix, VerificationCycle } from "./integration-state.ts";
+import { GRADES } from "./records.ts";
 import type { ClaimRow, LimitEntry } from "./records.ts";
 import type { ReviewFixReport } from "./report.ts";
 import { renderFindingsSection } from "./review-findings.ts";
@@ -251,15 +252,16 @@ const destination = (entry: string) =>
 const link = (entry: string, label: string, image = false) =>
   `${image ? "!" : ""}[${plain(label)}](${destination(entry)})`;
 
-const evidenceLink = (entry: string) => {
-  const https = HTTPS_ENTRY.test(entry);
+// Only a session path embeds as an image; an HTTPS entry stays a link.
+const embedsImage = (entry: string) =>
+  !HTTPS_ENTRY.test(entry) && IMAGE_EXTENSION.test(entry);
 
-  return link(
+const evidenceLink = (entry: string) =>
+  link(
     entry,
-    https ? entry : (entry.split("/").at(-1) ?? entry),
-    !https && IMAGE_EXTENSION.test(entry)
+    HTTPS_ENTRY.test(entry) ? entry : (entry.split("/").at(-1) ?? entry),
+    embedsImage(entry)
   );
-};
 
 const claimDetail = (row: ClaimRow) => {
   if (row.grade === "observed") {
@@ -292,6 +294,33 @@ const claimTable = (rows: readonly ClaimRow[]) => [
       ].join(" | ")} |`
   ),
 ];
+
+// Worst grade first, so failures and owed proof lead the count line.
+const GRADE_ORDER = GRADES.toReversed();
+
+// The count line stays visible; the table folds unless a failure or an embedded screenshot needs eyes.
+const claimBlock = (rows: readonly ClaimRow[]) => {
+  const counts = GRADE_ORDER.flatMap((grade) => {
+    const count = rows.filter((row) => row.grade === grade).length;
+
+    return count ? [`${grade} ${count}`] : [];
+  });
+
+  const open = rows.some(
+    (row) => row.grade === "failed" || row.evidence.some(embedsImage)
+  );
+
+  return [
+    `- **Grades:** ${counts.join(" · ")}`,
+    "",
+    open ? "<details open>" : "<details>",
+    `<summary>Claims (${rows.length})</summary>`,
+    "",
+    ...claimTable(rows),
+    "",
+    "</details>",
+  ];
+};
 
 const bulletList = (label: string, items: readonly string[]) =>
   items.length
@@ -331,7 +360,7 @@ const proofSection = (proof: ProofView) => [
       ]
     : []),
   "",
-  ...(proof.rows.length ? claimTable(proof.rows) : ["No claim rows recorded."]),
+  ...(proof.rows.length ? claimBlock(proof.rows) : ["No claim rows recorded."]),
   "",
   ...(proof.limits.length
     ? bulletList(

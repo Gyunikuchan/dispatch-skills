@@ -246,7 +246,6 @@ const TOOL_MODULES: ToolModules = {
   "report complete": "report",
   "ledger append": "ledger",
   "ledger query": "ledger",
-  "worktree integrate": "integrate",
   "worktree continue": "integrate",
   "worktree commit": "integrate",
   "worktree abort": "integrate",
@@ -254,7 +253,6 @@ const TOOL_MODULES: ToolModules = {
   "worktree close": "deliver",
   "worktree cleanup": "deliver",
   "worktree create": "writers",
-  "worktree submit": "writers",
   "worktree land": "land",
   "worktree abandon": "writers",
 };
