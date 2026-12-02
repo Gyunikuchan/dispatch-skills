@@ -1116,12 +1116,10 @@ test("merge-back delivery: review rules, cleanup reference and product documents
 });
 
 test("merge-back delivery: changelog and decision records state the delivery, its reasons and its lock", () => {
-  const unreleased =
-    read("CHANGELOG.md")
-      .split("## [Unreleased]")[1]
-      ?.split(/\n## \[/u)[0] ?? "";
+  // NOTE: the note moves into the released section at each release, so search the whole changelog.
+  const changelog = read("CHANGELOG.md");
 
-  assert.match(unreleased, /\*\*Breaking:\*\*[^\n]*`worktree deliver`/u);
+  assert.match(changelog, /\*\*Breaking:\*\*[^\n]*`worktree deliver`/u);
 
   const records = Object.fromEntries(
     [
