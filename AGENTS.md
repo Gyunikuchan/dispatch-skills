@@ -37,7 +37,7 @@ For breaking changes, adopt the simpler current behavior and drop legacy support
 Integrate edits into existing structure—rephrase, reorder, and prune before adding text. Keep each rule in one canonical home; inline in `skills/dispatch/SKILL.md` only when every branch needs it. Cut or consolidate before raising structural ceilings (`SKILL.md` bytes, step budgets, driver LOC); a genuine new rule or behavior may raise a ceiling without user approval if the reason is recorded beside it and reported in handoff (duplicates never justify a raise).
 
 - **Human docs (`README.md`, `references/readme/`):** Structure around user tasks with realistic examples, setups, limits, and recovery, matching the root and `dispatch` READMEs.
-- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) (and `SKILL-MECHANICS.md` for skill frontmatter/routing) across skills, prompts, templates, references, and script-emitted instructions. Include rationale only when it alters execution.
+- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) (and `SKILL-MECHANICS.md` for skill frontmatter/routing) across skills, prompts, templates, references, and script-emitted instructions. Prefer principles with concise illustrative examples over prescriptive rules or exhaustive inventories where possible, so skills stay adaptable, succinct, and maintainable; reserve rigid rules for safety, data-loss, and user-gate invariants. Include rationale only when it alters execution.
 - **Knowledge base (`docs/`):** Put active ADRs and long-term rationale in `docs/decisions/`; put operational rules in `skills/dispatch/references/`.
 
 ## Code and Cross-Platform Conventions
