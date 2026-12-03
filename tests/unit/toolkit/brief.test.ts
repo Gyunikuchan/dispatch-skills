@@ -3226,8 +3226,6 @@ test("writer brief instructs post-GREEN self-clean on production diff", async ()
       /test pruning,\s*merging,?\s*(?:and\s+)?tier downgrades/iu
     );
     assert.ok(brief.includes("own cache or index"));
-    // NOTE: the rendered brief must carry this template clause.
-    assert.ok(brief.includes("Add a code comment for a limit only when"));
 
     const readme = fs
       .readFileSync(

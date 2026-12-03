@@ -20,17 +20,3 @@ flowchart TD
 - **Late fixes:** A fix commit that lands after the first proof shows in `status show` and the walkthrough as `re-checked`, `unaffected` with the recorded reason, or `unaddressed`. Delivery is not refused for an unaddressed fix.
 
 For approval rules on actions that change persistent or shared state, send messages, incur charges, or use non-local environments, see [the verify guide](../verbs/verify.md).
-
-## Optional host rule guidance
-
-Add a `## Verification` section to your host rule file to give the verifier repository-specific instructions for launch, health checks, driving flows, evidence, and cleanup:
-
-```markdown
-## Verification
-
-- **Launch:** Start the local service with the repository's documented boot command and wait until it accepts requests.
-- **Health check:** Query the read-only status endpoint before driving any scenario.
-- **Drive:** Exercise the documented user workflow using the disposable test account from the setup guide.
-- **Evidence:** Save logs and captured responses in the session's verification directory.
-- **Cleanup:** Stop only the instance started for this run while keeping captured evidence intact.
-```

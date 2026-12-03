@@ -1831,7 +1831,6 @@ test("implement runs verification before test cleanup and verify states the appr
   const verifyManual = read(`${root}references/readme/verify.md`);
   assert.match(verifyManual, /verification\/report\.txt/u);
   assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.txt/u);
-  assert.match(verifyManual, /Verification/u);
 });
 
 test("verification record guidance names claims, corrections, target, the derived outcome and the grades", () => {

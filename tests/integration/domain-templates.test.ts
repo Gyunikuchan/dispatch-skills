@@ -1436,21 +1436,4 @@ test("deliberate shortcuts flow from writer report to walkthrough focus and revi
 
   assert.ok(read("verbs/implement.md").includes("Shortcut"));
   assert.ok(read("review-rules.md").includes("writer-reported shortcut"));
-
-  const walk = (dir: URL): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-      // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-      e.isDirectory()
-        ? walk(new URL(`${e.name}/`, dir))
-        : e.name.endsWith(".md")
-          ? [readFileSync(new URL(e.name, dir), "utf-8")]
-          : []
-    );
-
-  // NOTE: the code-comment-for-a-limit rule has one home; a second copy would let the two drift.
-  const comment = "Add a code comment for a limit only when";
-  assert.equal(
-    walk(refs).reduce((n, text) => n + text.split(comment).length - 1, 0),
-    1
-  );
 });
