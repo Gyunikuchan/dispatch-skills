@@ -41,16 +41,16 @@ test("diagnostics stay observational across CLI recovery and report completion",
       configPath,
       JSON.stringify({
         diagnostics: true,
-        "read-delegates": {
+        reasoning: {
           codex: {
             nativeSubagentsOnly: true,
             targets: [{ low: { model: "native" } }],
           },
         },
-        "write-subagents": {
+        coding: {
           codex: { low: { model: "native", effort: "low" } },
         },
-        "utility-subagents": {
+        utility: {
           codex: { model: "native", effort: "low", "context-limit": 300_000 },
         },
       })

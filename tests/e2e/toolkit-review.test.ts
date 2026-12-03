@@ -242,7 +242,7 @@ const coverageRepo = async (rounds: number) => {
   const f = await toolkitRepo();
 
   f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-    "read-delegates": Object.fromEntries(
+    reasoning: Object.fromEntries(
       PROVIDERS.map((provider) => [
         provider,
         { targets: [{ low: { model: "fake" } }] },
@@ -360,7 +360,7 @@ test("native-first round runs native beside the cli wave", async () => {
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "mixed-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
       },
@@ -435,7 +435,7 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "confirmation-skill", {
-      "read-delegates": {
+      reasoning: {
         codex: {
           nativeSubagentsOnly: true,
           targets: [{ low: { model: "native" } }],
@@ -631,7 +631,7 @@ test("unchanged target with a pending MUST rejection runs a confirmation-only ro
       f.session,
       "confirmation-only-skill",
       {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "fake" } }] },
           agy: { targets: [{ low: { model: "fake" } }] },
         },
@@ -837,7 +837,7 @@ test("toolkit worktree review excludes unignored session state and preserves com
     );
     fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "native-skill", {
-      "read-delegates": {
+      reasoning: {
         codex: {
           nativeSubagentsOnly: true,
           targets: [{ low: { model: "native" } }],
@@ -1010,7 +1010,7 @@ test("toolkit worktree review snapshots a gitignored session without failing on 
     fs.rmSync(path.join(f.session, "deleted.txt"));
     fs.writeFileSync(path.join(f.root, "src/file.ts"), "changed code\n");
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "native-skill", {
-      "read-delegates": {
+      reasoning: {
         codex: {
           nativeSubagentsOnly: true,
           targets: [{ low: { model: "native" } }],
@@ -1079,7 +1079,7 @@ test("toolkit code review reports missing evidence without admission gates and t
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-      "read-delegates": { claude: { targets: [{ low: { model: "fake" } }] } },
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 3 } } },
     });
     f.deps.liveness = { claude: true };
@@ -1322,7 +1322,7 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
 
       try {
         f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-          "read-delegates": {
+          reasoning: {
             claude: { targets: [{ low: { model: "fake" } }] },
           },
           phases: {
@@ -1506,7 +1506,7 @@ test("rejected missing-red ruling settles later rounds after the target moves", 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-      "read-delegates": { claude: { targets: [{ low: { model: "fake" } }] } },
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 3 } } },
     });
     f.deps.liveness = { claude: true };
@@ -1629,7 +1629,7 @@ test("wrapper RED exit suppresses missing-red without a report section", async (
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-      "read-delegates": { claude: { targets: [{ low: { model: "fake" } }] } },
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 3 } } },
     });
     f.deps.liveness = { claude: true };
@@ -1720,7 +1720,7 @@ test("toolkit code review refuses an empty worktree diff before launching voices
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "empty-review-skill", {
-      "read-delegates": { claude: { targets: [{ low: { model: "fake" } }] } },
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
     });
     f.deps.liveness = { claude: true };
@@ -2184,7 +2184,7 @@ test("repository changes list a tracked edit and rename made during a native rou
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -2300,7 +2300,7 @@ test("repository changes skip ignored and session files while listing untracked 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -2413,7 +2413,7 @@ test("repository changes report an unavailable check and keep replies when the t
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -2508,7 +2508,7 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "cli-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -2586,7 +2586,7 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "cli-only-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "cli-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -2706,7 +2706,7 @@ test("repository changes list a mode change and an assume-unchanged edit", async
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -2824,7 +2824,7 @@ test("repository changes close with a keep note and admit one rerun round at the
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -2996,7 +2996,7 @@ test("repository changes detect a second edit of an already dirty path", async (
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -3086,7 +3086,7 @@ test("repository changes list task worktree and nested integration changes from 
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "native-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -3180,7 +3180,7 @@ test("repository changes list task worktree and nested integration changes from 
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "native-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -3271,7 +3271,7 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
       },
@@ -3429,7 +3429,7 @@ test("repository changes list edits from a native-only round", async () => {
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         codex: {
           nativeSubagentsOnly: true,
           targets: [{ low: { model: "native" } }],
@@ -3508,7 +3508,7 @@ test("repository changes keep review-failed and name paths for an all-failed rou
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -3622,7 +3622,7 @@ test("repository changes report unavailable when baseline capture fails and keep
 
       try {
         f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-          "read-delegates": {
+          reasoning: {
             claude: { targets: [{ low: { model: "native-model" } }] },
           },
           phases: {
@@ -3730,7 +3730,7 @@ test("repository changes return target-moved when the review target itself chang
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
       },
@@ -3810,7 +3810,7 @@ test("repository changes list a moved HEAD diff in a plan review including both 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -3887,7 +3887,7 @@ test("repository changes stay open after an interruption between findings and th
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -4013,7 +4013,7 @@ test("repository changes stay open after an interrupted failed check until a clo
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -4102,7 +4102,7 @@ test("repository changes keep rerunPending through an interrupted rerun round", 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -4247,7 +4247,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -4581,7 +4581,7 @@ test("repository changes report unavailable for a dirty submodule re-edit with i
         "dirty before\n"
       );
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "native-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -4794,7 +4794,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "native-model" } }] },
         },
         phases: {
@@ -4893,7 +4893,7 @@ test("repository changes carry the baseline across a superseded round", async ()
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -5013,7 +5013,7 @@ test("repository changes carry the baseline across a superseded round", async ()
 
   try {
     g.deps.skillRoot = setupTestSkill(g.deps, g.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -5139,7 +5139,7 @@ test("reused round number keeps a later report open and admits a whole-target re
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -5322,7 +5322,7 @@ test("reused round number keeps a later report open and admits a whole-target re
 
   try {
     g.deps.skillRoot = setupTestSkill(g.deps, g.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -5488,7 +5488,7 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -5657,7 +5657,7 @@ test("quoted rerun for an all-failed report starts a fresh whole-target round", 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -5827,7 +5827,7 @@ test("one per-report note closes a report from normal finalization", async () =>
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -5957,7 +5957,7 @@ test("a suffixed rerun decision admits the next round above the cap", async () =
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -6080,7 +6080,7 @@ test("a suffixed rerun decision restarts an all-failed round at whole-target sco
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -6203,7 +6203,7 @@ test("repository changes list a changed root path named __proto__", async () => 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -6290,7 +6290,7 @@ test("repository changes hash a multi-chunk file without a full-file read", asyn
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -6783,7 +6783,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "native-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -6951,7 +6951,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
 
     try {
       f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "native-model" } }] },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
@@ -7117,7 +7117,7 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "mixed-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
         codex: { targets: [{ low: { model: "cli-model" } }] },
@@ -7254,7 +7254,7 @@ test("an interrupted cli voice resumes with its saved reserve after a host chang
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "mixed-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
         codex: { targets: [{ low: { model: "cli-model" } }] },
@@ -7382,7 +7382,7 @@ test("a partial cli-only round resumed on a new host keeps every voice", async (
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "plain-skill", {
-      "read-delegates": {
+      reasoning: {
         agy: { targets: [{ low: { model: "cli-model" } }] },
         codex: { targets: [{ low: { model: "cli-model" } }] },
         copilot: { targets: [{ low: { model: "cli-model" } }] },
@@ -7954,7 +7954,7 @@ test("an all-failed round surfaces a checkout write failure instead of a quiet r
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -8091,7 +8091,7 @@ test("an all-failed round keeps an ignored failure report visible", async () => 
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "checkout-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -8172,7 +8172,7 @@ test("inter-round diff holds governed text from real Git", async () => {
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "inter-round-skill", {
-      "read-delegates": { agy: { targets: [{ low: { model: "cli-model" } }] } },
+      reasoning: { agy: { targets: [{ low: { model: "cli-model" } }] } },
       phases: { "plan-review": { targets: { low: 1 }, rounds: { low: 2 } } },
     });
     f.deps.liveness = { agy: true };
@@ -8260,7 +8260,7 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
 
   try {
     f.deps.skillRoot = setupTestSkill(f.deps, f.session, "recovery-skill", {
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "native-model" } }] },
         agy: { targets: [{ low: { model: "cli-model" } }] },
       },

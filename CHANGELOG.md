@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- **Breaking:** Renamed the three top-level tier config tables (`utility-subagents` → `utility`, `write-subagents` → `coding`, `read-delegates` → `reasoning`) and aligned `doctor` JSON fields (`writers` → `coding`, `writersByLevel` → `codingByLevel`, `readDelegates` → `reasoning`). Removed retired config-key handling (`explore-subagents`, `nativeSubagents`) so legacy keys fail standard unrecognized-key validation. Unified agent continuation in `SKILL.md` (dropping the per-role `May be continued` column and restrictions such as `test cleanup no`, while keeping fresh review rounds and write-immutability invariants).
+
 ## [0.8.7] - 2026-12-02
 
 - **Breaking:** `worktree deliver` lands the verified result as one caller commit per call (`--commit <message-file|->` or `--message <text>`). Delivery needs Git 2.38 or later. A moved caller is merged first and then rechecked; unstaged delivery, the record-only phase and `mode` records are removed, so sessions with such records need a new run.

@@ -18,7 +18,7 @@ An objective first settles the spec, and you confirm its exact contents before p
 
 ```mermaid
 flowchart TD
-    User(["👤 Requirement"]) --> Ground["🔍 Explore codebase<br/>(utility subagents)"]
+    User(["👤 Requirement"]) --> Ground["🔍 Explore codebase<br/>(utility workers)"]
     Ground --> Spec["📄 Spec"]
     Spec --> SpecGate{"Confirm spec before<br/>authoring"}
     SpecGate --> ScopeCheck{"Multi-increment?"}

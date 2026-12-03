@@ -490,13 +490,13 @@ test("session commands embed the host doctor and compose one host and diagnostic
         path.join(skill, "config.jsonc"),
         JSON.stringify({
           diagnostics,
-          "read-delegates": {
+          reasoning: {
             codex: { targets: [{ low: { model: "reader" } }] },
           },
-          "utility-subagents": {
+          utility: {
             claude: { model: "u-claude", "context-limit": 200_000 },
           },
-          "write-subagents": { claude: { medium: { model: "w-claude" } } },
+          coding: { claude: { medium: { model: "w-claude" } } },
         })
       );
     };
@@ -532,18 +532,18 @@ test("session commands embed the host doctor and compose one host and diagnostic
       "ledger",
       "config",
       "level",
-      "writers",
+      "coding",
       "utility",
       "sandboxRemoved",
       "writeConcurrency",
-      "writersByLevel",
-      "readDelegates",
+      "codingByLevel",
+      "reasoning",
     ]);
     assert.deepEqual(
       [created.doctor["ok"], created.doctor["host"], created.doctor["ledger"]],
       [true, { platform: "claude", source: "declared" }, { status: "ok" }]
     );
-    assert.deepEqual(created.doctor["writers"], {
+    assert.deepEqual(created.doctor["coding"], {
       claude: {
         models: ["w-claude"],
         effort: null,
@@ -592,13 +592,13 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           codex: { model: "u-codex", "context-limit": 200_000 },
         },
-        "write-subagents": { codex: { low: { model: "w-codex" } } },
+        coding: { codex: { low: { model: "w-codex" } } },
       })
     );
 
@@ -645,7 +645,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       error: "invalid JSON at line 1",
     });
     assert.deepEqual(
-      Object.keys(narrow(corrupt.doctor["writers"], jsonObject)),
+      Object.keys(narrow(corrupt.doctor["coding"], jsonObject)),
       ["codex"]
     );
     assert.deepEqual(
@@ -676,7 +676,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
         reason: "fault",
         error: "EIO: config lookup failed",
         level: "medium",
-        writers: {},
+        coding: {},
         utility: {},
       });
       assert.equal(

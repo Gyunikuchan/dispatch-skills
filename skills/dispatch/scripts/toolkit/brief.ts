@@ -44,9 +44,9 @@ import {
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import {
+  isCodingTable,
   isLevel,
   isUtilityTable,
-  isWriterTable,
   present,
   textValue,
 } from "./narrow.ts";
@@ -129,7 +129,7 @@ export const briefSummary = (
   return heading + launch + ending;
 };
 
-/** Writer launch values from `write-subagents` at the ledger level; null when the host or config does not resolve. */
+/** Writer launch values from `coding` at the ledger level; null when the host or config does not resolve. */
 const writerLaunchValues = (
   skillRoot: string,
   host: string | undefined,
@@ -147,19 +147,19 @@ const writerLaunchValues = (
       return { model: null, effort: null, launchAs: null };
     }
 
-    const section = config["write-subagents"];
-    const writerTable = isWriterTable(section) ? section : undefined;
+    const section = config["coding"];
+    const codingTable = isCodingTable(section) ? section : undefined;
 
     const key =
-      writerTable === undefined
+      codingTable === undefined
         ? undefined
-        : Object.keys(writerTable).find(
+        : Object.keys(codingTable).find(
             (candidate) => normalizeProvider(candidate) === normalized
           );
 
     const entry =
-      key !== undefined && writerTable !== undefined
-        ? resolveLevel(writerTable[key], level)
+      key !== undefined && codingTable !== undefined
+        ? resolveLevel(codingTable[key], level)
         : undefined;
 
     return launchValues(entry ? resolveSubagent(entry) : undefined, normalized);
@@ -186,7 +186,7 @@ export const resolveHostUtility = (
       return undefined;
     }
 
-    const section = config["utility-subagents"];
+    const section = config["utility"];
     const utility = resolveUtility(isUtilityTable(section) ? section : {});
 
     return utility[normalizeProvider(host)];
@@ -420,14 +420,14 @@ const explorerText = (skillRoot: string, platform: string | undefined) => {
   const entry = resolveHostUtility(skillRoot, platform);
 
   if (!entry) {
-    return "Utility subagent entry for this host is not configured; the orchestrator reports a blocker.";
+    return "Utility tier entry for this host is not configured; the orchestrator reports a blocker.";
   }
 
   const launch = launchLine(platform ?? "", entry.models, entry.effort);
   const limit = entry.contextLimit.toLocaleString("en-US");
   const replyLimit = DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US");
 
-  return `Explorer subagent for this host — ${launch}. For heavy reading outside your task paths, you may launch a research explorer on this entry (token limit ${limit} tokens, reply size limit ${replyLimit} UTF-8 bytes). Require it to stay read-only: no edits, no Git write commands and no toolkit. Read the files you edit yourself and treat its reply as claims. If the host has no launch tool, read directly. For tedious, simple edits inside your task paths, you may launch a utility subagent on the same entry. Assign each utility subagent explicit disjoint paths inside your task paths, with no path shared between two running utility subagents. Require it to run no Git write commands, no toolkit, and launch nothing; no token limit applies to it. Inspect its delta and run the task verification yourself. If the host has no launch tool, perform the edits yourself.`;
+  return `Utility tier for this host — ${launch}. Require every launched agent to run no Git write commands and no toolkit; if the host has no launch tool, act directly. For heavy reading outside your task paths, you may launch a read-only research explorer (no edits; token limit ${limit} tokens, reply size limit ${replyLimit} UTF-8 bytes); read files you edit yourself and treat replies as claims. For tedious, simple edits inside your task paths, you may launch utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers; require each to launch nothing (no token limit), inspect its delta, and run task verification yourself.`;
 };
 
 /** Shared `{{slot}}` substitution; an unknown slot name refuses instead of emitting raw braces. */

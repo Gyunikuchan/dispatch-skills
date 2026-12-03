@@ -31,11 +31,11 @@
       },
     },
   },
-  // Read tier: level-scaled, read-only reasoning voices. Required for delegate run and reviews.
+  // Reasoning tier: level-scaled reasoning voices. Required for delegate run and reviews.
   // Keep only providers you use; each target is one voice.
   // Hint: models with higher reasoning effort (e.g. medium+) tends to do better.
   // https://arena.liebig.gg/
-  "read-delegates": {
+  "reasoning": {
     "claude": {
       // Optional; defaults to true for sandboxed platforms.
       "sandbox": true,
@@ -130,10 +130,10 @@
       ],
     },
   },
-  // Write tier: level-scaled native writers for substantive code and prose edits.
+  // Coding tier: level-scaled native writers for substantive code and prose edits.
   // Required for each host platform; doctor blocks without it.
   // Hint: scale from fast/mid-tier coding models (low-medium) to your strongest (high-max).
-  "write-subagents": {
+  "coding": {
     "claude": {
       "low": { "model": "claude-haiku-5-5", "effort": "high" },
       "medium": { "model": "claude-haiku-5-5", "effort": "xhigh" },
@@ -160,11 +160,11 @@
       "max": { "model": "gpt-6.1-sol", "effort": "medium" },
     },
   },
-  // Utility tier: cheap, diligent native subagents for exploration, research, verification,
+  // Utility tier: cheap, diligent native agents for exploration, research, verification,
   // test cleanup and low-risk mechanical edits. Required per host platform; ignores level.
-  // The context-limit (in tokens) is a soft limit that encourages nested subagents for larger explorations.
+  // The context-limit (in tokens) is a soft limit that encourages nested explorers for larger explorations.
   // Hint: pick a fast, cheap model with at least medium effort.
-  "utility-subagents": {
+  "utility": {
     "claude": {
       "model": "claude-haiku-5-5",
       "effort": "medium",

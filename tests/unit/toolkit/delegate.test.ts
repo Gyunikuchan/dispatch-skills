@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { normalizeProvider } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type { ReadDelegate } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
@@ -70,7 +70,7 @@ const fixture = (native = false) => {
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": {
+      reasoning: {
         codex: {
           nativeSubagentsOnly: native,
           targets: [{ medium: { model: "answer" } }],
@@ -98,13 +98,11 @@ const fixture = (native = false) => {
     try {
       const config = parseJson(
         fs.readFileSync(path.join(f.deps.skillRoot, "config.jsonc"), "utf-8"),
-        withFields({ "read-delegates": optional(dictionaryOf(anything)) })
+        withFields({ reasoning: optional(dictionaryOf(anything)) })
       );
 
       const present = new Set(
-        Object.keys(config["read-delegates"] ?? {}).map((key) =>
-          normalizeProvider(key)
-        )
+        Object.keys(config.reasoning ?? {}).map((key) => normalizeProvider(key))
       );
 
       return (
@@ -362,7 +360,7 @@ test("delegate run consumes a native-first-only roster after one launch call", a
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ medium: { model: "target" } }] },
         },
       })
@@ -396,7 +394,7 @@ test("delegate run follows native-first launch wave consume order with a cli slo
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ medium: { model: "target" } }] },
           agy: { targets: [{ medium: { model: "answer" } }] },
         },
@@ -442,7 +440,7 @@ test("delegate run attributes reserve and cross-provider native answers to their
       fs.writeFileSync(
         path.join(f.deps.skillRoot, "config.jsonc"),
         JSON.stringify({
-          "read-delegates": {
+          reasoning: {
             claude: { targets: [{ medium: { model: "target" } }] },
             ...(native
               ? {
@@ -519,7 +517,7 @@ const nativeExclusionFixture = () => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": {
+      reasoning: {
         codex: { targets: [{ medium: { model: "answer" } }] },
         copilot: {
           nativeSubagentsOnly: true,
@@ -554,7 +552,7 @@ test("delegate summary reports underfill for native-only providers excluded for 
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           copilot: {
             nativeSubagentsOnly: true,
             targets: [{ medium: { model: "native" } }],
@@ -567,7 +565,7 @@ test("delegate summary reports underfill for native-only providers excluded for 
     assert.equal(refused.output.reason, "invalid-input");
     assert.equal(
       refused.output.summary,
-      "delegate run requires a read delegate; underfill 0/1 targets, host claude, excluded native-only: copilot"
+      "delegate run requires a reasoning delegate; underfill 0/1 targets, host claude, excluded native-only: copilot"
     );
   } finally {
     f.cleanup();
@@ -585,7 +583,7 @@ test("host native failures persist reports in failed saves", async () => {
           fs.writeFileSync(
             path.join(f.deps.skillRoot, "config.jsonc"),
             JSON.stringify({
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ medium: { model: "target" } }] },
               },
             })
@@ -621,7 +619,7 @@ test("host native failures persist reports in failed saves", async () => {
           fs.writeFileSync(
             path.join(f.deps.skillRoot, "config.jsonc"),
             JSON.stringify({
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ medium: { model: "target" } }] },
                 codex: { targets: [{ medium: { model: "reserve" } }] },
               },
@@ -668,7 +666,7 @@ test("host native failures persist reports in failed saves", async () => {
           fs.writeFileSync(
             path.join(f.deps.skillRoot, "config.jsonc"),
             JSON.stringify({
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ medium: { model: "target" } }] },
               },
             })
@@ -706,7 +704,7 @@ test("host native failures persist reports in failed saves", async () => {
           fs.writeFileSync(
             path.join(f.deps.skillRoot, "config.jsonc"),
             JSON.stringify({
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ medium: { model: "target" } }] },
                 codex: {
                   nativeSubagentsOnly: true,
@@ -798,7 +796,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
           fs.writeFileSync(
             path.join(f.deps.skillRoot, "config.jsonc"),
             JSON.stringify({
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ medium: { model: "target" } }] },
               },
             })
@@ -843,7 +841,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
             fs.writeFileSync(
               path.join(f.deps.skillRoot, "config.jsonc"),
               JSON.stringify({
-                "read-delegates": {
+                reasoning: {
                   claude: { targets: [{ medium: { model: "target" } }] },
                   agy: { targets: [{ medium: { model: "answer" } }] },
                 },
@@ -952,7 +950,7 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ medium: { model: "target" } }] },
           codex: {
             nativeSubagentsOnly: true,
@@ -1035,7 +1033,7 @@ test("delegate run honors pins for all, count, and provider selection and reject
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ medium: { model: "c" } }] },
           codex: { targets: [{ medium: { model: "x" } }] },
           agy: { targets: [{ medium: { model: "a" } }] },
@@ -1129,7 +1127,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
           fs.writeFileSync(
             path.join(f2.deps.skillRoot, "config.jsonc"),
             JSON.stringify({
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ medium: { model: "sonnet" } }] },
               },
             })
@@ -1217,7 +1215,7 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
 
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({ "read-delegates": { opencode: { targets } } })
+      JSON.stringify({ reasoning: { opencode: { targets } } })
     );
     f.deps.liveness = { opencode: true };
     f.deps.orchestrator = { platform: "opencode", model: null };
@@ -1262,7 +1260,7 @@ test("native-pending summaries name replyPath in both waves", async () => {
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ medium: { model: "target" } }] },
           agy: { targets: [{ medium: { model: "answer" } }] },
         },
@@ -1292,11 +1290,11 @@ test("native-pending summaries name replyPath in both waves", async () => {
 
 const writeConfig = (
   f: ReturnType<typeof fixture>,
-  readDelegates: Record<string, ReadDelegate>
+  reasoning: Record<string, ReasoningEntry>
 ) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
-    JSON.stringify({ "read-delegates": readDelegates })
+    JSON.stringify({ reasoning })
   );
 };
 
@@ -1424,7 +1422,11 @@ test("delegate run sends --model to one provider only", async () => {
       const refused = await f.call(...flags);
       assert.equal(refused.exit, 1, flags.join(" "));
       assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
-      assert.match(refused.output.summary, /--model/u, flags.join(" "));
+      assert.equal(
+        refused.output.summary,
+        "--model needs --pins naming one provider, or reasoning with one provider",
+        flags.join(" ")
+      );
     }
 
     assert.equal(f.launches.length, 0);
@@ -1448,7 +1450,7 @@ test("delegate run sends --model to one provider only", async () => {
   }
 });
 
-test("delegate run refuses a pinned provider absent from read-delegates", async () => {
+test("delegate run refuses a pinned provider absent from reasoning", async () => {
   const f = fixture();
 
   try {

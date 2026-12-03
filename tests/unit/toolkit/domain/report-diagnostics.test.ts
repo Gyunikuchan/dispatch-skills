@@ -173,20 +173,17 @@ const CLEAN =
 
 // SECTION: Finding origin
 
-test("diagnostics config renders utility-subagents and redacts read-command locators", () => {
+test("diagnostics config renders utility and redacts read-command locators", () => {
   const config = {
-    "utility-subagents": {
+    utility: {
       codex: { model: "gpt-6-luna", effort: "low", "context-limit": 300_000 },
     },
   };
 
   const sanitized = sanitizeFacts(facts({ config }));
-  assert.deepEqual(
-    sanitized.config?.["utility-subagents"],
-    config["utility-subagents"]
-  );
+  assert.deepEqual(sanitized.config?.["utility"], config.utility);
   const text = render([facts({ config })]);
-  assert.match(text, /"utility-subagents": \{/u);
+  assert.match(text, /"utility": \{/u);
   assert.match(text, /"effort": "low"/u);
 
   const redacted = sanitizeFacts(
@@ -426,7 +423,7 @@ test("diagnostics render collection health and provenance within privacy limits"
           config: {
             diagnostics: true,
             "api-key": "secret-canary",
-            "read-delegates": { codex: { model: "/home/canary/model" } },
+            reasoning: { codex: { model: "/home/canary/model" } },
           },
         },
       ],
@@ -1124,13 +1121,13 @@ test("retro observations: sanitizes model and config facts", () => {
       diagnostics: true,
       "write-concurrency": 2,
       "api-key": "secret-canary",
-      "read-delegates": {
+      reasoning: {
         codex: {
           sandbox: true,
           targets: [{ low: { model: "gpt-6-sol", effort: "medium" } }],
         },
       },
-      "write-subagents": { claude: { low: { model: "/opt/models/private" } } },
+      coding: { claude: { low: { model: "/opt/models/private" } } },
     },
     invocations: [
       invocation({
@@ -1166,13 +1163,13 @@ test("retro observations: sanitizes model and config facts", () => {
   assert.deepEqual(clean.config, {
     diagnostics: true,
     "write-concurrency": 2,
-    "read-delegates": {
+    reasoning: {
       codex: {
         sandbox: true,
         targets: [{ low: { model: "gpt-6-sol", effort: "medium" } }],
       },
     },
-    "write-subagents": { claude: { low: { model: "—" } } },
+    coding: { claude: { low: { model: "—" } } },
   });
   const [bad, good] = clean.invocations;
   assert.deepEqual(
@@ -1194,7 +1191,7 @@ test("retro observations: rejects locators in ids models and config", () => {
     const text = render([
       facts({
         config: {
-          "read-delegates": {
+          reasoning: {
             codex: { targets: [{ low: { model: locator } }] },
             [locator]: { model: "gpt-6-sol" },
           },
@@ -1258,7 +1255,7 @@ test("retro observations: rejects locators in ids models and config", () => {
   const text = render([
     facts({
       config: {
-        "read-delegates": {
+        reasoning: {
           codex: { targets: names.map((model) => ({ low: { model } })) },
         },
       },

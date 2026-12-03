@@ -312,11 +312,11 @@ export const toolkitRepo = async (
                 "utf-8"
               )
             ),
-            objectWith({ "read-delegates": maybe(isRecord) })
+            objectWith({ reasoning: maybe(isRecord) })
           );
 
           const present = new Set(
-            Object.keys(config["read-delegates"] ?? {}).map((key) =>
+            Object.keys(config.reasoning ?? {}).map((key) =>
               normalizeProvider(key)
             )
           );

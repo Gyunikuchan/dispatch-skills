@@ -22,7 +22,7 @@ import type { SlotOutcome } from "./fanout.ts";
 import { readTextPayload } from "./input.ts";
 import { foldLedger, latest, levelGate } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
-import { isLevel, isReadDelegateTable } from "./narrow.ts";
+import { isLevel, isReasoningTable } from "./narrow.ts";
 import { summaryWithItems, ToolError, writePrivateOutput } from "./output.ts";
 import type { Level } from "./types.ts";
 
@@ -82,7 +82,7 @@ const readOverrides = (values: HandlerContext["values"]) => {
 };
 
 const SINGLE_PROVIDER_MODEL =
-  "--model needs --pins naming one provider, or read-delegates with one provider";
+  "--model needs --pins naming one provider, or reasoning with one provider";
 
 // A provider-specific model ID must never reach another provider or a fallback reserve.
 const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
@@ -90,10 +90,10 @@ const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
     return;
   }
 
-  const readDelegates: unknown = loadConfig(skillRoot).config["read-delegates"];
+  const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
 
-  const providers = isReadDelegateTable(readDelegates)
-    ? new Set(Object.keys(readDelegates).map(normalizeProvider))
+  const providers = isReasoningTable(reasoning)
+    ? new Set(Object.keys(reasoning).map(normalizeProvider))
     : new Set<string>();
 
   if (providers.size !== 1) {
@@ -142,7 +142,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     throw new ToolError(
       1,
       "invalid-input",
-      `delegate run requires a read delegate${underfillNote(slots)}`
+      `delegate run requires a reasoning delegate${underfillNote(slots)}`
     );
   }
 

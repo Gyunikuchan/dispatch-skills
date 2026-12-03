@@ -510,7 +510,7 @@ describe("toolkit delivery and cleanup", () => {
         r.session,
         "confirmation-skill",
         {
-          "read-delegates": {
+          reasoning: {
             codex: {
               nativeSubagentsOnly: true,
               targets: [{ low: { model: "native" } }],

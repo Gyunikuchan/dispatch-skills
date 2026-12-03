@@ -34,7 +34,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       path.join(skill, "config.jsonc"),
       JSON.stringify({
         diagnostics: false,
-        "read-delegates": { codex: { targets: [{ low: { model: "fake" } }] } },
+        reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
       })
     );

@@ -276,10 +276,10 @@ test("fix-review-lite brief: launch values come from the utility entry of the ho
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           claude: {
             model: "haiku",
             effort: "medium",
@@ -2071,10 +2071,10 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
       fs.writeFileSync(
         path.join(f.deps.skillRoot, "config.jsonc"),
         JSON.stringify({
-          "read-delegates": {
+          reasoning: {
             codex: { targets: [{ low: { model: "reader" } }] },
           },
-          "utility-subagents": {
+          utility: {
             claude: { model, effort: "medium", "context-limit": 150_000 },
           },
         })

@@ -164,7 +164,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
         JSON.stringify({
-          "read-delegates": {
+          reasoning: {
             codex: {
               nativeSubagentsOnly: native,
               targets: Array.from({ length: native ? 20 : 1 }, () => ({

@@ -25,21 +25,21 @@ The **Walkthrough** is the post-execution debrief. It records delivered behavior
 
 Every run starts in the **base layer**: your host agent grounds the codebase first (standalone review starts from its diff or artifact), then spreads independent work across parallel fresh subagents and checks their claims at the source. A verb (`design`, `plan`, `implement`, `review` or `verify`) adds its workflow only when you name it. The host draws on three configured tiers:
 
-| Tier | Config key | Job | Scaling | Writes |
-| --- | --- | --- | --- | --- |
-| **Utility subagents** (explorers included) | `utility-subagents` | Research, exploration, verification, test cleanup and low-risk mechanical edits | One entry per platform; independent of level | Assigned paths or an assigned map only; no Git write commands |
-| **Write subagents** (writers) | `write-subagents` | Substantive code and prose edits, including plan tasks | Model per run level | Assigned paths only; no Git write commands |
-| **Read delegates** | `read-delegates` | Reviews and the questions you delegate with `delegate run` | Targets per run level | Read-only; a native voice writes only its reply file |
+| Tier | Config key | Scaling | Purpose & examples |
+| --- | --- | --- | --- |
+| **Utility** | `utility` | Fixed per platform + `context-limit` | Cheapest hardworking grunt work: heavy reading, grounding, triage, verification, test cleanup, mechanical edits |
+| **Coding** | `coding` | Model per run level | Capable coding offload: plan tasks, substantive code or prose edits, non-mechanical fixes |
+| **Reasoning** | `reasoning` | Targets per run level | Strongest judgment and diversity: independent reviews and delegated analysis (`review run` / `delegate run`) |
 
-Outside `implement`, the host may assign workspace edits to utility or write subagents with explicit non-overlapping paths, no Git write commands and no file shared between two writers; it checks the disk and diff after they return. `implement` keeps its isolated worktrees, ledger and approval gates.
+Outside `implement`, the host may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; it checks the disk and diff after they return. `implement` keeps its isolated worktrees, ledger and approval gates.
 
-- **Your host agent (orchestrator & deputy):** Dispatches work, checks every claim against the code, repository rules, and your goal, and accepts, rejects, or narrows findings with reasons. Decisions, rulings, user gates, and spec/plan authoring stay with it.
-- **Read delegates:** Inspect the repository read-only for `delegate run` and multi-provider reviews. CLI delegates use provider sandboxes/read-only controls; a voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with any other checkout edit flagged by the round's change comparison). Reviewers read code directly and launch no explorers.
-- **Explorer subagents:** Native workers on the utility tier (`utility-subagents`) used for grounding maps, research, log/verification triage, finding evidence, and reference sweeps (one per independent topic in parallel). Map explorers write only an assigned map file and run `lint run` on its assigned map only; research explorers return concise cited replies. They work solo unless expected reading exceeds 75% of the configured `context-limit`, splitting independent sub-topics to nested explorers.
-- **Utility subagents:** Native workers on the utility tier (`utility-subagents`) for low-risk routine tasks such as [test cleanup](../templates/test-cleanup-brief.md), large map corrections, and mechanical fixes confirmed by deterministic checks. They edit only assigned paths, run no Git write commands and no toolkit except `lint run` on an assigned map, and your host agent or writer checks their edits.
-- **Write subagents (writers):** Host-platform workers on the write tier (`write-subagents`) that make substantive changes: plan tasks from a settled plan or approved design, or edits the host assigns in the base layer. A writer can launch an explorer for heavy reading outside its task paths or a utility subagent for simple tedious edits.
+- **Orchestrator (your host agent):** Dispatches work, verifies claims at source, makes rulings, and keeps user gates and spec/plan authoring.
+- **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, working solo until expected reading exceeds 75% of `context-limit`.
+- **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md), runtime verification, large map corrections, and mechanical fixes inside assigned paths with no Git writes.
+- **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits) and may launch a research explorer or task-scoped utility worker.
+- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; CLI delegates run read-only under provider sandboxes, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
 
-Explorer and utility subagents share the host platform's required `utility-subagents` entry ([routing](../../SKILL.md#routing)), and the host can continue a subagent with follow-up questions while its context is warm.
+Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([routing](../../SKILL.md#routing)).
 
 ## What happens during implementation
 

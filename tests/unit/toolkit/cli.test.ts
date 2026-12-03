@@ -1679,11 +1679,11 @@ test("rejects --probe outside doctor run and surfaces probe-failed on doctor run
     fs.writeFileSync(
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": { codex: { low: { model: "writer" } } },
-        "utility-subagents": {
+        coding: { codex: { low: { model: "writer" } } },
+        utility: {
           codex: { model: "reader", "context-limit": 300_000 },
         },
       })

@@ -30,20 +30,20 @@ test("config resolution is first-existing-wins with no merge", () => {
   const files = new Map([
     [
       path.join("/s", "config.local.jsonc"),
-      '{ "read-delegates": { "claude": [] } }',
+      '{ "reasoning": { "claude": [] } }',
     ],
     [
       path.join("/s", "config.jsonc"),
-      '{ "read-delegates": { "codex": [] }, "phases": { "x": 1 } }',
+      '{ "reasoning": { "codex": [] }, "phases": { "x": 1 } }',
     ],
   ]);
 
   const local = loadConfig("/s", (file) => files.get(file) ?? null);
   assert.equal(local.path, path.join("/s", "config.local.jsonc"));
   assert.deepEqual(local.config, {
-    "read-delegates": { claude: [] },
-    "write-subagents": {},
-    "utility-subagents": {},
+    reasoning: { claude: [] },
+    coding: {},
+    utility: {},
     phases: {},
   });
 
@@ -81,9 +81,9 @@ test("JSONC comments and trailing commas strip without touching strings", () => 
   assert.equal(stripJsonc('"a,}"'), '"a,}"');
 });
 
-test("strict validation rejects unknown keys naming config.sample.jsonc; the shipped sample validates", () => {
+test("strict validation rejects unknown and retired keys naming config.sample.jsonc; the shipped sample validates", () => {
   const problems = validateConfig({
-    "read-delegates": { claude: [] },
+    reasoning: { claude: [] },
     bogus: 1,
   });
 
@@ -94,9 +94,37 @@ test("strict validation rejects unknown keys naming config.sample.jsonc; the shi
   );
   assert.ok(
     validateConfig({}).some((problem) =>
-      problem.includes('Missing required table "read-delegates"')
+      problem.includes('Missing required table "reasoning"')
     )
   );
+  assert.ok(
+    validateConfig({ reasoning: {} }).some((problem) =>
+      problem.includes("reasoning must define at least one platform")
+    )
+  );
+
+  for (const retired of [
+    "utility-subagents",
+    "write-subagents",
+    "read-delegates",
+    "explore-subagents",
+  ]) {
+    const retiredProblems = validateConfig({
+      ...minimal,
+      [retired]: {},
+    });
+
+    assert.equal(retiredProblems.length, 1, retired);
+    assert.match(
+      defined(retiredProblems[0]),
+      new RegExp(
+        `Unrecognized top-level key "${retired}"\\. Valid tables: reasoning, coding, utility,.*config\\.sample\\.jsonc`,
+        "u"
+      ),
+      retired
+    );
+  }
+
   assert.deepEqual(
     validateConfig(
       parseJsonc(
@@ -113,10 +141,10 @@ test("strict validation rejects unknown keys naming config.sample.jsonc; the shi
   );
 });
 
-test("utility-subagents validates entries, requires context-limit, and reports old key", () => {
+test("utility validates entries, requires context-limit, and rejects context-limit on coding", () => {
   const valid = {
     ...minimal,
-    "utility-subagents": {
+    utility: {
       codex: {
         model: "fast-explorer",
         effort: "low",
@@ -137,8 +165,8 @@ test("utility-subagents validates entries, requires context-limit, and reports o
   );
 
   assert.ok(isObject(sample));
-  const utilitySample = sample["utility-subagents"];
-  assert.ok(isObject(utilitySample), "sample has utility-subagents");
+  const utilitySample = sample["utility"];
+  assert.ok(isObject(utilitySample), "sample has utility");
   assert.equal(contextLimit(utilitySample["claude"]), 150_000);
 
   for (const [platform, entry] of Object.entries(utilitySample)) {
@@ -151,90 +179,110 @@ test("utility-subagents validates entries, requires context-limit, and reports o
   const invalidCases: [unknown, RegExp][] = [
     [
       { bogus: { model: "fast-explorer", "context-limit": 300_000 } },
-      /utility-subagents: unknown platform "bogus"/u,
+      /utility: unknown platform "bogus"/u,
     ],
     [
       { codex: { bogus: { model: "fast-explorer" } } },
-      /utility-subagents\.codex has unrecognized key "bogus"/u,
+      /utility\.codex has unrecognized key "bogus"/u,
     ],
     [
       { codex: { low: { model: "fast-explorer" } } },
-      /utility-subagents\.codex has unrecognized key "low"/u,
+      /utility\.codex has unrecognized key "low"/u,
     ],
     [
       { codex: { model: " " } },
-      /utility-subagents\.codex\.model must be a nonblank string/u,
+      /utility\.codex\.model must be a nonblank string/u,
     ],
     [
       {
         codex: { model: "fast-explorer", deep: true, "context-limit": 300_000 },
       },
-      /utility-subagents\.codex has unrecognized key "deep"\. Valid keys: model, effort, context-limit/u,
+      /utility\.codex has unrecognized key "deep"\. Valid keys: model, effort, context-limit/u,
     ],
-    [
-      { codex: { model: "fast-explorer" } },
-      /utility-subagents\.codex\.context-limit/u,
-    ],
+    [{ codex: { model: "fast-explorer" } }, /utility\.codex\.context-limit/u],
     [
       { codex: { model: "fast-explorer", "context-limit": 0 } },
-      /utility-subagents\.codex\.context-limit/u,
+      /utility\.codex\.context-limit/u,
     ],
     [
       { codex: { model: "fast-explorer", "context-limit": -100 } },
-      /utility-subagents\.codex\.context-limit/u,
+      /utility\.codex\.context-limit/u,
     ],
     [
       { codex: { model: "fast-explorer", "context-limit": 1.5 } },
-      /utility-subagents\.codex\.context-limit/u,
+      /utility\.codex\.context-limit/u,
     ],
     [
       { codex: { model: "fast-explorer", "context-limit": "300000" } },
-      /utility-subagents\.codex\.context-limit/u,
+      /utility\.codex\.context-limit/u,
     ],
   ];
 
   for (const [table, expected] of invalidCases) {
     assert.match(
-      validateConfig({ ...minimal, "utility-subagents": table }).join(" "),
+      validateConfig({ ...minimal, utility: table }).join(" "),
       expected
     );
   }
 
-  // context-limit in write-subagents entry is an unrecognized key
+  // context-limit in coding entry is an unrecognized key
   assert.match(
     validateConfig({
       ...minimal,
-      "write-subagents": {
+      coding: {
         codex: { low: { model: "m", "context-limit": 300_000 } },
       },
     }).join(" "),
-    /write-subagents\.codex\.low has unrecognized key "context-limit"/u
+    /coding\.codex\.low has unrecognized key "context-limit"/u
   );
 
-  // loadConfig defaults utility-subagents to {}
+  // loadConfig defaults utility and coding to {}
   const loaded = loadConfig("/s", (file) =>
     file.endsWith("config.jsonc") ? JSON.stringify(minimal) : null
   );
 
-  assert.deepEqual(loaded.config["utility-subagents"], {});
+  assert.deepEqual(loaded.config["utility"], {});
+  assert.deepEqual(loaded.config["coding"], {});
+});
 
-  // old key explore-subagents gets one problem naming utility-subagents
-  const oldProblems = validateConfig({
+test("phases.only errors name reasoning platforms", () => {
+  const emptyOnly = validateConfig({
     ...minimal,
-    "explore-subagents": { codex: { model: "fast-explorer", effort: "low" } },
+    phases: {
+      "plan-review": {
+        targets: { low: 1 },
+        rounds: { low: 1 },
+        only: [],
+      },
+    },
   });
 
-  assert.equal(oldProblems.length, 1);
   assert.match(
-    defined(oldProblems[0]),
-    /explore-subagents.*utility-subagents/u
+    emptyOnly.join(" "),
+    /phases\.plan-review\.only must be a non-empty array of reasoning platform keys/u
+  );
+
+  const missingOnly = validateConfig({
+    ...minimal,
+    phases: {
+      "plan-review": {
+        targets: { low: 1 },
+        rounds: { low: 1 },
+        only: ["claude"],
+      },
+    },
+  });
+
+  assert.match(
+    missingOnly.join(" "),
+    /phases\.plan-review\.only names platform\(s\) not in reasoning: claude \(configured: codex\)\./u
   );
 });
 
 // SECTION: Write concurrency
 
 const minimal = {
-  "read-delegates": { codex: { targets: [{ low: { model: "m" } }] } },
+  reasoning: { codex: { targets: [{ low: { model: "m" } }] } },
 };
 
 test("write-concurrency validates positive integers and accepts omission", () => {
@@ -275,7 +323,7 @@ test("write-concurrency keeps the configured value when optional tables are null
         JSON.stringify({
           ...minimal,
           "write-concurrency": 2,
-          "write-subagents": null,
+          coding: null,
           phases: null,
         })
       )
@@ -317,18 +365,18 @@ test("write-concurrency read faults propagate instead of falling back to the def
   );
 });
 
-// SECTION: Read delegates nativeSubagents opt-out
+// SECTION: Reasoning provider unknown keys
 
-test("config rejects removed nativeSubagents with delete instruction", () => {
+test("config rejects removed nativeSubagents via standard unrecognized-key validation", () => {
   const targets = [{ low: { model: "m" } }];
 
   const problems = validateConfig({
     ...minimal,
-    "read-delegates": { codex: { nativeSubagents: false, targets } },
+    reasoning: { codex: { nativeSubagents: false, targets } },
   });
 
   assert.deepEqual(problems, [
-    "read-delegates.codex.nativeSubagents was removed; delete the key (diff against config.sample.jsonc).",
+    'reasoning.codex has unrecognized key "nativeSubagents". Valid keys: sandbox, nativeSubagentsOnly, targets (diff against config.sample.jsonc).',
   ]);
 });
 

@@ -36,15 +36,18 @@ const doctorRunCheck = withFields({
   integrity: optional(statusCheck),
   ledger: optional(statusCheck),
   instructions: optional(text),
-  writersByLevel: optional(
+  codingByLevel: optional(
     dictionaryOf(dictionaryOf(withFields({ launchAs: text })))
   ),
-  readDelegates: optional(
+  reasoning: optional(
     dictionaryOf(
       withFields({ levels: listOf(text), targets: numeric, sandbox: flag })
     )
   ),
   explorers: optional(anything),
+  writers: optional(anything),
+  writersByLevel: optional(anything),
+  readDelegates: optional(anything),
   sandboxRemoved: optional(listOf(text)),
   writeConcurrency: optional(numeric),
   config: withFields({
@@ -52,7 +55,7 @@ const doctorRunCheck = withFields({
     problems: listOf(text),
     warnings: optional(listOf(text)),
   }),
-  writers: optional(
+  coding: optional(
     dictionaryOf(
       withFields({
         models: listOf(text),
@@ -94,13 +97,13 @@ test("doctor report resolves writers and level and reports integrity and config 
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           codex: { model: "reader", "context-limit": 300_000 },
         },
-        "write-subagents": {
+        coding: {
           codex: {
             low: { model: ["first", "second"], effort: "low" },
             high: { model: "large", effort: "max" },
@@ -130,7 +133,7 @@ test("doctor report resolves writers and level and reports integrity and config 
     assert.equal(report.ok, true);
     assert.equal(report.level, "medium");
     assert.equal(report.config.path, config);
-    assert.deepEqual(report.writers, {
+    assert.deepEqual(report.coding, {
       codex: {
         models: ["first", "second"],
         effort: "low",
@@ -154,7 +157,7 @@ test("doctor report resolves writers and level and reports integrity and config 
     );
     report = await run();
     assert.equal(report.level, "high");
-    assert.deepEqual(report.writers?.["codex"], {
+    assert.deepEqual(report.coding?.["codex"], {
       models: ["large"],
       effort: "max",
       launchAs: "launch: model large, effort max",
@@ -199,13 +202,13 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": {
+        coding: {
           codex: { low: { model: "writer-low", effort: "low" } },
         },
-        "utility-subagents": {
+        utility: {
           codex: {
             model: "fast-explorer",
             effort: "low",
@@ -242,14 +245,14 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
       launchAs: "launch: model fast-explorer, effort low",
     });
 
-    // Missing host entry: config has utility-subagents for claude only, but host is codex
+    // Missing host entry: config has utility for claude only, but host is codex
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           claude: {
             model: "cheap",
             effort: "medium",
@@ -263,15 +266,15 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
     assert.equal(missingHost.reason, "config-invalid");
     assert.ok(
       missingHost.config.problems.some((p: string) =>
-        p.includes("utility-subagents.codex")
+        p.includes("utility.codex")
       )
     );
 
-    // No utility-subagents table at all
+    // No utility table at all
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
       })
@@ -281,18 +284,18 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
     assert.equal(absentTable.reason, "config-invalid");
     assert.ok(
       absentTable.config.problems.some((p: string) =>
-        p.includes("utility-subagents.codex")
+        p.includes("utility.codex")
       )
     );
 
-    // No writer fallback: write-subagents present for codex, but no utility-subagents
+    // No coding fallback: coding present for codex, but no utility
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": {
+        coding: {
           codex: { low: { model: "writer-low", effort: "low" } },
         },
       })
@@ -301,7 +304,7 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
     assert.equal(writerFallback.utility?.["codex"], undefined);
     assert.ok(
       writerFallback.config.problems.some((p: string) =>
-        p.includes("utility-subagents.codex")
+        p.includes("utility.codex")
       )
     );
   } finally {
@@ -309,7 +312,7 @@ test("doctor utility entry resolves contextLimit, reports missing host entry, an
   }
 });
 
-test("doctor resolves the utility subagent per canonical platform", async () => {
+test("doctor resolves the utility entry per canonical platform", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -324,10 +327,10 @@ test("doctor resolves the utility subagent per canonical platform", async () => 
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           "claude-code": {
             model: "cheap",
             effort: "medium",
@@ -345,7 +348,7 @@ test("doctor resolves the utility subagent per canonical platform", async () => 
             "context-limit": 200_000,
           },
         },
-        "write-subagents": {
+        coding: {
           claude: { low: { model: "writer-low", effort: "low" } },
           "openai-codex": {
             medium: { model: ["mid-a", "mid-b"], effort: "low" },
@@ -411,7 +414,7 @@ test("doctor resolves the utility subagent per canonical platform", async () => 
 
     const max = await run(["--level", "max"]);
     assert.equal(max.explorers, undefined);
-    assert.deepEqual(max.writers, {
+    assert.deepEqual(max.coding, {
       claude: {
         models: ["writer-low"],
         effort: "low",
@@ -459,13 +462,13 @@ test("doctor reports the session host and keeps it inside the capped summary", a
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": Object.fromEntries(
+        coding: Object.fromEntries(
           platforms.map((name) => [name, entry(name)])
         ),
-        "utility-subagents": Object.fromEntries(
+        utility: Object.fromEntries(
           platforms.map((name) => [
             name,
             {
@@ -537,14 +540,14 @@ test("doctor lists sandbox removals only for dropped delegates excluding the hos
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           opencode: { targets },
           claude: { targets },
           codex: { sandbox: false, targets },
           copilot: { targets },
         },
-        "write-subagents": { agy: { low: { model: "writer" } } },
-        "utility-subagents": {
+        coding: { agy: { low: { model: "writer" } } },
+        utility: {
           agy: { model: "sub", "context-limit": 300_000 },
         },
       })
@@ -624,11 +627,11 @@ test("doctor reports configured writeConcurrency defaulting to 5 when omitted or
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": { codex: { low: { model: "writer" } } },
-        "utility-subagents": {
+        coding: { codex: { low: { model: "writer" } } },
+        utility: {
           codex: { model: "reader", "context-limit": 300_000 },
         },
         "write-concurrency": 3,
@@ -654,11 +657,11 @@ test("doctor reports configured writeConcurrency defaulting to 5 when omitted or
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": { codex: { low: { model: "writer" } } },
-        "utility-subagents": {
+        coding: { codex: { low: { model: "writer" } } },
+        utility: {
           codex: { model: "reader", "context-limit": 300_000 },
         },
       })
@@ -687,9 +690,9 @@ test("doctor pricing override problems are warnings that never fail the report",
     );
 
     const base = {
-      "read-delegates": { codex: { targets: [{ low: { model: "reader" } }] } },
-      "write-subagents": { codex: { low: { model: "writer" } } },
-      "utility-subagents": {
+      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+      coding: { codex: { low: { model: "writer" } } },
+      utility: {
         codex: { model: "reader", "context-limit": 300_000 },
       },
     };
@@ -760,7 +763,7 @@ test("doctor pricing override problems are warnings that never fail the report",
   }
 });
 
-test("doctor requires an alias-normalized write-subagents entry for the host", async () => {
+test("doctor requires an alias-normalized coding entry for the host", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -790,13 +793,13 @@ test("doctor requires an alias-normalized write-subagents entry for the host", a
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           codex: { model: "reader", "context-limit": 300_000 },
         },
-        "write-subagents": {
+        coding: {
           claude: { low: { model: "writer", effort: "low" } },
         },
       })
@@ -805,29 +808,27 @@ test("doctor requires an alias-normalized write-subagents entry for the host", a
     assert.equal(missing.ok, false);
     assert.equal(missing.reason, "config-invalid");
     assert.ok(
-      missing.config.problems.some((p: string) =>
-        p.includes("write-subagents.codex")
-      )
+      missing.config.problems.some((p: string) => p.includes("coding.codex"))
     );
 
-    // Alias key satisfies canonical host and normalizes writers key
+    // Alias key satisfies canonical host and normalizes coding key
     fs.writeFileSync(
       config,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           claude: { model: "reader", "context-limit": 150_000 },
         },
-        "write-subagents": {
+        coding: {
           "claude-code": { low: { model: "writer", effort: "low" } },
         },
       })
     );
     const aliased = await run("claude");
     assert.equal(aliased.ok, true);
-    assert.deepEqual(aliased.writers, {
+    assert.deepEqual(aliased.coding, {
       claude: {
         models: ["writer"],
         effort: "low",
@@ -849,8 +850,8 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
     const targets = [{ low: { model: "reader" } }];
 
     const base = {
-      "write-subagents": { codex: { low: { model: "writer" } } },
-      "utility-subagents": {
+      coding: { codex: { low: { model: "writer" } } },
+      utility: {
         codex: { model: "reader", "context-limit": 300_000 },
       },
     };
@@ -902,7 +903,7 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
       config,
       JSON.stringify({
         ...base,
-        "read-delegates": { claude: { sandbox: false, targets } },
+        reasoning: { claude: { sandbox: false, targets } },
       })
     );
     const staticReport = doctorReport(...args);
@@ -921,7 +922,7 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
       config,
       JSON.stringify({
         ...base,
-        "read-delegates": { "openai-codex": { targets } },
+        reasoning: { "openai-codex": { targets } },
       })
     );
 
@@ -961,7 +962,7 @@ const doctorSkill = (root: string, name = "skill") => {
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": {
+      reasoning: {
         codex: {
           sandbox: false,
           targets: [
@@ -975,12 +976,12 @@ const doctorSkill = (root: string, name = "skill") => {
           targets: [{ low: { model: "native", effort: "low" } }],
         },
       },
-      "utility-subagents": {
+      utility: {
         codex: { model: "u-codex", "context-limit": 300_000 },
         claude: { model: "u-claude", "context-limit": 300_000 },
         agy: { model: "u-agy", effort: "low", "context-limit": 300_000 },
       },
-      "write-subagents": {
+      coding: {
         codex: {
           low: { model: "w-low", effort: "low" },
           high: { model: "w-high", effort: "max" },
@@ -1032,10 +1033,13 @@ test("doctor run on a declared host adds ledger status, per-level writers, deleg
       report.instructions,
       hostInstructions("codex", process.platform)
     );
-    assert.deepEqual(Object.keys(report.writersByLevel ?? {}), ["codex"]);
+    assert.equal(report.writers, undefined);
+    assert.equal(report.writersByLevel, undefined);
+    assert.equal(report.readDelegates, undefined);
+    assert.deepEqual(Object.keys(report.codingByLevel ?? {}), ["codex"]);
     assert.deepEqual(
       Object.fromEntries(
-        Object.entries(report.writersByLevel?.["codex"] ?? {}).map(
+        Object.entries(report.codingByLevel?.["codex"] ?? {}).map(
           ([level, writer]) => [level, writer.launchAs]
         )
       ),
@@ -1047,7 +1051,7 @@ test("doctor run on a declared host adds ledger status, per-level writers, deleg
         max: "launch: model w-high, effort max",
       }
     );
-    assert.deepEqual(report.readDelegates, {
+    assert.deepEqual(report.reasoning, {
       codex: { levels: ["low", "medium", "high"], targets: 2, sandbox: false },
       copilot: { levels: ["low"], targets: 1, sandbox: true },
     });
@@ -1067,8 +1071,8 @@ test("doctor run on a declared host adds ledger status, per-level writers, deleg
     );
 
     const { report: claude } = await run(["--host", "claude"]);
-    assert.deepEqual(Object.keys(claude.writersByLevel ?? {}), ["claude"]);
-    assert.deepEqual(claude.readDelegates?.["claude"], {
+    assert.deepEqual(Object.keys(claude.codingByLevel ?? {}), ["claude"]);
+    assert.deepEqual(claude.reasoning?.["claude"], {
       levels: ["low"],
       targets: 1,
       sandbox: true,
@@ -1113,7 +1117,7 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
     assert.equal(report.ledger?.status, "fault");
     assert.match(report.ledger?.error ?? "", /invalid JSON at line 1/u);
     assert.equal(report.level, "medium");
-    assert.deepEqual(Object.keys(report.writers ?? {}).toSorted(), [
+    assert.deepEqual(Object.keys(report.coding ?? {}).toSorted(), [
       "claude",
       "codex",
     ]);
@@ -1166,7 +1170,7 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
           "medium",
         ]
       );
-      assert.ok(value.writers["codex"]);
+      assert.ok(value.coding["codex"]);
     } finally {
       unreadable.mock.restore();
     }

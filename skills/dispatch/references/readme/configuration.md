@@ -12,27 +12,27 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | --- | --- | --- |
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
 | `write-concurrency` | Optional | Maximum number of active task writers and lane verifiers in one wave; defaults to `5` |
-| `read-delegates` | `delegate run` and reviews | Read tier: provider targets and their model choices per level |
-| `write-subagents` | Required per platform in use | Write tier: native writer models per level for each host platform |
-| `utility-subagents` | Required per platform in use | Utility tier: one native entry per platform for explorer and utility subagents, with `context-limit` (tokens) |
+| `reasoning` | `delegate run` and reviews | Reasoning tier: provider targets and their model choices per level |
+| `coding` | Required per platform in use | Coding tier: native writer models per level for each host platform |
+| `utility` | Required per platform in use | Utility tier: one native entry per platform for explorers and utility workers, with `context-limit` (tokens) |
 | `phases` | Optional | Review target counts, rounds, and provider filters |
-| `read-commands` | Optional | Host read commands, such as a code-index query, that read delegates may run |
+| `read-commands` | Optional | Host read commands, such as a code-index query, that reasoning delegates may run |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
 
-For example, a host agent running on Codex can use one configured read target and a native writer:
+For example, a host agent running on Codex can use one configured reasoning target and a native writer:
 
 ```jsonc
 {
-  "read-delegates": {
+  "reasoning": {
     "codex": {
-      "targets": [{ "low": { "model": "your-read-model" } }],
+      "targets": [{ "low": { "model": "your-reasoning-model" } }],
     },
   },
-  "write-subagents": {
+  "coding": {
     "codex": {
-      "low": { "model": "your-writer-model" },
+      "low": { "model": "your-coding-model" },
     },
   },
 }
@@ -40,9 +40,9 @@ For example, a host agent running on Codex can use one configured read target an
 
 Replace the provider and model names with choices available in your environment. Start small and add more when you need additional perspectives:
 
-- **`read-delegates`:** Prioritize strong reasoning/review models (and diverse families across providers) at `medium`+; use faster, cheaper models at `low`.
-- **`write-subagents`:** Pick reliable coding models; scale from fast/mid-tier (`low`–`medium`) to your strongest coding model (`high`–`max`).
-- **`utility-subagents`:** Pick a fast, cheap model with at least `medium` effort so exploration and routine tasks (such as test cleanup) stay thorough.
+- **`reasoning`:** Prioritize strong reasoning/review models (and diverse families across providers) at `medium`+; use faster, cheaper models at `low`.
+- **`coding`:** Pick reliable coding models; scale from fast/mid-tier (`low`–`medium`) to your strongest coding model (`high`–`max`).
+- **`utility`:** Pick a fast, cheap model with at least `medium` effort so exploration and routine tasks (such as test cleanup) stay thorough.
 
 ## Understand levels and pins
 
@@ -80,7 +80,7 @@ From the Dispatch skill folder, run:
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call prints the session `path`, the host `instructions` and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its writers, `utility` entry and read delegates from that report.
+One `session init` call prints the session `path`, the host `instructions` and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
 
 | `doctor` field | What it shows |
 | --- | --- |
@@ -88,17 +88,17 @@ One `session init` call prints the session `path`, the host `instructions` and a
 | `integrity`, `ledger` | Skill file integrity and whether the session ledger reads cleanly |
 | `config` | Active configuration path, `problems` and `warnings` |
 | `level` | Session level (`medium` until a level is recorded) |
-| `writers`, `writersByLevel` | Host writer launch at the session level and at every level |
-| `utility` | Host `utility-subagents` entry with `contextLimit` and `launchAs` |
-| `readDelegates` | Each pinnable read delegate: configured levels, target count and sandbox |
+| `coding`, `codingByLevel` | Host coding-tier launch at the session level and at every level |
+| `utility` | Host `utility` entry with `contextLimit` and `launchAs` |
+| `reasoning` | Each pinnable reasoning provider: configured levels, target count and sandbox |
 
-When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check writer models at one level, or with `--probe` to check providers live. Every tool returns JSON with `ok`, `summary` and a result `path`; read the result file even when the exit code is zero.
+When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check coding models at one level, or with `--probe` to check providers live. Every tool returns JSON with `ok`, `summary` and a result `path`; read the result file even when the exit code is zero.
 
-If doctor blocks with `config-invalid`, check that `write-subagents` and `utility-subagents` include the host platform. A read delegate is not a substitute for a native writer. A review or delegate voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
+If doctor blocks with `config-invalid`, check that `coding` and `utility` include the host platform. A reasoning delegate is not a substitute for a native writer. A review or delegate voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
 
 ### Check providers live
 
-Add `--probe` to the doctor command to check CLI launch and supported runtime capabilities for configured `read-delegates`, including the host when configured. OpenCode checks standalone configuration, agent discovery, and bubblewrap on Linux when available. Authentication for Claude, Codex, Copilot, and Antigravity is `unprobeable`. Dispatch keeps probe subprocess output in memory. Provider CLIs can still write their own caches.
+Add `--probe` to the doctor command to check CLI launch and supported runtime capabilities for configured `reasoning` providers, including the host when configured. OpenCode checks standalone configuration, agent discovery, and bubblewrap on Linux when available. Authentication for Claude, Codex, Copilot, and Antigravity is `unprobeable`. Dispatch keeps probe subprocess output in memory. Provider CLIs can still write their own caches.
 
 Whenever `probeSummary.failed` is above 0, read each failed provider's `failureCategory` and `remediation` in the result file, whatever the `reason`: a higher-ranked problem can hide `probe-failed`.
 
@@ -122,14 +122,10 @@ For Node.js requirements and supported provider CLIs, see the [repository README
 
 Use the strongest available model for the orchestrator, because cheap explorers and writers depend on a strong lead.
 
-- **`utility-subagents`:** Configures native explorers and utility subagents for grounding, research, triage, test cleanup, and mechanical fixes.
-  - Use a cheaper, fast model than the host agent (with at least `medium` effort) so token-heavy reading stays out of the orchestrator's context.
-  - Define one `{ model, effort?, "context-limit": <tokens> }` entry per platform in use (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others).
-  - Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. (When migrating older configs, rename the explorer table to `utility-subagents` and add `context-limit`.)
-  - Independent topics can run in parallel, and the host agent can continue a subagent for a related follow-up ([routing](../../SKILL.md#routing)).
+- **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry per platform in use (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
 
-- It bounds active task writers and lane verifiers in one wave. Lower `"write-concurrency"` below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
-- Set `"read-commands"` to host read-command prefixes, such as `["codegraph explore"]`, so read delegates can query a code index instead of reading many files. Name the read subcommand; a bare tool name also permits its write subcommands. List only commands that write at most their own cache or index: Claude delegates can still write in the working directory, even with `sandbox: true`. The host agent creates or refreshes the index before it launches delegates. Claude and Copilot add listed commands to their allowlist, except Copilot emits `shell(<entry>:*)` rules only for single-word entries and leaves multi-word entries to its approval judge; Codex, Antigravity and OpenCode do not apply `read-commands`.
+- `"write-concurrency"` bounds active task writers and lane verifiers in one wave. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
+- Set `"read-commands"` to host read-command prefixes, such as `["codegraph explore"]`, so reasoning delegates can query a code index instead of reading many files. Name the read subcommand; a bare tool name also permits its write subcommands. List only commands that write at most their own cache or index: Claude delegates can still write in the working directory, even with `sandbox: true`. The host agent creates or refreshes the index before it launches delegates. Claude and Copilot add listed commands to their allowlist, except Copilot emits `shell(<entry>:*)` rules only for single-word entries and leaves multi-word entries to its approval judge; Codex, Antigravity and OpenCode do not apply `read-commands`.
 - Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. At each verb handoff with observations, the host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 
 ## Override rates for cost estimates

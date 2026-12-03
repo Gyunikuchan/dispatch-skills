@@ -73,7 +73,7 @@ export const resolveLevel = <T>(
   return chosen === undefined ? undefined : map[chosen];
 };
 
-// SECTION: Utility subagent
+// SECTION: Utility tier
 
 export interface SubagentEntry {
   model: string | string[];
@@ -94,7 +94,7 @@ export type UtilityEntry = SubagentEntry & { "context-limit": number };
 
 export type ResolvedUtility = ResolvedSubagent & { contextLimit: number };
 
-/** Per canonical platform: its utility-subagents entry; independent of run level. */
+/** Per canonical platform: its utility entry; independent of run level. */
 export const resolveUtility = (utility: Record<string, UtilityEntry>) =>
   Object.fromEntries(
     Object.entries(utility).flatMap(([key, entry]) =>
@@ -171,7 +171,7 @@ interface TargetEntry {
   effort?: string;
 }
 
-export interface ReadDelegate {
+export interface ReasoningEntry {
   targets?: readonly LevelMap<TargetEntry>[];
   nativeSubagentsOnly?: boolean;
   sandbox?: boolean;
@@ -194,7 +194,7 @@ export interface Orchestrator {
 
 export interface RosterInput {
   level: Level;
-  readDelegates: Readonly<Record<string, ReadDelegate>>;
+  reasoning: Readonly<Record<string, ReasoningEntry>>;
   /** Absent → standalone default: one target, one round. */
   policy?: PhasePolicy;
   pins?: Pins | null;
@@ -229,7 +229,7 @@ const candidates = (input: RosterInput) => {
     ? new Set(input.policy.only.map(normalizeProvider))
     : null;
 
-  return Object.entries(input.readDelegates).flatMap(([key, delegate]) => {
+  return Object.entries(input.reasoning).flatMap(([key, delegate]) => {
     const provider = normalizeProvider(key);
 
     if (only && !only.has(provider)) {
@@ -330,7 +330,7 @@ const identify = (
 
 export const nativeFirstRoute = (
   provider: string,
-  readDelegates: Readonly<Record<string, ReadDelegate>>,
+  reasoning: Readonly<Record<string, ReasoningEntry>>,
   orchestrator: Orchestrator | null
 ) => {
   if (!orchestrator) {
@@ -343,7 +343,7 @@ export const nativeFirstRoute = (
     return false;
   }
 
-  const delegate = Object.entries(readDelegates).find(
+  const delegate = Object.entries(reasoning).find(
     ([key]) => normalizeProvider(key) === host
   )?.[1];
 

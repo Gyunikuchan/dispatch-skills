@@ -315,13 +315,6 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/review-rules.md": {
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
   "references/self-build.md": {
     design: false,
     plan: false,
@@ -438,36 +431,37 @@ export const SKILL_LINKS = {
 // NOTE: The path-model correction resets every figure to the integrated-tree reading, with `distinct` equal to `workload` as before. Design falls 7,035 B (editable 8,087 B): `verbs/implement.md` is conditional on its increment session (-15,530 B), and the one-hop reads behind `spec-stage.md#artifact-lifecycle` (`decision-frame.md`, `verbs/review.md`, `spec-stage.md#revision-protocol`, +8,495 B) now count. Review falls 6,688 B: the spec, plan and design quality-bar sections are conditional by kind, as `verbs/review.md` applies them. Plan rises 8,495 B (67,433 to 75,928; editable 49,067 to 56,510) with no prose change: the same one-hop reads were always made and are now counted, so the 200 B reset allowance does not apply. Implement and verify keep their figures.
 // NOTE: The hot-path cuts reset verify and implement to the integrated-tree reading plus 200 B rounded up to 100 B; design, review and plan fall under 200 B, so their ceilings keep the current figures. Verify workload falls 2,521 B (33,213 to 30,692): the Step reads load `spec-stage.md#readers-and-document-layers`, `#scope` and the conditional `#resolve-and-author` instead of the whole file (ceiling 33,213 to 30,900). Verify editable rises 192 B (28,909 to 29,101) because `verbs/verify.md` gains the three section rows and one link while the frozen `spec-stage.md` bytes leave the editable figure, so its ceiling is 29,200 (tightest 100 B value over the measured 29,101). REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; an added read row may raise the editable ceiling by its own bytes. Implement falls 2,313 B (82,022 to 79,709; editable 63,838 to 61,525): `templates/test-cleanup-brief.md` is conditional on `otherwise it renders` (ceilings 80,000 and 61,800). The review-rules critical-lowering sentence (-79 B on design, plan and review) and the plan template critical-infeasibility clause (-68 B) fall within the unchanged design, review and plan ceilings.
 // NOTE: Deputy autonomy (REQ-1 to REQ-5) raises every ceiling to the integrated-tree reading plus 200 B rounded up to 100 B. Workload and editable growth over the old ceilings: design +1,249/+1,249 (68,367 to 69,616; 53,693 to 54,942), review +313/+313, verify +1,120/+1,229, plan +1,737/+1,737, implement +1,179/+1,195. `SKILL.md` adds 421 B to every path (deputy role with the orchestrator-decision classes moved in, ruling reports, REQ deviations, `inspect` exclusion; REQ-1, REQ-2, REQ-4); `decision-frame.md` adds 936 B to the paths that load it (deviation rule, ruling-report template, gate edit-summary rule, `inspect` gate; REQ-1, REQ-2); the plan template and its field notes add the `Evidence: inspect` class and non-gate trigger guidance (REQ-4, REQ-5); `verbs/implement.md` adds the `inspect` ruling clause and the `inspection-pending` route (+468 B, REQ-4); the walkthrough template and the `worktree deliver` toolkit section (+101 B on implement) add the inspected count and ruling wording (REQ-3, REQ-4).
+// NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): design 69,652 -> 68,891 (-761 B, ceiling 69,100; editable 54,978 -> 54,217, -761 B, ceiling 54,500), review 47,599 -> 46,848 (-751 B, ceiling 47,100; editable 34,976 -> 34,225, -751 B, ceiling 34,500), verify 32,056 -> 31,303 (-753 B, ceiling 31,600; editable 30,465 -> 29,712, -753 B, ceiling 30,000), plan 77,701 -> 76,940 (-761 B, ceiling 77,200; editable 58,283 -> 57,522, -761 B, ceiling 57,800), implement 81,013 -> 80,256 (-757 B, ceiling 80,500; editable 62,829 -> 62,072, -757 B, ceiling 62,300).
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 69_900,
-    workload: 69_900,
-    editableDistinct: 55_200,
-    editableWorkload: 55_200,
+    distinct: 69_100,
+    workload: 69_100,
+    editableDistinct: 54_500,
+    editableWorkload: 54_500,
   },
   review: {
-    distinct: 47_800,
-    workload: 47_800,
-    editableDistinct: 35_200,
-    editableWorkload: 35_200,
+    distinct: 47_100,
+    workload: 47_100,
+    editableDistinct: 34_500,
+    editableWorkload: 34_500,
   },
   verify: {
-    distinct: 32_300,
-    workload: 32_300,
-    editableDistinct: 30_700,
-    editableWorkload: 30_700,
+    distinct: 31_600,
+    workload: 31_600,
+    editableDistinct: 30_000,
+    editableWorkload: 30_000,
   },
   plan: {
-    distinct: 77_900,
-    workload: 77_900,
-    editableDistinct: 58_500,
-    editableWorkload: 58_500,
+    distinct: 77_200,
+    workload: 77_200,
+    editableDistinct: 57_800,
+    editableWorkload: 57_800,
   },
   implement: {
-    distinct: 81_400,
-    workload: 81_400,
-    editableDistinct: 63_200,
-    editableWorkload: 63_200,
+    distinct: 80_500,
+    workload: 80_500,
+    editableDistinct: 62_300,
+    editableWorkload: 62_300,
   },
 };
 
@@ -1534,12 +1528,12 @@ const briefFile = async (
 
 // NOTE: renderers read `config.local.jsonc`, then `config.jsonc`, under the skill root. The first is git-ignored, so a checkout that holds it and a linked worktree that does not differed in the writer and explorer rows (119 B in the explorer rows). Pack rows render against this fixed config instead.
 const FIXED_CONFIG = JSON.stringify({
-  "read-delegates": {
+  reasoning: {
     claude: {
       targets: [{ low: { model: "claude-haiku-5-5", effort: "high" } }],
     },
   },
-  "write-subagents": {
+  coding: {
     claude: {
       low: { model: "claude-haiku-5-5", effort: "high" },
       medium: { model: "claude-haiku-5-5", effort: "xhigh" },
@@ -1547,7 +1541,7 @@ const FIXED_CONFIG = JSON.stringify({
       max: { model: "claude-opus-5-5", effort: "medium" },
     },
   },
-  "utility-subagents": {
+  utility: {
     claude: {
       model: "claude-haiku-5-5",
       effort: "medium",

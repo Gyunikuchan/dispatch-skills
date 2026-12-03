@@ -256,7 +256,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": native
+        reasoning: native
           ? {
               codex: {
                 nativeSubagentsOnly: true,
@@ -377,9 +377,7 @@ export const fixture = async (bound = true, confirmed = true) => {
         assert.ok(fileConfig instanceof Object);
 
         const delegates =
-          "read-delegates" in fileConfig
-            ? fileConfig["read-delegates"]
-            : undefined;
+          "reasoning" in fileConfig ? fileConfig["reasoning"] : undefined;
 
         const present = new Set(
           Object.keys(delegates ?? {}).map((delegateName) =>

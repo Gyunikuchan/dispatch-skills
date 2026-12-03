@@ -8,13 +8,13 @@ import {
   resolveRoster,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type {
-  ReadDelegate,
+  ReasoningEntry,
   RosterInput,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 
 const base: RosterInput = {
   level: "high",
-  readDelegates: {
+  reasoning: {
     claude: {
       targets: [
         { low: { model: "claude-opus" } },
@@ -102,7 +102,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
       ],
     },
     agy: { targets: [{ low: { model: "gemini-pro", effort: "low" } }] },
-  } satisfies Record<string, ReadDelegate>;
+  } satisfies Record<string, ReasoningEntry>;
 
   const allPolicy = { rounds: { low: 1 }, targets: { low: "all" as const } };
 
@@ -110,7 +110,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
     slotIds(
       resolveRoster({
         level: "low",
-        readDelegates: multiDelegates,
+        reasoning: multiDelegates,
         policy: allPolicy,
         orchestrator: { platform: "claude" },
       })
@@ -129,7 +129,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
     slotIds(
       resolveRoster({
         level: "low",
-        readDelegates: multiDelegates,
+        reasoning: multiDelegates,
         policy: allPolicy,
         orchestrator: { platform: "agy" },
       })
@@ -156,13 +156,13 @@ test("config-order: unpinned rosters follow config order with host last regardle
         { low: { model: "oc-b", effort: "high" } },
       ],
     },
-  } satisfies Record<string, ReadDelegate>;
+  } satisfies Record<string, ReasoningEntry>;
 
   assert.deepEqual(
     slotIds(
       resolveRoster({
         level: "low",
-        readDelegates: alteredDelegates,
+        reasoning: alteredDelegates,
         policy: allPolicy,
         orchestrator: { platform: "claude" },
       })
@@ -234,8 +234,8 @@ test("grammar-override-collapse: -m/-e collapse each platform to one target carr
 });
 
 test("grammar-native-subagents-only: such platforms serve only as the orchestrator native subagents", () => {
-  const readDelegates = {
-    ...base.readDelegates,
+  const reasoning = {
+    ...base.reasoning,
     copilot: {
       targets: [{ low: { model: "gpt-4.1" } }],
       nativeSubagentsOnly: true,
@@ -243,13 +243,13 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
   };
 
   const policy = { rounds: { low: 1 }, targets: { low: "all" as const } };
-  const elsewhere = resolveRoster({ ...base, readDelegates, policy });
+  const elsewhere = resolveRoster({ ...base, reasoning, policy });
   assert.ok(!elsewhere.targets.some((slot) => slot.provider === "copilot"));
   assert.ok(!elsewhere.reserves.some((slot) => slot.provider === "copilot"));
 
   const limited = resolveRoster({
     ...base,
-    readDelegates,
+    reasoning,
     policy: { rounds: { low: 1 }, targets: { low: 2 } },
     orchestrator: { platform: "claude" },
   });
@@ -263,7 +263,7 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
 
   const native = resolveRoster({
     ...base,
-    readDelegates,
+    reasoning,
     policy,
     orchestrator: { platform: "copilot" },
   });
@@ -284,7 +284,7 @@ test("native-first route runs a host delegate unless it stays native-only", () =
   const cases: [
     string,
     string,
-    Record<string, ReadDelegate>,
+    Record<string, ReasoningEntry>,
     { platform: string } | null,
     boolean,
   ][] = [
@@ -326,9 +326,9 @@ test("native-first route runs a host delegate unless it stays native-only", () =
     ],
   ];
 
-  for (const [name, provider, readDelegates, orchestrator, expected] of cases) {
+  for (const [name, provider, reasoning, orchestrator, expected] of cases) {
     assert.equal(
-      nativeFirstRoute(provider, readDelegates, orchestrator),
+      nativeFirstRoute(provider, reasoning, orchestrator),
       expected,
       name
     );
@@ -338,8 +338,8 @@ test("native-first route runs a host delegate unless it stays native-only", () =
 // SECTION: Underfill
 
 test("underfill-native-exclusion: native-only providers of another host are listed once each in config order", () => {
-  const readDelegates = {
-    ...base.readDelegates,
+  const reasoning = {
+    ...base.reasoning,
     copilot: {
       targets: [
         { low: { model: "gpt-4.1" } },
@@ -350,18 +350,14 @@ test("underfill-native-exclusion: native-only providers of another host are list
   };
 
   const policy = { rounds: { low: 1 }, targets: { low: "all" as const } };
+  assert.deepEqual(resolveRoster({ ...base, reasoning, policy }).underfill, {
+    host: "claude",
+    configured: "all",
+    resolved: 5,
+    excluded: ["copilot"],
+  });
   assert.deepEqual(
-    resolveRoster({ ...base, readDelegates, policy }).underfill,
-    {
-      host: "claude",
-      configured: "all",
-      resolved: 5,
-      excluded: ["copilot"],
-    }
-  );
-  assert.deepEqual(
-    resolveRoster({ ...base, readDelegates, policy, orchestrator: null })
-      .underfill,
+    resolveRoster({ ...base, reasoning, policy, orchestrator: null }).underfill,
     {
       host: null,
       configured: "all",
@@ -385,7 +381,7 @@ test("underfill-native-exclusion: native-only providers of another host are list
   assert.equal(
     resolveRoster({
       ...base,
-      readDelegates,
+      reasoning,
       orchestrator: { platform: "copilot" },
     }).underfill,
     undefined
@@ -422,7 +418,7 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
   );
 
   const optedOut = {
-    ...base.readDelegates,
+    ...base.reasoning,
     codex: { sandbox: false, targets: [{ low: { model: "gpt-5" } }] },
   };
 
@@ -431,7 +427,7 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
       resolveRoster({
         ...base,
         policy,
-        readDelegates: optedOut,
+        reasoning: optedOut,
         sandboxSupported: { codex: false },
       })
     ),
@@ -485,7 +481,7 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
       resolveRoster({
         ...base,
         policy,
-        readDelegates: native,
+        reasoning: native,
         orchestrator: { platform: "copilot" },
         sandboxSupported: { copilot: false },
       })
@@ -541,14 +537,14 @@ const hasHost = (roster: ReturnType<typeof resolveRoster>) =>
 test("host provider slots survive missing CLI and unsupported sandbox", () => {
   const policy = { rounds: { low: 1 }, targets: { low: 2 } };
 
-  const readDelegates = {
+  const reasoning = {
     claude: { targets: [{ low: { model: "c1" } }, { low: { model: "c2" } }] },
     codex: { targets: [{ low: { model: "g1" } }] },
   };
 
   const missingCli = resolveRoster({
     level: "low",
-    readDelegates,
+    reasoning,
     policy,
     orchestrator: { platform: "claude" },
     liveness: { claude: false, codex: true },
@@ -561,7 +557,7 @@ test("host provider slots survive missing CLI and unsupported sandbox", () => {
 
   const unsupported = resolveRoster({
     level: "low",
-    readDelegates,
+    reasoning,
     policy,
     orchestrator: { platform: "claude" },
     sandboxSupported: { claude: false, codex: true },

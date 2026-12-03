@@ -1102,7 +1102,7 @@ const roomy = (f: RoundFixture, providers = ["claude", "agy"]) => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": Object.fromEntries(
+      reasoning: Object.fromEntries(
         providers.map((provider) => [
           provider,
           { targets: [{ low: { model: "fake" } }] },
@@ -3544,7 +3544,7 @@ test("dead-CLI breaker ignores a same-round supersede", async () => {
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "fake" } }] },
           codex: {
             nativeSubagentsOnly: true,
@@ -3643,7 +3643,7 @@ const timedOutClaude = (
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: ["a", "b"] } }] },
         agy: { targets: [{ low: { model: "fake" } }] },
         copilot: { targets: [{ low: { model: "fake" } }] },

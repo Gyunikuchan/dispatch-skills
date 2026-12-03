@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-02
-- **Updated**: 2026-11-12
+- **Updated**: 2026-12-03
 - **Audience**: Maintainers
 
 ## Context
@@ -27,7 +27,7 @@ Preserve unrelated caller work and recovery evidence. Reconcile writer state bef
 
 ### 4. Review fix routing
 
-Plan and design fixes stay with the orchestrator. In implementation integration, a mechanical correction confirmed by a deterministic check goes to the utility subagent first. A remaining fix goes to the responsible task writer when it changes multiple files, an executable production statement, a production configuration or schema directive that changes runtime behaviour, or a test assertion; the orchestrator handles remaining small fixes. A content-preserving rename counts as one file when its diff holds only that rename. Standalone review uses direct orchestrator fixes.
+Plan and design fixes stay with the orchestrator. In implementation integration, a mechanical correction confirmed by a deterministic check goes to a utility worker first. A remaining fix goes to the responsible task writer when it changes multiple files, an executable production statement, a production configuration or schema directive that changes runtime behaviour, or a test assertion; the orchestrator handles remaining small fixes. A content-preserving rename counts as one file when its diff holds only that rename. Standalone review uses direct orchestrator fixes.
 
 A writer fix runs in the integration worktree, not a new worktree: the brief names the worktree's absolute path as the only write root with the fix's explicit paths, and the writer runs no Git writes and no toolkit. Fix sets run serially with no other agent editing that worktree until the delta commits. The orchestrator checks the delta against the assignment for path containment and non-emptiness, then commits through the existing review-fix path with the same verification and review as any fix. A retained task writer is reused; when its handle is gone, a new writer launches for the same task at the same routed model and effort with the same brief. A cross-ownership fix goes to the task owning the defective behaviour. See [fix scope](../../skills/dispatch/references/review-rules.md#rulings-and-fix-scope) and the [implementation reference](../../skills/dispatch/references/verbs/implement.md).
 

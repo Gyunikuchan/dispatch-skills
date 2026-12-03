@@ -222,7 +222,7 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
 
         try {
           configure(f, {
-            "read-delegates": {
+            reasoning: {
               claude: { targets: [{ low: { model: ["a", "b", "ok"] } }] },
               agy: { targets: [{ low: { model: "fake" } }] },
             },
@@ -328,7 +328,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
 
         try {
           configure(f, {
-            "read-delegates": {
+            reasoning: {
               claude: { targets: [{ low: { model: "fake" } }] },
               codex: {
                 nativeSubagentsOnly: true,
@@ -433,7 +433,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
         try {
           const models = Array.from({ length: 10 }, (_, index) => `m${index}`);
           configure(f, {
-            "read-delegates": {
+            reasoning: {
               claude: { targets: [{ low: { model: [...models, "ok"] } }] },
               agy: { targets: [{ low: { model: "fake" } }] },
             },
@@ -625,7 +625,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           configure(
             f,
             {
-              "read-delegates": {
+              reasoning: {
                 claude: { targets: [{ low: { model: "fake" } }] },
                 agy: { targets: [{ low: { model: "fake" } }] },
               },
@@ -2419,7 +2419,7 @@ const reserveSlotIds = (metadata: {
 
 const configureAssignable = (f: ReviewFixture) => {
   configure(f, {
-    "read-delegates": {
+    reasoning: {
       claude: { targets: [{ low: { model: "fake" } }] },
       agy: { targets: [{ low: { model: "fake" } }] },
       copilot: { targets: [{ low: { model: "fake" } }] },
@@ -2616,7 +2616,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
     try {
       configure(f, {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "fake" } }] },
           agy: { targets: [{ low: { model: "fake" } }] },
         },
@@ -2732,7 +2732,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
     try {
       configure(f, {
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ low: { model: "fake" } }] },
           agy: { targets: [{ low: { model: "fake" } }] },
         },
@@ -3334,7 +3334,7 @@ test("review run honors pins for all and provider selection and rejects invalid 
       fs.writeFileSync(
         path.join(f.deps.skillRoot, "config.jsonc"),
         JSON.stringify({
-          "read-delegates": {
+          reasoning: {
             claude: { targets: [{ medium: { model: "fake" } }] },
             agy: { targets: [{ medium: { model: "fake" } }] },
           },
@@ -3600,7 +3600,7 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
 
     try {
       configure(f, {
-        "read-delegates": { claude: { targets: [{ low: { model: "fake" } }] } },
+        reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
       });
       // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
       f.deps.orchestrator = {

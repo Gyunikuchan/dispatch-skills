@@ -44,7 +44,7 @@ Integrate edits into existing structure—rephrase, reorder, and prune before ad
 
 Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerShell) across Antigravity, Claude Code, GitHub Copilot, OpenCode, and Codex.
 
-- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if `.codegraph/codegraph.db` is absent, run `npx --no codegraph index` first. Include this in subagent and writer briefs; read delegates run it only when `read-commands` permits it.
+- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if `.codegraph/codegraph.db` is absent, run `npx --no codegraph index` first. Include this in subagent and writer briefs; reasoning delegates run it only when `read-commands` permits it.
 - **Naming and paths:** Use kebab-case for skill IDs, filenames, and slugs. Use Node `path` in scripts.
 - **Shell and TypeScript:** Use universal shell syntax or Node scripts with explicit environment branches. Write native erasable `.ts` with `.ts` relative imports (`tsconfig.json`).
 - **Scratch:** Store transient artifacts in `.scratch/`; commit only when instructed.

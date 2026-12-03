@@ -46,7 +46,7 @@ import type {
 } from "./fanout/state.ts";
 import { cliVoice, VOICE_DEADLINE_MS } from "./fanout/voice.ts";
 import { runNativeWave } from "./fanout/wave.ts";
-import { isPhaseTable, isReadDelegateTable, present } from "./narrow.ts";
+import { isPhaseTable, isReasoningTable, present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import type { Level } from "./types.ts";
 
@@ -100,14 +100,10 @@ export const resolveSlots = (
 ) => {
   const { config } = loadConfig(deps.skillRoot);
   const phases: unknown = config["phases"];
-  const readDelegates: unknown = config["read-delegates"];
+  const reasoning: unknown = config["reasoning"];
 
-  if (!isReadDelegateTable(readDelegates)) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Config read-delegates must be a table"
-    );
+  if (!isReasoningTable(reasoning)) {
+    throw new ToolError(1, "invalid-input", "Config reasoning must be a table");
   }
 
   let roster: Roster;
@@ -115,7 +111,7 @@ export const resolveSlots = (
   try {
     roster = resolveRoster({
       level,
-      readDelegates,
+      reasoning,
       orchestrator: deps.orchestrator,
       liveness: deps.liveness,
       ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
@@ -139,7 +135,7 @@ export const resolveSlots = (
   const seen = new Set<string>();
   const nativeFirstProviders: string[] = [];
 
-  for (const key of Object.keys(readDelegates)) {
+  for (const key of Object.keys(reasoning)) {
     const normalized = normalizeProvider(key);
 
     if (seen.has(normalized)) {
@@ -148,7 +144,7 @@ export const resolveSlots = (
 
     seen.add(normalized);
 
-    if (nativeFirstRoute(key, readDelegates, deps.orchestrator)) {
+    if (nativeFirstRoute(key, reasoning, deps.orchestrator)) {
       nativeFirstProviders.push(normalized);
     }
   }

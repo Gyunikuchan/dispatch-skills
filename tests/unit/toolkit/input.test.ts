@@ -332,7 +332,7 @@ describe("unified payload input reader and handlers", () => {
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
         JSON.stringify({
-          "read-delegates": {
+          reasoning: {
             codex: { targets: [{ medium: { model: "answer" } }] },
           },
         })

@@ -2545,11 +2545,11 @@ describe("stepHint state machine and router hint envelope", () => {
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
         JSON.stringify({
-          "read-delegates": {
+          reasoning: {
             codex: { targets: [{ low: { model: "reader" } }] },
           },
-          "write-subagents": { codex: { medium: { model: "writer" } } },
-          "utility-subagents": {
+          coding: { codex: { medium: { model: "writer" } } },
+          utility: {
             codex: { model: "explorer", "context-limit": 300_000 },
           },
         })

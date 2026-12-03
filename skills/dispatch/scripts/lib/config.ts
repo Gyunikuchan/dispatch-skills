@@ -66,9 +66,9 @@ export const HINT = `diff against ${SAMPLE_NAME}`;
 const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
 const TABLES = [
-  "read-delegates",
-  "write-subagents",
-  "utility-subagents",
+  "reasoning",
+  "coding",
+  "utility",
   "phases",
   "diagnostics",
   "write-concurrency",
@@ -203,8 +203,8 @@ export const loadConfig = (skillRoot: string, read: ReadFile = readReal) => {
     const config: DispatchConfig = isRecord(parsed)
       ? {
           ...parsed,
-          "write-subagents": parsed["write-subagents"] ?? {},
-          "utility-subagents": parsed["utility-subagents"] ?? {},
+          coding: parsed["coding"] ?? {},
+          utility: parsed["utility"] ?? {},
           phases: parsed["phases"] ?? {},
         }
       : {};
@@ -362,7 +362,7 @@ const checkReadProviderKeys = (
   problems: string[]
 ) => {
   for (const [key, field] of Object.entries(value)) {
-    if (key === "targets" || key === "nativeSubagents") {
+    if (key === "targets") {
       continue;
     }
 
@@ -398,12 +398,6 @@ const checkReadProvider = (
     problems.push(`${where} must be an object with keys ${valid} (${HINT}).`);
 
     return;
-  }
-
-  if ("nativeSubagents" in value) {
-    problems.push(
-      `${where}.nativeSubagents was removed; delete the key (${HINT}).`
-    );
   }
 
   checkReadProviderKeys(where, value, provider, sandboxed, valid, problems);
@@ -555,29 +549,29 @@ const checkPhaseKnobs = (
 const checkPhaseOnly = (
   where: string,
   only: unknown,
-  readKeys: readonly string[],
+  reasoningKeys: readonly string[],
   problems: string[]
 ) => {
   if (!isStringArray(only) || !only.length) {
     problems.push(
-      `${where}.only must be a non-empty array of read-delegates platform keys (${HINT}).`
+      `${where}.only must be a non-empty array of reasoning platform keys (${HINT}).`
     );
 
     return;
   }
 
-  const missing = only.filter((key) => !readKeys.includes(canonical(key)));
+  const missing = only.filter((key) => !reasoningKeys.includes(canonical(key)));
 
   if (missing.length > 0) {
     problems.push(
-      `${where}.only names platform(s) not in read-delegates: ${missing.join(", ")} (configured: ${readKeys.join(", ") || "none"}).`
+      `${where}.only names platform(s) not in reasoning: ${missing.join(", ")} (configured: ${reasoningKeys.join(", ") || "none"}).`
     );
   }
 };
 
 const checkPhases = (
   value: unknown,
-  readKeys: readonly string[],
+  reasoningKeys: readonly string[],
   problems: string[]
 ) => {
   if (!isRecord(value)) {
@@ -611,7 +605,7 @@ const checkPhases = (
       continue;
     }
 
-    checkPhaseOnly(where, only, readKeys, problems);
+    checkPhaseOnly(where, only, reasoningKeys, problems);
   }
 };
 
@@ -641,65 +635,52 @@ export const validateConfig = (config: unknown) => {
 
   checkReadCommands(config["read-commands"], problems);
 
-  if ("explore-subagents" in config) {
-    problems.push(
-      `explore-subagents was renamed to utility-subagents (${HINT}).`
-    );
-  }
-
   for (const key of Object.keys(config)) {
-    if (key !== "explore-subagents" && !TABLES.includes(key)) {
+    if (!TABLES.includes(key)) {
       problems.push(
         `Unrecognized top-level key "${key}". Valid tables: ${TABLES.join(", ")} (${HINT}).`
       );
     }
   }
 
-  let readKeys: string[] = [];
-  const read = config["read-delegates"];
+  let reasoningKeys: string[] = [];
+  const { reasoning } = config;
 
-  if (read === undefined) {
-    problems.push(`Missing required table "read-delegates" (${HINT}).`);
+  if (reasoning === undefined) {
+    problems.push(`Missing required table "reasoning" (${HINT}).`);
   } else {
-    readKeys = checkPlatformTable(
-      "read-delegates",
-      read,
+    reasoningKeys = checkPlatformTable(
+      "reasoning",
+      reasoning,
       problems,
       (where, entry, provider) => {
         checkReadProvider(where, entry, provider, problems);
       }
     );
 
-    if (isRecord(read) && !Object.keys(read).length) {
-      problems.push(
-        `read-delegates must define at least one platform (${HINT}).`
-      );
+    if (isRecord(reasoning) && !Object.keys(reasoning).length) {
+      problems.push(`reasoning must define at least one platform (${HINT}).`);
     }
   }
 
-  const write = config["write-subagents"];
+  const { coding } = config;
 
-  if (write !== undefined) {
-    checkPlatformTable("write-subagents", write, problems, (where, entry) => {
+  if (coding !== undefined) {
+    checkPlatformTable("coding", coding, problems, (where, entry) => {
       checkLevelMap(where, entry, problems);
     });
   }
 
-  const utility = config["utility-subagents"];
+  const { utility } = config;
 
   if (utility !== undefined) {
-    checkPlatformTable(
-      "utility-subagents",
-      utility,
-      problems,
-      (where, entry) => {
-        checkLevelConfig(where, entry, problems, true);
-      }
-    );
+    checkPlatformTable("utility", utility, problems, (where, entry) => {
+      checkLevelConfig(where, entry, problems, true);
+    });
   }
 
   if (config["phases"] !== undefined) {
-    checkPhases(config["phases"], readKeys, problems);
+    checkPhases(config["phases"], reasoningKeys, problems);
   }
 
   return problems;

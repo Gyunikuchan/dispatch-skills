@@ -198,11 +198,11 @@ export const claudeHostSandboxed = (env: EnvGet) =>
 
 // SECTION: Host instructions
 
-/** Antigravity launches a write-capable utility subagent only as `TypeName: self`. */
+/** Antigravity launches a write-capable utility-tier agent only as `TypeName: self`. */
 export const AGY_SELF_NOTE = "; TypeName: self (write-capable subagent)";
 
 const AGY_NOTE =
-  "Launch map explorers, verifiers, test-cleanup and other utility subagents with `TypeName: self` (write-capable subagent); launch writers exactly as `launchAs` states.";
+  "Launch write-capable utility-tier agents (map explorers, utility workers) with `TypeName: self`; launch other agents exactly as `launchAs` states.";
 
 const CLAUDE_NOTE =
   "Launch each design increment as a child orchestrator from `brief orchestrator` on documented inheritance (references/providers.md#child-orchestrators); on capability-missing, the parent chains that increment directly.";

@@ -14,7 +14,7 @@ Resolve the [governing spec](../spec-stage.md#readers-and-document-layers) and p
 7. Apply [shared](../templates/quality-bar.md#shared) and [testing](../templates/quality-bar.md#testing) when scoping and adjudicating cleanup; its retention gates match code review's [testing](../templates/quality-bar.md#testing) bar.
    - Run the test cleanup after step 6 passes and before code review, at every run level.
    - Run [`brief test-cleanup`](../toolkit.md#brief-test-cleanup); the recorded integration opening sets its range. It classifies the integration diff itself: `skipped: true` records the doc-only skip for this HEAD and ends cleanup; otherwise it renders the [test-cleanup brief](../templates/test-cleanup-brief.md).
-   - Launch one utility subagent ([routing](../../SKILL.md#routing)) on the `brief test-cleanup` result.
+   - Launch one utility worker ([routing](../../SKILL.md#routing)) on the `brief test-cleanup` result.
    - When it reports, check that the report ends with its JSON block, every `removed` ID is a plan criterion and the counts are non-negative integers. Match the reply to the live cleanup launch.
    - Commit with [worktree commit](../toolkit.md#worktree-commit) and `--test-cleanup-json <json>` (or `--test-cleanup <file|->`) whenever `removed` is non-empty or `deleted` or `merged` is non-zero.
    - Use plain `worktree commit` only for `removed: []`, `deleted: 0` and `merged: 0` with rewrite changes; commit nothing when nothing changed. Pipe `{head,report}` from that live result to `ledger append - --cleanup zero` right after any rewrite commit, with the resulting HEAD. Use the retained file as evidence only.

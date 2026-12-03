@@ -62,11 +62,11 @@ const startRepo = async () => {
   const f = await toolkitRepo();
 
   f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-    "read-delegates": {
+    reasoning: {
       claude: { targets: [{ low: { model: "fake" } }] },
       agy: { targets: [{ low: { model: "fake" } }] },
     },
-    "utility-subagents": {
+    utility: {
       opencode: {
         model: "fake-utility",
         effort: "medium",

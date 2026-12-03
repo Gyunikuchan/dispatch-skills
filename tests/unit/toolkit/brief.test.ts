@@ -891,7 +891,7 @@ test("writer brief binds plan constraints, leaves routine choices to the writer 
   }
 });
 
-test("writer brief states explorer and utility subagent rules", async () => {
+test("writer brief states utility tier explorer and worker rules", async () => {
   const f = await fixture(false, PLAN);
   const { skillRoot, orchestrator } = f.deps;
   const skill = path.join(f.root, "explorer-skill");
@@ -912,8 +912,8 @@ test("writer brief states explorer and utility subagent rules", async () => {
   const config = path.join(skill, "config.jsonc");
 
   const valid = JSON.stringify({
-    "read-delegates": { codex: { targets: [{ low: { model: "reader" } }] } },
-    "utility-subagents": {
+    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+    utility: {
       "claude-code": {
         model: ["cheap-a", "cheap-b"],
         effort: "medium",
@@ -921,7 +921,7 @@ test("writer brief states explorer and utility subagent rules", async () => {
       },
       "openai-codex": { model: "codex-mid", "context-limit": 300_000 },
     },
-    "write-subagents": {
+    coding: {
       claude: { low: { model: "claude-writer" } },
       "openai-codex": {
         medium: { model: "codex-mid" },
@@ -952,13 +952,24 @@ test("writer brief states explorer and utility subagent rules", async () => {
     const claudeBrief = await render("claude");
     assert.match(
       claudeBrief,
-      /launch: model cheap-a, effort medium, else cheap-b/u
+      /Utility tier for this host — launch: model cheap-a, effort medium, else cheap-b/u
     );
+    assert.match(claudeBrief, /no Git write commands and no toolkit/u);
+    assert.match(claudeBrief, /read-only research explorer/u);
+    assert.match(claudeBrief, /no edits/u);
+    assert.match(claudeBrief, /read files you edit yourself/u);
+    assert.match(claudeBrief, /treat replies as claims/u);
     assert.match(claudeBrief, /token limit 150,000 tokens/u);
     assert.match(claudeBrief, /reply size limit 8,192 UTF-8 bytes/u);
-    // NOTE: the two markers below select the configured-host branch; Copilot and a missing config render neither.
-    assert.match(claudeBrief, /read directly/u);
-    assert.match(claudeBrief, /perform the edits yourself/u);
+    assert.match(
+      claudeBrief,
+      /utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers/u
+    );
+    assert.match(claudeBrief, /launch nothing \(no token limit\)/u);
+    assert.match(claudeBrief, /inspect its delta/u);
+    assert.match(claudeBrief, /run task verification yourself/u);
+    // NOTE: the single fallback marker selects the configured-host branch; Copilot and a missing config do not render it.
+    assert.match(claudeBrief, /if the host has no launch tool, act directly/u);
 
     const codexBrief = await render("codex");
     assert.match(codexBrief, /launch: model codex-mid, no effort set/u);
@@ -967,25 +978,26 @@ test("writer brief states explorer and utility subagent rules", async () => {
     const copilotBrief = await render("copilot");
     assert.match(
       copilotBrief,
-      /utility.*not configured; the orchestrator reports a blocker/iu
+      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
     );
-    assert.ok(!copilotBrief.includes("read directly"));
-    assert.ok(!copilotBrief.includes("perform the edits yourself"));
+    assert.ok(
+      !copilotBrief.includes("if the host has no launch tool, act directly")
+    );
 
     fs.writeFileSync(config, '{"unknown":true}');
     assert.match(
       await render("claude"),
-      /utility.*not configured; the orchestrator reports a blocker/iu
+      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
     );
     fs.writeFileSync(config, "{");
     assert.match(
       await render("claude"),
-      /utility.*not configured; the orchestrator reports a blocker/iu
+      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
     );
     fs.unlinkSync(config);
     assert.match(
       await render("claude"),
-      /utility.*not configured; the orchestrator reports a blocker/iu
+      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
     );
   } finally {
     f.deps.skillRoot = skillRoot;
@@ -1017,8 +1029,8 @@ const limitSkill = (skill: string, skillRoot: string) => {
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": { codex: { targets: [{ low: { model: "reader" } }] } },
-      "utility-subagents": {
+      reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+      utility: {
         "claude-code": {
           model: ["cheap-a", "cheap-b"],
           effort: "medium",
@@ -1938,11 +1950,11 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": { agy: { targets: [{ low: { model: "reader" } }] } },
-        "utility-subagents": {
+        reasoning: { agy: { targets: [{ low: { model: "reader" } }] } },
+        utility: {
           agy: { model: "agy-exp", effort: "low", "context-limit": 300_000 },
         },
-        "write-subagents": { agy: { low: { model: "agy-writer" } } },
+        coding: { agy: { low: { model: "agy-writer" } } },
       })
     );
     f.deps.skillRoot = skill;
@@ -2044,13 +2056,13 @@ test("utility briefs on other hosts carry no self guidance", async () => {
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
         },
-        "utility-subagents": {
+        utility: {
           codex: { model: "codex-exp", "context-limit": 300_000 },
         },
-        "write-subagents": { codex: { low: { model: "codex-writer" } } },
+        coding: { codex: { low: { model: "codex-writer" } } },
       })
     );
     const file = path.join(f.session, "values.json");
@@ -2262,13 +2274,13 @@ test("brief results name the host model and effort", async () => {
     fs.writeFileSync(
       configPath,
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { targets: [{ low: { model: "reader" } }] },
           opencode: { targets: [{ low: { model: "reader" } }] },
           copilot: { targets: [{ low: { model: "reader" } }] },
           agy: { targets: [{ low: { model: "reader" } }] },
         },
-        "write-subagents": {
+        coding: {
           codex: {
             low: { model: "codex-low", effort: "low-eff" },
             high: {
@@ -2283,7 +2295,7 @@ test("brief results name the host model and effort", async () => {
           agy: { low: { model: "agy-low", effort: "low" } },
           claude: { low: { model: "claude-haiku-5-5", effort: "medium" } },
         },
-        "utility-subagents": {
+        utility: {
           opencode: {
             model: "exp/model",
             effort: "exp-eff",
@@ -2402,7 +2414,7 @@ test("brief results name the host model and effort", async () => {
       fs
         .readFileSync(openLow.path, "utf-8")
         .includes(
-          'Explorer subagent for this host — launch: `subagent` with `model: "exp/model#exp-eff"`'
+          'Utility tier for this host — launch: `subagent` with `model: "exp/model#exp-eff"`'
         )
     );
     // OpenCode writer without effort carries the plain value.
@@ -4058,7 +4070,7 @@ const LANE_CLAIMS = [
 ];
 
 const LANE_CONFIG = {
-  "read-delegates": { codex: { targets: [{ low: { model: "reader" } }] } },
+  reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
 };
 
 const withLimit = (limit: number) => ({

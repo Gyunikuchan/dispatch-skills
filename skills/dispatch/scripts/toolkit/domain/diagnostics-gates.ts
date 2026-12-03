@@ -65,9 +65,9 @@ const LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const CONFIG_KEYS = [
   "diagnostics",
   "write-concurrency",
-  "read-delegates",
-  "write-subagents",
-  "utility-subagents",
+  "reasoning",
+  "coding",
+  "utility",
   "phases",
   "read-commands",
   "pricing",

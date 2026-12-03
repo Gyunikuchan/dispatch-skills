@@ -674,7 +674,7 @@ const underfillFixture = async () => {
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
     JSON.stringify({
-      "read-delegates": {
+      reasoning: {
         codex: {
           nativeSubagentsOnly: true,
           targets: [{ low: { model: "native" } }],
@@ -730,7 +730,7 @@ test("review native-pending and resumed final results report and retain underfil
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: {
             nativeSubagentsOnly: true,
             targets: [{ low: { model: "native" } }],
@@ -833,7 +833,7 @@ test("review run reports native-pending for the recorded host when env carries n
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           copilot: {
             nativeSubagentsOnly: true,
             targets: [

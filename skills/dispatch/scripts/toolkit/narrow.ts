@@ -2,7 +2,7 @@
 import { isRecord } from "../lib/config.ts";
 import type {
   PhasePolicy,
-  ReadDelegate,
+  ReasoningEntry,
   LevelMap,
   SubagentEntry,
   UtilityEntry,
@@ -38,11 +38,11 @@ export const isPhaseTable = (
   value: unknown
 ): value is Readonly<Record<string, PhasePolicy>> => isRecord(value);
 
-export const isReadDelegateTable = (
+export const isReasoningTable = (
   value: unknown
-): value is Readonly<Record<string, ReadDelegate>> => isRecord(value);
+): value is Readonly<Record<string, ReasoningEntry>> => isRecord(value);
 
-export const isWriterTable = (
+export const isCodingTable = (
   value: unknown
 ): value is Readonly<Record<string, LevelMap<SubagentEntry>>> =>
   isRecord(value);

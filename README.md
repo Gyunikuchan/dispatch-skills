@@ -13,7 +13,7 @@ Single-agent workflows ask one model to make assumptions, burn its context windo
 | Benefit | How Dispatch delivers it |
 | --- | --- |
 | **🧭 Host agent as your deputy** | Your current agent orchestrates the workflow—routing tasks to native subagents and cross-platform CLI delegates while keeping your main context clean. |
-| **⚡ Specialized native subagents** | Fast explorer and utility subagents map the codebase and prune redundant tests; scoped writer and verifier subagents build and prove changes in parallel. |
+| **⚡ Specialized native subagents** | Fast explorers and utility workers map the codebase and prune redundant tests; scoped writers and verifiers build and prove changes in parallel. |
 | **🎲 Cross-platform perspectives** | Independent reviewers on other platforms run first and your host platform runs last, catching shared blind spots across model families. |
 | **💡 Catch design & plan flaws early** | Designs and plans are reviewed and fixed before a single line is written, surfacing missing edge cases or migrations upfront. |
 | **⚖️ Evidence, not votes** | Reviewers must cite `file:L<line>` or plan sections; your host agent checks every claim against real code and rejects unsupported noise. |
@@ -28,25 +28,25 @@ A bare `/dispatch <request>` runs the **base layer**: your host agent grounds th
 
 | Tier | Config key | Job |
 | --- | --- | --- |
-| **Utility subagents** | `utility-subagents` | Cheap, diligent grunt work: exploration, research, verification, test cleanup and low-risk mechanical edits |
-| **Write subagents** | `write-subagents` | Substantive code and prose edits, with a model scaled to the run level |
-| **Read delegates** | `read-delegates` | Independent read-only reasoning for reviews and the questions you delegate, scaled to the run level |
+| **Utility** | `utility` | Cheap, diligent grunt work: exploration, research, verification, test cleanup and low-risk mechanical edits |
+| **Coding** | `coding` | Substantive code and prose edits, with a model scaled to the run level |
+| **Reasoning** | `reasoning` | Independent reasoning for reviews and the questions you delegate, scaled to the run level |
 
-Outside `implement`, the base layer gives utility and write subagents separate file paths, no Git write commands, and checks their changes on disk after they return.
+Outside `implement`, the base layer gives utility workers and writers separate file paths, no Git write commands, and checks their changes on disk after they return.
 
 Work verbs follow this flow:
 
 ```mermaid
 flowchart TD
-    User(["👤 Requirement"]) --> Ground["🔍 Explore codebase<br/>(explorer subagents)"]
+    User(["👤 Requirement"]) --> Ground["🔍 Explore codebase<br/>(explorers)"]
     Ground --> Spec["📄 Spec + confirm"]
     Spec --> ScopeCheck{"Multi-increment?"}
     ScopeCheck -->|Yes| Design["🗺️ Design + multi-platform review + approve"]
     ScopeCheck -->|No| Plan
     Design --> Plan["📝 Plan + multi-platform review + approve"]
-    Plan --> Tasks["🧩 Isolated worktree tasks<br/>(writer subagents: 🔴 RED → 🟢 GREEN)"]
-    Tasks --> Verify["🧪 Checks + runtime verification<br/>(verifier subagent)"]
-    Verify --> Cleanup["🧹 Test cleanup<br/>(utility subagent)"]
+    Plan --> Tasks["🧩 Isolated worktree tasks<br/>(writers: 🔴 RED → 🟢 GREEN)"]
+    Tasks --> Verify["🧪 Checks + runtime verification<br/>(verifier)"]
+    Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
     Cleanup --> Review["⚡ Final checks + multi-platform code review + fixes"]
     Review --> Deliver["📦 Deliver & clean up worktrees"]
     Deliver -.->|Next increment| Plan
@@ -65,7 +65,7 @@ flowchart TD
 Only the argument is required. Without a verb, the base layer handles the request.
 
 - **Level** (`low`, `medium`, `high`, `xhigh`, `max`): sets model tiers and review depth. Omit it and Dispatch proposes one.
-- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured read delegates or how many targets answer.
+- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured reasoning providers or how many targets answer.
 
 ```text
 # Base layer: ground first, then answer with parallel subagents
@@ -89,7 +89,7 @@ Only the argument is required. Without a verb, the base layer handles the reques
 /dispatch design: Migrate the billing state machine
 ```
 
-For the delegation example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned provider, or a single configured read delegate; `(all)` with no model asks every configured read delegate at the session level.
+For the delegation example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned provider, or a single configured reasoning provider; `(all)` with no model asks every configured reasoning provider at the session level.
 
 > [!NOTE]
 > Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
@@ -112,7 +112,7 @@ Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.j
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call returns the session path and a `doctor` report: skill integrity, configuration problems, writer models for every level, the `utility` entry and the read delegates. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check provider CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
+One `session init` call returns the session path and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check provider CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
 
 > [!NOTE]
 >

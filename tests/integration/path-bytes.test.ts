@@ -1382,13 +1382,13 @@ test("pack rows are identical with and without a local config file", async () =>
 
     // Both candidates name other models and limits than the fixed config does.
     const other = JSON.stringify({
-      "read-delegates": {
+      reasoning: {
         claude: { targets: [{ low: { model: "other-reader" } }] },
       },
-      "write-subagents": {
+      coding: {
         claude: { medium: { model: "other-writer", effort: "low" } },
       },
-      "utility-subagents": {
+      utility: {
         claude: { model: "other-utility", "context-limit": 1000 },
       },
     });
@@ -1669,50 +1669,52 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The path-model correction resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the design, review and plan changes (plan rises 8,495 B because counted one-hop reads were always made).
 // NOTE: The hot-path cuts reset verify and implement to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the moves (verify 33,213 to 30,900 with editable 28,909 to 29,200 under the REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; implement 82,022 to 80,000 with editable 63,838 to 61,800); design, review and plan keep their figures.
 // NOTE: Deputy autonomy resets every figure to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the causes.
+// NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 69_900,
-    workload: 69_900,
-    editableDistinct: 55_200,
-    editableWorkload: 55_200,
+    distinct: 69_100,
+    workload: 69_100,
+    editableDistinct: 54_500,
+    editableWorkload: 54_500,
   },
   review: {
-    distinct: 47_800,
-    workload: 47_800,
-    editableDistinct: 35_200,
-    editableWorkload: 35_200,
+    distinct: 47_100,
+    workload: 47_100,
+    editableDistinct: 34_500,
+    editableWorkload: 34_500,
   },
   verify: {
-    distinct: 32_300,
-    workload: 32_300,
-    editableDistinct: 30_700,
-    editableWorkload: 30_700,
+    distinct: 31_600,
+    workload: 31_600,
+    editableDistinct: 30_000,
+    editableWorkload: 30_000,
   },
   plan: {
-    distinct: 77_900,
-    workload: 77_900,
-    editableDistinct: 58_500,
-    editableWorkload: 58_500,
+    distinct: 77_200,
+    workload: 77_200,
+    editableDistinct: 57_800,
+    editableWorkload: 57_800,
   },
   implement: {
-    distinct: 81_400,
-    workload: 81_400,
-    editableDistinct: 63_200,
-    editableWorkload: 63_200,
+    distinct: 80_500,
+    workload: 80_500,
+    editableDistinct: 62_300,
+    editableWorkload: 62_300,
   },
 };
 
 // NOTE: The path-model correction gated figures (old: design 75,402, review 53,938, plan 67,433, verify and implement unchanged), measured on the integrated tree; the next reset may raise each by at most 200 B over them. The hot-path cuts lower verify workload to 30,900 and implement to 80,000 (editable 61,800) at measured plus 200 B rounded up; verify editable keeps 28,909 because its rounded figure would exceed the current value.
 // NOTE: Deputy autonomy gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them. This reset exceeded +200 B on every path because of new rules (REQ-1, REQ-2, REQ-4, REQ-5: deputy role and decision classes, ruling reports, REQ deviations, `inspect` evidence class and plan trigger guidance), so the allowance did not apply. Workload/editable growth over the old figures: design +1,249/+1,249, review +313/+313, verify +1,120/+1,520 (editable over the old 28,909 value), plan +1,737/+1,737, implement +1,179/+1,195.
+// NOTE: Routing/tier refactor lowers every gated figure on the integrated tree: design -725/-725, review -715/-715, verify -717/-717, plan -725/-725, implement -923/-923 over the prior gated figures.
 const PRIOR_READING: Record<
   PathName,
   Pick<Figures, "workload" | "editableWorkload">
 > = {
-  design: { workload: 69_616, editableWorkload: 54_942 },
-  review: { workload: 47_563, editableWorkload: 34_940 },
-  verify: { workload: 32_020, editableWorkload: 30_429 },
-  plan: { workload: 77_665, editableWorkload: 58_247 },
-  implement: { workload: 81_179, editableWorkload: 62_995 },
+  design: { workload: 68_891, editableWorkload: 54_217 },
+  review: { workload: 46_848, editableWorkload: 34_225 },
+  verify: { workload: 31_303, editableWorkload: 29_712 },
+  plan: { workload: 76_940, editableWorkload: 57_522 },
+  implement: { workload: 80_256, editableWorkload: 62_072 },
 };
 
 test("combined actions grow no verb", () => {

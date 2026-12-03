@@ -82,7 +82,7 @@ test("root-aware strict config fixture validates sample without reading ignored 
   fs.mkdirSync(skill, { recursive: true });
   fs.writeFileSync(
     path.join(skill, "config.sample.jsonc"),
-    '{"read-delegates":{"codex":{"targets":[{"low":{"model":"test"}}]}}}'
+    '{"reasoning":{"codex":{"targets":[{"low":{"model":"test"}}]}}}'
   );
   fs.writeFileSync(path.join(skill, "config.local.jsonc"), "invalid");
   assert.deepEqual(validateConfigs(root), []);

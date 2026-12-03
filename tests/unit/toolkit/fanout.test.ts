@@ -564,7 +564,7 @@ test("fan-out native-only roster remains available on its host", () => {
     fs.writeFileSync(
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: { nativeSubagentsOnly: true, targets: [{ medium: {} }] },
         },
         phases: {
@@ -593,7 +593,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
     fs.writeFileSync(
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           codex: {
             targets: [
               { medium: { model: "x", effort: "high" } },
@@ -647,7 +647,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
     fs.writeFileSync(
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           claude: { targets: [{ medium: { model: "c" } }] },
           codex: { targets: [{ medium: { model: "x" } }] },
           agy: { targets: [{ medium: { model: "a" } }] },
@@ -689,6 +689,18 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
       () => resolveSlots("plan", "medium", f.deps, parsePinsFlag("(unknown)")),
       (e: unknown) =>
         e instanceof ToolError && e.exit === 1 && e.reason === "invalid-input"
+    );
+    fs.writeFileSync(
+      path.join(skillRoot, "config.jsonc"),
+      JSON.stringify({ reasoning: [] })
+    );
+    assert.throws(
+      () => resolveSlots("delegate", "medium", f.deps),
+      (e: unknown) =>
+        e instanceof ToolError &&
+        e.exit === 1 &&
+        e.reason === "invalid-input" &&
+        e.message === "Config reasoning must be a table"
     );
   } finally {
     f.cleanup();
@@ -1451,7 +1463,7 @@ test("fan-out forwards session root and read commands to delegate request", asyn
     f.artifact(
       "config.local.jsonc",
       JSON.stringify({
-        "read-delegates": { claude: { targets: [{ low: { model: "good" } }] } },
+        reasoning: { claude: { targets: [{ low: { model: "good" } }] } },
         "read-commands": ["codegraph explore"],
       })
     );
@@ -2926,7 +2938,7 @@ test("underfill names the sandbox gap through resolveSlots and the note", () => 
     fs.writeFileSync(
       path.join(skillRoot, "config.jsonc"),
       JSON.stringify({
-        "read-delegates": {
+        reasoning: {
           opencode: { targets: [{ medium: {} }] },
           codex: { targets: [{ medium: {} }] },
         },
@@ -6541,7 +6553,7 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
 
     const roster = resolveRoster({
       level: "low",
-      readDelegates: {
+      reasoning: {
         claude: delegate,
         agy: { targets: [{ low: { model: "a" } }] },
       },

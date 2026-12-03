@@ -606,7 +606,7 @@ test("human manuals retain portable links and current operational guidance", () 
 
   for (const term of [
     "nativeSubagentsOnly",
-    "write-subagents",
+    "`coding`",
     "OPENCODE_CONFIG_DIR",
     "sandbox:false",
   ]) {
@@ -660,11 +660,7 @@ test("human docs present the base layer, delegate run and one-call session setup
     );
     assert.match(text, /`doctor\.ok: false`/u, `${name}: doctor recovery`);
 
-    for (const tier of [
-      "utility-subagents",
-      "write-subagents",
-      "read-delegates",
-    ]) {
+    for (const tier of ["utility", "coding", "reasoning"]) {
       assert.ok(text.includes(`\`${tier}\``), `${name}: ${tier}`);
     }
 
@@ -674,10 +670,11 @@ test("human docs present the base layer, delegate run and one-call session setup
 
   const concepts = read(`${root}references/readme/concepts.md`);
   assert.match(concepts, /base layer/iu);
-  assert.ok(concepts.includes("`write-subagents`"));
-  assert.ok(concepts.includes("`read-delegates`"));
+  assert.ok(concepts.includes("`utility`"));
+  assert.ok(concepts.includes("`coding`"));
+  assert.ok(concepts.includes("`reasoning`"));
 
-  assert.match(config, /\| `read-delegates` \| `delegate run` and reviews \|/u);
+  assert.match(config, /\| `reasoning` \| `delegate run` and reviews \|/u);
   assert.match(config, /`session init`[^\n]*`doctor`/u);
 
   for (const reason of [
@@ -698,12 +695,16 @@ test("human docs present the base layer, delegate run and one-call session setup
   const glossary = read(`${root}references/glossary.md`);
   assert.match(glossary, /^\| delegate \|[^\n]*`delegate run`/mu);
   assert.match(glossary, /^\| base layer \|/mu);
-  assert.match(glossary, /^\| write subagent \|/mu);
+  assert.match(glossary, /^\| utility tier \|[^\n]*\| lowest subagent \|$/mu);
+  assert.match(glossary, /^\| coding tier \|[^\n]*\| write subagent \|$/mu);
+  assert.match(glossary, /^\| reasoning tier \|[^\n]*\| read delegate \|$/mu);
+  assert.match(glossary, /^\| utility worker \|/mu);
+  assert.doesNotMatch(glossary, /^\| (?:utility|write) subagent \|/mu);
 
   const sample = read(`${root}config.sample.jsonc`);
   assert.match(sample, /Utility tier/u);
-  assert.match(sample, /Write tier/u);
-  assert.match(sample, /Read tier/u);
+  assert.match(sample, /Coding tier/u);
+  assert.match(sample, /Reasoning tier/u);
 });
 
 // NOTE: delivery lost its record-only and two-phase forms; a leftover name would document a mode or refusal the toolkit no longer emits.
@@ -1008,7 +1009,7 @@ test("grounding contracts carry conventions host tools and follow-up guidance", 
   assert.match(grounding, /cited range/iu);
   assert.ok(grounding.includes("providers.md#native-slots"));
   assert.ok(grounding.includes("## Scope round"));
-  assert.ok(grounding.includes("../SKILL.md#context-guard"));
+  assert.ok(grounding.includes("../SKILL.md#routing"));
   assert.ok(
     read(`${root}references/verbs/plan.md`).includes(
       "../grounding.md#scope-round"
@@ -1059,15 +1060,15 @@ test("root skill routes work and guards orchestrator context", () => {
     skill.split(`## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
 
   const routing = block("Routing");
-  const workTable = routing.split(/\n\| Role \|/u)[0] ?? routing;
+  const tierTable = routing.split(/\n\| Role \|/u)[0] ?? routing;
 
-  const rows = workTable
+  const rows = tierTable
     .split("\n")
     // NOTE: oxfmt pads the delimiter row (`| --- |`), so exclude it structurally.
     .filter(
       (line) =>
         line.startsWith("| ") &&
-        !line.startsWith("| Work") &&
+        !line.startsWith("| Tier") &&
         !/^\|(?:\s*:?-+:?\s*\|)+$/u.test(line)
     )
     .map((line) =>
@@ -1077,33 +1078,58 @@ test("root skill routes work and guards orchestrator context", () => {
         .filter(Boolean)
     );
 
-  const route = (work: string) =>
-    rows.find(([cell]) => defined(cell).includes(work))?.[1];
+  const tierRow = (name: string) =>
+    rows.find(([cell]) => defined(cell) === name);
 
-  for (const [work, target] of [
-    ["log and verify triage", "Explorer subagent"],
-    ["grounding maps", "Explorer subagent"],
-    ["Test cleanup", "Utility subagent"],
-    ["mechanical fixes", "Utility subagent"],
-    // NOTE: fixture pairs mirror the SKILL.md routing table; each work label and target is the row text, so the label must match the row.
-    ["Plan tasks", "Writer at run level"],
-    // NOTE: fixture pair mirrors a SKILL.md routing row (work label and target slot).
-    ["Differentiated review or delegate voices", "Delegate or native slot"],
-    ["Decisions, rulings, ledger, user gates", "Orchestrator"],
-    ["submitted-change inspection", "Orchestrator"],
+  assert.equal(rows.length, 3, "three capability tiers");
+
+  for (const [tier, configCell, examples] of [
+    [
+      "Utility",
+      "[utility](references/toolkit.md#doctor-run)",
+      [
+        "grounding",
+        "triage",
+        "verification",
+        "test cleanup",
+        "mechanical edits",
+      ],
+    ],
+    [
+      "Coding",
+      "`coding`",
+      ["plan tasks", "substantive code or prose edits", "non-mechanical fixes"],
+    ],
+    [
+      "Reasoning",
+      "`reasoning`",
+      ["independent reviews", "`review run`", "`delegate run`"],
+    ],
   ] as const) {
-    assert.equal(route(work), target, work);
+    const row = tierRow(tier);
+    assert.ok(row, `${tier} row exists`);
+    assert.equal(row[1], configCell, `${tier} config cell`);
+
+    for (const example of examples) {
+      assert.ok(defined(row[3]).includes(example), `${tier}: ${example}`);
+    }
   }
 
-  assert.equal(route("retro"), undefined);
-  assert.equal(rows.length, 6, "six routes");
+  for (const owned of [
+    "`# Dispatch` duties",
+    "spec and plan authoring",
+    "submitted-change inspection",
+    "remaining small integration fixes",
+    "standalone review fixes",
+  ]) {
+    assert.ok(routing.includes(owned), owned);
+  }
+
+  assert.ok(!routing.includes("retro"));
   assert.ok(links(routing).includes("references/toolkit.md#doctor-run"));
+  assert.doesNotMatch(skill, /^## Context guard$/mu);
+  assert.ok(!routing.includes("500 lines"));
 
-  const guard = block("Context guard");
-
-  assert.ok(guard.length > 0, "Context guard section exists");
-
-  assert.ok(!guard.includes("500 lines"));
   assert.ok(
     skill.indexOf("## Launch and continue") <
       skill.indexOf("## Invariants and recovery")
@@ -1112,11 +1138,6 @@ test("root skill routes work and guards orchestrator context", () => {
     skill,
     /`(?:Task|Agent|spawn_agent|runSubagent)`/u,
     "no host-specific subagent tool"
-  );
-  const glossary = read(`${root}references/glossary.md`);
-  assert.match(
-    glossary,
-    /^\| utility subagent \|[^\n]*\| lowest subagent \|$/mu
   );
 });
 
@@ -1736,35 +1757,53 @@ test("subagent role table, shared rules and delegation contract", () => {
   const skill = read(`${root}SKILL.md`);
 
   for (const col of [
+    "Role",
+    "Tier",
     "Launched by",
     "May launch",
-    "Model source",
-    "Writes",
-    // NOTE: column header of the SKILL.md subagent role table; the test asserts the table keeps this column.
-    "May be continued",
+    "Write boundary",
   ]) {
-    assert.match(skill, new RegExp(col, "iu"), `missing column: ${col}`);
+    assert.match(
+      skill,
+      new RegExp(`\\| ${col} \\|`, "iu"),
+      `missing column: ${col}`
+    );
   }
 
-  for (const role of [
-    "Child orchestrator",
-    "Writer",
-    "Explorer",
-    "Utility subagent",
-    // NOTE: role cell of the SKILL.md subagent role table; the test asserts the table keeps this role.
-    "Reviewer or voice",
-  ]) {
-    assert.match(skill, new RegExp(role, "iu"), `missing role row: ${role}`);
+  assert.doesNotMatch(skill, /May be continued/iu);
+
+  const roleRows = skill
+    .split("\n")
+    .filter((line) => line.startsWith("| "))
+    .map((line) =>
+      line
+        .split("|")
+        .map((cell) => cell.trim())
+        .filter(Boolean)
+    );
+
+  const roleRow = (prefix: string) =>
+    roleRows.find(([cell]) => defined(cell).startsWith(prefix));
+
+  for (const [role, tier, boundary] of [
+    // NOTE: pins the exact role-table write boundary cell for child orchestrators.
+    ["Child orchestrator", "Session `instructions`", "Increment session files"],
+    ["Explorer", "Utility", "Assigned map only"],
+    ["Utility worker", "Utility", "Assigned paths only"],
+    ["Writer", "Coding", "Assigned task paths"],
+    ["Reviewer / voice", "Reasoning", "`replyPath` only"],
+  ] as const) {
+    const row = roleRow(role);
+    assert.ok(row, `missing role row: ${role}`);
+    assert.equal(row[1], tier, `${role} tier`);
+    assert.ok(
+      defined(row[4]).includes(boundary),
+      `${role} write boundary includes ${boundary}`
+    );
   }
 
   assert.match(skill, /Explorer[^\n]*map[^\n]*research/iu);
-  assert.match(skill, /Child orchestrator[^\n]*Session `instructions`/iu);
-  assert.match(skill, /test cleanup/iu);
-  assert.match(skill, /delegate voice/iu);
   assert.match(skill, /exact.*launchAs/iu);
-  assert.match(skill, /5 files or 20 KB/iu);
-  assert.match(skill, /brief explorer/iu);
-  assert.match(skill, /8,192|8192/iu);
   assert.doesNotMatch(skill, /when no `?utility`? entry resolves/iu);
 });
 
@@ -1825,7 +1864,7 @@ test("implement runs verification before test cleanup and verify states the appr
   }
 
   const skill = read(`${root}SKILL.md`);
-  assert.match(skill, /runtime verification/u);
+  assert.match(skill, /\bverification\b/u);
   const toolkit = read(`${root}references/toolkit.md`);
   assert.match(section(toolkit, "brief verifier"), /checks passed/u);
   const verifyManual = read(`${root}references/readme/verify.md`);
@@ -2383,19 +2422,13 @@ test("verifier lanes guide and role table", () => {
 
   const row = read(`${root}SKILL.md`)
     .split("\n")
-    .find((line) => line.includes("includes test cleanup and verifier"));
+    .find((line) => line.startsWith("| Utility worker"));
 
-  assert.equal(row?.split("|")[3]?.trim(), "None");
+  assert.equal(row?.split("|")[4]?.trim(), "None");
 });
 
 test("design increments route isolated sessions", () => {
-  const skill = read(`${root}SKILL.md`);
   const design = read(`${root}references/verbs/design.md`);
-  assert.match(
-    skill,
-    // NOTE: the routing row pairs a delegation class with its actor; the row text is the delegation contract.
-    /\| Design increment \| Child orchestrator when session `instructions` allow; else chain \|/u
-  );
 
   for (const term of [
     "session init",
@@ -2441,45 +2474,30 @@ test("writer review fix handoff preserves the integration boundary", () => {
 
   assert.match(
     routing,
-    // NOTE: the routing row pairs a delegation class with its actor; the row text is the delegation contract.
-    /implementation integration mechanical fixes that a deterministic check confirms \| Utility subagent/iu
-  );
-  assert.match(
-    routing,
-    // NOTE: SKILL.md routing row regex; T1 kept it to pin the row target (one row, one home).
-    /remaining implementation integration fixes per \[writer triggers\]\(references\/review-rules\.md\) \| Writer at run level/iu
-  );
-  assert.match(
-    routing,
-    // NOTE: the routing row pairs a delegation class with its actor; the row text is the delegation contract.
-    /remaining small integration fixes and standalone review fixes \| Orchestrator/iu
+    /remaining small integration fixes, standalone review fixes/iu
   );
 });
 
-test("removed explorer config key explore-subagents is absent from code, tests and docs except allowed list", () => {
-  // NOTE: the key was retired for routing by role; a leftover mention would point users at a config key the loader rejects.
-  const allowed = new Set(
-    [
-      "docs/decisions/0001-strict-dispatch-config-format.md",
-      "docs/decisions/0015-native-subagent-routing.md",
-      "skills/dispatch/scripts/lib/config.ts",
-      "tests/unit/lib/config.test.ts",
-      "tests/integration/skill-contract.test.ts",
-      "skills/dispatch/config.local.jsonc",
-    ].map((p) => path.normalize(p))
+test("retired tier config keys are absent from active skill docs, production scripts and config.sample.jsonc", () => {
+  // NOTE: the retired keys were replaced by utility, coding and reasoning; a leftover mention would point users at config keys the loader rejects.
+  const retiredKeys = [
+    "utility-subagents",
+    "write-subagents",
+    "read-delegates",
+    "explore-subagents",
+  ] as const;
+
+  const skipped = new Set(
+    ["skills/dispatch/config.local.jsonc", "skills/dispatch/config.jsonc"].map(
+      (p) => path.normalize(p)
+    )
   );
 
-  const filesToCheck = [
-    ...listOverlayFiles("skills/dispatch"),
-    ...listOverlayFiles("docs"),
-    ...listOverlayFiles("tests"),
-    "README.md",
-  ];
-
+  const filesToCheck = [...listOverlayFiles("skills/dispatch"), "README.md"];
   const violations: string[] = [];
 
   for (const rel of filesToCheck) {
-    if (allowed.has(path.normalize(rel))) {
+    if (skipped.has(path.normalize(rel))) {
       continue;
     }
 
@@ -2488,18 +2506,22 @@ test("removed explorer config key explore-subagents is absent from code, tests a
     try {
       const content = fs.readFileSync(full, "utf-8");
 
-      if (content.includes("explore-subagents")) {
-        violations.push(path.normalize(rel).replaceAll("\\", "/"));
+      for (const key of retiredKeys) {
+        if (content.includes(key)) {
+          violations.push(
+            `${path.normalize(rel).replaceAll("\\", "/")}: ${key}`
+          );
+        }
       }
     } catch {
-      // Unreadable entries cannot name the retired key.
+      // Unreadable entries cannot name a retired key.
     }
   }
 
   assert.deepEqual(
     violations,
     [],
-    `files unexpectedly referencing explore-subagents: ${violations.join(", ")}`
+    `files unexpectedly referencing retired config keys: ${violations.join(", ")}`
   );
 });
 
@@ -2599,26 +2621,24 @@ test("each preserved rule has one canonical home; review fix procedure and light
   const ref = (file: string) => read(`${root}references/${file}`);
   const skill = read(`${root}SKILL.md`);
 
-  // Map correction: canonical home in grounding.md#check-and-recover; SKILL.md routing names only threshold-exceeding corrections.
+  // Map correction: canonical home in grounding.md#check-and-recover; SKILL.md#routing owns the offload threshold and orchestrator-kept small map corrections.
   const grounding = ref("grounding.md");
   assert.match(
-    skill,
-    /\|[^|\n]*map corrections? (?:over|exceeding) the context-guard threshold[^|\n]*\| Utility subagent \|/iu
+    grounding,
+    /assigns a utility worker[^\n]*\[routing\]\(\.\.\/SKILL\.md#routing\) offload threshold/iu
   );
+  assert.match(skill, /small map corrections/iu);
   assert.doesNotMatch(skill, /\|[^|\n]*,\s*map correction,\s*/iu);
 
   // Explorer write scope: canonical home in grounding.md#publish; other sites drop "read-only" on explorers.
-  assert.doesNotMatch(
-    ref("glossary.md"),
-    /explorer subagent \|[^|\n]*read-only/iu
-  );
-  assert.doesNotMatch(skill, /Explorer subagent \(read-only\)/iu);
+  assert.doesNotMatch(ref("glossary.md"), /^\| explorer \|[^|\n]*read-only/imu);
+  assert.doesNotMatch(skill, /Explorer[^\n]*\(read-only\)/iu);
 
-  // Retained explorer follow-up: canonical home in SKILL.md#context-guard; grounding.md links it.
-  assert.ok(links(grounding).includes("../SKILL.md#context-guard"));
+  // Retained explorer follow-up: canonical home in SKILL.md#routing; grounding.md links it.
+  assert.ok(links(grounding).includes("../SKILL.md#routing"));
   assert.doesNotMatch(
     grounding,
-    // NOTE: the explorer follow-up rule has one home in SKILL.md#context-guard; grounding.md links it and must not restate it.
+    // NOTE: the explorer follow-up rule has one home in SKILL.md#routing; grounding.md links it and must not restate it.
     /Ask a retained explorer a follow-up anytime, outside the limit/iu
   );
 
@@ -2732,7 +2752,6 @@ test("each preserved rule has one canonical home; review fix procedure and light
     /Own each golden or generated output/u
   );
   assert.match(reviewFixes, /self-check for code fixes/u);
-  assert.match(skill, /plan and design lightweight fix reviews/u);
   assert.match(review, /fix procedure/u);
 
   // Cleanup order: canonical home in worktree-cleanup.md; implement links it.
@@ -2882,8 +2901,7 @@ test("only a subagent assigned a map may lint it", () => {
   const skill = read(`${root}SKILL.md`);
 
   const utilityRow =
-    skill.split("\n").find((line) => line.startsWith("| Utility subagent")) ??
-    "";
+    skill.split("\n").find((line) => line.startsWith("| Utility worker")) ?? "";
 
   assert.ok(utilityRow.includes("`lint run`"));
 
@@ -3522,41 +3540,44 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
     "SKILL.md names no host, host branch or per-action --host list"
   );
 
-  // Tiers: job, scaling and write boundary sit in the role tables.
+  // NOTE: each offload-guard and launch/continuation principle lives once, in Routing or Launch and continue, so edits cannot leave two diverging copies.
   const routing = block("Routing");
-
-  for (const tier of [
-    "`utility-subagents`",
-    "`write-subagents`",
-    "`read-delegates`",
-  ]) {
-    assert.ok(routing.includes(tier), tier);
-  }
-
-  assert.match(
-    routing,
-    /low-risk mechanical edits[^\n]*\| Utility subagent \|/u
-  );
-  assert.match(
-    routing,
-    // NOTE: SKILL.md routing row regex; T1 kept it to pin the row target (one row, one home).
-    /substantive code or prose edits[^\n]*\| Writer at run level \|/u
-  );
-
-  // NOTE: each delegation principle lives once, in the guard or launch section, so edits cannot leave two diverging copies.
-  const guard = block("Context guard");
   const launch = block("Launch and continue");
 
   for (const [text, phrase] of [
-    [guard, "known mechanical edit"],
-    [guard, "Delegate on uncertainty"],
-    [guard, "launched in one turn"],
-    [guard, "never parallelize related failures"],
+    [routing, "known mechanical edit"],
+    // NOTE: single-home pin for the no-launch-tool inline fallback.
+    [routing, "when the host has no launch tool, read inline"],
+    [routing, "Delegate reading on uncertainty"],
+    [routing, "launched in one turn"],
+    [routing, "distilled, cited reply"],
+    [routing, "5 files or 20 KB"],
+    [routing, "(estimate, not a measured check)"],
+    [
+      routing,
+      // NOTE: single-home pin for the serial-dependence and shared-state guard.
+      "never parallelize related failures, unknown root causes or shared mutable state",
+    ],
+    [routing, "brief split rule"],
+    [
+      routing,
+      // NOTE: single-home pin for orchestrator-owned work staying on the orchestrator at any size.
+      "Orchestrator-owned work stays with the orchestrator at any size",
+    ],
+    [routing, "orchestrator reads what it rules on"],
+    [routing, "verify load-bearing claims at source"],
+    [routing, "brief explorer"],
+    [routing, "8,192 UTF-8 bytes"],
+    [routing, "rewriting no map"],
     [launch, "Request fresh context without parent history"],
     [launch, "owned paths named"],
     [launch, "never repeat workspace rule files"],
     [launch, "return early or ask"],
-    [launch, "concise targeted reaction"],
+    // NOTE: single-home pin for the universal follow-up continuation rule.
+    [launch, "Continue any retained agent with a concise targeted reaction"],
+    // NOTE: single-home pin for the never-overwrite continuation invariant.
+    [launch, "never overwrite an existing `replyPath`, `reportPath` or map"],
+    [launch, "or for a new review round"],
     // NOTE: each launch rule appears once in Launch and continue.
     [launch, "on `delegate run` and `review run` (every round)"],
   ] as const) {
@@ -3603,7 +3624,7 @@ test("references take launches from the session doctor and host eligibility from
   for (const term of [
     "reused:<boolean>, instructions, doctor}",
     "`Session <action> complete; doctor <reason>`",
-    '`doctor: {ok:false, reason:"fault", error, level:"medium", writers:{}, utility:{}}`',
+    '`doctor: {ok:false, reason:"fault", error, level:"medium", coding:{}, utility:{}}`',
   ]) {
     assert.ok(init.includes(term), term);
   }
@@ -3617,8 +3638,8 @@ test("references take launches from the session doctor and host eligibility from
 
   for (const term of [
     "`ledger`",
-    "`writersByLevel`",
-    "`readDelegates`",
+    "`codingByLevel`",
+    "`reasoning`",
     "`instructions`",
     // NOTE: doctor run documents its refusal reasons in rank order.
     "`integrity-fault`, `integrity-drift`, `ledger-corrupt` or `fault`, `config-invalid`, then `probe-failed`",

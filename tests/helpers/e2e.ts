@@ -93,17 +93,17 @@ const getBaseOverlayTemplate = () => {
     );
 
     const config = {
-      "read-delegates": {
+      reasoning: {
         opencode: { sandbox: false, targets: [{ low: { model: "stub" } }] },
       },
-      "write-subagents": {
+      coding: {
         claude: { low: { model: "native-stub", effort: "low" } },
         codex: { low: { model: "native-stub", effort: "low" } },
         opencode: { low: { model: "stub" } },
         agy: { low: { model: "stub" } },
         copilot: { low: { model: "stub" } },
       },
-      "utility-subagents": {
+      utility: {
         claude: {
           model: "native-stub",
           effort: "low",

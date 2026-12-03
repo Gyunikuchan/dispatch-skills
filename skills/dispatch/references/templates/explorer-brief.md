@@ -52,8 +52,6 @@ Mark consumers found only by text search as `(text-only)` and list unresolved dy
 
 ## Coverage checklist
 
-Launch the map explorer on an agent type that can write files.
-
 Complete every item; the checklist is the completeness contract, not a search order. For each item, give refs or `Not covered — <reason>`:
 
 - entry points

@@ -612,7 +612,7 @@ test("review native-pending summary lists distinct summaryLaunch items within 10
 
     fs.writeFileSync(
       path.join(f.deps.skillRoot, "config.jsonc"),
-      JSON.stringify({ "read-delegates": { opencode: { targets } } })
+      JSON.stringify({ reasoning: { opencode: { targets } } })
     );
     f.deps.liveness = { opencode: true };
     f.deps.orchestrator = { platform: "opencode", model: null };

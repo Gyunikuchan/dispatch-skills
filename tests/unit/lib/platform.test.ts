@@ -188,5 +188,10 @@ test("hostInstructions emits only the declared host's notes and the Windows stdi
   }
 
   assert.equal(hostInstructions(null, "linux"), "");
+  assert.ok(
+    hostInstructions("agy", "linux").includes(
+      "Launch write-capable utility-tier agents (map explorers, utility workers) with `TypeName: self`; launch other agents exactly as `launchAs` states."
+    )
+  );
   assert.equal(AGY_SELF_NOTE, "; TypeName: self (write-capable subagent)");
 });

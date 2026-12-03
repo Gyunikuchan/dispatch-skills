@@ -49,7 +49,7 @@ const sessionDoctor = (session: string, host: ProviderKey, deps: EntryDeps) => {
         reason: "fault",
         error: error instanceof Error ? error.message : String(error),
         level: "medium",
-        writers: {},
+        coding: {},
         utility: {},
       },
       hostBlock: undefined,

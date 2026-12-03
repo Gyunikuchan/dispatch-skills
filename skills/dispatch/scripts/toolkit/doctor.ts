@@ -26,7 +26,7 @@ import {
 } from "../policy/roster.ts";
 import type {
   LevelMap,
-  ReadDelegate,
+  ReasoningEntry,
   ResolvedSubagent,
   ResolvedUtility,
   SubagentEntry,
@@ -37,10 +37,10 @@ import type { ProbeDeps } from "../providers/probe.ts";
 import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import {
+  isCodingTable,
   isLevel,
-  isReadDelegateTable,
+  isReasoningTable,
   isUtilityTable,
-  isWriterTable,
   present,
 } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -91,8 +91,8 @@ const readIntegrity = (skillRoot: string) => {
   }
 };
 
-/** Writer launch per run level, so the host relaunches after a level re-assessment without another doctor call. */
-const writersPerLevel = (platform: string, levels: LevelMap<SubagentEntry>) =>
+/** Coding launch per run level, so the host relaunches after a level re-assessment without another doctor call. */
+const codingPerLevel = (platform: string, levels: LevelMap<SubagentEntry>) =>
   Object.fromEntries(
     LEVELS.flatMap((level) => {
       const entry = resolveLevel(levels, level);
@@ -103,9 +103,9 @@ const writersPerLevel = (platform: string, levels: LevelMap<SubagentEntry>) =>
     })
   );
 
-/** Pinnable read delegates: a native-only provider serves only its own host. */
-const readDelegateSummary = (
-  table: Readonly<Record<string, ReadDelegate>>,
+/** Pinnable reasoning providers: a native-only provider serves only its own host. */
+const reasoningSummary = (
+  table: Readonly<Record<string, ReasoningEntry>>,
   host: ProviderKey | null
 ) =>
   Object.fromEntries(
@@ -165,16 +165,16 @@ const readDoctor = (
 
   let problems: string[];
   let warnings: string[] = [];
-  const writers: Record<string, ResolvedSubagent & { launchAs: string }> = {};
+  const coding: Record<string, ResolvedSubagent & { launchAs: string }> = {};
 
-  const writersByLevel: Record<string, ReturnType<typeof writersPerLevel>> = {};
+  const codingByLevel: Record<string, ReturnType<typeof codingPerLevel>> = {};
 
   const utility: Record<string, ResolvedUtility & { launchAs: string }> = {};
 
   let sandboxRemoved: string[] = [];
   let writeConcurrency = DEFAULT_WRITE_CONCURRENCY;
 
-  let readDelegatesTable: Readonly<Record<string, ReadDelegate>> = {};
+  let reasoningTable: Readonly<Record<string, ReasoningEntry>> = {};
 
   try {
     const loaded = loadConfig(skillRoot);
@@ -188,30 +188,30 @@ const readDoctor = (
         typeof concurrency === "number"
           ? concurrency
           : DEFAULT_WRITE_CONCURRENCY;
-      const writerSection = loaded.config["write-subagents"];
+      const codingSection = loaded.config["coding"];
 
       for (const [platform, levels] of Object.entries(
-        isWriterTable(writerSection) ? writerSection : {}
+        isCodingTable(codingSection) ? codingSection : {}
       )) {
         const canonical = normalizeProvider(platform);
-        writers[canonical] = withLaunch(
+        coding[canonical] = withLaunch(
           canonical,
           resolveSubagent(
             present(
-              // oxlint-disable-next-line typescript/no-unsafe-argument -- writer levels originate from untyped config JSON; resolveLevel tolerates absent levels and present() reports the fault.
+              // oxlint-disable-next-line typescript/no-unsafe-argument -- coding levels originate from untyped config JSON; resolveLevel tolerates absent levels and present() reports the fault.
               resolveLevel(levels, level),
-              `write-subagents.${platform} level entry`
+              `coding.${platform} level entry`
             )
           )
         );
 
         if (!host || canonical === host) {
-          // oxlint-disable-next-line typescript/no-unsafe-argument -- writer levels originate from untyped config JSON; resolveLevel tolerates absent levels.
-          writersByLevel[canonical] = writersPerLevel(canonical, levels);
+          // oxlint-disable-next-line typescript/no-unsafe-argument -- coding levels originate from untyped config JSON; resolveLevel tolerates absent levels.
+          codingByLevel[canonical] = codingPerLevel(canonical, levels);
         }
       }
 
-      const utilitySection = loaded.config["utility-subagents"];
+      const utilitySection = loaded.config["utility"];
 
       for (const [platform, entry] of Object.entries(
         resolveUtility(isUtilityTable(utilitySection) ? utilitySection : {})
@@ -225,26 +225,22 @@ const readDoctor = (
       }
 
       if (host && !utility[normalizeProvider(host)]) {
-        problems.push(
-          `Missing required entry "utility-subagents.${host}" (${HINT}).`
-        );
+        problems.push(`Missing required entry "utility.${host}" (${HINT}).`);
       }
 
-      if (host && !writers[normalizeProvider(host)]) {
-        problems.push(
-          `Missing required entry "write-subagents.${host}" (${HINT}).`
-        );
+      if (host && !coding[normalizeProvider(host)]) {
+        problems.push(`Missing required entry "coding.${host}" (${HINT}).`);
       }
 
-      const readSection: unknown = loaded.config["read-delegates"];
-      readDelegatesTable = present(
-        isReadDelegateTable(readSection) ? readSection : undefined,
-        "read-delegates table"
+      const reasoningSection: unknown = loaded.config["reasoning"];
+      reasoningTable = present(
+        isReasoningTable(reasoningSection) ? reasoningSection : undefined,
+        "reasoning table"
       );
       sandboxRemoved =
         resolveRoster({
           level,
-          readDelegates: readDelegatesTable,
+          reasoning: reasoningTable,
           orchestrator: host ? { platform: host } : null,
           ...(liveness && { liveness }),
           ...(sandboxSupported && { sandboxSupported }),
@@ -276,16 +272,16 @@ const readDoctor = (
     ledger: ledgerLevel.ledger,
     config: { path: configPath, problems, warnings },
     level,
-    writers,
+    coding,
     utility,
     sandboxRemoved,
     writeConcurrency,
-    writersByLevel,
-    readDelegates: readDelegateSummary(readDelegatesTable, host),
+    codingByLevel,
+    reasoning: reasoningSummary(reasoningTable, host),
     ...(host && { instructions: hostInstructions(host, process.platform) }),
   };
 
-  return { report, readDelegatesTable };
+  return { report, reasoningTable };
 };
 
 export const doctorReport = (
@@ -317,7 +313,7 @@ export const doctorReportWithProbe = async (
   fold?: Fold,
   probeDeps?: ProbeDeps
 ) => {
-  const { report, readDelegatesTable } = readDoctor(
+  const { report, reasoningTable } = readDoctor(
     session,
     skillRoot,
     requested,
@@ -331,22 +327,20 @@ export const doctorReportWithProbe = async (
     return report;
   }
 
-  const targets = Object.entries(readDelegatesTable).flatMap(
-    ([key, delegate]) => {
-      const provider = normalizeProvider(key);
+  const targets = Object.entries(reasoningTable).flatMap(([key, delegate]) => {
+    const provider = normalizeProvider(key);
 
-      return isProviderId(provider)
-        ? [
-            {
-              provider,
-              sandboxRequired:
-                delegate.sandbox !== false &&
-                SPECS[provider].sandbox !== undefined,
-            },
-          ]
-        : [];
-    }
-  );
+    return isProviderId(provider)
+      ? [
+          {
+            provider,
+            sandboxRequired:
+              delegate.sandbox !== false &&
+              SPECS[provider].sandbox !== undefined,
+          },
+        ]
+      : [];
+  });
 
   const probe = await probeProviders(targets, probeDeps);
 

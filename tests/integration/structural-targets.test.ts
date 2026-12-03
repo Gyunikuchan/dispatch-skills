@@ -104,9 +104,14 @@ test("toolkit stays within the structural size budgets", () => {
   );
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   // NOTE: Deputy role (REQ-1, REQ-2, REQ-4): `SKILL.md` measures 10196 B. The always-loaded role passage states the deputy role with the orchestrator-decision classes moved in from `decision-frame.md`, the ruling reports, the REQ deviation rule and the `inspect` exclusion; every branch needs these rules. Measured + 200 B rounds up to 10400.
+  // NOTE: Routing/tier refactor: `SKILL.md` measures 9481 B (down 751 B from the 10232 B pre-refactor baseline) after separating capability tiers from roles, merging the offload guard into `## Routing`, and unifying continuation. Measured + 200 B rounds up to 9700.
   assert.ok(
-    bytes <= 10_400,
-    `SKILL.md bytes ${bytes} exceeds 10400 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes < 10_232,
+    `SKILL.md bytes ${bytes} must stay strictly below the 10232 B pre-refactor baseline.`
+  );
+  assert.ok(
+    bytes <= 9700,
+    `SKILL.md bytes ${bytes} exceeds 9700 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
 });
 
@@ -199,10 +204,12 @@ test("toolkit split modules own declarations behind bounded entry files", () => 
 });
 
 // NOTE: Step-read maximum measures 34361 B (implement `help worktree deliver` row), up 990 B from 33371 B: `SKILL.md` +421 B (REQ-1, REQ-2, REQ-4: deputy role, ruling reports, REQ deviations, `inspect` exclusion), `verbs/implement.md` +468 B (REQ-4: the `inspect` ruling clause in step 10 and the `inspection-pending` route) and the `worktree deliver` toolkit section +101 B (REQ-3, REQ-4). Measured + 200 B rounded up to the next 100 B is 34,600.
-const STEP_BUDGET = 34_600;
+// NOTE: Routing/tier refactor lowers the step-read maximum to 33496 B (implement `help worktree deliver` row), down 865 B from 34361 B. Measured + 200 B rounded up to the next 100 B is 33,700.
+const STEP_BUDGET = 33_700;
 
 // NOTE: The largest plan step read measures 28630 B (review rules row), up from 28209 B: `SKILL.md` +421 B (REQ-1, REQ-2, REQ-4) and the plan template `Evidence: inspect` class and non-gate trigger guidance (REQ-4, REQ-5). Measured + 200 B rounded up to the next 100 B is 28,800.
-const PLAN_AUTHORING_BUDGET = 28_800;
+// NOTE: Routing/tier refactor lowers the largest plan step read to 27879 B (review rules row), down 751 B from 28630 B. Measured + 200 B rounded up to the next 100 B is 28,100.
+const PLAN_AUTHORING_BUDGET = 28_100;
 
 const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
 
