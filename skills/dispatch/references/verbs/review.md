@@ -10,9 +10,9 @@ At adjudication apply [shared](../templates/quality-bar.md#shared) and: for plan
 
 | Step | Reads |
 | --- | --- |
-| Resolve the governing spec and target | [spec stage](../spec-stage.md) |
-| Run the review | [review run](../toolkit.md#review-run) |
-| Adjudicate under the quality bar and review rules | [review rules](../review-rules.md) |
-| Load coverage rules only on a slot failure | [failed-slot coverage](../review-coverage.md#failed-slot-coverage) |
-| Load the repository-change procedure only on a repository change | [repository changes](../review-coverage.md#repository-changes-from-native-voices) |
-| Rerun review and verification after fixes | [rulings and fix scope](../review-rules.md#rulings-and-fix-scope) |
+| Spec and target | [governing spec](../spec-stage.md#readers-and-document-layers) |
+| Run review | `help review run` |
+| Adjudicate | [review rules](../review-rules.md) |
+| Slot failure only | [failed-slot coverage](../review-coverage.md#failed-slot-coverage) |
+| Repository change only | [repository changes](../review-coverage.md#repository-changes-from-native-voices) |
+| Fixes and reruns | [rulings and fix scope](../review-rules.md#rulings-and-fix-scope) |

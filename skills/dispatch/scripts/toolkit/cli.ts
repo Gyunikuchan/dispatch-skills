@@ -78,6 +78,7 @@ import { lintArtifact } from "./lint.ts";
 import { present } from "./narrow.ts";
 import {
   capSummary,
+  skeletonSummary,
   stepPrefix,
   summaryWithItems,
   ToolError,
@@ -1201,16 +1202,31 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
             error instanceof Error ? error.message : String(error)
           );
 
+    // A stepped refusal keeps its reason ahead of the detail so the prefixed summary reads `<step>: <reason>`.
+    const head =
+      fault.step === undefined || fault.message === fault.reason
+        ? fault.message
+        : `${fault.reason}: ${fault.message}`;
+
     outcome = {
       ok: false,
-      // A stepped refusal keeps its reason ahead of the detail so the prefixed summary reads `<step>: <reason>`.
       summary:
-        fault.step === undefined || fault.message === fault.reason
-          ? fault.message
-          : `${fault.reason}: ${fault.message}`,
+        fault.skeleton === undefined
+          ? head
+          : skeletonSummary(
+              head,
+              fault.skeleton,
+              fault.step === undefined
+                ? 0
+                : Buffer.byteLength(stepPrefix(fault.step))
+            ),
       reason: fault.reason,
       exit: fault.exit,
-      value: { reason: fault.reason, message: fault.message },
+      value: {
+        reason: fault.reason,
+        message: fault.message,
+        ...(fault.skeleton !== undefined && { skeleton: fault.skeleton }),
+      },
       ...(fault.step !== undefined && { step: fault.step }),
     };
   }

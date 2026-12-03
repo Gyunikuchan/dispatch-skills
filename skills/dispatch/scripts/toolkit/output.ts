@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { JsonObject } from "../lib/integrity.ts";
 import type { Fold } from "./ledger.ts";
 import type { RecoverySelection } from "./review-state.ts";
 
@@ -31,12 +32,21 @@ export class ToolError extends Error {
   readonly exit: number;
   readonly reason: string;
   readonly step: string | undefined;
-  constructor(exit: number, reason: string, message: string, step?: string) {
+  /** A ledger record to fill and append; the CLI returns it as `value.skeleton` and ends the summary with it. */
+  readonly skeleton: JsonObject | undefined;
+  constructor(
+    exit: number,
+    reason: string,
+    message: string,
+    step?: string,
+    skeleton?: JsonObject
+  ) {
     super(message);
     this.name = "ToolError";
     this.exit = exit;
     this.reason = reason;
     this.step = step;
+    this.skeleton = skeleton;
   }
 }
 
@@ -48,8 +58,12 @@ export const result = (value: unknown, postFold?: Fold) => ({
   ...(postFold && { postFold }),
 });
 
-export function refuse(reason: string, message = reason): never {
-  throw new ToolError(4, reason, message);
+export function refuse(
+  reason: string,
+  message = reason,
+  skeleton?: JsonObject
+): never {
+  throw new ToolError(4, reason, message, undefined, skeleton);
 }
 
 export const capSummary = (text: string) => {
@@ -98,6 +112,22 @@ export const clipBytes = (text: string, max: number) => {
   }
 
   return `${clipped}…`;
+};
+
+/** Ends `message` with `; skeleton <JSON>` and clips only the message so the record stays whole; `reserve` leaves room for a step prefix. */
+export const skeletonSummary = (
+  message: string,
+  skeleton: JsonObject,
+  reserve = 0
+) => {
+  const tail = `; skeleton ${JSON.stringify(skeleton)}`;
+  const room = 1024 - reserve - Buffer.byteLength(tail, "utf-8");
+  const head = clipBytes(message, room);
+
+  // A record too long for the summary alone falls back to the plain cap; the result file keeps it whole.
+  return Buffer.byteLength(head, "utf-8") <= room
+    ? `${head}${tail}`
+    : capSummary(`${message}${tail}`);
 };
 
 // A combined action names the failing step first; the CLI adds this prefix to the handler summary.

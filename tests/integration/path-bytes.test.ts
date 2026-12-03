@@ -24,7 +24,9 @@ import {
   portableText,
   renderPackRows,
   report,
+  helpHeading,
   slug,
+  stepReadTarget,
   validatePathLinks,
 } from "../../scripts/path-bytes.ts";
 import type {
@@ -84,6 +86,21 @@ const guideOccurrences = (
     }
 
     pieces.push({ start: from, end: line.length });
+
+    const step = isRow ? stepReadTarget(defined(line.split("|")[2])) : null;
+
+    if (step?.kind === "help") {
+      const heading = helpHeading(toolkit, step.heading);
+      assert.ok(heading !== null, `${name}: unknown help heading ${line}`);
+
+      found.push({
+        target: `references/toolkit.md#${slug(heading)}`,
+        stepText,
+        sentence: line,
+        clause: line,
+        line,
+      });
+    }
 
     for (const match of line.matchAll(/\]\((?<g1>[^)\s]+)\)/gu)) {
       const target = normalizeSkillLink(
@@ -172,7 +189,7 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
   assert.ok(skillText.includes("## Routing\n"));
   const missing = "references/absent.md";
   const staleGuide = "references/decision-frame.md";
-  const staleSkill = "references/decision-frame.md";
+  const staleSkill = "references/self-build.md";
 
   const edited = new Map([
     [guide, guideText.replaceAll("](../decision-frame.md)", "](../absent.md)")],
@@ -211,6 +228,72 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
     assert.ok(
       errors.includes(`${source}: invalid link anchor ${badAnchor}`),
       errors.join("\n")
+    );
+  }
+});
+
+test("step read cells hold one link or one help pointer", () => {
+  const { guide } = MANIFEST.verify;
+  const step = "| Record outcome |";
+  const row = `${step} \`help ledger append\` |`;
+  const guideText = readFile(guide);
+  assert.ok(guideText.includes(row));
+
+  const files = new Map<string, string>();
+
+  const cachedRead = (file: string) => {
+    const text = files.get(file) ?? readFile(file);
+    files.set(file, text);
+
+    return text;
+  };
+
+  const validateCell = (cell: string) =>
+    validatePathLinks((file) =>
+      file === guide
+        ? guideText.replace(row, `${step} ${cell} |`)
+        : cachedRead(file)
+    );
+
+  assert.deepEqual(
+    stepReadTarget("[ledger append](../toolkit.md#ledger-append)"),
+    { kind: "link", target: "../toolkit.md#ledger-append" }
+  );
+  assert.deepEqual(stepReadTarget("`help Ledger Append`"), {
+    kind: "help",
+    heading: "Ledger Append",
+  });
+  assert.equal(helpHeading(toolkit, "Ledger Append"), "ledger append");
+  assert.equal(helpHeading(toolkit, "ledger-append"), null);
+  assert.deepEqual(validateCell("`help ledger append`"), []);
+
+  const [occurrence] = guideOccurrences(
+    "verify",
+    "## Step reads\n\n| Step | Reads |\n| --- | --- |\n| Rule issues | `help ledger append` |\n"
+  );
+
+  assert.deepEqual(
+    {
+      target: defined(occurrence).target,
+      stepText: defined(occurrence).stepText,
+    },
+    { target: "references/toolkit.md#ledger-append", stepText: "Rule issues" }
+  );
+
+  for (const cell of [
+    "`help no such heading`",
+    "`help ledger-append`",
+    "`help ledger append` and `help check run`",
+    "[ledger append](../toolkit.md#ledger-append) or `help check run`",
+    "ledger append",
+  ]) {
+    const errors = validateCell(cell);
+
+    assert.ok(
+      errors.some((error) =>
+        error.startsWith(`${guide}: invalid step read ${cell}: `)
+      ),
+      `${cell}\n${errors.join("\n")}`
     );
   }
 });
@@ -747,11 +830,20 @@ test("a read that SKILL.md mandates counts once on each path that makes it", () 
     "after"
   );
 
-  assert.equal(gate.plan.workload - base.plan.workload, 10);
+  assert.equal(gate.plan.workload - base.plan.workload, 0);
   assert.equal(gate.implement.workload - base.implement.workload, 10);
   const outside = measure(grow("references/decision-frame.md", "# "), "after");
-  assert.equal(outside.plan.workload - base.plan.workload, 10);
   assert.equal(outside.implement.workload - base.implement.workload, 0);
+
+  // Run level is a SKILL.md read on every path; verify also reads all of spec-stage.md, yet the section counts once.
+  const level = measure(
+    grow("references/spec-stage.md", "## Run level\n"),
+    "after"
+  );
+
+  for (const name of GUIDES) {
+    assert.equal(level[name].workload - base[name].workload, 10, name);
+  }
 });
 
 const unknownCommit = () => {
@@ -1376,50 +1468,50 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
 // NOTE: Diagnostics findings (T1-T5) reset design, verify and implement to the integrated-tree reading, as in `BASELINE`: the T4 `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B, verify by 114 B and implement by 187 B, each within the 200 B allowance over the prior reading.
 // NOTE: The layered-base increment resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the per-file deltas.
+// NOTE: The streamlining reset sets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the moves; every figure falls.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 87_850,
-    workload: 87_850,
-    editableDistinct: 73_834,
-    editableWorkload: 73_834,
+    distinct: 75_402,
+    workload: 75_402,
+    editableDistinct: 61_780,
+    editableWorkload: 61_780,
   },
   review: {
-    distinct: 57_023,
-    workload: 57_023,
-    editableDistinct: 35_465,
-    editableWorkload: 35_465,
+    distinct: 53_938,
+    workload: 53_938,
+    editableDistinct: 34_627,
+    editableWorkload: 34_627,
   },
   verify: {
-    distinct: 33_687,
-    workload: 33_687,
-    editableDistinct: 30_043,
-    editableWorkload: 30_043,
+    distinct: 33_213,
+    workload: 33_213,
+    editableDistinct: 28_909,
+    editableWorkload: 28_909,
   },
   plan: {
-    distinct: 77_144,
-    workload: 77_144,
-    editableDistinct: 58_384,
-    editableWorkload: 58_384,
+    distinct: 67_433,
+    workload: 67_433,
+    editableDistinct: 49_067,
+    editableWorkload: 49_067,
   },
   implement: {
-    distinct: 86_200,
-    workload: 86_200,
-    editableDistinct: 68_016,
-    editableWorkload: 68_016,
+    distinct: 82_022,
+    workload: 82_022,
+    editableDistinct: 63_838,
+    editableWorkload: 63_838,
   },
 };
 
-// NOTE: the df19113a gated figures; the I05 reset may raise each by at most 200 B over them.
-// NOTE: The layered-base increment raises each figure by its measured excess over the old figure + 200 B; new base-layer rules alone cause it (workload/editable): design +321/+264, review +200/+162, verify +314/+276, plan +219/+162, implement +406/+349. Per path, `SKILL.md` +603/+603 (base orchestrator layer, the verb-guide line scoped to the requested verb (review fix R2-F001, +11/+11), one-call session entry with the `doctor.ok` stop and level re-assessment, the three tiers in the routing tables, the merged delegation principles and scoped base writes; net of the retired verb, host list and host-branch cuts), toolkit call table -57/-57, `spec-stage.md` run level +57/0 (design, plan, implement) or +38/0 (review, verify) for the post-grounding re-assessment and `verbs/design.md` +29/+29 (design only) for the session-`instructions` pointer.
+// NOTE: The streamlining gated figures, measured on the integrated tree (each below the layered-base figure it replaces); the next reset may raise each by at most 200 B over them.
 const PRIOR_READING: Record<
   PathName,
   Pick<Figures, "workload" | "editableWorkload">
 > = {
-  design: { workload: 87_650, editableWorkload: 73_634 },
-  review: { workload: 56_823, editableWorkload: 35_265 },
-  verify: { workload: 33_487, editableWorkload: 29_843 },
-  plan: { workload: 76_944, editableWorkload: 58_184 },
-  implement: { workload: 86_000, editableWorkload: 67_816 },
+  design: { workload: 75_402, editableWorkload: 61_780 },
+  review: { workload: 53_938, editableWorkload: 34_627 },
+  verify: { workload: 33_213, editableWorkload: 28_909 },
+  plan: { workload: 67_433, editableWorkload: 49_067 },
+  implement: { workload: 82_022, editableWorkload: 63_838 },
 };
 
 test("combined actions grow no verb", () => {

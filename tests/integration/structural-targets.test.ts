@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { helpHeading, stepReadTarget } from "../../scripts/path-bytes.ts";
 import { qualityCriteria } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type { ReviewKind } from "../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -90,7 +91,8 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: I05 landed checkpoint (DEC-16): measured steps over the 69471 base (df19113a) are T1 -13 (retired CLI rows, contracts, heuristics rows and step help of the submit and integrate actions, reclaim) and +8 (per-tool action list on an unknown action, new behaviour), T2 0 (tests only), T3 +6 (`caller-moved` switch guidance), +11 (ceiling options single-sourced in `records.ts` for `findings.ts`, `review-identity.ts` and `review-round.ts`), +10 (wave rerun members in the `check run` summary and value) and +29 (Grades line and claim table in `<details>` with the open rule), all new behaviour, and T4 0 (docs and gates), net +51, reaching 69522. The REQ-10 exit is 68094 plus the itemized adds: 69627 after I01 to I04, plus the I05 new-behaviour adds (+64) = 69691, so the landed tree stays 169 lines under it. The plan projected +34 (69505); the measured difference from that projection is the action list -1, the switch guidance +2, the ceiling options +8 and the Grades block +8 (+17), each attributed to listed behaviour. Budget 69538 keeps 16 lines of headroom.
   // NOTE: Diagnostics findings (T1 to T5) measure 69465 against the 69522 of the I05 checkpoint, net -57. T1 removes the turn-count findings (`h11AgentChurn`, its texts, the H11-only finding fields) and nets a fall even after the refusal `message` capture, its word allowlist and the H8 message evidence; T2 (timeout in the dead-CLI record and the loop-top settle) and T3 (refusal texts, empty-segment drop, `native-pending` reply path) add new behaviour inside that net; T4 and T5 add no driver line (the triage script lives outside `skills/dispatch/scripts`). Budget 69481 keeps 16 lines of headroom.
   // NOTE: Layered base orchestrator (I01): the tree measures 69460 at 3b31002c (the 69465 above is 5 lines stale). New behaviour adds 321 net lines, reaching 69781: the session doctor +141 (`readLedgerLevel` and `readIntegrity` fault guards, ranked reasons, `ledger`, `writersByLevel` and `readDelegates` in `doctor.ts` +113; the `fault` variant and exhaustive `integrityDiagnostic` in `integrity.ts` +20; the `doctor run` fold guard in `cli.ts` +8), session init and host instructions +71 (the embedded doctor, fallback and composed `instructions` in `dispatch.ts` +36, `hostInstructions` and `AGY_SELF_NOTE` in `platform.ts` +31, the `agy` self note on utility briefs in `brief.ts` +4), and `delegate run` +109 (`delegate.ts` 303 lines replace the deleted 198-line `ask.ts` of the retired verb, +105, with the override, single-provider and level-gate guards and the state key; the `--model`/`--effort` flags in `cli.ts` +2; the forwarded overrides in `fanout.ts` +2). Budget 69797 keeps 16 lines of headroom.
-  const driverLocBudget = 69_797;
+  // NOTE: Refusal skeletons (new behaviour): the tree measures 69781 at ad38e723 and T1 adds 74 net lines, reaching 69855: `ToolError.skeleton`, the `refuse` skeleton parameter, `skeletonSummary` and the `JsonObject` import in `output.ts` +30, the catch wiring in `cli.ts` +16, the ceiling escalation skeleton in `review-round.ts` +11, the `inStep` skeleton pass-through in `review.ts` +1, and the sync-review note skeleton with its key counter in `deliver.ts` +16. Budget 69871 keeps 16 lines of headroom.
+  const driverLocBudget = 69_871;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -100,7 +102,7 @@ test("toolkit stays within the structural size budgets", () => {
     `ledger kinds ${KINDS.length} exceeds 14 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
   );
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
-  // NOTE: 10100 covers the subagent role table, shared native subagent rules, research explorer inline limits, delegation thresholds, and retained explorer follow-up rules.
+  // NOTE: Streamlined SKILL.md measures 9811 B (session entry moved in from `verbs/implement.md`); measured + 200 B rounds up to 10100, so the pin stays 10100.
   assert.ok(
     bytes <= 10_100,
     `SKILL.md bytes ${bytes} exceeds 10100 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
@@ -195,8 +197,11 @@ test("toolkit split modules own declarations behind bounded entry files", () => 
   }
 });
 
-const STEP_BUDGET = 37_067;
-const PLAN_AUTHORING_BUDGET = 36_914;
+// NOTE: Step-read maximum measures 33371 B (implement `help worktree deliver` row); measured + 200 B rounded up to the next 100 B.
+const STEP_BUDGET = 33_600;
+
+// NOTE: The largest plan step read measures 28288 B (review rules row); measured + 200 B rounded up to the next 100 B.
+const PLAN_AUTHORING_BUDGET = 28_500;
 
 const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
 
@@ -245,7 +250,45 @@ const sectionBytes = (file: string, anchor: string | null) => {
   return Buffer.byteLength(lines.slice(start, end).join("\n"));
 };
 
-test("verb steps stay within the per-step byte budgets", () => {
+// Bytes one Step reads cell loads: its linked file or section, or the toolkit section a help pointer prints.
+const stepReadBytes = (cell: string, toolkitText: string) => {
+  const step = stepReadTarget(cell);
+
+  if (step.kind === "help") {
+    const heading = helpHeading(toolkitText, step.heading);
+    assert.ok(heading !== null, `toolkit.md has a heading "${step.heading}"`);
+
+    return sectionBytes("references/toolkit.md", slug(heading));
+  }
+
+  const [ref, anchor] = step.target.split("#");
+
+  const file = path.posix.normalize(
+    path.posix.join("references/verbs", defined(ref))
+  );
+
+  return sectionBytes(file, anchor ?? null);
+};
+
+const readToolkit = () =>
+  fs.readFileSync(
+    path.join(root, "skills/dispatch/references/toolkit.md"),
+    "utf-8"
+  );
+
+test("a help pointer counts its toolkit section", () => {
+  const toolkitText = readToolkit();
+
+  assert.equal(
+    stepReadBytes("`help ledger append`", toolkitText),
+    stepReadBytes("[x](../toolkit.md#ledger-append)", toolkitText)
+  );
+  assert.throws(() => stepReadBytes("`help no such heading`", toolkitText));
+});
+
+test("verb steps stay within the per-step byte budgets, counting help pointers by their toolkit section", () => {
+  const toolkitText = readToolkit();
+
   const skillBytes = fs.statSync(
     path.join(root, "skills/dispatch/SKILL.md")
   ).size;
@@ -285,28 +328,17 @@ test("verb steps stay within the per-step byte budgets", () => {
         .map((cell) => cell.trim())
         .filter(Boolean);
 
-      const links = [
-        ...defined(cells[1]).matchAll(/\[(?<g1>[^\]]+)\]\((?<g2>[^)]+)\)/gu),
-      ];
+      const step = stepReadTarget(defined(cells[1]));
 
-      assert.equal(
-        links.length,
-        1,
-        `${guide} step links exactly one file: ${row}`
-      );
-      const target = defined(defined(links[0])[2]);
+      // `help <heading>` prints a toolkit section; a row never sends the reader into toolkit.md.
       assert.ok(
-        !/^(?<g1>https?:|mailto:|<)/u.test(target),
-        `${guide} step links a relative path: ${target}`
-      );
-      const [ref, anchor] = target.split("#");
-
-      const file = path.posix.normalize(
-        path.posix.join("references/verbs", defined(ref))
+        step.kind === "help" ||
+          !/(?:^|\/)toolkit\.md(?:#|$)/u.test(step.target),
+        `${guide} step read targets toolkit.md: ${row.trim()}`
       );
 
       const total =
-        sectionBytes(file, anchor ?? null) + skillBytes + guideBytes;
+        stepReadBytes(defined(cells[1]), toolkitText) + skillBytes + guideBytes;
 
       assert.ok(
         total <= STEP_BUDGET,

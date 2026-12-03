@@ -8,9 +8,7 @@ Apply the [shared](../templates/quality-bar.md#shared), [spec](../templates/qual
 
 Define task outcomes, a prerequisite graph, file ownership, criterion assignments and exact verification commands. Check producer/consumer interfaces before claiming independence. Put fast affected-file checks in Automated Tests and broad or slow gates in criterion Check commands. Choose existing public test seams; use `Seams: none` when none applies. When the phase context map exists, take items from the context maps; for an increment plan, also take increment-local items from its increment map. Apply [map checks](../grounding.md#check-and-recover) to these sources. Carry verified items: existing test seams and helpers into `Seams:`; unchanged consumers and callers into `Rollback & Blast Radius`; parallel implementations of each changed predicate or contract into the owning task's `Invariants:`. Copy an item only after confirming it at source.
 
-Run [lint](../toolkit.md#lint-run) and resolve parse-critical defects. Before plan review, append a [bind](../toolkit.md#bind) record for the complete spec/plan/design set and set the level under [run level](../spec-stage.md#run-level). Review the plan against the governing spec under [review adjudication](review.md), including semantic gaps when lint reports only warnings.
-
-Revise the plan in place under [revision protocol](../spec-stage.md#revision-protocol) and the [edit contract](../toolkit.md#edit). Notify affected writers under [implementation](implement.md).
+Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the plan; bind the complete spec/plan/design set, and review semantic gaps when lint reports only warnings.
 
 When findings in one requirement or area recur after an accepted fix, follow the [step-back procedure](../review-rules.md#step-back-procedure).
 
@@ -18,9 +16,10 @@ When findings in one requirement or area recur after an accepted fix, follow the
 
 | Step | Reads |
 | --- | --- |
-| Run the spec authoring sequence when no current spec exists | [spec authoring](../spec-authoring.md#resolve-and-author) |
-| Ground the scope round | [scope round](../grounding.md#scope-round) |
-| Author against the plan template | [plan template](../templates/plan.md) |
-| Apply plan quality criteria while authoring | [plan criteria](../templates/quality-bar.md#plan) |
-| Read the field note when lint reports a code | [field notes](../templates/plan-field-notes.md) |
-| Lint, set the level, review, and revise | [review rules](../review-rules.md) |
+| Spec, only when absent | [spec authoring](../spec-authoring.md#resolve-and-author) |
+| Scope round | [scope round](../grounding.md#scope-round) |
+| Author plan | [plan template](../templates/plan.md) |
+| Plan quality | [plan criteria](../templates/quality-bar.md#plan) |
+| Lint code, only when reported | [field notes](../templates/plan-field-notes.md) |
+| Lifecycle | [artifact lifecycle](../spec-stage.md#artifact-lifecycle) |
+| Review | [review rules](../review-rules.md) |

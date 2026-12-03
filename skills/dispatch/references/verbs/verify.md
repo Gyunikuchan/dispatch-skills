@@ -21,8 +21,7 @@
    - Fix accepted issues on the verified tree and continue the same verifier to re-check only those issues.
    - Escalate recurrence through the Decision Frame, and when three fix rounds per issue finish with an accepted issue still open.
    - Commit integration fixes per implement step 6; other fixes stay, with no delivery step.
-6. **Record outcome:** After settlement append an `integrate` verification record with cycle, outcome, full tested `head`, nonblank reason and open accepted unfixed issues. Name `spec` (repository-relative), `claims`, optional `artifacts`, `corrections`, `covers` (late fixes the cycle made or re-checked) and `target` (`other` for a working tree without an integration or a named revision). The toolkit derives the outcome: `partial` with any `open`; else `no-op` with no claims or corrections file; else `proved` when rows exist and every row is `observed`; else `partial`. It refuses another outcome and names the derived outcome; a session path that does not exist refuses. `report` is required for `proved` and `partial`. Set `dirty: true` when the standalone tested tree has uncommitted changes. A standalone run ends with `report render` (another tree: `<session>/verification-summary.md`).
-   - The append adds a `not proved` row for each assigned claim and `uncovered` entry of `<session>/verification/<n>/assignment.json` that no row of the assembled table grades, and stores them in the record.
+6. **Record outcome:** After settlement append an `integrate` verification record with cycle, outcome, full tested `head`, nonblank reason and open accepted unfixed issues. Name `spec` (repository-relative), `claims`, optional `artifacts`, `corrections`, `covers` (late fixes the cycle made or re-checked) and `target` (`other` for a working tree without an integration or a named revision); the append derives and checks the outcome ([integrate](../toolkit.md#integrate)). `report` is required for `proved` and `partial`. Set `dirty: true` when the standalone tested tree has uncommitted changes. A standalone run ends with `report render` (another tree: `<session>/verification-summary.md`).
    - When the append refuses a claims file, continue the same verifier once to correct it and save the result at the claims path; else drop that file from `claims` (with no file left, name an empty `{}` corrections file) and retry.
    - Read the append warnings: REQ gaps, an unreadable spec or one without a REQ list (report gaps not computed), a concern stored under a new ID, and a row that replaces a carried row of another `req` or `claim`. Continue that cycle's verifier once to return the replaced row under a new `A<n>` in a new claims file for a follow-up record; else grade it `not proved` in the corrections file.
    - After the append, rule each stored concern as in step 5: subject `concern:<cycle>:C<n>`, key `ruling:concern:<cycle>:C<n>`, accepted, rejected, duplicate or deferred with a rationale. A concern ruling does not block delivery or change current proof.
@@ -32,7 +31,7 @@
 | Step | Reads |
 | --- | --- |
 | Resolve intent | [spec stage](../spec-stage.md) |
-| Run checks | [check run](../toolkit.md#check-run) |
-| Launch verifier | [brief verifier](../toolkit.md#brief-verifier) |
-| Rule issues and record outcome | [ledger append](../toolkit.md#ledger-append) |
-| Escalate approvals and recurrence | [Decision Frame](../decision-frame.md) |
+| Run checks | `help check run` |
+| Launch verifier | `help brief verifier` |
+| Record outcome | `help ledger append` |
+| Escalate | [Decision Frame](../decision-frame.md) |

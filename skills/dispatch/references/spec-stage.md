@@ -16,6 +16,10 @@ Preserve an explicit level. Otherwise, after the plan or design is authored and 
 
 Re-assess the level after grounding. When grounding, review or implementation finds more complexity, raise the level up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`. See the [level rubric](readme/configuration.md#understand-levels-and-pins).
 
+## Artifact lifecycle
+
+Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-critical defects. Before its review, append a [bind](toolkit.md#bind) record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it in place under the [revision protocol](#revision-protocol) and the [edit contract](toolkit.md#edit); notify affected writers under implementation. End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
+
 ## Readers and document layers
 
 Spec owns intent, REQ acceptance, constraints and user DECs. Optional Design owns architectural strategy and ADs. Plan owns tactics, tasks, interfaces and verification. Implementation owns routine writer choices. Walkthrough owns delivered behavior, evidence, deviations and findings. Cite upstream IDs instead of restating their layer.

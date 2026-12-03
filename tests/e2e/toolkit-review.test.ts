@@ -4461,6 +4461,63 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
       ),
       JSON.stringify(status.value)
     );
+
+    // The summary tail is the resolution record; the user's option, evidence and quote stay to fill.
+    const tail = defined(
+      /; skeleton (?<record>\{.*\})$/u.exec(refused.output.summary)?.groups?.[
+        "record"
+      ],
+      "skeleton tail"
+    );
+
+    const skeleton = parseJson(tail);
+
+    assert.ok(isRecord(skeleton) && isRecord(refused.value));
+    assert.deepEqual(skeleton, refused.value["skeleton"]);
+    assert.deepEqual(skeleton, {
+      kind: "escalation",
+      by: "user",
+      quote: "",
+      key: `ceiling:${third.review}:3:resolved`,
+      data: {
+        id: `ceiling:${third.review}:3`,
+        state: "resolved",
+        summary: "<re-author|model-effort|relax-split>: <evidence>",
+      },
+    });
+
+    const recordFile = path.join(f.session, "ceiling-resolution.json");
+
+    const append = async (record: JsonValue) => {
+      fs.writeFileSync(recordFile, JSON.stringify(record));
+
+      return await f.run(["ledger", "append", recordFile]);
+    };
+
+    const unedited = await append(skeleton);
+
+    assert.equal(unedited.exit, 1, JSON.stringify(unedited.output));
+    assert.equal(unedited.output.reason, "user-only");
+
+    const filled = await append({
+      ...skeleton,
+      quote: "Re-author it and run one more round",
+      data: {
+        id: `ceiling:${third.review}:3`,
+        state: "resolved",
+        summary: "re-author: the fix keeps failing review",
+      },
+    });
+
+    assert.equal(filled.exit, 0, JSON.stringify(filled.output));
+
+    const resumed = await run();
+
+    assert.notEqual(
+      resumed.output.reason,
+      "review-ceiling",
+      JSON.stringify(resumed.output)
+    );
   } finally {
     f.cleanup();
   }

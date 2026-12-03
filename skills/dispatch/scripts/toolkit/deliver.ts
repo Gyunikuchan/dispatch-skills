@@ -266,14 +266,30 @@ const syncGates = async (
   const owed = owedSyncReview(tx.fold, generatedPaths(plan));
 
   if (owed) {
+    const prefix = `sync-review:${owed.merge}:`;
+
+    // An earlier note of this merge keeps its key, so a review owed again after a later repair takes the next number.
+    const next =
+      Math.max(
+        0,
+        ...tx.fold.records
+          .filter((row) => row.kind === "note" && row.key.startsWith(prefix))
+          .map((row) => Number(row.key.slice(prefix.length)))
+          .filter(Number.isSafeInteger)
+      ) + 1;
+
     refuse(
       "sync-review-required",
-      `Sync merge ${owed.merge} needs a lite review for ${[
+      `Sync merge ${owed.merge} needs a lite review; brief an explorer, rule on its claims, fill the skeleton text as "raised <n>; confirmed <n>; rejected <id: evidence | none>; mode <explorer|inline>", append it, then rerun worktree deliver; owed for ${[
         ...owed.paths.map((file) => `resolved ${file}`),
         ...owed.repairs.map((commit) => `repair ${commit}`),
-      ].join(
-        ", "
-      )}; brief an explorer, rule on its claims, append the sync-review:${owed.merge}:<n> note, then rerun worktree deliver`
+      ].join(", ")}`,
+      {
+        kind: "note",
+        by: "orchestrator",
+        key: `${prefix}${next}`,
+        data: { text: "" },
+      }
     );
   }
 };

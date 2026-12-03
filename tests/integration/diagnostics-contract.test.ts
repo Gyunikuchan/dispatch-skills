@@ -71,9 +71,14 @@ test("phase prose records bounded retro observations as a JSON array", () => {
 });
 
 test("phase prose completes the report before cleaning owned worktrees", () => {
-  for (const name of ["SKILL.md", "references/worktree-cleanup.md"]) {
-    assert.match(read(name), /report complete[\s\S]*worktree cleanup/u);
-  }
+  assert.match(
+    read("references/verbs/implement.md"),
+    /Complete the \[report\]\(\.\.\/toolkit\.md#report-complete\) after delivery and clean owned worktrees under \[worktree cleanup\]/u
+  );
+  assert.match(
+    read("references/worktree-cleanup.md"),
+    /report complete[\s\S]*worktree cleanup/u
+  );
 
   assert.match(read("references/worktree-cleanup.md"), /unrelated/u);
 });
@@ -82,8 +87,14 @@ test("diagnostics retain privacy and measurement guidance", () => {
   const human = read("references/readme/troubleshooting.md");
   const concepts = read("references/readme/concepts.md");
 
-  const toolkit =
-    read("references/toolkit.md").split("### diagnostics render")[1] ?? "";
+  const format = read("references/diagnostics-format.md");
+
+  assert.ok(
+    (read("references/toolkit.md").split("### diagnostics render")[1] ?? "")
+      .split(/^#{2,3} /mu)[0]
+      ?.includes("Format: [diagnostics format](diagnostics-format.md).") ===
+      true
+  );
 
   for (const label of [
     "Tokens (all classes)",
@@ -97,16 +108,16 @@ test("diagnostics retain privacy and measurement guidance", () => {
     "Attempt id",
     "diagnostics.json",
   ]) {
-    assert.ok(toolkit.includes(`\`${label}\``), label);
+    assert.ok(format.includes(`\`${label}\``), label);
   }
 
-  assert.ok(toolkit.includes("### Spend & Turns by Role"));
-  assert.ok(toolkit.includes("### Spend & Turns by Stage"));
-  assert.ok(toolkit.includes("### Turns & context efficiency by agent"));
-  assert.ok(toolkit.includes("### Responder yield"));
-  assert.ok(toolkit.includes("## Review health"));
-  assert.ok(!toolkit.includes("Review CLI attempt spans"));
-  assert.ok(!toolkit.includes("Review yield by slot"));
+  assert.ok(format.includes("### Spend & Turns by Role"));
+  assert.ok(format.includes("### Spend & Turns by Stage"));
+  assert.ok(format.includes("### Turns & context efficiency by agent"));
+  assert.ok(format.includes("### Responder yield"));
+  assert.ok(format.includes("## Review health"));
+  assert.ok(!format.includes("Review CLI attempt spans"));
+  assert.ok(!format.includes("Review yield by slot"));
   assert.ok(
     concepts.includes("Captured CLI attempts retain reported provider usage")
   );
@@ -181,6 +192,9 @@ test("diagnostics code and docs hold no removed report label", () => {
       "scripts/toolkit/domain/diagnostics-json.ts"
     ),
     "references/toolkit.md#diagnostics-render": section,
+    "references/diagnostics-format.md": read(
+      "references/diagnostics-format.md"
+    ),
     "references/readme/troubleshooting.md": read(
       "references/readme/troubleshooting.md"
     ),

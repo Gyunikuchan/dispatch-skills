@@ -2010,6 +2010,87 @@ describe("stepped outcomes", () => {
     }
   });
 
+  test("a refusal with a record skeleton keeps it as its own value key and ends the summary with it", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      // Skeleton keys named like the envelope keys must not overwrite them.
+      const skeleton = {
+        kind: "note",
+        by: "orchestrator",
+        key: "sync-review:abc123:1",
+        data: { text: "" },
+        reason: "skeleton-reason",
+        message: "skeleton-message",
+      };
+
+      const tail = `; skeleton ${JSON.stringify(skeleton)}`;
+      const long = `Sync merge abc123; ${"resolved src/file.ts, ".repeat(60)}`;
+
+      for (const [label, step, message, expected] of [
+        ["fits", undefined, "Sync merge abc123", `Sync merge abc123${tail}`],
+        [
+          "stepped",
+          "review",
+          "note seq 3 appended; Review reached ceiling 4",
+          `review: sync-review-required: note seq 3 appended; Review reached ceiling 4${tail}`,
+        ],
+        ["clipped", undefined, long, undefined],
+        ["clipped stepped", "review", long, undefined],
+      ] as const) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        const { exit, out } = await run(f, ["worktree", "land", "T1"], () => {
+          throw new ToolError(
+            4,
+            "sync-review-required",
+            message,
+            step,
+            skeleton
+          );
+        });
+
+        assert.equal(exit, 4, label);
+        assert.ok(Buffer.byteLength(out.summary, "utf-8") <= 1024, label);
+        assert.ok(out.summary.endsWith(tail), label);
+
+        if (expected === undefined) {
+          assert.ok(out.summary.endsWith(`…${tail}`), label);
+          assert.ok(
+            out.summary.startsWith(
+              step === undefined
+                ? "Sync merge abc123; "
+                : `${step}: sync-review-required: Sync merge abc123; `
+            ),
+            label
+          );
+        } else {
+          assert.equal(out.summary, expected, label);
+        }
+
+        const stored = readJson(
+          defined(f.output().path),
+          withFields({ reason: text, message: text, skeleton: jsonObject })
+        );
+
+        assert.equal(stored.reason, "sync-review-required", label);
+        assert.equal(stored.message, message, label);
+        assert.deepEqual(stored.skeleton, skeleton, label);
+      }
+
+      // Without a skeleton the value holds only reason and message.
+      await run(f, ["worktree", "land", "T1"], () => {
+        throw new ToolError(4, "checks-required", "run check run");
+      });
+
+      assert.deepEqual(readJson(defined(f.output().path), jsonObject), {
+        reason: "checks-required",
+        message: "run check run",
+      });
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("land failures keep step, reason and counts when item lists overflow 1,024 B", async () => {
     const f = sessionFixture({ memory: true });
 

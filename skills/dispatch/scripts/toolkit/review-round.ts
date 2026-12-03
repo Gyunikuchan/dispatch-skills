@@ -57,7 +57,7 @@ import {
 import type { Fold } from "./ledger.ts";
 import { repositoryReader } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
-import { clipBytes, summaryWithItems, ToolError } from "./output.ts";
+import { clipBytes, refuse, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import {
   changedHeadings,
@@ -307,13 +307,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
         )}`
       : `Review at ${level} has no reviewers; raise the level to continue`;
 
-  const { budget: admitted, rounds } = admission(
-    session,
-    foldLedger(session),
-    review,
-    cap,
-    applies
-  );
+  const {
+    budget: admitted,
+    rounds,
+    openCeiling,
+  } = admission(session, foldLedger(session), review, cap, applies);
 
   const n = admitted.nextRound;
   const cap1 = admitted.cap;
@@ -350,12 +348,26 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     };
   }
 
+  // The empty quote fails validation until the user's own words fill it.
+  const ceilingSkeleton = (id: string) => ({
+    kind: "escalation",
+    by: "user",
+    quote: "",
+    key: `${id}:resolved`,
+    data: {
+      id,
+      state: "resolved",
+      summary: `<${ceilingOptions(review).join("|")}>: <evidence>`,
+    },
+  });
+
   // An incomplete round is reused before the ceiling checks; the round-cap predicate still applies.
+  // An open ceiling keeps its resolution skeleton on every later refusal.
   if (admitted.state === "escalation-open") {
-    throw new ToolError(
-      4,
+    refuse(
       "escalation-open",
-      "Resolve the open review escalation (ledger query --kind escalation) before another round"
+      "Resolve the open review escalation (ledger query --kind escalation) before another round",
+      openCeiling === undefined ? undefined : ceilingSkeleton(openCeiling)
     );
   }
 
@@ -377,10 +389,10 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
         },
       });
     });
-    throw new ToolError(
-      4,
+    refuse(
       "review-ceiling",
-      `Review reached ceiling ${admitted.ceiling}; ask the user to resolve escalation ${id} (user escalation, state resolved, summary "<${ceilingOptions(review).join("|")}>: <reason>", with their quote), then rerun review run`
+      `Review reached ceiling ${admitted.ceiling} (escalation ${id}); present the review escalation Decision Frame, then append the skeleton with the user's option, evidence and actual quote and rerun review run`,
+      ceilingSkeleton(id)
     );
   }
 

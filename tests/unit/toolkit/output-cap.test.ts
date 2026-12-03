@@ -15,6 +15,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   capSummary,
+  skeletonSummary,
   summaryWithItems,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defined } from "../../helpers/guards.ts";
@@ -717,5 +718,66 @@ test("summary items keep totals and remaining count within the cap", () => {
   assert.match(
     shortSummary,
     /; first 5: L0 short; L1 short; L2 short; L3 short; L4 short; \+3 more in result$/u
+  );
+});
+
+const bytes = (value: string) => Buffer.byteLength(value, "utf-8");
+
+test("skeleton summary keeps the whole skeleton tail and clips the message from its end", () => {
+  const skeleton = {
+    kind: "note",
+    by: "orchestrator",
+    key: "sync-review:abc123:1",
+    data: { text: "" },
+  };
+
+  const tail = `; skeleton ${JSON.stringify(skeleton)}`;
+
+  assert.equal(
+    skeletonSummary("Sync merge abc123 needs a lite review", skeleton),
+    `Sync merge abc123 needs a lite review${tail}`
+  );
+
+  for (const [label, message, reserve] of [
+    ["ascii", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(80)}`, 0],
+    ["reserved", `Sync merge abc123; ${"resolved src/x.ts, ".repeat(80)}`, 10],
+    ["multibyte", `Sync merge abc123; ${"界".repeat(400)}`, 0],
+  ] as const) {
+    const summary = skeletonSummary(message, skeleton, reserve);
+
+    assert.ok(summary.endsWith(`…${tail}`), label);
+    assert.ok(summary.startsWith("Sync merge abc123; "), label);
+    assert.ok(bytes(summary) + reserve <= 1024, label);
+    // A clip never splits a code point and leaves no more than one code point of room unused.
+    assert.equal(Buffer.from(summary, "utf-8").toString("utf-8"), summary);
+    assert.ok(bytes(summary) + reserve > 1024 - 3, label);
+  }
+
+  // A message that fits exactly the budget stays whole.
+  const exact = "m".repeat(1024 - 10 - bytes(tail));
+  assert.equal(skeletonSummary(exact, skeleton, 10), `${exact}${tail}`);
+});
+
+test("skeleton summary falls back to the plain cap when the skeleton alone exceeds the budget", () => {
+  const skeleton = { kind: "note", data: { text: "x".repeat(1100) } };
+  const message = "Sync merge abc123 needs a lite review";
+
+  assert.equal(
+    skeletonSummary(message, skeleton),
+    capSummary(`${message}; skeleton ${JSON.stringify(skeleton)}`)
+  );
+
+  // A tail that leaves less room than the clip marker also falls back.
+  const near = {
+    data: {
+      text: "y".repeat(
+        1024 - 2 - Buffer.byteLength('; skeleton {"data":{"text":""}}')
+      ),
+    },
+  };
+
+  assert.equal(
+    skeletonSummary(message, near),
+    capSummary(`${message}; skeleton ${JSON.stringify(near)}`)
   );
 });

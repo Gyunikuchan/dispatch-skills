@@ -6,9 +6,7 @@ Follow the [scope round](../grounding.md#scope-round) rule.
 
 Apply the [shared](../templates/quality-bar.md#shared), [spec](../templates/quality-bar.md#spec) and [design](../templates/quality-bar.md#design) quality criteria when authoring. Resolve and read the [governing spec](../spec-stage.md#readers-and-document-layers). Author the strategy with the [design template](../templates/design.md): map REQs to components and ordered increments; record architecture choices as AD entries. When a context map exists, take items from the context maps. Apply [map checks](../grounding.md#check-and-recover) to these sources. Carry unchanged consumers and parallel implementations into `Architecture & Boundaries` and each increment's `Affected contracts`. Keep user intent in the spec's DEC log. Put tentative future-increment hints in the increment's `Grounding leads:`.
 
-[Lint](../toolkit.md#lint-run) the design. Before design review, append a [bind](../toolkit.md#bind) record for the spec and design and set the level under [run level](../spec-stage.md#run-level). Use design review under [review rules](../review-rules.md) and [review adjudication](review.md) and resolve findings against the spec. Present the strategy, increment sequence and risks for user approval; record that decision with the first implemented plan's approval tuple, including the design hash. Design-only delivery ends with the reviewed artifact and unresolved concerns.
-
-Revise the design in place under [revision protocol](../spec-stage.md#revision-protocol) and the [edit contract](../toolkit.md#edit). Notify affected writers under [implementation](implement.md).
+Run the [artifact lifecycle](../spec-stage.md#artifact-lifecycle) on the design; bind the spec and design and set the level before design review. Present the strategy, increment sequence and risks for user approval; record that decision with the first implemented plan's approval tuple, including the design hash. Design-only delivery ends with the reviewed artifact and unresolved concerns.
 
 ## Implement an approved design
 
@@ -25,8 +23,9 @@ At a deviation-request or gate-request, reply with the ruling, rationale, bounds
 
 | Step | Reads |
 | --- | --- |
-| Run the spec authoring sequence when no current spec exists | [spec authoring](../spec-authoring.md#resolve-and-author) |
-| Ground the scope round | [scope round](../grounding.md#scope-round) |
-| Author the strategy | [design template](../templates/design.md) |
-| Apply design quality criteria | [design criteria](../templates/quality-bar.md#design) |
-| Lint, set the level, review, and record approval | [review rules](../review-rules.md) |
+| Spec, only when absent | [spec authoring](../spec-authoring.md#resolve-and-author) |
+| Scope round | [scope round](../grounding.md#scope-round) |
+| Author strategy | [design template](../templates/design.md) |
+| Design quality | [design criteria](../templates/quality-bar.md#design) |
+| Lifecycle | [artifact lifecycle](../spec-stage.md#artifact-lifecycle) |
+| Review | [review rules](../review-rules.md) |

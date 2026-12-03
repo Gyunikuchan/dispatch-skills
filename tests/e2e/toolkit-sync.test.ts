@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   appendRecord,
@@ -211,6 +212,40 @@ const noteSyncReview = async (
     },
     r.deps
   );
+};
+
+// The note skeleton that ends a `sync-review-required` summary, checked against the result file copy.
+const syncReviewSkeleton = (result: Awaited<ReturnType<typeof deliver>>) => {
+  refused(result, "sync-review-required");
+
+  const tail = defined(
+    /; skeleton (?<record>\{.*\})$/u.exec(result.output.summary)?.groups?.[
+      "record"
+    ],
+    "skeleton tail"
+  );
+
+  const skeleton = parseJson(tail);
+
+  assert.ok(isRecord(skeleton) && isRecord(result.value));
+  assert.deepEqual(skeleton, result.value["skeleton"]);
+  assert.deepEqual(
+    { kind: skeleton["kind"], by: skeleton["by"], data: skeleton["data"] },
+    { kind: "note", by: "orchestrator", data: { text: "" } }
+  );
+
+  return skeleton;
+};
+
+const appendThroughCli = async (
+  r: Pick<Repo, "run" | "session">,
+  record: unknown
+) => {
+  const file = path.join(r.session, "sync-review-note.json");
+
+  fs.writeFileSync(file, JSON.stringify(record));
+
+  return await r.run(["ledger", "append", file]);
 };
 
 describe("caller sync into integration", () => {
@@ -1182,11 +1217,31 @@ describe("delivery after a sync", () => {
       const owed = await deliver(r);
 
       refused(owed, "sync-review-required");
-      assert.match(owed.output.summary, new RegExp(merged, "u"));
+      assert.ok(owed.output.summary.startsWith(`Sync merge ${merged} `));
       assert.deepEqual(callerState(r), caller);
       assert.equal(rows(r, "delivered").length, 0);
 
-      await noteSyncReview(r, r.session, merged);
+      const skeleton = syncReviewSkeleton(owed);
+
+      assert.deepEqual(skeleton, {
+        kind: "note",
+        by: "orchestrator",
+        key: `sync-review:${merged}:1`,
+        data: { text: "" },
+      });
+
+      const unedited = await appendThroughCli(r, skeleton);
+
+      assert.equal(unedited.exit, 1, JSON.stringify(unedited.output));
+      assert.equal(unedited.output.reason, "invalid-record");
+      refused(await deliver(r), "sync-review-required");
+
+      const noted = await appendThroughCli(r, {
+        ...skeleton,
+        data: { text: "raised 1; confirmed 0; rejected none; mode inline" },
+      });
+
+      assert.equal(noted.exit, 0, JSON.stringify(noted.output));
 
       const landed = await deliver(r);
 
@@ -1291,6 +1346,84 @@ describe("delivery after a sync", () => {
       assert.equal(landed.exit, 0, JSON.stringify(landed));
       assert.equal(r.git(["rev-parse", "HEAD^"]), moved);
       assert.equal(r.git(["show", "HEAD:keep.txt"]), "repaired");
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("keys the sync-review skeleton one above the earlier note of the same merge when a later repair owes the review again", async () => {
+    const r = await prepared();
+
+    try {
+      callerCommit(r, { "src/file.ts": "caller\n" });
+      refused(await deliver(r), "sync-conflict");
+      resolveInIntegration(r, { "src/file.ts": "resolved\n" });
+      refused(await deliver(r), "checks-required");
+      await checked(r);
+
+      const merged = firstMerge(r);
+
+      await noteSyncReview(r, r.session, merged);
+      await repairInIntegration(r, { "keep.txt": "repaired\n" });
+      await checked(r);
+
+      const skeleton = syncReviewSkeleton(await deliver(r));
+
+      assert.equal(skeleton["key"], `sync-review:${merged}:2`);
+
+      const noted = await appendThroughCli(r, {
+        ...skeleton,
+        data: { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      });
+
+      assert.equal(noted.exit, 0, JSON.stringify(noted.output));
+
+      const landed = await deliver(r);
+
+      assert.equal(landed.exit, 0, JSON.stringify(landed));
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("keeps the sync-review skeleton whole in the summary when the resolved path list overflows it", async () => {
+    const r = await prepared();
+
+    try {
+      const names = Array.from(
+        { length: 24 },
+        (_, index) =>
+          `hand-resolved-path-with-a-long-descriptive-name-${index}.txt`
+      );
+
+      await repairInIntegration(
+        r,
+        Object.fromEntries(names.map((name) => [name, "integration\n"]))
+      );
+      callerCommit(
+        r,
+        Object.fromEntries(names.map((name) => [name, "caller\n"]))
+      );
+      refused(await deliver(r), "sync-conflict");
+      resolveInIntegration(
+        r,
+        Object.fromEntries(names.map((name) => [name, "resolved\n"]))
+      );
+      refused(await deliver(r), "checks-required");
+      await checked(r);
+
+      const owed = await deliver(r);
+      const skeleton = syncReviewSkeleton(owed);
+      const { message } = narrow(owed.value, objectWith({ message: isString }));
+
+      assert.equal(skeleton["key"], `sync-review:${firstMerge(r)}:1`);
+      assert.ok(Buffer.byteLength(owed.output.summary, "utf-8") <= 1024);
+      assert.ok(owed.output.summary.startsWith(`Sync merge ${firstMerge(r)} `));
+      assert.ok(owed.output.summary.includes("…; skeleton {"));
+
+      for (const name of names) {
+        assert.ok(message.includes(`resolved ${name}`), name);
+      }
     } finally {
       r.cleanup();
     }

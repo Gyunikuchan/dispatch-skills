@@ -272,10 +272,23 @@ test("skill contract keeps router entries and resolving reference links", () => 
     /Standalone review needs no bound plan and adds no approval gate/u
   );
 
+  // SKILL.md or a verb guide that it links routes to every reference; the guides own verb-only references.
+  const routed = new Set(
+    links(skill).map((target) => defined(target.split("#")[0]))
+  );
+
+  for (const verb of ["design", "plan", "implement", "review", "verify"]) {
+    for (const target of links(read(`${root}references/verbs/${verb}.md`))) {
+      routed.add(
+        path.posix.join("references/verbs", defined(target.split("#")[0]))
+      );
+    }
+  }
+
   for (const file of refs.filter(
     (v) => v !== "glossary" && v !== "diagnostics"
   )) {
-    assert.ok(links(skill).includes(`references/${file}.md`), file);
+    assert.ok(routed.has(`references/${file}.md`), file);
   }
 
   for (const file of [`${root}SKILL.md`, ...markdown(`${root}references`)]) {
@@ -449,17 +462,23 @@ test("phase prose places each workflow rule in its canonical home", () => {
     design,
     /unchanged consumers and parallel implementations[^.]*`Architecture & Boundaries`[^.]*`Affected contracts`/u
   );
+  // Roster selection is CLI-owned: review run documents it; review rules keep the response obligations.
+  const reviewRun = section(referenceDoc("toolkit"), "review run");
   assert.match(
-    rules,
+    reviewRun,
     /launches the full configured roster when the previous completed round has an accepted MUST/u
   );
   assert.match(
-    rules,
+    reviewRun,
     /or an accepted SHOULD from a round below the saved round-1 cap/u
   );
   assert.match(
-    rules,
+    reviewRun,
     /launches one target: the first non-reserve slot of the previous round's saved roster/u
+  );
+  assert.match(
+    rules,
+    /the full roster after a decisive finding, else one narrowed target/u
   );
   assert.match(rules, /pending MUST rejection requests stay assigned/u);
   assert.match(
@@ -483,7 +502,9 @@ test("phase prose places each workflow rule in its canonical home", () => {
     );
   }
 
-  assert.ok(rules.includes("the round-1 cap + 2 + 2 per user-resolved grant"));
+  assert.ok(
+    reviewRun.includes("the round-1 cap + 2 + 2 per user-resolved grant")
+  );
 
   // Implement post-cleanup checks and review timing
   const implementText = referenceDoc("verbs/implement");
@@ -1121,32 +1142,54 @@ test("merge-back delivery: implement guide states the delivery loop, conflict pr
     "`worktree deliver --commit",
     "no model identifier",
     "subject from the plan title",
-    "`checks-required`",
     "`sync-conflict`",
     "`sync-review-required`",
     "`recovery-blocked`",
     "`integration-dirty`",
     "regenerate a conflicted `[GENERATED]` path with the plan-declared command",
-    "also for a `[GENERATED]` path edited by hand and not regenerated",
-    "`sync-review:<merge>:<n>`",
     "`brief explorer`",
-    "merge base",
-    "both side diffs",
     "sync conflict resolution",
-    "sync repair",
     "user gate",
   ]) {
     assert.ok(procedure.includes(term), term);
   }
 
-  assert.match(procedure, /raised <n>; confirmed <n>; rejected/u);
+  assert.match(
+    guideStep(implement, 11),
+    /also for a `\[GENERATED\]` path edited by hand and not regenerated; the gate cannot see that case/u
+  );
   assert.match(
     procedure,
     /resolution or repair that changes proved behaviour[^\n]*`partial`/u
   );
 
-  for (const reason of ["sync-conflict", "sync-review-pending"]) {
-    assert.match(recovery, new RegExp(`\\| \`${reason}\``, "u"), reason);
+  // The deliver contract and its refusal skeleton own the sync gates, lite review inputs and note shape.
+  const deliver = section(referenceDoc("toolkit"), "worktree deliver");
+
+  for (const term of [
+    "refuses `checks-required`: run `check run`, then rerun",
+    "Resolve and stage every path in the integration worktree, then rerun",
+    "`sync-review:<merge>:<n>`",
+    "`brief explorer`",
+    "merge base",
+    "both side diffs",
+    "sync repair",
+    "refusal `skeleton`",
+  ]) {
+    assert.ok(deliver.includes(term), `worktree deliver: ${term}`);
+  }
+
+  assert.match(deliver, /raised <n>; confirmed <n>; rejected/u);
+
+  // Sync recovery reasons run their status action at step 11 under the default rule.
+  assert.ok(recovery.includes("run `action` at its procedure step"));
+
+  for (const reason of ["sync-conflict", "sync-review-pending"] as const) {
+    assert.doesNotMatch(recovery, new RegExp(`\\| \`${reason}\``, "u"), reason);
+    assert.ok(
+      guideStep(implement, 11).includes(`\`${RESUME_ROUTES[reason].action}`),
+      reason
+    );
   }
 
   for (const stale of [
@@ -2365,9 +2408,7 @@ test("verification record guidance names claims, corrections, target, the derive
     "`corrections`",
     "`target`",
     "`other`",
-    "derives the outcome",
-    "names the derived outcome",
-    "does not exist",
+    "the append derives and checks the outcome ([integrate](../toolkit.md#integrate))",
   ]) {
     assert.ok(step(6).includes(term), term);
   }
@@ -2376,10 +2417,19 @@ test("verification record guidance names claims, corrections, target, the derive
     step(5),
     /replaces carried rows by `id`[^\n]*omits carry[^\n]*`retire` list removes rows/u
   );
-  assert.match(
-    step(6),
-    /`partial` with any `open`; else `no-op` with no claims or corrections file; else `proved` when rows exist and every row is `observed`/u
-  );
+
+  // The integrate record contract owns the outcome derivation, its refusal and the session-path check.
+  const integrate = section(read(`${root}references/toolkit.md`), "integrate");
+
+  for (const term of [
+    "derives the outcome and refuses a different value: open issues give partial; no claims or corrections file gives no-op; a non-empty table of observed rows gives proved; otherwise partial",
+    "exist as session files",
+    "a refusal names the field and path",
+  ]) {
+    assert.ok(integrate.includes(term), `integrate: ${term}`);
+  }
+
+  assert.doesNotMatch(step(6), /`partial` with any `open`; else `no-op`/u);
 
   assert.doesNotMatch(verify, /even when the verifier chose it/u);
   const implement = read(`${root}references/verbs/implement.md`);
@@ -2571,9 +2621,6 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
 
   for (const term of [
     "`spec`",
-    "`uncovered` entry",
-    "assigned claim",
-    "stores them in the record",
     "REQ gaps",
     "concern stored under a new ID",
     "replaces a carried row",
@@ -2585,10 +2632,18 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
     assert.ok(step6.includes(term), `step 6: ${term}`);
   }
 
+  // The integrate record contract assembles the gap rows and warns with their IDs.
+  const integrate = section(read(`${root}references/toolkit.md`), "integrate");
   assert.match(
-    step6,
-    /append adds a `not proved` row for each assigned claim and `uncovered` entry[^\n]*no row of the assembled table grades, and stores them in the record/u
+    integrate,
+    /adds a `not proved` row for each claim and `uncovered` entry of `verification\/<cycle>\/assignment\.json` that no row grades[^\n]*the rows live only in the record/u
   );
+  assert.ok(
+    integrate.includes(
+      "`assembled not proved rows <ids>; stored in the record`"
+    )
+  );
+  assert.doesNotMatch(step6, /append adds a `not proved` row/u);
   assert.match(
     step6,
     /refuses a claims file[^\n]*continue the same verifier[^\n]*claims path/u
@@ -3444,10 +3499,12 @@ test("each preserved rule has one canonical home; review fix procedure and light
       "review-rules.md#review-provenance-and-applicability"
     )
   );
-  assert.doesNotMatch(
-    toolkit,
+  // The confirmation-only predicate terms live in review run; review rules link them.
+  assert.match(
+    section(toolkit, "review run"),
     /no accepted `MUST` and no accepted `SHOULD` below `cap1`/u
   );
+  assert.doesNotMatch(rules, /below `cap1`/u);
   assert.doesNotMatch(
     toolkit,
     /report qualifying corrections as verified but not re-reviewed/u
@@ -4020,15 +4077,13 @@ test("one home: --reuse precondition lives in check run", () => {
 
 test("one home: implement order lives in the implement procedure", () => {
   const skill = read(`${root}SKILL.md`);
-  const line = guideLine(skill, "- `implement`:");
 
-  assert.ok(links(line).includes("references/verbs/implement.md#procedure"));
-  assert.ok(links(line).includes("references/worktree-cleanup.md"));
+  // The verb guides own their branches; SKILL.md keeps no per-verb bullet.
   assert.doesNotMatch(
-    line,
-    /integration checks|runtime verification|repair within scope|exact HEAD|Report behavior/u
+    skill,
+    /^- `(?:review|design|plan|verify|implement)`(?: or `[a-z]+`)?:/mu
   );
-  assert.ok(line.indexOf("report complete") < line.indexOf("worktree cleanup"));
+  assert.ok(!links(skill).includes("references/verbs/implement.md#procedure"));
   assert.ok(
     !links(skill).includes(
       "references/review-rules.md#review-provenance-and-applicability"
@@ -4063,6 +4118,106 @@ test("one home: implement order lives in the implement procedure", () => {
   );
 });
 
+test("one home: session entry lives in SKILL.md for every verb", () => {
+  const skill = read(`${root}SKILL.md`);
+  const invocation = skill.split("## Invocation\n")[1]?.split("\n## ")[0] ?? "";
+
+  for (const phrase of [
+    "`session reactivate --session-dir <session> --host <platform>`",
+    "ask which to use before any session command",
+    "reactivate an explicit selection, which wins over a remembered directory",
+    "reactivate a remembered directory",
+    "the same host identity reuses its session",
+    "ask for the retained directory",
+    "ambiguous init fault",
+    "under the canonical repository's `.scratch/dispatch-skills`",
+    "ask for a directory the list omits",
+    "A bound plan alone cannot identify a session.",
+    "inspect [status show](references/toolkit.md#status-show) and retained worktrees",
+  ]) {
+    assert.ok(invocation.includes(phrase), phrase);
+  }
+
+  const implement = referenceDoc("verbs/implement");
+  assert.doesNotMatch(implement, /^## Session entry$/mu);
+  assert.ok(
+    !links(skill).includes("references/verbs/implement.md#session-entry")
+  );
+  assert.match(
+    headingBody(implement, "Interruption recovery"),
+    /^\s*On re-entry, call `status show --resume`/u
+  );
+});
+
+test("one home: spec stage owns the design and plan artifact lifecycle", () => {
+  const stage = referenceDoc("spec-stage");
+  const lifecycle = headingBody(stage, "Artifact lifecycle");
+  assert.ok(lifecycle !== "", "spec-stage.md has the artifact lifecycle");
+  assert.ok(
+    stage.indexOf("## Run level") < stage.indexOf("## Artifact lifecycle")
+  );
+
+  for (const target of [
+    "toolkit.md#lint-run",
+    "toolkit.md#bind",
+    "#run-level",
+    "review-rules.md",
+    "verbs/review.md",
+    "#revision-protocol",
+    "toolkit.md#edit",
+    "decision-frame.md",
+  ]) {
+    assert.ok(links(lifecycle).includes(target), target);
+  }
+
+  for (const phrase of [
+    "resolve parse-critical defects",
+    "against the governing spec",
+    "notify affected writers",
+    "reviewed artifact and unresolved concerns",
+  ]) {
+    assert.ok(lifecycle.includes(phrase), phrase);
+  }
+
+  for (const verb of ["design", "plan"]) {
+    const guide = referenceDoc(`verbs/${verb}`);
+    const body = guide.split("\n## ")[0] ?? "";
+    assert.ok(
+      links(body).includes("../spec-stage.md#artifact-lifecycle"),
+      `${verb} links the lifecycle`
+    );
+
+    for (const moved of [
+      "../toolkit.md#lint-run",
+      "../toolkit.md#bind",
+      "../spec-stage.md#revision-protocol",
+      "../toolkit.md#edit",
+    ]) {
+      assert.ok(!links(body).includes(moved), `${verb}: ${moved}`);
+    }
+  }
+
+  const design = referenceDoc("verbs/design");
+
+  for (const phrase of [
+    "bind the spec and design and set the level before design review",
+    "Present the strategy, increment sequence and risks for user approval",
+    "first implemented plan's approval tuple, including the design hash",
+    "Design-only delivery ends with the reviewed artifact and unresolved concerns",
+  ]) {
+    assert.ok(design.includes(phrase), phrase);
+  }
+
+  const plan = referenceDoc("verbs/plan");
+
+  for (const phrase of [
+    "bind the complete spec/plan/design set",
+    "semantic gaps when lint reports only warnings",
+  ]) {
+    assert.ok(plan.includes(phrase), phrase);
+  }
+});
+
 test("one home: native writer write boundary lives in the role table and quality bar", () => {
   const skill = read(`${root}SKILL.md`);
 
@@ -4084,9 +4239,20 @@ test("one home: broken-citation fail-closed lives in lint run and review run", (
     const text = referenceDoc(guide);
 
     assert.doesNotMatch(text, /broken-citation/u, guide);
-    assert.ok(links(text).includes("../toolkit.md#lint-run"), guide);
-    assert.ok(links(text).includes("review.md"), guide);
+    assert.ok(
+      links(text).includes("../spec-stage.md#artifact-lifecycle"),
+      guide
+    );
   }
+
+  const lifecycle = headingBody(
+    referenceDoc("spec-stage"),
+    "Artifact lifecycle"
+  );
+
+  assert.doesNotMatch(lifecycle, /broken-citation/u);
+  assert.ok(links(lifecycle).includes("toolkit.md#lint-run"));
+  assert.ok(links(lifecycle).includes("verbs/review.md"));
 
   assert.ok(
     links(referenceDoc("verbs/review")).includes("../toolkit.md#review-run")
@@ -4206,8 +4372,8 @@ test("one home: landing a finished task is one call in the implement procedure",
   assert.match(step, /`check run --task <task>`/u);
 
   assert.match(
-    guideLine(implement, "| Submit, integrate, and verify criteria"),
-    /\[worktree land\]\(\.\.\/toolkit\.md#worktree-land\)/u
+    guideLine(headingBody(implement, "Step reads"), "| Land tasks"),
+    /\| `help worktree land` \|/u
   );
 });
 
@@ -4244,7 +4410,7 @@ test("one home: plan and design fix batches name the two combined forms in the e
   assert.match(item, /`--fix-review-lite` on the further `lint run --edit`/u);
 });
 
-test("every resume route has an action, one implement recovery-table row, and no outside-review remains", () => {
+test("every resume route has an action, the recovery section explains each single-word action, its exception rows name known reasons once, and no outside-review remains", () => {
   const implement = referenceDoc("verbs/implement").replaceAll("\r\n", "\n");
   const recovery = headingBody(implement, "Interruption recovery");
   assert.ok(recovery.length > 0, "implement.md has Interruption recovery");
@@ -4263,6 +4429,16 @@ test("every resume route has an action, one implement recovery-table row, and no
 
   assert.ok(rows.length > 0, "recovery table has data rows");
 
+  const prose = recovery
+    .split("\n")
+    .filter((line) => !line.startsWith("|"))
+    .join("\n");
+
+  assert.ok(
+    prose.includes("run `action` at its procedure step"),
+    "default rule for reasons without a row"
+  );
+
   const errors: string[] = [];
 
   for (const [reason, route] of Object.entries(RESUME_ROUTES)) {
@@ -4270,26 +4446,26 @@ test("every resume route has an action, one implement recovery-table row, and no
       errors.push(`${reason}: empty action`);
     }
 
-    const rowMatches = rows.filter((reasons) => reasons.includes(reason));
-
-    if (rowMatches.length !== 1) {
-      errors.push(
-        `${reason}: expected 1 recovery row, found ${rowMatches.length}`
-      );
-    } else if (
-      defined(rowMatches[0]).filter((entry) => entry === reason).length !== 1
-    ) {
-      errors.push(`${reason}: repeated within its recovery row`);
+    // A single-word action names no tool call, so the default rule alone cannot route it.
+    if (!route.action.includes(" ") && !prose.includes(`\`${route.action}\``)) {
+      errors.push(`${reason}: single-word action ${route.action} unexplained`);
     }
   }
 
-  for (const reasons of rows) {
-    for (const reason of reasons) {
-      if (!Object.hasOwn(RESUME_ROUTES, reason)) {
-        errors.push(`unknown recovery-table reason: ${reason}`);
-      }
+  const listed = rows.flat();
+
+  for (const reason of new Set(listed)) {
+    if (!Object.hasOwn(RESUME_ROUTES, reason)) {
+      errors.push(`unknown recovery-table reason: ${reason}`);
+    }
+
+    if (listed.filter((entry) => entry === reason).length !== 1) {
+      errors.push(`${reason}: listed in more than one recovery row`);
     }
   }
+
+  // The status `round` paragraph cites this row as the legacy arguments procedure.
+  assert.ok(listed.includes("arguments-unavailable"));
 
   for (const file of listOverlayFiles("skills/dispatch")) {
     if (read(file).includes("outside-review")) {
@@ -4525,4 +4701,110 @@ test("references take launches from the session doctor and host eligibility from
     doctor,
     /sets `ok: false` and `reason: probe-failed` only when no higher-ranked reason applies, and keeps the probe results/u
   );
+});
+
+// SECTION: Slimmed references keep every obligation
+
+test("slimmed references keep obligations and their moved formulas live in review run", () => {
+  const grounding = referenceDoc("grounding");
+  assert.ok(
+    grounding.includes(
+      "or `doctor run` without `--level` after a config or level change)"
+    )
+  );
+
+  const frame = referenceDoc("decision-frame");
+  const triggers = section(frame, "Other triggers");
+  assert.match(triggers, /^\| Trigger \| Present \| Recommend and rule \|$/mu);
+
+  for (const trigger of [
+    "Intent finding",
+    "Writer scope request",
+    "Red baseline",
+    "Failed task",
+    "Optional findings",
+    "Concerns",
+  ]) {
+    assert.ok(
+      triggers.split("\n").some((row) => row.startsWith(`| ${trigger} |`)),
+      trigger
+    );
+    assert.doesNotMatch(frame, new RegExp(`^### ${trigger}$`, "mu"), trigger);
+  }
+
+  assert.ok(links(triggers).includes("review-rules.md#intent-and-findings"));
+  assert.ok(links(triggers).includes("toolkit.md#manual-complete"));
+  assert.match(triggers, /not a pass or a criterion waiver/u);
+  assert.match(triggers, /user selection authorizes adjacent work/iu);
+
+  const escalation = section(frame, "Review escalation");
+  assert.match(
+    escalation,
+    /Record the user's decision with the refusal `skeleton`, filled with their option, evidence and actual quote/u
+  );
+  assert.ok(links(escalation).includes("toolkit.md#escalation"));
+  assert.doesNotMatch(frame, /key: "ceiling:<review>:<ceiling>:resolved"/u);
+  assert.match(
+    escalation,
+    /A pending MUST rejection still triggers a round, whose form the \[confirmation-only predicate\]\(review-rules\.md#review-provenance-and-applicability\) sets\./u
+  );
+
+  const providers = referenceDoc("providers");
+
+  for (const term of [
+    "60 s",
+    "180 s",
+    "120 s",
+    "Claude and Antigravity are never idle-stopped",
+    "resumes an unfinished CLI slot in its saved session",
+    "Claude Code CLI 2.1.323",
+    "GitHub Copilot CLI 1.0.106",
+    "`--standalone`",
+    "upgrade to a supported v2 binary",
+    "`OPENCODE_CONFIG_CONTENT` is refused",
+    "never edits global OpenCode settings",
+    "`taskkill`",
+    "lifecycle failure",
+    "retain the worktree and inspect the reported blocker before cleanup",
+    "[partial cleanup recovery](worktree-cleanup.md)",
+    "do not kill shared or unrelated services",
+  ]) {
+    assert.ok(providers.includes(term), term);
+  }
+
+  assert.doesNotMatch(providers, /deadline − 5 min|up to three times/u);
+
+  const adr = "docs/decisions/0021-provider-runner-lifecycle.md";
+  assert.ok(fs.existsSync(path.join(OVERLAY_ROOT, adr)), adr);
+
+  const runner = fs.existsSync(path.join(OVERLAY_ROOT, adr)) ? read(adr) : "";
+  assert.match(runner, /deadline − 5 min/u);
+  assert.ok(
+    links(runner).includes("../../skills/dispatch/references/providers.md")
+  );
+
+  assert.match(
+    read("docs/decisions/0014-ground-first-intent-and-evidence-based-level.md"),
+    /nest when the expected reading exceeds 75% of the platform token limit/u
+  );
+
+  const rules = referenceDoc("review-rules");
+  const reviewRun = section(referenceDoc("toolkit"), "review run");
+  assert.match(
+    rules,
+    /`review run` applies the predicate \(\[review run\]\(toolkit\.md#review-run\)\)/u
+  );
+  assert.doesNotMatch(
+    rules,
+    /same\(prevRound, captured\)|\+ 2 \+ 2|first non-reserve slot/u
+  );
+
+  for (const term of [
+    "`same(prevRound, captured)`",
+    "`requests.length > 0`",
+    "the round-1 cap + 2 + 2 per user-resolved grant",
+    "the first non-reserve slot of the previous round's saved roster",
+  ]) {
+    assert.ok(reviewRun.includes(term), term);
+  }
 });

@@ -56,7 +56,6 @@ export type PathName = "design" | "plan" | "implement" | "review" | "verify";
 // SECTION: Manifest (fixed normal-path model; counts are representative, not observed averages)
 
 const unconditional: LinkEntry = { class: "unconditional" };
-const owner: LinkEntry = { class: "owner" };
 
 const conditional = (when: string) =>
   ({
@@ -90,13 +89,8 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/spec-stage.md#readers-and-document-layers": unconditional,
       "references/templates/design.md": unconditional,
       "references/grounding.md#check-and-recover": unconditional,
-      [`${TOOLKIT}#lint-run`]: unconditional,
-      [`${TOOLKIT}#bind`]: unconditional,
-      "references/spec-stage.md#run-level": unconditional,
+      "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
-      "references/verbs/review.md": unconditional,
-      "references/spec-stage.md#revision-protocol": unconditional,
-      [`${TOOLKIT}#edit`]: unconditional,
       "references/verbs/implement.md": unconditional,
       [`${TOOLKIT}#session-commands`]: conditional("For each ready increment"),
       [`${TOOLKIT}#brief-orchestrator`]: conditional(
@@ -137,7 +131,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-rules.md#rulings-and-fix-scope": unconditional,
       [`${TOOLKIT}#edit`]: conditional("plan and design fixes"),
       "references/review-coverage.md#failed-slot-coverage": conditional("slot"),
-      "references/spec-stage.md": unconditional,
       "references/review-coverage.md#repository-changes-from-native-voices":
         conditional("repository change"),
     },
@@ -153,6 +146,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/decision-frame.md": unconditional,
       "references/spec-stage.md": unconditional,
       [`${TOOLKIT}#ledger-append`]: unconditional,
+      [`${TOOLKIT}#integrate`]: unconditional,
       "references/verifier-lanes.md": conditional(
         "two or more independent lanes"
       ),
@@ -178,20 +172,14 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#plan`]: unconditional,
       [`${BAR}#testing`]: unconditional,
       "references/spec-stage.md#readers-and-document-layers": unconditional,
-      "references/spec-stage.md#run-level": unconditional,
-      "references/spec-stage.md#revision-protocol": unconditional,
       "references/templates/plan.md": unconditional,
       "references/templates/plan-field-notes.md": conditional(
         "lint reports a code"
       ),
       "references/grounding.md#check-and-recover": unconditional,
-      [`${TOOLKIT}#lint-run`]: unconditional,
-      [`${TOOLKIT}#bind`]: unconditional,
-      [`${TOOLKIT}#edit`]: unconditional,
+      "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
       "references/review-rules.md#step-back-procedure": conditional("recur"),
-      "references/verbs/review.md": unconditional,
-      "references/verbs/implement.md": conditional("Notify affected writers"),
     },
     calls: [
       call("doctor run", 1),
@@ -215,7 +203,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/verbs/design.md": conditional("authoring a design"),
       "references/verbs/design.md#implement-an-approved-design":
         conditional("supplied design"),
-      [TOOLKIT]: owner,
       "references/grounding.md#scope-round": unconditional,
       "references/grounding.md#design-increments":
         conditional("design increment"),
@@ -289,13 +276,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
 
 /** Every relative link in SKILL.md; true marks a read that the path makes on every normal run. */
 export const SKILL_LINKS = {
-  "references/decision-frame.md": {
-    design: true,
-    plan: true,
-    implement: false,
-    review: false,
-    verify: false,
-  },
   "references/decision-frame.md#user-gate-boundaries": {
     design: false,
     plan: false,
@@ -408,13 +388,6 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/verbs/implement.md#procedure": {
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
   "references/verbs/plan.md": {
     design: false,
     plan: false,
@@ -436,13 +409,6 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/worktree-cleanup.md": {
-    design: false,
-    plan: false,
-    implement: true,
-    review: false,
-    verify: false,
-  },
 } satisfies Record<string, Record<PathName, boolean>>;
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model); each increment resets them to its measured figures.
@@ -450,36 +416,37 @@ export const SKILL_LINKS = {
 // NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
 // NOTE: Diagnostics findings (T1-T5) reset every figure to the integrated-tree reading. Only T4 moves bytes: the `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B (87,145 to 87,218; editable 73,186 to 73,259), verify by 114 B (32,989 to 33,103; editable 29,383 to 29,497) and implement by 187 B (85,410 to 85,597; editable 67,283 to 67,470). Ask, review and plan keep their figures. T1 to T3 change only toolkit sections and code that no verb reading loads, so they add no bytes.
 // NOTE: The layered-base increment resets every figure to the integrated-tree reading and drops the retired verb path. `SKILL.md` adds 603 B to every path (review fix R2-F001 scoping the verb-guide line to the requested verb +11 B, base orchestrator layer +690 B with the ground-first rule moved out of invariants -232 B, one-call session entry +72 B, tiers in the routing tables +135 B, delegation principles in the context guard +129 B, launch rules -95 B net after the host list and child-orchestrator clause left, verb list -107 B); the toolkit call table falls by 57 B (the Windows stdin note moves to session `instructions`); `spec-stage.md` run level adds the post-grounding re-assessment (+57 B design, plan and implement; +38 B review and verify; frozen, so editable figures exclude it); `verbs/design.md` adds 29 B to design (the session-`instructions` pointer replaces the verified-host branch).
+// NOTE: I02 streamlining resets every figure to the integrated-tree reading; every figure falls and none rises (workload/editable): design -12,448/-12,054, review -3,085/-838, verify -474/-1,134, plan -9,711/-9,317, implement -4,178/-4,178. The `diagnostics render` format spec leaves `toolkit.md` for `diagnostics-format.md`, which no verb reading loads; `## Step reads` rows read toolkit sections through `help <heading>` pointers instead of whole-file `toolkit.md` links; session entry moves from `verbs/implement.md` into `SKILL.md` (-221 B net); the shared artifact lifecycle moves from `verbs/design.md` and `verbs/plan.md` into `spec-stage.md` (+660 B, frozen, so editable figures exclude it); the verb guides, `grounding.md`, `review-rules.md`, `decision-frame.md`, `spec-authoring.md` and `providers.md` drop duplicate and CLI-enforced prose.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 87_850,
-    workload: 87_850,
-    editableDistinct: 73_834,
-    editableWorkload: 73_834,
+    distinct: 75_402,
+    workload: 75_402,
+    editableDistinct: 61_780,
+    editableWorkload: 61_780,
   },
   review: {
-    distinct: 57_023,
-    workload: 57_023,
-    editableDistinct: 35_465,
-    editableWorkload: 35_465,
+    distinct: 53_938,
+    workload: 53_938,
+    editableDistinct: 34_627,
+    editableWorkload: 34_627,
   },
   verify: {
-    distinct: 33_687,
-    workload: 33_687,
-    editableDistinct: 30_043,
-    editableWorkload: 30_043,
+    distinct: 33_213,
+    workload: 33_213,
+    editableDistinct: 28_909,
+    editableWorkload: 28_909,
   },
   plan: {
-    distinct: 77_144,
-    workload: 77_144,
-    editableDistinct: 58_384,
-    editableWorkload: 58_384,
+    distinct: 67_433,
+    workload: 67_433,
+    editableDistinct: 49_067,
+    editableWorkload: 49_067,
   },
   implement: {
-    distinct: 86_200,
-    workload: 86_200,
-    editableDistinct: 68_016,
-    editableWorkload: 68_016,
+    distinct: 82_022,
+    workload: 82_022,
+    editableDistinct: 63_838,
+    editableWorkload: 63_838,
   },
 };
 
@@ -557,6 +524,101 @@ export const normalizeSkillLink = (source: string, target: string) => {
   return resolved + (fragment === -1 ? "" : clean.slice(fragment));
 };
 
+export type StepReadTarget =
+  | { kind: "link"; target: string }
+  | { kind: "help"; heading: string };
+
+/** Parses one `## Step reads` cell: exactly one relative Markdown link or one backticked `help <heading>` pointer. */
+export const stepReadTarget = (cell: string): StepReadTarget => {
+  const links = [...cell.matchAll(/\[[^\]]*\]\((?<target>[^)]*)\)/gu)];
+  const helps = [...cell.matchAll(/`help (?<heading>[^`]*)`/gu)];
+
+  if (links.length + helps.length !== 1) {
+    throw new Error(
+      `${links.length} links and ${helps.length} help pointers; expected exactly one of either`
+    );
+  }
+
+  const target = links[0]?.[1]?.trim();
+
+  if (target !== undefined) {
+    if (target === "" || /^(?:[a-z][a-z0-9+.-]*:|\/|<)/iu.test(target)) {
+      throw new Error(`link ${target} is not a relative path`);
+    }
+
+    return { kind: "link", target };
+  }
+
+  return { kind: "help", heading: helps[0]?.[1]?.trim() ?? "" };
+};
+
+/** The `##`/`###` heading text of toolkit.md that `dispatch.ts help <heading>` prints (case-insensitive equality), or null. */
+export const helpHeading = (toolkitText: string, heading: string) => {
+  const key = heading.toLowerCase();
+
+  if (key === "") {
+    return null;
+  }
+
+  for (const line of toolkitText.split(/\r?\n/u)) {
+    const lower = line.toLowerCase();
+
+    if (lower === `## ${key}` || lower === `### ${key}`) {
+      return line.replace(/^#{2,3} /u, "");
+    }
+  }
+
+  return null;
+};
+
+const stepReadCells = (text: string) =>
+  (text.split(/^## Step reads[ \t]*\r?$/mu)[1]?.split(/^## /mu)[0] ?? "")
+    .split(/\r?\n/u)
+    .filter(
+      (line) =>
+        line.startsWith("| ") &&
+        !line.startsWith("| Step") &&
+        !line.startsWith("| ---")
+    )
+    .map((line) => line.split("|")[2]?.trim() ?? "");
+
+/** The toolkit anchor links that a guide's help pointers stand for, and an error per invalid Step reads cell. */
+const stepReadLinks = (
+  source: string,
+  text: string,
+  toolkitText: () => string
+) => {
+  const links: string[] = [];
+  const errors: string[] = [];
+
+  for (const cell of stepReadCells(text)) {
+    let step: StepReadTarget;
+
+    try {
+      step = stepReadTarget(cell);
+    } catch (error) {
+      errors.push(
+        `${source}: invalid step read ${cell}: ${error instanceof Error ? error.message : String(error)}`
+      );
+      continue;
+    }
+
+    if (step.kind === "help") {
+      const heading = helpHeading(toolkitText(), step.heading);
+
+      if (heading === null) {
+        errors.push(
+          `${source}: invalid step read ${cell}: no toolkit.md heading "${step.heading}"`
+        );
+      } else {
+        links.push(`${TOOLKIT}#${slug(heading)}`);
+      }
+    }
+  }
+
+  return { links, errors };
+};
+
 /** Compares authored relative destinations with the editorial declarations and verifies their targets. */
 export const validatePathLinks = (read: Read) => {
   const errors: string[] = [];
@@ -603,7 +665,9 @@ export const validatePathLinks = (read: Read) => {
     }
 
     const declared = new Set(declarations);
-    const found = new Set<string>();
+    const steps = stepReadLinks(source, text, () => readOnce(TOOLKIT) ?? "");
+    errors.push(...steps.errors);
+    const found = new Set(steps.links);
 
     for (const [, target] of text.matchAll(
       /\]\([ \t]*(?<target><[^>\r\n]+>|[^)\s]+)(?:[ \t]+[^)\r\n]*)?\)/gu

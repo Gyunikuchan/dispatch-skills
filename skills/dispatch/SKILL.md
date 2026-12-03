@@ -17,7 +17,9 @@ Read the requested verb's guide: [design](references/verbs/design.md), [plan](re
 
 Report the set level under [run level](references/spec-stage.md#run-level); re-assess it after grounding.
 
-Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call (or `session reactivate`; for `implement`, after [session entry](references/verbs/implement.md)). Keep its session path, follow returned `instructions` and take writers, `utility` and read delegates from its `doctor`; see [session commands](references/toolkit.md#session-commands). On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
+Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow returned `instructions` and take writers, `utility` and read delegates from its `doctor`; see [session commands](references/toolkit.md#session-commands). On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
+
+After an interruption or to resume, when the user gives several retained session directories without selecting one, ask which to use before any session command; reactivate an explicit selection, which wins over a remembered directory. Else reactivate a remembered directory; `session init` with only the same host identity reuses its session; with neither, ask for the retained directory. On an ambiguous init fault, ask the user to select a candidate under the canonical repository's `.scratch/dispatch-skills` and reactivate it; ask for a directory the list omits. A bound plan alone cannot identify a session. Then inspect [status show](references/toolkit.md#status-show) and retained worktrees, and resume work.
 
 ## Base orchestrator layer
 
@@ -31,12 +33,7 @@ Run `delegate run` only when the user asks to delegate or names pins, a platform
 
 Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and read the result `path`; the [toolkit contract](references/toolkit.md) owns exit and result semantics.
 
-Run `node <skills-dir>/dispatch/scripts/dispatch.ts help call table` once per run. Run `help <heading>` on demand when uncertain about an action, record kind or session command, and after each `ok:false` result that has a `help` field. Follow [native-slot replies](references/toolkit.md#native-slot-replies). Read host rules, then follow the selected branch. At each step read only its linked quality-bar sections, and use `help` when needed for its linked toolkit sections:
-
-- `review`: resolve the [governing spec](references/spec-stage.md) and target; adjudicate under [review rules](references/review-rules.md) and [review](references/verbs/review.md). Apply accepted fixes and verify.
-- `design` or `plan`: resolve the spec; author, lint and review the artifact. Resolve defects, report the reviewed artifact and concerns, and use the [Decision Frame](references/decision-frame.md) for applicable approval.
-- `verify`: follow the [verification stage](references/verbs/verify.md).
-- `implement`: resolve spec and plan; lint, review and obtain approval tuple; then follow the [implement procedure](references/verbs/implement.md#procedure) through `report complete` and `worktree cleanup` ([cleanup](references/worktree-cleanup.md)).
+Run `node <skills-dir>/dispatch/scripts/dispatch.ts help call table` once per run. Run `help <heading>` on demand when uncertain about an action, record kind or session command, and after each `ok:false` result that has a `help` field. Follow [native-slot replies](references/toolkit.md#native-slot-replies). Read host rules. At each step read only its linked quality-bar sections, and run its `help <heading>` pointers when needed.
 
 Handle `native-pending` under [native slots](references/providers.md#native-slots). [Providers](references/providers.md) own provider controls.
 
@@ -79,8 +76,6 @@ Retain handles until run end or host drop. Await completion notices; never poll 
 
 Never invent decisions. Follow [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), including actual user quotes and current approval tuples or recorded non-intent edit chains for medium+ briefs and integration.
 
-CLI delegates stay read-only. Native writers keep their role-table write scope and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI.
-
-After interruption, inspect [status show](references/toolkit.md#status-show) and retained worktrees; resume work. Retain uncertain effects until completion.
+CLI delegates stay read-only. Native writers keep their role-table write scope and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
 
 For Dispatch changes, use [self-build](references/self-build.md).

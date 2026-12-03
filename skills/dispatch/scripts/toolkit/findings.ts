@@ -687,7 +687,8 @@ const ceilingState = (
   return {
     ceiling,
     deferred: defers.has(prefix + ceiling),
-    open: [...state.values()].includes("open"),
+    // The id of the open ceiling escalation, if any.
+    open: [...state].find(([, value]) => value === "open")?.[0],
   };
 };
 
@@ -1087,7 +1088,7 @@ export const admission = (
 
   if (
     rejections.some((rejection) => rejection.state === "escalated") ||
-    (completed && ceiling.open)
+    (completed && ceiling.open !== undefined)
   ) {
     state = "escalation-open";
   } else if (
@@ -1194,6 +1195,7 @@ export const admission = (
       ...(coverage && { coverage }),
     },
     rounds: numbers.length,
+    openCeiling: ceiling.open,
   };
 };
 

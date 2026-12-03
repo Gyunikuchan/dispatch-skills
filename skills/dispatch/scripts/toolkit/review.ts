@@ -93,7 +93,8 @@ export const inStep = (error: unknown, step: string, detail?: string) => {
     exit,
     reason,
     detail === undefined ? message : detail + rest,
-    step
+    step,
+    error instanceof ToolError ? error.skeleton : undefined
   );
 };
 

@@ -1,6 +1,6 @@
 # Grounding
 
-Initial grounding is required for every new spec, regardless of question size. Follow the [scope round](#scope-round) rule. Ground each design increment before authoring its plan ([design increments](#design-increments)).
+Initial grounding is required for every new spec, regardless of question size.
 
 Grounding maps the landscape around the planned decision (constraints, consumers, reuse candidates, parallel implementations, conventions and precedent) so grilling, design and planning miss no load-bearing details.
 
@@ -8,19 +8,17 @@ Grounding maps the landscape around the planned decision (constraints, consumers
 
 Dispatch defines two explorer kinds: the map explorer (outputs a linted map file) and the research explorer (returns an inline cited reply within the size limit).
 
-Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` after a config change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`. Add `"solo": "true"` when you expect the reading to stay below the split threshold; the brief then omits the nesting rules.
+Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` without `--level` after a config or level change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`. Add `"solo": "true"` when you expect the reading to stay below the split threshold; the brief then omits the nesting rules.
 
 Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers in parallel, one per independent topic, alongside the map explorer when the [context guard](../SKILL.md#context-guard) warrants it; each replies inline with cited sources and writes no map. Follow [native slot rules](providers.md#native-slots) and [launch and continue](../SKILL.md#launch-and-continue). Launch the map explorer on an agent type that can write files.
 
 ## Scope round
 
-After `confirm` and before authoring a standalone plan or any design, ground the confirmed scope with the same launch, explorer brief and Coverage checklist. Start with questions from the confirmed spec's REQs and DECs, then any other question the orchestrator needs to plan or design. Give the explorer the governing spec path and its `<session>/<slug>.spec.context.md` map path. A later phase launches a fresh map explorer when the earlier one exceeded the limit; otherwise (including an unknown token count) the host continues the retained live explorer when it can. Retained explorer follow-ups follow [context guard](../SKILL.md#context-guard). If the spec-phase map does not exist, ground from the spec alone.
+After `confirm` and before authoring a standalone plan or any design, ground the confirmed scope with the same launch, explorer brief and Coverage checklist. Start with questions from the confirmed spec's REQs and DECs, then any other question the orchestrator needs to plan or design. Give the explorer the governing spec path and its `<session>/<slug>.spec.context.md` map path. A later phase launches a fresh map explorer when the earlier one exceeded the limit; otherwise (including an unknown token count) the host continues the retained live explorer when it can. If the spec-phase map does not exist, ground from the spec alone.
 
 At pre-spec capture, apply the cited-path check in the [explorer brief](templates/explorer-brief.md#map-budget-and-output) and mark a failing path `(uncommitted)` in `<slug>.spec.context.md`.
 
-The Scope Round explorer carries forward an entry from `<session>/<slug>.spec.context.md` without re-reading it only when it meets the [explorer brief's scope-round rule](templates/explorer-brief.md#map-budget-and-output).
-
-When a carry-forward condition in the [explorer brief](templates/explorer-brief.md#map-budget-and-output) fails, re-read and re-verify the source or record it under `Not covered`. Spend the exploration budget on code-level discovery of refined `REQ`s, `DEC`s, planning-altitude test seams, callers and parallel implementations.
+The Scope Round explorer carries forward an entry from `<session>/<slug>.spec.context.md` without re-reading it only when it meets the [explorer brief's scope-round rule](templates/explorer-brief.md#map-budget-and-output); otherwise it must re-read and re-verify the source or record it under `Not covered`. Spend the exploration budget on code-level discovery of refined `REQ`s, `DEC`s, planning-altitude test seams, callers and parallel implementations.
 
 Write the full scope map to the plan or design path defined under [Publish](#publish), which also owns the inline fallback. Use the [explorer brief's reply rules](templates/explorer-brief.md#map-budget-and-output). Read any delta and apply [map checks](#check-and-recover).
 

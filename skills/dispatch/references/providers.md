@@ -21,8 +21,7 @@ Launch every native slot and retain its handle first; then rerun the same call a
 
 Configured model and mode combinations cascade on failure, including `refusal` and `blocked`; exhausted voices use reserves as available, then save `failed`. MUST rejection requests retain the original logical source slot through each fallback. The physical responder and explicit reply remain in the result; only assigned requests can establish confirmation. See [rejection confirmation](review-rules.md#rulings-and-fix-scope). Preserve actual failure and coverage evidence.
 
-Streaming CLI delegates with step events (OpenCode) stop after 60 s of silence between steps or 180 s inside a step; other streaming providers stop after 120 s. Claude and Antigravity are never idle-stopped. A rerun of `review run` resumes an unfinished CLI slot in its saved session within the same resume limit. Resumed launches record usage where provider semantics are known. With diagnostics enabled, a launch whose toolkit process ended before it returned is recorded as its own row when a rerun resumes its session.
-The runner resumes the same session with a continue prompt when it has the attempt's session id and time remains in the deadline: up to three times per model attempt for an idle stop (stall), empty output or provider capacity failure, and up to three times for a missing report. A capacity resume first waits the provider retry delay, at most 120 s. Otherwise it fails over without a resume. When the run budget is at least 10 minutes and the active session is nameable (session id seen in output or preset by the provider), the runner stops it once at deadline − 5 min and resumes it once with a wrap-up prompt. Claude presets need Claude Code CLI 2.1.323 or later; Copilot presets need GitHub Copilot CLI 1.0.106 or later.
+Streaming CLI delegates with step events (OpenCode) stop after 60 s of silence between steps or 180 s inside a step; other streaming providers stop after 120 s. Claude and Antigravity are never idle-stopped. A rerun of `review run` resumes an unfinished CLI slot in its saved session. Claude presets need Claude Code CLI 2.1.323 or later; Copilot presets need GitHub Copilot CLI 1.0.106 or later.
 
 ## Quota
 
@@ -30,15 +29,9 @@ Quota cooldown applies to the exact provider, model alias/default and launch mod
 
 ## OpenCode private launches
 
-Dispatch launches OpenCode runs with `--standalone run` and inspects effective settings with separate `--standalone debug config` and `--standalone debug agents` commands. The same run argument builder serves the CLI, Desktop and VS Code adapter modes. Each command starts a private server and uses the filtered environment passed to that invocation. Settings present only in an already-running managed service are not inherited. Dispatch does not edit global OpenCode settings, stop the shared service or retry an unsupported binary without `--standalone`. Inline `OPENCODE_CONFIG_CONTENT` is refused because Dispatch cannot verify the effective config.
+Dispatch launches every OpenCode run and settings inspection with `--standalone`, so each starts a private server; settings present only in an already-running managed service are not inherited. Read-only agent checks and environment filtering still apply. A binary that rejects `--standalone` returns an actionable configuration failure; upgrade to a supported v2 binary. Dispatch never falls back to the shared service. Inline `OPENCODE_CONFIG_CONTENT` is refused because Dispatch cannot verify the effective config. Dispatch never edits global OpenCode settings or stops the shared service.
 
-Private startup can repeat server/MCP initialization, latency and resource use; cost is unmeasured. Standalone separates lifecycle, not filesystem/security isolation. Read-only agent checks and environment filtering still apply.
-
-A binary that rejects `--standalone` returns an actionable configuration failure; upgrade to a supported v2 binary. Dispatch never falls back to the shared service. The common argument builder covers all adapter modes, but binary support and descendant shutdown depend on the installed build; argument coverage alone does not prove runtime behavior.
-
-Teardown is bounded. OpenCode runs and inspection use Windows process-tree termination or POSIX process-group termination and check exit evidence. If required exit evidence or the Windows `taskkill` result is not confirmed, Dispatch reports a lifecycle failure; retain the worktree and inspect the reported blocker before cleanup.
-
-Standalone isolates the private CLI/server lifecycle; normal CLI exit does not prove all descendants are gone. Children can detach, escape the owned process group or start through another service. Node-only Windows `taskkill` cannot prove orphan exit after the parent exits; POSIX bounded checks cover only the owned group. Dispatch adds no Job Object, native helper or PowerShell prerequisite. Surviving descendants can still lock a worktree. Use [partial cleanup recovery](worktree-cleanup.md) to retain and report blocked paths; do not kill shared or unrelated services.
+Teardown is bounded. If required exit evidence or the Windows `taskkill` result is not confirmed, Dispatch reports a lifecycle failure; retain the worktree and inspect the reported blocker before cleanup. Surviving descendants can still lock a worktree: use [partial cleanup recovery](worktree-cleanup.md) to retain and report blocked paths; do not kill shared or unrelated services.
 
 ## Child orchestrators
 

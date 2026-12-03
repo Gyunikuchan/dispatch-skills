@@ -62,29 +62,16 @@ Record: <tuple> [approval](spec-stage.md#approval) · [tuple](toolkit.md#approva
 </details>
 ```
 
-### Intent finding
+### Other triggers
 
-Present the claim, governing REQs/DECs and inspected source. Recommend a settled-evidence rejection or a specific intent change. Explain scope and verification effects; follow [intent rulings](review-rules.md#intent-and-findings).
-
-### Writer scope request
-
-Present the needed paths, rationale, verified ownership and interface impact. Approve routine additive scope by editing the plan and notifying affected writers. Escalate only when a user gate applies; recommend a bounded alternative.
-
-### Red baseline
-
-Present exact failed commands, logs and root cause. Recommend repair, retained known failure or stop, with confidence limits. A known failure is not a pass or a criterion waiver.
-
-### Failed task
-
-Present the failed behavior, retained candidate, logs and verified cause. Recommend bounded repair, clarified scope, retry or stop. Preserve completed independent work; use [manual completion](toolkit.md#manual-complete) only with criterion evidence.
-
-### Optional findings
-
-Present bounded options, affected paths and benefits. Recommend which to select and explain cost or risk. Record unselected work as follow-up; user selection authorizes adjacent work.
-
-### Concerns
-
-Separate observed limitations from claims needing investigation. Present evidence, impact and a recommendation to repair, accept a bounded limitation or stop. Escalate only material intent decisions.
+| Trigger | Present | Recommend and rule |
+| --- | --- | --- |
+| Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection or specific intent change; explain scope and verification effects; follow [intent rulings](review-rules.md#intent-and-findings) |
+| Writer scope request | Needed paths, rationale, verified ownership, interface impact | Approve routine additive scope: edit the plan, notify affected writers; escalate only when a user gate applies, with a bounded alternative |
+| Red baseline | Exact failed commands, logs, root cause | Repair, retained known failure or stop, with confidence limits; a known failure is not a pass or a criterion waiver |
+| Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work; use [manual completion](toolkit.md#manual-complete) only with criterion evidence |
+| Optional findings | Bounded options, affected paths, benefits | Which to select, with cost or risk; record unselected work as follow-up; user selection authorizes adjacent work |
+| Concerns | Evidence and impact; observed limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
 
 ### Review escalation
 
@@ -100,6 +87,6 @@ A `review-ceiling` refusal is the ceiling branch of the [continuation rule](revi
 - `close:` Close the review at the current round. Apply all remaining accepted MUST fixes and proceed with fixes outside the reviewed baseline recorded as un-re-reviewed. Offer this only for plan and design reviews.
 - `defer:` Defer remaining accepted MUST findings as follow-ups. Offer this only for plan and design reviews.
 
-Both options grant zero additional quality rounds. A pending MUST rejection still triggers a round. Use confirmation-only when the [confirmation-only predicate](review-rules.md#review-provenance-and-applicability) holds. Use standard review for a moved target, rerun, or decisive ruling such as an accepted MUST alongside the rejection.
+Both options grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form the [confirmation-only predicate](review-rules.md#review-provenance-and-applicability) sets.
 
-Record the user decision as a resolved ceiling escalation: `{kind: "escalation", by: "user", quote, key: "ceiling:<review>:<ceiling>:resolved", data: {id: "ceiling:<review>:<ceiling>", state: "resolved", summary: "<re-author|model-effort|relax-split|close|defer>: <evidence>"}}`. See the [escalation record](toolkit.md#escalation).
+Record the user's decision with the refusal `skeleton`, filled with their option, evidence and actual quote. See the [escalation record](toolkit.md#escalation).
