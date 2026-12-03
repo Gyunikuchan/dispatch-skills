@@ -9,7 +9,11 @@ import { syncCaller } from "./caller-sync.ts";
 import type { HandlerContext, CliDeps } from "./cli.ts";
 import { loadRejections, applicableReviewIds } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
-import { cleanupBinding, criterionStatuses } from "./evidence.ts";
+import {
+  cleanupBinding,
+  criterionStatuses,
+  inspectionSubjects,
+} from "./evidence.ts";
 import { admission } from "./findings.ts";
 import {
   git,
@@ -244,9 +248,11 @@ const syncGates = async (
 
   const plan = loadPlan(ctx.session, ctx.manifest);
 
+  const planChecks = checks(plan);
+
   const missing = criterionStatuses(
     tx.fold,
-    checks(plan),
+    planChecks,
     {
       headTree: await headTree(ctx.deps, cwd),
       testedTree: await testedTree(ctx.deps, ctx.session, cwd),
@@ -257,9 +263,18 @@ const syncGates = async (
     .map((row) => row.criterion);
 
   if (missing.length) {
+    const rulings = inspectionSubjects(planChecks, missing);
+
+    const steps = [
+      ...(rulings.length < missing.length ? ["run check run"] : []),
+      ...(rulings.length
+        ? [`append an inspection ruling for ${rulings.join(", ")}`]
+        : []),
+    ].join(", then ");
+
     refuse(
       "checks-required",
-      `The merged tree has no current evidence for ${missing.join(", ")}; run check run, then rerun worktree deliver`
+      `The merged tree has no current evidence for ${missing.join(", ")}; ${steps}, then rerun worktree deliver`
     );
   }
 

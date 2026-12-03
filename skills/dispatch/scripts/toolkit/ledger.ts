@@ -13,11 +13,13 @@ import {
   repositoryFile,
 } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
+import { pendingRejectionWarnings } from "./confirmations.ts";
 import { safeRelativePath } from "./domain/context.ts";
+import { parsePlan } from "./domain/plan.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { atomic } from "./fanout/state.ts";
-import { git, gitOk, gitPaths } from "./git.ts";
+import { git, gitOk, gitPaths, headTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationRecord, lateFixes } from "./integration-state.ts";
 import { lintArtifact } from "./lint.ts";
@@ -630,6 +632,156 @@ const concernRulingWarnings = (fold: Fold, data: RecordInput["data"]) => {
   return warnings;
 };
 
+const inspectionRefusal = (why: string) =>
+  new ToolError(1, "invalid-record", `inspection ruling refused: ${why}`);
+
+/** Refuses an `inspection:` ruling unless the bound plan reads, parses and holds the criterion as `inspect`; only that class lets the orchestrator complete a criterion. */
+const checkInspection = (session: string, fold: Fold, subject: string) => {
+  const criterion = subject.slice("inspection:".length);
+  const planPath: unknown = latest(fold, "bind")?.data["plan"];
+
+  if (typeof planPath !== "string") {
+    throw inspectionRefusal(
+      "no plan is bound; append a bind record that includes the plan first"
+    );
+  }
+
+  const source = readArtifact(readManifest(session).repositoryRoot, planPath);
+
+  if (source === null) {
+    throw inspectionRefusal(`bound plan ${planPath} cannot be read`);
+  }
+
+  const parsed = parsePlan(source);
+
+  if (!parsed.ok) {
+    throw inspectionRefusal(`bound plan ${planPath} does not parse`);
+  }
+
+  const held = parsed.plan.criteria.find(({ id }) => id === criterion);
+
+  if (held === undefined) {
+    throw inspectionRefusal(`bound plan has no criterion ${criterion}`);
+  }
+
+  if (held.evidence !== "inspect") {
+    throw inspectionRefusal(
+      `${criterion} is Evidence: ${held.evidence ?? "unknown"}, not inspect`
+    );
+  }
+};
+
+/** Warnings for a `deviation:` ruling: it appends either way, but a REQ that the bound spec cannot confirm is never left silent. */
+const deviationWarnings = (session: string, fold: Fold, subject: string) => {
+  const req = subject.slice("deviation:".length);
+  const spec: unknown = latest(fold, "bind")?.data["spec"];
+
+  if (typeof spec !== "string") {
+    return [`deviation ${req} not verified: no spec is bound`];
+  }
+
+  const read = readSpec(readManifest(session).repositoryRoot, spec);
+
+  if (read === null) {
+    return [`spec ${spec} cannot be read; deviation ${req} not verified`];
+  }
+
+  if (read.reqIds === undefined) {
+    return [
+      `spec ${spec} has no readable REQ list; deviation ${req} not verified`,
+    ];
+  }
+
+  return read.reqIds.includes(req)
+    ? []
+    : [`deviation ${req} is absent from spec ${spec}`];
+};
+
+/** The stored data and warnings of a non-verification record. */
+const prepareFlat = (
+  session: string,
+  fold: Fold,
+  { kind, data }: RecordInput
+) => {
+  if (kind !== "ruling") {
+    return { data, warnings: [] };
+  }
+
+  const subject = textValue(data["subject"]);
+  const warnings = concernRulingWarnings(fold, data);
+
+  if (subject.startsWith("deviation:")) {
+    warnings.push(...deviationWarnings(session, fold, subject));
+  }
+
+  if (!subject.startsWith("inspection:")) {
+    return { data, warnings };
+  }
+
+  checkInspection(session, fold, subject);
+
+  if (!("tree" in data)) {
+    warnings.push(
+      "no readable integration checkout; the inspection is stored without a tree"
+    );
+  }
+
+  return { data, warnings };
+};
+
+/** An inspection ruling takes its tree from the append, never from the input. The tree joins the stored key (`<key>@<tree>`), so the same input dedupes on one tree and re-records on a moved tree. */
+const stampInspection = (
+  record: RecordInput,
+  tree: string | null
+): RecordInput => ({
+  ...record,
+  ...(tree !== null &&
+    record.key !== undefined && { key: `${record.key}@${tree}` }),
+  data: {
+    ...Object.fromEntries(
+      Object.entries(record.data).filter(([key]) => key !== "tree")
+    ),
+    ...(tree !== null && { tree }),
+  },
+});
+
+/** The head tree of the open integration checkout, which `check run` also binds evidence to; null when no checkout is readable. */
+const integrationHeadTree = async (
+  session: string,
+  fold: Fold,
+  { run }: Partial<GitDeps>
+) => {
+  const opened = integrationRecord(fold);
+
+  // NOTE: a caller without Git deps (some unit callers) binds no tree.
+  if (!opened || run === undefined) {
+    return null;
+  }
+
+  let cwd: string;
+
+  try {
+    cwd = containedSessionPath(session, textValue(opened.data["path"]));
+  } catch {
+    // A removed or escaping checkout binds no tree.
+    return null;
+  }
+
+  try {
+    return await headTree({ run }, cwd);
+  } catch {
+    // A checkout that Git cannot read binds no tree.
+    return null;
+  }
+};
+
+const isInspectionRuling = (item: unknown) =>
+  isRecord(item) &&
+  item["kind"] === "ruling" &&
+  isRecord(item["data"]) &&
+  typeof item["data"]["subject"] === "string" &&
+  item["data"]["subject"].startsWith("inspection:");
+
 /** Late-fix warnings that the record with this seq adds: those of the fold that the fold without it lacks. */
 const addedLateFixWarnings = (after: Fold, seq: number) => {
   const warningsOf = (fold: Fold) => {
@@ -1002,10 +1154,16 @@ const prepareVerification = (
 const prepareRecord = (
   session: string,
   fold: Fold,
-  input: unknown
+  input: unknown,
+  inspectionTree: string | null = null
 ): PreparedRecord => {
   // SAFETY: stored defaults to false so assertEnvelope rejects stored-only fields; the assertion only names the unstored input side of the validated union.
-  const record = validateRecord(input) as RecordInput;
+  const validated = validateRecord(input) as RecordInput;
+
+  const record = isInspectionRuling(validated)
+    ? stampInspection(validated, inspectionTree)
+    : validated;
+
   const key = record.key ?? defaultKey(record);
   const existing = fold.records.find((row) => row.key === key);
 
@@ -1023,13 +1181,7 @@ const prepareRecord = (
 
   const prepared = isVerification(record)
     ? prepareVerification(session, fold, record)
-    : {
-        data: record.data,
-        warnings:
-          record.kind === "ruling"
-            ? concernRulingWarnings(fold, record.data)
-            : [],
-      };
+    : prepareFlat(session, fold, record);
 
   if (record.kind === "ruling") {
     checkCorrection(session, fold, record.data);
@@ -1137,10 +1289,14 @@ const prepareRecord = (
     );
   }
 
+  // Warns only: delivery and report completion keep refusing a pending rejection.
+  const approvalWarnings =
+    record.kind === "approval" ? pendingRejectionWarnings(session, fold) : [];
+
   return {
     record: { ...record, data: prepared.data },
     key,
-    warnings: [...prepared.warnings, ...lateFixWarnings],
+    warnings: [...prepared.warnings, ...lateFixWarnings, ...approvalWarnings],
   };
 };
 
@@ -1294,7 +1450,7 @@ export interface LedgerTransaction {
 export const appendRecord = async (
   session: string,
   input: unknown,
-  deps: LockDeps,
+  deps: LockDeps & Partial<GitDeps>,
   options?: AppendRecordsOptions
 ) => {
   if (Array.isArray(input)) {
@@ -1327,10 +1483,9 @@ type AppendResult =
 export const appendRecords = async (
   session: string,
   input: unknown,
-  deps: LockDeps,
+  deps: LockDeps & Partial<GitDeps>,
   options?: AppendRecordsOptions
 ): Promise<AppendResult> =>
-  // oxlint-disable-next-line eslint/require-await -- withLedger requires a promise-returning callback; this batch builds synchronously.
   await withLedger(session, "ledger append", deps, async ({ fold }) => {
     const items = Array.isArray(input) ? input : [input];
 
@@ -1341,6 +1496,11 @@ export const appendRecords = async (
         "record batch must be a non-empty array"
       );
     }
+
+    // One read serves the batch: an inspection binds the tree that evidence binds to at this append.
+    const inspectionTree = items.some((item) => isInspectionRuling(item))
+      ? await integrationHeadTree(session, fold, deps)
+      : null;
 
     const working: Fold = {
       records: [...fold.records],
@@ -1353,7 +1513,7 @@ export const appendRecords = async (
     const warnings: string[] = [];
 
     for (const item of items) {
-      const prepared = prepareRecord(session, working, item);
+      const prepared = prepareRecord(session, working, item, inspectionTree);
 
       if (
         !("deduped" in prepared) &&
@@ -1922,9 +2082,32 @@ export const appendLintEdit = async (
       }
     }
 
-    const before =
-      explicitBefore ??
-      (previous ? textValue(previous.data["after"]) : undefined);
+    // The latest-sequenced of the previous edit, an approval and a confirmation starts the next edit.
+    const headRow = tx.fold.records.findLast(
+      (row) =>
+        row === previous ||
+        ((row.kind === "approval" || row.kind === "confirm") &&
+          typeof row.data[artifact] === "string")
+    );
+
+    const head =
+      headRow === undefined
+        ? undefined
+        : textValue(headRow.data[headRow === previous ? "after" : artifact]);
+
+    if (
+      explicitBefore !== undefined &&
+      head !== undefined &&
+      explicitBefore !== head
+    ) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `before ${explicitBefore} differs from the ${artifact} chain head ${head}; omit before to derive it`
+      );
+    }
+
+    const before = head ?? explicitBefore;
 
     if (before === undefined) {
       throw new ToolError(

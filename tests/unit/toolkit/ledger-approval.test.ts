@@ -14,6 +14,14 @@ import {
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "./helpers/json.ts";
 import { narrow, refusal } from "./helpers/json.ts";
+import {
+  confirmRejection,
+  corruptRejectionRound,
+  escalateRejection,
+  REJECTED_FINDING,
+  REJECTED_REVIEW,
+  rejectMust,
+} from "./helpers/rejection.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("design-stage bindings retain revisions and block plan-dependent effects until a complete rebind", async () => {
@@ -672,4 +680,53 @@ test("integrate verification records validate outcomes and cycle identity", asyn
   } finally {
     f.cleanup();
   }
+});
+
+test("approval append warns about a pending MUST rejection and stays silent once it is confirmed", async () => {
+  // a pending MUST rejection warns and the approval still appends
+  await scenario(async ({ f, hashes, approve }) => {
+    await rejectMust(f);
+    const approved = await approve(hashes());
+    assert.deepEqual(approved.warnings, [
+      `pending MUST rejection ${REJECTED_REVIEW}/${REJECTED_FINDING}: confirm through a confirmation-only round before delivery`,
+    ]);
+    assert.equal(latest(foldLedger(f.session), "approval")?.seq, approved.seq);
+  });
+
+  // an escalated rejection still blocks delivery, so it warns with its state
+  await scenario(async ({ f, hashes, approve }) => {
+    await rejectMust(f);
+    await escalateRejection(f);
+    const approved = await approve(hashes());
+    assert.deepEqual(approved.warnings, [
+      `escalated MUST rejection ${REJECTED_REVIEW}/${REJECTED_FINDING}: record the user's decision on the open escalation, then confirm through a confirmation-only round before delivery`,
+    ]);
+  });
+
+  // a confirmed rejection raises no warning
+  await scenario(async ({ f, hashes, approve }) => {
+    await rejectMust(f);
+    confirmRejection(f);
+    const approved = await approve(hashes());
+    assert.equal(approved.warnings, undefined);
+  });
+
+  // no rejection raises no warning
+  await scenario(async ({ hashes, approve }) => {
+    const approved = await approve(hashes());
+    assert.equal(approved.warnings, undefined);
+  });
+
+  // an unreadable rejection state warns with its reason and the approval still appends
+  await scenario(async ({ f, hashes, approve }) => {
+    await rejectMust(f);
+    corruptRejectionRound(f);
+    const approved = await approve(hashes());
+    assert.equal(approved.warnings?.length, 1);
+    assert.match(
+      approved.warnings?.[0] ?? "",
+      new RegExp(`^rejection state unreadable: .*${REJECTED_REVIEW}`, "u")
+    );
+    assert.equal(latest(foldLedger(f.session), "approval")?.seq, approved.seq);
+  });
 });

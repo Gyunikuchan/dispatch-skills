@@ -36,6 +36,13 @@ import {
   text,
 } from "./helpers/json.ts";
 import type { JsonObject } from "./helpers/json.ts";
+import {
+  confirmRejection,
+  escalateRejection,
+  REJECTED_FINDING,
+  REJECTED_REVIEW,
+  rejectMust,
+} from "./helpers/rejection.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("status report exposes bindings approval gate open escalations and torn tail without locking", async () => {
@@ -3586,7 +3593,9 @@ const syncFixture = async (plan = PLAN) => {
     const tree = script.trees[script.head] ?? defaultTree(script.head);
     const checks = planChecks(loadPlan(f.session, readManifest(f.session)));
 
-    for (const check of checks.filter((c) => c.evidenceClass !== "review")) {
+    for (const check of checks.filter(
+      (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
+    )) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
       await append("evidence", unique(`ev-${check.criterion}`), {
         criterion: check.criterion,
@@ -3895,6 +3904,181 @@ test("resume after a sync with no saved round and missing evidence asks for chec
     assert.deepEqual(await s.resume(), {
       reason: "checks-pending",
       action: "check run",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("status show lists pending MUST rejections and stays silent once they are confirmed", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.artifact("s.spec.md", "Spec");
+    f.artifact("p.plan.md", "A");
+    await appendRecord(
+      f.session,
+      {
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "s.spec.md", plan: "p.plan.md" },
+      },
+      f.deps
+    );
+
+    const warnings = async () => {
+      f.lines.length = 0;
+      assert.equal(
+        await main(["status", "show", "--session", f.session], f.deps),
+        0
+      );
+
+      return readJson(
+        defined(f.output().path),
+        withFields({ rejectionWarnings: optional(listOf(text)) })
+      ).rejectionWarnings;
+    };
+
+    assert.equal(await warnings(), undefined);
+    await rejectMust(f);
+    assert.deepEqual(await warnings(), [
+      `pending MUST rejection ${REJECTED_REVIEW}/${REJECTED_FINDING}: confirm through a confirmation-only round before delivery`,
+    ]);
+
+    await escalateRejection(f);
+    assert.deepEqual(await warnings(), [
+      `escalated MUST rejection ${REJECTED_REVIEW}/${REJECTED_FINDING}: record the user's decision on the open escalation, then confirm through a confirmation-only round before delivery`,
+    ]);
+
+    fs.rmSync(path.join(f.session, ".state", "reviews"), { recursive: true });
+    await rejectMust(f);
+    confirmRejection(f);
+    assert.equal(await warnings(), undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const INSPECT_PLAN = PLAN.replace(
+  "  - Evidence: check",
+  [
+    "  - Evidence: inspect",
+    "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
+  ].join("\n")
+);
+
+const INSPECTION = {
+  subject: "inspection:SC1",
+  ruling: "met",
+  rationale: "read src/file.ts against the scenario",
+};
+
+test("status show lists an inspect criterion as pending until a ruling inspects it", async () => {
+  const s = await syncFixture(INSPECT_PLAN);
+
+  try {
+    const pending = async () => {
+      s.f.lines.length = 0;
+      assert.equal(
+        await main(["status", "show", "--session", s.f.session], s.f.deps),
+        0
+      );
+
+      return readJson(
+        defined(s.f.output().path),
+        withFields({
+          criteria: listOf(text),
+          criterionStatuses: listOf(
+            withFields({ criterion: text, state: text })
+          ),
+        })
+      );
+    };
+
+    const before = await pending();
+
+    assert.deepEqual(before.criteria, ["SC1", "SC2", "contract"]);
+
+    await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
+
+    const after = await pending();
+
+    assert.deepEqual(after.criteria, ["SC2", "contract"]);
+    assert.equal(
+      after.criterionStatuses.find((row) => row.criterion === "SC1")?.state,
+      "inspected"
+    );
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume asks for the inspection ruling once tool criteria are checked, and for checks first on a mixed set", async () => {
+  const s = await syncFixture(INSPECT_PLAN);
+
+  try {
+    assert.deepEqual(await s.resume(), {
+      reason: "checks-pending",
+      action: "check run",
+    });
+
+    await s.evidence();
+
+    const view = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      {
+        reason: view["reason"],
+        action: view["action"],
+        evidence: view["evidence"],
+      },
+      {
+        reason: "inspection-pending",
+        action: "ledger append",
+        evidence: "inspection:SC1",
+      }
+    );
+
+    await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
+
+    assert.deepEqual(await s.resume(), {
+      reason: "verification-pending",
+      action: "brief verifier",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume after a sync reads a stale inspection as pending and clears it on re-inspection", async () => {
+  const s = await syncFixture(INSPECT_PLAN);
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
+    await s.sync(SYNC.caller, SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "checks-pending",
+      action: "check run",
+    });
+
+    await s.evidence();
+
+    const stale = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      { reason: stale["reason"], evidence: stale["evidence"] },
+      { reason: "inspection-pending", evidence: "inspection:SC1" }
+    );
+
+    await s.append("ruling", "inspection-2", INSPECTION, "orchestrator");
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
     });
   } finally {
     s.f.cleanup();

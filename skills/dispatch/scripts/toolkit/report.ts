@@ -1101,7 +1101,7 @@ const publishReport = (
     .join("/");
 
   const deviations = facts.view.edits.length + facts.view.unplannedPaths.length;
-  const summary = `walkthrough ${relative}; SC verified ${counts.verified}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${facts.view.userRecords.length}`;
+  const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${facts.view.userRecords.length}`;
 
   const confirmation =
     complete ||

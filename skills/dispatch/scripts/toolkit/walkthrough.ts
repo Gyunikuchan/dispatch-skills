@@ -451,7 +451,7 @@ const statusTable = (statuses: readonly Status[], state: Status["state"]) => {
 
 const exceptionSection = (
   statuses: readonly Status[],
-  state: Extract<Status["state"], "manual" | "waived" | "missing">
+  state: Extract<Status["state"], "inspected" | "manual" | "waived" | "missing">
 ) => {
   const rows = statuses.filter((row) => row.state === state);
 
@@ -462,6 +462,10 @@ const exceptionSection = (
   const title = state.charAt(0).toUpperCase() + state.slice(1);
 
   const details = rows.map((row) => {
+    if (row.state === "inspected") {
+      return `- ${cell(row.criterion)} · Orchestrator ruling: ${cell(row.evidence ?? "no rationale recorded")}`;
+    }
+
     if (row.state === "manual") {
       return `- ${cell(row.criterion)} · User evidence: ${cell(row.evidence ?? "not supplied")}; quote: ${cell(row.quote ?? "")}`;
     }
@@ -507,8 +511,18 @@ const reviewFocus = (view: WalkthroughView) => {
     }
   }
 
+  // An inspection satisfies its criterion, so it adds a line but never ends the delivery-matched statement.
+  const inspections: string[] = [];
+
   for (const row of view.statuses) {
     if (row.state === "verified") {
+      continue;
+    }
+
+    if (row.state === "inspected") {
+      inspections.push(
+        `- Orchestrator inspection of criterion ${line(row.criterion)} — see Verification`
+      );
       continue;
     }
 
@@ -574,8 +588,10 @@ const reviewFocus = (view: WalkthroughView) => {
   const lines = attention.length
     ? [`- Risk: ${tier}`, ...attention]
     : [
-        `- Risk: ${tier} · Delivery matched the plan and all criteria are verified.`,
+        `- Risk: ${tier} · Delivery matched the plan and all criteria are ${inspections.length ? "satisfied" : "verified"}.`,
       ];
+
+  lines.push(...inspections);
 
   for (const bullet of view.focus?.bullets ?? []) {
     const evidence = line(bullet.evidence);
@@ -615,8 +631,12 @@ const coverageLines = (state: WalkthroughView["coverage"]) => {
 export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   const { statuses } = view;
   const criteria = statuses.filter((row) => row.criterion !== "contract");
-  const { verified, manual, waived, missing } = criterionStatusCounts(criteria);
-  const satisfied = verified + manual + waived;
+
+  const { verified, inspected, manual, waived, missing } =
+    criterionStatusCounts(criteria);
+
+  const satisfied = verified + inspected + manual + waived;
+
   const added = view.changes.filter((change) => change.action === "NEW").length;
 
   const modified = view.changes.filter(
@@ -653,7 +673,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   const delivered = line(view.glance?.what) || integration;
 
   const exceptionCount = statuses.filter(
-    (row) => row.state !== "verified"
+    (row) => row.state !== "verified" && row.state !== "inspected"
   ).length;
 
   const href = (artifact: string) =>
@@ -695,7 +715,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     "<details>",
     "<summary>Detailed counts</summary>",
     "",
-    `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${view.edits.length} recorded edits; ${view.unplannedPaths.length} unplanned paths; ${view.openEscalations.length} open escalations; ${view.deferredRulings.length} deferred rulings; ${view.deferredEscalations.length} deferred escalations; ${view.reviewRows.length} findings (${openReviews} open)`,
+    `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${view.edits.length} recorded edits; ${view.unplannedPaths.length} unplanned paths; ${view.openEscalations.length} open escalations; ${view.deferredRulings.length} deferred rulings; ${view.deferredEscalations.length} deferred escalations; ${view.reviewRows.length} findings (${openReviews} open)`,
     "",
     "</details>",
     "",
@@ -802,6 +822,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
 
   out.push(
     "",
+    ...exceptionSection(statuses, "inspected"),
     ...exceptionSection(statuses, "manual"),
     ...exceptionSection(statuses, "waived"),
     ...exceptionSection(statuses, "missing"),

@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
 import {
   criterionStatuses,
+  criterionStatusCounts,
   eligibility,
   verifiedStage,
   cleanupEvidence,
@@ -46,7 +47,7 @@ const evidence = (criterion: string, patch: JsonObject = {}) => ({
 
 const ledgerFold = (
   input: {
-    kind: "evidence" | "manual-complete" | "waiver";
+    kind: "evidence" | "manual-complete" | "waiver" | "ruling";
     data: JsonObject;
     by?: string;
     quote?: string;
@@ -1015,5 +1016,139 @@ describe("affected criteria selection", () => {
         ids: ["SC2"],
       }
     );
+  });
+});
+
+const ruling = (patch: JsonObject = {}) => ({
+  kind: "ruling" as const,
+  by: "orchestrator",
+  data: {
+    subject: "inspection:SC1",
+    ruling: "met",
+    rationale: "read evidence/sc1.md",
+    tree: "head-tree",
+    ...patch,
+  },
+});
+
+describe("inspection evidence", () => {
+  const inspectCheck: Check = {
+    criterion: "SC1",
+    commands: [],
+    commandDigest: "digest-inspect",
+    evidenceClass: "inspect",
+  };
+
+  const reviewCheck: Check = { ...inspectCheck, evidenceClass: "review" };
+  const head = { headTree: "head-tree", testedTree: "head-tree" };
+
+  const statusOf = (
+    rows: Parameters<typeof ledgerFold>[0],
+    check: Check = inspectCheck,
+    current: typeof head | null = head
+  ) => defined(criterionStatuses(ledgerFold(rows), [check], current)[0]);
+
+  test("a ruling on the current tree reads as inspected with its rationale", () => {
+    assert.deepEqual(statusOf([ruling()]), {
+      criterion: "SC1",
+      state: "inspected",
+      seq: 1,
+      evidence: "read evidence/sc1.md",
+    });
+  });
+
+  test("an inspect criterion without a ruling reads as missing", () => {
+    assert.deepEqual(statusOf([]), { criterion: "SC1", state: "missing" });
+  });
+
+  test("a ruling on an older tree reads as missing and asks for re-inspection", () => {
+    assert.deepEqual(statusOf([ruling({ tree: "old-tree" })]), {
+      criterion: "SC1",
+      state: "missing",
+      reason: "re-inspect",
+    });
+  });
+
+  test("a ruling without a stored tree, or on a dirty checkout, reads as missing and asks for re-inspection", () => {
+    const { tree: _tree, ...noTree } = ruling().data;
+
+    assert.equal(
+      statusOf([{ ...ruling(), data: noTree }]).reason,
+      "re-inspect"
+    );
+    assert.equal(
+      statusOf([ruling()], inspectCheck, {
+        headTree: "head-tree",
+        testedTree: "dirty-tree",
+      }).reason,
+      "re-inspect"
+    );
+    assert.equal(statusOf([ruling()], inspectCheck, null).state, "missing");
+  });
+
+  test("the ruling on the current tree binds even after a later ruling on another tree", () => {
+    assert.equal(
+      statusOf([ruling({ tree: "old-tree" }), ruling()]).state,
+      "inspected"
+    );
+
+    // Inspect one tree, inspect another, return to the first: the first ruling binds again.
+    const returned = statusOf([ruling(), ruling({ tree: "old-tree" })]);
+
+    assert.deepEqual(
+      { state: returned.state, seq: returned.seq },
+      { state: "inspected", seq: 1 }
+    );
+    assert.equal(
+      statusOf([ruling({ tree: "a-tree" }), ruling({ tree: "old-tree" })])
+        .reason,
+      "re-inspect"
+    );
+  });
+
+  test("a ruling for another subject or with another outcome never inspects", () => {
+    assert.equal(
+      statusOf([ruling({ subject: "inspection:SC2" })]).state,
+      "missing"
+    );
+    assert.equal(statusOf([ruling({ ruling: "accepted" })]).state, "missing");
+  });
+
+  test("a review criterion ignores an inspection ruling", () => {
+    assert.equal(statusOf([ruling()], reviewCheck).state, "missing");
+  });
+
+  test("an inspect criterion takes no tool evidence and stays out of the verified stage", () => {
+    const folded = ledgerFold([
+      {
+        kind: "evidence",
+        data: evidence("SC1", { commandDigest: "digest-inspect" }),
+      },
+    ]);
+
+    assert.equal(
+      defined(criterionStatuses(folded, [inspectCheck], head)[0]).state,
+      "missing"
+    );
+    assert.equal(verifiedStage(folded, [inspectCheck], head), true);
+    assert.equal(
+      defined(eligibility(folded, [inspectCheck], head)[0]).state,
+      "missing"
+    );
+  });
+
+  test("status counts report inspected rows", () => {
+    const counts = criterionStatusCounts([
+      { criterion: "SC1", state: "inspected" },
+      { criterion: "SC2", state: "missing" },
+    ]);
+
+    assert.deepEqual(counts, {
+      verified: 0,
+      inspected: 1,
+      manual: 0,
+      waived: 0,
+      missing: 1,
+    });
   });
 });

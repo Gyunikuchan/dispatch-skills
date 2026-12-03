@@ -16,4 +16,9 @@ Notes that explain a lint code. Read when that lint code is reported.
 
 - Overlap: a write path repeated by tasks with no transitive prerequisite path is an `overlap` warning (case variants count as one path; references never count). Order the tasks, or justify each shared path with `Overlap:` on the task. A repeat inside one task is a `duplicate-change-path` defect.
 
-- Criteria mapping: each criterion is listed by exactly one task, whose paths cover its Changes, or carries Integration (with Check) when it spans tasks. A task-owned criterion needs Changes naming the task paths it proves; a task-owned criterion with Check alone is a `criterion-task-changes` defect. Ownership names who changes the outcome, not who runs the evidence: the orchestrator can execute a criterion's post-integration `Review:` check, while the task keeps its Changes and a review-only criterion still completes by user manual-complete.
+- Criteria mapping: each criterion is listed by exactly one task, whose paths cover its Changes, or carries Integration (with Check) when it spans tasks. A task-owned criterion needs Changes naming the task paths it proves; a task-owned criterion with Check alone is a `criterion-task-changes` defect. Ownership names who changes the outcome, not who runs the evidence: the orchestrator can execute a criterion's post-integration `Review:` check, while the task keeps its Changes and a review-only criterion still completes by user manual-complete and an `inspect` criterion by an orchestrator `inspection:SC<n>` ruling.
+
+- Inspect and review: choose `inspect` when reading the `Review:` artifact settles the outcome; the orchestrator rules `met` on the tree it read, and a later repair makes that ruling stale. Choose `review` for human judgement. Both need `Review:`; the critical-review lint applies to `review` only.
+
+- Triggers: a cost, size or scope trigger names an orchestrator ruling and its report; write a user stop only for a [user-gate class](../decision-frame.md#user-gate-boundaries).
+  - Example: if a task needs a second writer launch, the orchestrator rules split or retry and reports the ruling.

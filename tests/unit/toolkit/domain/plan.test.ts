@@ -572,6 +572,60 @@ test("Parallel field parses and validates: stored only when declared, invalid us
   }
 });
 
+const withClass = (evidence: string, extra = "") =>
+  PLAN.replace(
+    "  - Check: `npm test`\n  - Evidence: check\n",
+    `${extra}  - Evidence: ${evidence}\n`
+  );
+
+test("inspect evidence parses with review fields, refuses parallel runs and skips the critical-review lint", () => {
+  const REVIEW =
+    "  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit\n";
+
+  // inspect parses as its own class and carries no Check command
+  const inspected = parsed(withClass("inspect", REVIEW));
+  assert.deepEqual(
+    inspected.criteria.map((criterion) => criterion.evidence),
+    ["red", "inspect"]
+  );
+  assert.deepEqual(inspected.criteria[1]?.verify, []);
+
+  // inspect needs the same Review fields as review
+  assert.ok(defects(withClass("inspect")).includes("criterion-review"));
+  assert.ok(
+    defects(
+      withClass("inspect", "  - Review: artifact: ; scenario: ; pass:\n")
+    ).includes("criterion-review")
+  );
+
+  // inspect cannot join the concurrent check wave
+  assert.match(
+    defectsOf(
+      withClass("inspect", `  - Parallel: yes\n${REVIEW}`),
+      "criterion-format"
+    )[0]?.message ?? "",
+    /Parallel: yes needs a Check/u
+  );
+
+  // only review needs an Enforcement infeasibility reason for critical scenarios
+  const critical = (evidence: string) =>
+    withClass(evidence, REVIEW).replace(
+      "[SC2] Whole suite stays green",
+      "[SC2] Recovery stays correct"
+    );
+
+  assert.ok(defects(critical("review")).includes("criterion-critical-review"));
+  assert.ok(
+    !defects(critical("inspect")).includes("criterion-critical-review")
+  );
+
+  // the class lists in Evidence messages name inspect
+  assert.match(
+    defectsOf(withClass("bogus"), "criterion-evidence")[0]?.message ?? "",
+    /accepted classes are red, check, review, inspect/u
+  );
+});
+
 // SECTION: Task graph and ownership
 
 const TASKS = `# Shared contract with consumers

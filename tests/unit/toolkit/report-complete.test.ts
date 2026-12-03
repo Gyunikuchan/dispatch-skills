@@ -321,6 +321,118 @@ test("review tool rows do not complete a report, while manual evidence does", as
   }
 });
 
+const inspectSource = () =>
+  planSource(1).replace(
+    "  - Evidence: check",
+    [
+      "  - Evidence: inspect",
+      "  - Review: artifact: src/task-1.ts; scenario: read the delivered source; pass: the source matches the outcome",
+    ].join("\n")
+  );
+
+const rulingRecord = (data: JsonObject): JsonObject => ({
+  kind: "ruling",
+  by: "orchestrator",
+  key: `ruling:${(eventNumber += 1)}`,
+  data,
+});
+
+test("an inspection ruling on the delivered tree completes the report while an orchestrator manual-complete is refused", async () => {
+  const f = await fixture(1, undefined, inspectSource());
+
+  try {
+    await integrate(f, gitState(f.session));
+    await evidenceForPlan(f, TREE_A);
+    await deliver(f, HEAD_A);
+
+    const blocked = await invoke(f, "report", "complete");
+    assert.equal(blocked.output.reason, "criteria-unmet");
+
+    f.lines.splice(0);
+
+    const refused = await invoke(
+      f,
+      "ledger",
+      "append",
+      f.artifact(
+        "manual.json",
+        JSON.stringify({
+          kind: "manual-complete",
+          by: "orchestrator",
+          key: "manual:orchestrator",
+          data: { criterion: "SC1", evidence: "manual/SC1.md" },
+        })
+      )
+    );
+
+    assert.equal(refused.output.reason, "user-only");
+
+    const stillBlocked = await invoke(f, "report", "complete");
+    assert.equal(stillBlocked.output.reason, "criteria-unmet");
+
+    await append(
+      f,
+      rulingRecord({
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "read src/task-1.ts against the scenario",
+      })
+    );
+
+    const rendered = await invoke(f, "report", "render");
+
+    assert.match(
+      rendered.output.summary,
+      /SC verified 1, inspected 1, manual 0, waived 0, missing 0/u
+    );
+
+    const completed = await invoke(f, "report", "complete");
+    assert.equal(completed.exit, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an inspection ruling on an older tree leaves the report incomplete until re-inspected", async () => {
+  const f = await fixture(1, undefined, inspectSource());
+
+  try {
+    const state = gitState(f.session);
+    await integrate(f, state);
+    await evidenceForPlan(f, TREE_A);
+    await append(
+      f,
+      rulingRecord({
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "read src/task-1.ts against the scenario",
+      })
+    );
+    state.head = HEAD_B;
+    state.tree = TREE_B;
+    state.testedTree = TREE_B;
+    await evidenceForPlan(f, TREE_B);
+    await deliver(f, HEAD_B);
+
+    const stale = await invoke(f, "report", "complete");
+    assert.equal(stale.output.reason, "criteria-unmet");
+
+    await append(
+      f,
+      rulingRecord({
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "re-read src/task-1.ts on the new tree",
+      })
+    );
+
+    const completed = await invoke(f, "report", "complete");
+    assert.equal(completed.exit, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("pending MUST rejection prevents report completion until attributed agreement", async () => {
   const f = await fixture(1);
 

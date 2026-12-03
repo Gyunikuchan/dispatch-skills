@@ -37,6 +37,7 @@ import {
   splitTaskMapRow,
   taskStructuralView,
 } from "./plan-lint.ts";
+import { skipsToolEvidence } from "./types.ts";
 import type {
   ChangeAction,
   EvidenceClass,
@@ -97,7 +98,14 @@ const CONSTRAINT_FIELD = /^[-*+]\s+Constraints:\s*(?<cap1>.*?)\s*$/iu;
 const OVERLAP_FIELD = /^[-*+]\s+Overlap:\s*(?<cap1>.*?)\s*$/iu;
 const MARKER_HEADING = /^####\s+\[(?<cap1>[A-Z][A-Z-]*)\]\s+\S/u;
 const EXCLUDED_CHANGE_PATH = /^(?:\.git|\.scratch)(?:\/|$)/u;
-const EVIDENCE: readonly EvidenceClass[] = ["red", "check", "review"];
+
+const EVIDENCE: readonly EvidenceClass[] = [
+  "red",
+  "check",
+  "review",
+  "inspect",
+];
+
 const RED_EXCEPTIONS = ["behavior-preserving", "already-satisfied"];
 
 /** Matches any plan-defined ID as a whole token, case-insensitively; null when the plan defines none. */
@@ -2010,7 +2018,7 @@ const checkCoverageDefects = (
 };
 
 const reviewEvidenceDefects = (current: Criterion, out: LintDefect[]) => {
-  if (current.evidence !== "review") {
+  if (!skipsToolEvidence(current.evidence)) {
     return;
   }
 
@@ -2057,7 +2065,11 @@ const reviewEvidenceDefects = (current: Criterion, out: LintDefect[]) => {
     );
   }
 
-  if (current.critical && current.enforcementInfeasibility === null) {
+  if (
+    current.evidence === "review" &&
+    current.critical &&
+    current.enforcementInfeasibility === null
+  ) {
     out.push(
       lint(
         "criterion-critical-review",
@@ -2071,13 +2083,13 @@ const reviewEvidenceDefects = (current: Criterion, out: LintDefect[]) => {
 const parallelDefects = (current: Criterion, out: LintDefect[]) => {
   if (
     current.parallel === true &&
-    (current.evidence === "review" || !current.verify.length)
+    (skipsToolEvidence(current.evidence) || !current.verify.length)
   ) {
     out.push(
       lint(
         "criterion-format",
         current.parallelLine,
-        "Parallel: yes needs a Check: command and cannot apply to Evidence: review."
+        "Parallel: yes needs a Check: command and cannot apply to Evidence: review or inspect."
       )
     );
   }
@@ -2119,7 +2131,7 @@ const finishCriterion = (current: Criterion, out: LintDefect[]) => {
       lint(
         "criterion-evidence",
         current.line,
-        `Criterion ${name} requires exactly one Evidence mapping: red, check, or review.`
+        `Criterion ${name} requires exactly one Evidence mapping: ${EVIDENCE.join(", ")}.`
       )
     );
   } else if (!current.evidence) {
@@ -2127,7 +2139,7 @@ const finishCriterion = (current: Criterion, out: LintDefect[]) => {
       lint(
         "criterion-evidence",
         current.evidenceLine,
-        `Unknown Evidence class "${current.evidenceRaw}"; accepted classes are red, check, review.`
+        `Unknown Evidence class "${current.evidenceRaw}"; accepted classes are ${EVIDENCE.join(", ")}.`
       )
     );
   }

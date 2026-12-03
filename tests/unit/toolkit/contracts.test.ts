@@ -307,6 +307,11 @@ describe("contracts and help call table", () => {
             );
           }
 
+          if (schema.kind === "ruling" && field === "tree") {
+            withOptional["subject"] = "inspection:SC1";
+            withOptional["ruling"] = "met";
+          }
+
           assert.doesNotThrow(
             () =>
               validateRecord({

@@ -1,17 +1,21 @@
 # Decision Frame
 
-Investigate before consulting the user. Present four parts:
+Investigate before consulting the user. A user question or a [ruling report](#ruling-report) presents four parts:
 
-1. **Conflict or blocker:** State the pending decision.
+1. **Conflict or blocker:** State the pending or ruled decision.
 2. **Verified facts:** Cite inspected code, tests or artifacts.
-3. **Recommendation:** Propose an action with technical rationale.
+3. **Recommendation:** Propose an action, or give the ruling, with technical rationale.
 4. **Consequences:** Give trade-offs and the effect of alternatives.
 
 ## User Gate Boundaries
 
 At medium and above, implementation approval is one approval tuple of spec hash, plan hash and optional design hash, recorded with `by: "user"` and a verbatim quote. Waivers, manual completion and selection of xhigh/max also require verbatim user quotes.
 
-Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. Technical repairs, review adjudication and non-intent plan/design edits within approved scope are orchestrator decisions. Preserve evidence and continue independent work.
+Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision. The orchestrator [role](../SKILL.md#dispatch) lists the decisions it owns.
+
+A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>` and edit no spec text. `focus` is replace-only (0-5 bullets): re-record the full set with its visual plus a deviation bullet; at five, merge it into the closest bullet and keep detail in the ruling rationale.
+
+A gate that implies a spec or plan edit summarizes the edit (exact text only when short) and shows the resulting hash, so one quote covers the decision, `confirm` and `approval`.
 
 ## Templates by trigger
 
@@ -72,6 +76,17 @@ Record: <tuple> [approval](spec-stage.md#approval) · [tuple](toolkit.md#approva
 | Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work; use [manual completion](toolkit.md#manual-complete) only with criterion evidence |
 | Optional findings | Bounded options, affected paths, benefits | Which to select, with cost or risk; record unselected work as follow-up; user selection authorizes adjacent work |
 | Concerns | Evidence and impact; observed limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
+
+### Ruling report
+
+Send it in the next user update; do not wait for a reply.
+
+```markdown
+Ruled: <decision>
+Verified facts: <inspected evidence>
+Ruling: <outcome, summary of changes, rationale>
+Consequences: <trade-offs, how to reverse>
+```
 
 ### Review escalation
 

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-18
-- **Updated**: 2026-11-12
+- **Updated**: 2026-12-03
 - **Audience**: Maintainers
 
 ## Context
@@ -16,6 +16,8 @@ One design invocation now delivers every increment through parent and child orch
 Act as the user's executive deputy. Verify claims against governing intent and actual artifacts, resolve technical trade-offs within approved scope, and distill material decisions before escalation. Delegate findings are evidence to assess, not votes.
 
 Escalate material intent changes, new external dependencies or runtime prerequisites, discarded work and unresolved blockers under the [Decision Frame](../../skills/dispatch/references/decision-frame.md). Present the conflict, verified facts, a recommendation and the consequences of alternatives. Routine progress remains autonomous within approved scope.
+
+After approval the orchestrator decides in-scope calls and reports each ruling in chat, in its next user update, in Decision Frame form with a summary of changes. An outcome-preserving REQ deviation (smallest measured fix, reversible) is an orchestrator ruling recorded as `deviation:REQ-<n>` plus a Review Focus bullet, not a spec edit. A criterion checkable from artifacts uses `Evidence: inspect` and completes by an orchestrator `inspection:<criterion>` ruling; `Evidence: review` and manual completion stay user-only for judgement only a person can make.
 
 User authorization records contain actual user words. Autonomous technical adjudication does not authorize invented approvals or changes to the user's intent.
 

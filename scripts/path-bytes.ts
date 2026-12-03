@@ -437,36 +437,37 @@ export const SKILL_LINKS = {
 // NOTE: I02 streamlining resets every figure to the integrated-tree reading; every figure falls and none rises (workload/editable): design -12,448/-12,054, review -3,085/-838, verify -474/-1,134, plan -9,711/-9,317, implement -4,178/-4,178. The `diagnostics render` format spec leaves `toolkit.md` for `diagnostics-format.md`, which no verb reading loads; `## Step reads` rows read toolkit sections through `help <heading>` pointers instead of whole-file `toolkit.md` links; session entry moves from `verbs/implement.md` into `SKILL.md` (-221 B net); the shared artifact lifecycle moves from `verbs/design.md` and `verbs/plan.md` into `spec-stage.md` (+660 B, frozen, so editable figures exclude it); the verb guides, `grounding.md`, `review-rules.md`, `decision-frame.md`, `spec-authoring.md` and `providers.md` drop duplicate and CLI-enforced prose.
 // NOTE: The path-model correction resets every figure to the integrated-tree reading, with `distinct` equal to `workload` as before. Design falls 7,035 B (editable 8,087 B): `verbs/implement.md` is conditional on its increment session (-15,530 B), and the one-hop reads behind `spec-stage.md#artifact-lifecycle` (`decision-frame.md`, `verbs/review.md`, `spec-stage.md#revision-protocol`, +8,495 B) now count. Review falls 6,688 B: the spec, plan and design quality-bar sections are conditional by kind, as `verbs/review.md` applies them. Plan rises 8,495 B (67,433 to 75,928; editable 49,067 to 56,510) with no prose change: the same one-hop reads were always made and are now counted, so the 200 B reset allowance does not apply. Implement and verify keep their figures.
 // NOTE: The hot-path cuts reset verify and implement to the integrated-tree reading plus 200 B rounded up to 100 B; design, review and plan fall under 200 B, so their ceilings keep the current figures. Verify workload falls 2,521 B (33,213 to 30,692): the Step reads load `spec-stage.md#readers-and-document-layers`, `#scope` and the conditional `#resolve-and-author` instead of the whole file (ceiling 33,213 to 30,900). Verify editable rises 192 B (28,909 to 29,101) because `verbs/verify.md` gains the three section rows and one link while the frozen `spec-stage.md` bytes leave the editable figure, so its ceiling is 29,200 (tightest 100 B value over the measured 29,101). REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; an added read row may raise the editable ceiling by its own bytes. Implement falls 2,313 B (82,022 to 79,709; editable 63,838 to 61,525): `templates/test-cleanup-brief.md` is conditional on `otherwise it renders` (ceilings 80,000 and 61,800). The review-rules critical-lowering sentence (-79 B on design, plan and review) and the plan template critical-infeasibility clause (-68 B) fall within the unchanged design, review and plan ceilings.
+// NOTE: Deputy autonomy (REQ-1 to REQ-5) raises every ceiling to the integrated-tree reading plus 200 B rounded up to 100 B. Workload and editable growth over the old ceilings: design +1,249/+1,249 (68,367 to 69,616; 53,693 to 54,942), review +313/+313, verify +1,120/+1,229, plan +1,737/+1,737, implement +1,179/+1,195. `SKILL.md` adds 421 B to every path (deputy role with the orchestrator-decision classes moved in, ruling reports, REQ deviations, `inspect` exclusion; REQ-1, REQ-2, REQ-4); `decision-frame.md` adds 936 B to the paths that load it (deviation rule, ruling-report template, gate edit-summary rule, `inspect` gate; REQ-1, REQ-2); the plan template and its field notes add the `Evidence: inspect` class and non-gate trigger guidance (REQ-4, REQ-5); `verbs/implement.md` adds the `inspect` ruling clause and the `inspection-pending` route (+468 B, REQ-4); the walkthrough template and the `worktree deliver` toolkit section (+101 B on implement) add the inspected count and ruling wording (REQ-3, REQ-4).
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 68_367,
-    workload: 68_367,
-    editableDistinct: 53_693,
-    editableWorkload: 53_693,
+    distinct: 69_900,
+    workload: 69_900,
+    editableDistinct: 55_200,
+    editableWorkload: 55_200,
   },
   review: {
-    distinct: 47_250,
-    workload: 47_250,
-    editableDistinct: 34_627,
-    editableWorkload: 34_627,
+    distinct: 47_800,
+    workload: 47_800,
+    editableDistinct: 35_200,
+    editableWorkload: 35_200,
   },
   verify: {
-    distinct: 30_900,
-    workload: 30_900,
-    editableDistinct: 29_200,
-    editableWorkload: 29_200,
+    distinct: 32_300,
+    workload: 32_300,
+    editableDistinct: 30_700,
+    editableWorkload: 30_700,
   },
   plan: {
-    distinct: 75_928,
-    workload: 75_928,
-    editableDistinct: 56_510,
-    editableWorkload: 56_510,
+    distinct: 77_900,
+    workload: 77_900,
+    editableDistinct: 58_500,
+    editableWorkload: 58_500,
   },
   implement: {
-    distinct: 80_000,
-    workload: 80_000,
-    editableDistinct: 61_800,
-    editableWorkload: 61_800,
+    distinct: 81_400,
+    workload: 81_400,
+    editableDistinct: 63_200,
+    editableWorkload: 63_200,
   },
 };
 

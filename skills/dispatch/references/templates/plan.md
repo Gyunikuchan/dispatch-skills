@@ -112,7 +112,7 @@ Text summary: Optional visual under the visual-aid bar.
   - Tests: <relative-path>[, <relative-path>...]
   - Check: `<command>`
   - RED: `<focused command>`
-  - Evidence: <red|check|review>
+  - Evidence: <red|check|inspect|review>
   - Pre-existing: <yes|no>
   - Parallel: <yes|no>
   - RED exception: <behavior-preserving|already-satisfied>
@@ -172,9 +172,14 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.
 
-- Optional: Pre-existing `yes` identifies a baseline red failure; RED exception (red only) records a no-failing-state rationale; Review is required for review; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
+- Optional: Pre-existing `yes` identifies a baseline red failure; RED exception (red only) records a no-failing-state rationale; Review is required for inspect and review; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
 
 - Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Put task behaviour bullets before `<details>` and file entries inside it. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries and which decisions the plan binds. Record shared-resource dependencies (ports, caches, outputs) as prerequisites with a rationale.
+
+- Evidence class: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling; `review` only for human judgement, which the user records with `manual-complete`.
+
+- Triggers: a cost, size or scope trigger names an orchestrator ruling and its report; write a user stop only for a [user-gate class](../decision-frame.md#user-gate-boundaries).
+  - Example: if a diff passes 400 lines, the orchestrator rules keep or split and reports the ruling.
 
 - Seams: existing public test entry points that criteria check through; the orchestrator chooses them from current tests and checks each criterion's Check against them.
 

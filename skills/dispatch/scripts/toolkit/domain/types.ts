@@ -86,7 +86,11 @@ export type { LintDefect, LintDefectCode } from "./document-lint.ts";
 
 // SECTION: Plan
 
-export type EvidenceClass = "red" | "check" | "review";
+export type EvidenceClass = "red" | "check" | "review" | "inspect";
+
+/** The classes whose criteria never run a tool command: a person or the orchestrator completes them from artifacts. */
+export const skipsToolEvidence = (evidence: EvidenceClass | null) =>
+  evidence === "review" || evidence === "inspect";
 
 export type ChangeAction = "NEW" | "MODIFY" | "DELETE" | "GENERATED";
 

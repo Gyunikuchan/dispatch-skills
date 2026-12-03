@@ -342,6 +342,7 @@ const shapes = {
     trigger: choice(...TRIGGERS),
     paths: correctionPaths,
     fix: string,
+    tree: text,
   },
   note: { text },
   edit: {
@@ -463,7 +464,7 @@ const FLAT_OPTIONAL: OptionalFields = {
   approval: ["design"],
   evidence: ["artifacts"],
   focus: ["visual"],
-  ruling: ["impact", "trigger", "paths", "fix"],
+  ruling: ["impact", "trigger", "paths", "fix", "tree"],
 };
 
 const PHASE_OPTIONAL: Readonly<
@@ -1328,6 +1329,22 @@ export const ceilingOptions = (review: string) =>
     ? [...CEILING_GRANTS, ...CEILING_CLOSINGS]
     : CEILING_GRANTS;
 
+/** Rulings without a reviewed finding: the subject grammar and the one outcome that a ruling of that subject carries. */
+const ORCHESTRATOR_RULINGS = [
+  {
+    prefix: "deviation:",
+    form: /^deviation:REQ-[1-9]\d*$/u,
+    grammar: "deviation:REQ-<n>",
+    outcome: "accepted",
+  },
+  {
+    prefix: "inspection:",
+    form: /^inspection:SC[1-9]\d*$/u,
+    grammar: "inspection:SC<n>",
+    outcome: "met",
+  },
+] as const;
+
 export function validateRecord(input: unknown, stored: true): LedgerRecord;
 export function validateRecord(
   input: unknown,
@@ -1475,6 +1492,24 @@ export function validateRecord(
         }
 
         choice(...STEP_BACK_OUTCOMES)(value.data["ruling"], "data.ruling");
+      }
+
+      for (const { prefix, form, grammar, outcome } of ORCHESTRATOR_RULINGS) {
+        if (typeof subject === "string" && subject.startsWith(prefix)) {
+          if (!form.test(subject)) {
+            invalid("data.subject", grammar);
+          }
+
+          choice(outcome)(value.data["ruling"], "data.ruling");
+        }
+      }
+
+      // The append stamps the tested tree on an inspection; no other ruling holds one.
+      if (
+        "tree" in value.data &&
+        !(typeof subject === "string" && subject.startsWith("inspection:"))
+      ) {
+        invalid("data.tree", "absent unless an inspection ruling");
       }
 
       if ("impact" in value.data || "trigger" in value.data) {

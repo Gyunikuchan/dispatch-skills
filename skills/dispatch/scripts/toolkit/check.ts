@@ -11,6 +11,7 @@ import type { ParsedPlan } from "./domain/types.ts";
 import {
   affectedCriteria,
   cleanupBinding,
+  skipsCheckEvidence,
   strictEvidence,
 } from "./evidence.ts";
 import { throwRejected } from "./fanout/state.ts";
@@ -590,7 +591,7 @@ const affectedBase = (
   // A criterion rerun alone since then sits on another tree, so a diff from the contract tree would hide its later changes.
   const uniform = all.every(
     (check) =>
-      check.evidenceClass === "review" ||
+      skipsCheckEvidence(check) ||
       removed.includes(check.criterion) ||
       strictEvidence(fold, check)?.data["tree"] === tree
   );
@@ -755,7 +756,7 @@ export const checkRun = async (ctx: HandlerContext) => {
 
   const automated = (id: string) =>
     !removed.includes(id) &&
-    all.some((c) => c.criterion === id && c.evidenceClass !== "review");
+    all.some((c) => c.criterion === id && !skipsCheckEvidence(c));
 
   const affected =
     values["affected"] === true
@@ -797,15 +798,15 @@ export const checkRun = async (ctx: HandlerContext) => {
 
   const selected = all.filter((c) => ids.includes(c.criterion));
 
-  const review = selected
-    .filter((c) => c.evidenceClass === "review")
+  const untooled = selected
+    .filter((c) => skipsCheckEvidence(c))
     .map((c) => c.criterion);
 
-  if (review.length) {
+  if (untooled.length) {
     throw new ToolError(
       1,
       "invalid-input",
-      `Review-only criteria need user evidence and cannot be checked by tool evidence: ${review.join(
+      `Review criteria need user evidence and inspect criteria need an orchestrator inspection ruling; neither can be checked by tool evidence: ${untooled.join(
         ", "
       )}`
     );

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
 import { sha256 } from "../lib/integrity.ts";
+import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parseReport } from "./domain/report.ts";
 import { effectiveSeverity } from "./domain/severity.ts";
@@ -10,7 +11,6 @@ import type { Finding, RosterSlot } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout.ts";
 import type { FindingsValue } from "./findings.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
-import { latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -437,7 +437,7 @@ const isReplyBacked = (
 };
 
 export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
-  const bind = latest(fold, "bind");
+  const bind = fold.records.findLast((record) => record.kind === "bind");
 
   const selected = new Map<
     string,
@@ -568,4 +568,28 @@ export const loadRejections = (
   }
 
   return rejectionState(rounds, fold.records, fold.records);
+};
+
+/** One warning per unconfirmed MUST rejection, named by state, matching the report and deliver refusals; an unreadable state warns with its reason because a warning never refuses. */
+export const pendingRejectionWarnings = (session: string, fold: Fold) => {
+  try {
+    return loadRejections(
+      session,
+      fold,
+      applicableReviewIds(readManifest(session), fold)
+    )
+      .filter(({ state }) => state !== "confirmed")
+      .map(
+        ({ request, state }) =>
+          `${state} MUST rejection ${request.review}/${request.finding}: ${
+            state === "escalated"
+              ? "record the user's decision on the open escalation, then confirm through a confirmation-only round before delivery"
+              : "confirm through a confirmation-only round before delivery"
+          }`
+      );
+  } catch (error) {
+    return [
+      `rejection state unreadable: ${error instanceof Error ? error.message : String(error)}`,
+    ];
+  }
 };

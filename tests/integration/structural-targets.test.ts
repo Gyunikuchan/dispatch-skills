@@ -92,7 +92,8 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Diagnostics findings (T1 to T5) measure 69465 against the 69522 of the I05 checkpoint, net -57. T1 removes the turn-count findings (`h11AgentChurn`, its texts, the H11-only finding fields) and nets a fall even after the refusal `message` capture, its word allowlist and the H8 message evidence; T2 (timeout in the dead-CLI record and the loop-top settle) and T3 (refusal texts, empty-segment drop, `native-pending` reply path) add new behaviour inside that net; T4 and T5 add no driver line (the triage script lives outside `skills/dispatch/scripts`). Budget 69481 keeps 16 lines of headroom.
   // NOTE: Layered base orchestrator (I01): the tree measures 69460 at 3b31002c (the 69465 above is 5 lines stale). New behaviour adds 321 net lines, reaching 69781: the session doctor +141 (`readLedgerLevel` and `readIntegrity` fault guards, ranked reasons, `ledger`, `writersByLevel` and `readDelegates` in `doctor.ts` +113; the `fault` variant and exhaustive `integrityDiagnostic` in `integrity.ts` +20; the `doctor run` fold guard in `cli.ts` +8), session init and host instructions +71 (the embedded doctor, fallback and composed `instructions` in `dispatch.ts` +36, `hostInstructions` and `AGY_SELF_NOTE` in `platform.ts` +31, the `agy` self note on utility briefs in `brief.ts` +4), and `delegate run` +109 (`delegate.ts` 303 lines replace the deleted 198-line `ask.ts` of the retired verb, +105, with the override, single-provider and level-gate guards and the state key; the `--model`/`--effort` flags in `cli.ts` +2; the forwarded overrides in `fanout.ts` +2). Budget 69797 keeps 16 lines of headroom.
   // NOTE: Refusal skeletons (new behaviour): the tree measures 69781 at ad38e723 and T1 adds 74 net lines, reaching 69855: `ToolError.skeleton`, the `refuse` skeleton parameter, `skeletonSummary` and the `JsonObject` import in `output.ts` +30, the catch wiring in `cli.ts` +16, the ceiling escalation skeleton in `review-round.ts` +11, the `inStep` skeleton pass-through in `review.ts` +1, and the sync-review note skeleton with its key counter in `deliver.ts` +16. Budget 69871 keeps 16 lines of headroom.
-  const driverLocBudget = 69_871;
+  // NOTE: Deputy autonomy (new behaviour, REQ-3, REQ-4, REQ-6): the tree measures 69811 at e0cbf9f6 and the change adds 380 net lines, reaching 70191: the edit chain head derivation, `before` mismatch refusal and approval-edit stamping in `ledger.ts` +172 with `confirmations.ts` +20 and `deliver.ts` +15 (REQ-3), the deviation and inspection ruling subjects in `records.ts` +35 and the inspection tree stamping and subject refusal in `ledger.ts` (REQ-4), the `inspect` evidence class and `skipsToolEvidence` in `domain/plan-parse.ts` +12, `domain/types.ts` +4 and `evidence.ts` +62 (REQ-4), the `inspected` criterion state, `re-inspect` pending route and counts in `status.ts` +38, `walkthrough.ts` +21 and `check.ts` +1 (REQ-4), and the pending MUST rejection warnings on approval append and in `status show` (REQ-6). Budget 70207 keeps 16 lines of headroom.
+  const driverLocBudget = 70_207;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -102,10 +103,10 @@ test("toolkit stays within the structural size budgets", () => {
     `ledger kinds ${KINDS.length} exceeds 14 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
   );
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
-  // NOTE: Streamlined SKILL.md measures 9811 B (session entry moved in from `verbs/implement.md`); measured + 200 B rounds up to 10100, so the pin stays 10100.
+  // NOTE: Deputy role (REQ-1, REQ-2, REQ-4): `SKILL.md` measures 10196 B. The always-loaded role passage states the deputy role with the orchestrator-decision classes moved in from `decision-frame.md`, the ruling reports, the REQ deviation rule and the `inspect` exclusion; every branch needs these rules. Measured + 200 B rounds up to 10400.
   assert.ok(
-    bytes <= 10_100,
-    `SKILL.md bytes ${bytes} exceeds 10100 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 10_400,
+    `SKILL.md bytes ${bytes} exceeds 10400 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
 });
 
@@ -197,11 +198,11 @@ test("toolkit split modules own declarations behind bounded entry files", () => 
   }
 });
 
-// NOTE: Step-read maximum measures 33371 B (implement `help worktree deliver` row); measured + 200 B rounded up to the next 100 B; the hot-path cuts leave this row unchanged (33,371 B), so the value stays 33,600.
-const STEP_BUDGET = 33_600;
+// NOTE: Step-read maximum measures 34361 B (implement `help worktree deliver` row), up 990 B from 33371 B: `SKILL.md` +421 B (REQ-1, REQ-2, REQ-4: deputy role, ruling reports, REQ deviations, `inspect` exclusion), `verbs/implement.md` +468 B (REQ-4: the `inspect` ruling clause in step 10 and the `inspection-pending` route) and the `worktree deliver` toolkit section +101 B (REQ-3, REQ-4). Measured + 200 B rounded up to the next 100 B is 34,600.
+const STEP_BUDGET = 34_600;
 
-// NOTE: The largest plan step read measures 28209 B (review rules row; old 28288 B before the critical-lowering sentence left `review-rules.md`); measured + 200 B rounded up to the next 100 B is 28,500, so the value stays 28,500.
-const PLAN_AUTHORING_BUDGET = 28_500;
+// NOTE: The largest plan step read measures 28630 B (review rules row), up from 28209 B: `SKILL.md` +421 B (REQ-1, REQ-2, REQ-4) and the plan template `Evidence: inspect` class and non-gate trigger guidance (REQ-4, REQ-5). Measured + 200 B rounded up to the next 100 B is 28,800.
+const PLAN_AUTHORING_BUDGET = 28_800;
 
 const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
 

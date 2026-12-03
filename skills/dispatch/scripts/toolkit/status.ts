@@ -6,7 +6,11 @@ import type { JsonObject } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { readManifest } from "../lib/session.ts";
 import type { CliDeps, HandlerContext } from "./cli.ts";
-import { applicableReviewIds, loadRejections } from "./confirmations.ts";
+import {
+  applicableReviewIds,
+  loadRejections,
+  pendingRejectionWarnings,
+} from "./confirmations.ts";
 import { safeRelativePath } from "./domain/context.ts";
 import { parsePlan } from "./domain/plan.ts";
 import { effectiveSeverity } from "./domain/severity.ts";
@@ -16,6 +20,8 @@ import {
   latestCleanup,
   criterionStatuses,
   eligibility,
+  inspectionSubjects,
+  skipsCheckEvidence,
   strictEvidence,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
@@ -431,20 +437,24 @@ const deriveStatusSections = async (
               tree
             );
 
+            // The eligibility rows never read `inspected`, so an inspected criterion takes its status row.
             const criteria = all
               .map(
                 (check) =>
                   evidenceStatuses.find(
                     (row) =>
                       row.criterion === check.criterion &&
-                      cleanup?.removed.includes(check.criterion) === true
+                      (row.state === "inspected" ||
+                        cleanup?.removed.includes(check.criterion) === true)
                   ) ??
                   present(
                     kept.find((row) => row.criterion === check.criterion),
                     "the criterion eligibility"
                   )
               )
-              .filter((row) => row.state !== "verified")
+              .filter(
+                (row) => row.state !== "verified" && row.state !== "inspected"
+              )
               .map((row) => row.criterion);
 
             return { criteria, criterionStatuses: evidenceStatuses };
@@ -787,6 +797,8 @@ export const statusReport = async (
     fold
   );
 
+  const rejectionWarnings = pendingRejectionWarnings(session, fold);
+
   const sections: StatusSections | undefined = derived.sections
     ? { ...derived.sections, ...(await derived.loadCriteria()) }
     : undefined;
@@ -819,6 +831,7 @@ export const statusReport = async (
     })(),
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
     verificationWarnings: verificationWarnings(fold, opening?.seq ?? 0),
+    ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
     ...sections,
   };
 };
@@ -837,6 +850,7 @@ export const RESUME_ROUTES = {
   "writer-open": { next: "inspect", action: "writer" },
   "task-ready": { next: "continue", action: "worktree create" },
   "checks-pending": { next: "continue", action: "check run" },
+  "inspection-pending": { next: "continue", action: "ledger append" },
   "verification-pending": { next: "continue", action: "brief verifier" },
   "cleanup-pending": { next: "continue", action: "test-cleanup" },
   "review-pending": { next: "review", action: "review run" },
@@ -982,7 +996,7 @@ const keptAutomatedChecks = (fold: Fold, plan: ParsedPlan) => {
   const removed = new Set(cleanupBinding(fold)?.removed);
 
   return checks(plan).filter(
-    (check) => check.evidenceClass !== "review" && !removed.has(check.criterion)
+    (check) => !skipsCheckEvidence(check) && !removed.has(check.criterion)
   );
 };
 
@@ -1319,6 +1333,14 @@ export const resumeStatus = async (ctx: HandlerContext) => {
         return result("checks-pending");
       }
 
+      const inspections = inspectionSubjects(checks(derived.plan), criteria);
+
+      if (inspections.length) {
+        return result("inspection-pending", {
+          evidence: inspections.join(", "),
+        });
+      }
+
       if (!currentRuntimeVerification(fold, opened.seq)) {
         return result("verification-pending");
       }
@@ -1595,8 +1617,24 @@ export const resumeStatus = async (ctx: HandlerContext) => {
         return result("state-unreadable");
       }
 
-      if (rows.some((row) => row.state === "missing")) {
+      const missing = rows
+        .filter((row) => row.state === "missing")
+        .map((row) => row.criterion);
+
+      const inspections = inspectionSubjects(
+        derived.plan ? checks(derived.plan) : [],
+        missing
+      );
+
+      // Any other missing row, review criteria included, keeps routing to checks first.
+      if (missing.length > inspections.length) {
         return result("checks-pending");
+      }
+
+      if (inspections.length) {
+        return result("inspection-pending", {
+          evidence: inspections.join(", "),
+        });
       }
 
       if (!currentRuntimeVerification(fold, opened.seq)) {

@@ -1493,3 +1493,80 @@ test("renderWalkthrough names the caller commit that landed the delivery or the 
     held
   );
 });
+
+test("walkthrough shows each orchestrator inspection with its ruling evidence and counts it as satisfied", () => {
+  const rendered = renderWalkthrough(
+    view({
+      statuses: [
+        { criterion: "SC1", state: "verified", evidence: "evidence/sc1.json" },
+        {
+          criterion: "SC2",
+          state: "inspected",
+          seq: 4,
+          evidence: "read evidence/sc2.md | cell",
+        },
+      ],
+    })
+  );
+
+  assert.match(rendered, /2\/2 criteria satisfied/u);
+  assert.match(
+    rendered,
+    /\(verified 1 · inspected 1 · manual 0 · waived 0 · missing 0\)/u
+  );
+  assert.match(rendered, /- \*\*Status:\*\* complete/u);
+
+  assert.equal(
+    section(rendered, "### Inspected", "## Runtime Proof").trim(),
+    String.raw`### Inspected
+
+- SC2 · Orchestrator ruling: read evidence/sc2.md \| cell`
+  );
+
+  const focus = section(rendered, "## Review Focus", "## Behaviour Changes")
+    .trim()
+    .split("\n")
+    .filter((row) => row.startsWith("- "));
+
+  assert.equal(focus.length, 2);
+  assert.match(
+    defined(focus[0]),
+    /^- Risk: med · .*all criteria are satisfied\.$/u
+  );
+  assert.equal(
+    focus[1],
+    "- Orchestrator inspection of criterion SC2 — see Verification"
+  );
+});
+
+test("walkthrough keeps an open exception ahead of an inspection and drops the delivery-matched statement", () => {
+  const focus = section(
+    renderWalkthrough(
+      view({
+        statuses: [
+          { criterion: "SC1", state: "inspected", seq: 2, evidence: "read" },
+          { criterion: "SC2", state: "missing" },
+        ],
+      })
+    ),
+    "## Review Focus",
+    "## Behaviour Changes"
+  );
+
+  assert.doesNotMatch(focus, /Delivery matched/u);
+  assert.ok(
+    focus.indexOf("Missing criterion SC2") <
+      focus.indexOf("Orchestrator inspection of criterion SC1")
+  );
+});
+
+test("walkthrough without an inspection keeps the counts line and sections of earlier output", () => {
+  const rendered = renderWalkthrough(
+    view({
+      statuses: [{ criterion: "SC1", state: "verified", evidence: "e.json" }],
+    })
+  );
+
+  assert.match(rendered, /\(verified 1 · manual 0 · waived 0 · missing 0\)/u);
+  assert.doesNotMatch(rendered, /nspect/u);
+});

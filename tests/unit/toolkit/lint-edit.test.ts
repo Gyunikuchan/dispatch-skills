@@ -263,7 +263,7 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
     assert.equal(edits().length, 1);
   }
 
-  // approval of a rebound plan needs an explicit first edit baseline
+  // the first edit of a rebound plan derives from its approval
   {
     const { f, add, edits, run, write, approve, approvalGate } =
       await fixture(t);
@@ -285,29 +285,24 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
     await approve(baseline);
 
     assert.equal(write("Shared edited contents", name), oldAfter);
-    const missing = await run(FIELDS, file);
-    assert.equal(missing.reason, "invalid-input", missing.summary);
-    assert.match(missing.summary, /\bbefore\b/u);
-    assert.equal(edits().length, 1);
+    const approvalBased = await run(FIELDS, file);
+    assert.equal(approvalBased.exit, 0, approvalBased.summary);
+    assert.equal(edits().length, 2);
+    assert.equal(defined(edits()[1]).data["before"], baseline);
+    assert.equal(defined(edits()[1]).data["after"], oldAfter);
+    assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
     const after = write("Rebound plan edited", name);
-    const missingWithDifferentHash = await run(FIELDS, file);
-    assert.equal(
-      missingWithDifferentHash.reason,
-      "invalid-input",
-      missingWithDifferentHash.summary
-    );
-    assert.equal(edits().length, 1);
 
-    const explicit = await run({ ...FIELDS, before: baseline }, file);
+    const explicit = await run({ ...FIELDS, before: oldAfter }, file);
     assert.equal(explicit.exit, 0, explicit.summary);
     assert.ok(explicit.value);
     assert.deepEqual(explicit.value.edit, {
-      seq: defined(edits()[1]).seq,
+      seq: defined(edits()[2]).seq,
       deduped: false,
-      before: baseline,
+      before: oldAfter,
       after,
     });
-    assert.equal(defined(edits()[1]).key, "lint-edit:plan:2");
+    assert.equal(defined(edits()[2]).key, "lint-edit:plan:3");
 
     f.artifact("another.spec.md", SPEC);
     await add({
@@ -321,12 +316,12 @@ test("retry and rebound edits preserve seq, baseline and approval", async (t) =>
     assert.equal(derived.exit, 0, derived.summary);
     assert.ok(derived.value);
     assert.deepEqual(derived.value.edit, {
-      seq: defined(edits()[2]).seq,
+      seq: defined(edits()[3]).seq,
       deduped: false,
       before: after,
       after: current,
     });
-    assert.equal(defined(edits()[2]).key, "lint-edit:plan:3");
+    assert.equal(defined(edits()[3]).key, "lint-edit:plan:4");
     assert.deepEqual(approvalGate(current), { allowed: true });
   }
 
@@ -502,4 +497,65 @@ test("lint run --edit refuses broken-citation and succeeds when repaired", async
   assert.equal(accepted.exit, 0, accepted.summary);
   assert.equal(edits().length, 1);
   assert.equal(accepted.value?.edit?.deduped, false);
+});
+
+test("lint edits derive before from the latest of edit, approval and confirmation", async (t) => {
+  // the first spec edit starts from the confirmed hash
+  {
+    const { f, edits, run } = await fixture(t);
+    const confirmed = artifactHash("spec", SPEC);
+
+    const spec = f.artifact(
+      "s.spec.md",
+      `${SPEC}- Acceptance: also works
+`
+    );
+
+    const derived = await run(FIELDS, spec);
+    assert.equal(derived.exit, 0, derived.summary);
+    assert.equal(defined(edits()[0]).data["artifact"], "spec");
+    assert.equal(defined(edits()[0]).data["before"], confirmed);
+  }
+
+  // a re-approval after an edit becomes the head of the next edit
+  {
+    const { edits, run, write, approve } = await fixture(t);
+    write("First change");
+    const first = await run({ ...FIELDS, before: artifactHash("plan", PLAN) });
+    assert.equal(first.exit, 0, first.summary);
+    const reapproved = write("Re-approved text");
+    await approve(reapproved);
+    const current = write("Edit after re-approval");
+    const derived = await run(FIELDS);
+    assert.equal(derived.exit, 0, derived.summary);
+    assert.equal(defined(edits()[1]).data["before"], reapproved);
+    assert.equal(defined(edits()[1]).data["after"], current);
+  }
+});
+
+test("lint edit refuses an explicit before that differs from the chain head", async (t) => {
+  const { edits, run, write, approve, approvalGate } = await fixture(t);
+  const baseline = artifactHash("plan", PLAN);
+  const afterFirst = write("First change");
+  const first = await run({ ...FIELDS, before: baseline });
+  assert.equal(first.exit, 0, first.summary);
+
+  const current = write("Second change");
+  const refused = await run({ ...FIELDS, before: baseline });
+  assert.equal(refused.exit, 1, refused.summary);
+  assert.equal(refused.reason, "invalid-input");
+  assert.ok(refused.summary.includes(afterFirst), refused.summary);
+  assert.equal(edits().length, 1);
+
+  const derived = await run(FIELDS);
+  assert.equal(derived.exit, 0, derived.summary);
+  assert.equal(defined(edits()[1]).data["before"], afterFirst);
+
+  // an exact retry that repeats its original before still deduplicates once a newer head exists
+  await approve(current);
+  const retry = await run({ ...FIELDS, before: afterFirst });
+  assert.equal(retry.exit, 0, retry.summary);
+  assert.equal(retry.value?.edit?.deduped, true);
+  assert.equal(edits().length, 2);
+  assert.deepEqual(approvalGate(current), { allowed: true });
 });

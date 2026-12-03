@@ -1,4 +1,5 @@
 import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-lint.ts";
+import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion } from "./domain/types.ts";
 import type { Fold } from "./ledger.ts";
 import { stringList, stringMap, textValue } from "./narrow.ts";
@@ -23,15 +24,30 @@ interface CurrentTree {
 
 export interface CriterionStatus {
   criterion: string;
-  state: "verified" | "manual" | "waived" | "missing";
+  state: "verified" | "inspected" | "manual" | "waived" | "missing";
   seq?: number;
   quote?: string;
   evidence?: string;
   reason?: string;
 }
 
+/** True for a check row whose criterion never runs a tool command; the contract row always does. */
+export const skipsCheckEvidence = (check: Pick<Check, "evidenceClass">) =>
+  check.evidenceClass !== "contract" && skipsToolEvidence(check.evidenceClass);
+
+/** The ruling subjects of the pending criteria that only an orchestrator inspection completes. */
+export const inspectionSubjects = (
+  all: readonly Check[],
+  pending: readonly string[]
+) =>
+  all.flatMap((check) =>
+    check.evidenceClass === "inspect" && pending.includes(check.criterion)
+      ? [`inspection:${check.criterion}`]
+      : []
+  );
+
 export const strictEvidence = (fold: Fold, check: Check) => {
-  if (check.evidenceClass === "review") {
+  if (skipsCheckEvidence(check)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the review-class and row branches.
     return undefined;
   }
@@ -78,7 +94,7 @@ export const cleanupRequiredPaths = (
 ) => {
   const pinned = criteria.flatMap((criterion) => [
     ...criterion.tests,
-    ...(criterion.evidence === "review" ? [] : criterion.changes),
+    ...(skipsToolEvidence(criterion.evidence) ? [] : criterion.changes),
   ]);
 
   return paths.filter((file) => {
@@ -182,7 +198,7 @@ export const cleanupEvidence = (
 };
 
 const eligibleEvidence = (fold: Fold, check: Check, current: CurrentTree) => {
-  if (check.evidenceClass === "review") {
+  if (skipsCheckEvidence(check)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the review-class and row branches.
     return undefined;
   }
@@ -258,8 +274,36 @@ export const verifiedStage = (
   cleanup?: CleanupBinding | null
 ) =>
   checks
-    .filter((check) => check.evidenceClass !== "review")
+    .filter((check) => !skipsCheckEvidence(check))
     .every((check) => !!boundEvidence(fold, check, current, cleanup));
+
+/** The orchestrator ruling that binds an `inspect` criterion on the clean current tree, as tool evidence does: the latest `met` ruling on that tree, since a later ruling on another tree must not hide it; the latest `met` ruling otherwise, for the `re-inspect` reason. */
+const inspectionRuling = (
+  fold: Fold,
+  check: Check,
+  current: CurrentTree | null
+) => {
+  if (check.evidenceClass !== "inspect") {
+    return null;
+  }
+
+  const met = (record: Fold["records"][number]) =>
+    record.kind === "ruling" &&
+    record.data["subject"] === `inspection:${check.criterion}` &&
+    record.data["ruling"] === "met";
+
+  const tree =
+    current?.testedTree === current?.headTree ? current?.headTree : undefined;
+
+  const bound = fold.records.findLast(
+    (record) =>
+      tree !== undefined && met(record) && record.data["tree"] === tree
+  );
+
+  const ruling = bound ?? fold.records.findLast(met);
+
+  return ruling === undefined ? null : { ruling, bound: bound !== undefined };
+};
 
 export const criterionStatuses = (
   fold: Fold,
@@ -281,6 +325,19 @@ export const criterionStatuses = (
         }),
         ...(typeof evidence.data["path"] === "string" && {
           evidence: evidence.data["path"],
+        }),
+      };
+    }
+
+    const inspection = inspectionRuling(fold, check, current);
+
+    if (inspection?.bound === true) {
+      return {
+        criterion: check.criterion,
+        state: "inspected",
+        seq: inspection.ruling.seq,
+        ...(typeof inspection.ruling.data["rationale"] === "string" && {
+          evidence: inspection.ruling.data["rationale"],
         }),
       };
     }
@@ -320,13 +377,18 @@ export const criterionStatuses = (
       };
     }
 
-    return { criterion: check.criterion, state: "missing" };
+    return {
+      criterion: check.criterion,
+      state: "missing",
+      ...(inspection && { reason: "re-inspect" }),
+    };
   });
 
 export const criterionStatusCounts = (
   statuses: readonly CriterionStatus[]
 ) => ({
   verified: statuses.filter((status) => status.state === "verified").length,
+  inspected: statuses.filter((status) => status.state === "inspected").length,
   manual: statuses.filter((status) => status.state === "manual").length,
   waived: statuses.filter((status) => status.state === "waived").length,
   missing: statuses.filter((status) => status.state === "missing").length,

@@ -1917,7 +1917,7 @@ test("refusal lists every missing field with its shape after the first", () => {
       data: { subject: "x" },
     }),
     // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
-    "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?"
+    "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?, tree?"
   );
 
   const several = refusalMessage({
@@ -1941,7 +1941,7 @@ test("refusal lists every missing field with its shape after the first", () => {
       data: { subject: "x", ruling: "y" },
     }),
     // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
-    "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?"
+    "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?, tree?"
   );
 
   // An invalid earlier field refuses before any missing field is named.

@@ -3731,3 +3731,139 @@ test("slimmed references keep obligations and their moved formulas live in revie
     assert.ok(reviewRun.includes(term), term);
   }
 });
+
+test("deputy role: SKILL.md owns the decision classes and the frame keeps gates, deviation rule, ruling report and edit summary", () => {
+  const skill = read(`${root}SKILL.md`);
+  const frame = referenceDoc("decision-frame");
+
+  const gates =
+    frame.split("## User Gate Boundaries\n")[1]?.split("\n## ")[0] ?? "";
+
+  const role = skill.split("# Dispatch\n")[1]?.split("\n## ")[0] ?? "";
+
+  assert.doesNotMatch(skill, /Never invent decisions/u);
+  assert.notEqual(role, "", "role passage exists");
+
+  for (const decision of [
+    "repairs",
+    "review rulings",
+    "non-intent plan/design edits",
+    "scope additions inside approved REQs",
+    "plan triggers",
+    "REQ deviations",
+  ]) {
+    assert.ok(role.includes(decision), decision);
+  }
+
+  assert.ok(
+    links(role).includes("references/decision-frame.md#user-gate-boundaries")
+  );
+  assert.ok(links(role).includes("references/spec-stage.md#approval"));
+  assert.match(role, /Decision Frame/u);
+  assert.match(role, /next user update/u);
+
+  // The classes live in SKILL.md only; the frame links back.
+  assert.doesNotMatch(frame, /Technical repairs, review adjudication/u);
+  assert.ok(links(gates).includes("../SKILL.md#dispatch"));
+
+  assert.match(gates, /`deviation:REQ-<n>`/u);
+  assert.match(gates, /smallest measured fix/u);
+  assert.match(gates, /replace-only/u);
+  assert.match(gates, /`inspect`/u);
+  assert.match(gates, /summariz\w+ the edit[^\n]*resulting hash/u);
+
+  const report = section(frame, "Ruling report");
+  assert.match(report, /```markdown/u);
+  assert.match(report, /Verified facts/u);
+
+  const trouble = read(`${root}references/readme/troubleshooting.md`);
+  assert.match(trouble, /auto-mode classifier[^|\n]*`ledger append`/u);
+  assert.match(trouble, /exact record or hash/u);
+});
+
+test("evidence classes: the plan template and field notes route check, inspect and review, and the delivery docs name the inspection ruling", () => {
+  const plan = templateDoc("plan");
+  const notes = templateDoc("plan-field-notes");
+
+  assert.match(plan, /Evidence: <red\|check\|inspect\|review>/u);
+  assert.match(plan, /Review is required for inspect and review/u);
+
+  const choice = guideLine(plan, "- Evidence class:");
+
+  for (const term of [
+    "`check`",
+    "`inspect`",
+    "`review`",
+    "`inspection:SC<n>`",
+  ]) {
+    assert.ok(choice.includes(term), `plan evidence class: ${term}`);
+  }
+
+  assert.match(choice, /manual-complete/u);
+  assert.match(
+    guideLine(notes, "- Inspect and review:"),
+    /`inspect`[^\n]*`review`/u
+  );
+  assert.match(
+    guideLine(notes, "a review-only criterion still completes"),
+    /`inspection:SC<n>`/u
+  );
+
+  for (const [doc, text] of [
+    ["walkthrough template", templateDoc("walkthrough")],
+    ["increment brief", templateDoc("increment-orchestrator-brief")],
+    ["implement guide", referenceDoc("verbs/implement")],
+  ] as const) {
+    assert.match(text, /inspection ruling|Inspected|`inspection:SC<n>`/u, doc);
+  }
+
+  const implement = referenceDoc("verbs/implement").replaceAll("\r\n", "\n");
+
+  assert.match(
+    guideLine(implement, "| `inspection-pending` |"),
+    /`ledger append`[^|]*stale/u
+  );
+});
+
+test("plan triggers: cost, size and scope triggers name an orchestrator ruling with a report and write no user stop", () => {
+  for (const [name, doc] of [
+    ["plan template", templateDoc("plan")],
+    ["plan field notes", templateDoc("plan-field-notes")],
+  ] as const) {
+    const lines = doc.replaceAll("\r\n", "\n").split("\n");
+    const start = lines.findIndex((line) => line.startsWith("- Triggers:"));
+
+    assert.notEqual(start, -1, `${name} has trigger guidance`);
+
+    // The guidance line limits user stops to user-gate classes; the indented lines under it are the trigger examples.
+    const guidance = lines[start] ?? "";
+
+    assert.match(guidance, /orchestrator ruling/u, name);
+    assert.match(
+      guidance,
+      /user stop only for a \[user-gate class\]\(\.\.\/decision-frame\.md#user-gate-boundaries\)/u,
+      name
+    );
+
+    const examples: string[] = [];
+
+    for (const line of lines.slice(start + 1)) {
+      if (!line.startsWith("  - ")) {
+        break;
+      }
+
+      examples.push(line);
+    }
+
+    assert.ok(examples.length > 0, `${name} has a trigger example`);
+
+    for (const example of examples) {
+      assert.match(example, /orchestrator rules[^\n]*reports/u, example);
+      assert.doesNotMatch(
+        example,
+        /\b(?:stop|ask|escalate|pause|wait|user)\b/iu,
+        example
+      );
+    }
+  }
+});

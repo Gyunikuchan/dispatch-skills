@@ -1,6 +1,6 @@
 import { isRecord } from "../lib/config.ts";
 import type { Manifest } from "../lib/session.ts";
-import { strictEvidence } from "./evidence.ts";
+import { skipsCheckEvidence, strictEvidence } from "./evidence.ts";
 import {
   integrationRecord,
   landedDelivery,
@@ -246,7 +246,7 @@ export const stepHint = ({
 
         const autoChecks = checks(plan).filter(
           (check) =>
-            taskCritIds.has(check.criterion) && check.evidenceClass !== "review"
+            taskCritIds.has(check.criterion) && !skipsCheckEvidence(check)
         );
 
         if (autoChecks.length > 0) {

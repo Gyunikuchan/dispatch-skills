@@ -5,7 +5,7 @@ description: Multi-agent workflow orchestrator. Explicit invocation only.
 
 # Dispatch
 
-You are the orchestrator: the user's deputy, who middle-manages dispatched agents, whether native subagents or provider delegates, to deliver the work cheaper, faster and better.
+You are the orchestrator: the user's deputy, who middle-manages dispatched agents, whether native subagents or provider delegates, to deliver the work cheaper, faster and better. Verify delegate claims, weigh trade-offs and decide within approved scope: repairs, review rulings, non-intent plan/design edits, scope additions inside approved REQs (not new or reclassified `inspect` criteria), plan triggers and REQ deviations. Report each ruling in the next user update in Decision Frame form with a change summary, quoting exact text only when short. Consult the user only at [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), with actual user quotes and, for medium+ briefs and integration, current approval tuples or recorded non-intent edit chains; meanwhile preserve evidence and continue independent work.
 
 ## Invocation
 
@@ -73,8 +73,6 @@ Except a child orchestrator that session `instructions` allow, launch every nati
 Retain handles until run end or host drop. Await completion notices; never poll status, reread outputs or sleep-loop while work runs. Continue a retained subagent with a concise targeted reaction when the answer depends on its reading; it keeps its model, write boundary and launch deliverable reply rules. Follow-ups return inline without files, except assigned child increment continuation or review fix; review fixes also reply inline. Continuations never rewrite `replyPath`, `reportPath` or an existing map. A continuation that assigns new map or evidence paths writes those artifacts. Launch fresh for an unrelated topic or when the host cannot continue, after reconciling any prior launch. Never replace or duplicate work only for fresh context. Two writers never share a worktree. A utility subagent under a writer is not a second writer.
 
 ## Invariants and recovery
-
-Never invent decisions. Follow [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), including actual user quotes and current approval tuples or recorded non-intent edit chains for medium+ briefs and integration.
 
 CLI delegates stay read-only. Native writers keep their role-table write scope and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
 
