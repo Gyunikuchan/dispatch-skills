@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-
+import { sha256 } from "../../lib/integrity.ts";
 import { sanitizeText } from "./sanitize.ts";
 
 export const BLOCKED_MARKER = "BLOCKED:";
@@ -22,5 +21,5 @@ export const failureReasonDisplay = (raw: string) =>
 /** Keep only the display-safe reason and an identity shared across reply surfaces. */
 export const failureReasonEvidence = (raw: string) => ({
   reason: failureReasonDisplay(raw),
-  reasonHash: createHash("sha256").update(raw).digest("hex"),
+  reasonHash: sha256(raw),
 });

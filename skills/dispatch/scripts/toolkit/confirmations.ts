@@ -1,8 +1,8 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
+import { sha256 } from "../lib/integrity.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parseReport } from "./domain/report.ts";
 import { effectiveSeverity } from "./domain/severity.ts";
@@ -75,18 +75,15 @@ const identity = (
     "requestId" | "claim" | "rationale" | "sourceSlots"
   >
 ) =>
-  crypto
-    .createHash("sha256")
-    .update(
-      JSON.stringify([
-        request.review,
-        request.finding,
-        request.rulingSeq,
-        request.target,
-        request.spec,
-      ])
-    )
-    .digest("hex");
+  sha256(
+    JSON.stringify([
+      request.review,
+      request.finding,
+      request.rulingSeq,
+      request.target,
+      request.spec,
+    ])
+  );
 
 export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
@@ -336,10 +333,7 @@ export const reviewId = (
   ).replaceAll(/[^A-Za-z0-9_.-]/gu, "-");
 
   if (gitSeries !== undefined) {
-    slug += `-${crypto
-      .createHash("sha256")
-      .update(artifact + gitSeries)
-      .digest("hex")}`;
+    slug += `-${sha256(artifact + gitSeries)}`;
   }
 
   if (!slug || slug === "." || slug === "..") {

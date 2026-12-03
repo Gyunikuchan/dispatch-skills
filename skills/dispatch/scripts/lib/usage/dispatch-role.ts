@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { sha256 } from "../integrity.ts";
 
 // SECTION: Launch roles
 
@@ -21,7 +21,7 @@ export interface LaunchRecord {
 
 /** A digest keeps the file name out of stored facts; the path is session-relative with forward slashes. */
 export const launchDigest = (relativePath: string) =>
-  crypto.createHash("sha256").update(relativePath).digest("hex").slice(0, 16);
+  sha256(relativePath).slice(0, 16);
 
 // NOTE: A path token ends at whitespace, quotes, backticks, angle brackets, pipes, commas or parentheses; brackets stay in the path.
 // A sentence mark (`.`, `:`, `;`, `!`, `?`) directly before a token end is not part of the path.

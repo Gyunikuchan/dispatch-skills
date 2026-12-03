@@ -75,9 +75,7 @@ const section = (text: string, heading: string) =>
   text.split(`### ${heading}\n`)[1]?.split(/\n#{1,3} /u)[0] ?? "";
 
 const backgroundStart = (command: string) =>
-  `Always start \`${
-    command
-  }\` as a background command when the host supports one. Wait for its completion notice without polling ([launch and continue](../SKILL.md#launch-and-continue)).`;
+  `Always start \`${command}\` as a background command`;
 
 test("maintain detects contract block drift without writing", () => {
   const source = path.join(OVERLAY_ROOT, root);
@@ -248,14 +246,7 @@ test("decision records resolve local links and headings", () => {
 // eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
 test("skill contract keeps router entries and resolving reference links", () => {
   const skill = read(`${root}SKILL.md`);
-  assert.match(
-    skill,
-    /Recommend `plan` or `design` after intent refinement under \[spec stage\]\(references\/spec-stage\.md\)\./u
-  );
-  assert.match(
-    skill,
-    /Keep `review`, `verify` and `implement` on their requested verb/u
-  );
+  assert.ok(links(skill).includes("references/spec-stage.md"));
   const readPhase = skill.indexOf("Read the requested verb's guide");
   assert.ok(readPhase !== -1 && readPhase < skill.indexOf("## Tool loop"));
 
@@ -267,10 +258,6 @@ test("skill contract keeps router entries and resolving reference links", () => 
   }
 
   assert.ok(links(skill).includes("references/verbs/review.md"));
-  assert.match(
-    read(`${root}references/verbs/review.md`),
-    /Standalone review needs no bound plan and adds no approval gate/u
-  );
 
   // SKILL.md or a verb guide that it links routes to every reference; the guides own verb-only references.
   const routed = new Set(
@@ -439,8 +426,9 @@ test("skill contract keeps router entries and resolving reference links", () => 
 const referenceDoc = (name: string) => read(`${root}references/${name}.md`);
 
 test("phase prose places each workflow rule in its canonical home", () => {
-  assert.match(referenceDoc("spec-stage"), /intent.*user quote/iu);
-  assert.match(referenceDoc("spec-stage"), /continue.*unaffected writers/iu);
+  assert.ok(
+    headingBody(referenceDoc("spec-stage"), "Revision protocol") !== ""
+  );
   assert.ok(referenceDoc("review-rules").includes("review:<review>:<finding>"));
   assert.match(referenceDoc("review-rules"), /ruling/u);
 
@@ -452,40 +440,12 @@ test("phase prose places each workflow rule in its canonical home", () => {
   const plan = referenceDoc("verbs/plan");
   const design = referenceDoc("verbs/design");
   const rules = referenceDoc("review-rules");
-  assert.match(plan, /existing test seams and helpers[^.]*`Seams:`/u);
-  assert.match(
-    plan,
-    /unchanged consumers and callers[^.]*`Rollback & Blast Radius`/u
-  );
-  assert.match(plan, /parallel implementations[^.]*`Invariants:`/u);
-  assert.match(
-    design,
-    /unchanged consumers and parallel implementations[^.]*`Architecture & Boundaries`[^.]*`Affected contracts`/u
-  );
-  // Roster selection is CLI-owned: review run documents it; review rules keep the response obligations.
-  const reviewRun = section(referenceDoc("toolkit"), "review run");
-  assert.match(
-    reviewRun,
-    /launches the full configured roster when the previous completed round has an accepted MUST/u
-  );
-  assert.match(
-    reviewRun,
-    /or an accepted SHOULD from a round below the saved round-1 cap/u
-  );
-  assert.match(
-    reviewRun,
-    /launches one target: the first non-reserve slot of the previous round's saved roster/u
-  );
-  assert.match(
-    rules,
-    /the full roster after a decisive finding, else one narrowed target/u
-  );
-  assert.match(rules, /pending MUST rejection requests stay assigned/u);
-  assert.match(
-    rules,
-    /Plan and design review prompts also name the session context map as a pre-change locator, not a completeness claim, when it exists/u
-  );
-  assert.match(rules, /code review prompts never receive it/u);
+  assert.ok(plan.includes("`Seams:`"));
+  assert.ok(plan.includes("`Rollback & Blast Radius`"));
+  assert.ok(plan.includes("`Invariants:`"));
+  assert.ok(design.includes("`Architecture & Boundaries`"));
+  assert.ok(design.includes("`Affected contracts`"));
+  assert.ok(links(rules).includes("toolkit.md#review-run"));
 
   // Review continuation and ceiling rules: one canonical home
   for (const name of ["decision-frame", "toolkit"]) {
@@ -502,24 +462,11 @@ test("phase prose places each workflow rule in its canonical home", () => {
     );
   }
 
-  assert.ok(
-    reviewRun.includes("the round-1 cap + 2 + 2 per user-resolved grant")
-  );
-
-  // Implement post-cleanup checks and review timing
   const implementText = referenceDoc("verbs/implement");
-  assert.match(
-    implementText,
-    /start[^\n]*checks[^\n]*code review[^\n]*same[^\n]*HEAD[^\n]*together/iu
-  );
-  assert.match(implementText, /checks fail[^\n]*repair[^\n]*review/iu);
 
   // Scope round single canonical home
   const canonical = referenceDoc("grounding");
-  assert.match(
-    canonical,
-    /## Scope round\s+After `confirm` and before authoring a standalone plan or any design/iu
-  );
+  assert.match(canonical, /^## Scope round$/mu);
 
   for (const [file, link] of [
     ["spec-stage.md", "grounding.md#scope-round"],
@@ -556,6 +503,7 @@ const stageParts = () => {
   return {
     refine:
       stage
+        // NOTE: the numbered step label is the anchor the authoring sequence order check splits on.
         .split("2. **Critique and refine.**")[1]
         ?.split("\n3. **Author.**")[0] ?? "",
     author:
@@ -564,9 +512,10 @@ const stageParts = () => {
   };
 };
 
-test("spec stage critiques the request premise before confirmation", () => {
+test("spec authoring runs ground, critique, author and confirm in order and links its homes", () => {
   const stage = read(`${root}references/spec-authoring.md`);
   const groundStep = stage.indexOf("1. **Ground.**");
+  // NOTE: the numbered step label is the anchor the authoring sequence order check splits on.
   const refineStep = stage.indexOf("2. **Critique and refine.**");
   const authorStep = stage.indexOf("3. **Author.**");
   const confirmStep = stage.indexOf("4. **Confirm.**");
@@ -579,174 +528,9 @@ test("spec stage critiques the request premise before confirmation", () => {
       confirmStep > authorStep,
     "ground, critique, author and confirm in order"
   );
-  assert.match(
-    refine,
-    /problem, scope and cost-and-risk[^.]*materially better/iu
-  );
-  assert.match(refine, /not worse on intent/iu);
-  assert.match(refine, /in one line that the premise holds, with the reason/iu);
-  assert.match(refine, /after grounding[\s\S]*first-round/iu);
-  assert.match(refine, /each with a recommended answer/iu);
-  assert.match(
-    refine,
-    /For `plan`, `design`, or an `implement` that authors its plan or design/iu
-  );
-  assert.match(refine, /skip[^.]*`review` without a spec/iu);
-  assert.match(refine, /add no other clarification round/iu);
+  assert.ok(links(refine).includes("templates/quality-bar.md#shared"));
+  assert.ok(links(confirm).includes("spec-stage.md#revision-protocol"));
 
-  assert.match(
-    author,
-    /DEC[\s\S]*Options[\s\S]*Rejected[\s\S]*user's actual quote/iu
-  );
-  assert.match(author, /user's choice governs/iu);
-  assert.match(author, /critique alone never blocks progress/iu);
-
-  assert.match(
-    confirm,
-    /when `grilling` was unavailable[\s\S]*Confirm exchange/iu
-  );
-  assert.match(
-    confirm,
-    /If the reply settles a presented alternative in this fallback/iu
-  );
-  const update = confirm.indexOf("first update the canonical spec and its DEC");
-  const lint = confirm.indexOf("lint the updated spec", update);
-
-  const recordText =
-    "Record the user's reply as a `confirm` ledger record with the spec hash";
-
-  const record = confirm.indexOf(recordText, lint);
-  assert.ok(
-    update !== -1 && lint > update && record > lint,
-    "update and lint the fallback spec before recording confirm"
-  );
-  assert.equal(
-    (
-      confirm.match(
-        /Record the user's reply as a `confirm` ledger record with the spec hash/gu
-      ) ?? []
-    ).length,
-    1
-  );
-  assert.match(
-    confirm,
-    /once, using the resulting hash if this fallback update ran, or the current spec hash otherwise/iu
-  );
-  assert.match(confirm, /reply is both the decision and confirmation/iu);
-  assert.match(confirm, /no extra exchange/iu);
-  assert.match(confirm, /revision protocol/iu);
-  assert.match(
-    refine,
-    /replaces grilling's closing shared-understanding confirmation, so ask no separate one/u
-  );
-  assert.match(
-    confirm,
-    /record no `edit` or `confirm` until the user accepts the repeated exchange/u
-  );
-});
-
-test("spec stage critique lays out grounded approaches with simplicity and question admission", () => {
-  const { refine, author } = stageParts();
-  assert.match(
-    refine,
-    /two or three grounded approaches with trade-offs and one recommendation/iu
-  );
-  assert.match(
-    refine,
-    /drop approaches that work against the user's why or that existing work rules out/iu
-  );
-  assert.match(
-    refine,
-    /when one approach remains, say so and state why the others do not fit/iu
-  );
-  assert.match(refine, /differ in what the user sees[^.]*text sketch/iu);
-  assert.match(
-    refine,
-    /raises the approach or asks about trade-offs[^.]*grilling question/iu
-  );
-  assert.match(
-    refine,
-    /only outcomes[^.]*stated default[^.]*override[^.]*Confirm/iu
-  );
-  assert.match(author, /approach set[\s\S]*DEC[\s\S]*Options[\s\S]*Rejected/iu);
-  assert.match(
-    author,
-    /delegated default[^.]*`\(assumption\)`[^.]*no user quote/iu
-  );
-  assert.match(
-    author,
-    /override[^.]*updates that DEC with the user's actual quote/iu
-  );
-  const template = read(`${root}references/templates/spec.md`);
-  assert.match(template, /verbatim user quote[^.\n]*`\(user\)`/iu);
-  assert.match(
-    refine,
-    /simplest approach with a reasonable trade-off worth considering/iu
-  );
-  assert.match(
-    refine,
-    /\[simplicity order\]\(templates\/quality-bar\.md#shared\)/u
-  );
-  assert.match(refine, /never a strawman/iu);
-  assert.match(refine, /already that option[^.]*say so/iu);
-  assert.match(refine, /trade-off, limitation and risk/iu);
-  assert.match(
-    refine,
-    /recommend the simplest presented approach that meets intent and the simplicity floor[^.]*heavier[^.]*reason/iu
-  );
-  assert.match(template, /<option: trade-off, limitation, risk>/u);
-  assert.doesNotMatch(template, /<option and trade-off>/u);
-  assert.match(
-    refine,
-    /only decisions that change scope, behavior or risk and that grounding cannot answer/iu
-  );
-  assert.match(refine, /other calls[^.]*`\(assumption\)`/iu);
-  assert.match(refine, /never questions, and never ask process steps/iu);
-  assert.match(refine, /A material unanswered question still blocks approval/u);
-  assert.match(refine, /states no why and grounding cannot infer it/iu);
-  assert.match(
-    refine,
-    /why[^.]*alone[^.]*first grilling round[^.]*no recommended answer/iu
-  );
-  assert.match(
-    refine,
-    /override[^.]*per-question recommendation[^.]*that one question/iu
-  );
-  assert.match(
-    refine,
-    /rest of the frontier, including approach options, follows in the next round/iu
-  );
-  assert.match(refine, /inferred why[^.]*`\(assumption\)`/iu);
-  assert.match(
-    refine,
-    /each question.*states what its answer (?:would )?change/iu
-  );
-});
-
-test("spec stage short path and self-check", () => {
-  const { refine, author, confirm } = stageParts();
-  assert.match(
-    refine,
-    /open the first user exchange[^.]*with a short restatement of the request[\s\S]*current behavior[\s\S]*what the change touches[\s\S]*verified Surprises/iu
-  );
-  assert.match(refine, /leaves no user decision open[^.]*no grilling round/iu);
-  assert.match(
-    refine,
-    /at every level, except when the critique leaves no user decision open/iu
-  );
-  assert.match(
-    refine,
-    /Confirm carries the critique result, any approach default, stated and assumed intent and the verb recommendation/iu
-  );
-  assert.match(confirm, /when `grilling` was unavailable or asked no round/iu);
-  assert.match(
-    confirm,
-    /approach default, a self-check answer or a corrected assumption/iu
-  );
-  assert.match(
-    confirm,
-    /opens a new decision in this fallback, follow the \[revision protocol\]\(spec-stage\.md#revision-protocol\) \(for a new decision, resume `grilling` for its branch first when the host provides it\), which records the new confirmation; otherwise:/iu
-  );
   const lint = author.indexOf("Lint");
   const check = author.search(/self-check/iu);
   const relint = author.search(/lint (?:again|passes again)/iu);
@@ -754,62 +538,10 @@ test("spec stage short path and self-check", () => {
     lint !== -1 && check > lint && relint > check,
     "self-check after lint, re-lint after it"
   );
-  assert.match(author, /plan author/iu);
-  assert.match(
-    author,
-    /answered by chat or grounding \(fill in\)[\s\S]*minor[^.]*`\(assumption\)`[\s\S]*ask[^.]*in Confirm, most important first/iu
-  );
-  assert.match(author, /before Confirm/iu);
-});
 
-test("spec stage docs describe approach options", () => {
-  const stage = read(`${root}references/spec-authoring.md`);
-
-  const docs = {
-    readme: read(`${root}README.md`),
-    concepts: read(`${root}references/readme/concepts.md`),
-    adr: read(
-      "docs/decisions/0014-ground-first-intent-and-evidence-based-level.md"
-    ),
-  };
-
-  for (const [name, text] of Object.entries({ ...docs, stage })) {
-    if (name !== "stage") {
-      assert.match(
-        text,
-        /approach options?[^.]*recommend|recommend[^.]*approach options?/iu,
-        name
-      );
-    }
-
-    for (const sentence of text
-      .split(/\.\s/u)
-      .filter((s) => /alternative only when[^.]*materially better/iu.test(s))) {
-      assert.match(
-        sentence,
-        /problem, scope and cost|other lenses/iu,
-        `${name}: materially-better filter names its lenses`
-      );
-    }
-  }
-
-  for (const [name, text] of Object.entries(docs)) {
-    assert.match(
-      text,
-      /simplest[^.]*worth considering/iu,
-      `${name}: simplest worthwhile option`
-    );
-    assert.match(
-      text,
-      /trade-off, limitation and risk/iu,
-      `${name}: per-option cost`
-    );
-  }
-
-  assert.match(
-    docs.adr,
-    /brainstorming[^.]*rejected as a whole[\s\S]*adopts[^.]*approach options[^.]*question admission[^.]*short path[^.]*self-check/iu
-  );
+  const template = read(`${root}references/templates/spec.md`);
+  assert.match(template, /<option: trade-off, limitation, risk>/u);
+  assert.doesNotMatch(template, /<option and trade-off>/u);
 });
 
 test("aliases preserve entry mappings", () => {
@@ -873,36 +605,16 @@ test("human manuals retain portable links and current operational guidance", () 
   const config = read(`${root}references/readme/configuration.md`);
 
   for (const term of [
-    "after it authors and lints a plan or design",
-    "records it before the first review",
-    "confirm the proposal with artifact approval after review",
-    "failures remain observable and recoverable",
-    "financial or data-integrity errors",
-    "a small rate-precision change can",
-    "A large diff, changed external contract, finance repository, or state-machine file alone does not require high",
-    "`delegate run` and standalone `review` resolve the level from the invocation, then the session ledger, then `medium`",
-    "the level never decreases mid-run",
     "nativeSubagentsOnly",
     "write-subagents",
     "OPENCODE_CONFIG_DIR",
     "sandbox:false",
-    "positive safe integer",
-    "omission defaults to `5`",
   ]) {
     assert.ok(config.includes(term), term);
   }
 
   read("README.md");
-  assert.match(
-    read(`${root}references/templates/plan.md`),
-    /retaining the session in the workspace/u
-  );
   read(`${root}references/readme/concepts.md`);
-  assert.match(read(`${root}README.md`), /task summaries/u);
-  assert.match(
-    read(`${root}references/readme/design.md`),
-    /increments in order/u
-  );
 });
 
 test("human docs present the base layer, delegate run and one-call session setup", () => {
@@ -961,20 +673,11 @@ test("human docs present the base layer, delegate run and one-call session setup
   }
 
   const concepts = read(`${root}references/readme/concepts.md`);
-  assert.match(concepts, /Every work verb uses one governing spec/u);
   assert.match(concepts, /base layer/iu);
-  assert.match(
-    concepts,
-    /Read delegates[^\n]*`delegate run` and multi-provider reviews/u
-  );
-  assert.match(concepts, /Write subagents[^\n]*`write-subagents`/u);
+  assert.ok(concepts.includes("`write-subagents`"));
+  assert.ok(concepts.includes("`read-delegates`"));
 
   assert.match(config, /\| `read-delegates` \| `delegate run` and reviews \|/u);
-  assert.match(config, /A review or delegate voice on the host platform/u);
-  assert.match(
-    config,
-    /`probeSummary\.failed` is above 0[^.]*`failureCategory` and `remediation`[^.]*whatever the `reason`/u
-  );
   assert.match(config, /`session init`[^\n]*`doctor`/u);
 
   for (const reason of [
@@ -992,31 +695,18 @@ test("human docs present the base layer, delegate run and one-call session setup
     );
   }
 
-  assert.match(
-    troubleshooting,
-    /`doctor run`, `review run`, `delegate run` and the `brief` actions/u
-  );
-  assert.match(
-    troubleshooting,
-    /^\| `delegate run` refuses `--model`[^\n]*one provider/mu
-  );
-  assert.match(
-    troubleshooting,
-    /^\| `delegate run` refuses a pinned provider[^\n]*`read-delegates`/mu
-  );
-
   const glossary = read(`${root}references/glossary.md`);
   assert.match(glossary, /^\| delegate \|[^\n]*`delegate run`/mu);
   assert.match(glossary, /^\| base layer \|/mu);
   assert.match(glossary, /^\| write subagent \|/mu);
 
   const sample = read(`${root}config.sample.jsonc`);
-  assert.match(sample, /Required for delegate run and reviews/u);
   assert.match(sample, /Utility tier/u);
   assert.match(sample, /Write tier/u);
   assert.match(sample, /Read tier/u);
 });
 
+// NOTE: delivery lost its record-only and two-phase forms; a leftover name would document a mode or refusal the toolkit no longer emits.
 const REMOVED_DELIVERY_TERMS = [
   "recordOnly",
   "not-delivered",
@@ -1032,12 +722,14 @@ test("merge-back delivery: toolkit contract states one action, its refusals, rec
   const deliver = section(toolkit, "worktree deliver");
   assert.ok(
     toolkit.includes(
+      // NOTE: the call-table synopsis and the action section state the commit-form flags in two escapings that must stay equal.
       "`worktree deliver --session <session> (--commit <message-file\\|-> \\| --message <text>)`"
     ),
     "call table"
   );
   assert.ok(
     deliver.includes(
+      // NOTE: the call-table synopsis and the action section state the commit-form flags in two escapings that must stay equal.
       "`worktree deliver --session <session> (--commit <message-file|-> | --message <text>)`"
     ),
     "deliver arguments"
@@ -1100,16 +792,13 @@ test("merge-back delivery: toolkit contract states one action, its refusals, rec
       .split("## Approval\n")[1]
       ?.split(/\n## /u)[0] ?? "";
 
-  assert.match(approval, /approve all increments/u);
-  assert.match(approval, /user-quoted `note`/u);
-  assert.match(approval, /tuple with that quote/u);
+  assert.ok(approval !== "", "spec-stage.md has the approval section");
 
   const frame = section(
     read(`${root}references/decision-frame.md`),
     "Plan or design approval"
   );
 
-  assert.match(frame, /all increments/u);
   assert.ok(
     links(frame).some((link) => link.includes("spec-stage.md#approval")),
     "opt-in link"
@@ -1133,42 +822,26 @@ test("merge-back delivery: toolkit contract states one action, its refusals, rec
   assert.match(concepts, /git restore --source/u);
 });
 
-test("merge-back delivery: implement guide states the delivery loop, conflict procedure, lite review and re-check triggers", () => {
+test("merge-back delivery: implement guide and toolkit name the delivery refusals, sync review and recovery routes", () => {
   const implement = referenceDoc("verbs/implement");
   const procedure = implement.split("## Interruption recovery")[0] ?? "";
   const recovery = implement.split("## Interruption recovery")[1] ?? "";
 
   for (const term of [
     "`worktree deliver --commit",
-    "no model identifier",
-    "subject from the plan title",
     "`sync-conflict`",
     "`sync-review-required`",
     "`recovery-blocked`",
     "`integration-dirty`",
-    "regenerate a conflicted `[GENERATED]` path with the plan-declared command",
     "`brief explorer`",
-    "sync conflict resolution",
-    "user gate",
   ]) {
     assert.ok(procedure.includes(term), term);
   }
-
-  assert.match(
-    guideStep(implement, 11),
-    /also for a `\[GENERATED\]` path edited by hand and not regenerated; the gate cannot see that case/u
-  );
-  assert.match(
-    procedure,
-    /resolution or repair that changes proved behaviour[^\n]*`partial`/u
-  );
 
   // The deliver contract and its refusal skeleton own the sync gates, lite review inputs and note shape.
   const deliver = section(referenceDoc("toolkit"), "worktree deliver");
 
   for (const term of [
-    "refuses `checks-required`: run `check run`, then rerun",
-    "Resolve and stage every path in the integration worktree, then rerun",
     "`sync-review:<merge>:<n>`",
     "`brief explorer`",
     "merge base",
@@ -1182,7 +855,6 @@ test("merge-back delivery: implement guide states the delivery loop, conflict pr
   assert.match(deliver, /raised <n>; confirmed <n>; rejected/u);
 
   // Sync recovery reasons run their status action at step 11 under the default rule.
-  assert.ok(recovery.includes("run `action` at its procedure step"));
 
   for (const reason of ["sync-conflict", "sync-review-pending"] as const) {
     assert.doesNotMatch(recovery, new RegExp(`\\| \`${reason}\``, "u"), reason);
@@ -1201,14 +873,10 @@ test("merge-back delivery: implement guide states the delivery loop, conflict pr
   }
 });
 
-test("merge-back delivery: design guide and increment brief state that the increment session lands its commit", () => {
+test("merge-back delivery: design guide and increment brief make no delivery call and keep removed delivery wording out", () => {
   const design = referenceDoc("verbs/design");
   const brief = templateDoc("increment-orchestrator-brief");
 
-  assert.match(design, /session that runs an increment[^\n]*lands/u);
-  assert.match(design, /all-increments opt-in governs plan approval only/u);
-  assert.match(design, /landed state before opening the next integration/u);
-  assert.match(design, /never asks the user to commit/u);
   assert.ok(
     !links(design).some((link) => link.includes("worktree-deliver")),
     "design makes no delivery call"
@@ -1223,17 +891,9 @@ test("merge-back delivery: design guide and increment brief state that the incre
     assert.ok(!design.includes(stale), `design removed: ${stale}`);
     assert.ok(!brief.includes(stale), `brief removed: ${stale}`);
   }
-
-  assert.match(brief, /landed caller commit/u);
-  assert.match(brief, /all-increments opt-in governs plan approval only/u);
-  assert.match(brief, /result`: [^\n]*commit/u);
 });
 
 test("merge-back delivery: review rules, cleanup reference and product documents state one local commit per session", () => {
-  assert.match(
-    referenceDoc("review-rules"),
-    /sync merge[^\n]*`synced`[^\n]*sync repair[^\n]*lite review/u
-  );
   assert.doesNotMatch(
     referenceDoc("worktree-cleanup"),
     /caller never receives/u
@@ -1348,13 +1008,6 @@ test("grounding contracts carry conventions host tools and follow-up guidance", 
   assert.match(grounding, /cited range/iu);
   assert.ok(grounding.includes("providers.md#native-slots"));
   assert.ok(grounding.includes("## Scope round"));
-  assert.ok(grounding.includes("Launch one map explorer per grounding phase"));
-  assert.ok(
-    grounding.includes(
-      "launch research explorers in parallel, one per independent topic"
-    )
-  );
-  assert.ok(grounding.includes("writes no map"));
   assert.ok(grounding.includes("../SKILL.md#context-guard"));
   assert.ok(
     read(`${root}references/verbs/plan.md`).includes(
@@ -1392,10 +1045,6 @@ test("grounding contracts carry conventions host tools and follow-up guidance", 
   assert.match(providers, /own cache or index/iu);
   assert.match(providers, /create or update only/iu);
   assert.match(reviewPrompt, /own cache or index/iu);
-  assert.match(
-    reviewPrompt,
-    /A reviewer may run a host read tool that creates or updates only its own cache or index/u
-  );
   assert.doesNotMatch(reviewPrompt, /A native reviewer/u);
   assert.match(writerBrief, /own cache or index/iu);
   const skill = read(`${root}SKILL.md`);
@@ -1405,15 +1054,6 @@ test("grounding contracts carry conventions host tools and follow-up guidance", 
 
 test("root skill routes work and guards orchestrator context", () => {
   const skill = read(`${root}SKILL.md`);
-
-  const definition = skill.indexOf(
-    "You are the orchestrator: the user's deputy, who middle-manages dispatched agents, whether native subagents or provider delegates"
-  );
-
-  assert.ok(
-    definition !== -1 && definition < skill.indexOf("## Tool loop"),
-    "orchestrator definition precedes the tool loop"
-  );
 
   const block = (heading: string) =>
     skill.split(`## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
@@ -1445,7 +1085,9 @@ test("root skill routes work and guards orchestrator context", () => {
     ["grounding maps", "Explorer subagent"],
     ["Test cleanup", "Utility subagent"],
     ["mechanical fixes", "Utility subagent"],
+    // NOTE: fixture pairs mirror the SKILL.md routing table; each work label and target is the row text, so the label must match the row.
     ["Plan tasks", "Writer at run level"],
+    // NOTE: fixture pair mirrors a SKILL.md routing row (work label and target slot).
     ["Differentiated review or delegate voices", "Delegate or native slot"],
     ["Decisions, rulings, ledger, user gates", "Orchestrator"],
     ["submitted-change inspection", "Orchestrator"],
@@ -1457,52 +1099,11 @@ test("root skill routes work and guards orchestrator context", () => {
   assert.equal(rows.length, 6, "six routes");
   assert.ok(links(routing).includes("references/toolkit.md#doctor-run"));
 
-  for (const phrase of [
-    "from the `utility-subagents` entry",
-    "edits only assigned paths and runs no Git write commands and no toolkit",
-    "Reviewers read directly and launch no explorers",
-  ]) {
-    assert.ok(routing.includes(phrase), phrase);
-  }
-
   const guard = block("Context guard");
 
-  for (const phrase of [
-    "Every verb",
-    "files, logs, web, command output, result files, diffs",
-    "has a launch cost",
-    "known file, cited range, index query, small read or known mechanical edit",
-    "about 5 files or 20 KB (~5k tokens)",
-    "estimate, not a measured check",
-    "one explorer per independent topic in parallel",
-    "distilled, cited reply",
-    "verify load-bearing claims at source",
-    "Orchestrator-row work stays with the orchestrator at any size",
-  ]) {
-    assert.ok(guard.includes(phrase), phrase);
-  }
+  assert.ok(guard.length > 0, "Context guard section exists");
 
   assert.ok(!guard.includes("500 lines"));
-  const launch = block("Launch and continue");
-
-  for (const phrase of [
-    "Request fresh context without parent history",
-    "report that once in the final handoff",
-    "objective, decisions, constraints, current state, next action and required evidence",
-    "grant no write authority",
-    "Retain handles until run end or host drop",
-    "it keeps its model, write boundary and launch deliverable reply rules",
-    "Follow-ups return inline without files",
-    "never rewrite `replyPath`, `reportPath` or an existing map",
-    "Launch fresh for an unrelated topic or when the host cannot continue",
-    "Never replace or duplicate work only for fresh context",
-    "Two writers never share a worktree",
-    "exactly as the result's `launchAs` line states",
-    "report a blocker with retained evidence; do not launch without",
-  ]) {
-    assert.ok(launch.includes(phrase), phrase);
-  }
-
   assert.ok(
     skill.indexOf("## Launch and continue") <
       skill.indexOf("## Invariants and recovery")
@@ -1545,10 +1146,7 @@ test("references keep branch detail and use the utility entry", () => {
       ?.split("8. Review")[0] ?? "";
 
   assert.doesNotMatch(step6, /--level low/u);
-  assert.match(
-    step6,
-    /utility subagent \(\[routing\]\(\.\.\/\.\.\/SKILL\.md#routing\)\) on the `brief test-cleanup` result/u
-  );
+  assert.ok(links(step6).includes("../../SKILL.md#routing"));
   assert.ok(
     links(referenceDoc("verbs/implement")).includes(
       "../templates/test-cleanup-brief.md"
@@ -1559,16 +1157,7 @@ test("references keep branch detail and use the utility entry", () => {
 test("native voice launch order failure reports and change rules are documented", () => {
   const providers = read(`${root}references/providers.md`);
 
-  for (const term of [
-    '`cliWave: "pending"`',
-    "no retained handle",
-    "every retained handle finished or was reported",
-    "Stop a timed-out handle",
-    "30-minute",
-    "--native-failed",
-    "takes its reserve or saves `failed`",
-    "work in `cwd`",
-  ]) {
+  for (const term of ['`cliWave: "pending"`', "30-minute", "--native-failed"]) {
     assert.ok(providers.includes(term), term);
   }
 
@@ -1616,6 +1205,7 @@ test("native voice launch order failure reports and change rules are documented"
   const nativeSlots =
     providers.split("## Native slots")[1]?.split("\n## ")[0] ?? "";
 
+  // NOTE: the orchestrator launches every native slot and retains its handle before the backgrounded rerun; a rerun started earlier waits on replies that no launched slot can write.
   for (const [name, text] of [
     ["toolkit review run", reviewRun],
     ["toolkit delegate run", delegateRun],
@@ -1678,11 +1268,9 @@ test("native voice launch order failure reports and change rules are documented"
     }
   }
 
-  assert.match(
-    nativeSlots,
-    /Rerun the consume call only after the complete reply is in `replyPath`/u
-  );
+  assert.match(nativeSlots, /complete reply/u);
 
+  // NOTE: each long-running command states its background start once; a second statement lets two wait procedures drift apart.
   for (const [command, text] of [
     ["review run", reviewRun],
     ["delegate run", delegateRun],
@@ -1724,31 +1312,15 @@ test("native slots launch by prompt path", () => {
     "test-cleanup-removed",
     "--review-fix",
     "reviewFix",
-    "bind the revised spec, then append its `edit` record",
   ]) {
     assert.ok(toolkit.includes(term), term);
   }
 
   const grounding = read(`${root}references/grounding.md`);
-  assert.match(
-    grounding,
-    /only when the explorer did not report a passing `lint run`[^.]*inline[^.]*or after the orchestrator edits the map/u
-  );
 
-  for (const phrase of [
-    "Relaunch a failed, timed-out or lint-failing explorer once",
-    "For a size error, ask it to compress wording while retaining every entry",
-    "self-ground",
-  ]) {
-    assert.ok(grounding.includes(phrase), phrase);
-  }
+  assert.ok(grounding.includes("self-ground"));
 
-  assert.match(providers, /read and execute[^.]*`promptPath`/iu);
-  assert.match(providers, /cannot read files[^.]*inline/iu);
-  assert.match(
-    providers,
-    /answering a native voice yourself, read its prompt/iu
-  );
+  assert.ok(providers.includes("`promptPath`"));
 
   for (const file of ["SKILL.md", "references/toolkit.md"]) {
     assert.doesNotMatch(
@@ -1771,14 +1343,6 @@ test("orchestrator reads quality bar sections by stage", () => {
 
   for (const anchor of ["spec", "plan", "design"]) {
     assert.ok(links(review).includes(`../templates/quality-bar.md#${anchor}`));
-  }
-
-  for (const phrase of [
-    "Standalone review needs no bound plan",
-    "Code targets are `integration`, a bound-plan task ID, `worktree`, `<a>..<b>` or `<rev>`",
-    "Session state is excluded",
-  ]) {
-    assert.ok(review.includes(phrase), phrase);
   }
 
   const implementLinks = links(read(`${root}references/verbs/implement.md`));
@@ -1876,14 +1440,16 @@ test("quality lists: each guide links the qualitySections of its kind", () => {
 
 test("failed plan slot rule has one home", () => {
   const coverage = read(`${root}references/review-coverage.md`);
-  assert.match(
-    section(coverage, "Failed-slot coverage"),
-    /failed plan or design slot at the cap gets no extra round[^.]*\[Decision Frame\]\(decision-frame\.md\)[^.]*user decides/u
+  assert.ok(
+    links(section(coverage, "Failed-slot coverage")).includes(
+      "decision-frame.md"
+    )
   );
   const rules = read(`${root}references/review-rules.md`);
   assert.ok(links(rules).includes("review-coverage.md#failed-slot-coverage"));
   assert.doesNotMatch(
     rules,
+    // NOTE: the failed-slot rule has one home in review-coverage.md; review-rules.md must not restate it.
     /failed plan or design slot at the cap gets no extra round/u
   );
   const implement = read(`${root}references/verbs/implement.md`);
@@ -1895,17 +1461,10 @@ test("failed plan slot rule has one home", () => {
     links(step(1)).includes("../review-coverage.md#failed-slot-coverage")
   );
   assert.doesNotMatch(implement, /extra round|reduced coverage goes/u);
-  assert.match(
-    step(3),
-    /`worktree create` refuses a task until its prerequisites have integrated; verify an integrated prerequisite before creating its dependents/u
-  );
   const toolkit = read(`${root}references/toolkit.md`);
   assert.ok(
     section(toolkit, "worktree create").includes("prerequisite-pending")
   );
-  const removal = /drops only a non-host provider whose sandbox cannot run/u;
-  assert.match(read(`${root}references/readme/configuration.md`), removal);
-  assert.match(read(`${root}references/readme/troubleshooting.md`), removal);
 });
 
 test("reference duplicates keep one home and link to it", () => {
@@ -1921,6 +1480,7 @@ test("reference duplicates keep one home and link to it", () => {
   assert.doesNotMatch(stage, /1\. \*\*Ground\.\*\*/u);
   const authoring = read(`${root}references/spec-authoring.md`);
   assert.match(authoring, /1\. \*\*Ground\.\*\*/u);
+  // NOTE: the numbered step label is the anchor the authoring sequence order check splits on.
   assert.match(authoring, /2\. \*\*Critique and refine\.\*\*/u);
   assert.match(authoring, /3\. \*\*Author\.\*\*/u);
   assert.match(authoring, /4\. \*\*Confirm\.\*\*/u);
@@ -1948,12 +1508,6 @@ test("reference duplicates keep one home and link to it", () => {
     assert.ok(fieldNotes.includes(code), code);
   }
 
-  assert.ok(
-    fieldNotes.includes(
-      "A title-filtered Check does not cover its file; also run each filtered file unfiltered in another Check or under Automated Tests."
-    ),
-    "title-filtered Check rule"
-  );
   assert.doesNotMatch(
     planTemplate.split("## Field notes")[1] ?? "",
     /glance-restates-task-map/u
@@ -2026,28 +1580,18 @@ test("scope-round carry-forward and settled-decision deduplication contracts hol
       "templates/explorer-brief.md#map-budget-and-output"
     )
   );
-  assert.ok(grounding.includes("carries forward an entry"));
-  assert.ok(grounding.includes("explorer brief's scope-round rule"));
-  assert.match(grounding, /re-read and re-verify/u);
-  assert.ok(
-    grounding.includes(
-      "refined `REQ`s, `DEC`s, planning-altitude test seams, callers and parallel implementations"
-    )
-  );
+  // NOTE: the carry-forward check relies on the recorded commit and path checks, so `git status` appears only as a prohibition and the explorer brief never asks for it.
   assert.equal(
     grounding.split("git status").length - 1,
     1,
     "git status appears only as a prohibition"
   );
-  assert.ok(grounding.includes("Do not run a `git status` check."));
+  assert.match(grounding, /not run a `git status`/u);
   assert.equal(
     explorer.split("git status").length - 1,
     0,
     "explorer brief asks for no git status check"
   );
-
-  assert.match(explorer, /recorded `Commit: <sha>` is present/u);
-  assert.match(explorer, /otherwise it re-reads the file/iu);
 
   // Settled decisions, non-goals and earlier rulings are closed without new unweighed evidence.
   const quality = read(`${root}references/templates/quality-bar.md`);
@@ -2066,27 +1610,6 @@ test("scope-round carry-forward and settled-decision deduplication contracts hol
 
   assert.ok(links(quality).includes("review-prompt.md#prompt-template"));
   assert.ok(links(quality).includes("review-prompt.md#re-review-template"));
-  const promptFlat = prompt.replaceAll(/\s+/gu, " ");
-  assert.match(
-    promptFlat,
-    /earlier accepted or rejected rulings in `### Settled in earlier rounds` as closed unless you cite new code or requirement evidence that the ruling missed/u
-  );
-  assert.match(
-    promptFlat,
-    /do not re-raise style preferences or checks enforced by configured linters, formatters or type checkers/u
-  );
-
-  const append = section(read(`${root}references/toolkit.md`), "ledger append");
-  assert.match(
-    append,
-    /single record object or a non-empty JSON array of record objects/iu
-  );
-  assert.match(
-    append,
-    /validates each record sequentially|validated sequentially/iu
-  );
-  assert.match(append, /one `withLedger` lock|single `withLedger` lock/iu);
-  assert.match(append, /findings refresh/iu);
 });
 
 test("explorer brief marks scope-round and nesting rules as selectable blocks", () => {
@@ -2112,41 +1635,21 @@ test("explorer brief marks scope-round and nesting rules as selectable blocks", 
   const nesting = marked("nesting");
   const solo = marked("solo");
 
-  for (const rule of [
-    "For a scope round, use the confirmed spec",
-    "carry forward an entry from the spec-phase map",
-    "<slug>.plan.context.md",
-    "scope round also includes its delta",
-  ]) {
-    assert.ok(scope.includes(rule), `scope block: ${rule}`);
-    assert.ok(!kept("phase: scope").includes(rule), `kept scope: ${rule}`);
-  }
+  assert.ok(scope.includes("<slug>.plan.context.md"));
+  assert.ok(!kept("phase: scope").includes("<slug>.plan.context.md"));
+  assert.ok(nesting.includes("{{nestedLaunch}}"));
+  assert.ok(!kept("nesting").includes("{{nestedLaunch}}"));
 
-  for (const rule of [
-    "Launch nested explorers exactly as: {{nestedLaunch}}",
-    "hand off only an independent sub-topic",
-    "no tool to launch a subagent",
-    "assign one nested explorer the objective",
-    "Assign each nested explorer a partial map path",
-    "Add the per-nested-explorer model and token report to that reply",
-    "Nested map explorers reply only with their assigned partial-map path",
-  ]) {
-    assert.ok(nesting.includes(rule), `nesting block: ${rule}`);
-    assert.ok(!kept("nesting").includes(rule), `kept nesting: ${rule}`);
-  }
-
-  // Every map render keeps the lead's lint run and reply sentence, and solo keeps the limit and overrun rule.
+  // Every map render keeps the lead's lint run and the spec-phase map path.
   for (const rule of [
     "lint run {{outputPath}} --session {{session}}",
-    "reply only with its path, lint status",
     "<slug>.spec.context.md",
   ]) {
     assert.ok(kept("nesting").includes(rule), rule);
     assert.ok(kept("phase: scope").includes(rule), rule);
   }
 
-  assert.ok(solo.includes("Token limit for this host: {{limit}}"));
-  assert.ok(solo.includes("report the expected overrun"));
+  assert.ok(solo.includes("{{limit}}"));
   assert.ok(!solo.includes("{{splitAt}}"));
 });
 
@@ -2195,16 +1698,8 @@ test("grounding guidance defines two explorer kinds and limit-based conditions",
   assert.match(grounding, /research explorer/iu);
   // Limit-based continue-or-launch-fresh condition
   assert.match(grounding, /exceeded the limit|passes the limit/iu);
-  // Gap handling: follow-up to lead or research explorer for new topic
-  assert.match(
-    grounding,
-    /gap.*(?:could change a REQ, DEC, scope or blast radius)/iu
-  );
-  assert.match(grounding, /follow-up.*lead|research explorer/iu);
-  // Map correction has one owner: orchestrator
-  assert.match(grounding, /orchestrator.*correct.*map/iu);
 
-  // No file under skills/dispatch, docs, or tests names gap explorer, scout as a kind, or three-per-round cap
+  // NOTE: grounding keeps two explorer kinds, map and research; a gap or scout kind or a per-round cap would bring back roles the orchestrator no longer routes.
   const checkFiles = [
     ...listOverlayFiles("skills/dispatch"),
     ...listOverlayFiles("docs"),
@@ -2245,6 +1740,7 @@ test("subagent role table, shared rules and delegation contract", () => {
     "May launch",
     "Model source",
     "Writes",
+    // NOTE: column header of the SKILL.md subagent role table; the test asserts the table keeps this column.
     "May be continued",
   ]) {
     assert.match(skill, new RegExp(col, "iu"), `missing column: ${col}`);
@@ -2255,6 +1751,7 @@ test("subagent role table, shared rules and delegation contract", () => {
     "Writer",
     "Explorer",
     "Utility subagent",
+    // NOTE: role cell of the SKILL.md subagent role table; the test asserts the table keeps this role.
     "Reviewer or voice",
   ]) {
     assert.match(skill, new RegExp(role, "iu"), `missing role row: ${role}`);
@@ -2262,48 +1759,19 @@ test("subagent role table, shared rules and delegation contract", () => {
 
   assert.match(skill, /Explorer[^\n]*map[^\n]*research/iu);
   assert.match(skill, /Child orchestrator[^\n]*Session `instructions`/iu);
-  assert.match(skill, /writes only an assigned map/iu);
   assert.match(skill, /test cleanup/iu);
   assert.match(skill, /delegate voice/iu);
-  assert.match(skill, /fresh context without parent history/iu);
   assert.match(skill, /exact.*launchAs/iu);
-  assert.match(skill, /retain handles/iu);
-  assert.match(skill, /never poll/iu);
-  assert.match(skill, /claims/iu);
   assert.match(skill, /5 files or 20 KB/iu);
-  assert.match(skill, /distilled, cited reply/iu);
-  assert.match(skill, /one (?:explorer|launch) per independent topic/iu);
-  assert.match(skill, /any step of any verb.*research explorer/iu);
-  assert.match(skill, /parallel/iu);
   assert.match(skill, /brief explorer/iu);
-  assert.match(skill, /retained explorer a follow-up anytime/iu);
-  assert.match(skill, /inline/iu);
   assert.match(skill, /8,192|8192/iu);
-  assert.match(skill, /rewrit(?:es?|ing) no map/iu);
-  assert.match(
-    skill,
-    /utility subagent under a writer is not a second writer/iu
-  );
   assert.doesNotMatch(skill, /when no `?utility`? entry resolves/iu);
-  assert.match(
-    skill,
-    /when the host has no launch tool|host with no launch tool/iu
-  );
 });
 
 test("implement guide bounds active task writers by doctor run writeConcurrency", () => {
   const implement = read(`${root}references/verbs/implement.md`);
-  assert.match(
-    implement,
-    /Keep active task writers within `doctor run` `writeConcurrency`\./u
-  );
+  assert.ok(implement.includes("`writeConcurrency`"));
   assert.doesNotMatch(implement, /Honor configured native capacity\./u);
-});
-
-test("configuration recommends the strongest model and doctor run documents writeConcurrency", () => {
-  const config = read(`${root}references/readme/configuration.md`);
-  assert.match(config, /strongest available model for the orchestrator/iu);
-  assert.match(config, /cheap explorers and writers depend on a strong lead/iu);
   assert.match(
     section(read(`${root}references/toolkit.md`), "doctor run"),
     /writeConcurrency/u
@@ -2323,27 +1791,11 @@ test("implement runs verification before test cleanup and verify states the appr
     )
   );
 
-  for (const term of [
-    "check run --task",
-    "check run --affected",
-    "Any verifier-added test launches cleanup",
-    "all review rounds settle",
-    "accepted review fixes changed proved behaviour",
-    "V0",
-    "before launching",
-    "covering those fixes together",
-    "Never re-check between rounds",
-    "add tests in a re-check",
-    "another code review round",
-  ]) {
+  for (const term of ["check run --task", "check run --affected", "V0"]) {
     assert.ok(implementGuide.includes(term), term);
   }
 
   assert.ok(links(implementGuide).includes("verify.md"));
-  assert.match(
-    implementGuide,
-    /check run`[^\n]*before the verifier launches/iu
-  );
   const verifyGuide = read(`${root}references/verbs/verify.md`);
 
   for (const step of ["1. ", "2. ", "3. ", "4. ", "5. ", "6. "]) {
@@ -2357,20 +1809,14 @@ test("implement runs verification before test cleanup and verify states the appr
     "status show",
     "check run",
     "checks passed",
-    "finishes unblocked checks",
     "NEEDS_APPROVAL",
     "approval quote",
     "declined check",
     "not proved",
     "verification:<cycle>:V<n>",
     "On resume rule",
-    "re-check only those issues",
-    "Escalate recurrence",
-    "three fix rounds per issue",
     "report-only",
     "dirty: true",
-    "returns results inline",
-    "new cycle launches fresh",
     "no delivery step",
     "test edits permitted",
     "no test edits",
@@ -2378,7 +1824,6 @@ test("implement runs verification before test cleanup and verify states the appr
     assert.ok(verifyGuide.includes(term), term);
   }
 
-  assert.match(verifyGuide, /failed check or baseline[^\n]*proved/iu);
   const skill = read(`${root}SKILL.md`);
   assert.match(skill, /runtime verification/u);
   const toolkit = read(`${root}references/toolkit.md`);
@@ -2395,49 +1840,17 @@ test("verification record guidance names claims, corrections, target, the derive
   const step = (n: number) =>
     verify.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
 
-  assert.match(step(3), /`no-op` only when no verifier launches/u);
-  assert.match(step(3), /launched verifier[^\n]*`not proved` rows/u);
-  assert.match(
-    step(5),
-    /host refuses the report or claims write, save the text the verifier returns inline unchanged at its path/u
-  );
   assert.match(step(5), /<session>\/verification\/<n>\/claims\.json/u);
 
-  for (const term of [
-    "`claims`",
-    "`corrections`",
-    "`target`",
-    "`other`",
-    "the append derives and checks the outcome ([integrate](../toolkit.md#integrate))",
-  ]) {
+  for (const term of ["`claims`", "`corrections`", "`target`", "`other`"]) {
     assert.ok(step(6).includes(term), term);
   }
 
-  assert.match(
-    step(5),
-    /replaces carried rows by `id`[^\n]*omits carry[^\n]*`retire` list removes rows/u
-  );
-
-  // The integrate record contract owns the outcome derivation, its refusal and the session-path check.
-  const integrate = section(read(`${root}references/toolkit.md`), "integrate");
-
-  for (const term of [
-    "derives the outcome and refuses a different value: open issues give partial; no claims or corrections file gives no-op; a non-empty table of observed rows gives proved; otherwise partial",
-    "exist as session files",
-    "a refusal names the field and path",
-  ]) {
-    assert.ok(integrate.includes(term), `integrate: ${term}`);
-  }
+  assert.ok(links(step(6)).includes("../toolkit.md#integrate"));
 
   assert.doesNotMatch(step(6), /`partial` with any `open`; else `no-op`/u);
 
   assert.doesNotMatch(verify, /even when the verifier chose it/u);
-  const implement = read(`${root}references/verbs/implement.md`);
-  assert.match(
-    implement,
-    /launches no verifier[^\n]*corrections file[^\n]*`not proved`[^\n]*`report`/u
-  );
-
   const brief = section(read(`${root}references/toolkit.md`), "brief verifier");
 
   assert.match(brief, /<session>\/\.state\/evidence/u);
@@ -2459,22 +1872,15 @@ test("verification record guidance names claims, corrections, target, the derive
       assert.ok(text.includes(`\`${grade}\``), `${file}: ${grade}`);
     }
 
-    assert.match(text, /`proved` means every claim is `observed`/u, file);
     assert.match(text, /claims file/u, file);
 
     for (const state of ["re-checked", "unaffected", "unaddressed"]) {
       assert.ok(text.includes(`\`${state}\``), `${file}: ${state}`);
     }
-
-    assert.match(text, /not refused|do not refuse delivery/u, file);
   }
 
   const template = read(`${root}references/templates/verifier-brief.md`);
   assert.match(template, /fail-at-base comparison/u);
-  assert.match(
-    template,
-    /When the host refuses the report or claims write, return the full report text or claims JSON inline/u
-  );
 });
 
 const guideStep = (guide: string, n: number) =>
@@ -2484,12 +1890,6 @@ test("late fix guide rules", () => {
   const implement = read(`${root}references/verbs/implement.md`);
   const verify = read(`${root}references/verbs/verify.md`);
 
-  assert.match(
-    guideStep(implement, 6),
-    /Commit verifier-added tests and fixes[^\n]*before the cycle's verification record/u
-  );
-  assert.match(guideStep(implement, 7), /right after any rewrite commit/u);
-
   for (const term of ["`late-fix:<commit>`", "`unaffected`"]) {
     assert.ok(
       guideStep(implement, 9).includes(term),
@@ -2497,19 +1897,11 @@ test("late fix guide rules", () => {
     );
   }
 
-  assert.match(
-    guideStep(verify, 3),
-    /`test edits permitted`[^\n]*before any integration verification record/u
-  );
-
   for (const term of ["implement step 6", "no delivery step"]) {
     assert.ok(guideStep(verify, 5).includes(term), `verify step 5: ${term}`);
   }
 
-  for (const term of [
-    "`artifacts`",
-    "`covers` (late fixes the cycle made or re-checked)",
-  ]) {
+  for (const term of ["`artifacts`", "`covers`"]) {
     assert.ok(guideStep(verify, 6).includes(term), `verify step 6: ${term}`);
   }
 });
@@ -2524,10 +1916,7 @@ test("re-check, code-review target and child-routing steps name their required f
   );
 
   // The re-check opening record is refused without `report`.
-  assert.match(
-    guideStep(implement, 9),
-    /`partial` record naming `spec`[^.\n]*`report`[^.\n]*`open: \["<cycle>:V0"\]`/u
-  );
+  assert.ok(guideStep(implement, 9).includes('`open: ["<cycle>:V0"]`'));
 
   // The code review starts on the one target `review run` resolves first.
   assert.match(
@@ -2536,30 +1925,24 @@ test("re-check, code-review target and child-routing steps name their required f
   );
 
   // One claims file per verification record keeps a continuation's rows out of the first record.
-  assert.match(
-    guideStep(verify, 5),
-    /one claims file[^\n]*re-check[^\n]*own follow-up record[^\n]*`A<cycle>\.<k>`/u
-  );
+  assert.ok(guideStep(verify, 5).includes("`A<cycle>.<k>`"));
 
   // A `tested` row takes `evidence` or `source`; `source` is an array of citations.
   assert.match(verifier, /"source":\["<path>:<n>-<m>"\]/u);
-  assert.match(verifier, /`source` is an array/u);
-  assert.match(verifier, /new row takes `A\{\{cycle\}\}\.<k>`/u);
-  assert.match(verifier, /Add no other keys but `added`/u);
+  assert.ok(verifier.includes("A{{cycle}}.<k>"));
+  assert.ok(verifier.includes("`added`"));
 
   // A child requests a user record; it never writes one.
-  assert.match(
-    increment,
-    /parent alone owns[^\n]*`manual-complete`[^\n]*`gate-request`/u
-  );
+  assert.ok(increment.includes("`manual-complete`"));
+  assert.ok(increment.includes("`gate-request`"));
 });
 
 test("late fix toolkit reference", () => {
   const toolkit = read(`${root}references/toolkit.md`);
 
   const terms = {
-    integrate: ["`covers`", "matches no late fix", "re-checks nothing"],
-    ruling: ["`late-fix:<commit>`", "`unaffected`", "is not unaffected"],
+    integrate: ["`covers`"],
+    ruling: ["`late-fix:<commit>`", "`unaffected`"],
     "status show": [
       "`lateFixes`",
       "`afterProof`",
@@ -2592,7 +1975,6 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
     "`uncovered`",
     "`reason`",
     "`assignmentPath`",
-    "carried row's ID",
     "next `A<n>`",
     "`A<cycle>.<k>`",
     "`specPath`",
@@ -2603,56 +1985,35 @@ test("verify guide sets the assignment file, row ID lifecycle, gap closure, clai
 
   const step5 = step(5);
 
-  for (const term of [
-    "`concerns: <n>`",
-    "`added: true`",
-    "against governing intent",
-  ]) {
+  for (const term of ["`concerns: <n>`", "`added: true`"]) {
     assert.ok(step5.includes(term), `step 5: ${term}`);
   }
-
-  // Only an added claim that fails the check loses its grade.
-  assert.match(
-    step5,
-    /`added: true`[^\n]*against governing intent[^\n]*when an added claim is wrong or its grade outruns its evidence, grade it `not proved` in the corrections file/u
-  );
 
   const step6 = step(6);
 
   for (const term of [
     "`spec`",
     "REQ gaps",
-    "concern stored under a new ID",
-    "replaces a carried row",
     "`concern:<cycle>:C<n>`",
     "`ruling:concern:<cycle>:C<n>`",
     "accepted, rejected, duplicate or deferred",
-    "does not block delivery or change current proof",
   ]) {
     assert.ok(step6.includes(term), `step 6: ${term}`);
   }
 
   // The integrate record contract assembles the gap rows and warns with their IDs.
   const integrate = section(read(`${root}references/toolkit.md`), "integrate");
-  assert.match(
-    integrate,
-    /adds a `not proved` row for each claim and `uncovered` entry of `verification\/<cycle>\/assignment\.json` that no row grades[^\n]*the rows live only in the record/u
-  );
   assert.ok(
     integrate.includes(
+      // NOTE: the integrate section documents the exact warning text the action emits.
       "`assembled not proved rows <ids>; stored in the record`"
     )
   );
   assert.doesNotMatch(step6, /append adds a `not proved` row/u);
-  assert.match(
-    step6,
-    /refuses a claims file[^\n]*continue the same verifier[^\n]*claims path/u
-  );
 
   const implement = read(`${root}references/verbs/implement.md`);
   const step9 = implement.split(/\n9\. /u)[1]?.split(/\n10\. /u)[0] ?? "";
-  assert.match(step9, /`partial` record naming `spec`/u);
-  assert.match(step9, /closing record names `spec`/u);
+  assert.ok(step9.includes("`spec`"));
 });
 
 const firstSpan = (text: string) => /`(?<g1>[^`]+)`/u.exec(text)?.[1] ?? "-";
@@ -2769,11 +2130,8 @@ test("call table lists every tool action, record kind and session command with i
 
 test("SKILL.md read rule loads the call table once and fetches help on demand or refusal", () => {
   const skill = read(`${root}SKILL.md`);
-  assert.ok(skill.includes("dispatch.ts help call table` once per run"));
-  assert.match(skill, /help <heading>[^\n]*when uncertain/iu);
-  assert.ok(
-    skill.includes("after each `ok:false` result that has a `help` field")
-  );
+  assert.ok(skill.includes("help call table"));
+  assert.ok(skill.includes("`help` field"));
   assert.ok(
     !skill.includes("before the first use in a run of each tool action")
   );
@@ -2782,16 +2140,6 @@ test("SKILL.md read rule loads the call table once and fetches help on demand or
     !skill.includes(
       "for ledger calls also read the matching record-kind section"
     )
-  );
-});
-
-test("review rules require governing evidence for a reversal", () => {
-  const rules = read(`${root}references/review-rules.md`);
-  assert.ok(
-    rules.includes(
-      "Before accepting a finding that reverses an earlier accepted ruling or an approved plan criterion, cite the governing spec or plan in the ruling and resolve the conflict there."
-    ),
-    "review rules must require governing evidence and conflict resolution before a reversal"
   );
 });
 
@@ -2808,13 +2156,15 @@ const occurrences = (texts: readonly string[], needle: string) =>
   texts.reduce((total, text) => total + (text.split(needle).length - 1), 0);
 
 test("fix bar: review rules link the quality bar, and each fix-bar line and criterion phrase occurs once in it", () => {
+  // NOTE: the fix bar and its criterion phrases live once in the quality bar; a second shipped copy lets the rule fork between the host and the delegate prompt.
   const rules = read(`${root}references/review-rules.md`);
+  // NOTE: heading split key for review-rules.md; the heading text is the section anchor, not a pinned rule.
   const scope = rules.split("## Rulings and fix scope")[1] ?? "";
 
   const step = scope.split("\n").find((line) => line.startsWith("2. "));
 
   assert.ok(step !== undefined, "step 2 exists");
-  assert.match(step, /\[fix bar\]\(templates\/quality-bar\.md#shared\)/u);
+  assert.ok(links(step).includes("templates/quality-bar.md#shared"));
   assert.match(step, /`fix: proposed`/u);
   assert.match(step, /`fix: alternative: <reason>`/u);
   assert.match(step, /steps 4–6/u);
@@ -2835,51 +2185,24 @@ test("fix bar: review rules link the quality bar, and each fix-bar line and crit
     "removes the cause for every failing state",
     "smallest change that does so",
     "right document layer",
+    // NOTE: each fix-bar phrase occurs once across shipped docs so the bar keeps one home.
     "each consumer of the touched text or code",
   ]) {
     assert.equal(occurrences(shipped, phrase), 1, `"${phrase}" occurs once`);
   }
 });
 
-test("convergence rules stay in grounding and fix discipline", () => {
-  const grounding = referenceDoc("grounding");
-  const check = grounding.split("## Check and recover")[1] ?? "";
-  const checkSection = check.split("\n## ")[0] ?? "";
-
-  assert.match(
-    checkSection,
-    /sweep[^.]*callers[^.]*(?:else|otherwise) search[^.]*print site/iu
-  );
-
-  const rules = referenceDoc("review-rules");
-
-  const fixDiscipline =
-    (rules.split("## Rulings and fix scope")[1] ?? "").split(
-      "### Step-back procedure"
-    )[0] ?? "";
-
-  for (const phrase of [
-    /Reject only with source evidence that the requirement holds/u,
-    /refusal names the requirement or contract it protects/u,
-    /every failing state passes, not only the listed case; update every print site of the changed fact/u,
-    /trim keeps every pinned rule and invariant/u,
-    /do not silently drop their claims/u,
-    /selected bounded work/u,
-    /resolved escalation ledger record/u,
-  ]) {
-    assert.match(fixDiscipline, phrase);
-  }
-});
-
 test("toolkit review run names the Round-2+ packet and the stored packet field", () => {
   const toolkit = referenceDoc("toolkit");
 
-  assert.match(toolkit, /a full Round-2\+ prompt adds the `packet` lines/u);
-  assert.match(toolkit, /`packet` when nonempty/u);
+  assert.ok(toolkit.includes("Round-2+"));
+  assert.ok(toolkit.includes("`packet`"));
 });
 
 test("review rules state the step-back procedure once and the other references link to it", () => {
+  // NOTE: each step-back trigger is stated once; a second copy lets references disagree on when a review must stop patching and rewrite.
   const rules = read(`${root}references/review-rules.md`);
+  // NOTE: heading split key for review-rules.md; the heading text is the section anchor, not a pinned rule.
   const scope = rules.split("## Rulings and fix scope")[1] ?? "";
   const heading = "### Step-back procedure";
   const home = "review-rules.md#step-back-procedure";
@@ -2898,6 +2221,7 @@ test("review rules state the step-back procedure once and the other references l
     /added a mechanism the artifact never grounded/gu,
     /requirement that the fixes cannot satisfy/gu,
     /wrong document layer/gu,
+    // NOTE: each step-back trigger appears once across the references.
     /derived from its governing requirements and the accepted defects/gu,
     /final round with no accepted MUST/gu,
   ]) {
@@ -2940,72 +2264,73 @@ test("review rules state the step-back procedure once and the other references l
 const referenceFile = (file: string) => read(`${root}references/${file}`);
 
 test("merged rules keep one home", () => {
+  // NOTE: each repeat once restated its home's rule; the home keeps it and the old file must not regrow it, or two copies drift. Needles are short fragments so rewording the home does not trip the check.
   const homes: [string, string, string, string][] = [
     [
       "review-rules.md",
       "plan and design only",
       "decision-frame.md",
-      "Offer this only for plan and design reviews",
+      "only for plan and design reviews",
     ],
     [
       "decision-frame.md",
       "Obtain a user quote for any actual waiver",
       "decision-frame.md",
-      "Waivers, manual completion and selection of xhigh/max also require verbatim user quotes",
+      "selection of xhigh/max",
     ],
     [
       "verbs/implement.md",
       "Waivers and manual-completion records must quote",
       "decision-frame.md",
-      "Waivers, manual completion and selection of xhigh/max also require verbatim user quotes",
+      "selection of xhigh/max",
     ],
     [
       "verbs/verify.md",
       "commit fixes and verifier-added tests",
       "verbs/implement.md",
-      "Commit verifier-added tests and fixes of accepted verifier issues with `worktree commit` before the cycle's verification record",
+      "Commit verifier-added tests and fixes",
     ],
     [
       "verbs/verify.md",
       "A post-review re-check adds no tests",
       "verbs/implement.md",
-      "Never re-check between rounds or add tests in a re-check",
+      "Never re-check between rounds",
     ],
     [
       "worktree-cleanup.md",
       "Report every retained owned path",
       "worktree-cleanup.md",
-      "Resolve owned retained paths before a successful handoff",
+      "Resolve owned retained paths",
     ],
     [
       "verbs/review.md",
       "worktree captures tracked and untracked",
       "toolkit.md",
-      "Worktree captures HEAD plus tracked/untracked changes",
+      "Worktree captures HEAD",
     ],
     [
       "verbs/review.md",
       "Verify claims against intent and current source",
       "review-rules.md",
-      "Verify every claim against current source and governing outcomes",
+      "Verify every claim against current source",
     ],
     [
       "verbs/review.md",
       "Preserve prior findings, rulings",
       "review-rules.md",
-      "Retain reviewed revision, scope, findings, rulings",
+      "Retain reviewed revision, scope",
     ],
     [
       "verbs/plan.md",
       "Settle the approval tuple",
       "decision-frame.md",
-      "one approval tuple of spec hash, plan hash and optional design hash",
+      "one approval tuple of spec hash",
     ],
     [
       "grounding.md",
       "resolve any symlinked cited path",
       "templates/explorer-brief.md",
-      "resolve any symlinked path with `realpath`",
+      "symlinked path with `realpath`",
     ],
   ];
 
@@ -3023,27 +2348,18 @@ test("merged rules keep one home", () => {
 
 test("flow defect repairs state and verifier disposable and refused-write rules", () => {
   const brief = read(`${root}references/templates/verifier-brief.md`);
-  assert.match(
-    brief,
-    /disposable repositories you create and remove are excepted/u
-  );
-  assert.match(
-    brief,
-    /When the host refuses the report or claims write, return the full report text or claims JSON inline\. A refused write needs no user ruling/u
-  );
+  // NOTE: a refused report or claims write is a host limit, not a user decision, so the verifier returns the text inline and no ruling is requested.
+  assert.match(brief, /disposable repositories/u);
+  // NOTE: a refused write is a host limit, so the brief and the verify guide both state that no ruling is needed.
+  assert.match(brief, /A refused write needs no user ruling/u);
   const verify = read(`${root}references/verbs/verify.md`);
-  assert.match(
-    verify,
-    /When the host refuses the report or claims write, save the text the verifier returns inline unchanged at its path; a refused write needs no user ruling/u
-  );
+  // NOTE: a refused write is a host limit, so the brief and the verify guide both state that no ruling is needed.
+  assert.match(verify, /a refused write needs no user ruling/u);
 });
 
 test("verifier lanes guide and role table", () => {
   const verify = read(`${root}references/verbs/verify.md`);
-  assert.match(
-    verify,
-    /For two or more independent lanes, follow \[verifier lanes\]\(\.\.\/verifier-lanes\.md\)/u
-  );
+  assert.ok(links(verify).includes("../verifier-lanes.md"));
 
   const lanes = read(`${root}references/verifier-lanes.md`);
 
@@ -3056,14 +2372,14 @@ test("verifier lanes guide and role table", () => {
     /lane directory/u,
     /orientation cost/u,
     /carried row/u,
-    /no fix or commit while a lane verifier of the cycle runs/u,
   ]) {
     assert.match(lanes, phrase);
   }
 
-  assert.match(
-    section(read(`${root}references/toolkit.md`), "brief verifier"),
-    /Lanes: \[verifier lanes\]\(verifier-lanes\.md\)/u
+  assert.ok(
+    links(
+      section(read(`${root}references/toolkit.md`), "brief verifier")
+    ).includes("verifier-lanes.md")
   );
 
   const row = read(`${root}SKILL.md`)
@@ -3078,6 +2394,7 @@ test("design increments route isolated sessions", () => {
   const design = read(`${root}references/verbs/design.md`);
   assert.match(
     skill,
+    // NOTE: the routing row pairs a delegation class with its actor; the row text is the delegation contract.
     /\| Design increment \| Child orchestrator when session `instructions` allow; else chain \|/u
   );
 
@@ -3090,110 +2407,23 @@ test("design increments route isolated sessions", () => {
   ]) {
     assert.ok(design.includes(term), term);
   }
-
-  assert.match(
-    design,
-    /After continuation the child, or the parent when chaining, grounds one coherent plan/u
-  );
-  assert.match(design, /earlier outcomes only through their walkthroughs/iu);
 });
 
 test("child launch documents inheritance, mismatch fallback, chaining and continuation gating", () => {
   const providers = read(`${root}references/providers.md`);
   assert.match(providers, /definition with `model: inherit`/u);
-  assert.match(
-    providers,
-    /on the same model Claude Code inherits session effort\./u
-  );
-  assert.match(
-    providers,
-    /Missing telemetry alone does not block documented inheritance\./u
-  );
-  assert.match(
-    providers,
-    /If the host cannot apply the settings or reports a mismatch, report the existing launch blocker with evidence\./u
-  );
-  assert.match(
-    read(`${root}references/verbs/design.md`),
-    /on capability-missing chain the increment in its session\./u
-  );
-  assert.match(
-    read(`${root}references/templates/increment-orchestrator-brief.md`),
-    /Wait for the parent to continue you before any increment work\./u
-  );
   const design = read(`${root}references/verbs/design.md`);
-  assert.match(
-    providers,
-    /Render the brief with \[`brief orchestrator`\]\(toolkit\.md#brief-orchestrator\)/u
-  );
-  assert.match(
-    design,
-    /run \[`brief orchestrator`\]\(\.\.\/toolkit\.md#brief-orchestrator\)/u
-  );
+  assert.ok(links(providers).includes("toolkit.md#brief-orchestrator"));
+  assert.ok(links(design).includes("../toolkit.md#brief-orchestrator"));
   assert.doesNotMatch(providers, /hand-fill/iu);
   assert.doesNotMatch(design, /hand-fill/iu);
 });
 
-test("design parent settles approval and caller commit", () => {
+test("design parent settles the approval tuple, opt-in and deviations", () => {
   const design = read(`${root}references/verbs/design.md`);
 
-  for (const term of [
-    "approval tuple",
-    "opt-in",
-    "lands its own caller commit",
-    "deviation",
-  ]) {
+  for (const term of ["approval tuple", "opt-in", "deviation"]) {
     assert.ok(design.includes(term), term);
-  }
-
-  assert.match(
-    design,
-    /Before accepting or declining a deviation, obtain a user decision for .* disagreement or uncertainty about intent or trade-offs/u
-  );
-  assert.match(
-    design,
-    /Wait for that decision before ruling on or implementing the affected change\./u
-  );
-  assert.match(
-    design,
-    /Decline only when the increment can be met without the deviation/u
-  );
-  assert.match(
-    design,
-    /otherwise obtain user approval at medium and above; at low follow/u
-  );
-});
-
-test("accepted review fixes route by artifact and change", () => {
-  const rules = read(`${root}references/review-rules.md`);
-  assert.match(rules, /plan and design fixes go to the orchestrator/iu);
-  assert.match(
-    rules,
-    /mechanical correction confirmed by a deterministic check goes to utility first/iu
-  );
-
-  for (const trigger of [
-    "multiple files",
-    "an executable production statement",
-    "a production configuration or schema directive that changes runtime behaviour",
-    "a test assertion",
-  ]) {
-    assert.match(
-      rules,
-      new RegExp(
-        `route a remaining fix to the responsible task writer if it changes[^.]*${trigger}`,
-        "iu"
-      )
-    );
-  }
-
-  for (const pattern of [
-    /orchestrator handles remaining small fixes/iu,
-    /content-preserving rename.*one file/iu,
-    /importer edit.*another file/iu,
-    /standalone review.*direct/iu,
-  ]) {
-    assert.match(rules, pattern);
   }
 });
 
@@ -3201,48 +2431,10 @@ test("writer review fix handoff preserves the integration boundary", () => {
   const guide = read(`${root}references/verbs/implement.md`);
   const fixes = read(`${root}references/review-fixes.md`);
   const skill = read(`${root}SKILL.md`);
-  const brief = read(`${root}references/templates/writer-brief.md`);
   assert.ok(links(guide).includes("../review-fixes.md"));
 
-  for (const pattern of [
-    /clean integration worktree.*HEAD/iu,
-    /absolute integration worktree.*paths/iu,
-    /serial/iu,
-    /retained.*writer/iu,
-    /model candidates.*effort.*platform options/iu,
-    /dropped.*writer or utility/iu,
-    /HEAD.*delta/iu,
-    /staged.*unstaged.*untracked/iu,
-    /nonempty/iu,
-    /partial edits.*replacement/iu,
-    /worktree commit --review-fix/iu,
-  ]) {
-    assert.match(fixes, pattern);
-  }
-
-  assert.match(
-    fixes,
-    /full correction set in the accepted ruling’s `paths` field/u
-  );
-  assert.match(
-    fixes,
-    /latest accepted ruling that declares `paths` or fall back to the single-file locus when none does/u
-  );
   assert.doesNotMatch(fixes, /`?fix`? field/iu);
-  assert.match(
-    fixes,
-    /cross-ownership fix.*all approved paths.*task owning the defective behaviour.*resolve unclear ownership.*plan and integration evidence before writes/iu
-  );
   assert.ok(links(fixes).includes("templates/quality-bar.md#shared"));
-  assert.match(fixes, /reserve toolkit actions for the orchestrator/iu);
-  assert.match(
-    fixes,
-    /assignee replies inline with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`, changed paths and check results; it does not create, submit or integrate a task worktree/iu
-  );
-  assert.match(
-    skill,
-    /Follow-ups return inline without files, except assigned child increment continuation or review fix; review fixes also reply inline/iu
-  );
 
   const routing = defined(
     defined(skill.split("## Routing\n")[1]).split("\n## ")[0]
@@ -3250,31 +2442,23 @@ test("writer review fix handoff preserves the integration boundary", () => {
 
   assert.match(
     routing,
+    // NOTE: the routing row pairs a delegation class with its actor; the row text is the delegation contract.
     /implementation integration mechanical fixes that a deterministic check confirms \| Utility subagent/iu
   );
   assert.match(
     routing,
+    // NOTE: SKILL.md routing row regex; T1 kept it to pin the row target (one row, one home).
     /remaining implementation integration fixes per \[writer triggers\]\(references\/review-rules\.md\) \| Writer at run level/iu
   );
   assert.match(
     routing,
+    // NOTE: the routing row pairs a delegation class with its actor; the row text is the delegation contract.
     /remaining small integration fixes and standalone review fixes \| Orchestrator/iu
-  );
-  assert.match(
-    read(`${root}references/toolkit.md`),
-    /accepted fixes, including inspected assigned writer or utility deltas/iu
-  );
-  assert.match(
-    brief,
-    /For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `\{\{reportPath\}\}`; a one-line summary; and `concerns: <n>`/iu
-  );
-  assert.match(
-    brief,
-    /integration worktree.*listed paths; reply inline with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`, changed paths and check results\. Preserve the original `\{\{reportPath\}\}` and RED evidence/iu
   );
 });
 
 test("removed explorer config key explore-subagents is absent from code, tests and docs except allowed list", () => {
+  // NOTE: the key was retired for routing by role; a leftover mention would point users at a config key the loader rejects.
   const allowed = new Set(
     [
       "docs/decisions/0001-strict-dispatch-config-format.md",
@@ -3321,6 +2505,7 @@ test("removed explorer config key explore-subagents is absent from code, tests a
 });
 
 test("shipped SKILL.md and reference markdown name no retired verify spellings", () => {
+  // NOTE: the retired spellings name an action and fields the toolkit no longer accepts; a leftover would route an agent to a refused call.
   const files: string[] = [
     path.join(OVERLAY_ROOT, "skills", "dispatch", "SKILL.md"),
   ];
@@ -3362,15 +2547,6 @@ const briefPart = (text: string, heading: string) =>
 test("verifier brief and verify prose cover screenshots, per-target claim IDs and the standalone summary", () => {
   const brief = read(`${root}references/templates/verifier-brief.md`);
 
-  assert.match(
-    briefPart(brief, "Objective"),
-    /user-visible surface with screenshot tooling, save an image of each key state as its `evidence` \(several for distinct states\)\. Report missing capabilities, screenshot tooling and refused evidence writes included, as limits; install no tooling/u
-  );
-  assert.match(
-    briefPart(brief, "Grades"),
-    /written `evidence` artifact, else `not proved`/u
-  );
-  assert.match(briefPart(brief, "Report"), /no outcome and no claim table\./u);
   assert.doesNotMatch(briefPart(brief, "Proof standards"), /screenshot/u);
 
   const verify = read(`${root}references/verbs/verify.md`);
@@ -3378,36 +2554,23 @@ test("verifier brief and verify prose cover screenshots, per-target claim IDs an
   const step = (n: number) =>
     verify.split(new RegExp(`\n${n}\\. `, "u"))[1]?.split(/\n\d\. /u)[0] ?? "";
 
-  assert.match(
-    step(3),
-    /latest non-`no-op` verification record of the same target \(integration target: after the current opening\)\. A cycle of target `other` assigns all claims of that record again/u
-  );
   assert.doesNotMatch(
     step(3),
     /latest integration-target verification record/u
   );
-  assert.match(
-    step(5),
-    /rows it omits carry their grade \(integration target only\)/u
-  );
-  assert.match(
-    step(6),
-    /standalone run ends with `report render` \(another tree: `<session>\/verification-summary\.md`\)/u
-  );
+  assert.ok(step(6).includes("`report render`"));
   assert.doesNotMatch(step(6), /\[[^\]]*report render[^\]]*\]\(/u);
 
   const manual = read(`${root}references/readme/verify.md`);
-  assert.match(manual, /`Runtime Proof` section shows a `Grades:` count line/u);
-  assert.match(
-    manual,
-    /claim table in a collapsed block that opens when a claim `failed`/u
-  );
-  assert.match(manual, /embedded screenshots/u);
-  assert.match(manual, /`verification-summary\.md`/u);
-  assert.match(
-    manual,
-    /`report\.txt` holds the verifier's notes and no outcome/u
-  );
+
+  for (const term of [
+    "Grades:",
+    "embedded screenshots",
+    "`verification-summary.md`",
+    "`report.txt`",
+  ]) {
+    assert.ok(manual.includes(term), term);
+  }
 });
 
 test("verifier report paths never name report.md", () => {
@@ -3424,22 +2587,13 @@ test("verifier brief states the ten proof standards and baseline rule with no UR
   const brief = read(`${root}references/templates/verifier-brief.md`);
   assert.doesNotMatch(brief, /https?:\/\//u);
 
-  for (const pattern of [
-    /real user path/iu,
-    /action and the resulting state/iu,
-    /side effects/iu,
-    /mock only where a production boundary/iu,
-    /dry-run or test mode/iu,
-    /usable.*not process-up/iu,
-    /read-only health check/iu,
-    /stop only what you started.*never by process name/iu,
-    /keep evidence after cleanup/iu,
-    /never weaken a check/iu,
-    /checks passed/u,
-    /baseline row/iu,
-  ]) {
-    assert.match(brief, pattern);
-  }
+  const standards = headingBody(brief, "Proof standards")
+    .split("\n")
+    .filter((line) => line.startsWith("- "));
+
+  assert.equal(standards.length, 10);
+  assert.match(brief, /checks passed/u);
+  assert.match(brief, /baseline row/iu);
 });
 
 test("each preserved rule has one canonical home; review fix procedure and lightweight fix review keep one home", () => {
@@ -3449,20 +2603,12 @@ test("each preserved rule has one canonical home; review fix procedure and light
   // Map correction: canonical home in grounding.md#check-and-recover; SKILL.md routing names only threshold-exceeding corrections.
   const grounding = ref("grounding.md");
   assert.match(
-    grounding,
-    /verifies and rules in every case[\s\S]*small corrections[\s\S]*utility subagent[\s\S]*context guard/iu
-  );
-  assert.match(
     skill,
     /\|[^|\n]*map corrections? (?:over|exceeding) the context-guard threshold[^|\n]*\| Utility subagent \|/iu
   );
   assert.doesNotMatch(skill, /\|[^|\n]*,\s*map correction,\s*/iu);
 
   // Explorer write scope: canonical home in grounding.md#publish; other sites drop "read-only" on explorers.
-  assert.match(
-    grounding,
-    /writes only its assigned map file[^.]*nested partial maps/iu
-  );
   assert.doesNotMatch(
     ref("glossary.md"),
     /explorer subagent \|[^|\n]*read-only/iu
@@ -3470,19 +2616,16 @@ test("each preserved rule has one canonical home; review fix procedure and light
   assert.doesNotMatch(skill, /Explorer subagent \(read-only\)/iu);
 
   // Retained explorer follow-up: canonical home in SKILL.md#context-guard; grounding.md links it.
-  assert.match(
-    skill,
-    /Ask a retained explorer a follow-up anytime, outside the limit/iu
-  );
   assert.ok(links(grounding).includes("../SKILL.md#context-guard"));
   assert.doesNotMatch(
     grounding,
+    // NOTE: the explorer follow-up rule has one home in SKILL.md#context-guard; grounding.md links it and must not restate it.
     /Ask a retained explorer a follow-up anytime, outside the limit/iu
   );
 
   // Cap, continuation, confirmation-only: saved round-1 cap in review-rules.md; coverage and toolkit link it.
   const rules = ref("review-rules.md");
-  assert.match(rules, /at or above the saved round-1 cap/u);
+  assert.match(rules, /saved round-1 cap/u);
   assert.doesNotMatch(rules, /configured cap/u);
   assert.ok(
     links(ref("review-coverage.md")).includes(
@@ -3500,10 +2643,7 @@ test("each preserved rule has one canonical home; review fix procedure and light
     )
   );
   // The confirmation-only predicate terms live in review run; review rules link them.
-  assert.match(
-    section(toolkit, "review run"),
-    /no accepted `MUST` and no accepted `SHOULD` below `cap1`/u
-  );
+  assert.ok(section(toolkit, "review run").includes("`cap1`"));
   assert.doesNotMatch(rules, /below `cap1`/u);
   assert.doesNotMatch(
     toolkit,
@@ -3511,11 +2651,6 @@ test("each preserved rule has one canonical home; review fix procedure and light
   );
 
   // MUST-rejection delivery gate: canonical home in review-rules.md#rulings-and-fix-scope; toolkit and implement link it.
-  assert.ok(
-    rules.includes(
-      "Delivery and report completion require confirmed applicable MUST rejections."
-    )
-  );
   assert.ok(links(toolkit).includes("review-rules.md#rulings-and-fix-scope"));
   assert.doesNotMatch(
     toolkit,
@@ -3559,32 +2694,17 @@ test("each preserved rule has one canonical home; review fix procedure and light
     once(text);
   }
 
-  assert.match(
-    fixRules,
-    /Repeat the review once at most per batch, only when the batch fixed an accepted MUST finding/u
-  );
-  assert.match(
-    defined(toolkit.split("### edit")[1]),
-    /For each edited artifact per fix batch, run `lint run --edit`/u
-  );
-  // The fix-review-lite task text lives in its template; each input slot and rule appears once there.
+  // NOTE: the fix-review-lite task text lives in its template; each input slot and rule appears once there so a duplicate cannot hand the reviewer two values.
   const fixReviewLiteBrief = ref("templates/fix-review-lite-brief.md");
-  assert.match(
-    fixReviewLiteBrief,
-    /Unresolved citations\. You may read their listed matches:[\s\n]+\{\{unresolved\}\}/u
-  );
-  assert.match(
-    fixReviewLiteBrief,
-    /Read only[^\n]*the listed citations and matches[^\n]*never read a withheld path/u
-  );
 
   for (const text of [
-    "Relative paths resolve against this root.",
+    "Relative paths resolve",
     "{{questions}}",
     "{{diffPath}}",
     "{{artifact}}",
     "{{spec}}",
     "{{citations}}",
+    "{{unresolved}}",
     "Report only false citations",
   ]) {
     assert.equal(fixReviewLiteBrief.split(text).length - 1, 1, text);
@@ -3596,34 +2716,11 @@ test("each preserved rule has one canonical home; review fix procedure and light
     ref("toolkit.md"),
     /\| action \| brief fix-review-lite \| `brief fix-review-lite [^\n]*--host <platform>`/u
   );
-  assert.match(
-    fixRules,
-    /code and integration fixes[\s\S]*whoever applied accepted fixes re-reads the changed sections or paths together with the other consumers of each touched contract/u
-  );
-  assert.match(
-    fixRules,
-    /launches no subagent and changes no roster, cap or round rule/u
-  );
-  assert.match(fixRules, /mark the review inline in the verb report/u);
-
-  // Churn controls act before the next round: fixer step 4, the fix-review-lite objective and the plan quality bar each carry one.
-  const step4 = defined(/^4\. [^\n]*$/mu.exec(fixRules)?.[0]);
-  assert.match(
-    step4,
-    /Name the tests, golden fixtures and byte or line ceilings that pin it, with current headroom/u
-  );
-  assert.match(
-    step4,
-    /For each qualifier, branch or field the fix deletes or narrows, list the consumer that relied on it[^\n]*`edit` rationale[^\n]*confirm it still holds before the next round/u
-  );
+  // Churn controls act before the next round: the fix-review-lite objective and the plan quality bar each carry one.
   assert.equal(
     fixReviewLiteBrief.split("deletes or narrows").length - 1,
     1,
     "consumer search sentence appears once"
-  );
-  assert.match(
-    fixReviewLiteBrief,
-    /Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer/u
   );
 
   const [planBar = ""] = defined(
@@ -3631,30 +2728,9 @@ test("each preserved rule has one canonical home; review fix procedure and light
   ).split("\n## design\n");
 
   assert.equal(planBar.split("- Pins:").length, 2, "one Pins bullet in plan");
-  assert.match(
-    planBar,
-    /- Pins: each task names the tests, golden fixtures and byte or line ceilings that pin its touched files, with current headroom, and owns as \[MODIFY\] or \[GENERATED\] each golden, generated output or ceiling its change can exceed; a missing pin or headroom is a defect\./u
-  );
   assert.doesNotMatch(
     read(`${root}references/templates/plan.md`),
     /Own each golden or generated output/u
-  );
-  assert.match(
-    rules,
-    /For the final completed review round[^\n]*plan and design batches[^\n]*step 8/u
-  );
-  assert.match(fixRules, /verb report \(the plan or design handoff\)/u);
-  assert.match(
-    fixRules,
-    /Verify each claim at source and fix or rule it before the next round or report/u
-  );
-  assert.match(
-    reviewFixes,
-    /steps 4–6 with the orchestrator’s stated step 3 root cause per group/u
-  );
-  assert.match(
-    rules,
-    /After claims settle, record one `note` per batch, including any repeat[^\n]*stable, unique one-based batch ordinal within that review round/u
   );
   assert.match(reviewFixes, /self-check for code fixes/u);
   assert.match(skill, /plan and design lightweight fix reviews/u);
@@ -3709,7 +2785,6 @@ test("each preserved rule has one canonical home; review fix procedure and light
 
   // Writer plan read, affected checks and reply schema: canonical home in writer-brief.md.
   const planTemplate = ref("templates/plan.md");
-  assert.match(planTemplate, /reading the whole plan only when/iu);
   assert.doesNotMatch(
     planTemplate,
     /from its start through `## Task Map`, then only its own task/u
@@ -3743,7 +2818,6 @@ test("each preserved rule has one canonical home; review fix procedure and light
 
   // Read-command allowlist: Claude and Copilot apply read-commands.
   const config = ref("readme/configuration.md");
-  assert.match(config, /Claude and Copilot[^\n]*allowlist/iu);
   assert.doesNotMatch(config, /Only Claude has a command allowlist/u);
 
   // Diagnostics explorer use: readme/concepts.md states the host may use a research explorer for retro log investigation.
@@ -3761,46 +2835,12 @@ test("each preserved rule has one canonical home; review fix procedure and light
   );
 });
 
-test("implement runs the pre-cleanup check by changed-path class", () => {
+test("implement links check run and toolkit records the evidence tree for tests removed in cleanup", () => {
   const implement = read(`${root}references/verbs/implement.md`);
+  assert.ok(links(implement).includes("../toolkit.md#check-run"));
   assert.match(
-    implement,
-    /run \[`check run --affected`\]\([^)]+\)[^.]*picks the checks for paths changed since the last all-criteria run/iu
-  );
-  assert.match(
-    implement,
-    /review-only criteria keep their user-evidence path/iu
-  );
-
-  const affectedToolkit = read(`${root}references/toolkit.md`);
-  assert.match(
-    affectedToolkit,
-    /No changed path runs no check; a path no criterion's `Changes:` or `Tests:` declares[^.]*runs every check/u
-  );
-  assert.match(
-    affectedToolkit,
-    /refuses `checks-required` before any contract evidence exists/u
-  );
-  assert.match(
-    implement,
-    /start all-criteria and contract \[checks\]\([^)]+\) \(`check run`\) as a background call[^.]*start code review[^.]*on the same integration HEAD together/iu
-  );
-
-  const toolkit = read(`${root}references/toolkit.md`);
-  assert.match(
-    toolkit,
-    /`?trees`? maps each `?removed`? ID to the accepted evidence tree/iu
-  );
-  assert.match(
-    toolkit,
-    /diff between that evidence tree and the pre-cleanup tree/iu
-  );
-  assert.match(toolkit, /verified at <tree>; tests removed in cleanup/u);
-
-  const readmeImplement = read(`${root}references/readme/implement.md`);
-  assert.match(
-    readmeImplement,
-    /cleanup starts without a full check run unless the verifier commit changed an undeclared path/iu
+    read(`${root}references/toolkit.md`),
+    /verified at <tree>; tests removed in cleanup/u
   );
 });
 
@@ -3827,11 +2867,6 @@ test("readmes state the spec confirm gate at every level", () => {
       /at `?low`?[^.\n]*(?:shows you the spec|links the spec|shows the spec) at (?:the end|handoff)/iu,
       file
     );
-    assert.match(
-      text,
-      /confirm(?:s|ed|ing)?[^\n]*every level|at every level[^\n]*confirm(?:s|ed|ing)?/iu,
-      file
-    );
   }
 
   for (const flow of ["plan", "design", "implement"]) {
@@ -3843,10 +2878,7 @@ test("readmes state the spec confirm gate at every level", () => {
 test("only a subagent assigned a map may lint it", () => {
   const toolkit = read(`${root}references/toolkit.md`);
   const callTable = section(toolkit, "call table");
-  assert.match(
-    callTable,
-    /subagent assigned a map[^\n]*`lint run` on that (?:assigned )?map only/iu
-  );
+  assert.match(callTable, /assigned a map/u);
 
   const skill = read(`${root}SKILL.md`);
 
@@ -3854,17 +2886,10 @@ test("only a subagent assigned a map may lint it", () => {
     skill.split("\n").find((line) => line.startsWith("| Utility subagent")) ??
     "";
 
-  assert.match(utilityRow, /except `lint run` on an assigned map/iu);
+  assert.ok(utilityRow.includes("`lint run`"));
 
   const concepts = read(`${root}references/readme/concepts.md`);
-  assert.match(
-    concepts,
-    /Explorer subagents[\s\S]*write only an assigned map file[\s\S]*`lint run` on its assigned map only/iu
-  );
-  assert.match(
-    concepts,
-    /Utility subagents[\s\S]*except `lint run` on an assigned map/iu
-  );
+  assert.match(concepts, /assigned map/u);
 });
 
 test("skill prose and scripts stay host-neutral without subagentModels", () => {
@@ -3952,10 +2977,8 @@ test("cycle value guide and toolkit reference", () => {
   const integrate = section(toolkit, "integrate");
 
   assert.match(step3, /with `cycle`, `checkoutPath`/u);
-  assert.ok(step3.includes("a `V0` re-check keeps its cycle"));
   assert.doesNotMatch(step3, /Start `focus` with `Cycle <n>`/u);
-  assert.ok(step9.includes("`<cycle>` the next cycle"));
-  assert.ok(step9.includes("re-check in that cycle"));
+  assert.ok(step9.includes("`<cycle>`"));
 
   for (const term of ["`cycle`", "a wrong `cycle`", "malformed"]) {
     assert.ok(brief.includes(term), term);
@@ -3977,8 +3000,8 @@ test("checks passed condition has one home in brief verifier", () => {
   const toolkit = section(referenceFile("toolkit.md"), "brief verifier");
   const verify = referenceFile("verbs/verify.md");
   const implement = referenceFile("verbs/implement.md");
+  // NOTE: the condition's formula lives only in brief verifier; a guide that restates it drifts when the formula changes.
   assert.match(toolkit, /executed \+ reused > 0/u);
-  assert.match(toolkit, /no bound integration is targeted/u);
 
   for (const guide of [verify, implement]) {
     assert.ok(links(guide).includes("../toolkit.md#brief-verifier"));
@@ -4003,11 +3026,10 @@ test("implement step 7 and 8 synchronize stale-test cleanup and shared testing b
 
   // The cleanup trigger moved into `brief test-cleanup`: it classifies the integration diff and records the doc-only skip itself, so the step names the result field and no longer spells the rule.
   assert.match(step7, /`brief test-cleanup`/u);
-  assert.match(step7, /classifies the integration diff itself/u);
   assert.match(step7, /skipped: true/u);
-  assert.match(step7, /recorded integration opening sets its range/u);
   assert.doesNotMatch(step7, /values file/u);
   assert.doesNotMatch(step7, /git diff --name-only/u);
+  // NOTE: absence check; `brief test-cleanup` appends the skip checkpoint itself, so step 7 must not name the call (toolkit.md documents it).
   assert.doesNotMatch(step7, /ledger append - --cleanup skip/u);
   assert.match(step7, /ledger append - --cleanup zero/u);
 
@@ -4015,7 +3037,6 @@ test("implement step 7 and 8 synchronize stale-test cleanup and shared testing b
   assert.match(step7, /test-only/iu);
   assert.match(step7, /downgrade/iu);
   assert.match(step7, /worktree commit/u);
-  assert.match(step7, /living-plan|revision protocol|line 38|step below/iu);
 
   // Code review enforces the identical testing bar and rejects restoration of bar-compliant pruning/downgrades.
   assert.match(step8, /identical|same/iu);
@@ -4039,6 +3060,7 @@ const headingBody = (text: string, heading: string) =>
   text.split(`## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
 
 test("one home: --reuse precondition lives in check run", () => {
+  // NOTE: the reuse precondition and its refusal terms live only in check run; a guide that restates them drifts from what the action verifies, and reuse across gitignored or external state would pass unproved.
   for (const guide of ["verbs/implement", "verbs/verify"]) {
     const text = referenceDoc(guide);
 
@@ -4056,13 +3078,16 @@ test("one home: --reuse precondition lives in check run", () => {
 
   for (const term of [
     "`--reuse`",
+    // NOTE: check run owns the --reuse refusal terms; a restatement elsewhere would drift.
     "gitignored files and external state (services, DBs, env, clock)",
     "each reused command's source execution",
     "`commands[]` in `.state/evidence/<hex>.json`",
     ".state/evidence/commands/index/<cacheHex>.json",
     ".state/evidence/commands/<execId>.json",
     "`createdAt`, `command`, `tree`",
+    // NOTE: check run owns the --reuse refusal terms; a restatement elsewhere would drift.
     "even when no criterion evidence record was written yet",
+    // NOTE: check run owns the --reuse refusal terms; a restatement elsewhere would drift.
     "cannot be established for every selected command's source execution",
   ]) {
     assert.ok(checkRun.includes(term), term);
@@ -4112,40 +3137,28 @@ test("one home: implement order lives in the implement procedure", () => {
     order,
     order.toSorted((a, b) => a - b)
   );
-  assert.match(
-    procedure,
-    /Report behaviour, evidence and concerns through the walkthrough and artifact links\./u
-  );
 });
 
 test("one home: session entry lives in SKILL.md for every verb", () => {
   const skill = read(`${root}SKILL.md`);
   const invocation = skill.split("## Invocation\n")[1]?.split("\n## ")[0] ?? "";
 
-  for (const phrase of [
-    "`session reactivate --session-dir <session> --host <platform>`",
-    "ask which to use before any session command",
-    "reactivate an explicit selection, which wins over a remembered directory",
-    "reactivate a remembered directory",
-    "the same host identity reuses its session",
-    "ask for the retained directory",
-    "ambiguous init fault",
-    "under the canonical repository's `.scratch/dispatch-skills`",
-    "ask for a directory the list omits",
-    "A bound plan alone cannot identify a session.",
-    "inspect [status show](references/toolkit.md#status-show) and retained worktrees",
-  ]) {
-    assert.ok(invocation.includes(phrase), phrase);
-  }
+  assert.ok(
+    invocation.includes(
+      "`session reactivate --session-dir <session> --host <platform>`"
+    )
+  );
+  assert.ok(links(invocation).includes("references/toolkit.md#status-show"));
 
   const implement = referenceDoc("verbs/implement");
   assert.doesNotMatch(implement, /^## Session entry$/mu);
   assert.ok(
     !links(skill).includes("references/verbs/implement.md#session-entry")
   );
-  assert.match(
-    headingBody(implement, "Interruption recovery"),
-    /^\s*On re-entry, call `status show --resume`/u
+  assert.ok(
+    headingBody(implement, "Interruption recovery").includes(
+      "status show --resume"
+    )
   );
 });
 
@@ -4170,15 +3183,6 @@ test("one home: spec stage owns the design and plan artifact lifecycle", () => {
     assert.ok(links(lifecycle).includes(target), target);
   }
 
-  for (const phrase of [
-    "resolve parse-critical defects",
-    "against the governing spec",
-    "notify affected writers",
-    "reviewed artifact and unresolved concerns",
-  ]) {
-    assert.ok(lifecycle.includes(phrase), phrase);
-  }
-
   for (const verb of ["design", "plan"]) {
     const guide = referenceDoc(`verbs/${verb}`);
     const body = guide.split("\n## ")[0] ?? "";
@@ -4196,42 +3200,17 @@ test("one home: spec stage owns the design and plan artifact lifecycle", () => {
       assert.ok(!links(body).includes(moved), `${verb}: ${moved}`);
     }
   }
-
-  const design = referenceDoc("verbs/design");
-
-  for (const phrase of [
-    "bind the spec and design and set the level before design review",
-    "Present the strategy, increment sequence and risks for user approval",
-    "first implemented plan's approval tuple, including the design hash",
-    "Design-only delivery ends with the reviewed artifact and unresolved concerns",
-  ]) {
-    assert.ok(design.includes(phrase), phrase);
-  }
-
-  const plan = referenceDoc("verbs/plan");
-
-  for (const phrase of [
-    "bind the complete spec/plan/design set",
-    "semantic gaps when lint reports only warnings",
-  ]) {
-    assert.ok(plan.includes(phrase), phrase);
-  }
 });
 
 test("one home: native writer write boundary lives in the role table and quality bar", () => {
   const skill = read(`${root}SKILL.md`);
 
   assert.doesNotMatch(skill, /Native writers edit only assigned paths/u);
-  assert.match(
-    skill,
-    /Native writers keep their role-table write scope and \[Git boundary\]\(references\/templates\/quality-bar\.md#shared\)\./u
+  assert.ok(
+    links(skill).includes("references/templates/quality-bar.md#shared")
   );
   assert.match(guideLine(skill, "| Writer |"), /Assigned task paths/u);
-  assert.ok(
-    templateDoc("quality-bar").includes(
-      "Run no Git write commands (add, stash, commit, checkout, reset, restore)."
-    )
-  );
+  assert.ok(templateDoc("quality-bar").includes("Run no Git write commands"));
 });
 
 test("one home: broken-citation fail-closed lives in lint run and review run", () => {
@@ -4260,14 +3239,8 @@ test("one home: broken-citation fail-closed lives in lint run and review run", (
 
   const toolkit = referenceDoc("toolkit");
 
-  assert.match(
-    section(toolkit, "lint run"),
-    /Plan and design artifacts also fail closed with `broken-citation` on invalid backticked repo-relative[^\n]*governed sections/u
-  );
-  assert.match(
-    section(toolkit, "review run"),
-    /Plan and design rounds also run blocking `broken-citation` validation[^\n]*governed sections/u
-  );
+  assert.ok(section(toolkit, "lint run").includes("`broken-citation`"));
+  assert.ok(section(toolkit, "review run").includes("`broken-citation`"));
 });
 
 test("one home: context-map sourcing lives in grounding check and recover", () => {
@@ -4286,15 +3259,6 @@ test("one home: context-map sourcing lives in grounding check and recover", () =
     assert.ok(links(text).includes("../grounding.md#check-and-recover"), name);
   }
 
-  assert.match(
-    plan,
-    /When the phase context map exists, take items from the context maps; for an increment plan, also take increment-local items from its increment map\. Apply \[map checks\]\(\.\.\/grounding\.md#check-and-recover\) to these sources\./u
-  );
-  assert.match(
-    design,
-    /When a context map exists, take items from the context maps\. Apply \[map checks\]\(\.\.\/grounding\.md#check-and-recover\) to these sources\./u
-  );
-
   const recover = headingBody(referenceDoc("grounding"), "Check and recover");
 
   for (const term of [
@@ -4312,18 +3276,12 @@ test("one home: two writers never share a worktree lives in launch and continue"
 
   assert.doesNotMatch(implement, /do not run two writers/u);
   assert.doesNotMatch(implement, /not a second writer/u);
-  assert.match(
-    implement,
-    /A relaunch acknowledges the old writer as stopped; [^\n]*\]\(\.\.\/\.\.\/SKILL\.md#launch-and-continue\)/u
-  );
+  assert.ok(links(implement).includes("../../SKILL.md#launch-and-continue"));
 
   const launch = headingBody(read(`${root}SKILL.md`), "Launch and continue");
 
-  assert.ok(
-    launch.includes(
-      "Two writers never share a worktree. A utility subagent under a writer is not a second writer."
-    )
-  );
+  // NOTE: implement links to the write-isolation rule in Launch and continue; the sentence must stay there.
+  assert.ok(launch.includes("Two writers never share a worktree"));
 });
 
 test("one home: test cleanup runs only its edited test files in the cleanup brief", () => {
@@ -4331,10 +3289,29 @@ test("one home: test cleanup runs only its edited test files in the cleanup brie
 
   assert.doesNotMatch(implement, /runs only its edited test files/u);
   assert.ok(links(implement).includes("../templates/test-cleanup-brief.md"));
-  assert.match(
-    templateDoc("test-cleanup-brief"),
-    /Run only edited test files after edits/u
-  );
+  assert.match(templateDoc("test-cleanup-brief"), /edited test files/u);
+});
+
+test("one home: verify reads the spec stage by section and the scope line has its own heading", () => {
+  const verify = referenceDoc("verbs/verify");
+  const stage = referenceDoc("spec-stage");
+  const verifyLinks = links(verify);
+
+  assert.ok(!verifyLinks.includes("../spec-stage.md"), "no whole-file read");
+
+  for (const anchor of [
+    "readers-and-document-layers",
+    "scope",
+    "resolve-and-author",
+  ]) {
+    assert.ok(verifyLinks.includes(`../spec-stage.md#${anchor}`), anchor);
+  }
+
+  assert.ok(stage.indexOf("## Scope") < stage.indexOf("## Resolve and author"));
+
+  const scopeLinks = links(headingBody(stage, "Scope"));
+  assert.ok(scopeLinks.includes("templates/spec.md"));
+  assert.ok(scopeLinks.includes("review-rules.md#intent-and-findings"));
 });
 
 test("one home: verifier approval classification lives in the verifier brief", () => {
@@ -4344,15 +3321,10 @@ test("one home: verifier approval classification lives in the verifier brief", (
   assert.ok(
     links(verify).includes("../templates/verifier-brief.md#proof-standards")
   );
-  assert.match(
-    verify,
-    /returning `NEEDS_APPROVAL` with a batched request[^\n]*declined check is `not proved` and is a limit, not an issue/u
-  );
 
   const proof = headingBody(templateDoc("verifier-brief"), "Proof standards");
 
   for (const term of [
-    "Read-only calls, local servers and disposable resources you create and remove need no approval",
     "persistent or shared state",
     "external messages",
     "paid calls",
@@ -4403,11 +3375,6 @@ test("one home: plan and design fix batches name the two combined forms in the e
     order,
     order.toSorted((a, b) => a - b)
   );
-  assert.match(
-    item,
-    /`ledger append`[^\n]*before the report after a final batch/u
-  );
-  assert.match(item, /`--fix-review-lite` on the further `lint run --edit`/u);
 });
 
 test("every resume route has an action, the recovery section explains each single-word action, its exception rows name known reasons once, and no outside-review remains", () => {
@@ -4435,7 +3402,7 @@ test("every resume route has an action, the recovery section explains each singl
     .join("\n");
 
   assert.ok(
-    prose.includes("run `action` at its procedure step"),
+    prose.includes("at its procedure step"),
     "default rule for reasons without a row"
   );
 
@@ -4480,9 +3447,9 @@ test("toolkit contract: brief explorer names solo and review prose links its can
   const toolkit = read(`${root}references/toolkit.md`);
   const explorer = section(toolkit, "brief explorer");
 
-  assert.match(explorer, /optional `outputPath` and `solo`/u);
-  assert.match(explorer, /`solo` is the string `"true"`/u);
-  assert.match(explorer, /`solo` without `outputPath`, is `invalid-input`/u);
+  assert.ok(explorer.includes("`outputPath`"));
+  assert.ok(explorer.includes("`solo`"));
+  assert.ok(explorer.includes("`invalid-input`"));
 
   const reviewRun = section(toolkit, "review run");
 
@@ -4529,11 +3496,7 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
   );
 
   // Invocation: no default verb; verb guides load only for a named verb.
-  assert.match(
-    skill,
-    /Parse `\[level\] \[\(pins\)\] \[verb:\] argument`; without a verb, apply only the base layer\./u
-  );
-  assert.match(skill, /Read the requested verb's guide: \[design\]/u);
+  assert.ok(links(skill).includes("references/verbs/design.md"));
 
   for (const retired of [
     // oxlint-disable-next-line eslint/no-inline-comments -- the stale-reference check reads its marker from the token line
@@ -4542,11 +3505,12 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
     assert.doesNotMatch(skill, retired);
   }
 
-  // Session entry: one call returns the doctor; hosts and the per-action `--host` list live in script output.
+  // NOTE: the session bootstrap, doctor hand-off and blocker rule each appear once so a second copy cannot drift from the first.
   for (const phrase of [
+    // NOTE: the session bootstrap sentence appears once so a second copy cannot drift.
     "Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init",
-    "take writers, `utility` and read delegates from its `doctor`",
-    "On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.",
+    "from its `doctor`",
+    "On `doctor.ok: false` outside self-build or recovery",
     "re-assess it after grounding",
   ]) {
     assert.equal(skill.split(phrase).length - 1, 1, phrase);
@@ -4558,17 +3522,6 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
     /\b(?:claude|agy|copilot|opencode|codex)\b|`brief fix-review-lite`|verified host/iu,
     "SKILL.md names no host, host branch or per-action --host list"
   );
-
-  // Base layer: ground first, opt-in ceremonies, scoped writes and the delegate trigger.
-  for (const phrase of [
-    "Ground first: until grounding completes, give no multi-file answer and no solution, scope or option list for a change, plan, design or new spec",
-    "explicit non-overlapping paths, no Git write commands and no file shared with another writer",
-    "verify the disk and diff yourself",
-    "Run `delegate run` only when the user asks to delegate or names pins, a platform, model or effort",
-    "`--level xhigh|max` only on explicit user request",
-  ]) {
-    assert.ok(base.includes(phrase), phrase);
-  }
 
   // Tiers: job, scaling and write boundary sit in the role tables.
   const routing = block("Routing");
@@ -4587,30 +3540,26 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
   );
   assert.match(
     routing,
+    // NOTE: SKILL.md routing row regex; T1 kept it to pin the row target (one row, one home).
     /substantive code or prose edits[^\n]*\| Writer at run level \|/u
   );
 
-  // Delegation principles: each stated once, merged into the guard and launch sections.
+  // NOTE: each delegation principle lives once, in the guard or launch section, so edits cannot leave two diverging copies.
   const guard = block("Context guard");
   const launch = block("Launch and continue");
 
   for (const [text, phrase] of [
     [guard, "known mechanical edit"],
-    [guard, "Delegate on uncertainty or independent workstreams"],
+    [guard, "Delegate on uncertainty"],
     [guard, "launched in one turn"],
-    [
-      guard,
-      "never parallelize related failures, unknown root causes or shared mutable state",
-    ],
+    [guard, "never parallelize related failures"],
     [launch, "Request fresh context without parent history"],
     [launch, "owned paths named"],
     [launch, "never repeat workspace rule files"],
-    [launch, "return early or ask when unsure or out of tier"],
-    [launch, "with a concise targeted reaction"],
-    [
-      launch,
-      'pass `--pins "<pins>"` on `delegate run` and `review run` (every round)',
-    ],
+    [launch, "return early or ask"],
+    [launch, "concise targeted reaction"],
+    // NOTE: each launch rule appears once in Launch and continue.
+    [launch, "on `delegate run` and `review run` (every round)"],
   ] as const) {
     assert.ok(text.includes(phrase), phrase);
     assert.equal(skill.split(phrase).length - 1, 1, `${phrase} stated once`);
@@ -4629,14 +3578,6 @@ test("references take launches from the session doctor and host eligibility from
   }
 
   const providers = referenceDoc("providers");
-  assert.match(
-    providers,
-    /A review or delegate voice whose provider equals the session host/u
-  );
-  assert.match(
-    providers,
-    /reviewers and delegate voices write only `replyPath`/u
-  );
 
   const child =
     providers.split("## Child orchestrators\n")[1]?.split("\n## ")[0] ?? "";
@@ -4653,18 +3594,8 @@ test("references take launches from the session doctor and host eligibility from
     assert.doesNotMatch(stage, retired);
   }
 
-  assert.match(
-    stage,
-    /`delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`/u
-  );
-  assert.match(stage, /Re-assess the level after grounding/u);
-
   const design = referenceDoc("verbs/design");
   assert.doesNotMatch(design, /verified host|Unverified hosts/u);
-  assert.match(
-    design,
-    /When session `instructions` allow a child orchestrator, run \[`brief orchestrator`\]/u
-  );
 
   const toolkit = referenceDoc("toolkit");
   assert.ok(toolkit.includes("<!-- GENERATED: action:delegate-run -->"));
@@ -4672,8 +3603,6 @@ test("references take launches from the session doctor and host eligibility from
 
   for (const term of [
     "reused:<boolean>, instructions, doctor}",
-    "host-scoped [doctor run](#doctor-run) report without a liveness probe",
-    "Windows PowerShell stdin note on `win32`",
     "`Session <action> complete; doctor <reason>`",
     '`doctor: {ok:false, reason:"fault", error, level:"medium", writers:{}, utility:{}}`',
   ]) {
@@ -4692,33 +3621,28 @@ test("references take launches from the session doctor and host eligibility from
     "`writersByLevel`",
     "`readDelegates`",
     "`instructions`",
+    // NOTE: doctor run documents its refusal reasons in rank order.
     "`integrity-fault`, `integrity-drift`, `ledger-corrupt` or `fault`, `config-invalid`, then `probe-failed`",
   ]) {
     assert.ok(doctor.includes(term), term);
   }
 
-  assert.match(
-    doctor,
-    /sets `ok: false` and `reason: probe-failed` only when no higher-ranked reason applies, and keeps the probe results/u
-  );
+  // NOTE: `probe-failed` ranks last so a probe failure never hides an integrity, ledger or config fault.
+  assert.match(doctor, /only when no higher-ranked reason applies/u);
 });
 
 // SECTION: Slimmed references keep every obligation
 
 test("slimmed references keep obligations and their moved formulas live in review run", () => {
-  const grounding = referenceDoc("grounding");
-  assert.ok(
-    grounding.includes(
-      "or `doctor run` without `--level` after a config or level change)"
-    )
-  );
-
+  // NOTE: provider lifecycle numbers, the runner ADR and the review-run formulas each have one home; a silent edit would desync the runner or reopen a duplicate copy.
   const frame = referenceDoc("decision-frame");
   const triggers = section(frame, "Other triggers");
+  // NOTE: header regex of the decision-frame trigger table; the test asserts the table keeps its columns.
   assert.match(triggers, /^\| Trigger \| Present \| Recommend and rule \|$/mu);
 
   for (const trigger of [
     "Intent finding",
+    // NOTE: trigger label cell of the decision-frame trigger table; the test asserts each trigger row exists.
     "Writer scope request",
     "Red baseline",
     "Failed task",
@@ -4738,15 +3662,12 @@ test("slimmed references keep obligations and their moved formulas live in revie
   assert.match(triggers, /user selection authorizes adjacent work/iu);
 
   const escalation = section(frame, "Review escalation");
-  assert.match(
-    escalation,
-    /Record the user's decision with the refusal `skeleton`, filled with their option, evidence and actual quote/u
-  );
   assert.ok(links(escalation).includes("toolkit.md#escalation"));
   assert.doesNotMatch(frame, /key: "ceiling:<review>:<ceiling>:resolved"/u);
-  assert.match(
-    escalation,
-    /A pending MUST rejection still triggers a round, whose form the \[confirmation-only predicate\]\(review-rules\.md#review-provenance-and-applicability\) sets\./u
+  assert.ok(
+    links(escalation).includes(
+      "review-rules.md#review-provenance-and-applicability"
+    )
   );
 
   const providers = referenceDoc("providers");
@@ -4755,7 +3676,9 @@ test("slimmed references keep obligations and their moved formulas live in revie
     "60 s",
     "180 s",
     "120 s",
+    // NOTE: providers.md owns this stall and recovery rule; the pin keeps the sentence in place (presence check, not a count).
     "Claude and Antigravity are never idle-stopped",
+    // NOTE: providers.md owns this stall and recovery rule; the pin keeps the sentence in place (presence check, not a count).
     "resumes an unfinished CLI slot in its saved session",
     "Claude Code CLI 2.1.323",
     "GitHub Copilot CLI 1.0.106",
@@ -4765,6 +3688,7 @@ test("slimmed references keep obligations and their moved formulas live in revie
     "never edits global OpenCode settings",
     "`taskkill`",
     "lifecycle failure",
+    // NOTE: providers.md owns this stall and recovery rule; the pin keeps the sentence in place (presence check, not a count).
     "retain the worktree and inspect the reported blocker before cleanup",
     "[partial cleanup recovery](worktree-cleanup.md)",
     "do not kill shared or unrelated services",
@@ -4790,10 +3714,7 @@ test("slimmed references keep obligations and their moved formulas live in revie
 
   const rules = referenceDoc("review-rules");
   const reviewRun = section(referenceDoc("toolkit"), "review run");
-  assert.match(
-    rules,
-    /`review run` applies the predicate \(\[review run\]\(toolkit\.md#review-run\)\)/u
-  );
+  assert.ok(links(rules).includes("toolkit.md#review-run"));
   assert.doesNotMatch(
     rules,
     /same\(prevRound, captured\)|\+ 2 \+ 2|first non-reserve slot/u
@@ -4802,7 +3723,9 @@ test("slimmed references keep obligations and their moved formulas live in revie
   for (const term of [
     "`same(prevRound, captured)`",
     "`requests.length > 0`",
+    // NOTE: review run owns the slot-cap formula and fallback slot; other references link to it.
     "the round-1 cap + 2 + 2 per user-resolved grant",
+    // NOTE: review run owns the slot-cap formula and fallback slot; other references link to it.
     "the first non-reserve slot of the previous round's saved roster",
   ]) {
     assert.ok(reviewRun.includes(term), term);

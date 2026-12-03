@@ -8,6 +8,7 @@ import {
   generateSkillHashes,
   readVersion,
   skillFingerprint,
+  sha256,
 } from "../lib/integrity.ts";
 import { nodeLinkFs } from "../lib/node-fs-ext.ts";
 import type { ProviderKey } from "../lib/platform.ts";
@@ -48,7 +49,7 @@ export const captureDirectory = (session: string) =>
 const capturePointer = (ref: string) => `${CAPTURE_DIRECTORY}/${ref}.json`;
 
 export const diagnosticSubject = (directory: string) =>
-  crypto.createHash("sha256").update(directory).digest("hex").slice(0, 16);
+  sha256(directory).slice(0, 16);
 
 export const hostThreadId = (
   platform: ProviderKey | null,
@@ -123,10 +124,7 @@ const BUILD_CACHE_FILE = ".state/build-cache.json";
 
 // `generateSkillHashes` already returns its entries sorted by path.
 const computeBuild = (skillRoot: string) =>
-  crypto
-    .createHash("sha256")
-    .update(JSON.stringify(Object.entries(generateSkillHashes(skillRoot))))
-    .digest("hex");
+  sha256(JSON.stringify(Object.entries(generateSkillHashes(skillRoot))));
 
 // The build hash reads every skill file; reuse it while the stat fingerprint of the hashed set is unchanged.
 const cachedBuild = (session: string, skillRoot: string) => {

@@ -1168,6 +1168,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
         prompt,
         /No accepted findings since the previous round/u
       );
+      // NOTE: rendered re-review text; the reviewer must learn which accepted rows are new this round.
       assert.ok(
         prompt.includes(
           "Rows marked `(new)` were accepted since the previous round; inspect their loci and interactions first."
@@ -2088,6 +2089,7 @@ const decisionLine = (id: string, summary: string, quote: string) =>
 const decisionLines = (prompt: string) =>
   prompt.split("\n").filter((line) => line.includes(" — user decision: "));
 
+// NOTE: rendered rule text; a closed user decision must reach every re-review prompt.
 const DECISION_CLOSED =
   "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
 

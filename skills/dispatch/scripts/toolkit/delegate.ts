@@ -1,8 +1,8 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { goodName, loadConfig } from "../lib/config.ts";
+import { sha256 } from "../lib/integrity.ts";
 import { normalizeProvider } from "../policy/roster.ts";
 import type { Pins } from "../policy/roster.ts";
 import type { HandlerContext } from "./cli.ts";
@@ -45,20 +45,16 @@ export const delegateStateKey = (input: DelegateKeyInput) => {
       ? { kind: "providers", keys: input.pins.keys.toSorted() }
       : input.pins;
 
-  return crypto
-    .createHash("sha256")
-    .update(
-      JSON.stringify([
-        input.host,
-        input.question,
-        input.level,
-        pins,
-        input.model ?? null,
-        input.effort ?? null,
-      ])
-    )
-    .digest("hex")
-    .slice(0, 16);
+  return sha256(
+    JSON.stringify([
+      input.host,
+      input.question,
+      input.level,
+      pins,
+      input.model ?? null,
+      input.effort ?? null,
+    ])
+  ).slice(0, 16);
 };
 
 const readOverrides = (values: HandlerContext["values"]) => {

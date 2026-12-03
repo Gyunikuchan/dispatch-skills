@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/integrity.ts";
 import type { Underfill } from "../policy/roster.ts";
 import type { RejectionRequest } from "./confirmations.ts";
 import type { InterRound } from "./domain/prompt.ts";
@@ -172,7 +172,7 @@ export const recoveryTargetHash = ({
 }: {
   base: string;
   head: string;
-}) => createHash("sha256").update(JSON.stringify({ base, head })).digest("hex");
+}) => sha256(JSON.stringify({ base, head }));
 
 export const label = (target: ReviewTarget) =>
   typeof target === "string" ? target : target.head;

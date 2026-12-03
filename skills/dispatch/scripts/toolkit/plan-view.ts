@@ -1,7 +1,7 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { sha256 } from "../lib/integrity.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { stableValue } from "./domain/stable-value.ts";
@@ -27,12 +27,9 @@ export const commandDigest = (check: {
   criterion: string;
   commands: readonly string[];
 }) =>
-  `sha256:${crypto
-    .createHash("sha256")
-    .update(
-      stableValue({ criterion: check.criterion, commands: check.commands })
-    )
-    .digest("hex")}`;
+  `sha256:${sha256(
+    stableValue({ criterion: check.criterion, commands: check.commands })
+  )}`;
 
 export const loadPlan = (session: string, manifest: Manifest) => {
   const bind = latest(foldLedger(session), "bind");
@@ -112,10 +109,7 @@ const stripPositions = (value: unknown): PlanValue => {
 export const taskSection = (plan: ParsedPlan, id: string) => {
   const { task, changes, criteria } = selection(plan, id);
 
-  return `sha256:${crypto
-    .createHash("sha256")
-    .update(stableValue(stripPositions({ task, changes, criteria })))
-    .digest("hex")}`;
+  return `sha256:${sha256(stableValue(stripPositions({ task, changes, criteria })))}`;
 };
 
 export const checks = (plan: ParsedPlan) => {

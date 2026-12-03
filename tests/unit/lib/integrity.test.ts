@@ -10,6 +10,7 @@ import {
   integrityDiagnostic,
   MANIFEST_NAME,
   readVersion,
+  sha256,
   skillFingerprint,
 } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 
@@ -222,4 +223,13 @@ test("skill fingerprint is stable for an untouched tree and keyed on the skill d
   } finally {
     stat.mock.restore();
   }
+});
+
+test("sha256 hex-digests text and bytes identically", () => {
+  const abc =
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+  assert.equal(sha256("abc"), abc);
+  assert.equal(sha256(Buffer.from("abc", "utf-8")), abc);
+  assert.equal(sha256(new Uint8Array([0x61, 0x62, 0x63])), abc);
 });

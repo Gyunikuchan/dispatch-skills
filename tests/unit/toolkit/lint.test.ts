@@ -116,6 +116,7 @@ test("lint run arity refusal names usage", async () => {
   assert.equal(output.reason, "invalid-input");
   assert.match(
     output.summary,
+    // NOTE: the doc states the text or format that code emits; the two must agree.
     /lint run <artifact> --session <session> \[--edit <fields\.json\|-> \| --json <json>\]/u
   );
 });

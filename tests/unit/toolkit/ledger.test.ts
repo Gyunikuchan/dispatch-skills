@@ -707,6 +707,7 @@ test("severity correction and missing-bind approval rejections include current s
 
         return (
           reasonOf(error) === "invalid-record" &&
+          // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
           /spec,\s*plan\?,\s*design\?/u.test(message) &&
           /none/iu.test(message) &&
           Buffer.byteLength(message, "utf-8") <= 1024

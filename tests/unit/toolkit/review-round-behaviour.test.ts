@@ -376,6 +376,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
     assert.match(prompt, /selected diff and tests/u);
     assert.match(
       prompt,
+      // NOTE: rendered prompt text; the review prompt template states that the prompt does not prove commands ran.
       /does not establish that verification commands ran or final gates passed/u
     );
     assert.equal(

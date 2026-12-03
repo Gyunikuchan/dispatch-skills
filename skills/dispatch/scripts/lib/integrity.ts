@@ -11,8 +11,9 @@ export const MANIFEST_NAME = "skill-hashes.json";
 const SCRIPT_EXTENSION = /\.ts$/u;
 const REFERENCE_EXTENSION = /\.(?:md|json)$/u;
 
-const sha256 = (text: string) =>
-  crypto.createHash("sha256").update(text).digest("hex");
+/** Hex SHA-256 of text or bytes. */
+export const sha256 = (data: string | Uint8Array) =>
+  crypto.createHash("sha256").update(data).digest("hex");
 
 // SECTION: JSON shapes
 

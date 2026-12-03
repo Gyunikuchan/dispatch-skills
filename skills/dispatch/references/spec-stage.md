@@ -1,5 +1,7 @@
 # Governing spec operation
 
+## Scope
+
 Use for design, plan, implement and every review kind. The [spec template](templates/spec.md) owns format; [review rules](review-rules.md#intent-and-findings) owns intent adjudication.
 
 ## Resolve and author

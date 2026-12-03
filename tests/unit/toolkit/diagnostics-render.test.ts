@@ -1547,6 +1547,7 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
     const text = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
     assert.match(
       text,
+      // NOTE: the rendered legend is the symbol key the format spec defines.
       /`—` unavailable · `n\/a` not applicable · `≥` lower bound · `~` USD estimate/u
     );
     assert.match(text, /bars show cost-midpoint share/iu);

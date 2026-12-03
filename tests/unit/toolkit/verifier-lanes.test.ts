@@ -225,6 +225,7 @@ describe("verifier lanes: laneFocus", () => {
 
     assert.equal(
       focus,
+      // NOTE: the lane focus carries the unknown-resource rule that verifier-lanes.md states.
       `Cycle 3. ${SCOPE(2, "no test edits")} This lane runs alone and owns every resource while it runs; name each mutable resource that a claim binds or changes in a concern.`
     );
     assert.equal(focus.includes("stop that claim"), false);

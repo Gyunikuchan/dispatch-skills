@@ -37,6 +37,8 @@ export interface Call {
 export interface PathManifest {
   guide: string;
   links: Record<string, LinkEntry>;
+  /** Reads the agent makes one hop behind a declared link: the linking section target, then its links that are reads. */
+  oneHop?: Record<string, Record<string, LinkEntry>>;
   calls: Call[];
 }
 
@@ -75,6 +77,16 @@ const record = (kind: string, count: number) =>
 
 const TOOLKIT = "references/toolkit.md";
 const BAR = "references/templates/quality-bar.md";
+const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
+
+// NOTE: Design and plan always reach the approval gate, the review and the revision step that the lifecycle section links, so each hop is unconditional.
+const LIFECYCLE_HOPS = {
+  [LIFECYCLE]: {
+    "references/decision-frame.md": unconditional,
+    "references/verbs/review.md": unconditional,
+    "references/spec-stage.md#revision-protocol": unconditional,
+  },
+} satisfies PathManifest["oneHop"];
 
 export const MANIFEST: Record<PathName, PathManifest> = {
   design: {
@@ -91,7 +103,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/grounding.md#check-and-recover": unconditional,
       "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
-      "references/verbs/implement.md": unconditional,
+      "references/verbs/implement.md": conditional("increment"),
       [`${TOOLKIT}#session-commands`]: conditional("For each ready increment"),
       [`${TOOLKIT}#brief-orchestrator`]: conditional(
         "When session `instructions` allow"
@@ -104,6 +116,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
         conditional("user gate"),
       "references/spec-stage.md#approval": conditional("otherwise"),
     },
+    oneHop: LIFECYCLE_HOPS,
     calls: [
       call("doctor run", 1),
       call("lint run", 1),
@@ -114,17 +127,17 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       record("edit", 1),
     ],
   },
-  // Normal review assumes a code target; plan/design edit records are conditional.
+  // Normal review assumes a code target (`#shared`, `#code`, `#testing` are read); `verbs/review.md` scopes the other bars by kind.
   review: {
     guide: "references/verbs/review.md",
     links: {
       "references/spec-stage.md#readers-and-document-layers": unconditional,
       [`${TOOLKIT}#review-run`]: unconditional,
       [`${BAR}#shared`]: unconditional,
-      [`${BAR}#spec`]: unconditional,
-      [`${BAR}#plan`]: unconditional,
+      [`${BAR}#spec`]: conditional("for plan"),
+      [`${BAR}#plan`]: conditional("for plan"),
       [`${BAR}#testing`]: unconditional,
-      [`${BAR}#design`]: unconditional,
+      [`${BAR}#design`]: conditional("for design"),
       [`${BAR}#code`]: unconditional,
       "references/review-rules.md": unconditional,
       [`${TOOLKIT}#ruling`]: unconditional,
@@ -144,7 +157,9 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${TOOLKIT}#check-run`]: unconditional,
       "SKILL.md#routing": conditional("If `check run` fails"),
       "references/decision-frame.md": unconditional,
-      "references/spec-stage.md": unconditional,
+      "references/spec-stage.md#readers-and-document-layers": unconditional,
+      "references/spec-stage.md#scope": unconditional,
+      "references/spec-stage.md#resolve-and-author": conditional("If absent"),
       [`${TOOLKIT}#ledger-append`]: unconditional,
       [`${TOOLKIT}#integrate`]: unconditional,
       "references/verifier-lanes.md": conditional(
@@ -181,6 +196,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-rules.md": unconditional,
       "references/review-rules.md#step-back-procedure": conditional("recur"),
     },
+    oneHop: LIFECYCLE_HOPS,
     calls: [
       call("doctor run", 1),
       call("brief explorer", 1),
@@ -222,7 +238,9 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#spec`]: unconditional,
       "SKILL.md#routing": unconditional,
       "SKILL.md#launch-and-continue": conditional("relaunch"),
-      "references/templates/test-cleanup-brief.md": unconditional,
+      "references/templates/test-cleanup-brief.md": conditional(
+        "otherwise it renders"
+      ),
       [`${TOOLKIT}#brief-test-cleanup`]: unconditional,
       [`${TOOLKIT}#worktree-commit`]: unconditional,
       "references/review-rules.md#review-provenance-and-applicability":
@@ -417,36 +435,38 @@ export const SKILL_LINKS = {
 // NOTE: Diagnostics findings (T1-T5) reset every figure to the integrated-tree reading. Only T4 moves bytes: the `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B (87,145 to 87,218; editable 73,186 to 73,259), verify by 114 B (32,989 to 33,103; editable 29,383 to 29,497) and implement by 187 B (85,410 to 85,597; editable 67,283 to 67,470). Ask, review and plan keep their figures. T1 to T3 change only toolkit sections and code that no verb reading loads, so they add no bytes.
 // NOTE: The layered-base increment resets every figure to the integrated-tree reading and drops the retired verb path. `SKILL.md` adds 603 B to every path (review fix R2-F001 scoping the verb-guide line to the requested verb +11 B, base orchestrator layer +690 B with the ground-first rule moved out of invariants -232 B, one-call session entry +72 B, tiers in the routing tables +135 B, delegation principles in the context guard +129 B, launch rules -95 B net after the host list and child-orchestrator clause left, verb list -107 B); the toolkit call table falls by 57 B (the Windows stdin note moves to session `instructions`); `spec-stage.md` run level adds the post-grounding re-assessment (+57 B design, plan and implement; +38 B review and verify; frozen, so editable figures exclude it); `verbs/design.md` adds 29 B to design (the session-`instructions` pointer replaces the verified-host branch).
 // NOTE: I02 streamlining resets every figure to the integrated-tree reading; every figure falls and none rises (workload/editable): design -12,448/-12,054, review -3,085/-838, verify -474/-1,134, plan -9,711/-9,317, implement -4,178/-4,178. The `diagnostics render` format spec leaves `toolkit.md` for `diagnostics-format.md`, which no verb reading loads; `## Step reads` rows read toolkit sections through `help <heading>` pointers instead of whole-file `toolkit.md` links; session entry moves from `verbs/implement.md` into `SKILL.md` (-221 B net); the shared artifact lifecycle moves from `verbs/design.md` and `verbs/plan.md` into `spec-stage.md` (+660 B, frozen, so editable figures exclude it); the verb guides, `grounding.md`, `review-rules.md`, `decision-frame.md`, `spec-authoring.md` and `providers.md` drop duplicate and CLI-enforced prose.
+// NOTE: The path-model correction resets every figure to the integrated-tree reading, with `distinct` equal to `workload` as before. Design falls 7,035 B (editable 8,087 B): `verbs/implement.md` is conditional on its increment session (-15,530 B), and the one-hop reads behind `spec-stage.md#artifact-lifecycle` (`decision-frame.md`, `verbs/review.md`, `spec-stage.md#revision-protocol`, +8,495 B) now count. Review falls 6,688 B: the spec, plan and design quality-bar sections are conditional by kind, as `verbs/review.md` applies them. Plan rises 8,495 B (67,433 to 75,928; editable 49,067 to 56,510) with no prose change: the same one-hop reads were always made and are now counted, so the 200 B reset allowance does not apply. Implement and verify keep their figures.
+// NOTE: The hot-path cuts reset verify and implement to the integrated-tree reading plus 200 B rounded up to 100 B; design, review and plan fall under 200 B, so their ceilings keep the current figures. Verify workload falls 2,521 B (33,213 to 30,692): the Step reads load `spec-stage.md#readers-and-document-layers`, `#scope` and the conditional `#resolve-and-author` instead of the whole file (ceiling 33,213 to 30,900). Verify editable rises 192 B (28,909 to 29,101) because `verbs/verify.md` gains the three section rows and one link while the frozen `spec-stage.md` bytes leave the editable figure, so its ceiling is 29,200 (tightest 100 B value over the measured 29,101). REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; an added read row may raise the editable ceiling by its own bytes. Implement falls 2,313 B (82,022 to 79,709; editable 63,838 to 61,525): `templates/test-cleanup-brief.md` is conditional on `otherwise it renders` (ceilings 80,000 and 61,800). The review-rules critical-lowering sentence (-79 B on design, plan and review) and the plan template critical-infeasibility clause (-68 B) fall within the unchanged design, review and plan ceilings.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 75_402,
-    workload: 75_402,
-    editableDistinct: 61_780,
-    editableWorkload: 61_780,
+    distinct: 68_367,
+    workload: 68_367,
+    editableDistinct: 53_693,
+    editableWorkload: 53_693,
   },
   review: {
-    distinct: 53_938,
-    workload: 53_938,
+    distinct: 47_250,
+    workload: 47_250,
     editableDistinct: 34_627,
     editableWorkload: 34_627,
   },
   verify: {
-    distinct: 33_213,
-    workload: 33_213,
-    editableDistinct: 28_909,
-    editableWorkload: 28_909,
+    distinct: 30_900,
+    workload: 30_900,
+    editableDistinct: 29_200,
+    editableWorkload: 29_200,
   },
   plan: {
-    distinct: 67_433,
-    workload: 67_433,
-    editableDistinct: 49_067,
-    editableWorkload: 49_067,
+    distinct: 75_928,
+    workload: 75_928,
+    editableDistinct: 56_510,
+    editableWorkload: 56_510,
   },
   implement: {
-    distinct: 82_022,
-    workload: 82_022,
-    editableDistinct: 63_838,
-    editableWorkload: 63_838,
+    distinct: 80_000,
+    workload: 80_000,
+    editableDistinct: 61_800,
+    editableWorkload: 61_800,
   },
 };
 
@@ -619,6 +639,63 @@ const stepReadLinks = (
   return { links, errors };
 };
 
+/** Every relative link destination of a Markdown text, resolved from `source` in the skill root. */
+const linkTargets = (source: string, text: string) => {
+  const targets = new Set<string>();
+
+  for (const [, target] of text.matchAll(
+    /\]\([ \t]*(?<target><[^>\r\n]+>|[^)\s]+)(?:[ \t]+[^)\r\n]*)?\)/gu
+  )) {
+    const normalized =
+      target === undefined ? null : normalizeSkillLink(source, target);
+
+    if (normalized !== null) {
+      targets.add(normalized);
+    }
+  }
+
+  return targets;
+};
+
+// NOTE: a hop is checked against the links of its linking section only; other section links are not reads, so they need no declaration.
+const oneHopErrors = (
+  source: string,
+  oneHop: NonNullable<PathManifest["oneHop"]>,
+  readOnce: (file: string) => string | null
+) => {
+  const errors: string[] = [];
+  const targets = new Set<string>();
+
+  for (const [linking, hops] of Object.entries(oneHop)) {
+    const [linkingFile = "", linkingAnchor = ""] =
+      linking.split(/#(?<anchor>.*)/su);
+
+    const linkingText = readOnce(linkingFile);
+
+    const section =
+      linkingText === null ? null : sectionOf(linkingText, linkingAnchor);
+
+    if (section === null) {
+      errors.push(`${source}: missing one-hop linking section ${linking}`);
+      continue;
+    }
+
+    const sectionLinks = linkTargets(linkingFile, section);
+
+    for (const target of Object.keys(hops)) {
+      targets.add(target);
+
+      if (!sectionLinks.has(target)) {
+        errors.push(
+          `${source}: stale one-hop declaration ${linking} -> ${target}`
+        );
+      }
+    }
+  }
+
+  return { errors, targets };
+};
+
 /** Compares authored relative destinations with the editorial declarations and verifies their targets. */
 export const validatePathLinks = (read: Read) => {
   const errors: string[] = [];
@@ -648,15 +725,21 @@ export const validatePathLinks = (read: Read) => {
     return contents.get(file) ?? null;
   };
 
-  const sources: [string, string[]][] = [
+  const sources: [string, string[], PathManifest["oneHop"]][] = [
     ...Object.values(MANIFEST).map(
-      ({ guide, links }) =>
-        [guide, Object.keys(links)] satisfies [string, string[]]
+      ({ guide, links, oneHop }) =>
+        [guide, Object.keys(links), oneHop] satisfies [
+          string,
+          string[],
+          PathManifest["oneHop"],
+        ]
     ),
-    ["SKILL.md", Object.keys(SKILL_LINKS)],
+    ["SKILL.md", Object.keys(SKILL_LINKS), undefined],
   ];
 
-  for (const [source, declarations] of sources) {
+  for (const [source, declarations, oneHopDeclared] of sources) {
+    const oneHop = oneHopDeclared ?? {};
+
     const text = readOnce(source);
 
     if (text === null) {
@@ -667,18 +750,7 @@ export const validatePathLinks = (read: Read) => {
     const declared = new Set(declarations);
     const steps = stepReadLinks(source, text, () => readOnce(TOOLKIT) ?? "");
     errors.push(...steps.errors);
-    const found = new Set(steps.links);
-
-    for (const [, target] of text.matchAll(
-      /\]\([ \t]*(?<target><[^>\r\n]+>|[^)\s]+)(?:[ \t]+[^)\r\n]*)?\)/gu
-    )) {
-      const normalized =
-        target === undefined ? null : normalizeSkillLink(source, target);
-
-      if (normalized !== null) {
-        found.add(normalized);
-      }
-    }
+    const found = new Set([...steps.links, ...linkTargets(source, text)]);
 
     for (const target of found) {
       if (!declared.has(target)) {
@@ -692,7 +764,10 @@ export const validatePathLinks = (read: Read) => {
       }
     }
 
-    for (const target of new Set([...found, ...declared])) {
+    const hops = oneHopErrors(source, oneHop, readOnce);
+    errors.push(...hops.errors);
+
+    for (const target of new Set([...found, ...declared, ...hops.targets])) {
       const [file = "", anchor] = target.split(/#(?<anchor>.*)/su);
 
       if (
@@ -757,6 +832,20 @@ const pathReads = (spec: PathManifest, name: string) => {
 
     const [file = "", anchor] = target.split("#");
     items.push(anchor === undefined ? { file } : { file, anchor });
+  }
+
+  // A hop is a read only behind an unconditional linking section; the linked section is never followed automatically.
+  for (const [linking, hops] of Object.entries(spec.oneHop ?? {})) {
+    if (spec.links[linking]?.class !== "unconditional") {
+      continue;
+    }
+
+    for (const [target, entry] of Object.entries(hops)) {
+      if (entry.class === "unconditional") {
+        const [file = "", anchor] = target.split("#");
+        items.push(anchor === undefined ? { file } : { file, anchor });
+      }
+    }
   }
 
   const whole = new Set(

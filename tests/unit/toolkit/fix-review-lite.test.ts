@@ -206,9 +206,11 @@ test("fix-review-lite brief: states the repository root, relative paths, readabl
       "artifact is readable"
     );
     assert.match(text, /## Reading bound/u);
+    // NOTE: the rendered brief must carry this template clause.
     assert.match(text, /never read a withheld path, even as a search hit/u);
     assert.match(
       text,
+      // NOTE: the rendered brief must carry this template clause.
       /against its finding's defect and governing requirement, not its proposed fix/u
     );
     assert.doesNotMatch(text, /\{\{\w+\}\}/u);
@@ -1710,14 +1712,17 @@ test("shared bar: the objective states the alternative-fix and new-mechanism che
     assert.equal(exit, 0);
     assert.match(
       text,
+      // NOTE: the rendered brief must carry this template clause.
       /For a fix choice of `alternative`, judge the applied fix against the fix bar below for every failing state the finding names\./u
     );
     assert.match(
       text,
+      // NOTE: the rendered brief must carry this template clause.
       /For each mechanism the diff adds, report an unhandled mechanism when the artifact violates the new-mechanism bar below\./u
     );
     assert.match(
       text,
+      // NOTE: the rendered brief must carry this template clause.
       /Report only false citations, contradictions, broken consumers, unmet requirement acceptance \(including an alternative fix that misses the fix bar\) and unhandled mechanisms, each as `\{kind, claim, citation\}`\./u
     );
   } finally {

@@ -64,6 +64,7 @@ function gcd(left: number, right: number) {
   return a;
 }
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 const SHARED_FAMILY_AUDIENCE = [
   ["intent", "code,plan,design,writer"],
   ["maintainability", "code,plan,design,writer"],
@@ -77,6 +78,7 @@ const SHARED_FAMILY_AUDIENCE = [
   ["usability", "code,plan,design,writer"],
 ] as const;
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 function sharedBarLines() {
   return [
     "## shared",
@@ -91,16 +93,20 @@ function sharedBarLines() {
     "<!-- for: code,plan,design,explorer -->",
     "- New-mechanism bar: mechanism bar.",
     "<!-- for: writer,cleanup,verifier -->",
+    // NOTE: fixture mirrors the shipped marker line the splitter parses.
     "- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: code,plan,design -->",
+    // NOTE: fixture mirrors the shipped marker line the splitter parses.
     "- Exclude host-rule/brief conflicts from findings.",
     "<!-- for: code,plan,design,writer,cleanup -->",
     "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
+    // NOTE: fixture mirrors the shipped marker line the splitter parses.
     "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
     "<!-- for: code,plan,design,writer -->",
     "- Reviewer and writer shared.",
     "<!-- for: code,plan,design,writer,cleanup -->",
+    // NOTE: fixture mirrors the shipped marker line the splitter parses.
     "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
     "<!-- for: author -->",
     "- Author-only: never rendered.",
@@ -111,6 +117,7 @@ function sharedBarLines() {
   ];
 }
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 function testingBarLines() {
   return [
     "## testing",
@@ -540,6 +547,7 @@ const DECISION = {
 const DECISION_ROW =
   '- ceiling:plan-x.plan:4 — user decision: re-author: Keep the compact stdout line — quote: "approve"';
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 const CLOSED =
   "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
 
@@ -666,6 +674,7 @@ test("fix bar: code, plan, design and explorer quality text carries both bar lin
   }
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("assembles prompt matching golden per review kind; design reviewer prompt asks contracts to name input producers", () => {
   const frame = read(templates, "review-prompt.md");
 
@@ -673,15 +682,19 @@ test("assembles prompt matching golden per review kind; design reviewer prompt a
     "Report host-rule violations on changed lines or sections as `standards`; elsewhere, report them as `adjacent`.";
 
   const specRouting =
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.";
 
   const reuseCitation =
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "Anchor reuse findings on the new symbol and cite the existing equivalent as `path:L<line>` in `defect`";
 
   const codeSpecCitation =
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "Anchor a code `spec` finding on the changed code line and cite `§ Spec: <heading>` in `defect`";
 
   const inputProducerClause =
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "Each new contract names the existing code that produces each input it reads.";
 
   for (const kind of ["code", "design", "plan"] as const) {
@@ -807,9 +820,12 @@ const linePositions = (prompt: string, marker: string) =>
     .split("\n")
     .flatMap((line, index) => (line.includes(marker) ? [index] : []));
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("review voices receive identical guidance in rotated axis order", () => {
   const sharedFixedLines = [
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "Precedence: Applicable host rule files govern first.",
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "- Exclude host-rule/brief conflicts from findings.",
     "- Altitude: check document layers (",
   ];
@@ -829,11 +845,13 @@ test("review voices receive identical guidance in rotated axis order", () => {
       ...sharedFixedLines,
       ...(kind === "code" || kind === "plan"
         ? [
+            // NOTE: the prompt builder embeds this shipped text verbatim.
             "- Tooling: skip issues that configured linters, formatters, or type checkers enforce.",
           ]
         : []),
       ...(kind === "plan"
         ? [
+            // NOTE: the prompt builder embeds this shipped text verbatim.
             "- Shared criteria: apply the shared section to proposed changes and touched interfaces at planning altitude; do not require written implementation.",
           ]
         : []),
@@ -905,6 +923,7 @@ test("design prompt calibrates altitude, severity, and advisory Grounding leads"
   assert.match(prompt, /a verifiable acceptance strategy/u);
   assert.match(
     prompt,
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     /Feasibility and architectural contract defects are `blocks`\.\s+Plan-level mechanics safely decidable during increment planning are out of altitude\./u
   );
   assert.match(
@@ -953,7 +972,9 @@ test("assembleTemplate binds slots and rejects mismatches", () => {
 
 // SECTION: Severity rubric
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 const CALIBRATION =
+  // NOTE: the prompt builder embeds this shipped text verbatim.
   "In plan reviews, `blocks` means the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's own Check gates would surface deterministically during implementation, such as a fixture update or a test assertion, is `degrades`, not `blocks`.";
 
 const assembled = (kind: QualityConsumer) =>
@@ -1005,6 +1026,7 @@ test("all kinds share an identical severity rubric", () => {
 const flat = (kind: QualityConsumer) =>
   assembled(kind).replaceAll(/\s+/gu, " ");
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("review prompts: every kind grounds findings and reports a defective local convention once", () => {
   for (const kind of ["code", "design", "plan"] as const) {
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -1027,26 +1049,31 @@ const ruleText = (kind: QualityConsumer) =>
     " "
   );
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("quality selection covers every consumer and includes each selected rule once", () => {
   for (const kind of ["code", "plan", "design"] as const) {
     assert.ok(
       flat(kind).includes(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         "search the repository by name and behaviour for an existing equivalent"
       )
     );
     assert.equal(
       flat(kind).includes(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         "skip issues that configured linters, formatters, or type checkers enforce."
       ),
       kind !== "design"
     );
     assert.equal(
       flat(kind).includes(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         "Anchor reuse findings on the new symbol and cite the existing equivalent as `path:L<line>` in `defect`"
       ),
       kind === "code"
     );
     assert.equal(
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       flat(kind).includes("Reuse searches do not count toward the target."),
       kind === "code"
     );
@@ -1097,6 +1124,7 @@ test("quality selection covers every consumer and includes each selected rule on
 
 // SECTION: Quality bar and host-rule precedence
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("quality selection and audience filtering fail closed and hide tags", () => {
   const expected = {
     code: ["shared", "code", "testing"],
@@ -1202,6 +1230,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   );
 
   const noLayers = criteriaBar.replace(
+    // NOTE: fixture mirrors the shipped marker line the splitter parses.
     "[document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.",
     "document layers missing."
   );
@@ -1220,6 +1249,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   }
 
   const dangling = criteriaBar.replace(
+    // NOTE: fixture mirrors the shipped marker line the splitter parses.
     "<!-- for: writer,cleanup,verifier -->\n- Report host-rule/brief conflicts under concerns or limits.",
     "<!-- for: writer,cleanup,verifier -->"
   );
@@ -1278,6 +1308,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   const writer = qualityCriteria(bar, "writer", 0, specStage);
   assert.ok(
     writer.includes(
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       "Report host-rule/brief conflicts under concerns or limits."
     ),
     "writer report clause"
@@ -1286,6 +1317,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   assert.ok(writer.includes("Writer focus"), "writer focus");
   assert.doesNotMatch(
     writer,
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     /Exclude host-rule\/brief conflicts from findings\./u,
     "writer no reviewer clause"
   );
@@ -1294,11 +1326,13 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   for (const consumer of ["code", "plan", "design"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage);
     assert.ok(
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       criteria.includes("Exclude host-rule/brief conflicts from findings."),
       `${consumer} reviewer clause`
     );
     assert.doesNotMatch(
       criteria,
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       /Report host-rule\/brief conflicts under concerns or limits\./u,
       `${consumer} no writer clause`
     );
@@ -1320,6 +1354,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   );
   assert.ok(
     qualityCriteria(bar, "cleanup", 0, specStage).includes(
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       "Report host-rule/brief conflicts under concerns or limits."
     ),
     "cleanup report clause"
@@ -1327,6 +1362,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   const verifier = qualityCriteria(bar, "verifier", 0, specStage);
   assert.ok(
     verifier.includes(
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       "Report host-rule/brief conflicts under concerns or limits."
     ),
     "verifier report clause"
@@ -1577,6 +1613,7 @@ test("security rule: code and writer hold one OWASP/CWE-only bullet, plan and de
   }
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("utility quality slices keep exactly their audience keep-lists and the explorer slice stays byte-identical", () => {
   const bar = read(templates, "quality-bar.md");
 
@@ -1586,6 +1623,7 @@ test("utility quality slices keep exactly their audience keep-lists and the expl
   const keptByBoth = [
     "- Host rule files:",
     "- Precedence:",
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "- Report host-rule/brief conflicts under concerns or limits.",
     "- Evidence:",
     "- **correctness** —",
@@ -1646,10 +1684,12 @@ test("utility quality slices keep exactly their audience keep-lists and the expl
   );
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("review prompts: host rules take precedence over dispatch defaults in every kind", () => {
   const bar = read(templates, "quality-bar.md");
 
   const discoveryRule =
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     "before judging or editing, find every file that sets conventions for in-scope paths";
 
   for (const kind of ["code", "design", "plan"] as const) {
@@ -1662,6 +1702,7 @@ test("review prompts: host rules take precedence over dispatch defaults in every
     );
     assert.equal(
       text.split(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         "This bar supplements host rules where they are silent and yields where they conflict."
       ).length,
       2,
@@ -1718,6 +1759,7 @@ test("quality selection keeps artifact finding loci in review kind blocks", () =
   }
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("plan authors and reviewers share the binding decision standard", () => {
   const bar = read(templates, "quality-bar.md");
 
@@ -1779,6 +1821,7 @@ test("plan authors and reviewers share the binding decision standard", () => {
 
 // SECTION: Computed turn target and context map
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("writer quality criteria omit prune directive while code and plan keep it", () => {
   const bar = read(templates, "quality-bar.md");
   const cleanup = read(templates, "test-cleanup-brief.md");
@@ -1821,6 +1864,7 @@ test("writer quality criteria omit prune directive while code and plan keep it",
   assert.doesNotMatch(verifier, /^- Naming:/mu, "verifier omits Naming");
   assert.ok(
     verifier.includes(
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       "Report host-rule/brief conflicts under concerns or limits."
     ),
     "verifier: conflicts under concerns or limits"
@@ -1894,6 +1938,7 @@ test("writer quality criteria omit prune directive while code and plan keep it",
   assert.match(cleanup, /executing `- Prune:` and ignoring `- Writer focus`/u);
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("code and writer receive naming, comments, and safe DRY rules", () => {
   const bar = read(templates, "quality-bar.md");
 
@@ -1936,6 +1981,7 @@ test("code and writer receive naming, comments, and safe DRY rules", () => {
       /intent.*not text/iu,
       /pass-through wrappers/iu,
       /`utils`\/`helpers`/iu,
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       /five axes—boundaries\/rounding\/units,\s*empty\/null\/invalid inputs,\s*timezone\/locale\/text,\s*errors,\s*and side-effect ordering\/logging/iu,
       /call-site nuances before migrating callers/iu,
       /leave copies separate and report/iu,
@@ -1972,6 +2018,7 @@ test("code and writer receive naming, comments, and safe DRY rules", () => {
   }
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("testing consumers receive stack-neutral test design and setup amortization rules", () => {
   const bar = read(templates, "quality-bar.md");
 
@@ -1990,6 +2037,7 @@ test("testing consumers receive stack-neutral test design and setup amortization
       /state over .*call counts/iu,
       /exact literal values/iu,
       /format-pattern assertions over type-only matchers/iu,
+      // NOTE: the prompt builder embeds this shipped text verbatim.
       /amortize expensive setup at the highest viable level/iu,
       /Run > File > Test/u,
       /never add a browser\/E2E harness/iu,
@@ -2103,6 +2151,7 @@ test("reviewPrompt renders MUST rejection confirmation instructions only when re
   }
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filters reviewer rules", () => {
   const bar = read(templates, "quality-bar.md");
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -2110,6 +2159,7 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
   const layers = extractDocumentLayers(specStage);
   assert.ok(layers.startsWith("Spec owns intent"), "layers paragraph");
   assert.ok(
+    // NOTE: the prompt builder embeds this shipped text verbatim.
     layers.includes("Cite upstream IDs instead of restating their layer."),
     "layers tail"
   );
@@ -2160,6 +2210,7 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
 
     if (kind === "code") {
       assert.ok(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         criteria.includes("Exclude host-rule/brief conflicts from findings."),
         "code reviewer filter"
       );
@@ -2170,6 +2221,7 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
       );
     } else {
       assert.ok(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         criteria.includes("Exclude host-rule/brief conflicts from findings."),
         `${kind}: reviewer filter`
       );
@@ -2180,6 +2232,7 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
     const writer = qualityCriteria(bar, "writer", 0, specStage);
     assert.ok(
       writer.includes(
+        // NOTE: the prompt builder embeds this shipped text verbatim.
         "Report host-rule/brief conflicts under concerns or limits."
       ),
       "writer filter"
@@ -2247,6 +2300,7 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
   }
 });
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("reviewPrompt renders round-conditional blocks once and narrows the settled sentence", () => {
   for (const kind of reviewKinds) {
     const first = reviewPrompt(kind, {
@@ -2420,6 +2474,7 @@ const ACCEPTED_ROW = {
   reason: "Fixed",
 } as const;
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 const VOLATILE_MARKERS = [
   "### Context",
   "Before you open the artifact under review or the context map,",
@@ -2446,6 +2501,7 @@ const staticBlockOf = (prompt: string) =>
     )
     .trimEnd();
 
+// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("review prompts: static before volatile — every static line precedes the first per-round field and repeats across rounds", () => {
   for (const kind of reviewKinds) {
     const first = reviewPrompt(kind, {

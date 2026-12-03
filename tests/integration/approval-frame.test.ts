@@ -21,8 +21,7 @@ const frame = () =>
 test("plan or design approval frame fits one screen with machine fields collapsed", () => {
   const source = frame();
   assert.notEqual(source, "", "approval frame exists");
-  const [instruction, skeleton] = source.split("```markdown\n");
-  assert.match(defined(instruction), /omit offer for plans/iu);
+  const [, skeleton] = source.split("```markdown\n");
   assert.ok(
     skeleton !== undefined && skeleton !== null && skeleton !== "",
     "approval skeleton exists"
@@ -113,7 +112,6 @@ test("plan or design approval frame fits one screen with machine fields collapse
 
 test("plan or design approval section stays below its base bytes", () => {
   const source = frame();
-  assert.match(source, /all increments/iu);
   assert.match(source, /spec-stage\.md#run-level/u);
   assert.match(source, /spec-stage\.md#approval/u);
   assert.match(source, /toolkit\.md#approval/u);

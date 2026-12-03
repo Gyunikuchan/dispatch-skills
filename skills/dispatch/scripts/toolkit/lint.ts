@@ -1,7 +1,7 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { sha256 } from "../lib/integrity.ts";
 import { artifactHash, artifactKind, readArtifact } from "./artifacts.ts";
 import { lintCitations } from "./domain/citations.ts";
 import type { CitationDefect } from "./domain/citations.ts";
@@ -163,7 +163,7 @@ export const lintArtifact = (
       readRepoFile: repositoryReader(options.repositoryRoot),
     });
 
-    const hash = `sha256:${crypto.createHash("sha256").update(source).digest("hex")}`;
+    const hash = `sha256:${sha256(source)}`;
 
     return {
       kind: "context" as const,

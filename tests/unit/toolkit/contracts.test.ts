@@ -470,6 +470,7 @@ describe("contracts and help call table", () => {
   test("worktree deliver requires one commit message flag and shares --commit and --message with the commit actions", () => {
     assert.equal(
       ACTION_CONTRACTS["worktree deliver"]?.arguments,
+      // NOTE: the doc states the text or format that code emits; the two must agree.
       "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)"
     );
     assert.equal(

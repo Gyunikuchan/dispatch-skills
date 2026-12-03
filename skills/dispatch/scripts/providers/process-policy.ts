@@ -188,11 +188,6 @@ const escapeCmdArgument = (argument: string) => {
  * Batch launchers (.cmd/.bat) cannot run without cmd.exe, and `shell: true` concatenates argv unescaped (injection);
  * route through cmd.exe with every argument escaped and verbatim arguments.
  */
-export interface BatchInvocation {
-  command: string;
-  args: string[];
-}
-
 export const batchInvocation = (
   binary: string,
   args: readonly string[],

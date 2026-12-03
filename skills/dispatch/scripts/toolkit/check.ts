@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
+import { sha256 } from "../lib/integrity.ts";
 import { nodeLinkFs } from "../lib/node-fs-ext.ts";
 import type { CliDeps, HandlerContext } from "./cli.ts";
 import { stableValue } from "./domain/stable-value.ts";
@@ -48,9 +49,6 @@ const shellArgv = (os: string, command: string) =>
     ? ["cmd.exe", "/d", "/s", "/c", command]
     : ["sh", "-c", command];
 
-const sha256Hex = (data: string | Uint8Array) =>
-  crypto.createHash("sha256").update(data).digest("hex");
-
 const toRelPath = (base: string, target: string) =>
   path.relative(base, target).split(path.sep).join("/");
 
@@ -58,7 +56,7 @@ const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
 
 const commandCacheKey = (command: string, tree: string) =>
-  sha256Hex(stableValue({ command, tree, clean: true }));
+  sha256(stableValue({ command, tree, clean: true }));
 
 // oxlint-disable-next-line eslint/complexity -- reuse branches per tree equality, exec-field shape, and log-hash match.
 const tryReuseCommand = (
@@ -152,7 +150,7 @@ const tryReuseCommand = (
 
     const logBuf = fs.readFileSync(derivedLogPath);
 
-    if (`sha256:${sha256Hex(logBuf)}` !== exec["logSha256"]) {
+    if (`sha256:${sha256(logBuf)}` !== exec["logSha256"]) {
       return null;
     }
 
@@ -187,7 +185,7 @@ const recordCacheableCommand = (
   const execFile = path.join(commandsDir, `${execId}.json`);
   const indexFile = path.join(commandsDir, "index", `${cacheHex}.json`);
   const relLogPath = `.state/evidence/commands/${execId}.log`;
-  const logSha256 = `sha256:${sha256Hex(Buffer.from(logText, "utf-8"))}`;
+  const logSha256 = `sha256:${sha256(Buffer.from(logText, "utf-8"))}`;
 
   const execRecord = {
     execId,
@@ -385,7 +383,7 @@ const runCriterion = async (
         execId: null,
         cacheHex: null,
         logPath: toRelPath(session, runLogFile),
-        logSha256: `sha256:${sha256Hex(Buffer.from(cmdLog, "utf-8"))}`,
+        logSha256: `sha256:${sha256(Buffer.from(cmdLog, "utf-8"))}`,
       });
     }
 
@@ -427,7 +425,7 @@ const commitCriterion = async (
 ) => {
   const { session, deps, directory, runId } = env;
   const { ledgerData, commandEntries, combinedLog } = run;
-  const evidenceHex = sha256Hex(stableValue({ runId, ...ledgerData }));
+  const evidenceHex = sha256(stableValue({ runId, ...ledgerData }));
   const file = path.join(directory, `${evidenceHex}.json`);
   const logPath = path.join(directory, `${evidenceHex}.log`);
   nodeLinkFs.writeAtomic(logPath, combinedLog);

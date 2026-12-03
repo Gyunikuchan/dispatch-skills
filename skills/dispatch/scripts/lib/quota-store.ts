@@ -14,7 +14,7 @@ import type {
 } from "../toolkit/types.ts";
 import { isRecord } from "./config.ts";
 import { nodeErrorCode, publishExclusive } from "./fs-ext.ts";
-import { parseJson } from "./integrity.ts";
+import { parseJson, sha256 } from "./integrity.ts";
 import type { JsonValue } from "./integrity.ts";
 import { nodeLinkFs } from "./node-fs-ext.ts";
 import { canonicalRepositoryRoot, readManifest } from "./session.ts";
@@ -148,7 +148,7 @@ const directory = (options: QuotaStoreOptions, key: QuotaKey) => {
     ownedSession(options),
     ".state",
     "quota",
-    crypto.createHash("sha256").update(tuple(key)).digest("hex")
+    sha256(tuple(key))
   );
 
   realAncestors(dir);
@@ -418,10 +418,7 @@ const emptyOutputDirectory = (
     ownedSession(options),
     ".state",
     "quota",
-    `empty-output-${crypto
-      .createHash("sha256")
-      .update(JSON.stringify([key.provider, key.model]))
-      .digest("hex")}`
+    `empty-output-${sha256(JSON.stringify([key.provider, key.model]))}`
   );
 
   realAncestors(dir);
@@ -641,10 +638,7 @@ const deadCliRoot = (options: QuotaStoreOptions) =>
 const deadCliDirectory = (options: QuotaStoreOptions, key: DeadCliKey) => {
   const dir = path.join(
     deadCliRoot(options),
-    crypto
-      .createHash("sha256")
-      .update(JSON.stringify([key.provider, key.slot]))
-      .digest("hex")
+    sha256(JSON.stringify([key.provider, key.slot]))
   );
 
   realAncestors(dir);

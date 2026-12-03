@@ -25,6 +25,7 @@ import {
   renderPackRows,
   report,
   helpHeading,
+  sectionOf,
   slug,
   stepReadTarget,
   validatePathLinks,
@@ -384,6 +385,199 @@ test("path link classes follow the step text and the stated conditions", () => {
       }
     }
   }
+});
+
+const textBytes = (text: string) =>
+  Buffer.byteLength(text.replaceAll("\r\n", "\n"), "utf-8");
+
+const LIFECYCLE = "references/spec-stage.md#artifact-lifecycle";
+
+test("declared one-hop reads count behind their linking section", () => {
+  const files = new Map(
+    Object.entries({
+      "SKILL.md": "S".repeat(100),
+      "references/verbs/p.md": "G".repeat(200),
+      "references/hub.md": file(["hub", 10], ["other", 50]),
+      "references/hop-whole.md": "W".repeat(300),
+      "references/hop-section.md": file(["part", 70], ["rest", 90]),
+      "references/hop-conditional.md": "C".repeat(400),
+      "references/hop-skipped.md": "K".repeat(500),
+      "references/skipped-hub.md": file(["gate", 20]),
+      "references/toolkit.md": file(["call table", 5]),
+    })
+  );
+
+  const read = (rel: string) =>
+    files.get(rel) ?? assert.fail(`unexpected read ${rel}`);
+
+  const links: PathManifest["links"] = {
+    "references/hub.md#hub": { class: "unconditional" },
+    "references/skipped-hub.md#gate": { class: "conditional", when: "x" },
+  };
+
+  const base: PathManifest = {
+    guide: "references/verbs/p.md",
+    links,
+    calls: [],
+  };
+
+  const withHops: PathManifest = {
+    ...base,
+    oneHop: {
+      "references/hub.md#hub": {
+        "references/hop-whole.md": { class: "unconditional" },
+        "references/hop-section.md#part": { class: "unconditional" },
+        "references/hop-conditional.md": { class: "conditional", when: "y" },
+      },
+      "references/skipped-hub.md#gate": {
+        "references/hop-skipped.md": { class: "unconditional" },
+      },
+    },
+  };
+
+  const figures = (manifest: PathManifest) =>
+    measure(read, "after", { p: manifest }).p;
+
+  const plain = figures(base);
+  const hopped = figures(withHops);
+  const added = 300 + sectionSize("part", 70);
+  assert.equal(hopped.distinct - plain.distinct, added);
+  assert.equal(hopped.workload - plain.workload, added);
+  assert.equal(hopped.editableWorkload - plain.editableWorkload, added);
+
+  const lifecycleHops = [
+    "references/decision-frame.md",
+    "references/verbs/review.md",
+    "references/spec-stage.md#revision-protocol",
+  ];
+
+  for (const name of ["design", "plan"] as const) {
+    const { guide, links: guideLinks, calls, oneHop } = MANIFEST[name];
+    assert.deepEqual(Object.keys(oneHop?.[LIFECYCLE] ?? {}), lifecycleHops);
+
+    for (const entry of Object.values(oneHop?.[LIFECYCLE] ?? {})) {
+      assert.equal(entry.class, "unconditional", name);
+    }
+
+    const without = measure(readFile, "after", {
+      p: { guide, links: guideLinks, calls },
+    }).p;
+
+    const withReal = measure(readFile, "after", { p: MANIFEST[name] }).p;
+
+    const revision = sectionOf(
+      readFile("references/spec-stage.md"),
+      "revision-protocol"
+    );
+
+    const hopBytes =
+      textBytes(readFile("references/decision-frame.md")) +
+      textBytes(readFile("references/verbs/review.md")) +
+      textBytes(defined(revision));
+
+    assert.equal(withReal.workload - without.workload, hopBytes, name);
+    assert.equal(withReal.distinct - without.distinct, hopBytes, name);
+
+    // spec-stage.md is frozen, so only its section stays out of the editable figures.
+    assert.equal(
+      withReal.editableWorkload - without.editableWorkload,
+      hopBytes - textBytes(defined(revision)),
+      name
+    );
+  }
+
+  assert.equal(MANIFEST.implement.oneHop, undefined);
+  assert.equal(MANIFEST.review.oneHop, undefined);
+  assert.equal(MANIFEST.verify.oneHop, undefined);
+});
+
+test("one-hop declarations validate against the linking section", () => {
+  assert.deepEqual(validatePathLinks(readFile), []);
+  const specStage = "references/spec-stage.md";
+  const { guide } = MANIFEST.design;
+  const section = readFile(specStage);
+  assert.ok(section.includes("](decision-frame.md)"));
+  assert.ok(section.includes("## Artifact lifecycle\n"));
+
+  const lifecycle = defined(sectionOf(section, "artifact-lifecycle"));
+  // Section links beyond the declared hops are not reads, so they need no declaration.
+  assert.ok(lifecycle.includes("](toolkit.md#lint-run)"));
+
+  assert.ok(
+    !Object.keys(MANIFEST.design.oneHop?.[LIFECYCLE] ?? {}).includes(
+      "references/toolkit.md#lint-run"
+    )
+  );
+
+  const errorsFor = (edit: (text: string) => string, source = specStage) =>
+    validatePathLinks((rel) =>
+      rel === source ? edit(readFile(rel)) : readFile(rel)
+    );
+
+  const staleDecisionFrame = errorsFor((text) =>
+    text.replace("](decision-frame.md)", "](review-rules.md)")
+  );
+
+  for (const name of ["design", "plan"] as const) {
+    assert.ok(
+      staleDecisionFrame.includes(
+        `${MANIFEST[name].guide}: stale one-hop declaration ${LIFECYCLE} -> references/decision-frame.md`
+      ),
+      staleDecisionFrame.join("\n")
+    );
+  }
+
+  const missingSection = errorsFor((text) =>
+    text.replace("## Artifact lifecycle\n", "## Renamed lifecycle\n")
+  );
+
+  assert.ok(
+    missingSection.includes(
+      `${guide}: missing one-hop linking section ${LIFECYCLE}`
+    ),
+    missingSection.join("\n")
+  );
+});
+
+test("review bar sections are conditional by kind", () => {
+  const { links } = MANIFEST.review;
+  const bar = "references/templates/quality-bar.md";
+
+  const expected = {
+    shared: ["unconditional", undefined],
+    code: ["unconditional", undefined],
+    testing: ["unconditional", undefined],
+    spec: ["conditional", "for plan"],
+    plan: ["conditional", "for plan"],
+    design: ["conditional", "for design"],
+  } as const;
+
+  for (const [anchor, [cls, when]] of Object.entries(expected)) {
+    const entry = defined(links[`${bar}#${anchor}`]);
+    assert.equal(entry.class, cls, anchor);
+    assert.equal(entry.when, when, anchor);
+  }
+
+  assert.equal(MANIFEST.design.links[`${bar}#design`]?.class, "unconditional");
+
+  const unconditionalAll: PathManifest = {
+    ...MANIFEST.review,
+    links: Object.fromEntries(
+      Object.entries(links).map(([target, entry]) => [
+        target,
+        target.startsWith(`${bar}#`) ? { class: "unconditional" } : entry,
+      ])
+    ),
+  };
+
+  const bytesOf = (anchor: string) =>
+    textBytes(defined(sectionOf(readFile(bar), anchor)));
+
+  const gap =
+    measure(readFile, "after", { r: unconditionalAll }).r.workload -
+    measure(readFile, "after", { r: MANIFEST.review }).r.workload;
+
+  assert.equal(gap, bytesOf("spec") + bytesOf("plan") + bytesOf("design"));
 });
 
 test("path call sequences cover every toolkit anchor of their guides", () => {
@@ -830,10 +1024,13 @@ test("a read that SKILL.md mandates counts once on each path that makes it", () 
     "after"
   );
 
-  assert.equal(gate.plan.workload - base.plan.workload, 0);
+  // Design and plan read the whole file as a one-hop read; implement reads only the gate section.
+  assert.equal(gate.plan.workload - base.plan.workload, 10);
+  assert.equal(gate.design.workload - base.design.workload, 10);
   assert.equal(gate.implement.workload - base.implement.workload, 10);
   const outside = measure(grow("references/decision-frame.md", "# "), "after");
   assert.equal(outside.implement.workload - base.implement.workload, 0);
+  assert.equal(outside.plan.workload - base.plan.workload, 10);
 
   // Run level is a SKILL.md read on every path; verify also reads all of spec-stage.md, yet the section counts once.
   const level = measure(
@@ -1469,49 +1666,51 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: Diagnostics findings (T1-T5) reset design, verify and implement to the integrated-tree reading, as in `BASELINE`: the T4 `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B, verify by 114 B and implement by 187 B, each within the 200 B allowance over the prior reading.
 // NOTE: The layered-base increment resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the per-file deltas.
 // NOTE: The streamlining reset sets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the moves; every figure falls.
+// NOTE: The path-model correction resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the design, review and plan changes (plan rises 8,495 B because counted one-hop reads were always made).
+// NOTE: The hot-path cuts reset verify and implement to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the moves (verify 33,213 to 30,900 with editable 28,909 to 29,200 under the REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; implement 82,022 to 80,000 with editable 63,838 to 61,800); design, review and plan keep their figures.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 75_402,
-    workload: 75_402,
-    editableDistinct: 61_780,
-    editableWorkload: 61_780,
+    distinct: 68_367,
+    workload: 68_367,
+    editableDistinct: 53_693,
+    editableWorkload: 53_693,
   },
   review: {
-    distinct: 53_938,
-    workload: 53_938,
+    distinct: 47_250,
+    workload: 47_250,
     editableDistinct: 34_627,
     editableWorkload: 34_627,
   },
   verify: {
-    distinct: 33_213,
-    workload: 33_213,
-    editableDistinct: 28_909,
-    editableWorkload: 28_909,
+    distinct: 30_900,
+    workload: 30_900,
+    editableDistinct: 29_200,
+    editableWorkload: 29_200,
   },
   plan: {
-    distinct: 67_433,
-    workload: 67_433,
-    editableDistinct: 49_067,
-    editableWorkload: 49_067,
+    distinct: 75_928,
+    workload: 75_928,
+    editableDistinct: 56_510,
+    editableWorkload: 56_510,
   },
   implement: {
-    distinct: 82_022,
-    workload: 82_022,
-    editableDistinct: 63_838,
-    editableWorkload: 63_838,
+    distinct: 80_000,
+    workload: 80_000,
+    editableDistinct: 61_800,
+    editableWorkload: 61_800,
   },
 };
 
-// NOTE: The streamlining gated figures, measured on the integrated tree (each below the layered-base figure it replaces); the next reset may raise each by at most 200 B over them.
+// NOTE: The path-model correction gated figures (old: design 75,402, review 53,938, plan 67,433, verify and implement unchanged), measured on the integrated tree; the next reset may raise each by at most 200 B over them. The hot-path cuts lower verify workload to 30,900 and implement to 80,000 (editable 61,800) at measured plus 200 B rounded up; verify editable keeps 28,909 because its rounded figure would exceed the current value.
 const PRIOR_READING: Record<
   PathName,
   Pick<Figures, "workload" | "editableWorkload">
 > = {
-  design: { workload: 75_402, editableWorkload: 61_780 },
-  review: { workload: 53_938, editableWorkload: 34_627 },
-  verify: { workload: 33_213, editableWorkload: 28_909 },
-  plan: { workload: 67_433, editableWorkload: 49_067 },
-  implement: { workload: 82_022, editableWorkload: 63_838 },
+  design: { workload: 68_367, editableWorkload: 53_693 },
+  review: { workload: 47_250, editableWorkload: 34_627 },
+  verify: { workload: 30_900, editableWorkload: 28_909 },
+  plan: { workload: 75_928, editableWorkload: 56_510 },
+  implement: { workload: 80_000, editableWorkload: 61_800 },
 };
 
 test("combined actions grow no verb", () => {

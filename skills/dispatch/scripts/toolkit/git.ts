@@ -1,7 +1,8 @@
-import crypto, { randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { sha256 } from "../lib/integrity.ts";
 import { ToolError } from "./output.ts";
 
 export interface GitDeps {
@@ -82,11 +83,7 @@ export const isAncestor = async (
 
 // NOTE: a 16-hex prefix separates the conflict sets of one attempt.
 export const pathsDigest = (paths: readonly string[]) =>
-  crypto
-    .createHash("sha256")
-    .update(JSON.stringify(paths.toSorted()))
-    .digest("hex")
-    .slice(0, 16);
+  sha256(JSON.stringify(paths.toSorted())).slice(0, 16);
 
 export const headTree = async (deps: GitDeps, cwd: string) =>
   await gitOk(deps, cwd, ["rev-parse", "HEAD^{tree}"]);

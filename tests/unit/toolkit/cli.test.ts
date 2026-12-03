@@ -1880,6 +1880,7 @@ test("help ruling requires severity-correction rationale to name impact or trigg
     assert.equal(await dispatchMain(["help", "ruling"], f.deps), 0);
     assert.match(
       f.lines.join("\n"),
+      // NOTE: help ruling prints the rationale rule from toolkit.md; the printed text is the contract.
       /a rationale that does not literally name each changed dimension \(`impact` and\/or `trigger`\)/u
     );
   } finally {

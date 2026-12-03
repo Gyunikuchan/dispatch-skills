@@ -1,8 +1,8 @@
-import crypto from "node:crypto";
 import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
 import type { JsonObject, JsonValue } from "../lib/config.ts";
+import { sha256 } from "../lib/integrity.ts";
 import { IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
@@ -1704,7 +1704,4 @@ export const validateReviewFix = (input: unknown): ReviewFix => {
 };
 
 export const defaultKey = (record: RecordInput): string =>
-  `sha256:${crypto
-    .createHash("sha256")
-    .update(stableValue({ kind: record.kind, data: record.data }))
-    .digest("hex")}`;
+  `sha256:${sha256(stableValue({ kind: record.kind, data: record.data }))}`;

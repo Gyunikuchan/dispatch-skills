@@ -82,6 +82,7 @@ test("plan and design review rounds update the bound findings section", async ()
 
 test("standalone review targets accept spec overrides and stable Git snapshots", async () => {
   const ACCEPTED =
+    // NOTE: the refusal lists the accepted code targets that the review guide documents.
     "code targets are integration, a bound-plan task ID, worktree, <a>..<b> or <rev>";
 
   const f = await fixture(false);

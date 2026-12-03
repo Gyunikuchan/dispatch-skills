@@ -1,8 +1,8 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { canonicalMarkdown } from "../lib/canonical-markdown.ts";
+import { sha256 } from "../lib/integrity.ts";
 import { governedDesignText } from "./domain/design.ts";
 import { governedPlanText } from "./domain/plan.ts";
 import { governedSpecText, parseSpec } from "./domain/spec.ts";
@@ -26,10 +26,7 @@ export const artifactHash = (kind: ArtifactKind, source: string) => {
     design: governedDesignText,
   }[kind](source);
 
-  return `sha256:${crypto
-    .createHash("sha256")
-    .update(canonicalMarkdown(governed))
-    .digest("hex")}`;
+  return `sha256:${sha256(canonicalMarkdown(governed))}`;
 };
 
 /** The real path of a regular file inside the real repository root; undefined for a missing, unreadable or escaping path. */

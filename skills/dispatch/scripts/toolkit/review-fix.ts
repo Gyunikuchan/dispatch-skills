@@ -1,5 +1,4 @@
-import crypto from "node:crypto";
-
+import { sha256 } from "../lib/integrity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -10,7 +9,7 @@ export const reviewFixIdentity = (value: ReviewFix) => {
   const canonical = stableValue(value);
 
   return {
-    digest: `sha256:${crypto.createHash("sha256").update(canonical).digest("hex")}`,
+    digest: `sha256:${sha256(canonical)}`,
     data: Buffer.from(canonical).toString("base64url"),
   };
 };

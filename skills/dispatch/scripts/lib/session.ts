@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { hasErrorCode, isRecord } from "./config.ts";
+import { sha256 } from "./integrity.ts";
 
 const waitForClaim = (
   root: string,
@@ -116,9 +117,7 @@ export const canonicalRepositoryRoot = (root: string) => {
 // SECTION: Naming grammar
 
 const safePathId = (value: string) =>
-  SAFE_ID.test(value)
-    ? value
-    : crypto.createHash("sha256").update(value).digest("hex").slice(0, 12);
+  SAFE_ID.test(value) ? value : sha256(value).slice(0, 12);
 
 const safeTitle = (value: string) => {
   const title = value

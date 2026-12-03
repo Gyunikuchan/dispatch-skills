@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/integrity.ts";
 import { readManifest } from "../lib/session.ts";
 import {
   artifactHash,
@@ -1519,8 +1519,7 @@ export const containedSessionPath = (session: string, relative: string) => {
   return file;
 };
 
-const reportDigest = (bytes: Buffer) =>
-  `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+const reportDigest = (bytes: Buffer) => `sha256:${sha256(bytes)}`;
 
 const zeroCleanup = (report: unknown) =>
   isRecord(report) &&

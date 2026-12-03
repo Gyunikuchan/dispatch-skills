@@ -1,9 +1,9 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/integrity.ts";
 import type { HandlerContext } from "./cli.ts";
 import { loadRejections, applicableReviewIds } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
@@ -213,11 +213,7 @@ const requestsForSlot = (value: unknown, slot: string) => {
 
 const rulingPrefix = `review:${INTEGRATION_REVIEW}:`;
 
-const digest = (value: unknown) =>
-  `sha256:${crypto
-    .createHash("sha256")
-    .update(stableValue(value))
-    .digest("hex")}`;
+const digest = (value: unknown) => `sha256:${sha256(stableValue(value))}`;
 
 const equal = (a: unknown, b: unknown) => stableValue(a) === stableValue(b);
 

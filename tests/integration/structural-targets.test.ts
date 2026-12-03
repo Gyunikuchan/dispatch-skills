@@ -197,10 +197,10 @@ test("toolkit split modules own declarations behind bounded entry files", () => 
   }
 });
 
-// NOTE: Step-read maximum measures 33371 B (implement `help worktree deliver` row); measured + 200 B rounded up to the next 100 B.
+// NOTE: Step-read maximum measures 33371 B (implement `help worktree deliver` row); measured + 200 B rounded up to the next 100 B; the hot-path cuts leave this row unchanged (33,371 B), so the value stays 33,600.
 const STEP_BUDGET = 33_600;
 
-// NOTE: The largest plan step read measures 28288 B (review rules row); measured + 200 B rounded up to the next 100 B.
+// NOTE: The largest plan step read measures 28209 B (review rules row; old 28288 B before the critical-lowering sentence left `review-rules.md`); measured + 200 B rounded up to the next 100 B is 28,500, so the value stays 28,500.
 const PLAN_AUTHORING_BUDGET = 28_500;
 
 const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
