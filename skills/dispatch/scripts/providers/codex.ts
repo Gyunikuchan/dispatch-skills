@@ -1,5 +1,5 @@
-// Codex (spec §6.1): `exec --json` with approvals disabled and a read-only
-// sandbox; sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
+// Codex (spec §6.1): `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
+// (`workspace-write`); sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
 
 import { isRecord } from "../lib/config.ts";
 import { parseJson } from "../lib/integrity.ts";
@@ -150,9 +150,8 @@ export const codex: ProviderSpec = {
       ],
     },
   ],
-  readOnlyFlags: ["--config", 'approval_policy="never"'],
   sandbox: {
-    flags: ["--sandbox", "read-only"],
+    flags: ["--sandbox", "workspace-write"],
     inactive: REJECTED[1] ?? /$^/u,
     supported: () => true,
   },
@@ -161,7 +160,9 @@ export const codex: ProviderSpec = {
   attemptSession: (out: ProcessResult) =>
     validSessionId(parseCodexEvents(out.stdout).threadId),
   argv(req) {
-    // `exec resume` takes no --cd or --sandbox, so read-only sandbox and approval ride on -c keys with cwd from launch.
+    // `exec resume` takes no --cd or --sandbox, so the sandbox mode and approval ride on -c keys with cwd from launch.
+    // NOTE: 0.172.0 restores a resumed thread's saved sandbox; the -c override follows the CLI's config-override docs
+    // (developer-commands) and is not live-tested. A refused resumed write is rerun as a fresh `delegate run`.
     if (req.resume !== undefined && req.resume !== null && req.resume !== "") {
       const argv = [
         req.binary,
@@ -174,7 +175,7 @@ export const codex: ProviderSpec = {
         'approval_policy="never"',
         "-c",
         req.sandbox
-          ? 'sandbox_mode="read-only"'
+          ? 'sandbox_mode="workspace-write"'
           : 'sandbox_mode="danger-full-access"',
       ];
 
@@ -197,7 +198,7 @@ export const codex: ProviderSpec = {
 
     const argv = [req.binary, "exec"];
 
-    // Codex refuses untrusted non-git folders; dispatch enforces read-only access itself, so skip that check.
+    // Codex refuses untrusted non-git folders; dispatch picks the sandbox mode itself, so skip that check.
     argv.push(
       "--json",
       "--skip-git-repo-check",
@@ -209,7 +210,7 @@ export const codex: ProviderSpec = {
 
     // NOTE: the unsandboxed path uses config because an older CLI may reject --sandbox itself.
     if (req.sandbox) {
-      argv.push("--sandbox", "read-only");
+      argv.push("--sandbox", "workspace-write");
     } else {
       argv.push("--config", 'sandbox_mode="danger-full-access"');
     }

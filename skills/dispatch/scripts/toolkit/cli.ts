@@ -391,12 +391,6 @@ export const nodeDeps = (): CliDeps => {
             detail
           );
         }
-
-        if (resolved.readOnlyBestEffort === true) {
-          process.stderr.write(
-            "[dispatch] opencode: explore agent is not verified read-only (best effort)\n"
-          );
-        }
       }
 
       resolved = {

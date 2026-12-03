@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- **Breaking:** Removed the `read-commands` config key; `doctor` reports it as an unrecognized key (`config-invalid`) until you delete it. Delegates no longer apply read-command allowlists.
+- **Breaking:** CLI delegates run headless with read and write access and no approval prompt, instead of read-only. `sandbox` stays optional OS containment. The table lists the access change per provider:
+
+  | Provider | `sandbox: true` before → after | `sandbox: false` before → after |
+  | --- | --- | --- |
+  | Claude | read-only plan mode in the OS sandbox → writes in the OS sandbox; native Windows stays `sandbox-unsupported` | read-only plan mode → unrestricted writes and shell, no OS containment (all OSes) |
+  | Codex | `read-only` → `workspace-write` (no network) | `danger-full-access` → unchanged |
+  | Copilot | plan mode in the sandbox → writes in the sandbox | plan mode → unrestricted writes and shell, no OS containment |
+  | OpenCode | read-only agent in bubblewrap → writes in bubblewrap (working directory writable) | read-only agent → unrestricted writes and shell, no OS containment |
+  | Antigravity | plan mode, `sandbox` not wired → writes, no OS containment | plan mode → writes, no OS containment |
+
+- **Breaking:** Claude delegates need Claude Code 2.1.259 or later (`--permission-prompts`).
+- **Breaking:** No provider argv denies subagents. The delegate no-subagent rule and the no-edit rule for review, analysis, and research live in the work brief only, not in mode flags.
+- **Breaking:** Codex `sandbox: true` now means `workspace-write` (workspace writes, no network) instead of `read-only`. OpenCode no longer requires a read-only agent, and `sandbox: true` runs with the working directory writable in bubblewrap.
+- **Breaking:** Session `doctor.coding` and `doctor.utility` list only the declared host; `doctor run` without `--host` is unchanged.
+- Host and OS rules moved to `references/hosts/*.md`; session `instructions` emit one pointer sentence, launch lines use one host-neutral format, and child orchestrators run on every host without the capability handshake (a child that cannot launch agents returns `blocked`).
 - **Breaking:** Renamed the three top-level tier config tables (`utility-subagents` → `utility`, `write-subagents` → `coding`, `read-delegates` → `reasoning`) and aligned `doctor` JSON fields (`writers` → `coding`, `writersByLevel` → `codingByLevel`, `readDelegates` → `reasoning`). Removed retired config-key handling (`explore-subagents`, `nativeSubagents`) so legacy keys fail standard unrecognized-key validation. Unified agent continuation in `SKILL.md` (dropping the per-role `May be continued` column and restrictions such as `test cleanup no`, while keeping fresh review rounds and write-immutability invariants).
 
 ## [0.8.7] - 2026-12-02

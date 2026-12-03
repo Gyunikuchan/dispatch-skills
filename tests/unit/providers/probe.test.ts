@@ -228,6 +228,17 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
     "unavailable"
   );
   assert.equal(launches.length, 3);
+  assert.ok(
+    args.some((arg, index) => arg === "--bind" && args[index + 1] === "/work"),
+    "sandbox probe binds the working directory writable"
+  );
+  assert.equal(
+    // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
+    (await rows("opencode", { ...options, exists: (dir) => dir !== "/work" }))
+      .sandbox,
+    "unavailable",
+    "a missing working directory makes the sandbox probe unavailable"
+  );
 
   const matrix = [
     [

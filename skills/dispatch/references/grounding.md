@@ -10,7 +10,7 @@ Dispatch defines two explorer kinds: the map explorer (outputs a linted map file
 
 Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` without `--level` after a config or level change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`. Add `"solo": "true"` when you expect the reading to stay below the split threshold; the brief then omits the nesting rules.
 
-Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers alongside the map explorer under [routing](../SKILL.md#routing). Follow [native slot rules](providers.md#native-slots) and [launch and continue](../SKILL.md#launch-and-continue). Launch the map explorer on an agent type that can write files.
+Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers alongside the map explorer under [routing](../SKILL.md#routing). Follow [native slot rules](providers.md#native-slots) and [launch and continue](../SKILL.md#launch-and-continue).
 
 ## Scope round
 
@@ -20,7 +20,7 @@ At pre-spec capture, apply the cited-path check in the [explorer brief](template
 
 The Scope Round explorer carries forward an entry from `<session>/<slug>.spec.context.md` without re-reading it only when it meets the [explorer brief's scope-round rule](templates/explorer-brief.md#map-budget-and-output); otherwise it must re-read and re-verify the source or record it under `Not covered`. Spend the exploration budget on code-level discovery of refined `REQ`s, `DEC`s, planning-altitude test seams, callers and parallel implementations.
 
-Write the full scope map to the plan or design path defined under [Publish](#publish), which also owns the inline fallback. Use the [explorer brief's reply rules](templates/explorer-brief.md#map-budget-and-output). Read any delta and apply [map checks](#check-and-recover).
+Write the full scope map to the plan or design path defined under [Publish](#publish). Use the [explorer brief's reply rules](templates/explorer-brief.md#map-budget-and-output). Read any delta and apply [map checks](#check-and-recover).
 
 ## Design increments
 
@@ -28,7 +28,7 @@ Before authoring each design increment plan, ground that increment with the same
 
 ## Check and recover
 
-Before using a map, run orchestrator `lint run` only when the explorer did not report a passing `lint run` (including inline fallback) or after the orchestrator edits the map. Relaunch a failed, timed-out or lint-failing explorer once with the error and any lint result. For a size error, ask it to compress wording while retaining every entry and `Not covered` item. If no map survives the retry, use the self-grounding checklist under Publish.
+Before using a map, run orchestrator `lint run` only when the explorer did not report a passing `lint run` or after the orchestrator edits the map. Relaunch a failed, timed-out or lint-failing explorer once with the error and any lint result. For a size error, ask it to compress wording while retaining every entry and `Not covered` item. If no map survives the retry, use the self-grounding checklist under Publish.
 
 Plan and design authors whose verb guide takes items from the context maps take them from the spec-phase map and scope delta (the current phase map when either is absent) and apply these checks.
 
@@ -38,7 +38,7 @@ After the first map of a phase, check it once for gaps: `Not covered` items, ver
 
 ## Publish
 
-An explorer keeps its [routing](../SKILL.md#routing) write boundary (`outputPath` or assigned partial maps), plus host tool caches under [native slots](providers.md#native-slots); do not run a `git status` check. For a written map, reply under the [explorer brief's output rule](templates/explorer-brief.md#map-budget-and-output). The orchestrator reads `Surprises` and `Not covered` from the map file. Return the whole map inline only when the host has no write-capable agent type; the orchestrator then saves it verbatim to `outputPath`, runs `lint run` and fixes only reported defects. Context-map lint is the deterministic check.
+An explorer keeps its [routing](../SKILL.md#routing) write boundary (`outputPath` or assigned partial maps), plus host tool caches under [native slots](providers.md#native-slots); do not run a `git status` check. Reply under the [explorer brief's output rule](templates/explorer-brief.md#map-budget-and-output). The orchestrator reads `Surprises` and `Not covered` from the map file. Context-map lint is the deterministic check.
 
 Save the initial map as `<session>/<slug>.spec.context.md`. Save a scope-round map as `<session>/<slug>.plan.context.md` or `<session>/<slug>.design.context.md`, matching the artifact it grounds.
 

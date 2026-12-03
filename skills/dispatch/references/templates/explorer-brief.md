@@ -15,7 +15,7 @@ Answer the planned-decision questions, not a general repository survey.
 <!-- nesting -->
 ## Limit and nesting rules
 
-Token limit for this host: {{limit}}. Split threshold: {{splitAt}}. Launch nested explorers exactly as: {{nestedLaunch}}.
+Token limit for this host: {{limit}}. Split threshold: {{splitAt}}. Launch nested explorers with: {{nestedLaunch}}
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens). The token limit is a soft budget.
 
@@ -82,13 +82,13 @@ Keep this map within {{mapBudget}} UTF-8 bytes. If it exceeds the budget, compre
 When inspecting a file for a pre-spec map (`Commit: <sha>`), resolve any symlinked path with `realpath` and require the result inside the repository root. Check the cited path and its resolved target path: `git ls-tree <sha> -- <path>` lists the path and `git diff --name-only <sha> -- <path>` is empty. Mark any untracked, ignored, out-of-repository symlink or dirty cited path `(uncommitted)`.
 
 <!-- phase: scope -->
-For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. In a scope round, carry forward an entry from the spec-phase map only when its recorded `Commit: <sha>` is present, no cited path is marked `(uncommitted)`, every symlink resolves inside the repository root, `git ls-tree <sha> -- <cited-and-resolved-paths>` lists every cited and resolved target path, and `git diff --name-only <sha> -- <cited-and-resolved-paths>` is empty. Otherwise it re-reads the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase. When the spec-phase map exists, add to the reply entries added, corrected and removed and new `Surprises`; “no material delta” is valid. If the map must be returned inline, return the full map for the caller to save under its phase path.
+For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. In a scope round, carry forward an entry from the spec-phase map only when its recorded `Commit: <sha>` is present, no cited path is marked `(uncommitted)`, every symlink resolves inside the repository root, `git ls-tree <sha> -- <cited-and-resolved-paths>` lists every cited and resolved target path, and `git diff --name-only <sha> -- <cited-and-resolved-paths>` is empty. Otherwise it re-reads the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase. When the spec-phase map exists, add to the reply entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
 
 <!-- /phase: scope -->
 <!-- nesting -->
 When the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
-Assign each nested explorer a partial map path in the session directory `{{session}}`. Nested explorers reply with only their partial map path and counts (they run no map lint). Consolidate the partial maps into the one phase map at `{{outputPath}}` within {{mapBudget}} UTF-8 bytes; keep partial maps as evidence.
+Assign each nested explorer a partial map path in the session directory `{{session}}`. Consolidate the partial maps into the one phase map at `{{outputPath}}` within {{mapBudget}} UTF-8 bytes; keep partial maps as evidence.
 <!-- /nesting -->
 Answer every base grounding question and Coverage item or list it under `Not covered`.
 
@@ -96,9 +96,9 @@ Use `<session>/<slug>.spec.context.md` for pre-spec grounding.
 <!-- phase: scope -->
 Use `<session>/<slug>.plan.context.md` or `<session>/<slug>.design.context.md` for a scope round.
 <!-- /phase: scope -->
-Follow the output rule for `{{outputPath}}` and the inline fallback. After the lead writes the consolidated map at `{{outputPath}}`, run `node {{cliPath}} lint run {{outputPath}} --session {{session}}` and fix every reported defect before returning. An explorer that returns its map inline skips this step. For the lead's consolidated map at `{{outputPath}}`, reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun.
+After the lead writes the consolidated map at `{{outputPath}}`, run `node {{cliPath}} lint run {{outputPath}} --session {{session}}` and fix every reported defect before returning. For the lead's consolidated map at `{{outputPath}}`, reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun.
 <!-- nesting -->
-Add the per-nested-explorer model and token report to that reply. Nested map explorers reply only with their assigned partial-map path and counts as specified above.
+Add the per-nested-explorer model and token report to that reply. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
 <!-- /nesting -->
 <!-- phase: scope -->
 A scope round also includes its delta when the spec-phase map exists.
@@ -113,7 +113,7 @@ A scope round also includes its delta when the spec-phase map exists.
 
 ## Research output and budget
 
-Reply inline with a distilled answer and cited sources within {{replyLimit}} UTF-8 bytes; write no map file, use no prescribed format, and run no context-map lint. List any unread remainder as open items.
+Edit no files (write no map file). Reply inline with a distilled answer and cited sources within {{replyLimit}} UTF-8 bytes; use no prescribed format and run no context-map lint. List any unread remainder as open items.
 
 When nesting: each nested explorer replies inline to the lead within {{replyLimit}} UTF-8 bytes. The lead consolidates the nested replies into its one reply within the {{replyLimit}} UTF-8 byte limit, preserves their citations, and adds the per-nested-explorer model and token report (or `unavailable`).
 <!-- /kind: research -->

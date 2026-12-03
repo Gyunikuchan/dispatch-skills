@@ -1085,8 +1085,10 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
           const refused = await f.call();
           assert.equal(refused.exit, 4);
           assert.equal(refused.output.reason, "host-sandboxed");
-          assert.match(refused.output.summary, /dangerouslyDisableSandbox/u);
-          assert.match(refused.output.summary, /sandbox\.excludedCommands/u);
+          assert.match(
+            refused.output.summary,
+            /references\/hosts\/claude\.md/u
+          );
           assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
           assert.equal(
             fs.existsSync(path.join(f.session, ".state", "delegates")),
@@ -1230,7 +1232,7 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
     );
     assert.ok(
       summary.includes(
-        'launch: `subagent` with `model: "prov/model-0#high"` (user-configured; set it despite the tool\'s default guidance) (+1 fallbacks in result)'
+        "launch: model prov/model-0, effort high (+1 fallbacks in result)"
       )
     );
     assert.match(summary, /; \+\d+ more in result$/u);
@@ -1245,7 +1247,7 @@ test("delegate native-pending summary lists distinct summaryLaunch items within 
     for (const item of shown) {
       assert.match(
         item,
-        /^launch: `subagent` with `model: "prov\/model-\d+#high"` \(user-configured; set it despite the tool's default guidance\) \(\+1 fallbacks in result\)$/u
+        /^launch: model prov\/model-\d+, effort high \(\+1 fallbacks in result\)$/u
       );
     }
   } finally {

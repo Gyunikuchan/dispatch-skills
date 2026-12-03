@@ -138,9 +138,8 @@ export const opencodeModelValue = (model: string, effort?: string | null) =>
     ? `${model}#${effort}`
     : model;
 
-/** Host-specific launch instruction for a configured model list and effort. */
+/** Launch instruction for a configured model list and effort; the host file maps it onto the host's launch tool. */
 export const launchLine = (
-  provider: string,
   models: readonly string[],
   effort: string | null
 ) => {
@@ -153,29 +152,17 @@ export const launchLine = (
     return `launch: no model configured, ${effortText}`;
   }
 
-  const lower = provider.toLowerCase();
-  const canonical = lower === "antigravity" ? "agy" : lower;
-
-  if (canonical === "opencode") {
-    return `launch: \`subagent\` with \`model: "${opencodeModelValue(first, effort)}"\` (user-configured; set it despite the tool's default guidance)${rest.map((m) => `, else "${opencodeModelValue(m, effort)}"`).join("")}`;
-  }
-
-  if (canonical === "agy") {
-    return `launch: closest \`Model\` (\`inherit\`, \`flash_lite\`, \`flash\`, \`pro\`) to ${first}, ${effortText}${rest.map((m) => `, else closest to ${m}`).join("")}`;
-  }
-
   return `launch: model ${first}, ${effortText}${rest.map((m) => `, else ${m}`).join("")}`;
 };
 
 /** First-model summary form of `launchLine`, with a fallback count when more models exist. */
 export const summaryLaunch = (
-  provider: string,
   models: readonly string[],
   effort: string | null
 ) =>
   models.length <= 1
-    ? launchLine(provider, models, effort)
-    : `${launchLine(provider, models.slice(0, 1), effort)} (+${models.length - 1} fallbacks in result)`;
+    ? launchLine(models, effort)
+    : `${launchLine(models.slice(0, 1), effort)} (+${models.length - 1} fallbacks in result)`;
 
 const isProviderKey = (host: string): host is ProviderKey =>
   Object.hasOwn(MODEL_ENV, host);
@@ -198,31 +185,32 @@ export const claudeHostSandboxed = (env: EnvGet) =>
 
 // SECTION: Host instructions
 
-/** Antigravity launches a write-capable utility-tier agent only as `TypeName: self`. */
-export const AGY_SELF_NOTE = "; TypeName: self (write-capable subagent)";
+const joinFiles = (files: readonly string[]) =>
+  files.length > 1
+    ? `${files.slice(0, -1).join(", ")} and ${files.at(-1)}`
+    : files.join("");
 
-const AGY_NOTE =
-  "Launch write-capable utility-tier agents (map explorers, utility workers) with `TypeName: self`; launch other agents exactly as `launchAs` states.";
-
-const CLAUDE_NOTE =
-  "Launch each design increment as a child orchestrator from `brief orchestrator` on documented inheritance (references/providers.md#child-orchestrators); on capability-missing, the parent chains that increment directly.";
-
-const CHAIN_NOTE =
-  "Chain design increments directly: the parent orchestrator runs each increment in turn.";
-
-const WIN32_NOTE =
-  "In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before piping non-ASCII stdin (`-`), or pass a file.";
-
-/** Session instructions for the declared host and OS: host launch quirks, design-increment routing and the Windows stdin note. */
+/**
+ * One sentence that links the host file, the OS file (win32) and, with diagnostics on, the diagnostics reference.
+ * The session form names skill-root paths; with `skillRoot` the brief form names absolute paths for agents that have no skill-root base.
+ */
 export const hostInstructions = (
   host: ProviderKey | null,
-  osPlatform: NodeJS.Platform
-) =>
-  [
-    host === "agy" ? AGY_NOTE : "",
-    host === "claude" ? CLAUDE_NOTE : "",
-    host !== null && host !== "claude" ? CHAIN_NOTE : "",
-    osPlatform === "win32" ? WIN32_NOTE : "",
-  ]
-    .filter((note) => note !== "")
-    .join(" ");
+  osPlatform: NodeJS.Platform,
+  diagnostics: boolean,
+  skillRoot?: string
+) => {
+  const files = [
+    ...(host === null ? [] : [`references/hosts/${host}.md`]),
+    ...(osPlatform === "win32" ? ["references/hosts/windows.md"] : []),
+    ...(diagnostics ? ["references/diagnostics.md"] : []),
+  ];
+
+  if (files.length === 0) {
+    return "";
+  }
+
+  return skillRoot === undefined
+    ? `Read ${joinFiles(files)} from the Dispatch skill root.`
+    : `Read ${joinFiles(files.map((file) => path.join(skillRoot, file)))}.`;
+};

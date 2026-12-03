@@ -173,7 +173,7 @@ const CLEAN =
 
 // SECTION: Finding origin
 
-test("diagnostics config renders utility and redacts read-command locators", () => {
+test("diagnostics config renders the utility entry", () => {
   const config = {
     utility: {
       codex: { model: "gpt-6-luna", effort: "low", "context-limit": 300_000 },
@@ -185,24 +185,6 @@ test("diagnostics config renders utility and redacts read-command locators", () 
   const text = render([facts({ config })]);
   assert.match(text, /"utility": \{/u);
   assert.match(text, /"effort": "low"/u);
-
-  const redacted = sanitizeFacts(
-    facts({
-      config: {
-        "read-commands": [
-          "codegraph explore",
-          "tool /home/me/x",
-          "tool https://x.io",
-        ],
-      },
-    })
-  );
-
-  assert.deepEqual(redacted.config?.["read-commands"], [
-    "codegraph explore",
-    "—",
-    "—",
-  ]);
 });
 
 test("pricing override snapshot keeps dotted ids and provider wildcards and drops unsafe keys and invalid entries", () => {

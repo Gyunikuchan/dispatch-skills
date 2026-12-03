@@ -12,7 +12,7 @@ Dispatch turns the host agent into an end-to-end orchestrator across native suba
 - **Scripts as spine:** Use deterministic scripts to save cost and guide execution. Add checks only for likely, costly faults that instructions and review miss; warn by default, block only to protect a user gate or prevent work loss, and delete checks that impede routine progress or cost more than the fault.
 - **Diagnostics:** Zero token overhead when disabled; load instructions and collect metrics only when enabled.
 - **Informed handoffs:** State objective, decisions, constraints, state, next action, and verified evidence; link artifacts for detail.
-- **Structural least privilege:** Keep provider delegates read-only, scope native writes explicitly ([providers.md](skills/dispatch/references/providers.md)), and verify submitted changes independently.
+- **Structural least privilege:** Run delegates headless and auto-approved with read and write access inside the optional `sandbox`; state no-edit rules in briefs for review, analysis, and research work; scope native writes explicitly ([providers.md](skills/dispatch/references/providers.md)); and verify submitted changes independently.
 - **Recoverable autonomy:** Automate routine progress in scope, preserve work and durable evidence, recover idempotently, and escalate unresolved blockers.
 - **Stack neutrality:** Derive host language, tooling, commands, and paths from the host repo, rules, and plan. This repo's Node tooling is a maintainer choice.
 - **Portable composition:** Keep skills standalone and composable across hosts without imposing framework rules on host repos.
@@ -44,7 +44,7 @@ Integrate edits into existing structure—rephrase, reorder, and prune before ad
 
 Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerShell) across Antigravity, Claude Code, GitHub Copilot, OpenCode, and Codex.
 
-- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if `.codegraph/codegraph.db` is absent, run `npx --no codegraph index` first. Include this in subagent and writer briefs; reasoning delegates run it only when `read-commands` permits it.
+- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if `.codegraph/codegraph.db` is absent, run `npx --no codegraph index` first. Include this in subagent and writer briefs; reasoning delegates run it when their brief allows reading.
 - **Naming and paths:** Use kebab-case for skill IDs, filenames, and slugs. Use Node `path` in scripts.
 - **Shell and TypeScript:** Use universal shell syntax or Node scripts with explicit environment branches. Write native erasable `.ts` with `.ts` relative imports (`tsconfig.json`).
 - **Scratch:** Store transient artifacts in `.scratch/`; commit only when instructed.

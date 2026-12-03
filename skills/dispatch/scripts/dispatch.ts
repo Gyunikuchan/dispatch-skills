@@ -25,7 +25,7 @@ import { SPECS, isProviderId } from "./providers/index.ts";
 import { main as toolkitMain, nodeDeps } from "./toolkit/cli.ts";
 import type { CliDeps } from "./toolkit/cli.ts";
 import { renderCallTable, stripGeneratedMarkers } from "./toolkit/contracts.ts";
-import { diagnosticInstructions } from "./toolkit/diagnostics-capture.ts";
+import { diagnosticsOn } from "./toolkit/diagnostics-capture.ts";
 import { doctorReport } from "./toolkit/doctor.ts";
 import { capSummary } from "./toolkit/output.ts";
 
@@ -313,12 +313,13 @@ export const main = async (
         ),
         path: session.path,
         reused: session.reused,
-        instructions: [
-          hostBlock ?? hostInstructions(host, process.platform),
-          diagnosticInstructions(deps.skillRoot).instructions,
-        ]
-          .filter((part) => part !== undefined && part !== "")
-          .join(" "),
+        instructions:
+          hostBlock ??
+          hostInstructions(
+            host,
+            process.platform,
+            diagnosticsOn(deps.skillRoot)
+          ),
         doctor,
       });
 

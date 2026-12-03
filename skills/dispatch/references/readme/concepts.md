@@ -37,7 +37,7 @@ Outside `implement`, the host may assign workspace edits to utility workers or w
 - **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, working solo until expected reading exceeds 75% of `context-limit`.
 - **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md), runtime verification, large map corrections, and mechanical fixes inside assigned paths with no Git writes.
 - **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits) and may launch a research explorer or task-scoped utility worker.
-- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; CLI delegates run read-only under provider sandboxes, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
+- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; CLI delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
 
 Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([routing](../../SKILL.md#routing)).
 
@@ -54,7 +54,7 @@ Each chat stores its primary session under `.scratch/dispatch-skills/<folder>/`:
 
 - **Top level:** `manifest.json` and human deliverables (specs, designs, plans, walkthroughs, reports, and optional `diagnostics.md`).
 - **`.state/`:** Tool internals (prompts, logs, ledger) and `.state/scratch/` for helper scripts, intermediate data, and backups.
-- **Continuity:** Continuing in the same chat reuses the session folder; design runs link separate increment sessions from the primary design session.
+- **Continuity:** Continuing in the same chat reuses the session folder; design runs link separate increment sessions from the primary design session. On every host, each increment runs in a child orchestrator that inherits the parent's model and effort; a child that cannot launch agents returns `blocked` and the parent runs that increment itself.
 
 ## What Dispatch verifies
 

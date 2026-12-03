@@ -105,12 +105,9 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-rules.md": unconditional,
       "references/verbs/implement.md": conditional("increment"),
       [`${TOOLKIT}#session-commands`]: conditional("For each ready increment"),
-      [`${TOOLKIT}#brief-orchestrator`]: conditional(
-        "When session `instructions` allow"
-      ),
-      "references/providers.md#child-orchestrators": conditional(
-        "When session `instructions` allow"
-      ),
+      [`${TOOLKIT}#brief-orchestrator`]: conditional("child orchestrator"),
+      "references/providers.md#child-orchestrators":
+        conditional("child orchestrator"),
       "references/grounding.md#design-increments": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
         conditional("user gate"),
@@ -432,36 +429,37 @@ export const SKILL_LINKS = {
 // NOTE: The hot-path cuts reset verify and implement to the integrated-tree reading plus 200 B rounded up to 100 B; design, review and plan fall under 200 B, so their ceilings keep the current figures. Verify workload falls 2,521 B (33,213 to 30,692): the Step reads load `spec-stage.md#readers-and-document-layers`, `#scope` and the conditional `#resolve-and-author` instead of the whole file (ceiling 33,213 to 30,900). Verify editable rises 192 B (28,909 to 29,101) because `verbs/verify.md` gains the three section rows and one link while the frozen `spec-stage.md` bytes leave the editable figure, so its ceiling is 29,200 (tightest 100 B value over the measured 29,101). REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; an added read row may raise the editable ceiling by its own bytes. Implement falls 2,313 B (82,022 to 79,709; editable 63,838 to 61,525): `templates/test-cleanup-brief.md` is conditional on `otherwise it renders` (ceilings 80,000 and 61,800). The review-rules critical-lowering sentence (-79 B on design, plan and review) and the plan template critical-infeasibility clause (-68 B) fall within the unchanged design, review and plan ceilings.
 // NOTE: Deputy autonomy (REQ-1 to REQ-5) raises every ceiling to the integrated-tree reading plus 200 B rounded up to 100 B. Workload and editable growth over the old ceilings: design +1,249/+1,249 (68,367 to 69,616; 53,693 to 54,942), review +313/+313, verify +1,120/+1,229, plan +1,737/+1,737, implement +1,179/+1,195. `SKILL.md` adds 421 B to every path (deputy role with the orchestrator-decision classes moved in, ruling reports, REQ deviations, `inspect` exclusion; REQ-1, REQ-2, REQ-4); `decision-frame.md` adds 936 B to the paths that load it (deviation rule, ruling-report template, gate edit-summary rule, `inspect` gate; REQ-1, REQ-2); the plan template and its field notes add the `Evidence: inspect` class and non-gate trigger guidance (REQ-4, REQ-5); `verbs/implement.md` adds the `inspect` ruling clause and the `inspection-pending` route (+468 B, REQ-4); the walkthrough template and the `worktree deliver` toolkit section (+101 B on implement) add the inspected count and ruling wording (REQ-3, REQ-4).
 // NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): design 69,652 -> 68,891 (-761 B, ceiling 69,100; editable 54,978 -> 54,217, -761 B, ceiling 54,500), review 47,599 -> 46,848 (-751 B, ceiling 47,100; editable 34,976 -> 34,225, -751 B, ceiling 34,500), verify 32,056 -> 31,303 (-753 B, ceiling 31,600; editable 30,465 -> 29,712, -753 B, ceiling 30,000), plan 77,701 -> 76,940 (-761 B, ceiling 77,200; editable 58,283 -> 57,522, -761 B, ceiling 57,800), implement 81,013 -> 80,256 (-757 B, ceiling 80,500; editable 62,829 -> 62,072, -757 B, ceiling 62,300).
+// NOTE: Host-reference prose move lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): the host files take the host and OS rules, and the inline-reply, handshake and read-only prose leaves `SKILL.md`, `providers.md`, `grounding.md`, `toolkit.md` and `explorer-brief.md`. Measured workload/editable change: design 68,891 -> 68,548 (-343 B) / 54,217 -> 53,874 (-343 B, ceiling 68,800 and 54,100), review 46,848 -> 46,780 (-68 B) / 34,225 -> 34,157 (ceiling 47,000 and 34,400), verify 31,303 -> 31,235 (-68 B) / 29,712 -> 29,644 (ceiling 31,500 and 29,900), plan 76,940 -> 76,807 (-133 B) / 57,522 -> 57,389 (ceiling 77,100 and 57,600), implement 80,256 -> 80,151 (-105 B) / 62,072 -> 61,967 (ceiling 80,400 and 62,200).
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 69_100,
-    workload: 69_100,
-    editableDistinct: 54_500,
-    editableWorkload: 54_500,
+    distinct: 68_800,
+    workload: 68_800,
+    editableDistinct: 54_100,
+    editableWorkload: 54_100,
   },
   review: {
-    distinct: 47_100,
-    workload: 47_100,
-    editableDistinct: 34_500,
-    editableWorkload: 34_500,
+    distinct: 47_000,
+    workload: 47_000,
+    editableDistinct: 34_400,
+    editableWorkload: 34_400,
   },
   verify: {
-    distinct: 31_600,
-    workload: 31_600,
-    editableDistinct: 30_000,
-    editableWorkload: 30_000,
+    distinct: 31_500,
+    workload: 31_500,
+    editableDistinct: 29_900,
+    editableWorkload: 29_900,
   },
   plan: {
-    distinct: 77_200,
-    workload: 77_200,
-    editableDistinct: 57_800,
-    editableWorkload: 57_800,
+    distinct: 77_100,
+    workload: 77_100,
+    editableDistinct: 57_600,
+    editableWorkload: 57_600,
   },
   implement: {
-    distinct: 80_500,
-    workload: 80_500,
-    editableDistinct: 62_300,
-    editableWorkload: 62_300,
+    distinct: 80_400,
+    workload: 80_400,
+    editableDistinct: 62_200,
+    editableWorkload: 62_200,
   },
 };
 
@@ -1183,7 +1181,7 @@ export interface PackCeiling {
   portable: number;
 }
 
-// NOTE: REQ-1 portable figures at 321d8e5c (rendered: 10,583, 10,871 and 11,032). The test-cleanup, verifier and pre-spec solo map briefs render at most 75% of them, rounded down. The pre-spec nested map keeps its nesting rules (DEC-15), so it holds a current-head ceiling instead (R1-F005: +26 B for the nested-only partial-map sentence).
+// NOTE: REQ-1 portable figures at 321d8e5c (rendered: 10,583, 10,871 and 11,032). The test-cleanup, verifier and pre-spec solo map briefs render at most 75% of them, rounded down. The pre-spec nested map keeps its nesting rules (DEC-15), so it holds a current-head ceiling instead (R1-F005: +26 B for the nested-only partial-map sentence). The host-reference prose move lowers it from 9,110 to 8,892 measured + 200 B rounded up to 100 B (9,100), with no raise.
 const REQ1_BASELINE: readonly PackCeiling[] = [
   { label: "test-cleanup brief", portable: 10_433 },
   { label: "verifier brief", portable: 10_521 },
@@ -1195,7 +1193,7 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
     label,
     portable: Math.floor(portable * 0.75),
   })),
-  { label: "explorer brief (pre-spec nested map)", portable: 9110 },
+  { label: "explorer brief (pre-spec nested map)", portable: 9100 },
 ];
 
 export interface ReportOptions {

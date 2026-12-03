@@ -332,14 +332,16 @@ test("delegates-sensitive-file-guardrail: launched prompts prepend the guardrail
   await run;
   const prompt = h.launches[0]?.argv[2] ?? "";
   assert.ok(prompt.startsWith(GUARDRAIL_HEADER));
+  // The wrapper states only the read-permission and denylist guards; no-edit limits belong to the work brief.
   assert.match(
     prompt,
-    /MUST NOT edit, overwrite, create, or delete any project repository files; read tools and permitted read commands may create or update only their own internal cache or index directory \(such as a code index\)/u
+    /You may read files from the workspace, attached paths, and tool\/runtime directories\./u
   );
-  assert.match(
-    prompt,
-    /MUST NOT execute modifying shell commands or external network requests/u
-  );
+  assert.ok(prompt.includes(denylist().block));
+  assert.doesNotMatch(prompt, /READ-ONLY/u);
+  assert.doesNotMatch(prompt, /MUST NOT edit, overwrite, create, or delete/u);
+  assert.doesNotMatch(prompt, /modifying shell commands/u);
+  assert.doesNotMatch(prompt, /Confine your entire output/u);
   assert.match(prompt, /Review it\n\n\[DEADLINE\]: [^\n]+$/u);
 });
 
@@ -1061,12 +1063,7 @@ test("OpenCode Windows timeout waits for its owned taskkill process", async () =
 
   let settled = false;
 
-  const pending = runDelegate(
-    opencode,
-    { ...req, agent: "explore", readOnlyVerified: true },
-    "cli",
-    h.ports
-  ).then((result) => {
+  const pending = runDelegate(opencode, req, "cli", h.ports).then((result) => {
     settled = true;
 
     return result;

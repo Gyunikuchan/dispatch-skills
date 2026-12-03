@@ -243,11 +243,7 @@ export const nativeVoice = (
       cwd,
       ...(physical.model !== undefined && { model: physical.model }),
       ...(physical.effort !== undefined && { effort: physical.effort }),
-      launchAs: nativeLaunchAs(
-        physical.provider,
-        physical.model,
-        physical.effort
-      ),
+      launchAs: nativeLaunchAs(physical.model, physical.effort),
     };
   };
 

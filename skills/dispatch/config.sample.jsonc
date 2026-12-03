@@ -17,8 +17,6 @@
   "diagnostics": false,
   // Optional; max active task writers and lane verifiers in one wave (default 5).
   "write-concurrency": 5,
-  // Optional; read-only command prefixes delegates may run (e.g code-index query).
-  "read-commands": ["codegraph explore"],
   // Optional; USD per 1M token overrides over references/pricing.json (key: model id or "provider/*").
   "pricing": {
     "lmstudio/*": {
@@ -37,7 +35,7 @@
   // https://arena.liebig.gg/
   "reasoning": {
     "claude": {
-      // Optional; defaults to true for sandboxed platforms.
+      // Optional; OS containment that limits delegate writes to the workspace; defaults to true for sandboxed platforms.
       "sandbox": true,
       "targets": [
         // Levels: low, medium, high, xhigh, max. Missing levels fall back to nearest lower, else lowest higher.

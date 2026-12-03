@@ -7,7 +7,11 @@ import {
   resolveWriteConcurrency,
   validateConfig,
 } from "../lib/config.ts";
-import { AGY_SELF_NOTE, launchLine, summaryLaunch } from "../lib/platform.ts";
+import {
+  hostInstructions,
+  launchLine,
+  summaryLaunch,
+} from "../lib/platform.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
   normalizeProvider,
@@ -18,6 +22,7 @@ import {
 import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
 import { readSpec } from "./artifacts.ts";
 import type { HandlerContext } from "./cli.ts";
+import { diagnosticsOn } from "./diagnostics-capture.ts";
 import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
@@ -76,14 +81,13 @@ interface LaunchValues {
 }
 
 const launchValues = (
-  resolved: ResolvedSubagent | ResolvedUtility | undefined,
-  normalized: string
+  resolved: ResolvedSubagent | ResolvedUtility | undefined
 ) =>
   resolved
     ? {
         model: resolved.models,
         effort: resolved.effort,
-        launchAs: launchLine(normalized, resolved.models, resolved.effort),
+        launchAs: launchLine(resolved.models, resolved.effort),
       }
     : { model: null, effort: null, launchAs: null };
 
@@ -97,7 +101,7 @@ export const briefSummary = (
 ) => {
   let launch =
     host !== undefined && host !== "" && values.model !== null
-      ? `${summaryLaunch(host, values.model, values.effort)}; `
+      ? `${summaryLaunch(values.model, values.effort)}; `
       : "";
 
   const absolute = `${prefix}: ${launch}${file} (${bytes} bytes)`;
@@ -162,7 +166,7 @@ const writerLaunchValues = (
         ? resolveLevel(codingTable[key], level)
         : undefined;
 
-    return launchValues(entry ? resolveSubagent(entry) : undefined, normalized);
+    return launchValues(entry ? resolveSubagent(entry) : undefined);
   } catch {
     return { model: null, effort: null, launchAs: null };
   }
@@ -200,12 +204,7 @@ export const resolveHostUtility = (
 export const utilityLaunchValues = (
   skillRoot: string,
   host: string | undefined
-) => {
-  const normalized =
-    host !== undefined && host !== "" ? normalizeProvider(host) : "";
-
-  return launchValues(resolveHostUtility(skillRoot, host), normalized);
-};
+) => launchValues(resolveHostUtility(skillRoot, host));
 
 const taskParts = (
   source: string,
@@ -415,19 +414,33 @@ const renderRedCapture = (
   return lines.join("\n");
 };
 
+/** The brief form of the host and OS pointer, with absolute paths for recipients that have no skill-root base; only the orchestrator's child carries diagnostics. */
+const briefPointer = (ctx: HandlerContext, diagnostics: boolean) =>
+  hostInstructions(
+    ctx.deps.orchestrator?.platform ?? null,
+    process.platform,
+    diagnostics,
+    ctx.deps.skillRoot
+  );
+
+const launchPointer = (ctx: HandlerContext) => briefPointer(ctx, false);
+
 /** The host's utility entry as brief text; an undetected host or unusable config never refuses the render. */
-const explorerText = (skillRoot: string, platform: string | undefined) => {
-  const entry = resolveHostUtility(skillRoot, platform);
+const explorerText = (ctx: HandlerContext) => {
+  const entry = resolveHostUtility(
+    ctx.deps.skillRoot,
+    ctx.deps.orchestrator?.platform
+  );
 
   if (!entry) {
     return "Utility tier entry for this host is not configured; the orchestrator reports a blocker.";
   }
 
-  const launch = launchLine(platform ?? "", entry.models, entry.effort);
+  const launch = launchLine(entry.models, entry.effort);
   const limit = entry.contextLimit.toLocaleString("en-US");
   const replyLimit = DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US");
 
-  return `Utility tier for this host — ${launch}. Require every launched agent to run no Git write commands and no toolkit; if the host has no launch tool, act directly. For heavy reading outside your task paths, you may launch a read-only research explorer (no edits; token limit ${limit} tokens, reply size limit ${replyLimit} UTF-8 bytes); read files you edit yourself and treat replies as claims. For tedious, simple edits inside your task paths, you may launch utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers; require each to launch nothing (no token limit), inspect its delta, and run task verification yourself.`;
+  return `Utility tier for this host — ${launch}. ${launchPointer(ctx)} Require every launched agent to run no Git write commands and no toolkit; if the host has no launch tool, act directly. For heavy reading outside your task paths, you may launch a research explorer that edits no files (token limit ${limit} tokens, reply size limit ${replyLimit} UTF-8 bytes); read files you edit yourself and treat replies as claims. For tedious, simple edits inside your task paths, you may launch utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers; require each to launch nothing (no token limit), inspect its delta, and run task verification yourself.`;
 };
 
 /** Shared `{{slot}}` substitution; an unknown slot name refuses instead of emitting raw braces. */
@@ -496,7 +509,6 @@ const publishUtilityBrief = (
   role: LaunchRole,
   text: string,
   details: Record<string, string | number | null>,
-  launchNote = "",
   warnings: readonly string[] = [],
   summaryTail = ""
 ) => {
@@ -505,8 +517,6 @@ const publishUtilityBrief = (
   ctx.deps.launch?.(role, file);
   const host = ctx.deps.orchestrator?.platform;
   const launch = utilityLaunchValues(ctx.deps.skillRoot, host);
-  // NOTE: an unresolved launch stays null, so the note only decorates a resolved one.
-  const note = launch.launchAs === null ? "" : launchNote;
   const bytes = Buffer.byteLength(text);
 
   const value = {
@@ -514,7 +524,6 @@ const publishUtilityBrief = (
     bytes,
     ...details,
     ...launch,
-    launchAs: launch.launchAs === null ? null : `${launch.launchAs}${note}`,
     ...(warnings.length > 0 && { warnings }),
   };
 
@@ -528,7 +537,7 @@ const publishUtilityBrief = (
     value,
     summary: capSummary(
       summaryWithItems(
-        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${note}${summaryTail}${counted}`,
+        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${summaryTail}${counted}`,
         warnings
       )
     ),
@@ -756,7 +765,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
     section,
     criteria,
     quality,
-    explorer: explorerText(ctx.deps.skillRoot, ctx.deps.orchestrator?.platform),
+    explorer: explorerText(ctx),
     reportPath,
     redLogDir,
     redCapture: renderRedCapture(selected, task, worktree, redLogDir),
@@ -869,12 +878,6 @@ const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
 const EXPLORER_OPTIONAL_VALUES = ["outputPath", "solo"] as const;
 const TEST_CLEANUP_VALUES = ["base", "integrationPath"] as const;
 
-/** The `agy` launch note for a write-capable utility brief; empty on other hosts. */
-const agySelfNote = (ctx: HandlerContext) =>
-  normalizeProvider(ctx.deps.orchestrator?.platform ?? "") === "agy"
-    ? AGY_SELF_NOTE
-    : "";
-
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderExplorerBrief = async (ctx: HandlerContext) => {
   const values = validateValues(
@@ -908,21 +911,9 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     ? `${Math.floor(entry.contextLimit * 0.75).toLocaleString("en-US")} tokens`
     : limit;
 
-  // A map explorer writes its map file; a research explorer only replies.
-  const selfNote = agySelfNote(ctx);
-
-  const mapNote =
-    kind === "map" && selfNote !== ""
-      ? `${selfNote}; the map explorer writes its file`
-      : "";
-
   const nestedLaunch = entry
-    ? `${launchLine(
-        ctx.deps.orchestrator?.platform ?? "",
-        entry.models,
-        entry.effort
-      )}${mapNote}`
-    : "utility entry not configured; the orchestrator reports a blocker";
+    ? `${launchLine(entry.models, entry.effort)}. ${launchPointer(ctx)}`
+    : "utility entry not configured; the orchestrator reports a blocker.";
 
   const templateText = fs.readFileSync(
     path.join(templates, "explorer-brief.md"),
@@ -958,15 +949,10 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   assertFilled("explorer", text);
   const directory = prepareBriefDirectory(ctx.session);
 
-  return publishUtilityBrief(
-    ctx,
-    directory,
-    "explorer",
-    "explorer",
-    text,
-    { kind, contextLimit },
-    mapNote
-  );
+  return publishUtilityBrief(ctx, directory, "explorer", "explorer", text, {
+    kind,
+    contextLimit,
+  });
 };
 
 /** Warns for each given test-cleanup value that names another commit or checkout than the recorded opening, which the action uses. */
@@ -1097,7 +1083,6 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     "utility",
     text,
     {},
-    agySelfNote(ctx),
     warnings,
     `; ${required.length} path(s) need cleanup`
   );
@@ -1136,13 +1121,19 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
 
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
+  const hostPointer = briefPointer(ctx, diagnosticsOn(ctx.deps.skillRoot));
+
   const text = fillSlots(
     "orchestrator",
     fs.readFileSync(
       path.join(templates, "increment-orchestrator-brief.md"),
       "utf-8"
     ),
-    { ...values, incrementFacts: values.incrementFacts ?? "none" }
+    {
+      ...values,
+      incrementFacts: values.incrementFacts ?? "none",
+      hostPointer: hostPointer === "" ? "none" : hostPointer,
+    }
   );
 
   assertFilled("orchestrator", text);
@@ -1418,7 +1409,6 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     "utility",
     firstText,
     { evidenceDir },
-    agySelfNote(ctx),
     warnings,
     lanes.length > 0
       ? `; ${lanes.length} lane briefs in ${waves.length} wave${waves.length === 1 ? "" : "s"}`

@@ -439,6 +439,7 @@ const probeProvider = async (
     }
 
     if (baseline === "unverified") {
+      // The launch binds `cwd` writable, so a missing `cwd` makes `hasAllBindSources` fail the probe.
       const [command, ...args] = bwrapArgv({ cwd, platform, briefFile: null }, [
         "true",
       ]);

@@ -429,8 +429,6 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
       collectUsage: true,
       model: "launch/model",
       effort: "high",
-      agent: "explore",
-      readOnlyVerified: true,
     },
     "cli",
     h.ports
@@ -464,8 +462,6 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
         collectUsage: true,
         model: "launch/model",
         effort: "high",
-        agent: "explore",
-        readOnlyVerified: true,
       },
       "cli",
       fallback.ports

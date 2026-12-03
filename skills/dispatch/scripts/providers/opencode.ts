@@ -1,4 +1,4 @@
-// OpenCode (spec §6.1): v2-only argv `run --auto --format json [--agent] [-m model[#effort]] -- <prompt>`;
+// OpenCode (spec §6.1): v2-only argv `run --auto --format json [-m model[#effort]] -- <prompt>` on the default agent;
 // `Variant unavailable` asks the runner to rerun once without effort. A loopback
 // endpoint gets a `/models` preflight, the GPU lock, and a WAN proxy trap; a remote endpoint skips all three.
 // Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
@@ -164,7 +164,7 @@ const endpointHost = (endpoint: string) => {
   }
 };
 
-/** Bubblewrap: read-only root, private /tmp, writable OpenCode state; the delegate cannot write the project. */
+/** Bubblewrap: read-only root, private /tmp, writable `cwd` and OpenCode state; a brief directory inside `cwd` is re-bound read-only. */
 export const bwrapArgv = (
   req: Pick<LaunchRequest, "platform" | "cwd" | "briefFile">,
   inner: readonly string[]
@@ -212,6 +212,9 @@ export const bwrapArgv = (
     "/tmp",
     "--tmpfs",
     "/run",
+    "--bind",
+    req.cwd,
+    req.cwd,
     ...briefDir.flatMap((dir) => ["--ro-bind", dir, dir]),
     ...state.flatMap((dir) => ["--bind", dir, dir]),
     "--die-with-parent",
@@ -226,19 +229,6 @@ export const prepareOpencode: (
   req: LaunchRequest,
   ports: PreparePorts
 ) => Promise<Prelaunch> = async (req, ports) => {
-  if (
-    !hasText(req.agent) ||
-    (req.readOnlyVerified !== true && req.readOnlyBestEffort !== true)
-  ) {
-    return {
-      kind: "fail",
-      outcome: failOutcome(
-        "config",
-        "read-only-agent-unavailable: verified native agent required"
-      ),
-    };
-  }
-
   const host = hasText(req.endpoint) ? endpointHost(req.endpoint) : null;
 
   if (!hasText(req.endpoint) || host === null || !isLocalHost(host)) {
@@ -343,7 +333,6 @@ export const opencode: ProviderSpec = {
       ],
     },
   ],
-  readOnlyFlags: ["run"],
   sandbox: {
     flags: ["bwrap"],
     inactive:
@@ -367,7 +356,6 @@ export const opencode: ProviderSpec = {
   resumeCommand: (id) => id,
   attemptSession: (out) => validSessionId(parseEvents(out.stdout).sessionId),
   argv(req) {
-    // Headless `--auto` requires the read-only agent from preparation: verified deny-by-default, or best-effort explore.
     // Standalone owns the server lifecycle; `--pure` and `--variant` are v1-only and never emitted.
     const inner = [
       req.binary,
@@ -377,10 +365,6 @@ export const opencode: ProviderSpec = {
       "--format",
       "json",
     ];
-
-    if (hasText(req.agent)) {
-      inner.push("--agent", req.agent);
-    }
 
     if (hasText(req.model)) {
       inner.push("-m", opencodeModelValue(req.model, req.effort));

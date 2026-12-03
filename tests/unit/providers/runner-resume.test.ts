@@ -1476,12 +1476,7 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
       });
       const spec = scenario === "other-provider" ? claude : opencode;
 
-      const pending = runDelegate(
-        spec,
-        { ...req, agent: "explore", readOnlyVerified: true },
-        "cli",
-        h.ports
-      );
+      const pending = runDelegate(spec, req, "cli", h.ports);
 
       // eslint-disable-next-line no-await-in-loop
       await flush();
@@ -1580,8 +1575,6 @@ test("OpenCode spawn failures with no PID preserve not-found without signaling o
     const request = {
       ...req,
       timeoutMs: timing === "deadline-race" ? 50 : req.timeoutMs,
-      agent: "explore",
-      readOnlyVerified: true,
     };
 
     const pending = runDelegate(opencode, request, "cli", h.ports);
@@ -1737,8 +1730,6 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
 
     const request = {
       ...req,
-      agent: "explore",
-      readOnlyVerified: true,
       collectLifecycle: true,
       ...(scenario === "offline" && { endpoint: "http://127.0.0.1:9/v1" }),
     };

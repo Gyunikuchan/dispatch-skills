@@ -149,7 +149,6 @@ flowchart TD
 | `utility` | Utility tier: native explorer and utility worker models per platform (`context-limit` required) |
 | `phases` | Optional review target counts, round limits, and provider filters |
 | `write-concurrency` | Max active task writers and lane verifiers in one wave (default `5`) |
-| `read-commands` | Optional host read commands (e.g. `codegraph explore`) allowed for reasoning delegates |
 | `diagnostics` | Optional `diagnostics.md` retrospective with time, token, and cost tables |
 | `pricing` | Optional USD rate overrides for `diagnostics.md` cost estimates |
 
@@ -157,7 +156,7 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 
 ## Safety, workspaces, and handoff
 
-- **Read-only CLI delegates:** Run with ambient credentials stripped and OS sandboxing enabled where supported (`sandbox: false` disables it). A review voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with checkout edits checked by the round diff).
+- **Read-write CLI delegates:** Run headless with read and write access and ambient credentials stripped, inside an OS sandbox where the provider supports one (`sandbox: false` disables it; Antigravity has none). Review, analysis, and research briefs tell the delegate to edit no files. A review voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with checkout edits checked by the round diff). See [sandboxing](references/readme/configuration.md#sandboxing-and-provider-details) for per-provider access.
 - **Isolated worktrees & merge-back delivery:** Dispatch commits inside internal worktrees, then lands the verified result as **one local commit** on your current branch (no push or PR; see [design delivery](references/readme/implement.md#design-delivery) for increments).
 - **Session persistence:** Artifacts and state live under `.scratch/dispatch-skills/<folder>/`. Reusing the same chat resumes the session; see [Workspaces and results](references/readme/concepts.md).
 - **Mid-run changes:** Completed work is preserved and your host agent re-evaluates affected checks; removing existing code requires your approval. See [When requirements change](references/readme/implement.md#when-requirements-change).

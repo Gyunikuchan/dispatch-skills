@@ -509,6 +509,7 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   // BEGIN GENERATED: diagnostic components
   "SKILL.md",
   ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","providers","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
+  ...files("references/hosts", ["agy","claude","codex","copilot","opencode","windows"], ".md"),
   "references/pricing.json",
   ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
   ...files("references/templates", ["context-map","design","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan-field-notes","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),

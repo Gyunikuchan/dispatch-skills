@@ -30,9 +30,6 @@ const hasContent = (value: JsonValue | null) =>
   value !== 0 &&
   value !== "";
 
-const hasAgent = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
-
 const merge = (a: JsonObject, b: JsonObject) => {
   const out = { ...a };
 
@@ -44,7 +41,7 @@ const merge = (a: JsonObject, b: JsonObject) => {
   return out;
 };
 
-type Introspect = (command: "config" | "agents") => Promise<JsonValue>;
+type Introspect = (command: "config") => Promise<JsonValue>;
 
 // oxlint-disable-next-line eslint/complexity -- effective-config resolution enumerates every agent/provider source; refactor deferred.
 export const resolveEffectiveOpencodeLaunch = async (
@@ -87,85 +84,6 @@ export const resolveEffectiveOpencodeLaunch = async (
 
       config = merge(config, info);
     }
-  }
-
-  const agents = await inspect("agents");
-
-  if (!Array.isArray(agents)) {
-    // oxlint-disable-next-line unicorn/prefer-type-error -- unavailable agents is an operational failure, not a type misuse; TypeError would misclassify it.
-    throw new Error(
-      "read-only-agent-unavailable: effective agents unavailable"
-    );
-  }
-
-  const readActions = new Set([
-    "read",
-    "glob",
-    "grep",
-    "webfetch",
-    "websearch",
-    "external_directory",
-  ]);
-
-  const safe = (agent: unknown): agent is JsonObject => {
-    if (
-      !isRecord(agent) ||
-      !Array.isArray(agent["permissions"]) ||
-      typeof agent["id"] !== "string" ||
-      agent["hidden"] === true
-    ) {
-      return false;
-    }
-
-    const rules = agent["permissions"];
-
-    const lastDeny = rules.findLastIndex(
-      (rule: unknown) =>
-        isRecord(rule) &&
-        rule["action"] === "*" &&
-        rule["resource"] === "*" &&
-        rule["effect"] === "deny"
-    );
-
-    return (
-      lastDeny !== -1 &&
-      rules.slice(lastDeny + 1).every((rule: unknown) => {
-        if (!isRecord(rule)) {
-          return false;
-        }
-
-        const { action } = rule;
-
-        return (
-          rule["effect"] === "deny" ||
-          (typeof action === "string" && readActions.has(action))
-        );
-      })
-    );
-  };
-
-  const candidates = agents.filter(safe);
-
-  const verified = hasAgent(req.agent)
-    ? candidates.find((a) => a["id"] === req.agent)
-    : (candidates.find((a) => a["id"] === "explore") ??
-      candidates.find((a) => a["id"] === "plan"));
-
-  // NOTE: newer opencode builds grant `shell` to the built-in explore agent; the user accepted it as best-effort read-only.
-  const bestEffort =
-    verified !== undefined || (hasAgent(req.agent) && req.agent !== "explore")
-      ? undefined
-      : agents.find(
-          (a): a is JsonObject =>
-            isRecord(a) && a["id"] === "explore" && a["hidden"] !== true
-        );
-
-  const agent = verified ?? bestEffort;
-
-  if (!agent) {
-    throw new Error(
-      "read-only-agent-unavailable: require an effective agent with wildcard deny and only read tool grants"
-    );
   }
 
   const model =
@@ -216,15 +134,10 @@ export const resolveEffectiveOpencodeLaunch = async (
     }
   }
 
-  const agentId = agent["id"];
-
   return {
     ...req,
     model,
     endpoint,
-    agent: typeof agentId === "string" ? agentId : JSON.stringify(agentId),
-    readOnlyVerified: verified !== undefined,
-    ...(verified === undefined && { readOnlyBestEffort: true }),
   };
 };
 

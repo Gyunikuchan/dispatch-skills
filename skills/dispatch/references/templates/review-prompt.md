@@ -17,7 +17,7 @@ Populate the template variables (kind blocks declare the rest):
 
 ### Inspection
 Inspect by reading and searching files, running read-only commands in the foreground. A reviewer may run a host read tool that creates or updates only its own cache or index, unless a stricter host rule forbids it.
-Read directly; launch no subagents.
+Edit no files; launch no subagents.
 Verification evidence comes from the orchestrator; run no test or build commands.
 Read the whole spec at Spec Path first.
 Report host-rule violations on changed lines or sections as `standards`; elsewhere, report them as `adjacent`.

@@ -16,7 +16,6 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `coding` | Required per platform in use | Coding tier: native writer models per level for each host platform |
 | `utility` | Required per platform in use | Utility tier: one native entry per platform for explorers and utility workers, with `context-limit` (tokens) |
 | `phases` | Optional | Review target counts, rounds, and provider filters |
-| `read-commands` | Optional | Host read commands, such as a code-index query, that reasoning delegates may run |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
@@ -114,7 +113,17 @@ Whenever `probeSummary.failed` is above 0, read each failed provider's `failureC
 
 ## Sandboxing and provider details
 
-Dispatch requests OS sandboxing by default where a provider and execution mode support it. Sandbox behavior varies by provider. An unpinned roster drops only a non-host provider whose sandbox cannot run on the host, and Doctor lists it in `sandboxRemoved`. If a run reports `sandbox-unsupported`, use the diagnostic to identify the affected provider and mode. Setting `sandbox:false` opts that provider out of OS isolation; provider-specific read-only controls may still apply, but they do not provide the same boundary.
+CLI delegates run headless with read and write access and no approval prompt. `sandbox` (default `true`) is their optional OS containment where a provider supports one. Review, analysis, and research briefs tell the delegate to edit no files; the work, not the provider, sets that limit. Dispatch requests OS sandboxing by default where a provider and execution mode support it. An unpinned roster drops only a non-host provider whose sandbox cannot run on the host, and Doctor lists it in `sandboxRemoved`. If a run reports `sandbox-unsupported`, use the diagnostic to identify the affected provider and mode, or set `sandbox:false` for that provider.
+
+| Provider | `sandbox: true` | `sandbox: false` |
+| --- | --- | --- |
+| Claude | Writes inside the OS sandbox (working directory, temp; network allowlist); WebFetch and WebSearch off. Native Windows stays `sandbox-unsupported`. | Unrestricted writes, shell, web fetch and search; no OS containment (all OSes). |
+| Codex | `workspace-write`: workspace writes, no network. | `danger-full-access`: unrestricted. |
+| Copilot | Writes inside the sandbox. | Unrestricted writes and shell, no OS containment. |
+| OpenCode | Writes inside bubblewrap with the working directory writable; the network is shared with the host. | Unrestricted writes and shell, no OS containment. |
+| Antigravity | No sandbox mode: writes with no OS containment either way. | Same. |
+
+With `sandbox: false`, Claude, Copilot and OpenCode delegates have no OS containment, and Antigravity has none with either setting. Delegates can edit their checkout, so review the diff after any delegate run that was allowed to write. Claude delegates need Claude Code 2.1.259 or later. If Claude Code's own sandbox blocks CLI providers, `review run` and `delegate run` refuse with `host-sandboxed`; recovery steps are in the host file, for example [Claude Code](../hosts/claude.md#sandbox-recovery).
 
 For Node.js requirements and supported provider CLIs, see the [repository README](../../../../README.md).
 
@@ -125,7 +134,6 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 - **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry per platform in use (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
 
 - `"write-concurrency"` bounds active task writers and lane verifiers in one wave. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
-- Set `"read-commands"` to host read-command prefixes, such as `["codegraph explore"]`, so reasoning delegates can query a code index instead of reading many files. Name the read subcommand; a bare tool name also permits its write subcommands. List only commands that write at most their own cache or index: Claude delegates can still write in the working directory, even with `sandbox: true`. The host agent creates or refreshes the index before it launches delegates. Claude and Copilot add listed commands to their allowlist, except Copilot emits `shell(<entry>:*)` rules only for single-word entries and leaves multi-word entries to its approval judge; Codex, Antigravity and OpenCode do not apply `read-commands`.
 - Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. At each verb handoff with observations, the host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 
 ## Override rates for cost estimates

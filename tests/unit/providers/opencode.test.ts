@@ -53,8 +53,6 @@ const base: DelegateRequest = {
   resume: null,
   cwd: "/repo",
   timeoutMs: 1000,
-  agent: "explore",
-  readOnlyVerified: true,
   outputCapBytes: 1000,
   attachments: [],
   logPath: "/log",
@@ -73,7 +71,7 @@ const launchReq = (over: Partial<LaunchRequest> = {}) => ({
 
 test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- prompt; never --pure or --variant", () => {
   for (const mode of ["cli", "desktop", "vscode"] as const) {
-    const { argv } = opencode.argv(launchReq({ agent: "plan" }), mode);
+    const { argv } = opencode.argv(launchReq(), mode);
     assert.deepEqual(
       argv,
       [
@@ -83,8 +81,6 @@ test("opencode argv is v2-only: run --auto --format json, -m model#effort, -- pr
         "--auto",
         "--format",
         "json",
-        "--agent",
-        "plan",
         "-m",
         "lmstudio/qwen#high",
         "--",
@@ -335,7 +331,7 @@ test("a remote endpoint skips model preflight, GPU locking, and the proxy trap",
   assert.deepEqual(remote.kind === "launch" ? remote.env : null, {});
 });
 
-const inspectEndpoints = async (command: "config" | "agents") =>
+const inspectEndpoints = async (command: "config") =>
   // eslint-disable-next-line typescript/await-thenable -- mock value is wrapped by async on return.
   (await command) === "config"
     ? [
@@ -357,48 +353,45 @@ const inspectEndpoints = async (command: "config" | "agents") =>
           },
         },
       ]
-    : [
-        {
-          id: "plan",
-          permissions: [
-            { action: "*", resource: "*", effect: "allow" },
-            { action: "edit", resource: "*", effect: "ask" },
-          ],
-        },
-        {
-          id: "explore",
-          permissions: [
-            { action: "*", resource: "*", effect: "deny" },
-            { action: "read", resource: "*", effect: "allow" },
-          ],
-        },
-      ];
+    : [];
 
-test("effective config merges selected model endpoint and verifies agent denial", async () => {
+test("effective config merges the selected model endpoint and asks only for config", async () => {
+  const asked: string[] = [];
+
   const resolved = await resolveEffectiveOpencodeLaunch(
-    { ...base, agent: null, model: "local/qwen" },
-    inspectEndpoints
+    { ...base, model: "local/qwen" },
+    async (command) => {
+      asked.push(command);
+
+      return await inspectEndpoints(command);
+    }
   );
 
   assert.equal(resolved.endpoint, "http://127.0.0.1:1234/v1");
-  assert.equal(resolved.agent, "explore");
-  assert.equal(resolved.readOnlyVerified, true);
-  await assert.rejects(
-    resolveEffectiveOpencodeLaunch(base, async (command) =>
-      // eslint-disable-next-line typescript/await-thenable -- mock value is wrapped by async on return.
-      (await command) === "config"
-        ? []
-        : [
-            {
-              id: "plan",
-              permissions: [{ action: "*", resource: "*", effect: "allow" }],
-            },
-          ]
-    ),
-    /read-only-agent-unavailable/u
+  assert.deepEqual(asked, ["config"]);
+  assert.ok(!("agent" in resolved));
+
+  const noModels = await prepareOpencode(
+    launchReq({ endpoint: "http://127.0.0.1:1234/v1" }),
+    {
+      fetchModels: async () => {
+        await Promise.resolve();
+
+        return [];
+      },
+      acquireGpuLock: async () => {
+        await Promise.resolve();
+
+        return () => {};
+      },
+    }
   );
 
-  const denied = await prepareOpencode(launchReq({ agent: null }), {
+  assert.equal(noModels.kind, "fail");
+});
+
+test("opencode launches without any agent selection or read-only verification", async () => {
+  const prepared = await prepareOpencode(launchReq(), {
     fetchModels: async () => {
       await Promise.resolve();
 
@@ -411,63 +404,9 @@ test("effective config merges selected model endpoint and verifies agent denial"
     },
   });
 
-  assert.equal(denied.kind, "fail");
-});
-
-test("opencode accepts an unverified built-in explore agent as best-effort read-only, never another agent", async () => {
-  const agents = [
-    {
-      id: "explore",
-      permissions: [
-        { action: "*", resource: "*", effect: "deny" },
-        { action: "shell", resource: "*", effect: "allow" },
-      ],
-    },
-    {
-      id: "build",
-      permissions: [{ action: "*", resource: "*", effect: "allow" }],
-    },
-  ];
-
-  const inspect = async (command: "config" | "agents") => {
-    await Promise.resolve();
-
-    return command === "config" ? [] : agents;
-  };
-
-  const resolved = await resolveEffectiveOpencodeLaunch(
-    { ...base, agent: null },
-    inspect
-  );
-
-  assert.equal(resolved.agent, "explore");
-  assert.equal(resolved.readOnlyVerified, false);
-  assert.equal(resolved.readOnlyBestEffort, true);
-  assert.equal(
-    // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-    (
-      await prepareOpencode(
-        launchReq({ readOnlyVerified: false, readOnlyBestEffort: true }),
-        {
-          fetchModels: async () => {
-            await Promise.resolve();
-
-            return [];
-          },
-          acquireGpuLock: async () => {
-            await Promise.resolve();
-
-            return () => {};
-          },
-        }
-      )
-    ).kind,
-    "launch"
-  );
-  await assert.rejects(
-    resolveEffectiveOpencodeLaunch({ ...base, agent: "build" }, inspect),
-    /read-only-agent-unavailable/u
-  );
+  // A request with no endpoint never reaches the models preflight.
+  assert.equal(prepared.kind, "launch");
+  assert.ok(!opencode.argv(launchReq(), "cli").argv.includes("--agent"));
 });
 
 test("unsupported standalone parser variants fail config without effort retry or shared fallback", async () => {

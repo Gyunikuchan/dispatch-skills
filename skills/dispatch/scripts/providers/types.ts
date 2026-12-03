@@ -72,13 +72,7 @@ export interface DelegateRequest {
   stableBriefPath?: string;
   /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default provider. */
   endpoint?: string | null;
-  agent?: string | null;
-  readOnlyVerified?: boolean;
-  /** Opencode's built-in explore agent accepted without a verified read-only permission set. */
-  readOnlyBestEffort?: boolean;
   configSelectors?: Readonly<Record<string, string>>;
-  /** Host read-command prefixes from config; providers with command allowlists permit them. */
-  readCommands?: readonly string[];
 }
 
 /** What `argv` receives: the request plus the runner-prepared prompt and resolved binary. */
@@ -136,7 +130,7 @@ export type RunOutcome =
 
 /** One measured OpenCode lifecycle step: enums and bounded integers only, never raw output or configuration. */
 export interface LifecycleStep {
-  step: "debug-config" | "debug-agents" | "prepare" | "response" | "teardown";
+  step: "debug-config" | "prepare" | "response" | "teardown";
   elapsedMs: number;
   budgetMs: number;
   outcome: "ok" | "failed" | "timeout" | "unconfirmed";
@@ -216,8 +210,6 @@ export interface ProviderUsageContext {
 export interface ProviderSpec {
   id: ProviderId;
   modes: readonly ModeSpec[];
-  /** Read-only controls `argv` always includes. */
-  readOnlyFlags: readonly string[];
   argv: (req: LaunchRequest, mode: ModeId) => Launch;
   parse: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
   /** Process-tree ownership requires bounded settlement and optional lifecycle evidence. */

@@ -1398,7 +1398,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       // A round that returns a native descriptor saves a baseline of each
       // compared directory before native launch, keeping any existing file.
       // Every native descriptor triggers the change check, including
-      // native-only voices, which run with the same write-capable boundary.
+      // native-only voices, which run under the same role write scope.
       const { dirs: baselineDirs } = comparedDirsFor(
         session,
         manifest.repositoryRoot,

@@ -1787,7 +1787,7 @@ test("subagent role table, shared rules and delegation contract", () => {
 
   for (const [role, tier, boundary] of [
     // NOTE: pins the exact role-table write boundary cell for child orchestrators.
-    ["Child orchestrator", "Session `instructions`", "Increment session files"],
+    ["Child orchestrator", "Inherited", "Increment session files"],
     ["Explorer", "Utility", "Assigned map only"],
     ["Utility worker", "Utility", "Assigned paths only"],
     ["Writer", "Coding", "Assigned task paths"],
@@ -2133,10 +2133,9 @@ test("call table lists every tool action, record kind and session command with i
     }
   }
 
-  // Documented envelope hint, stdin (-), inline flags, Windows PowerShell 5.1 UTF-8, and 4,096-byte inline guidance.
+  // Documented envelope hint, stdin (-), inline flags and 4,096-byte inline guidance; the PowerShell stdin rule lives in hosts/windows.md.
   assert.match(toolkit, /\bhint\b[^\n]*ok:\s*true|ok:\s*true[^\n]*\bhint\b/iu);
-  assert.match(toolkit, /\$OutputEncoding.*utf8|utf8.*\$OutputEncoding/iu);
-  assert.match(toolkit, /Windows PowerShell 5\.1/u);
+  assert.doesNotMatch(toolkit, /\$OutputEncoding|Windows PowerShell/u);
   assert.match(toolkit, /4,096/u);
 
   for (const [heading, pattern] of [
@@ -2441,14 +2440,42 @@ test("design increments route isolated sessions", () => {
   }
 });
 
-test("child launch documents inheritance, mismatch fallback, chaining and continuation gating", () => {
+test("child launch inherits through the host files and runs on every host without a handshake", () => {
   const providers = read(`${root}references/providers.md`);
-  assert.match(providers, /definition with `model: inherit`/u);
   const design = read(`${root}references/verbs/design.md`);
+  assert.match(
+    read(`${root}references/hosts/claude.md`),
+    /definition with `model: inherit`/u
+  );
+  assert.doesNotMatch(providers, /model: inherit/u);
+  assert.ok(links(providers).includes("hosts/claude.md"));
   assert.ok(links(providers).includes("toolkit.md#brief-orchestrator"));
   assert.ok(links(design).includes("../toolkit.md#brief-orchestrator"));
+  assert.match(design, /`blocked`/u);
   assert.doesNotMatch(providers, /hand-fill/iu);
   assert.doesNotMatch(design, /hand-fill/iu);
+});
+
+test("agent prose outside host files has no mode-based access rule or child handshake", () => {
+  const files = [
+    `${root}SKILL.md`,
+    ...markdown(`${root}references`).filter(
+      (file) => !/\/(?:readme|hosts)\//u.test(file)
+    ),
+  ];
+
+  for (const file of files) {
+    assert.doesNotMatch(
+      read(file),
+      /capability-(?:ready|missing)|write-capable|read-only agent|agent type that can write|read-commands|handshake|CLI delegates stay read-only|Session `instructions` \|/iu,
+      file
+    );
+  }
+
+  assert.doesNotMatch(
+    read(`${root}references/glossary.md`),
+    /^\| (?:delegate|explorer) \|[^|\n]*read-only/imu
+  );
 });
 
 test("design parent settles the approval tuple, opt-in and deviations", () => {
@@ -2834,10 +2861,6 @@ test("each preserved rule has one canonical home; review fix procedure and light
     /regenerates the findings section from the ledger after each review round and ruling/u
   );
 
-  // Read-command allowlist: Claude and Copilot apply read-commands.
-  const config = ref("readme/configuration.md");
-  assert.doesNotMatch(config, /Only Claude has a command allowlist/u);
-
   // Diagnostics explorer use: readme/concepts.md states the host may use a research explorer for retro log investigation.
   const concepts = ref("readme/concepts.md");
   assert.match(concepts, /research explorer/iu);
@@ -2942,12 +2965,6 @@ test("skill prose and scripts stay host-neutral without subagentModels", () => {
     /host-sandboxed|dangerouslyDisableSandbox|excludedCommands/u,
     "providers.md omits host-sandboxed recovery"
   );
-  assert.doesNotMatch(
-    providers,
-    /closest `Model`|flash_lite/u,
-    "providers.md omits agy Model list"
-  );
-
   const scriptsDir = path.join(OVERLAY_ROOT, root, "scripts");
 
   const tsFiles = fs
@@ -2981,6 +2998,79 @@ test("skill prose and scripts stay host-neutral without subagentModels", () => {
         `${file} omits subagentModels`
       );
     }
+  }
+});
+
+test("host files own host and OS rules, link only existing files and keep scripts free of them", () => {
+  const hostFile = (name: string) => `${root}references/hosts/${name}.md`;
+
+  for (const name of [
+    "claude",
+    "agy",
+    "copilot",
+    "opencode",
+    "codex",
+    "windows",
+  ]) {
+    const file = hostFile(name);
+    assert.ok(fs.existsSync(path.join(OVERLAY_ROOT, file)), `${file} exists`);
+
+    for (const link of links(read(file))) {
+      if (/^[a-z][a-z0-9+.-]*:|^#/u.test(link)) {
+        continue;
+      }
+
+      assert.ok(
+        fs.existsSync(
+          path.join(
+            OVERLAY_ROOT,
+            path.dirname(file),
+            link.split("#")[0] ?? link
+          )
+        ),
+        `${file} links ${link}`
+      );
+    }
+  }
+
+  const agy = read(hostFile("agy"));
+  assert.match(agy, /TypeName: self/u);
+  assert.match(agy, /closest/u);
+  assert.doesNotMatch(
+    agy,
+    /flash_lite|`inherit`/u,
+    "agy.md keeps no model list"
+  );
+
+  assert.match(
+    read(hostFile("opencode")),
+    /model: "<provider\/model>#<effort>"/u
+  );
+  assert.match(
+    read(hostFile("claude")),
+    /dangerouslyDisableSandbox[\s\S]*excludedCommands/u
+  );
+  assert.match(
+    read(hostFile("windows")),
+    /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u
+  );
+
+  const scriptsDir = path.join(OVERLAY_ROOT, root, "scripts");
+
+  for (const entry of fs.readdirSync(scriptsDir, { recursive: true })) {
+    const file = String(entry);
+
+    if (!file.endsWith(".ts")) {
+      continue;
+    }
+
+    const content = fs.readFileSync(path.join(scriptsDir, file), "utf-8");
+
+    assert.doesNotMatch(
+      content,
+      /OutputEncoding|TypeName: self|capability-(?:ready|missing)/u,
+      `${file} emits no host or OS rule text`
+    );
   }
 });
 
@@ -3586,7 +3676,7 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
   }
 });
 
-test("references take launches from the session doctor and host eligibility from session instructions", () => {
+test("references take launches from the session doctor and host rules from host files", () => {
   const grounding = referenceDoc("grounding");
   assert.match(grounding, /session doctor's `utility` entry/u);
 
@@ -3602,8 +3692,7 @@ test("references take launches from the session doctor and host eligibility from
   const child =
     providers.split("## Child orchestrators\n")[1]?.split("\n## ")[0] ?? "";
 
-  assert.match(child, /session `instructions`/u);
-  assert.doesNotMatch(child, /verified host/u);
+  assert.doesNotMatch(child, /session `instructions`|verified host/u);
 
   const stage = referenceDoc("spec-stage");
 

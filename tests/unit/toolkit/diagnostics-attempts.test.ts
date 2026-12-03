@@ -305,18 +305,19 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
       step("teardown", 900, 2000, "unconfirmed"),
     ];
 
-    const rejected = [
-      step("prepare", 1, 1, "ok"),
-      step("debug-agents", -1, 5, "ok"),
-      step("debug-agents", 1.5, 5, "ok"),
-      step("debug-agents", 1, 2_147_483_648, "ok"),
-      step("custom", 1, 1, "ok"),
-      step("debug-agents", 1, 2, String.raw`C:\private\path`),
+    // Listed before the kept rows: each fails its own check, not the one-row-per-step rule.
+    const invalid = [
+      step("debug-config", -1, 5, "ok"),
+      step("debug-config", 1.5, 5, "ok"),
+      step("debug-config", 1, 2_147_483_648, "ok"),
+      step("debug-config", 1, 2, String.raw`C:\private\path`),
       {
-        ...step("debug-agents", 1, 2, "failed"),
+        ...step("debug-config", 1, 2, "failed"),
         detail: "/home/private/secret",
       },
     ];
+
+    const rejected = [step("prepare", 1, 1, "ok"), step("custom", 1, 1, "ok")];
 
     const seen = new Map<string, boolean | undefined>();
     f.deps.delegate = (provider, request) => {
@@ -329,7 +330,7 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
             mode: "cli",
             launched: true,
             outcome: "timeout",
-            lifecycleSteps: [...kept, ...rejected],
+            lifecycleSteps: [...invalid, ...kept, ...rejected],
           },
         ],
       });

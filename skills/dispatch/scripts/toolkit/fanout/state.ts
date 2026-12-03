@@ -76,10 +76,9 @@ const nativeModels = (model: string | readonly string[] | undefined) => {
 };
 
 export const nativeLaunchAs = (
-  provider: string,
   model: string | readonly string[] | undefined,
   effort: string | undefined
-) => launchLine(provider, nativeModels(model), effort ?? null);
+) => launchLine(nativeModels(model), effort ?? null);
 
 /** Distinct first-model summary launch lines for pending native descriptors. */
 export const nativeSummaryItems = (
@@ -87,11 +86,7 @@ export const nativeSummaryItems = (
 ) => [
   ...new Set(
     outcomes.map((outcome) =>
-      summaryLaunch(
-        outcome.provider,
-        nativeModels(outcome.model),
-        outcome.effort ?? null
-      )
+      summaryLaunch(nativeModels(outcome.model), outcome.effort ?? null)
     )
   ),
 ];
@@ -109,8 +104,7 @@ export const normalizeNative = (outcome: SlotOutcome) => {
 
   return {
     ...rest,
-    launchAs:
-      rest.launchAs ?? nativeLaunchAs(rest.provider, rest.model, rest.effort),
+    launchAs: rest.launchAs ?? nativeLaunchAs(rest.model, rest.effort),
   };
 };
 

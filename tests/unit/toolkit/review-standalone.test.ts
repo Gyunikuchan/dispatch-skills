@@ -662,7 +662,7 @@ test("review native-pending summary lists distinct summaryLaunch items within 10
     );
     assert.ok(
       summary.includes(
-        'launch: `subagent` with `model: "prov/model-0#high"` (user-configured; set it despite the tool\'s default guidance) (+1 fallbacks in result)'
+        "launch: model prov/model-0, effort high (+1 fallbacks in result)"
       )
     );
     assert.match(summary, /; \+\d+ more in result$/u);
@@ -677,7 +677,7 @@ test("review native-pending summary lists distinct summaryLaunch items within 10
     for (const item of shown) {
       assert.match(
         item,
-        /^launch: `subagent` with `model: "prov\/model-\d+#high"` \(user-configured; set it despite the tool's default guidance\) \(\+1 fallbacks in result\)$/u
+        /^launch: model prov\/model-\d+, effort high \(\+1 fallbacks in result\)$/u
       );
     }
   } finally {

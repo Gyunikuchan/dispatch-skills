@@ -1,5 +1,5 @@
-// Claude Code (spec §6.1): plan permission mode, read-tool allowlist, write-tool
-// denylist; sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
+// Claude Code (spec §6.1): headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
+// sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
 
 import { isRecord } from "../lib/config.ts";
 import { parseJson } from "../lib/integrity.ts";
@@ -22,55 +22,19 @@ import type {
   RunOutcome,
 } from "./types.ts";
 
-/** Read-only tools; commands that write through their own arguments and web tools are excluded. */
-const READ_ONLY_ALLOWED_TOOLS = [
-  "Read",
-  "Glob",
-  "Grep",
-  "LS",
-  "Bash(git diff*)",
-  "Bash(git status*)",
-  "Bash(git log*)",
-  "Bash(git show*)",
-  "Bash(git blame*)",
-  "Bash(git rev-parse*)",
-  "Bash(git ls-files*)",
-  "Bash(grep *)",
-  "Bash(rg *)",
-  "Bash(ls *)",
-  "Bash(head *)",
-  "Bash(tail *)",
-  "Bash(wc *)",
-  "Bash(file *)",
-  "Bash(jq *)",
-  "Bash(diff *)",
-  "Bash(uniq *)",
-  "Bash(cut *)",
-  "Bash(tr *)",
-  "Bash(stat *)",
-  "Bash(which *)",
-  "Bash(type *)",
-  "Bash(date *)",
-  "Bash(basename *)",
-  "Bash(dirname *)",
-  "Bash(realpath *)",
-  "Bash(readlink *)",
-  "Bash(column *)",
-  "Bash(paste *)",
-  "Bash(npm ls*)",
-  "TodoWrite",
-] as const;
-
-const DISALLOWED_WRITE_TOOLS = ["Write", "Edit", "NotebookEdit"] as const;
-
-/** Current CLI versions name the subagent control `Agent`; older versions know only `Task`. */
-const DISALLOWED_SUBAGENT_TOOLS = ["Agent", "Task"] as const;
 const SANDBOX_SETTINGS = JSON.stringify({ sandbox: { enabled: true } });
+
+/** Headless tool set, comma-joined as one `--allowedTools` value; the work brief, not argv, carries any no-subagent rule. */
+const ALLOWED_TOOLS = "Bash,Read,Edit,Write,NotebookEdit";
+
+// Web tools bypass the sandbox Bash network allowlist, so only unsandboxed runs get them.
+const WEB_TOOLS = ",WebFetch,WebSearch";
 
 const MODEL_NOT_FOUND = /selected model|model\b[^\n]*\bnot found/iu;
 
+// `--permission-prompts` arrived in 2.1.259; an older install rejects it as an unknown option.
 const CLI_OUTDATED =
-  /claude_code_version_too_old|Claude Code \S+ does not support this model/iu;
+  /claude_code_version_too_old|Claude Code \S+ does not support this model|unknown option '--permission-prompts'/iu;
 
 const ADVISORY = /^[^\n]*Sandbox disabled[^\n]*not active[^\n]*$/gimu;
 
@@ -237,13 +201,6 @@ export const claude: ProviderSpec = {
         ),
     },
   ],
-  readOnlyFlags: [
-    "--permission-mode",
-    "plan",
-    "--disallowedTools",
-    ...DISALLOWED_WRITE_TOOLS,
-    ...DISALLOWED_SUBAGENT_TOOLS,
-  ],
   sandbox: {
     flags: ["--settings", SANDBOX_SETTINGS],
     inactive: /Sandbox disabled[^\n]*not active/iu,
@@ -272,7 +229,11 @@ export const claude: ProviderSpec = {
       "--output-format",
       "json",
       "--permission-mode",
-      "plan",
+      "acceptEdits",
+      "--permission-prompts",
+      "none",
+      "--allowedTools",
+      req.sandbox ? ALLOWED_TOOLS : ALLOWED_TOOLS + WEB_TOOLS,
     ];
 
     if (req.resume !== undefined && req.resume !== null && req.resume !== "") {
@@ -304,20 +265,6 @@ export const claude: ProviderSpec = {
     if (req.sandbox) {
       argv.push("--settings", SANDBOX_SETTINGS);
     }
-
-    for (const tool of READ_ONLY_ALLOWED_TOOLS) {
-      argv.push("--allowedTools", tool);
-    }
-
-    for (const command of req.readCommands ?? []) {
-      argv.push("--allowedTools", `Bash(${command}*)`);
-    }
-
-    argv.push(
-      "--disallowedTools",
-      ...DISALLOWED_WRITE_TOOLS,
-      ...DISALLOWED_SUBAGENT_TOOLS
-    );
 
     return { argv, stdin: null, env: {}, cwd: req.cwd };
   },

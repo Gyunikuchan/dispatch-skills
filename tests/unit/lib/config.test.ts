@@ -10,7 +10,6 @@ import type {
 import {
   DEFAULT_WRITE_CONCURRENCY,
   loadConfig,
-  loadReadCommands,
   parseJsonc,
   resolveWriteConcurrency,
   stripJsonc,
@@ -380,58 +379,17 @@ test("config rejects removed nativeSubagents via standard unrecognized-key valid
   ]);
 });
 
-// SECTION: Read commands
+// SECTION: Removed keys
 
-test("read-commands accepts plain command prefixes and rejects shell syntax", () => {
-  assert.deepEqual(
-    validateConfig({
-      ...minimal,
-      "read-commands": ["codegraph explore", "tool-x query"],
-    }),
-    []
-  );
+test("read-commands is an unrecognized top-level key", () => {
+  const problems = validateConfig({ ...minimal, "read-commands": ["rg"] });
 
-  for (const value of [
-    "codegraph",
-    [""],
-    ["a  b"],
-    ["a; rm -rf /"],
-    ["a && b"],
-    ["a*"],
-    ['"a"'],
-    ["a $(b)"],
-    [1],
-  ]) {
-    assert.match(
-      validateConfig({ ...minimal, "read-commands": value }).join(" "),
-      /read-commands must be an array/u
-    );
-  }
-});
-
-const config = (commands: unknown) => (file: string) =>
-  file.endsWith("config.jsonc")
-    ? JSON.stringify({ ...minimal, "read-commands": commands })
-    : null;
-
-test("loadReadCommands returns none without a config and rejects an invalid list", () => {
-  assert.deepEqual(
-    loadReadCommands("/skill", () => null),
-    []
+  assert.equal(problems.length, 1);
+  assert.match(
+    problems[0] ?? "",
+    /Unrecognized top-level key "read-commands"/u
   );
-  assert.deepEqual(loadReadCommands("/skill", config(["codegraph explore"])), [
-    "codegraph explore",
-  ]);
-  assert.deepEqual(
-    loadReadCommands("/skill", (file) =>
-      file.endsWith("config.jsonc") ? JSON.stringify(minimal) : null
-    ),
-    []
-  );
-  assert.throws(
-    () => loadReadCommands("/skill", config(["a | b"])),
-    /read-commands must be an array/u
-  );
+  assert.doesNotMatch(problems[0] ?? "", /Valid tables: [^(]*read-commands/u);
 });
 
 // SECTION: Pricing override

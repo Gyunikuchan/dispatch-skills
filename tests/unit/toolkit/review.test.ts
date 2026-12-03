@@ -3569,8 +3569,7 @@ test("review run refuses with host-sandboxed under sandboxed claude host", async
       const refused = await f.call();
       assert.equal(refused.exit, 4);
       assert.equal(refused.output.reason, "host-sandboxed");
-      assert.match(refused.output.summary, /dangerouslyDisableSandbox/u);
-      assert.match(refused.output.summary, /sandbox\.excludedCommands/u);
+      assert.match(refused.output.summary, /references\/hosts\/claude\.md/u);
       assert.doesNotMatch(refused.output.summary, /sandbox:\s*false/iu);
       assert.equal(
         fs.existsSync(path.join(f.session, ".state", "reviews")),

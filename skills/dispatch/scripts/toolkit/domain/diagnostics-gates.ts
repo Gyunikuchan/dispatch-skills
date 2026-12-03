@@ -69,7 +69,6 @@ const CONFIG_KEYS = [
   "coding",
   "utility",
   "phases",
-  "read-commands",
   "pricing",
 ];
 
@@ -145,15 +144,6 @@ export const refusalMessage = (text: string) => {
 
   return kept.length > 0 && locatorFree(message) ? message : undefined;
 };
-
-// Read-command prefixes are space-separated words; slashes are excluded so no path survives.
-const commandText = (v: unknown) =>
-  typeof v === "string" &&
-  v.length <= 80 &&
-  /^[A-Za-z0-9._:=@+-]+(?: [A-Za-z0-9._:=@+-]+)*$/u.test(v) &&
-  locatorFree(v)
-    ? v
-    : DASH;
 
 // Every rendered identifier and alias passes the locator gate too: a well-formed id can still be a UUID or a host name.
 const match = (re: RegExp) => (v: unknown) =>
@@ -731,13 +721,7 @@ const lifecycleOf = (v: unknown) => {
     }
 
     const step = (
-      [
-        "debug-config",
-        "debug-agents",
-        "prepare",
-        "response",
-        "teardown",
-      ] as const
+      ["debug-config", "prepare", "response", "teardown"] as const
     ).find((x) => x === r["step"]);
 
     const outcome = (["ok", "failed", "timeout", "unconfirmed"] as const).find(
@@ -1368,13 +1352,8 @@ const reviewChoicesOf = (value: unknown) => {
   return choices.length ? choices : undefined;
 };
 
-const sanitizeConfigEntry = (key: string, value: JsonValue) => {
-  if (key === "read-commands" && Array.isArray(value)) {
-    return value.slice(0, 16).map(commandText);
-  }
-
-  return key === "pricing" ? pricingValue(value) : configValue(value, 0);
-};
+const sanitizeConfigEntry = (key: string, value: JsonValue) =>
+  key === "pricing" ? pricingValue(value) : configValue(value, 0);
 
 const nonzeroCount = (value: number | undefined) =>
   value !== undefined && value !== 0 ? value : undefined;

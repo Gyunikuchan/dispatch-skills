@@ -84,7 +84,6 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     resume: null,
     cwd: process.cwd(),
     timeoutMs: 60_000,
-    agent: null,
     outputCapBytes: 1000,
     attachments: [],
     logPath: "/unused",
@@ -365,25 +364,10 @@ test("interrupted launch: preflight steps of a continued launch attach to its re
   t.mock.method(fs, "readdirSync", () => []);
   t.mock.method(fs, "unlinkSync", () => {});
 
-  const readOnlyAgents = JSON.stringify([
-    {
-      id: "explore",
-      hidden: false,
-      permissions: [
-        { action: "*", resource: "*", effect: "deny" },
-        { action: "read", resource: "*", effect: "allow" },
-      ],
-    },
-  ]);
-
   const answer = `${JSON.stringify({ type: "text", sessionID: "ses_abc", part: { text: "FINAL" } })}\n`;
 
-  const introspectionStdout = (command: string | undefined) =>
-    command === "agents" ? readOnlyAgents : "[]";
-
   t.mock.method(nodeProcess, "start", (launch: { argv: string[] }) => {
-    const stdout =
-      launch.argv[2] === "debug" ? introspectionStdout(launch.argv[3]) : answer;
+    const stdout = launch.argv[2] === "debug" ? "[]" : answer;
 
     return { pid: 50, done: Promise.resolve(taskResult("", stdout)) };
   });
@@ -412,7 +396,6 @@ test("interrupted launch: preflight steps of a continued launch attach to its re
         resume: "ses_abc",
         cwd: process.cwd(),
         timeoutMs: 60_000,
-        agent: null,
         outputCapBytes: 1000,
         attachments: [],
         logPath: path.join(f.session, "opencode.log"),
@@ -569,7 +552,6 @@ test("blocked sandbox starts no introspection and returns the runner refusal", a
     resume: null,
     cwd: process.cwd(),
     timeoutMs: 60_000,
-    agent: null,
     outputCapBytes: 1000,
     attachments: [],
     logPath: "/unused",

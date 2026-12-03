@@ -857,7 +857,7 @@ test("no-report resume retries the session report, defers other verdicts, resets
     assert.match(prompt, /decision/u);
     assert.match(prompt, /rationale/u);
 
-    for (const key of ["agent", "sandbox", "cwd", "model", "effort"] as const) {
+    for (const key of ["sandbox", "cwd", "model", "effort"] as const) {
       assert.deepEqual(
         defined(f.launches[1]).request[key],
         defined(f.launches[0]).request[key],
@@ -1456,7 +1456,7 @@ test("diagnostics observe validation routing and native replay without changing 
   }
 });
 
-test("fan-out forwards session root and read commands to delegate request", async () => {
+test("fan-out forwards the session root to the delegate request", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1464,7 +1464,6 @@ test("fan-out forwards session root and read commands to delegate request", asyn
       "config.local.jsonc",
       JSON.stringify({
         reasoning: { claude: { targets: [{ low: { model: "good" } }] } },
-        "read-commands": ["codegraph explore"],
       })
     );
     f.deps.skillRoot = f.root;
@@ -1480,9 +1479,6 @@ test("fan-out forwards session root and read commands to delegate request", asyn
       },
       f.deps
     );
-    assert.deepEqual(f.launches[0]?.request.readCommands, [
-      "codegraph explore",
-    ]);
     assert.equal(f.launches[0]?.request.sessionRoot, f.session);
   } finally {
     f.cleanup();
@@ -7137,10 +7133,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       assert.equal(native.state, "native");
       assert.equal(native.model, "prov/model");
       assert.equal(native.effort, "my-eff");
-      assert.equal(
-        native.launchAs,
-        'launch: `subagent` with `model: "prov/model#my-eff"` (user-configured; set it despite the tool\'s default guidance)'
-      );
+      assert.equal(native.launchAs, "launch: model prov/model, effort my-eff");
       assert.equal("subagentModels" in native, false);
     } finally {
       f.cleanup();
@@ -7175,10 +7168,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
         first.find((outcome) => outcome.slot === "opencode[0]")
       );
 
-      assert.equal(
-        native.launchAs,
-        'launch: `subagent` with `model: "a"` (user-configured; set it despite the tool\'s default guidance), else "b"'
-      );
+      assert.equal(native.launchAs, "launch: model a, no effort set, else b");
       assert.equal("subagentModels" in native, false);
       const g = sessionFixture({ memory: true });
 
@@ -7208,7 +7198,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
         assert.equal(
           agyNative.launchAs,
-          "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to gemini-4-hydrogen, effort high"
+          "launch: model gemini-4-hydrogen, effort high"
         );
         assert.equal("subagentModels" in agyNative, false);
       } finally {
@@ -7257,10 +7247,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       );
 
       assert.equal(native.provider, "opencode");
-      assert.equal(
-        native.launchAs,
-        'launch: `subagent` with `model: "x/y#high"` (user-configured; set it despite the tool\'s default guidance)'
-      );
+      assert.equal(native.launchAs, "launch: model x/y, effort high");
       assert.equal("subagentModels" in native, false);
     } finally {
       f.cleanup();
@@ -7310,10 +7297,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       );
 
       assert.equal(pending.state, "native");
-      assert.equal(
-        pending.launchAs,
-        'launch: `subagent` with `model: "r/m#low"` (user-configured; set it despite the tool\'s default guidance)'
-      );
+      assert.equal(pending.launchAs, "launch: model r/m, effort low");
       assert.equal("subagentModels" in pending, false);
     } finally {
       f.cleanup();
@@ -7371,10 +7355,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       );
 
       assert.equal(native.state, "native");
-      assert.equal(
-        native.launchAs,
-        'launch: `subagent` with `model: "prov/legacy#medium"` (user-configured; set it despite the tool\'s default guidance)'
-      );
+      assert.equal(native.launchAs, "launch: model prov/legacy, effort medium");
       assert.equal("subagentModels" in native, false);
     } finally {
       f.cleanup();

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 
 import {
-  AGY_SELF_NOTE,
   claudeHostSandboxed,
   hostInstructions,
   launchLine,
@@ -109,89 +110,132 @@ test("claudeHostSandboxed detects SANDBOX_RUNTIME or SANDBOX=1", () => {
   );
 });
 
-test("launchLine and summaryLaunch format host-specific launch instructions", () => {
+test("launchLine and summaryLaunch use one host-neutral format", () => {
   assert.equal(
-    launchLine("opencode", ["opencode-go/deepseek-v4.1-flash"], "max"),
-    'launch: `subagent` with `model: "opencode-go/deepseek-v4.1-flash#max"` (user-configured; set it despite the tool\'s default guidance)'
+    launchLine(["opencode-go/deepseek-v4.1-flash"], "max"),
+    "launch: model opencode-go/deepseek-v4.1-flash, effort max"
   );
   assert.equal(
-    launchLine("opencode", ["prov/a", "prov/b"], null),
-    'launch: `subagent` with `model: "prov/a"` (user-configured; set it despite the tool\'s default guidance), else "prov/b"'
+    launchLine(["prov/a", "prov/b"], null),
+    "launch: model prov/a, no effort set, else prov/b"
   );
   assert.equal(
-    launchLine("agy", ["gemini-4-hydrogen"], "medium"),
-    "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to gemini-4-hydrogen, effort medium"
+    launchLine(["gemini-4-hydrogen", "gemini-4-flash"], "medium"),
+    "launch: model gemini-4-hydrogen, effort medium, else gemini-4-flash"
   );
   assert.equal(
-    launchLine("antigravity", ["gemini-4-hydrogen", "gemini-4-flash"], null),
-    "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to gemini-4-hydrogen, no effort set, else closest to gemini-4-flash"
+    launchLine(["claude-haiku-5-5"], ""),
+    "launch: model claude-haiku-5-5, no effort set"
   );
   assert.equal(
-    launchLine("claude", ["claude-haiku-5-5"], "medium"),
-    "launch: model claude-haiku-5-5, effort medium"
+    launchLine([], "low"),
+    "launch: no model configured, effort low"
   );
   assert.equal(
-    launchLine("codex", ["gpt-6-luna", "gpt-6-mini"], null),
-    "launch: model gpt-6-luna, no effort set, else gpt-6-mini"
+    summaryLaunch(["gpt-6-luna", "gpt-6-mini", "gpt-6-nano"], "medium"),
+    "launch: model gpt-6-luna, effort medium (+2 fallbacks in result)"
   );
   assert.equal(
-    summaryLaunch(
-      "opencode",
-      ["opencode-go/deepseek-v4.1-flash", "opencode-go/other"],
-      "max"
-    ),
-    'launch: `subagent` with `model: "opencode-go/deepseek-v4.1-flash#max"` (user-configured; set it despite the tool\'s default guidance) (+1 fallbacks in result)'
-  );
-  assert.equal(
-    summaryLaunch(
-      "agy",
-      ["gemini-4-hydrogen", "gemini-4-flash", "gemini-4-pro"],
-      "medium"
-    ),
-    "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to gemini-4-hydrogen, effort medium (+2 fallbacks in result)"
-  );
-  assert.equal(
-    summaryLaunch("claude", ["claude-haiku-5-5"], "medium"),
+    summaryLaunch(["claude-haiku-5-5"], "medium"),
     "launch: model claude-haiku-5-5, effort medium"
   );
 });
 
-test("hostInstructions emits only the declared host's notes and the Windows stdin note only on win32", () => {
-  const hosts = [
-    "claude",
-    "agy",
-    "copilot",
-    "opencode",
-    "codex",
-    null,
-  ] as const;
+const HOSTS = ["claude", "agy", "copilot", "opencode", "codex"] as const;
 
-  for (const host of hosts) {
-    for (const osPlatform of ["win32", "linux", "darwin"] as const) {
-      const text = hostInstructions(host, osPlatform);
-      const label = `${String(host)} on ${osPlatform}`;
+const OSES = ["win32", "linux", "darwin"] as const;
 
-      assert.equal(text.includes("TypeName: self"), host === "agy", label);
-      assert.equal(/child orchestrator/u.test(text), host === "claude", label);
-      assert.equal(
-        /Chain design increments/u.test(text),
-        host !== null && host !== "claude",
-        label
-      );
-      assert.equal(
-        text.includes("$OutputEncoding = [Text.Encoding]::UTF8"),
-        osPlatform === "win32",
-        label
-      );
-      assert.ok(Buffer.byteLength(text) <= 1024, label);
+const SKILL_ROOT = path.resolve(
+  import.meta.dirname,
+  "../../../skills/dispatch"
+);
+
+test("hostInstructions session form links exactly the applicable host, OS and diagnostics files", () => {
+  for (const host of HOSTS) {
+    for (const osPlatform of OSES) {
+      for (const diagnostics of [false, true]) {
+        const files = [
+          `references/hosts/${host}.md`,
+          ...(osPlatform === "win32" ? ["references/hosts/windows.md"] : []),
+          ...(diagnostics ? ["references/diagnostics.md"] : []),
+        ];
+
+        const expected = `Read ${
+          files.length === 1
+            ? files[0]
+            : `${files.slice(0, -1).join(", ")} and ${files.at(-1)}`
+        } from the Dispatch skill root.`;
+
+        const text = hostInstructions(host, osPlatform, diagnostics);
+
+        assert.equal(text, expected, `${host} on ${osPlatform} ${diagnostics}`);
+
+        for (const file of files) {
+          assert.ok(
+            fs.existsSync(path.join(SKILL_ROOT, file)),
+            `${file} exists`
+          );
+        }
+      }
     }
   }
+});
 
-  assert.equal(hostInstructions(null, "linux"), "");
+test("hostInstructions session form stays within 200 bytes for the largest case", () => {
   assert.ok(
-    hostInstructions("agy", "linux").includes(
-      "Launch write-capable utility-tier agents (map explorers, utility workers) with `TypeName: self`; launch other agents exactly as `launchAs` states."
-    )
+    Buffer.byteLength(hostInstructions("opencode", "win32", true)) <= 200
   );
-  assert.equal(AGY_SELF_NOTE, "; TypeName: self (write-capable subagent)");
+  assert.equal(
+    hostInstructions("claude", "win32", true),
+    "Read references/hosts/claude.md, references/hosts/windows.md and references/diagnostics.md from the Dispatch skill root."
+  );
+});
+
+test("hostInstructions is empty only for a null host with diagnostics off and links diagnostics alone otherwise", () => {
+  assert.equal(hostInstructions(null, "linux", false), "");
+  assert.equal(
+    hostInstructions(null, "linux", true),
+    "Read references/diagnostics.md from the Dispatch skill root."
+  );
+  assert.equal(
+    hostInstructions(null, "win32", false),
+    "Read references/hosts/windows.md from the Dispatch skill root."
+  );
+});
+
+test("hostInstructions brief form lists absolute existing paths for the child's host, OS and diagnostics state", () => {
+  const brief = hostInstructions("agy", "win32", true, SKILL_ROOT);
+
+  assert.equal(
+    brief,
+    `Read ${path.join(SKILL_ROOT, "references", "hosts", "agy.md")}, ${path.join(SKILL_ROOT, "references", "hosts", "windows.md")} and ${path.join(SKILL_ROOT, "references", "diagnostics.md")}.`
+  );
+
+  const withoutDiagnostics = hostInstructions(
+    "agy",
+    "linux",
+    false,
+    SKILL_ROOT
+  );
+
+  assert.equal(
+    withoutDiagnostics,
+    `Read ${path.join(SKILL_ROOT, "references", "hosts", "agy.md")}.`
+  );
+
+  for (const host of HOSTS) {
+    const text = hostInstructions(host, "win32", true, SKILL_ROOT);
+    const listed = text.slice("Read ".length, -1).split(/, | and /u);
+
+    assert.equal(listed.length, 3);
+
+    for (const file of listed) {
+      assert.ok(path.isAbsolute(file), `${file} is absolute`);
+      assert.ok(fs.existsSync(file), `${file} exists`);
+    }
+
+    assert.doesNotMatch(text, /Dispatch skill root/u);
+  }
+
+  assert.equal(hostInstructions(null, "linux", false, SKILL_ROOT), "");
 });

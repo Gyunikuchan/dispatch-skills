@@ -9,11 +9,7 @@ import {
   validateConfig,
 } from "../lib/config.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
-import {
-  AGY_SELF_NOTE,
-  hostInstructions,
-  launchLine,
-} from "../lib/platform.ts";
+import { hostInstructions, launchLine } from "../lib/platform.ts";
 import type { ProviderKey } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import {
@@ -34,6 +30,7 @@ import type {
 import { SPECS, isProviderId } from "../providers/index.ts";
 import { probeProviders } from "../providers/probe.ts";
 import type { ProbeDeps } from "../providers/probe.ts";
+import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import {
@@ -45,12 +42,9 @@ import {
 } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 
-const withLaunch = <T extends ResolvedSubagent>(
-  platform: string,
-  entry: T
-) => ({
+const withLaunch = <T extends ResolvedSubagent>(entry: T) => ({
   ...entry,
-  launchAs: launchLine(platform, entry.models, entry.effort),
+  launchAs: launchLine(entry.models, entry.effort),
 });
 
 const errorText = (error: unknown) =>
@@ -92,14 +86,12 @@ const readIntegrity = (skillRoot: string) => {
 };
 
 /** Coding launch per run level, so the host relaunches after a level re-assessment without another doctor call. */
-const codingPerLevel = (platform: string, levels: LevelMap<SubagentEntry>) =>
+const codingPerLevel = (levels: LevelMap<SubagentEntry>) =>
   Object.fromEntries(
     LEVELS.flatMap((level) => {
       const entry = resolveLevel(levels, level);
 
-      return entry
-        ? [[level, withLaunch(platform, resolveSubagent(entry))]]
-        : [];
+      return entry ? [[level, withLaunch(resolveSubagent(entry))]] : [];
     })
   );
 
@@ -190,12 +182,17 @@ const readDoctor = (
           : DEFAULT_WRITE_CONCURRENCY;
       const codingSection = loaded.config["coding"];
 
+      // NOTE: a declared host sees only its own entries; the host needs no other platform's launch lines.
       for (const [platform, levels] of Object.entries(
         isCodingTable(codingSection) ? codingSection : {}
       )) {
         const canonical = normalizeProvider(platform);
+
+        if (host && canonical !== host) {
+          continue;
+        }
+
         coding[canonical] = withLaunch(
-          canonical,
           resolveSubagent(
             present(
               // oxlint-disable-next-line typescript/no-unsafe-argument -- coding levels originate from untyped config JSON; resolveLevel tolerates absent levels and present() reports the fault.
@@ -205,10 +202,8 @@ const readDoctor = (
           )
         );
 
-        if (!host || canonical === host) {
-          // oxlint-disable-next-line typescript/no-unsafe-argument -- coding levels originate from untyped config JSON; resolveLevel tolerates absent levels.
-          codingByLevel[canonical] = codingPerLevel(canonical, levels);
-        }
+        // oxlint-disable-next-line typescript/no-unsafe-argument -- coding levels originate from untyped config JSON; resolveLevel tolerates absent levels.
+        codingByLevel[canonical] = codingPerLevel(levels);
       }
 
       const utilitySection = loaded.config["utility"];
@@ -216,12 +211,9 @@ const readDoctor = (
       for (const [platform, entry] of Object.entries(
         resolveUtility(isUtilityTable(utilitySection) ? utilitySection : {})
       )) {
-        const launch = withLaunch(platform, entry);
-
-        utility[platform] =
-          platform === "agy"
-            ? { ...launch, launchAs: `${launch.launchAs}${AGY_SELF_NOTE}` }
-            : launch;
+        if (!host || normalizeProvider(platform) === host) {
+          utility[platform] = withLaunch(entry);
+        }
       }
 
       if (host && !utility[normalizeProvider(host)]) {
@@ -278,7 +270,13 @@ const readDoctor = (
     writeConcurrency,
     codingByLevel,
     reasoning: reasoningSummary(reasoningTable, host),
-    ...(host && { instructions: hostInstructions(host, process.platform) }),
+    ...(host && {
+      instructions: hostInstructions(
+        host,
+        process.platform,
+        diagnosticsOn(skillRoot)
+      ),
+    }),
   };
 
   return { report, reasoningTable };

@@ -166,25 +166,16 @@ const cachedBuild = (session: string, skillRoot: string) => {
   return build;
 };
 
-export interface DiagnosticInstructions {
-  instructions?: string;
-}
-
 // Runner metadata is trusted past this check; `collect` contains any malformed row.
 const isInvocationRow = (value: unknown): value is Invocation =>
   Boolean(value) && typeof value === "object";
 
-/** Optional diagnostics stay outside workflow decisions and semantic result files. */
-export const diagnosticInstructions = (skillRoot: string) => {
+/** Diagnostics state for the host pointer; an unreadable or invalid config reads as off, since `doctor` reports it as `config-invalid`. */
+export const diagnosticsOn = (skillRoot: string) => {
   try {
-    return diagnosticsEnabled(skillRoot)
-      ? {
-          instructions:
-            "Read references/diagnostics.md from the Dispatch skill root; at each verb's final handoff, merge retro observations and run diagnostics render.",
-        }
-      : {};
+    return diagnosticsEnabled(skillRoot);
   } catch {
-    return {};
+    return false;
   }
 };
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
+import { hostInstructions } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import type { ProviderId } from "../../../skills/dispatch/scripts/providers/types.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -955,8 +956,9 @@ test("writer brief states utility tier explorer and worker rules", async () => {
       /Utility tier for this host — launch: model cheap-a, effort medium, else cheap-b/u
     );
     assert.match(claudeBrief, /no Git write commands and no toolkit/u);
-    assert.match(claudeBrief, /read-only research explorer/u);
-    assert.match(claudeBrief, /no edits/u);
+    assert.match(claudeBrief, /research explorer/u);
+    assert.match(claudeBrief, /edits no files/u);
+    assert.doesNotMatch(claudeBrief, /read-only/u);
     assert.match(claudeBrief, /read files you edit yourself/u);
     assert.match(claudeBrief, /treat replies as claims/u);
     assert.match(claudeBrief, /token limit 150,000 tokens/u);
@@ -966,6 +968,13 @@ test("writer brief states utility tier explorer and worker rules", async () => {
       /utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers/u
     );
     assert.match(claudeBrief, /launch nothing \(no token limit\)/u);
+    // NOTE: the pointer carries the absolute host and OS files the writer's nested launches need, without diagnostics.
+    assert.ok(
+      claudeBrief.includes(
+        hostInstructions("claude", process.platform, false, skill)
+      ),
+      claudeBrief
+    );
     assert.match(claudeBrief, /inspect its delta/u);
     assert.match(claudeBrief, /run task verification yourself/u);
     // NOTE: the single fallback marker selects the configured-host branch; Copilot and a missing config do not render it.
@@ -1670,7 +1679,7 @@ const LEAD_SENTENCE =
 
 const NESTING_RULES = [
   /Split threshold: /u,
-  /Launch nested explorers exactly as: /u,
+  /Launch nested explorers with: /u,
   // NOTE: the rendered brief must carry this template clause.
   /Work solo by default/u,
   /hand off only an independent sub-topic/u,
@@ -1933,7 +1942,7 @@ const copyTree = (source: string, target: string) => {
   }
 };
 
-test("agy utility briefs carry write-capable self guidance; research explorers and writers do not", async () => {
+test("agy briefs carry the host-neutral launch line and the host file pointer", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
   const { skillRoot, orchestrator } = f.deps;
@@ -1960,8 +1969,8 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
     f.deps.skillRoot = skill;
     f.deps.orchestrator = { platform: "agy", model: null };
 
-    const utilityLaunch =
-      "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to agy-exp, effort low";
+    const utilityLaunch = "launch: model agy-exp, effort low";
+    const pointer = hostInstructions("agy", process.platform, false, skill);
 
     const brief = async (kind: string, values: Record<string, string>) => {
       const valuesPath = path.join(f.session, `${kind}-agy.json`);
@@ -1981,10 +1990,14 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
 
       const launch = readJson(
         defined(out.path),
-        withFields({ launchAs: nullable(text) })
+        withFields({ launchAs: nullable(text), briefPath: text })
       );
 
-      return { summary: out.summary, launchAs: launch.launchAs };
+      return {
+        summary: out.summary,
+        launchAs: launch.launchAs,
+        text: fs.readFileSync(launch.briefPath, "utf-8"),
+      };
     };
 
     const map = await brief("explorer", {
@@ -1998,13 +2011,17 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
       questions: "- Q?",
     });
 
-    assert.equal(
-      map.launchAs,
-      `${utilityLaunch}; TypeName: self (write-capable subagent); the map explorer writes its file`
-    );
-    assert.match(map.summary, /TypeName: self/u);
-    assert.equal(research.launchAs, utilityLaunch);
-    assert.doesNotMatch(research.summary, /TypeName: self/u);
+    for (const explorer of [map, research]) {
+      assert.equal(explorer.launchAs, utilityLaunch);
+      assert.doesNotMatch(explorer.summary, /TypeName/u);
+      assert.ok(
+        explorer.text.includes(
+          `Launch nested explorers with: ${utilityLaunch}. ${pointer}`
+        ),
+        explorer.text
+      );
+      assert.doesNotMatch(explorer.text, /TypeName|write-capable/u);
+    }
 
     const verifier = await brief("verifier", {
       checkoutPath: "checkout",
@@ -2014,11 +2031,8 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
       focus: "Cycle 1. Check the proof.",
     });
 
-    assert.equal(
-      verifier.launchAs,
-      `${utilityLaunch}; TypeName: self (write-capable subagent)`
-    );
-    assert.match(verifier.summary, /TypeName: self/u);
+    assert.equal(verifier.launchAs, utilityLaunch);
+    assert.doesNotMatch(verifier.summary, /TypeName/u);
 
     await f.openIntegration();
 
@@ -2027,16 +2041,18 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
       integrationPath: ".scratch/worktrees/integration",
     });
 
-    assert.equal(
-      cleanup.launchAs,
-      `${utilityLaunch}; TypeName: self (write-capable subagent)`
-    );
+    assert.equal(cleanup.launchAs, utilityLaunch);
 
     await f.launch();
     const writer = await f.call();
     assert.equal(writer.exit, 0);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.doesNotMatch(String(writer.value.launchAs), /TypeName/u);
+    const writerLaunch = String(writer.value.launchAs);
+    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+    const writerBrief = fs.readFileSync(writer.value.path, "utf-8");
+
+    assert.equal(writerLaunch, "launch: model agy-writer, no effort set");
+    assert.ok(writerBrief.includes(pointer));
   } finally {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = orchestrator;
@@ -2044,7 +2060,7 @@ test("agy utility briefs carry write-capable self guidance; research explorers a
   }
 });
 
-test("utility briefs on other hosts carry no self guidance", async () => {
+test("codex utility briefs carry the host-neutral launch line", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2404,34 +2420,25 @@ test("brief results name the host model and effort", async () => {
     assert.deepEqual(openLow.model, ["prov/model"]);
     assert.equal(openLow.effort, "my-eff");
     assert.equal(typeof openLow.launch, "number");
-    assert.equal(
-      openLow.launchAs,
-      'launch: `subagent` with `model: "prov/model#my-eff"` (user-configured; set it despite the tool\'s default guidance)'
-    );
+    assert.equal(openLow.launchAs, "launch: model prov/model, effort my-eff");
     assert.equal("subagentModels" in openLow, false);
     assert.ok(openLow.summary.includes(openLow.launchAs));
     assert.ok(
       fs
         .readFileSync(openLow.path, "utf-8")
         .includes(
-          'Utility tier for this host — launch: `subagent` with `model: "exp/model#exp-eff"`'
+          "Utility tier for this host — launch: model exp/model, effort exp-eff"
         )
     );
     // OpenCode writer without effort carries the plain value.
     const openHigh = await writerValue("opencode", "high");
     assert.deepEqual(openHigh.model, ["prov/plain"]);
     assert.equal(openHigh.effort, null);
-    assert.equal(
-      openHigh.launchAs,
-      'launch: `subagent` with `model: "prov/plain"` (user-configured; set it despite the tool\'s default guidance)'
-    );
+    assert.equal(openHigh.launchAs, "launch: model prov/plain, no effort set");
     assert.equal("subagentModels" in openHigh, false);
-    // agy and claude writers carry their host-specific launchAs lines.
+    // agy and claude writers carry the same launchAs format.
     const agyLow = await writerValue("agy", "low");
-    assert.equal(
-      agyLow.launchAs,
-      "launch: closest `Model` (`inherit`, `flash_lite`, `flash`, `pro`) to agy-low, effort low"
-    );
+    assert.equal(agyLow.launchAs, "launch: model agy-low, effort low");
     assert.ok(agyLow.summary.includes(agyLow.launchAs));
     const claudeLow = await writerValue("claude", "low");
     assert.equal(
@@ -2494,16 +2501,15 @@ test("brief results name the host model and effort", async () => {
     const expOpen = await explorerValue("opencode");
     assert.deepEqual(expOpen.model, ["exp/model"]);
     assert.equal(expOpen.effort, "exp-eff");
-    assert.equal(
-      expOpen.launchAs,
-      'launch: `subagent` with `model: "exp/model#exp-eff"` (user-configured; set it despite the tool\'s default guidance)'
-    );
+    assert.equal(expOpen.launchAs, "launch: model exp/model, effort exp-eff");
     assert.equal("subagentModels" in expOpen, false);
     assert.ok(expOpen.summary.includes(expOpen.launchAs));
     assert.ok(
       fs
         .readFileSync(expOpen.briefPath, "utf-8")
-        .includes(`Launch nested explorers exactly as: ${expOpen.launchAs}.`)
+        .includes(
+          `Launch nested explorers with: ${expOpen.launchAs}. ${hostInstructions("opencode", process.platform, false, f.deps.skillRoot)}`
+        )
     );
     const expCodex = await explorerValue("codex");
     assert.deepEqual(expCodex.model, ["codex-exp"]);
@@ -2575,10 +2581,7 @@ test("brief results name the host model and effort", async () => {
 
     const cleanOpen = await cleanupValue("opencode");
     assert.deepEqual(cleanOpen.model, ["exp/model"]);
-    assert.equal(
-      cleanOpen.launchAs,
-      'launch: `subagent` with `model: "exp/model#exp-eff"` (user-configured; set it despite the tool\'s default guidance)'
-    );
+    assert.equal(cleanOpen.launchAs, "launch: model exp/model, effort exp-eff");
     assert.equal("subagentModels" in cleanOpen, false);
     assert.ok(cleanOpen.summary.includes(cleanOpen.launchAs));
     const verifierValuesPath = path.join(f.session, "verifier-opencode.json");
@@ -4689,7 +4692,7 @@ const orchestratorBriefCheck = withFields({
   bytes: numeric,
 });
 
-// The template is the only file the action reads, so a copy with a chosen config sets the diagnostics state.
+// The template and the host files the pointer lists are the only files the action needs, so a copy with a chosen config sets the diagnostics state.
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
   const root = path.join(f.root, name);
   const templates = path.join(root, "references", "templates");
@@ -4703,6 +4706,15 @@ const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
       "increment-orchestrator-brief.md"
     ),
     path.join(templates, "increment-orchestrator-brief.md")
+  );
+
+  copyTree(
+    path.join(f.deps.skillRoot, "references", "hosts"),
+    path.join(root, "references", "hosts")
+  );
+  fs.copyFileSync(
+    path.join(f.deps.skillRoot, "references", "diagnostics.md"),
+    path.join(root, "references", "diagnostics.md")
   );
 
   if (config !== undefined) {
@@ -4848,7 +4860,7 @@ test("brief orchestrator takes the next number on each render", async () => {
   }
 });
 
-test("brief orchestrator writes the same brief with diagnostics disabled and enabled", async () => {
+test("brief orchestrator links the parent's host, OS and diagnostics files as absolute existing paths", async () => {
   const f = sessionFixture();
 
   try {
@@ -4865,9 +4877,62 @@ test("brief orchestrator writes the same brief with diagnostics disabled and ena
 
     assert.equal(off.exit, 0, off.out.summary);
     assert.equal(on.exit, 0, on.out.summary);
-    assert.equal(
-      fs.readFileSync(defined(on.value).briefPath, "utf-8"),
-      fs.readFileSync(defined(off.value).briefPath, "utf-8")
+
+    const offText = fs.readFileSync(defined(off.value).briefPath, "utf-8");
+    const onText = fs.readFileSync(defined(on.value).briefPath, "utf-8");
+
+    const offPointer = hostInstructions(
+      "codex",
+      process.platform,
+      false,
+      disabled
+    );
+
+    const onPointer = hostInstructions(
+      "codex",
+      process.platform,
+      true,
+      enabled
+    );
+
+    assert.ok(offText.includes(offPointer), offText);
+    assert.ok(onText.includes(onPointer), onText);
+    assert.doesNotMatch(offText, /diagnostics\.md/u);
+    assert.match(onText, /diagnostics\.md/u);
+
+    for (const pointer of [offPointer, onPointer]) {
+      const listed = pointer.slice("Read ".length, -1).split(/, | and /u);
+
+      assert.ok(listed.length >= 1);
+
+      for (const file of listed) {
+        assert.ok(path.isAbsolute(file), `${file} is absolute`);
+        assert.ok(fs.existsSync(file), `${file} exists`);
+      }
+    }
+
+    assert.ok(offPointer.includes(path.join("hosts", "codex.md")));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator tells the child to return blocked when it cannot launch agents", async () => {
+  const f = sessionFixture();
+
+  try {
+    const { exit, out, value } = await runOrchestratorBrief(
+      f,
+      ORCHESTRATOR_VALUES
+    );
+
+    assert.equal(exit, 0, out.summary);
+
+    const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
+
+    assert.match(
+      brief,
+      /cannot launch (?:native )?subagents[^.]*return `blocked`|`blocked`[^.]*cannot launch/u
     );
   } finally {
     f.cleanup();

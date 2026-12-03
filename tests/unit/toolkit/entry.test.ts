@@ -476,7 +476,7 @@ const sessionReplyCheck = withFields({
   doctor: jsonObject,
 });
 
-test("session commands embed the host doctor and compose one host and diagnostics instruction block", async () => {
+test("session commands embed the host doctor and emit one pointer to the host, OS and diagnostics files", async () => {
   const f = sessionFixture();
 
   try {
@@ -523,8 +523,9 @@ test("session commands embed the host doctor and compose one host and diagnostic
     assert.equal(created.summary, "Session init complete");
     assert.equal(
       created.instructions,
-      hostInstructions("claude", process.platform)
+      hostInstructions("claude", process.platform, false)
     );
+    assert.doesNotMatch(created.instructions, /diagnostics/u);
     assert.deepEqual(Object.keys(created.doctor), [
       "ok",
       "host",
@@ -557,24 +558,21 @@ test("session commands embed the host doctor and compose one host and diagnostic
 
     assert.equal(active.path, created.path);
     assert.equal(active.summary, "Session reactivate complete");
+    assert.equal(
+      active.instructions,
+      hostInstructions("claude", process.platform, true)
+    );
     assert.ok(
-      active.instructions.startsWith(
-        `${hostInstructions("claude", process.platform)} Read references/diagnostics.md`
+      active.instructions.endsWith(
+        "references/diagnostics.md from the Dispatch skill root."
       ),
       active.instructions
     );
-    assert.match(active.instructions, /diagnostics render/u);
     assert.ok(!active.instructions.includes(f.root));
 
-    // The largest host block (claude on win32) plus the diagnostics sentence stays inside the instructions budget.
-    const diagnostics = active.instructions.slice(
-      hostInstructions("claude", process.platform).length + 1
-    );
-
+    // The largest pointer (claude on win32 with diagnostics) stays inside the instructions budget.
     assert.ok(
-      Buffer.byteLength(
-        `${hostInstructions("claude", "win32")} ${diagnostics}`
-      ) <= 2048
+      Buffer.byteLength(hostInstructions("claude", "win32", true)) <= 200
     );
   } finally {
     f.cleanup();
@@ -681,7 +679,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       });
       assert.equal(
         fallback.instructions,
-        hostInstructions("codex", process.platform)
+        hostInstructions("codex", process.platform, false)
       );
     } finally {
       failing.mock.restore();

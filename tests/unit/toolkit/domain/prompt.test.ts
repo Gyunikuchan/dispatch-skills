@@ -738,9 +738,9 @@ test("assembles prompt matching golden per review kind; design reviewer prompt a
     );
     assert.doesNotMatch(prompt, /A native reviewer/u);
     assert.equal(
-      prompt.split("Read directly; launch no subagents.").length - 1,
+      prompt.split("Edit no files; launch no subagents.").length - 1,
       1,
-      `${kind}: reviewer subagent bar`
+      `${kind}: reviewer no-edit and subagent bar`
     );
     assert.doesNotMatch(prompt, /delegation already permitted/u, kind);
 
@@ -2782,4 +2782,14 @@ test("delegatePrompt includes deadline and wrap-up stop-tool-calls guidance", ()
     prompt.includes("stop tool calls"),
     "delegatePrompt must instruct stopping tool calls on wrap-up"
   );
+});
+
+test("delegatePrompt states one no-edit and no-subagent line and no mode rule", () => {
+  const prompt = delegatePrompt("Why?", "Context");
+
+  assert.equal(
+    prompt.split("edit no files and launch no subagents").length - 1,
+    1
+  );
+  assert.doesNotMatch(prompt, /read-only/iu);
 });

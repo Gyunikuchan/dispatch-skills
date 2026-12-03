@@ -19,7 +19,7 @@ Single-agent workflows ask one model to make assumptions, burn its context windo
 | **⚖️ Evidence, not votes** | Reviewers must cite `file:L<line>` or plan sections; your host agent checks every claim against real code and rejects unsupported noise. |
 | **🔴 Test-first & runtime-verified** | Writers capture failing tests (RED) before code (GREEN), runtime verification proves behavior, and test cleanup removes redundant assertions. |
 | **🌿 Isolated worktrees, clean delivery** | Parallel tasks run in isolated internal worktrees and land the verified result as one local commit on your branch—never pushing or opening PRs behind your back. |
-| **🛡️ Structural least privilege** | External CLI delegates run read-only in OS sandboxes with ambient credentials stripped; only host-platform writers touch code after your approval. |
+| **🛡️ Structural least privilege** | External CLI delegates run headless with ambient credentials stripped, inside an optional OS sandbox where the provider supports one; review, analysis, and research briefs forbid edits, and verified changes land only after your approval. |
 | **🎚️ Proportional to risk & budget** | Scale model tiers and review depth (`low`–`max`) to the task, mix subscriptions you already own (Claude Code, Antigravity, Copilot, OpenCode, Codex), and track optional token/cost diagnostics. |
 
 ## How it works

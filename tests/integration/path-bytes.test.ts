@@ -1435,7 +1435,7 @@ test("report enforces the 75% actor-pack ceilings", async () => {
     ["test-cleanup brief", 7824],
     ["verifier brief", 7890],
     ["explorer brief (pre-spec solo map)", 7904],
-    ["explorer brief (pre-spec nested map)", 9110],
+    ["explorer brief (pre-spec nested map)", 9100],
   ];
 
   for (const [label, ceiling] of ceilings) {
@@ -1670,51 +1670,53 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The hot-path cuts reset verify and implement to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the moves (verify 33,213 to 30,900 with editable 28,909 to 29,200 under the REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; implement 82,022 to 80,000 with editable 63,838 to 61,800); design, review and plan keep their figures.
 // NOTE: Deputy autonomy resets every figure to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the causes.
 // NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
+// NOTE: The host-reference prose move lowers every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 69_100,
-    workload: 69_100,
-    editableDistinct: 54_500,
-    editableWorkload: 54_500,
+    distinct: 68_800,
+    workload: 68_800,
+    editableDistinct: 54_100,
+    editableWorkload: 54_100,
   },
   review: {
-    distinct: 47_100,
-    workload: 47_100,
-    editableDistinct: 34_500,
-    editableWorkload: 34_500,
+    distinct: 47_000,
+    workload: 47_000,
+    editableDistinct: 34_400,
+    editableWorkload: 34_400,
   },
   verify: {
-    distinct: 31_600,
-    workload: 31_600,
-    editableDistinct: 30_000,
-    editableWorkload: 30_000,
+    distinct: 31_500,
+    workload: 31_500,
+    editableDistinct: 29_900,
+    editableWorkload: 29_900,
   },
   plan: {
-    distinct: 77_200,
-    workload: 77_200,
-    editableDistinct: 57_800,
-    editableWorkload: 57_800,
+    distinct: 77_100,
+    workload: 77_100,
+    editableDistinct: 57_600,
+    editableWorkload: 57_600,
   },
   implement: {
-    distinct: 80_500,
-    workload: 80_500,
-    editableDistinct: 62_300,
-    editableWorkload: 62_300,
+    distinct: 80_400,
+    workload: 80_400,
+    editableDistinct: 62_200,
+    editableWorkload: 62_200,
   },
 };
 
 // NOTE: The path-model correction gated figures (old: design 75,402, review 53,938, plan 67,433, verify and implement unchanged), measured on the integrated tree; the next reset may raise each by at most 200 B over them. The hot-path cuts lower verify workload to 30,900 and implement to 80,000 (editable 61,800) at measured plus 200 B rounded up; verify editable keeps 28,909 because its rounded figure would exceed the current value.
 // NOTE: Deputy autonomy gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them. This reset exceeded +200 B on every path because of new rules (REQ-1, REQ-2, REQ-4, REQ-5: deputy role and decision classes, ruling reports, REQ deviations, `inspect` evidence class and plan trigger guidance), so the allowance did not apply. Workload/editable growth over the old figures: design +1,249/+1,249, review +313/+313, verify +1,120/+1,520 (editable over the old 28,909 value), plan +1,737/+1,737, implement +1,179/+1,195.
 // NOTE: Routing/tier refactor lowers every gated figure on the integrated tree: design -725/-725, review -715/-715, verify -717/-717, plan -725/-725, implement -923/-923 over the prior gated figures.
+// NOTE: The host-reference prose move gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them: design -343/-343, review -68/-68, verify -68/-68, plan -133/-133, implement -105/-105 over the prior gated figures.
 const PRIOR_READING: Record<
   PathName,
   Pick<Figures, "workload" | "editableWorkload">
 > = {
-  design: { workload: 68_891, editableWorkload: 54_217 },
-  review: { workload: 46_848, editableWorkload: 34_225 },
-  verify: { workload: 31_303, editableWorkload: 29_712 },
-  plan: { workload: 76_940, editableWorkload: 57_522 },
-  implement: { workload: 80_256, editableWorkload: 62_072 },
+  design: { workload: 68_548, editableWorkload: 53_874 },
+  review: { workload: 46_780, editableWorkload: 34_157 },
+  verify: { workload: 31_235, editableWorkload: 29_644 },
+  plan: { workload: 76_807, editableWorkload: 57_389 },
+  implement: { workload: 80_151, editableWorkload: 61_967 },
 };
 
 test("combined actions grow no verb", () => {

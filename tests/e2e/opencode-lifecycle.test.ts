@@ -179,8 +179,6 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
       scenario === "timeout" || scenario === "exit-with-descendant"
         ? 400
         : 2500,
-    agent: "explore",
-    readOnlyVerified: true,
     outputCapBytes: scenario === "cap" ? 64 : 1024,
     attachments: [],
     logPath: path.join(worktree, "delegate.log"),
@@ -347,13 +345,8 @@ test("OpenCode inspection uses a private server and releases its directory", asy
       });
 
       assert.deepEqual(await inspect("config"), inspected("config"));
-      assert.deepEqual(await inspect("agents"), inspected("agents"));
       assert.equal(
         fs.existsSync(`${fixture.request.logPath}.introspect-config`),
-        false
-      );
-      assert.equal(
-        fs.existsSync(`${fixture.request.logPath}.introspect-agents`),
         false
       );
       fs.rmSync(fixture.worktree, { recursive: true });

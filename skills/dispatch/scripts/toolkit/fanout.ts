@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { loadConfig, loadReadCommands } from "../lib/config.ts";
+import { loadConfig } from "../lib/config.ts";
 import { claudeHostSandboxed } from "../lib/platform.ts";
 import { readManifest } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
@@ -176,7 +176,7 @@ export const assertHostNotSandboxed = (
     throw new ToolError(
       4,
       "host-sandboxed",
-      "Claude Code's sandbox blocks CLI providers; rerun this same command with Claude Code's sandbox disabled (dangerouslyDisableSandbox: true); to make it permanent, add the dispatch command to sandbox.excludedCommands."
+      "Claude Code's sandbox blocks CLI providers; read the sandbox recovery in references/hosts/claude.md from the Dispatch skill root."
     );
   }
 };
@@ -255,7 +255,6 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   };
 
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
-  const readCommands = loadReadCommands(deps.skillRoot);
   const rerun = fs.existsSync(path.join(input.dir, "logs"));
 
   for (const dir of ["prompts", "slots", "replies", "logs"]) {
@@ -275,7 +274,6 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     cwd,
     store,
     deadline,
-    readCommands,
     rerun,
     files,
     emit,

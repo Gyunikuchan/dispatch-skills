@@ -7,7 +7,7 @@
 
 ## Context
 
-Heavy reading, routine utility work, and multi-increment designs bloat orchestrator context and token spend when executed inline on the lead model. In addition, shelling out to the session host's own CLI for a review or delegate voice hid the voice from the host UI, whereas running it as a native subagent trades CLI sandbox isolation for prompt-scoped write boundaries that need post-round verification.
+Heavy reading, routine utility work, and multi-increment designs bloat orchestrator context and token spend when executed inline on the lead model. In addition, shelling out to the session host's own CLI for a review or delegate voice hid the voice from the host UI, whereas running it as a native subagent trades optional CLI sandbox containment for prompt-scoped write boundaries that need post-round verification.
 
 ## Decision
 
@@ -18,12 +18,12 @@ The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-de
 - **Explorer (`utility`):** Handles research, triage, finding evidence, sweeps, grounding maps ([ADR 0014](0014-ground-first-intent-and-evidence-based-level.md)), and advisory plan/design `brief fix-review-lite` passes, writing only its assigned map (including nested partial maps) or replying inline.
 - **Utility worker (`utility`):** Handles assigned write-mode tasks such as runtime verification (`brief verifier`), post-integration test pruning (`brief test-cleanup`), large map corrections, and deterministic mechanical integration fixes within assigned paths, with no Git writes and no toolkit except `lint run` on an assigned map.
 - **Writer (`coding`):** Handles plan tasks and remaining integration review fixes ([ADR 0008](0008-task-based-plans-and-bounded-parallel-writers.md)); may launch research explorers and task-scoped utility workers.
-- **Reviewer / voice (`reasoning`):** Serves `review run` and user-requested `delegate run`; reads directly and launches no subagents (so cheap-model misses cannot filter into every review voice).
+- **Reviewer / voice (`reasoning`):** Serves `review run` and user-requested `delegate run`; its brief says to edit no files and launch no subagents (so cheap-model misses cannot filter into every review voice). CLI delegates run headless with read and write access inside the optional `sandbox`; the no-edit line follows the work, not the launch mode.
 - **Orchestrator:** Retains `# Dispatch` duties (decisions, rulings, ledger, user gates) plus spec/plan authoring, submitted-change inspection, `focus` bullets, small map/integration fixes, standalone review fixes, small inline reads/edits, and terse inline retro note merges.
 
 ### Child orchestrators for design increments
 
-Each design increment runs in its own parent-owned session via a child orchestrator where verified (Claude Code via documented model/effort inheritance), or chains sequentially on other hosts ([child orchestrators](../../skills/dispatch/references/providers.md#child-orchestrators)). The child first reports `capability-ready` or `capability-missing` and waits for continuation; the parent retains the design session, user gates, every `by: "user"` record, and deviation rulings; the increment session lands its own caller commit.
+Each design increment runs in its own parent-owned session via a child orchestrator on every supported host, inheriting the parent's model and effort through the host's reference file ([child orchestrators](../../skills/dispatch/references/providers.md#child-orchestrators)). There is no capability handshake: a child that cannot launch agents returns `blocked`, and the parent runs that increment itself. The parent retains the design session, user gates, every `by: "user"` record, and deviation rulings; the increment session lands its own caller commit.
 
 ### Same-platform reasoning voices as native subagents
 

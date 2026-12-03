@@ -35,23 +35,6 @@ const closesNext = (text: string, from: number) => {
 export const isRecord = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const checkReadCommands = (value: unknown, problems: string[]) => {
-  if (value === undefined) {
-    return;
-  }
-
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (entry) => typeof entry === "string" && READ_COMMAND.test(entry)
-    )
-  ) {
-    problems.push(
-      `read-commands must be an array of command prefixes made of plain words separated by single spaces (${HINT}).`
-    );
-  }
-};
-
 export type { JsonObject, JsonValue } from "./integrity.ts";
 
 const SAMPLE_NAME = "config.sample.jsonc";
@@ -72,7 +55,6 @@ const TABLES = [
   "phases",
   "diagnostics",
   "write-concurrency",
-  "read-commands",
   "pricing",
 ];
 
@@ -221,28 +203,6 @@ export const loadConfig = (skillRoot: string, read: ReadFile = readReal) => {
   );
 };
 
-/** Host read-command prefixes for provider allowlists; no config file means none. */
-export const loadReadCommands = (
-  skillRoot: string,
-  read: ReadFile = readReal
-) => {
-  if (
-    CONFIG_CANDIDATES.every((name) => read(path.join(skillRoot, name)) === null)
-  ) {
-    return [];
-  }
-
-  const value = loadConfig(skillRoot, read).config["read-commands"];
-  const problems: string[] = [];
-  checkReadCommands(value, problems);
-
-  if (problems.length) {
-    throw new Error(problems.join(" "));
-  }
-
-  return isStringArray(value) ? value : [];
-};
-
 // SECTION: Validation
 
 const isStringArray = (value: unknown): value is string[] =>
@@ -261,9 +221,6 @@ export const goodName = (value: unknown): value is string =>
   typeof value === "string" &&
   value.trim() !== "" &&
   !value.trim().endsWith(":");
-
-// Plain words only: an allowlist prefix must not smuggle shell operators, globs or quoting.
-const READ_COMMAND = /^[A-Za-z0-9._/:=@+-]+(?: [A-Za-z0-9._/:=@+-]+)*$/u;
 
 const checkLevelConfig = (
   where: string,
@@ -632,8 +589,6 @@ export const validateConfig = (config: unknown) => {
   ) {
     problems.push(`write-concurrency must be a positive integer (${HINT}).`);
   }
-
-  checkReadCommands(config["read-commands"], problems);
 
   for (const key of Object.keys(config)) {
     if (!TABLES.includes(key)) {

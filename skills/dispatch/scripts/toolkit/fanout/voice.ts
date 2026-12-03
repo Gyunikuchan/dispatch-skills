@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isRecord } from "../../lib/config.ts";
-import type { loadReadCommands } from "../../lib/config.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { currentPlatform } from "../../lib/platform.ts";
 import {
@@ -161,7 +160,6 @@ export const cliVoice = (
     cwd: string;
     store: Parameters<typeof readQuotaState>[0];
     deadline: number;
-    readCommands: ReturnType<typeof loadReadCommands>;
     rerun: boolean;
     files: Pick<ReturnType<typeof slotFiles>, "name" | "readSaved">;
     emit: Emit;
@@ -172,7 +170,6 @@ export const cliVoice = (
     cwd,
     store,
     deadline,
-    readCommands,
     rerun,
     files: { name, readSaved },
     emit,
@@ -790,7 +787,6 @@ export const cliVoice = (
                     deps.env[key] === undefined ? [] : [[key, deps.env[key]]]
                   )
                 ),
-                readCommands,
                 ...(!(input.sessionRoot === undefined) && {
                   sessionRoot: input.sessionRoot,
                 }),

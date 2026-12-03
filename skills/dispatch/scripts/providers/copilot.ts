@@ -1,5 +1,5 @@
-// GitHub Copilot (spec §6.1): plan mode with --assisted-approval --no-ask-user; sandbox adds
-// --sandbox --allow-all-tools; quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
+// GitHub Copilot (spec §6.1): headless `--allow-all-tools --no-ask-user`; sandbox adds `--sandbox`;
+// quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
 
 import { validSessionId } from "../lib/session.ts";
 import {
@@ -48,7 +48,7 @@ const copilotDesktopCandidates = (env: PlatformEnv) => {
   return [];
 };
 
-const SANDBOX_FLAGS = ["--sandbox", "--allow-all-tools"] as const;
+const SANDBOX_FLAGS = ["--sandbox"] as const;
 
 const EFFORT_REJECTION =
   /^(?:error: invalid value '[^'\r\n]+' for '--reasoning-effort <level>'|Error: Model "[^"\r\n]+" does not support reasoning effort configuration \(requested: "[^"\r\n]+"\)\.)\r?$/imu;
@@ -108,7 +108,6 @@ export const copilot: ProviderSpec = {
       ],
     },
   ],
-  readOnlyFlags: ["--mode", "plan"],
   sandbox: {
     flags: SANDBOX_FLAGS,
     inactive:
@@ -156,7 +155,7 @@ export const copilot: ProviderSpec = {
     const argv = [
       req.binary,
       ...(req.sandbox ? [...SANDBOX_FLAGS] : []),
-      "--assisted-approval",
+      "--allow-all-tools",
       "--no-ask-user",
       "-p",
       req.prompt,
@@ -175,14 +174,6 @@ export const copilot: ProviderSpec = {
     if (hasText(req.effort)) {
       argv.push("--reasoning-effort", req.effort);
     }
-
-    for (const command of req.readCommands ?? []) {
-      if (command && !/\s/u.test(command)) {
-        argv.push("--allow-tool", `shell(${command}:*)`);
-      }
-    }
-
-    argv.push("--mode", "plan");
 
     return { argv, stdin: null, env: {}, cwd: req.cwd };
   },

@@ -1,4 +1,4 @@
-// Antigravity (spec §6.1): headless plan mode; token, subscription, and execution
+// Antigravity (spec §6.1): headless accept-edits mode; token, subscription, and execution
 // failures cascade to the next mode; a spilled brief is reachable through `--add-dir`; resume `conversation://<id>`.
 
 import path from "node:path";
@@ -146,7 +146,6 @@ export const agy: ProviderSpec = {
       ],
     },
   ],
-  readOnlyFlags: ["--mode", "plan"],
   native: "agy",
 
   // token/subscription → quota or auth; execution → not-found (mode unreachable or crashed).
@@ -214,7 +213,7 @@ export const agy: ProviderSpec = {
       argv.push("--conversation", req.resume);
     }
 
-    argv.push("--mode", "plan", "--dangerously-skip-permissions");
+    argv.push("--mode", "accept-edits", "--dangerously-skip-permissions");
 
     return {
       argv,

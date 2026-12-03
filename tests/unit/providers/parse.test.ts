@@ -191,6 +191,15 @@ test("recorded failures map to the ported failure classes", () => {
     cls(parse("claude", out("", 1, "claude_code_version_too_old"))),
     "cli-outdated"
   );
+  assert.equal(
+    cls(
+      parse(
+        "claude",
+        out("", 1, "error: unknown option '--permission-prompts'")
+      )
+    ),
+    "cli-outdated"
+  );
   assert.equal(cls(parse("claude", out("", 0))), "empty-output");
   assert.equal(cls(parse("agy", out("", 1, "Error: not signed in"))), "auth");
   assert.equal(cls(parse("agy", out("", 1, "rate limit exceeded"))), "quota");

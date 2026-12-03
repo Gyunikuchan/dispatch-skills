@@ -49,7 +49,7 @@ Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspec
 
 | Role | Tier | Launched by | May launch | Write boundary |
 | --- | --- | --- | --- | --- |
-| Child orchestrator | Session `instructions` | Orchestrator | Utility, Coding, Reasoning | Increment session files |
+| Child orchestrator | Inherited | Orchestrator | Utility, Coding, Reasoning | Increment session files |
 | Explorer (map / research) | Utility | Orchestrator, child orchestrator, lead explorer, writer | Nested explorer under brief rule | Assigned map only (including nested partial maps); inline reply (research) |
 | Utility worker | Utility | Orchestrator, child orchestrator, writer | None | Assigned paths only; no Git writes; no toolkit except `lint run` on an assigned map |
 | Writer | Coding | Orchestrator, child orchestrator | Explorer (research), Utility worker | Assigned task paths; integration worktree for review fix |
@@ -65,12 +65,12 @@ Request fresh context without parent history through the host's control; if unsu
 
 When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review run` (every round).
 
-Except a child orchestrator that session `instructions` allow, launch every native subagent, explorer, utility worker, writer and voice exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise. If the host cannot apply the launch, report a blocker with retained evidence; do not launch without it.
+Except a child orchestrator (inherited), launch every native subagent, explorer, utility worker, writer and voice exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise. If the host cannot apply the launch, report a blocker with retained evidence; do not launch without it.
 
 Retain handles until run end or host drop. Await completion notices; never poll status, reread outputs or sleep-loop while work runs. Continue any retained agent with a concise targeted reaction when a follow-up depends on its prior reading; it keeps its model, write boundary and reply rules. Follow-ups return inline without files unless writing newly assigned paths (such as child increment continuation, newly assigned map or evidence paths, or an assigned review fix, which also replies inline), and never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch), or for a new review round. Never replace or duplicate work only for fresh context. Two writers never share a worktree. A utility worker under a writer is not a second writer.
 
 ## Invariants and recovery
 
-CLI delegates stay read-only. Native writers keep their role-table write scope and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
+Every agent keeps its role-table write scope and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
 
 For Dispatch changes, use [self-build](references/self-build.md).

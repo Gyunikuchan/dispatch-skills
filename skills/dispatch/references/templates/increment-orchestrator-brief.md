@@ -8,12 +8,13 @@
 - Parent model and effort: {{parentModelEffort}}
 - Prior walkthroughs: {{priorWalkthroughs}}
 - Launch authority: {{launchAuthority}}
+- Host files: {{hostPointer}}
 - Increment facts:
 {{incrementFacts}}
 
-First report `capability-ready` or `capability-missing`: can you launch native subagents in your own context? Include effective model and effort evidence where exposed. Wait for the parent to continue you before any increment work. If capability is missing, return without work.
+Return `blocked` when you cannot launch native subagents in your own context; the parent then runs this increment itself.
 
-After continuation, plan only the assigned increment and implement only its approved pinned plan in the seeded session using the implement verb (`verbs/implement.md` under the fixed controller path above). Never dispatch the design route or create increment sessions. Write only within the increment plan, session and owned worktrees, including ordinary toolkit writes for integration and delivery. Land the verified increment as one landed caller commit under the same implement verb; the all-increments opt-in governs plan approval only. The parent alone owns design and user records, such as `manual-complete` and approvals; request one with `gate-request`. Rule `inspection:SC<n>` yourself under implement step 10.
+Plan only the assigned increment and implement only its approved pinned plan in the seeded session using the implement verb (`verbs/implement.md` under the fixed controller path above). Never dispatch the design route or create increment sessions. Write only within the increment plan, session and owned worktrees, including ordinary toolkit writes for integration and delivery. Land the verified increment as one landed caller commit under the same implement verb; the all-increments opt-in governs plan approval only. The parent alone owns design and user records, such as `manual-complete` and approvals; request one with `gate-request`. Rule `inspection:SC<n>` yourself under implement step 10.
 
 Return inline and wait at each checkpoint:
 
