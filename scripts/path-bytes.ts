@@ -104,7 +104,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
       "references/verbs/implement.md": conditional("increment"),
-      [`${TOOLKIT}#session-commands`]: conditional("For each ready increment"),
+      [`${TOOLKIT}#session-init`]: conditional("For each ready increment"),
       [`${TOOLKIT}#brief-orchestrator`]: conditional("child orchestrator"),
       "references/providers.md#child-orchestrators":
         conditional("child orchestrator"),
@@ -154,9 +154,12 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${TOOLKIT}#check-run`]: unconditional,
       "SKILL.md#routing": conditional("If `check run` fails"),
       "references/decision-frame.md": unconditional,
+      "references/decision-frame.md#user-gate-boundaries":
+        conditional("approval quote"),
       "references/spec-stage.md#readers-and-document-layers": unconditional,
       "references/spec-stage.md#scope": unconditional,
-      "references/spec-stage.md#resolve-and-author": conditional("If absent"),
+      "references/spec-authoring.md#resolve-and-author":
+        conditional("If absent"),
       [`${TOOLKIT}#ledger-append`]: unconditional,
       [`${TOOLKIT}#integrate`]: unconditional,
       "references/verifier-lanes.md": conditional(
@@ -210,7 +213,8 @@ export const MANIFEST: Record<PathName, PathManifest> = {
   implement: {
     guide: "references/verbs/implement.md",
     links: {
-      "references/spec-stage.md": conditional("objective"),
+      "references/spec-authoring.md#resolve-and-author":
+        conditional("objective"),
       "references/spec-stage.md#readers-and-document-layers": unconditional,
       "references/verbs/plan.md": conditional("objective"),
       "references/verbs/design.md": conditional("authoring a design"),
@@ -355,13 +359,6 @@ export const SKILL_LINKS = {
     verify: false,
   },
   [TOOLKIT]: {
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
-  [`${TOOLKIT}#doctor-run`]: {
     design: false,
     plan: false,
     implement: false,

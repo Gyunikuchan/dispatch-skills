@@ -43,7 +43,7 @@ Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspec
 
 | Tier | Config | Scaling | Cost | Principle & examples |
 | --- | --- | --- | --- | --- |
-| Utility | [utility](references/toolkit.md#doctor-run) | Fixed per host + `context-limit` | $ | Grunt work: heavy reading/grounding, triage, verification, test cleanup, mechanical edits |
+| Utility | `utility` | Fixed per host + `context-limit` | $ | Grunt work: heavy reading/grounding, triage, verification, test cleanup, mechanical edits |
 | Coding | `coding` | Level-scaled | $$ | Capable coding offload: plan tasks, substantive code or prose edits, non-mechanical fixes |
 | Reasoning | `reasoning` | Level-scaled | $$$ | Strongest judgment and diversity: independent reviews, delegated analysis (`review run` / `delegate run`) |
 

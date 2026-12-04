@@ -595,12 +595,8 @@ test("path call sequences cover every toolkit anchor of their guides", () => {
       const heading = headings.get(anchor);
       assert.ok(heading, `${name}: ${target} resolves to a toolkit heading`);
 
-      if (heading.level === 2) {
-        assert.equal(
-          heading.title,
-          "Session commands",
-          `${name}: ${target} names the session command group`
-        );
+      // NOTE: session commands run at session entry, outside the call sequence.
+      if (heading.group === "Session commands") {
         assert.equal(
           entry.class,
           "conditional",

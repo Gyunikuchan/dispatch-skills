@@ -20,7 +20,7 @@ Re-assess the level after grounding. When grounding, review or implementation fi
 
 ## Artifact lifecycle
 
-Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-critical defects. Before its review, append a [bind](toolkit.md#bind) record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it in place under the [revision protocol](#revision-protocol) and the [edit contract](toolkit.md#edit); notify affected writers under implementation. End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
+Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-critical defects. Before its review, append a [bind](toolkit.md#bind) record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it in place under the [revision protocol](#revision-protocol) and the edit contract; notify affected writers under implementation. End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
 
 ## Readers and document layers
 

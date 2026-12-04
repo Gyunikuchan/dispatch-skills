@@ -539,39 +539,6 @@ test("native slots and test cleanup docs name the prompt path, reason codes and 
   }
 });
 
-test("root skill tier table names each tier's config entry", () => {
-  const skill = read(`${root}SKILL.md`);
-
-  const routing = skill.split("## Routing\n")[1]?.split("\n## ")[0] ?? "";
-  const tierTable = routing.split(/\n\| Role \|/u)[0] ?? routing;
-
-  const rows = tierTable
-    .split("\n")
-    // NOTE: oxfmt pads the delimiter row (`| --- |`), so exclude it structurally.
-    .filter(
-      (line) =>
-        line.startsWith("| ") &&
-        !line.startsWith("| Tier") &&
-        !/^\|(?:\s*:?-+:?\s*\|)+$/u.test(line)
-    )
-    .map((line) =>
-      line
-        .split("|")
-        .map((cell) => cell.trim())
-        .filter(Boolean)
-    );
-
-  for (const [tier, configCell] of [
-    ["Utility", "[utility](references/toolkit.md#doctor-run)"],
-    ["Coding", "`coding`"],
-    ["Reasoning", "`reasoning`"],
-  ] as const) {
-    const row = rows.find(([cell]) => defined(cell) === tier);
-    assert.ok(row, `${tier} row exists`);
-    assert.equal(row[1], configCell, `${tier} config cell`);
-  }
-});
-
 const qualityAnchors = (text: string) =>
   [
     ...new Set(

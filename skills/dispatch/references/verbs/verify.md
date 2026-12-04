@@ -1,6 +1,6 @@
 # Verify
 
-1. **Resolve target and spec:** Target session integration when present, else the working tree, unless the argument names a revision. For a revision other than checked-out HEAD, create a detached checkout under `<session>/.state/`, report-only (no fixes); remove it after verification. Reuse the bound or session spec. If absent, [author one](../spec-stage.md#resolve-and-author) from the full discussion and diff as for standalone code review, label inferred requirements, and add no authoring approval gate.
+1. **Resolve target and spec:** Target session integration when present, else the working tree, unless the argument names a revision. For a revision other than checked-out HEAD, create a detached checkout under `<session>/.state/`, report-only (no fixes); remove it after verification. Reuse the bound or session spec. If absent, [author one](../spec-authoring.md#resolve-and-author) from the full discussion and diff as for standalone code review, label inferred requirements, and add no authoring approval gate.
 2. **Run checks:** When `implement` invokes this stage, skip `check run`. For standalone `verify` on the session integration (not a named revision) when `status show` reports a bound plan, run [`check run`](../toolkit.md#check-run) first. If `check run` fails, route to repair under [routing](../../SKILL.md#routing) and rerun before launching the verifier. A failed check or baseline is not runtime proof and prevents outcome `proved` until fixed.
    - Pass `--reuse` only under its [precondition](../toolkit.md#check-run).
 3. **Choose cycle and launch verifier:** Choose cycle one above the highest verification record, or 1; an interrupted run or a `V0` re-check keeps its cycle. Every new cycle launches fresh. Record `no-op` only when no verifier launches: skip launch, with a reason, when nothing runnable can be proved and checks did not fail. A launched verifier that finds nothing runnable returns `not proved` rows. Otherwise write the assignment and render [brief verifier](../toolkit.md#brief-verifier) with `cycle`, `checkoutPath`, `base`, `specPath`, `focus` and `assignmentPath`. In `focus`, add `checks passed` per that section, include `no test edits` for a named revision other than HEAD or a post-review re-check, and include `test edits permitted` for initial implement verification and standalone verification on the current checkout before any integration verification record. Launch the utility worker on its returned values; without a launch tool, run it inline under the same boundaries.
@@ -8,7 +8,7 @@
    - A claim keeps its ID in every cycle: reuse the carried row's ID, `req` and `claim` from the stored `rows` in `<session>/ledger.jsonl` of the latest non-`no-op` verification record of the same target (integration target: after the current opening). A cycle of target `other` assigns all claims of that record again. A new claim takes the next `A<n>` above every carried and assigned ID; a verifier-added row takes `A<cycle>.<k>`.
    - Correct each `brief verifier` warning (omitted REQ, parse problem, `specPath` for `assignment REQ coverage not checked`) and render again.
    - For two or more independent lanes, follow [verifier lanes](../verifier-lanes.md).
-4. **Handle approvals:** The verifier finishes unblocked checks before returning `NEEDS_APPROVAL` with a batched request. Use the [Decision Frame](../decision-frame.md) to obtain and record the user's approval quote before risky actions; continue the same subagent. A declined check is `not proved` and is a limit, not an issue. The [verifier brief](../templates/verifier-brief.md#proof-standards) holds the approval classification.
+4. **Handle approvals:** The verifier finishes unblocked checks before returning `NEEDS_APPROVAL` with a batched request. Use the [Decision Frame](../decision-frame.md#user-gate-boundaries) to obtain and record the user's approval quote before risky actions; continue the same subagent. A declined check is `not proved` and is a limit, not an issue. The [verifier brief](../templates/verifier-brief.md#proof-standards) holds the approval classification.
 5. **Persist report, rule issues and fix:**
    - The report, artifacts and claims file `<session>/verification/<n>/claims.json` stay under `<session>/verification/`.
    - A continuation may assign new artifact paths in the cycle's subdirectory. The verifier writes them, returns results inline and never rewrites `report.txt`.
@@ -32,7 +32,7 @@
 | --- | --- |
 | Resolve intent | [layers](../spec-stage.md#readers-and-document-layers) |
 | Resolve intent | [scope](../spec-stage.md#scope) |
-| Spec, only if absent | [authoring](../spec-stage.md#resolve-and-author) |
+| Spec, only if absent | [authoring](../spec-authoring.md#resolve-and-author) |
 | Run checks | `help check run` |
 | Launch verifier | `help brief verifier` |
 | Record outcome | `help ledger append` |

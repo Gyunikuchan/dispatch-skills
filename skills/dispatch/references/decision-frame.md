@@ -61,7 +61,7 @@ Approve all increments?
 SHA-256: spec <hash>; plan <hash>; design <hash>
 Sequence: <tasks/increments>
 Verification: <commands>
-Record: <tuple> [approval](spec-stage.md#approval) · [tuple](toolkit.md#approval)
+Record: <tuple> [tuple](toolkit.md#approval)
 
 </details>
 ```
