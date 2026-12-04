@@ -264,7 +264,7 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
 
   writeJson(kit.state.reviewRoundFile(roundDir), {
     artifactPath: planPath,
-    spec: { path: specPath, hash: hashes["spec"] },
+    spec: { path: specPath, hash: hashes.spec },
   });
 
   writeJson(kit.state.reviewFindingsFile(roundDir), {
@@ -286,9 +286,9 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
 
   const records = goldenLedgerRecords(
     {
-      spec: hashes["spec"] ?? "",
-      plan: hashes["plan"] ?? "",
-      design: hashes["design"] ?? "",
+      spec: hashes.spec ?? "",
+      plan: hashes.plan ?? "",
+      design: hashes.design ?? "",
     },
     review,
     repo

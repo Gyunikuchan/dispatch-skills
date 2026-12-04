@@ -1,6 +1,6 @@
 # dispatch-skills
 
-[![Version](https://img.shields.io/badge/version-v0.8.7-blue.svg)](package.json) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%5E22.18%20%7C%7C%20%3E%3D23.6-brightgreen.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-v0.8.7-blue.svg)](package.json) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%5E22.23.5%20%7C%7C%20%3E%3D24.11-brightgreen.svg)](package.json)
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
@@ -96,7 +96,7 @@ For the delegation example, your host agent runs `delegate run --pins "(codex)" 
 
 ## Install
 
-Requires Node.js `^22.18 || >=23.6`, Git 2.38 or later and at least one supported agent CLI on your `PATH` (Claude Code, Antigravity, GitHub Copilot, OpenCode, or Codex).
+Requires Node.js `^22.23.5 || >=24.11`, Git 2.38 or later and at least one supported agent CLI on your `PATH` (Claude Code, Antigravity, GitHub Copilot, OpenCode, or Codex).
 
 ```bash
 # Latest from main

@@ -169,7 +169,7 @@ test("Claude whole-tree thinking counters remain separate and reject unsafe sums
   assert.equal(parsed?.models?.[model]?.reasoning, 4);
   assert.equal(parsed?.models?.["second"]?.reasoning, 7);
   // eslint-disable-next-line typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-  event.modelUsage["second"].thinkingTokens = Number.MAX_SAFE_INTEGER;
+  event.modelUsage.second.thinkingTokens = Number.MAX_SAFE_INTEGER;
   assert.equal(defined(claude.usage)(JSON.stringify(event)), undefined);
 });
 

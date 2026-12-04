@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-npm run lint
-npm run format:check
+# Format, autofix, lint and type-check staged TypeScript (vite.config.ts `staged`).
+vp staged
 
 # Re-generate skill-hashes.json when skill files change.
 
@@ -22,5 +22,5 @@ fi
 # Validate all found dispatch config files.
 node scripts/validate-configs.ts
 
-# Type-check shipped and tooling scripts (tsconfig.json: strict, noEmit).
-npx --no-install tsc -p .
+# Type-check the whole project: a staged change can break unstaged importers.
+vp check --no-fmt --no-lint

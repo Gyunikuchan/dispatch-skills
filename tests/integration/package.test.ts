@@ -9,6 +9,8 @@ import { REPO_ROOT } from "./scan.ts";
 // Escalation approved: commitlint tooling for conventional commits.
 // Approved Oxc rollout adds formatting, type-aware linting and Ultracite presets.
 // Escalation approved: local CodeGraph CLI so MCP and index sync need no global install.
+// User-requested Vite+ migration: vite-plus bundles Oxlint, Oxfmt, tsrs type-checking and Git hooks.
+// User-approved engine floor: latest Node 22 LTS, or Node 24 LTS and later.
 export const EXPECTED = {
   // SAFETY: test fixture pins the concrete shape asserted below.
   dependencies: [] as string[],
@@ -18,14 +20,11 @@ export const EXPECTED = {
     "@commitlint/config-conventional",
     "@interfere/landmines",
     "@types/node",
-    "husky",
-    "oxfmt",
-    "oxlint",
-    "oxlint-tsgolint",
     "typescript",
     "ultracite",
+    "vite-plus",
   ],
-  engines: { node: "^22.18 || >=23.6" },
+  engines: { node: "^22.23.5 || >=24.11" },
 };
 
 const keys = (value: unknown) =>
@@ -74,7 +73,7 @@ test("root package.json holds the approved manifest and rejects unapproved chang
 
   const errors = checkPackage({
     dependencies: { zod: "1" },
-    devDependencies: { husky: "1" },
+    devDependencies: { "vite-plus": "1" },
     engines: { node: ">=24" },
   });
 

@@ -15,7 +15,7 @@ Orchestrate multi-model research, planning, review, verification, and implementa
 
 ## Before you start
 
-Dispatch requires Node.js `^22.18 || >=23.6`, Git 2.38 or later, at least one authenticated provider CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
+Dispatch requires Node.js `^22.23.5 || >=24.11`, Git 2.38 or later, at least one authenticated provider CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
 
 1. **Create your config:** Copy `config.sample.jsonc` beside this README to `config.local.jsonc` or `config.jsonc` (the sample is not loaded automatically; if both exist, `config.local.jsonc` wins without merging).
 2. **Pick your models:** Keep only the providers you use and replace example model names with ones available to you. Each of the three tiers has its own setting (see the model hints in `config.sample.jsonc`):

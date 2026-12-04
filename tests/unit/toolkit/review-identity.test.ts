@@ -1223,7 +1223,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
 
       const spec = {
         path: path.resolve(f.root, "work.spec.md"),
-        hash: defined(artifacts["spec"]),
+        hash: defined(artifacts.spec),
       };
 
       const request = rejectionRequest({
@@ -1525,7 +1525,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
 
       const spec = {
         path: path.resolve(f.root, "work.spec.md"),
-        hash: defined(artifacts["spec"]),
+        hash: defined(artifacts.spec),
       };
 
       const request = rejectionRequest({
