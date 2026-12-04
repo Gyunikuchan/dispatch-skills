@@ -2622,11 +2622,11 @@ test("3-tier executive layout renders visible dashboard and 4 labeled details bl
   assert.doesNotMatch(visible, /Top findings:/u);
 
   for (const label of [
-    // NOTE: the rendered summary labels are the section names the format spec defines.
+    // NOTE: parity: diagnostics-render.ts emits this summary label that diagnostics-format.md defines.
     "<summary>Cost & token breakdown (platform, stage, model, and metadata)</summary>",
-    // NOTE: the rendered summary labels are the section names the format spec defines.
+    // NOTE: parity: diagnostics-render.ts emits this summary label that diagnostics-format.md defines.
     "<summary>Turn & context efficiency (by stage, role, and agent)</summary>",
-    // NOTE: the rendered summary labels are the section names the format spec defines.
+    // NOTE: parity: diagnostics-render.ts emits this summary label that diagnostics-format.md defines.
     "<summary>Execution & review detail (phases, per-slot timing, and workload)</summary>",
     "<summary>Invocations, provenance, and configuration</summary>",
   ]) {
@@ -2787,7 +2787,7 @@ test("legend: the marker line defines every marker of the visible sections", () 
 
   assert.ok(
     text.includes(
-      // NOTE: the rendered legend is the symbol key the format spec defines.
+      // NOTE: parity: diagnostics-render.ts emits this legend line that diagnostics-format.md defines.
       "`—` unavailable · `n/a` not applicable · `≥` lower bound · `~` USD estimate · bars show cost-midpoint share (or tokens if unpriced)."
     )
   );

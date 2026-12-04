@@ -23,10 +23,6 @@ const UTILITY = {
   contextLimit: 150_000,
 } as const;
 
-const LEAD_RULE =
-  // NOTE: every role must receive the lead rule exactly as the template states it.
-  "An explorer launched by the orchestrator, a child orchestrator or a writer is a lead and may nest one level; a nested explorer launches nothing.";
-
 const BLOCKER =
   "Utility tier entry for this host is not configured; the orchestrator reports a blocker.";
 
@@ -61,22 +57,21 @@ const skillCopy = () => {
   return root;
 };
 
-test("every role states the lead explorer rule once", () => {
-  for (const role of ROLES) {
-    const text = render(role);
-
-    assert.equal(text.split(LEAD_RULE).length - 1, 1, role);
-  }
-});
-
-test("host render states the generic launch rule and no utility line", () => {
+test("the host render ignores the utility entry and states no utility line", () => {
   const text = render("host", { utility: null });
 
-  assert.match(text, /exactly as the result's `launchAs` line states/u);
-  assert.match(text, /--pins/u);
-  assert.doesNotMatch(text, /Utility tier/u);
-  assert.doesNotMatch(text, /not configured/u);
+  assert.ok(!text.includes(BLOCKER));
+  assert.doesNotMatch(text, /Utility tier for this host/u);
   assert.equal(text, render("host", { utility: UTILITY }));
+});
+
+test("only the host role is told to pass pins", () => {
+  // NOTE: anchor: the role-block marker selects the `--pins` block, and `--pins` is the flag `delegate run` and `review run` parse.
+  assert.match(render("host"), /--pins/u);
+
+  for (const role of ["child-orchestrator", "writer", "explorer"] as const) {
+    assert.doesNotMatch(render(role), /--pins/u, role);
+  }
 });
 
 test("non-host roles state the utility launch line from the host entry", () => {
@@ -89,15 +84,14 @@ test("non-host roles state the utility launch line from the host entry", () => {
   }
 });
 
-test("writer render states the token and reply limits", () => {
+test("writer render states the token and reply limits from the utility entry and code", () => {
   const text = render("writer");
 
-  assert.match(text, /token limit 150,000 tokens/u);
-  assert.match(text, /reply size limit 8,192 UTF-8 bytes/u);
-  assert.match(text, /utility workers on explicit disjoint paths/u);
+  assert.match(text, /150,000 tokens/u);
+  assert.match(text, /8,192 UTF-8 bytes/u);
 
   for (const role of ["host", "child-orchestrator", "explorer"] as const) {
-    assert.doesNotMatch(render(role), /token limit 150,000/u, role);
+    assert.doesNotMatch(render(role), /150,000/u, role);
   }
 });
 
@@ -110,117 +104,77 @@ test("a missing utility entry renders the blocker sentence for each non-host rol
   }
 });
 
-test("each role keeps only the rules tagged for it", () => {
-  const host = render("host");
-  const child = render("child-orchestrator");
-  const writer = render("writer");
-  const explorer = render("explorer");
+const renderBare = (role: DelegationRole) => render(role, { platform: null });
 
-  // The two-writer rule reaches the roles that launch or become a writer.
+test("each role keeps only the rule blocks tagged for it", () => {
+  const host = renderBare("host");
+  const child = renderBare("child-orchestrator");
+  const writer = renderBare("writer");
+  const explorer = renderBare("explorer");
+
+  // NOTE: anchor: role-block markers in the delegation template select the continuation block for roles that launch agents; explorers get none.
   for (const text of [host, child, writer]) {
-    // NOTE: the two-writer rule must render for the roles that launch or become a writer.
-    assert.match(text, /Two writers never share a worktree\./u);
-    assert.match(
-      text,
-      // NOTE: the clarifier must render with the two-writer rule for the roles that launch or become a writer.
-      /A utility worker under a writer is not a second writer\./u
-    );
+    assert.match(text, /retained agent/u);
   }
 
-  assert.doesNotMatch(explorer, /Two writers/u);
+  assert.doesNotMatch(explorer, /retained agent/u);
 
-  // Fresh-context, continuation and launch-blocker rules stay out of explorer briefs.
-  for (const text of [host, child, writer]) {
-    assert.match(text, /fresh context/u);
-    assert.match(text, /Continue any retained agent/u);
-    assert.match(text, /report a blocker with retained evidence/u);
-  }
-
-  assert.doesNotMatch(explorer, /fresh context|retained agent|blocker/u);
-
-  // Every role awaits without polling and treats replies as claims.
-  for (const text of [host, child, writer, explorer]) {
-    assert.match(text, /never poll status/u);
-    assert.match(text, /Treat replies as claims/u);
-  }
-
-  // Role permissions go to the roles that launch others; explorers read none.
-  for (const text of [host, child, writer]) {
-    assert.match(text, /Utility worker \(/u);
-  }
-
+  // NOTE: anchor: role-block markers select the boundary bullets; only the host launches child orchestrators and only host and child orchestrator launch reviewers.
   assert.match(host, /Reviewer or voice \(/u);
-  assert.match(host, /Child orchestrator \(/u);
+  assert.match(child, /Reviewer or voice \(/u);
   assert.doesNotMatch(writer, /Reviewer or voice/u);
-  assert.doesNotMatch(explorer, /Utility worker \(/u);
+  assert.match(host, /Child orchestrator \(/u);
+  assert.doesNotMatch(child, /Child orchestrator \(/u);
 });
 
-test("no-launch-tool fallback differs for the child orchestrator", () => {
-  const fallback =
-    // NOTE: the generic no-launch-tool fallback must render for host, writer and explorer only.
-    "When you have no tool to launch a subagent, do the work yourself and say so in your reply.";
+test("the child orchestrator gets no generic no-launch-tool fallback", () => {
+  // NOTE: anchor: role-block markers give the child orchestrator its own blocked sentence in place of the fallback the other roles share.
+  const fallback = /no tool to launch a subagent/u;
 
   for (const role of ["host", "writer", "explorer"] as const) {
-    assert.ok(render(role).includes(fallback), role);
+    assert.match(render(role), fallback, role);
   }
 
-  const child = render("child-orchestrator");
-  assert.ok(!child.includes(fallback));
-  assert.match(
-    child,
-    // NOTE: the child orchestrator renders its own blocked sentence in place of the generic fallback.
-    /Return `blocked` when you cannot launch native subagents/u
-  );
+  assert.doesNotMatch(render("child-orchestrator"), fallback);
 });
 
-test("platform selects the launch line and null renders template blocks only", () => {
-  const cases: [ProviderKey, RegExp][] = [
-    ["claude", /Set the Agent tool's `model` and `effort`/u],
-    [
-      "opencode",
-      /Launch `subagent` with `model: "<provider\/model>#<effort>"`/u,
-    ],
-    ["codex", /Set the launch tool's model and effort/u],
-    ["agy", /Launch each subagent as `TypeName: self`/u],
-    ["copilot", /Set the launch tool's model and effort/u],
+test("a platform adds its host file after the template blocks and null adds none", () => {
+  const platforms: ProviderKey[] = [
+    "claude",
+    "opencode",
+    "codex",
+    "agy",
+    "copilot",
   ];
-
-  for (const [platform, pattern] of cases) {
-    for (const role of ROLES) {
-      assert.match(render(role, { platform }), pattern, `${platform} ${role}`);
-    }
-  }
-
-  assert.doesNotMatch(
-    render("writer", { platform: "opencode" }),
-    /Agent tool/u
-  );
 
   for (const role of ROLES) {
     const bare = render(role, { platform: null });
 
-    assert.doesNotMatch(bare, /Agent tool|subagent` with|TypeName/u, role);
-    assert.ok(bare.includes(LEAD_RULE), role);
+    assert.notEqual(bare, "", role);
+
+    for (const platform of platforms) {
+      const text = render(role, { platform });
+
+      assert.ok(text.startsWith(bare), `${platform} ${role}`);
+      assert.ok(text.length > bare.length, `${platform} ${role}`);
+    }
   }
+
+  assert.notEqual(
+    render("host", { platform: "claude" }),
+    render("host", { platform: "opencode" })
+  );
 });
 
 test("host files add child orchestrator rules for the host role only", () => {
-  assert.match(render("host"), /inherits the parent's model and effort/u);
+  // NOTE: anchor: role-block markers in the host file keep the child-orchestrator block for the host role only.
+  const rule = /child orchestrator has no documented model inheritance/iu;
+
+  assert.match(render("host", { platform: "codex" }), rule);
 
   for (const role of ["child-orchestrator", "writer", "explorer"] as const) {
-    assert.doesNotMatch(render(role), /inherits the parent's model/u, role);
+    assert.doesNotMatch(render(role, { platform: "codex" }), rule, role);
   }
-
-  assert.match(
-    render("host", { platform: "codex" }),
-    // NOTE: the child-orchestrator inheritance sentence belongs to the host file and must render for the host role only.
-    /A child orchestrator has no documented model inheritance/u
-  );
-  assert.doesNotMatch(
-    render("writer", { platform: "codex" }),
-    // NOTE: the child-orchestrator inheritance sentence belongs to the host file and must render for the host role only.
-    /A child orchestrator has no documented model inheritance/u
-  );
 });
 
 test("Windows rules render for win32 and the roles that pipe toolkit stdin", () => {
@@ -294,15 +248,27 @@ test("rendered text holds no placeholder, role marker or document title", () => 
   }
 });
 
-test("a section that keeps no block for the role drops its heading", () => {
-  const explorer = render("explorer");
-  const host = render("host");
+const headings = (role: DelegationRole) =>
+  [...render(role, { platform: null }).matchAll(/^## (?<title>.+)$/gmu)].map(
+    (match) => match.groups?.["title"]
+  );
 
-  assert.doesNotMatch(explorer, /^## Write boundaries$/mu);
-  assert.doesNotMatch(explorer, /^## Two writers$/mu);
-  assert.match(host, /^## Write boundaries$/mu);
-  assert.match(host, /^## Two writers$/mu);
-  assert.match(explorer, /^## Lead explorers$/mu);
+test("a section that keeps no block for the role drops its heading", () => {
+  // NOTE: anchor: renderDelegation splits the template on `##` headings and drops a heading whose blocks all fall away for the role.
+  const launchers = [
+    "Launch",
+    "Await and continue",
+    "Replies and fallback",
+    "Lead explorers",
+    "Two writers",
+    "Write boundaries",
+  ];
+
+  for (const role of ["host", "child-orchestrator", "writer"] as const) {
+    assert.deepEqual(headings(role), launchers, role);
+  }
+
+  assert.deepEqual(headings("explorer"), launchers.slice(0, 4));
 });
 
 test("host files render under their own heading with nested headings demoted", () => {
@@ -358,13 +324,14 @@ test("a file that is not needed for the render stays optional", () => {
   const root = skillCopy();
 
   try {
+    const before = render("host", { skillRoot: root, osPlatform: "linux" });
+
     fs.rmSync(path.join(root, "references/hosts/windows.md"));
     fs.rmSync(path.join(root, "references/diagnostics.md"));
 
-    assert.ok(
-      render("host", { skillRoot: root, osPlatform: "linux" }).includes(
-        LEAD_RULE
-      )
+    assert.equal(
+      render("host", { skillRoot: root, osPlatform: "linux" }),
+      before
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

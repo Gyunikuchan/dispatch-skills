@@ -936,7 +936,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
     assert.match(table, /### Tokens by stage/u);
     assert.match(
       table,
-      // NOTE: the rendered table header is the column order the format spec defines.
+      // NOTE: parity: diagnostics-render.ts emits this column order that diagnostics-format.md defines.
       /^\| Stage \| Platform \| Role \| Model \| Effort \| Uncached input \| Cache read \| Cache write \| Output \| Reasoning \| Coverage \| Cost notes \| Cost \|$/mu
     );
     assert.match(

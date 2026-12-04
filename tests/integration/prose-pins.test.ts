@@ -1,5 +1,6 @@
 // Whole-tree guard: a test literal that repeats shipped prose pins its wording and blocks prose moves.
-// A pin that records a non-obvious reason stays and carries a `// NOTE:` line naming the reason.
+// A pin stays only when it guards code-doc parity, a parsed anchor or a user gate, and carries a `// NOTE: parity|anchor|gate:` line naming it.
+// Goldens own rendered-clause coverage and the duplicate check below owns one-home rules, so neither is a pin reason.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -478,6 +479,9 @@ const pinnedSentence = (literal: string, index: DocIndex) => {
   return null;
 };
 
+/** Pin classes that justify repeating doc prose in a test. */
+const PIN_NOTE = /\/\/ NOTE: (?:parity|anchor|gate): /u;
+
 // A lint directive line must stay directly above its target, so a note may sit above it.
 const isDirective = (text: string) => /^\s*\/\/ (?:eslint|oxlint)-/u.test(text);
 
@@ -489,11 +493,11 @@ const hasNote = (lines: readonly string[], line: number) => {
   }
 
   return [lines[line - 1], lines[above]].some((text) =>
-    (text ?? "").includes("// NOTE:")
+    PIN_NOTE.test(text ?? "")
   );
 };
 
-/** One message per test literal that repeats doc prose with no `// NOTE:` on its line or the line before. */
+/** One message per test literal that repeats doc prose with no tagged `// NOTE:` on its line or the line before. */
 export const findProsePins = (
   docs: readonly SourceFile[],
   sources: readonly SourceFile[]
@@ -517,6 +521,50 @@ export const findProsePins = (
 
   return messages;
 };
+
+// SECTION: Doc duplicates
+
+// Templates render into one actor's brief and stay self-contained; readmes and host files are parallel by design.
+const DUPLICATE_EXEMPT = /\/(?:templates|readme|hosts)\/|README\.md$/u;
+
+/** Count of `FRAGMENT_WORDS`-word windows each set of orchestrator docs shares, keyed by the sorted paths joined with ` + `. */
+export const docDuplicates = (docs: readonly SourceFile[]) => {
+  const owners = new Map<string, Set<string>>();
+
+  for (const doc of docs.filter(
+    ({ path: file }) => !DUPLICATE_EXEMPT.test(file)
+  )) {
+    for (const words of docSentences(doc.text)) {
+      for (let start = 0; start + FRAGMENT_WORDS <= words.length; start += 1) {
+        const window = words.slice(start, start + FRAGMENT_WORDS).join(" ");
+        owners.set(window, (owners.get(window) ?? new Set()).add(doc.path));
+      }
+    }
+  }
+
+  const counts: Record<string, number> = {};
+
+  for (const files of owners.values()) {
+    if (files.size > 1) {
+      const key = [...files].toSorted().join(" + ");
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+
+  return counts;
+};
+
+/** Messages for file sets whose shared windows exceed the baseline; a drop below it passes. */
+export const duplicateGrowth = (
+  counts: Readonly<Record<string, number>>,
+  baseline: Readonly<Record<string, number>>
+) =>
+  Object.entries(counts)
+    .filter(([files, count]) => count > (baseline[files] ?? 0))
+    .map(
+      ([files, count]) =>
+        `${files} share ${count} ${FRAGMENT_WORDS}-word windows (baseline ${baseline[files] ?? 0}); keep each rule in one home and link to it`
+    );
 
 // SECTION: Tests
 
@@ -549,6 +597,49 @@ test("no test literal repeats a sentence of a shipped doc without a reason note"
 
   assert.ok(docs.length > 0 && sources.length > 0, "both trees are read");
   assert.deepEqual(findProsePins(docs, sources), []);
+});
+
+// Known overlaps at introduction; lower or drop an entry when a merge removes its windows.
+const DUPLICATE_BASELINE = {
+  "skills/dispatch/references/decision-frame.md + skills/dispatch/references/review-rules.md": 3,
+  "skills/dispatch/references/diagnostics-format.md + skills/dispatch/references/toolkit.md": 4,
+  "skills/dispatch/references/providers.md + skills/dispatch/references/toolkit.md": 4,
+  "skills/dispatch/references/review-coverage.md + skills/dispatch/references/toolkit.md": 12,
+  "skills/dispatch/references/review-rules.md + skills/dispatch/references/toolkit.md": 11,
+  "skills/dispatch/references/review-rules.md + skills/dispatch/references/verbs/implement.md": 1,
+  "skills/dispatch/references/toolkit.md + skills/dispatch/references/verbs/verify.md": 5,
+  "skills/dispatch/references/toolkit.md + skills/dispatch/references/verifier-lanes.md": 1,
+  "skills/dispatch/references/verbs/design.md + skills/dispatch/references/verbs/plan.md": 8,
+} satisfies Readonly<Record<string, number>>;
+
+test("orchestrator references share no new sentence beyond the duplicate baseline", () => {
+  assert.deepEqual(
+    duplicateGrowth(
+      docDuplicates(readTree("skills/dispatch", ".md")),
+      DUPLICATE_BASELINE
+    ),
+    []
+  );
+});
+
+test("a sentence repeated across two orchestrator docs grows the count and exempt trees are skipped", () => {
+  const sentence =
+    "Keep every launched worker until the integration commit is recorded.";
+
+  const docs = [
+    { path: "skills/x/a.md", text: sentence },
+    { path: "skills/x/b.md", text: sentence },
+    { path: "skills/x/templates/c.md", text: sentence },
+  ];
+
+  const counts = docDuplicates(docs);
+
+  assert.deepEqual(Object.keys(counts), ["skills/x/a.md + skills/x/b.md"]);
+  assert.equal(duplicateGrowth(counts, {}).length, 1);
+  assert.deepEqual(
+    duplicateGrowth(counts, { "skills/x/a.md + skills/x/b.md": 9 }),
+    []
+  );
 });
 
 const FIXTURE_DOC: SourceFile = {
@@ -607,15 +698,16 @@ test("short fragments, headings, cells under the floor, test titles and wildcard
   }
 });
 
-test("a reason note on the line before the literal or before its lint directive exempts it", () => {
+test("a tagged note on the line before the literal or before its lint directive exempts it and an untagged note does not", () => {
   const literal = 'text.includes("Run the sample check");';
 
-  assert.deepEqual(pins(`// NOTE: reason.\n${literal}`), []);
+  assert.deepEqual(pins(`// NOTE: parity: reason.\n${literal}`), []);
   assert.deepEqual(
-    pins(`// NOTE: reason.\n// eslint-disable-next-line x\n${literal}`),
+    pins(`// NOTE: parity: reason.\n// eslint-disable-next-line x\n${literal}`),
     []
   );
-  assert.equal(pins(`// NOTE: reason.\n\n${literal}`).length, 1);
+  assert.equal(pins(`// NOTE: parity: reason.\n\n${literal}`).length, 1);
+  assert.equal(pins(`// NOTE: the brief carries it.\n${literal}`).length, 1);
 });
 
 test("literals inside comments and after a division are tokenised correctly", () => {

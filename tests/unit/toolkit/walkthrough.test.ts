@@ -135,7 +135,7 @@ test("walkthrough follows reviewer order and states counts once", () => {
 
   assert.equal(
     section(rendered, "## Review Focus", "## Behaviour Changes"),
-    // NOTE: the rendered review focus line is the walkthrough template's low-risk sentence.
+    // NOTE: parity: walkthrough.ts emits this low-risk focus line that the walkthrough template shows.
     "## Review Focus\n\n- Risk: low · Delivery matched the plan and all criteria are verified.\n\n"
   );
 

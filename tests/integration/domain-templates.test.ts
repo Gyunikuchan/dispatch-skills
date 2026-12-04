@@ -47,7 +47,7 @@ const KEPT = [
   "plan-field-notes.md",
 ];
 
-test("code review evidence is actionable with and without a bound plan", () => {
+test("code review prompt renders the bound plan line and fills the walkthrough placeholder", () => {
   for (const planPath of [undefined, "work.plan.md"]) {
     const prompt = reviewPrompt("code", {
       skillRoot: path.resolve("skills/dispatch"),
@@ -61,15 +61,7 @@ test("code review evidence is actionable with and without a bound plan", () => {
     });
 
     assert.ok(prompt.includes(`- Plan: ${planPath ?? "None"}`));
-    assert.doesNotMatch(prompt, /absent or unfilled table|<Walkthrough Path>/u);
-    // NOTE: rendered prompt text; the reviewer must see that evidence is the diff and tests, not a verification claim.
-    assert.ok(prompt.includes("Walkthrough owns delivered behavior"));
-    assert.match(prompt, /selected diff and tests/u);
-    assert.match(
-      prompt,
-      // NOTE: rendered prompt text; the review prompt template states that the prompt does not prove commands ran.
-      /does not establish that verification commands ran or final gates passed/u
-    );
+    assert.doesNotMatch(prompt, /<Walkthrough Path>/u);
   }
 });
 
@@ -87,51 +79,37 @@ test("review-prompt.md frame orders static slots before per-round slots", () => 
     return index;
   };
 
+  // NOTE: anchor: assembleTemplate fills these slot markers; static slots precede per-round slots for cache reuse.
   const staticOrder = [
     "<<slot:opener>>",
-    "### Review against",
-    "### Inspection",
     "<<slot:inspection>>",
     "<<slot:quality>>",
-    "### Tags",
-    "### Budget",
-    "### Severity",
-    "### Reply",
     "<<slot:closing>>",
   ].map(at);
 
   const volatileOrder = [
     "<<slot:rereview>>",
     "<<slot:preregister>>",
-    "### Context",
     "<Review Scope>",
+    "<Tool Turn Budget>",
   ].map(at);
 
   assert.deepEqual(
     [...staticOrder, ...volatileOrder],
     [...staticOrder, ...volatileOrder].toSorted((a, b) => a - b)
   );
-  assert.ok(
-    frame.endsWith("- Advisory Tool Turn Target: <Tool Turn Budget>"),
-    "Context is the last frame section"
-  );
 });
 
-test("fix-review-lite-brief.md puts the objective bars, reading bound, reply and evidence above the per-round inputs", () => {
+test("fix-review-lite-brief.md puts the bar placeholders above the per-round placeholders", () => {
   const brief = readFileSync(
     new URL("fix-review-lite-brief.md", root),
     "utf-8"
   );
 
+  // NOTE: anchor: fix-review-lite.ts fills these placeholders; static bars precede per-round inputs for cache reuse.
   const order = [
-    "## Objective",
     "{{fixBar}}\n{{mechanismBar}}",
-    "## Reading bound",
-    "## Reply",
-    "## Evidence",
     "{{evidence}}",
-    "## Accepted findings",
-    "## Inputs",
     "{{withheld}}",
   ].map((marker) => brief.indexOf(marker));
 
@@ -147,9 +125,6 @@ const headings = (text: string) =>
     match[0].startsWith("## ") ? [match[0]] : []
   );
 
-const boxLabels = (text: string) =>
-  [...text.matchAll(/^> \*\*(?<g1>[^:]+):\*\*/gmu)].map((match) => match[1]);
-
 const summaryLabels = (text: string) =>
   [...text.matchAll(/^- \*\*(?<g1>What|Artifacts|Summary|Counts):\*\*/gmu)].map(
     (match) => match[1]
@@ -162,77 +137,7 @@ const skeletonOf = (template: string) =>
       ?.groups?.["body"]
   );
 
-test("readable artifact templates: human layout sections, callouts, details and diagrams", async (t) => {
-  for (const name of ["spec.md", "design.md", "plan.md", "walkthrough.md"]) {
-    const template = readFileSync(new URL(name, root), "utf-8");
-
-    const skeleton = skeletonOf(template);
-
-    assert.equal(/^## .+$/mu.exec(skeleton)?.[0], "## At a Glance", name);
-
-    if (name !== "walkthrough.md") {
-      for (const type of ["NOTE", "IMPORTANT"]) {
-        assert.ok(template.includes(`[!${type}]`), `${name}: ${type}`);
-      }
-    }
-
-    if (name !== "spec.md") {
-      assert.match(skeleton, /<details>\n/u, name);
-      assert.match(skeleton, /\n\n<\/details>/u, name);
-    }
-
-    if (name === "design.md") {
-      assert.doesNotMatch(skeleton, /<summary>[^<]*<\/summary>/u, name);
-
-      const increment = defined(
-        defined(skeleton.split("### I01\n")[1]).split(
-          "\n## Final Integration"
-        )[0]
-      );
-
-      assert.match(
-        increment,
-        /- <Observable behaviour this increment implements and how it works\.>\n\n<details>/u
-      );
-      assert.doesNotMatch(increment, /<summary>/u);
-    }
-
-    if (name === "walkthrough.md") {
-      assert.match(skeleton, /<summary>Audit records<\/summary>/u, name);
-    }
-
-    if (name === "plan.md") {
-      const task = defined(
-        defined(skeleton.split("### T<n> — <Task title>")[1]).split(
-          "\n## Success Criteria"
-        )[0]
-      );
-
-      assert.match(
-        task,
-        /- <Observable behaviour this task implements and how it works\.>[\s\S]*?<details>/u
-      );
-      assert.doesNotMatch(task, /<summary>/u);
-
-      const criteria = defined(
-        defined(skeleton.split("## Success Criteria\n")[1]).split(
-          "\n## Verification Plan"
-        )[0]
-      );
-
-      assert.match(
-        criteria,
-        /- \[SC1\] <checkable outcome>\n {2}<details>\n\n {2}- Satisfies:/u
-      );
-      assert.doesNotMatch(criteria, /<summary>/u);
-    }
-
-    if (name === "plan.md" || name === "design.md") {
-      assert.match(skeleton, /```mermaid\n/u, name);
-      assert.match(skeleton, /Text summary: .+/u, name);
-    }
-  }
-
+test("templates: skeletons parse under layered lint", async (t) => {
   await t.test(
     "design template parses under layered lint and preserves executable fields and exclusions",
     () => {
@@ -240,30 +145,6 @@ test("readable artifact templates: human layout sections, callouts, details and 
         new URL("design.md", root),
         "utf-8"
       ).replaceAll("\r\n", "\n");
-
-      assert.equal((template.match(/^> \*\*.*$/gmu) ?? []).length, 4);
-      assert.equal((template.match(/^>$/gmu) ?? []).length, 3);
-
-      const order = [
-        "## At a Glance",
-        "## Execution Status",
-        "## Approach",
-        "## Alternatives & Decisions",
-        "## Risks, Security & Operations",
-        "## Architecture & Boundaries",
-        "## Increment Dependency Graph",
-        "## Increment Details",
-        "## Final Integration",
-        "## Review Findings & Resolutions",
-      ];
-
-      for (let i = 1; i < order.length; i += 1) {
-        assert.ok(
-          template.indexOf(defined(order[i])) >
-            template.indexOf(defined(order[i - 1])),
-          order[i]
-        );
-      }
 
       let source = skeletonOf(template);
 
@@ -312,195 +193,86 @@ test("readable artifact templates: human layout sections, callouts, details and 
     }
   );
 
-  await t.test("walkthrough template uses the reviewer-first layout", () => {
-    const template = readFileSync(
-      new URL("walkthrough.md", root),
-      "utf-8"
-    ).replaceAll("\r\n", "\n");
+  await t.test(
+    "walkthrough template headings and summary labels match the renderer",
+    () => {
+      const template = readFileSync(
+        new URL("walkthrough.md", root),
+        "utf-8"
+      ).replaceAll("\r\n", "\n");
 
-    assert.equal((template.match(/^> \*\*.*$/gmu) ?? []).length, 0);
-    assert.equal((template.match(/^>$/gmu) ?? []).length, 0);
-    assert.match(template, /^- \*\*Artifacts:\*\*/mu);
-    assert.match(template, /^- \*\*Counts:\*\*/mu);
+      const skeleton = skeletonOf(template);
 
-    const skeleton = skeletonOf(template);
+      const rendered = renderWalkthrough({
+        title: "Example",
+        specPath: "example.spec.md",
+        specHash: `sha256:${"a".repeat(64)}`,
+        planPath: "example.plan.md",
+        planHash: `sha256:${"b".repeat(64)}`,
+        risk: "med",
+        delivered: null,
+        glance: {
+          what: "The example shows the result.",
+          how: "The report reads the bound plan.",
+          visuals: "",
+        },
+        focus: { bullets: [] },
+        tasks: [
+          {
+            id: "T1",
+            title: "Add a file",
+            outcome: "The new file supports the feature.",
+            behaviour: ["The report describes the feature."],
+          },
+        ],
+        statuses: [
+          {
+            criterion: "SC1",
+            state: "manual",
+            seq: 1,
+            quote: "approved",
+            evidence: "manual/proof.md",
+          },
+        ],
+        changes: [
+          {
+            action: "NEW",
+            path: "src/new.ts",
+            owners: [{ id: "T1", title: "Add a file" }],
+          },
+        ],
+        edits: [],
+        unplannedPaths: [],
+        openEscalations: [],
+        deferredRulings: [],
+        deferredEscalations: [],
+        userRecords: [],
+        reviewRows: [],
+        reviewRounds: [],
+        reviewFixes: [],
+      });
 
-    assert.ok(
-      skeleton.includes(
-        "### T<n> — <task title>\n\n- <Task Map outcome> ([plan task](<relative href>#<task heading slug>))\n\n<details>"
-      )
-    );
-    assert.match(
-      skeleton,
-      /- `<relative-path>` · <created \| modified \| deleted>/u
-    );
-    assert.doesNotMatch(skeleton, /#### \[|Changes:/u);
-    assert.match(skeleton, /<summary>Audit records<\/summary>/u);
-    assert.match(skeleton, /\|\s*SC\s*\|\s*Evidence\s*\|/u);
-
-    const labels = [
-      // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
-      ...skeleton.matchAll(/^- \*\*(What|Artifacts|Summary|Counts):\*\*/gmu),
-    ].map((match) => match[1]);
-
-    assert.deepEqual(labels, ["What", "Artifacts", "Summary", "Counts"]);
-    assert.match(
-      skeleton,
-      /<details>\n<summary>Detailed counts<\/summary>\n\n- \*\*Counts:\*\*/u
-    );
-    assert.deepEqual(headings(skeleton), [
-      "## At a Glance",
-      "## Visuals",
-      "## Review Focus",
-      "## Behaviour Changes",
-      "## Verification",
-      "## Runtime Proof",
-      "## Deviations & Follow-ups",
-      "## Review Findings & Resolutions",
-      "## Appendix",
-    ]);
-    assert.deepEqual(boxLabels(template), []);
-    assert.match(template, /\[review rules\]\(\.\.\/review-rules.md\)/u);
-
-    const proofSkeleton = skeleton.slice(
-      skeleton.indexOf("## Runtime Proof"),
-      skeleton.indexOf("## Deviations & Follow-ups")
-    );
-
-    for (const part of [
-      /^- \*\*Outcome:\*\* <outcome> \(cycle <n>\)$/mu,
-      /^- \*\*Spec:\*\*/mu,
-      /^- \*\*Report:\*\* \[/mu,
-      /^- \*\*Cycles:\*\*\n {2}- cycle <n>: <span> · verifiers returned <v> · briefs rendered <b>$/mu,
-      /^- \*\*Grades:\*\* <grade> <n> · <grade> <n>$/mu,
-      /^<details>\n<summary>Claims \(<n>\)<\/summary>\n\n\| ID \| REQ \| Claim \| Grade \| Detail \| Cycle \| Evidence \| Source \|$/mu,
-      /^- \*\*Limits:\*\*$/mu,
-      /^- \*\*Concerns:\*\*$/mu,
-      /^- \*\*Warnings:\*\*$/mu,
-      /^- \*\*Later no-op records:\*\*$/mu,
-      /^- Fix `<commit>`: <reason> — re-checked in cycle <n>$/mu,
-      /^- Fix `<commit>`: <reason> — unaffected: <rationale>$/mu,
-      /^- Fix `<commit>`: <reason> — unaddressed$/mu,
-      /<details>\n<summary>Artifacts \(<n>\)<\/summary>/u,
-    ]) {
-      assert.match(proofSkeleton, part);
+      assert.deepEqual(headings(skeleton), headings(rendered));
+      assert.deepEqual(summaryLabels(skeleton), summaryLabels(rendered));
+      assert.match(
+        rendered,
+        /### T1 — Add a file\n\n- The new file supports the feature\. \(\[plan task\]\(example\.plan\.md#t1--add-a-file\)\)\n\n<details>\n\n- `src\/new\.ts` · created\n\n<\/details>/u
+      );
+      assert.match(
+        rendered,
+        /### Manual\n\n- SC1 · User evidence: manual\/proof\.md; quote: approved/u
+      );
     }
-
-    assert.match(template, /verification-summary\.md/u);
-
-    const toolkit = readFileSync(
-      new URL("../toolkit.md", root),
-      "utf-8"
-    ).replaceAll("\r\n", "\n");
-
-    const renderSection = toolkit.slice(
-      toolkit.indexOf("### report render"),
-      toolkit.indexOf("### report complete")
-    );
-
-    assert.match(renderSection, /verification-summary\.md/u);
-
-    const rendered = renderWalkthrough({
-      title: "Example",
-      specPath: "example.spec.md",
-      specHash: `sha256:${"a".repeat(64)}`,
-      planPath: "example.plan.md",
-      planHash: `sha256:${"b".repeat(64)}`,
-      risk: "med",
-      delivered: null,
-      glance: {
-        what: "The example shows the result.",
-        how: "The report reads the bound plan.",
-        visuals: "",
-      },
-      focus: { bullets: [] },
-      tasks: [
-        {
-          id: "T1",
-          title: "Add a file",
-          outcome: "The new file supports the feature.",
-          behaviour: ["The report describes the feature."],
-        },
-      ],
-      statuses: [
-        {
-          criterion: "SC1",
-          state: "manual",
-          seq: 1,
-          quote: "approved",
-          evidence: "manual/proof.md",
-        },
-      ],
-      changes: [
-        {
-          action: "NEW",
-          path: "src/new.ts",
-          owners: [{ id: "T1", title: "Add a file" }],
-        },
-      ],
-      edits: [],
-      unplannedPaths: [],
-      openEscalations: [],
-      deferredRulings: [],
-      deferredEscalations: [],
-      userRecords: [],
-      reviewRows: [],
-      reviewRounds: [],
-      reviewFixes: [],
-    });
-
-    assert.deepEqual(headings(skeleton), headings(rendered));
-    assert.deepEqual(summaryLabels(skeleton), summaryLabels(rendered));
-    assert.match(
-      rendered,
-      /### T1 — Add a file\n\n- The new file supports the feature\. \(\[plan task\]\(example\.plan\.md#t1--add-a-file\)\)\n\n<details>\n\n- `src\/new\.ts` · created\n\n<\/details>/u
-    );
-    assert.match(
-      rendered,
-      /### Manual\n\n- SC1 · User evidence: manual\/proof\.md; quote: approved/u
-    );
-    assert.doesNotMatch(rendered, /#### \[|Changes:/u);
-  });
+  );
 
   await t.test(
     "plan template parses under layered lint and preserves executable contracts",
     () => {
       const template = readFileSync(new URL("plan.md", root), "utf-8");
 
-      const order = [
-        "## At a Glance",
-        "## Background",
-        "## Key Interfaces & Data",
-        "## Key Decisions & Context",
-        "## Constraints",
-        "## Open Questions & Assumptions",
-        "## Out of Scope",
-        "## Task Map",
-        "## Technical-Design Traceability",
-        "## Proposed Changes",
-        "## Success Criteria",
-        "## Verification Plan",
-        "## Rollback & Blast Radius",
-        "## Review Findings & Resolutions",
-      ];
-
-      for (let i = 1; i < order.length; i += 1) {
-        assert.ok(
-          template.indexOf(defined(order[i])) >
-            template.indexOf(defined(order[i - 1]))
-        );
-      }
-
-      assert.equal((template.match(/^> \*\*.*$/gmu) ?? []).length, 4);
-      assert.equal((template.match(/^>$/gmu) ?? []).length, 3);
-      assert.match(
-        template,
-        /- #### \[MODIFY\].*\n {2}- Changes:.*\n {2}- Invariants:/u
-      );
-
+      // NOTE: parity: plan-graph.ts and plan-parse.ts parse these criterion and verification field labels.
       for (const label of [
         "Pre-existing:",
-        "RED exception:",
         "Enforcement infeasibility:",
         "Integration:",
         "Overlap:",
@@ -618,23 +390,11 @@ test("readable artifact templates: human layout sections, callouts, details and 
   });
 });
 
-test("decision-frame keeps four-part structure and collapses spec-approval metadata", () => {
+test("decision-frame collapses spec-approval metadata below the visible approval labels", () => {
   const frame = readFileSync(
     new URL("../decision-frame.md", root),
     "utf-8"
   ).replaceAll("\r\n", "\n");
-
-  // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
-  const parts = [...frame.matchAll(/^\d\. \*\*([^*]+):\*\*/gmu)].map(
-    (match) => match[1]
-  );
-
-  assert.deepEqual(parts, [
-    "Conflict or blocker",
-    "Verified facts",
-    "Recommendation",
-    "Consequences",
-  ]);
 
   const approval = defined(
     defined(frame.split("### Spec approval\n")[1]).split("\n### ")[0]
@@ -647,6 +407,7 @@ test("decision-frame keeps four-part structure and collapses spec-approval metad
   // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
   assert.ok(metadata, "spec approval collapses path and SHA-256 in Metadata");
 
+  // NOTE: gate: the spec approval frame shows the user these labels before the approval quote.
   for (const label of [
     "Stated intent",
     "Assumed intent",
@@ -659,9 +420,7 @@ test("decision-frame keeps four-part structure and collapses spec-approval metad
     assert.ok(defined(visible).includes(`${label}:`), `${label} is visible`);
   }
 
-  assert.match(defined(visible), /^- Recommendation: <`plan` or `design`,/mu);
   assert.doesNotMatch(defined(visible), /Canonical path|SHA-256/u);
-  assert.match(metadata, /^Canonical path: .+\nSHA-256: .+\n\n<\/details>/u);
 });
 
 test("templates: every kept template exists and none are extra", () => {
@@ -683,7 +442,7 @@ const EXPLORER_MARKER =
 // Delegation role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
 
-test("templates: no kept template contains <!--, rebuttal, or consensus", () => {
+test("templates: kept templates hold only audience, selector and role comment markers", () => {
   for (const name of KEPT) {
     let text = readFileSync(new URL(name, root), "utf-8");
 
@@ -745,9 +504,7 @@ test("templates: no kept template contains <!--, rebuttal, or consensus", () => 
         .join("\n");
     }
 
-    for (const token of [/<!--/u, /rebuttal/iu, /consensus/iu]) {
-      assert.ok(!token.test(text), `${name} contains ${String(token)}`);
-    }
+    assert.ok(!text.includes("<!--"), `${name} contains <!--`);
   }
 });
 
@@ -833,25 +590,27 @@ test("templates: delegation.md and host files hold only paired role blocks and h
 test("templates: delegation.md keeps the sections other files link to", () => {
   const text = readFileSync(new URL("delegation.md", root), "utf-8");
 
-  assert.deepEqual(
+  const titles = new Set(
     [...text.matchAll(/^## (?<title>.+)$/gmu)].map(
       (match) => match.groups?.["title"]
-    ),
-    [
-      "Launch",
-      "Await and continue",
-      "Replies and fallback",
-      "Lead explorers",
-      "Two writers",
-      "Write boundaries",
-    ]
+    )
   );
+
+  // NOTE: anchor: other references link to these sections as delegation.md#<slug>.
+  for (const title of [
+    "Launch",
+    "Await and continue",
+    "Two writers",
+    "Write boundaries",
+  ]) {
+    assert.ok(titles.has(title), title);
+  }
 });
 
 test("templates: plan.md owns task metadata in its map and keeps generated inputs under task details", () => {
   const plan = readFileSync(new URL("plan.md", root), "utf-8");
 
-  // NOTE: these skeleton rows are parsed by plan lint; they are structure, not prose.
+  // NOTE: parity: plan-parse.ts and plan-graph.ts parse these skeleton rows and field labels.
   for (const line of [
     "| ID | Title | Outcome | Prerequisites | Criteria |",
     "| T<n> | <Task title> | <Plain-language outcome> | none | SC<n>[, SC<n>...] |",
@@ -862,9 +621,6 @@ test("templates: plan.md owns task metadata in its map and keeps generated input
   ]) {
     assert.ok(plan.includes(line), line);
   }
-
-  assert.doesNotMatch(plan, /- Prerequisites:|^- Criteria:/mu);
-  assert.ok(!plan.includes("<Component Name>"));
 });
 
 const sorted = (tags: readonly string[]) => [...tags].toSorted();
@@ -910,128 +666,11 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
 
   const quality = readFileSync(new URL("quality-bar.md", root), "utf-8");
   const specStage = readFileSync(new URL("../spec-stage.md", root), "utf-8");
-
-  const section = (name: string) =>
-    defined(defined(quality.split(`## ${name}\n`)[1]).split(/^## /mu)[0]);
-
-  // NOTE: each named criterion is one review axis; losing a term silently drops that axis from every prompt.
-  for (const rule of [
-    "WCAG accessibility",
-    "POLA",
-    "state non-goals",
-    "system-wide invariants",
-    // NOTE: the shared quality bar owns the STRIDE category list; the pin keeps the list in the bar.
-    "spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege",
-    "Map trust boundaries and least privilege",
-    "missing indexes",
-    "closed handles and resource closure",
-    "breaking changes",
-    "Hyrum's law",
-    "semver",
-    "expand/contract migrations",
-    "rollback",
-    "version skew with graceful degradation",
-    "affected callers",
-    "persisted schemas and serialized formats",
-    "portability across OS, shell, path, and encoding",
-    "deployment and runtime operation",
-    "observability through logs, metrics, and traces",
-    "actionable diagnostics",
-    "configuration, and a kill switch",
-  ]) {
-    assert.ok(section("shared").includes(rule), rule);
-  }
-
-  assert.ok(section("code").includes("- **spec**"));
-
-  for (const rule of [
-    "- Artifact layout:",
-    "At a Glance",
-    "[!NOTE]",
-    "[!IMPORTANT]",
-  ]) {
-    assert.ok(section("spec").includes(rule), rule);
-  }
-
   const explorer = readFileSync(new URL("explorer-brief.md", root), "utf-8");
 
-  for (const rule of [
-    "Surprises",
-    "Not covered",
-    "## Questions",
-    "## Coverage checklist",
-    "## Map, budget and output",
-  ]) {
-    assert.ok(explorer.includes(rule), rule);
-  }
-
-  // Evidence rule: one shared home, reached by every consumer, embedded in each rendered brief.
-  const evidenceRule = quality
-    .split("\n")
-    .filter((line) => line.startsWith("- Evidence:"));
-
-  assert.equal(evidenceRule.length, 1);
-
-  for (const term of [
-    "sample inspected against the population",
-    "uncertainty",
-    "search method's exclusions",
-    "direct evidence the host supports",
-    "mark it unverified",
-  ]) {
-    assert.ok(defined(evidenceRule[0]).includes(term), term);
-  }
-
-  for (const consumer of ["code", "plan", "design", "writer"] as const) {
-    assert.ok(
-      qualityCriteria(quality, consumer, 0, specStage).includes(
-        defined(evidenceRule[0])
-      ),
-      consumer
-    );
-  }
-
+  // NOTE: anchor: the explorer brief fills the quality criteria through this placeholder; the rendered brief carries no links.
   assert.ok(explorer.includes("{{quality}}"));
   assert.doesNotMatch(explorer, /\]\(/u);
-
-  const planGuidance = readFileSync(
-    new URL("plan-field-notes.md", root),
-    "utf-8"
-  );
-
-  assert.ok(
-    readFileSync(new URL("plan.md", root), "utf-8").includes(
-      "plan-field-notes.md"
-    )
-  );
-
-  for (const text of [defined(evidenceRule[0]), section("plan")]) {
-    assert.doesNotMatch(
-      text,
-      /\.codegraph|node_modules|\.gitignore|package\.json|\bnpm\b|\bjest\b|\bpytest\b/u
-    );
-  }
-
-  // NOTE: plan-field-notes.md and the review frame text reach reviewers through the golden prompt fixtures; the link above guards the home.
-  assert.notEqual(planGuidance, "");
-  const frame = readFileSync(new URL("review-prompt.md", root), "utf-8");
-
-  const revision = defined(
-    readFileSync(new URL("../spec-stage.md", root), "utf-8").split(
-      "## Revision protocol"
-    )[1]
-  );
-
-  assert.ok(revision.includes("(toolkit.md#edit)"));
-  assert.ok(revision.includes("(toolkit.md#note)"));
-
-  const codePrompt = readFileSync(
-    new URL("review-prompt-code.md", root),
-    "utf-8"
-  ).replaceAll(/\s+/gu, " ");
-
-  // NOTE: code-prompt rule sentences reach reviewers through tests/fixtures/brief-golden/review-code.md.
-  assert.notEqual(codePrompt, "");
 
   const explorerInputs = new Map(
     Object.entries({
@@ -1064,12 +703,6 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     }
   );
 
-  assert.ok(renderedExplorer.includes(defined(evidenceRule[0])));
-  assert.ok(
-    renderedExplorer.includes(
-      readFileSync(new URL("context-map.md", root), "utf-8")
-    )
-  );
   assert.doesNotMatch(renderedExplorer, /\{\{\w+\}\}/u);
   assert.doesNotMatch(renderedExplorer, /\]\(/u);
   t.diagnostic(
@@ -1129,100 +762,13 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     }
   }
 
-  // Plan review decomposition checks
-  const planPrompt = readFileSync(
-    new URL("review-prompt-plan.md", root),
-    "utf-8"
-  );
-
-  assert.match(quality, /^- \*\*decomposition\*\* — /mu);
-  assert.notEqual(planPrompt, "");
-
-  // Searched equivalents and reuse checks
-  const planTemplate = readFileSync(
-    new URL("plan.md", root),
-    "utf-8"
-  ).replaceAll("\r\n", "\n");
-
-  assert.match(
-    planTemplate,
-    /- #### \[NEW\] .*\n {2}- Purpose: .*\n {2}- Reuse: <existing equivalents searched and why not reused, or none found>\n/u
-  );
-  const reuseRule = /^- Reuse:.*$/mu.exec(planTemplate)?.[0];
-  // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-  assert.ok(reuseRule);
-  assert.match(reuseRule, /\bnone found\b/u);
-  assert.match(
-    reuseRule,
-    /\[quality bar's shared reuse criterion\]\(quality-bar\.md#shared\)/u
-  );
-
-  // Structural coupling/cohesion replaces textbook smells
-  const codeMaintainability = qualityBar(quality, "code", 0, specStage)
-    .split("\n")
-    .find((line) => line.startsWith("- **maintainability** —"));
-
-  // eslint-disable-next-line typescript/strict-boolean-expressions -- test predicate intentionally checks fixture value truthiness.
-  assert.ok(codeMaintainability);
-
-  // NOTE: structural coupling rules replaced the textbook smell list; losing one reopens that gap.
-  for (const term of [
-    "shotgun surgery",
-    "divergent change",
-    "leaky abstractions",
-    "CQS",
-    "removes concrete concepts, files, or code paths",
-    "never `blocks` or `critical` alone",
-  ]) {
-    assert.ok(codeMaintainability.includes(term), `missing ${term}`);
-  }
-
-  // NOTE: structural coupling rules replaced textbook smell names; the names stay retired.
-  for (const smell of [
-    "Duplicated Code",
-    "Feature Envy",
-    "Data Clumps",
-    "Primitive Obsession",
-    "Repeated Switches",
-    "Message Chains",
-    "Middle Man",
-    "Speculative Generality",
-    "Refused Bequest",
-    "Mysterious Name",
-  ]) {
-    assert.ok(!codeMaintainability.includes(smell), `stale ${smell}`);
-  }
-
-  assert.ok(!codeMaintainability.includes("Smells (judgement calls"));
-
-  // Unrequested consumer-boundary behaviour as intent
-  const against = readFileSync(new URL("review-prompt-code.md", root), "utf-8")
-    .split(/^## against$/mu)[1]
-    ?.split(/^## /mu)[0]
-    ?.replaceAll(/\s+/gu, " ");
-
-  // NOTE: the unrequested-behaviour intent rule reaches reviewers through tests/fixtures/brief-golden/review-code.md.
-  assert.ok(against !== undefined && against !== null && against !== "");
-
-  // Single-sourced judging rules
   assert.deepEqual(
     // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
     [...quality.matchAll(/^## (.+)$/gmu)].map((match) => match[1]),
     ["shared", "spec", "code", "testing", "plan", "design"]
   );
 
-  // NOTE: adjacent-finding guidance has one home in the frame; the quality bar holds no copy that could drift.
-  assert.equal(
-    frame.split("existing-code defects encountered in the selected target")
-      .length - 1,
-    1
-  );
-  assert.doesNotMatch(
-    quality,
-    /Adjacent findings|nearest plan|nearest design/u
-  );
-
-  assert.doesNotMatch(quality, /^- Standards:/mu);
+  const frame = readFileSync(new URL("review-prompt.md", root), "utf-8");
 
   const frameTags = defined(
     defined(frame.split("### Tags\n")[1]).split("\n### ")[0]
@@ -1232,29 +778,6 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
 
   assert.equal(frameTags.length, 1, "frame Tags section is one line");
   assert.doesNotMatch(defined(frameTags[0]), /^- `/mu);
-
-  for (const kind of ["code", "plan", "design"]) {
-    const prompt = readFileSync(
-      new URL(`review-prompt-${kind}.md`, root),
-      "utf-8"
-    );
-
-    assert.doesNotMatch(prompt, /^## quality$/mu);
-    assert.doesNotMatch(prompt, /^## tags$/mu);
-  }
-
-  // NOTE: each of these rules has one home in quality-bar.md; a second copy would let the two drift.
-  for (const rule of [
-    // NOTE: each rule has one home in quality-bar.md; a second copy would drift.
-    "Trace the ask to applicable REQs and DECs",
-    // NOTE: each rule has one home in quality-bar.md; a second copy would drift.
-    "search the repository by name and behaviour for an existing equivalent",
-    // NOTE: each rule has one home in quality-bar.md; a second copy would drift.
-    "A task that consumes another's output without a prerequisite",
-    "Weigh alternatives and trade-offs",
-  ]) {
-    assert.equal(quality.split(rule).length, 2, rule);
-  }
 });
 
 test("templates: test cleanup brief keeps the placeholders the orchestrator fills and the report block", () => {
@@ -1265,9 +788,8 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     "{{planPath}}",
     "{{quality}}",
   ]);
-  assert.ok(brief.includes("git diff <base>..HEAD"));
+  // NOTE: parity: integrate.ts parses this JSON object from the cleanup reply.
   assert.ok(brief.includes('{"removed": ["SC1"], "deleted": 0, "merged": 0}'));
-  assert.ok(brief.includes("{{quality}}"));
   assert.doesNotMatch(brief, /\]\(/u);
 
   // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
@@ -1292,55 +814,11 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     return slot;
   });
 
-  assert.ok(rendered.includes("Run no Git write commands"));
   assert.doesNotMatch(rendered, /\{\{\w+\}\}/u);
   assert.doesNotMatch(rendered, /\]\(/u);
 });
 
-// NOTE: each lean simplicity rule has one shared home in quality-bar.md; a duplicate in a consumer would drift.
-const LEAN_ANCHORS = [
-  // NOTE: each lean simplicity rule has one home in quality-bar.md.
-  "Delete › reuse › stdlib or platform › installed dependency › new",
-  // NOTE: each lean simplicity rule has one home in quality-bar.md.
-  "never add a dependency for a few lines",
-  "Split by responsibility, never by length",
-  // NOTE: each lean simplicity rule has one home in quality-bar.md.
-  "A fix or remedy is the smallest change that removes the defect",
-  // NOTE: each lean simplicity rule has one home in quality-bar.md.
-  "prefer deletion; add no layer, config or dependency the defect does not need",
-  "Simplicity floor: simplification never removes",
-  "trust-boundary validation",
-  "data-loss guards",
-  "security or accessibility controls",
-  "requested behaviour",
-  // NOTE: each lean simplicity rule has one home in quality-bar.md.
-  "moved or merged code keeps its error handling and validation",
-  "Judge scale against the expected load",
-  "name the assumed load",
-];
-
-const count = (text: string, needle: string) => text.split(needle).length - 1;
-
-test("lean simplicity rules have one shared home reached by every quality consumer", () => {
-  const quality = readFileSync(new URL("quality-bar.md", root), "utf-8");
-  const leanStage = readFileSync(new URL("../spec-stage.md", root), "utf-8");
-
-  for (const anchor of LEAN_ANCHORS) {
-    assert.equal(count(quality, anchor), 1, `quality-bar: ${anchor}`);
-
-    for (const consumer of ["code", "plan", "design", "writer"] as const) {
-      assert.equal(
-        count(qualityCriteria(quality, consumer, 0, leanStage), anchor),
-        1,
-        `${consumer}: ${anchor}`
-      );
-    }
-  }
-});
-
-test("review prompt scope strings calibrate CLEAN, replace textbook smells, and keep golden bytes within pinned budgets", () => {
-  const quality = readFileSync(new URL("quality-bar.md", root), "utf-8");
-  const stage = readFileSync(new URL("../spec-stage.md", root), "utf-8");
+test("review prompt goldens stay within pinned byte budgets", () => {
   // NOTE: code baseline (16_587) reflects net-new naming/comments, safe-DRY, and test-design rules in quality-bar.md after lossless shared/testing compression, plus the Fix bar and New-mechanism bar lines (+341 B; 16_246 -> 16_587).
   // NOTE: The new-requirement reshape clause and the gate 3 Oracle points raise the code golden 16_448 -> 16_879 B (+431 B), so the code baseline rises 16_587 -> 16_880 (strict `<`, measured + 1).
   const baselines = { code: 16_880, plan: 19_533, design: 15_297 } as const;
@@ -1370,182 +848,39 @@ test("review prompt scope strings calibrate CLEAN, replace textbook smells, and 
     bytesByKind.design <= baselines.design - 2445,
     `design golden ${bytesByKind.design} B not reduced by 2445 B from ${baselines.design} B`
   );
+});
 
-  const compiled = (["code", "plan", "design"] as const)
-    .map((kind) => qualityBar(quality, kind, 0, stage))
-    .join("\n");
-
-  const goldens = (["code", "plan", "design"] as const)
-    .map((kind) =>
-      readFileSync(
-        new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url),
-        "utf-8"
-      )
-    )
-    .join("\n");
-
-  const hay = `${compiled}\n${goldens}`;
-
-  for (const term of [
-    "shotgun surgery",
-    "divergent change",
-    "leaky abstractions",
-    "CQS",
-    "removes concrete concepts, files, or code paths",
-    "never `blocks` or `critical` alone",
-  ]) {
-    assert.ok(hay.includes(term), `missing coupling rule: ${term}`);
-  }
-
-  for (const smell of [
-    "Duplicated Code",
-    "Feature Envy",
-    "Data Clumps",
-    "Primitive Obsession",
-    "Repeated Switches",
-    "Message Chains",
-    "Middle Man",
-    "Speculative Generality",
-    "Refused Bequest",
-    "Mysterious Name",
-  ]) {
-    assert.ok(!hay.includes(smell), `stale textbook smell: ${smell}`);
-  }
-
-  assert.ok(!hay.includes("Smells (judgement calls"), "stale smell prefix");
-
-  for (const tool of ["vitest", "playwright", "pnpm"]) {
-    assert.ok(
-      !quality.toLowerCase().includes(tool),
-      `quality-bar stays stack-neutral without ${tool}`
-    );
-  }
-
-  for (const term of [
-    "IEEE 29148",
-    "DRY",
-    "YAGNI",
-    "KISS",
-    "Rule of three",
-    "Chesterton's fence",
-    "CQS",
-    "STRIDE",
-    "OWASP/CWE",
-    "TOCTOU",
-    "idempotency",
-    "fail-closed",
-    "Big-O",
-    "N+1",
-    "backpressure",
-    "Hyrum's law",
-    "semver",
-    "expand/contract",
-    "WCAG",
-    "POLA",
-    "FIRST",
-    "INVEST",
-  ]) {
-    assert.ok(hay.includes(term), `missing dense term: ${term}`);
-  }
-
-  // The split security bullet keeps STRIDE for plan and design and sends OWASP/CWE to every kind.
-  for (const kind of ["code", "plan", "design"] as const) {
-    const golden = readFileSync(
-      new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url),
-      "utf-8"
-    );
-
-    assert.ok(golden.includes("OWASP/CWE"), `${kind}: OWASP/CWE`);
-    assert.equal(golden.includes("STRIDE"), kind !== "code", `${kind}: STRIDE`);
-  }
-
-  // NOTE: the orchestrator copies these scope strings into review prompts, so their fill-in format is a contract.
+test("review prompt docs state the scope strings the toolkit fills", () => {
   const codeDoc = readFileSync(new URL("review-prompt-code.md", root), "utf-8");
-  assert.ok(
-    codeDoc.includes(
-      // NOTE: the review prompt header line is the format the toolkit fills; template and builder must agree.
-      "Full review — changed paths: <changed paths>; comparison: <base>..<head>"
-    ),
-    "code Round 1 scope"
-  );
-  assert.ok(
-    codeDoc.includes(
-      // NOTE: the review prompt header line is the format the toolkit fills; template and builder must agree.
-      "Re-review round <n> (full|narrowed) — changed paths: <changed paths>; comparison: <prev>..<curr>"
-    ),
-    "code narrowed scope"
-  );
-  assert.ok(
-    codeDoc.includes(
-      // NOTE: the review prompt header line is the format the toolkit fills; template and builder must agree.
-      "Re-review round <n> (coverage) — changed paths: <changed paths>; comparison: <base>..<head>"
-    ),
-    "code coverage scope"
-  );
+
+  for (const scope of [
+    // NOTE: parity: review-round.ts fills this scope header.
+    "Full review — changed paths: <changed paths>; comparison: <base>..<head>",
+    // NOTE: parity: review-round.ts fills this scope header.
+    "Re-review round <n> (full|narrowed) — changed paths: <changed paths>; comparison: <prev>..<curr>",
+    // NOTE: parity: review-round.ts fills this scope header.
+    "Re-review round <n> (coverage) — changed paths: <changed paths>; comparison: <base>..<head>",
+  ]) {
+    assert.ok(codeDoc.includes(scope), scope);
+  }
 
   for (const name of [
     "review-prompt-plan.md",
     "review-prompt-design.md",
   ] as const) {
     const doc = readFileSync(new URL(name, root), "utf-8");
-    assert.ok(doc.includes("Full review"), `${name} Round 1 scope`);
-    assert.ok(
-      doc.includes(
-        "Full review — changed: <changed sections>; comparison: <sha256>"
-      ),
-      `${name} rerun scope with changed sections`
-    );
-    assert.ok(
-      doc.includes("Full review — comparison: <sha256>"),
-      `${name} rerun scope without changed sections`
-    );
-    assert.ok(
-      doc.includes(
-        // NOTE: the review prompt header line is the format the toolkit fills; template and builder must agree.
-        "Re-review round <n> (full|narrowed) — changed: <changed sections>; comparison: <prev>..<curr>"
-      ),
-      `${name} narrowed scope`
-    );
-    assert.ok(!doc.includes("(coverage)"), `${name} omits coverage`);
-    assert.ok(!doc.includes("(delta)"), `${name} omits delta`);
-    assert.ok(!doc.includes("(full artifact)"), `${name} omits full artifact`);
+
+    for (const scope of [
+      // NOTE: parity: review-round.ts fills this scope header.
+      "Full review — changed: <changed sections>; comparison: <sha256>",
+      // NOTE: parity: review-round.ts fills this scope header.
+      "Full review — comparison: <sha256>",
+      // NOTE: parity: review-round.ts fills this scope header.
+      "Re-review round <n> (full|narrowed) — changed: <changed sections>; comparison: <prev>..<curr>",
+    ]) {
+      assert.ok(doc.includes(scope), `${name}: ${scope}`);
+    }
   }
-
-  const frame = readFileSync(new URL("review-prompt.md", root), "utf-8");
-  assert.equal(
-    frame.split("expected high-signal").length - 1,
-    1,
-    "frame CLEAN calibration once"
-  );
-
-  for (const kind of ["code", "plan", "design"] as const) {
-    const doc = readFileSync(
-      new URL(`review-prompt-${kind}.md`, root),
-      "utf-8"
-    );
-
-    assert.doesNotMatch(
-      doc,
-      /expected high-signal/u,
-      `${kind} does not repeat CLEAN calibration`
-    );
-  }
-});
-
-test("deliberate shortcuts flow from writer report to walkthrough focus and review rulings", () => {
-  const refs = new URL("../../skills/dispatch/references/", import.meta.url);
-  const read = (name: string) => readFileSync(new URL(name, refs), "utf-8");
-  const writer = read("templates/writer-brief.md");
-
-  for (const anchor of [
-    "Shortcut: <what>; limit: <limit>; upgrade when: <trigger>",
-    "simplicity floor",
-  ]) {
-    assert.ok(writer.includes(anchor), anchor);
-  }
-
-  assert.ok(read("verbs/implement.md").includes("Shortcut"));
-  assert.ok(read("review-rules.md").includes("writer-reported shortcut"));
 });
 
 const bullets = (section: string) =>

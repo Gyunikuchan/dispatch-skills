@@ -3080,10 +3080,9 @@ test("report render standalone summary refuses without a bound plan and without 
       const result = await invoke(f, "report", "render");
       assert.equal(result.exit, 4);
       assert.equal(result.output.reason, "lint-errors");
-      // NOTE: refusal summary emitted by report render; names why the verification summary is not written.
       assert.match(
         result.output.summary,
-        // NOTE: refusal summary emitted by report render; toolkit.md documents it.
+        // NOTE: parity: report.ts emits this refusal summary that toolkit.md documents.
         /No bound plan and no verification record of another tree/u
       );
       assert.equal(readOutput(f, "verification-summary.md"), undefined);

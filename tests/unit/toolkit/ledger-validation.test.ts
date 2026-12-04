@@ -1209,7 +1209,7 @@ test("malformed data errors include the kind allowed field withFields within 102
         key: "k",
         data: { spec: "s.spec.md" },
       },
-      // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
+      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
       /^data is invalid; expected a spec and at least one plan or design; allowed for bind: an object with spec, plan\?, design\?$/u,
     ],
     [
@@ -1227,7 +1227,7 @@ test("malformed data errors include the kind allowed field withFields within 102
           path: "p",
         },
       },
-      // NOTE: the validation refusal lists the allowed fields that toolkit.md documents; the two must agree.
+      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
       /; allowed for evidence: an object with criterion, commandDigest, tree, clean, before, after, exit, path, artifacts\?$/u,
     ],
     [
@@ -1236,7 +1236,7 @@ test("malformed data errors include the kind allowed field withFields within 102
         by: "tool",
         data: { phase: "finished", task: "T1", launch: 1, candidate: "bad" },
       },
-      // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
+      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
       /; allowed for writer: an object with phase, task, launch, candidate$/u,
     ],
     [
@@ -1252,7 +1252,7 @@ test("malformed data errors include the kind allowed field withFields within 102
           open: ["2:V1"],
         },
       },
-      // NOTE: the validation refusal lists the allowed fields that toolkit.md documents; the two must agree.
+      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
       /; allowed for integrate: an object with phase, cycle, outcome, head, reason, open, report\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?, covers\?$/u,
     ],
   ];
@@ -1334,7 +1334,7 @@ test("malformed data errors include the kind allowed field withFields within 102
     [
       "evidence",
       "é".repeat(600),
-      // NOTE: the validation refusal lists the allowed fields that toolkit.md documents; the two must agree.
+      // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
       "; allowed for evidence: an object with criterion, commandDigest, tree, clean, before, after, exit, path, artifacts?",
     ],
   ] as const) {
@@ -1477,7 +1477,7 @@ test("only accepted review rulings can declare unique normalized correction path
       assert.equal(output.reason, "invalid-record");
       assert.match(
         output.summary,
-        // NOTE: the refusal text is the path rule that review-fixes.md states; the two must agree.
+        // NOTE: parity: records.ts emits this path rule that review-fixes.md states.
         /data\.paths.*non-empty array of unique, normalized repository-relative file paths with forward slashes/u
       );
     }
@@ -1916,7 +1916,7 @@ test("refusal lists every missing field with its shape after the first", () => {
       by: "orchestrator",
       data: { subject: "x" },
     }),
-    // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
+    // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
     "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?, tree?"
   );
 
@@ -1940,7 +1940,7 @@ test("refusal lists every missing field with its shape after the first", () => {
       by: "orchestrator",
       data: { subject: "x", ruling: "y" },
     }),
-    // NOTE: refusal text lists the allowed fields; toolkit.md documents the same list, so the two must stay in sync.
+    // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
     "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?, tree?"
   );
 

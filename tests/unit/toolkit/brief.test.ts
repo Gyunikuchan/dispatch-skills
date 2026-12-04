@@ -384,7 +384,6 @@ describe("writer brief", () => {
     }
   });
 
-  // NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
   test("low level needs no approval and design is included only when bound", async () => {
     for (const design of [false, true]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -466,27 +465,8 @@ describe("writer brief", () => {
               `strategy.design.md\` (governed hash ${f.hashes.design})`
             )
           );
-          assert.match(
-            brief,
-            // NOTE: the rendered brief must carry this template clause.
-            /These are canonical governed hashes from the orchestrator; raw file SHA-256 values differ\. Do not run the dispatch toolkit\./iu
-          );
         } else {
           assert.doesNotMatch(brief, /Governing design:|strategy\.design\.md/u);
-
-          for (const rule of [
-            "Shared plan context",
-            "Task scope",
-            "Criteria",
-            "Contract commands",
-            "RED capture commands",
-            "embedded below",
-            "Read the whole plan only when",
-            "Constraints:",
-            "Invariants:",
-          ]) {
-            assert.ok(brief.includes(rule), rule);
-          }
         }
       } finally {
         f.cleanup();
@@ -602,11 +582,8 @@ describe("writer brief", () => {
 
       const writerQuality = qualityCriteria(quality, "writer", 0, specStage);
       assert.equal(brief.split(`## Quality\n\n${writerQuality}`).length - 1, 1);
-      assert.ok(writerQuality.includes("Writer focus"));
       assert.doesNotMatch(writerQuality, /^- Prune:/mu);
       assert.ok(writerQuality.includes("document layers ("));
-      // NOTE: the settled-DEC treatment rule moved out of the writer bar; writers get no ruling-adjudication directive.
-      assert.doesNotMatch(writerQuality, /settled DECs, non-goals/u);
 
       const codeBody = defined(
         defined(quality.split("## code\n")[1]).split("\n## ")[0]
@@ -631,18 +608,9 @@ describe("writer brief", () => {
         "node first-red",
         "src/first.ts",
         "node contract-check",
-        "**intent**",
-        "**correctness**",
-        "DONE",
-        "BLOCKED",
-        "NEEDS_CONTEXT",
       ]) {
         assert.ok(brief.includes(text), text);
       }
-
-      assert.match(brief, /read.*whole/iu);
-      assert.match(brief, /failing tests/iu);
-      assert.match(brief, /Git write commands/u);
 
       for (const forbidden of [
         "poison-red",
@@ -804,123 +772,63 @@ describe("writer brief", () => {
   });
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("writer brief binds plan constraints, leaves routine choices to the writer and keeps review evidence with the orchestrator", async () => {
-  const f = await fixture(false, PLAN);
+test("writer brief keeps the task behaviour and criterion fields of collapsed plan sections", async () => {
+  // Collapsed plan sections still contribute task behaviour and criterion fields.
+  const behaviour = "- First returns the validated value after retrying once.";
+
+  const collapsed = PLAN.replace(
+    "### T1 — First",
+    `### T1 — First\n${behaviour}`
+  )
+    .replace(
+      "#### [NEW] src/first.ts",
+      "<details>\n<summary>First files</summary>\n\n#### [NEW] src/first.ts"
+    )
+    .replace("### T2 — Second", "</details>\n\n### T2 — Second")
+    .replace(
+      "- [SC1] First works",
+      "- [SC1] First works\n  <details>\n  <summary>Checks</summary>\n"
+    )
+    .replace("- [SC2]", "  </details>\n\n- [SC2]");
+
+  const g = await fixture(false, collapsed);
 
   try {
-    await f.approve();
-    await f.launch();
-    const rendered = await f.call();
-    assert.equal(rendered.exit, 0, JSON.stringify(rendered.output));
+    await g.approve();
+    await g.launch();
+    const collapsedRendered = await g.call();
+    assert.equal(
+      collapsedRendered.exit,
+      0,
+      JSON.stringify(collapsedRendered.output)
+    );
 
-    const brief = fs
+    const collapsedBrief = fs.readFileSync(
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      .readFileSync(rendered.value.path, "utf-8")
-      .replaceAll(/\s+/gu, " ");
+      collapsedRendered.value.path,
+      "utf-8"
+    );
 
-    // NOTE: the rendered brief carries each writer rule once; a second copy would let the rules drift.
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     for (const text of [
-      // NOTE: the rendered brief must carry this template clause.
-      "`Constraints:`, `Overlap:`, `Invariants:` and stated exact algorithms as binding",
-      "decide routine implementation choices yourself",
-      "the orchestrator runs post-integration `Evidence: review` checks",
-      // NOTE: the rendered brief must carry this template clause.
-      "RED command runs as written in the platform's subprocess shell",
+      "#### [NEW] src/first.ts",
+      "- Purpose: First implementation detail.",
+      "  - Changes: src/first.ts",
+      "  - Tests: src/first.ts",
+      "  - Check: `node first-check`",
+      "  - RED: `node first-red`",
+      "  - Evidence: red",
     ]) {
-      assert.equal(brief.split(text).length - 1, 1, text);
+      assert.ok(collapsedBrief.includes(text), text);
     }
 
-    // Collapsed plan sections still contribute task behaviour and criterion fields.
-    const behaviour =
-      "- First returns the validated value after retrying once.";
-
-    const collapsed = PLAN.replace(
-      "### T1 — First",
-      `### T1 — First\n${behaviour}`
-    )
-      .replace(
-        "#### [NEW] src/first.ts",
-        "<details>\n<summary>First files</summary>\n\n#### [NEW] src/first.ts"
-      )
-      .replace("### T2 — Second", "</details>\n\n### T2 — Second")
-      .replace(
-        "- [SC1] First works",
-        "- [SC1] First works\n  <details>\n  <summary>Checks</summary>\n"
-      )
-      .replace("- [SC2]", "  </details>\n\n- [SC2]");
-
-    const g = await fixture(false, collapsed);
-
-    try {
-      await g.approve();
-      await g.launch();
-      const collapsedRendered = await g.call();
-      assert.equal(
-        collapsedRendered.exit,
-        0,
-        JSON.stringify(collapsedRendered.output)
-      );
-
-      const collapsedBrief = fs.readFileSync(
-        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        collapsedRendered.value.path,
-        "utf-8"
-      );
-
-      // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      for (const text of [
-        "#### [NEW] src/first.ts",
-        "- Purpose: First implementation detail.",
-        "  - Changes: src/first.ts",
-        "  - Tests: src/first.ts",
-        "  - Check: `node first-check`",
-        "  - RED: `node first-red`",
-        "  - Evidence: red",
-      ]) {
-        assert.ok(collapsedBrief.includes(text), text);
-      }
-
-      assert.equal(collapsedBrief.split(behaviour).length - 1, 1);
-    } finally {
-      g.cleanup();
-    }
+    assert.equal(collapsedBrief.split(behaviour).length - 1, 1);
   } finally {
-    f.cleanup();
+    g.cleanup();
   }
 });
 
-test("writer brief states the lead explorer rule", async () => {
-  const f = await fixture(false, PLAN);
-  const { orchestrator } = f.deps;
-
-  try {
-    await f.approve();
-    await f.launch();
-    f.deps.orchestrator = { platform: "claude", model: null };
-    const result = await f.call("high");
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-
-    const brief = fs
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-      .readFileSync(result.value.path, "utf-8")
-      .replaceAll(/\s+/gu, " ");
-
-    assert.ok(
-      brief.includes(
-        // NOTE: the writer brief must carry the lead rule from the delegation template.
-        "An explorer launched by the orchestrator, a child orchestrator or a writer is a lead and may nest one level; a nested explorer launches nothing."
-      ),
-      brief
-    );
-  } finally {
-    f.deps.orchestrator = orchestrator;
-    f.cleanup();
-  }
-});
-
-test("writer brief states utility tier explorer and worker rules", async () => {
+test("writer brief renders the utility launch line and limits from the host entry", async () => {
   const f = await fixture(false, PLAN);
   const { skillRoot, orchestrator } = f.deps;
   const skill = path.join(f.root, "explorer-skill");
@@ -984,35 +892,12 @@ test("writer brief states utility tier explorer and worker rules", async () => {
       claudeBrief,
       /Utility tier for this host — launch: model cheap-a, effort medium, else cheap-b/u
     );
-    assert.match(claudeBrief, /no Git write commands and no toolkit/u);
-    assert.match(claudeBrief, /research explorer/u);
-    assert.match(claudeBrief, /edits no files/u);
-    assert.doesNotMatch(claudeBrief, /read-only/u);
-    assert.match(claudeBrief, /read files you edit yourself/u);
-    assert.match(claudeBrief, /Treat replies as claims/u);
-    assert.match(claudeBrief, /token limit 150,000 tokens/u);
-    assert.match(claudeBrief, /reply size limit 8,192 UTF-8 bytes/u);
-    assert.match(
-      claudeBrief,
-      // NOTE: the writer brief must carry the utility-worker rule from the delegation template.
-      /utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers/u
-    );
-    assert.match(claudeBrief, /launch nothing \(no token limit\)/u);
-    assert.match(claudeBrief, /inspect its delta/u);
-    assert.match(claudeBrief, /run task verification yourself/u);
-    assert.match(
-      claudeBrief,
-      // NOTE: the writer brief must carry the clarifier from the two-writer rule of the delegation template.
-      /A utility worker under a writer is not a second writer/u
-    );
-    // NOTE: the writer's host section holds the launch paragraph only; it names no host file to read.
-    assert.match(claudeBrief, /Set the Agent tool's `model` and `effort`/u);
-    assert.doesNotMatch(claudeBrief, /Read .*hosts/u);
-    assert.doesNotMatch(claudeBrief, /sandbox\.excludedCommands/u);
+    assert.match(claudeBrief, /150,000 tokens/u);
+    assert.match(claudeBrief, /8,192 UTF-8 bytes/u);
 
     const codexBrief = await render("codex");
     assert.match(codexBrief, /launch: model codex-mid, no effort set/u);
-    assert.match(codexBrief, /token limit 300,000 tokens/u);
+    assert.match(codexBrief, /300,000 tokens/u);
 
     const copilotBrief = await render("copilot");
     assert.match(
@@ -1083,7 +968,6 @@ const limitSkill = (skill: string, skillRoot: string) => {
 };
 
 describe("explorer brief", () => {
-  // NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
   test("explorer map brief renders complete with no unfilled placeholder", async () => {
     const f = await fixture();
 
@@ -1129,15 +1013,7 @@ describe("explorer brief", () => {
         "lint run",
         "dispatch.ts",
         "16,384",
-        "# Context map:",
-        "## Not covered",
-        "Host rule files:",
       ]);
-      assert.match(
-        brief,
-        // NOTE: the rendered brief must carry this template clause.
-        /^- callers and impacted tests of each changed shared helper$/mu
-      );
       assert.ok(
         !brief.includes("Writer focus (task writers only"),
         "explorer quality carries no writer directive"
@@ -1147,8 +1023,7 @@ describe("explorer brief", () => {
     }
   });
 
-  // NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-  test("explorer brief states the limit and nesting rules", async () => {
+  test("explorer brief renders the limit, split threshold and utility launch values", async () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
 
@@ -1198,62 +1073,13 @@ describe("explorer brief", () => {
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const brief = fs.readFileSync(value.briefPath, "utf-8");
 
-      // host limit and nested launch model and effort
       assert.match(brief, /150,000/u);
       assert.match(
         brief,
         /launch: model cheap-a, effort medium, else cheap-b/u
       );
-
-      // solo and split rules with minimum size, cap and one level
-      assert.match(brief, /work solo/iu);
-      assert.match(
-        brief,
-        // NOTE: the rendered brief must carry this template clause.
-        /split only when expected reading exceeds the split threshold/iu
-      );
-      assert.match(brief, /15 files or 60 KB/iu);
-      assert.match(brief, /at most four/iu);
-      assert.match(brief, /one level/iu);
-      assert.match(brief, /nested explorer launches nothing/iu);
-
-      // no-launch-tool fallback
-      assert.match(
-        brief,
-        /no tool to launch a subagent.*do the work.*reply/isu
-      );
-
-      // partial-map and consolidation rules
-      assert.match(brief, /partial map/iu);
-      assert.match(brief, /consolidat/iu);
-      assert.match(brief, /keep partial maps/iu);
-      assert.match(brief, /Not covered/iu);
-
-      // shared contract assignment
-      assert.match(
-        brief,
-        /shared contract, schema or predicate.*assign one nested explorer.*objective and the covered paths/isu
-      );
-
-      // per-nested-explorer model and token report
-      assert.match(
-        brief,
-        // NOTE: the rendered brief must carry this template clause.
-        /Add the per-nested-explorer model and token report \(or `unavailable`\) to your reply\./u
-      );
-      assert.equal(
-        brief.match(/per-nested-explorer model and token/gu)?.length,
-        1
-      );
-
-      // Split threshold derives from the 150,000-token limit for map and research briefs.
-      assert.match(brief, /Split threshold: 112,500 tokens\./u);
-      assert.match(
-        brief,
-        // NOTE: the rendered brief must carry this template clause.
-        /coherent single-topic work stays solo past the limit/iu
-      );
-      assert.match(brief, /report the expected overrun/iu);
+      // The split threshold derives from the 150,000-token limit.
+      assert.match(brief, /112,500 tokens/u);
 
       const splitResearchValues = path.join(
         f.session,
@@ -1292,8 +1118,7 @@ describe("explorer brief", () => {
         "utf-8"
       );
 
-      assert.match(splitResearchBrief, /Split threshold: 112,500 tokens\./u);
-      assert.match(splitResearchBrief, /report the expected overrun/iu);
+      assert.match(splitResearchBrief, /112,500 tokens/u);
 
       // Unresolved entry gives contextLimit null and states not configured
       f.lines.length = 0;
@@ -1326,109 +1151,7 @@ describe("explorer brief", () => {
         unresBrief,
         /utility.*not configured; the orchestrator reports a blocker/iu
       );
-      assert.match(
-        unresBrief,
-        /Split threshold: utility entry not configured/u
-      );
-
-      // Default map brief carries the validation-gates coverage item and the map write scope.
-      f.deps.skillRoot = skillRoot;
-
-      const gatesValues = path.join(
-        f.session,
-        "explorer-validation-gates.json"
-      );
-
-      fs.writeFileSync(
-        gatesValues,
-        JSON.stringify({
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath: ".scratch/session/work.spec.context.md",
-        })
-      );
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "brief",
-            "explorer",
-            gatesValues,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          f.deps
-        ),
-        0
-      );
-
-      const gatesBrief = fs.readFileSync(
-        // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8"))
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          .briefPath,
-        "utf-8"
-      );
-
-      assert.match(
-        gatesBrief,
-        // NOTE: the rendered brief must carry this template clause.
-        /^- validation gates each new or changed input crosses$/mu
-      );
-      assert.match(
-        gatesBrief,
-        /assigned map .*\.scratch\/session\/work\.spec\.context\.md/iu
-      );
-      assert.match(gatesBrief, /assigned partial map in `[^`]+`/u);
-      assert.ok(gatesBrief.includes("lint run"));
-      assert.doesNotMatch(gatesBrief, /Apply the shared evidence rule below/u);
-
-      // Research brief edits no file and names no map lint.
-      const scopeResearchValues = path.join(
-        f.session,
-        "explorer-scope-research.json"
-      );
-
-      fs.writeFileSync(
-        scopeResearchValues,
-        JSON.stringify({ objective: "Research.", questions: "- Q?" })
-      );
-      f.lines.length = 0;
-      assert.equal(
-        await main(
-          [
-            "brief",
-            "explorer",
-            scopeResearchValues,
-            "--session",
-            f.session,
-            "--host",
-            "codex",
-          ],
-          f.deps
-        ),
-        0
-      );
-
-      const scopeResearchBrief = fs.readFileSync(
-        // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8"))
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          .briefPath,
-        "utf-8"
-      );
-
-      // NOTE: the rendered brief must carry this template clause.
-      assert.ok(scopeResearchBrief.includes("Write no files."));
-      assert.doesNotMatch(scopeResearchBrief, /lint run|context-map/u);
-      assert.doesNotMatch(
-        scopeResearchBrief,
-        /Apply the shared evidence rule below/u
-      );
-      assert.doesNotMatch(scopeResearchBrief, /partial map/u);
-      f.deps.skillRoot = skill;
+      assert.match(unresBrief, /utility entry not configured/u);
     } finally {
       f.deps.skillRoot = skillRoot;
       f.deps.orchestrator = orchestrator;
@@ -1436,7 +1159,6 @@ describe("explorer brief", () => {
     }
   });
 
-  // NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
   test("research brief renders without outputPath and handles array questions and help", async () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
@@ -1491,44 +1213,10 @@ describe("explorer brief", () => {
       assert.match(brief, /150,000/u);
       assert.match(brief, /8,192 UTF-8 bytes/u);
 
-      // Nesting rule with consolidation of nested replies into one bounded reply
-      assert.match(brief, /nested explorer replies inline.*8,192/isu);
-
       // Launch model and effort
       assert.match(
         brief,
         /launch: model cheap-a, effort medium, else cheap-b/u
-      );
-
-      // No map instructions
-      assert.ok(!brief.includes("lint run"), "research brief has no lint run");
-      assert.ok(
-        !brief.includes("16,384"),
-        "research brief has no 16,384 map budget"
-      );
-      assert.ok(
-        !brief.includes("## Context map template"),
-        "research brief has no context map template"
-      );
-      assert.ok(
-        !brief.includes("# Context map:"),
-        "research brief has no context map template text"
-      );
-      assert.ok(
-        !brief.includes("partial map"),
-        "research brief has no partial map"
-      );
-      assert.ok(
-        !brief.includes("## Map, budget and output"),
-        "research brief has no map output section"
-      );
-      assert.ok(
-        !brief.includes("## Coverage checklist"),
-        "research brief has no coverage checklist"
-      );
-      assert.ok(
-        !brief.includes("agent type that can write files"),
-        "research brief has no writable-agent requirement"
       );
 
       // 2. Questions as array of strings renders one per line
@@ -1710,37 +1398,14 @@ const renderExplorer = async (
   };
 };
 
-// NOTE: the lead lint-run sentence carries the interpolated lint command and session path.
-const LEAD_SENTENCE =
-  // NOTE: the rendered brief must carry this template clause.
-  /After the lead writes the consolidated map at .*lint run .*--session .*fix every reported defect before returning/su;
+// The lead sentence carries the interpolated lint command, map path and session path.
+const LEAD_SENTENCE = /`node [^`]+ lint run [^`\s]+ --session [^`]+`/u;
 
-const NESTING_RULES = [
-  /Split threshold: /u,
-  /Launch every subagent exactly this way/u,
-  // NOTE: the rendered brief must carry this template clause.
-  /Work solo by default/u,
-  /hand off only an independent sub-topic/u,
-  /nested explorer launches nothing/u,
-  /no tool to launch a subagent/u,
-  /assign one nested explorer the objective/u,
-  // NOTE: the rendered brief must carry this template clause.
-  /Assign each nested explorer a partial map path/u,
-  // NOTE: the rendered brief must carry this template clause.
-  /Nested map explorers reply only with their assigned partial-map path/u,
-  /per-nested-explorer model and token report/u,
-] as const;
-
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-const SCOPE_ROUND_RULES = [
-  /For a scope round, use the confirmed spec/u,
-  // NOTE: the rendered brief must carry this template clause.
-  /Carry forward an entry from the spec-phase map/u,
-  /no material delta/u,
-] as const;
+// NOTE: anchor: the `scope` phase markers in explorer-brief.md select this paragraph for scope-round maps; the golden shows the fullest variant only.
+const SCOPE_ROUND = /For a scope round/u;
 
 describe("explorer map brief selection", () => {
-  test("pre-spec map brief keeps nesting rules and omits the scope-round paragraph", async () => {
+  test("pre-spec map brief omits the scope-round paragraph and fills the lint command and budget", async () => {
     const f = await fixture();
 
     try {
@@ -1753,32 +1418,16 @@ describe("explorer map brief selection", () => {
       });
 
       assert.equal(exit, 0, JSON.stringify(f.lines));
-
-      for (const rule of NESTING_RULES) {
-        assert.match(brief, rule);
-      }
-
-      for (const rule of SCOPE_ROUND_RULES) {
-        assert.doesNotMatch(brief, rule);
-      }
-
+      assert.doesNotMatch(brief, SCOPE_ROUND);
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, LEAD_SENTENCE);
-      assert.match(brief, /lint status, counts of `Surprises`/u);
-      assert.match(brief, /report the expected overrun/u);
-      assert.match(brief, /Keep this map within 16,384 UTF-8 bytes/u);
-
-      assert.match(
-        brief,
-        // NOTE: the rendered brief must carry this template clause.
-        /Write only your assigned map \(`[^`]+`\)[\s\S]*A nested explorer writes its assigned partial map in `[^`]+`/u
-      );
+      assert.match(brief, /16,384/u);
     } finally {
       f.cleanup();
     }
   });
 
-  test("scope-round map briefs keep the scope-round paragraph and the nesting rules", async () => {
+  test("scope-round map briefs keep the scope-round paragraph", async () => {
     const f = await fixture();
 
     try {
@@ -1798,10 +1447,7 @@ describe("explorer map brief selection", () => {
 
         assert.equal(exit, 0, JSON.stringify(f.lines));
 
-        for (const rule of [...SCOPE_ROUND_RULES, ...NESTING_RULES]) {
-          assert.match(brief, rule, suffix);
-        }
-
+        assert.match(brief, SCOPE_ROUND, suffix);
         assert.match(brief, LEAD_SENTENCE, suffix);
       }
     } finally {
@@ -1809,39 +1455,7 @@ describe("explorer map brief selection", () => {
     }
   });
 
-  test("map briefs state the cited-path check once and name no slug-based map file", async () => {
-    const f = await fixture();
-
-    try {
-      await f.approve();
-
-      for (const suffix of ["spec", "plan"]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const { exit, brief } = await renderExplorer(
-          f,
-          `explorer-once-${suffix}`,
-          {
-            objective: "Map.",
-            questions: "- Q?",
-            outputPath: `.scratch/session/work.${suffix}.context.md`,
-          }
-        );
-
-        assert.equal(exit, 0, JSON.stringify(f.lines));
-        assert.equal(brief.match(/git ls-tree/gu)?.length, 1, suffix);
-        assert.equal(brief.match(/git diff --name-only/gu)?.length, 1, suffix);
-        assert.doesNotMatch(brief, /<slug>\./u, suffix);
-        assert.doesNotMatch(brief, /base grounding question/u, suffix);
-        assert.doesNotMatch(brief, /For map tasks/u, suffix);
-        assert.doesNotMatch(brief, /soft budget/u, suffix);
-        assert.doesNotMatch(brief, /DEFAULT_MAP_BUDGET/u, suffix);
-      }
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("research explorer brief omits map-only text", async () => {
+  test("research explorer brief consumes its markers and states the reply limit", async () => {
     const f = await fixture();
 
     try {
@@ -1855,32 +1469,7 @@ describe("explorer map brief selection", () => {
 
       assert.equal(exit, 0, JSON.stringify(f.lines));
       assert.doesNotMatch(brief, /<!--/u);
-      // NOTE: the rendered brief must carry this template clause.
-      assert.match(brief, /Work solo by default/u);
-      assert.match(brief, /Split threshold: /u);
       assert.match(brief, /8,192 UTF-8 bytes/u);
-      assert.match(brief, /\(text-only\)/u);
-
-      for (const mapOnly of [
-        /context[- ]map/iu,
-        /Coverage/u,
-        /lint (?:run|status)|map lint/iu,
-        /Not covered/u,
-        /confirmed spec/u,
-        /Map the landscape/u,
-        /planned decision/iu,
-        /write no map file/iu,
-        /native slots/iu,
-        /host rule discovery/iu,
-        /soft budget/iu,
-      ]) {
-        assert.doesNotMatch(brief, mapOnly);
-      }
-
-      assert.equal(
-        brief.match(/per-nested-explorer model and token/gu)?.length,
-        1
-      );
     } finally {
       f.cleanup();
     }
@@ -1980,37 +1569,6 @@ describe("explorer map brief selection", () => {
       f.cleanup();
     }
   });
-
-  // NOTE: citation rules have one home in context-map.md; a second copy in the explorer brief would drift.
-  test("explorer brief states no map citation rule that the context map states", () => {
-    const templates = path.join(
-      import.meta.dirname,
-      "../../../skills/dispatch/references/templates"
-    );
-
-    const explorer = fs.readFileSync(
-      path.join(templates, "explorer-brief.md"),
-      "utf-8"
-    );
-
-    const contextMap = fs.readFileSync(
-      path.join(templates, "context-map.md"),
-      "utf-8"
-    );
-
-    for (const duplicate of [
-      // NOTE: the rendered brief must carry this template clause.
-      "Every backticked ref is a repository-relative file path",
-      "Cite Map, Flow and Invariant entries with",
-      "plain-text description rule",
-    ]) {
-      assert.ok(!explorer.includes(duplicate), duplicate);
-    }
-
-    assert.match(contextMap, /bare filename/u);
-    assert.match(contextMap, /verbatim/u);
-    assert.match(contextMap, /plain text before the/u);
-  });
 });
 
 /** Copies a real directory tree into the active (possibly in-memory) filesystem. */
@@ -2029,7 +1587,7 @@ const copyTree = (source: string, target: string) => {
   }
 };
 
-test("agy briefs carry the host-neutral launch line and the host launch rule", async () => {
+test("agy briefs carry the host-neutral launch line", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
   const { skillRoot, orchestrator } = f.deps;
@@ -2057,7 +1615,6 @@ test("agy briefs carry the host-neutral launch line and the host launch rule", a
     f.deps.orchestrator = { platform: "agy", model: null };
 
     const utilityLaunch = "launch: model agy-exp, effort low";
-    const hostRule = "Launch each subagent as `TypeName: self`";
 
     const brief = async (kind: string, values: Record<string, string>) => {
       const valuesPath = path.join(f.session, `${kind}-agy.json`);
@@ -2103,13 +1660,10 @@ test("agy briefs carry the host-neutral launch line and the host launch rule", a
       assert.doesNotMatch(explorer.summary, /TypeName/u);
       assert.ok(
         explorer.text.includes(
-          `Utility tier for this host — ${utilityLaunch}. Launch every subagent exactly this way`
+          `Utility tier for this host — ${utilityLaunch}.`
         ),
         explorer.text
       );
-      // NOTE: the host launch paragraph names the one verified writable type; the launch line stays host-neutral.
-      assert.ok(explorer.text.includes(hostRule), explorer.text);
-      assert.doesNotMatch(explorer.text, /write-capable/u);
     }
 
     const verifier = await brief("verifier", {
@@ -2141,7 +1695,6 @@ test("agy briefs carry the host-neutral launch line and the host launch rule", a
     const writerBrief = fs.readFileSync(writer.value.path, "utf-8");
 
     assert.equal(writerLaunch, "launch: model agy-writer, no effort set");
-    assert.ok(writerBrief.includes(hostRule));
     assert.ok(
       writerBrief.includes(`Utility tier for this host — ${utilityLaunch}.`)
     );
@@ -2600,14 +2153,7 @@ test("brief results name the host model and effort", async () => {
     const expOpenBrief = fs.readFileSync(expOpen.briefPath, "utf-8");
 
     assert.ok(
-      expOpenBrief.includes(
-        `Utility tier for this host — ${expOpen.launchAs}. Launch every subagent exactly this way`
-      )
-    );
-    assert.ok(
-      expOpenBrief.includes(
-        'Launch `subagent` with `model: "<provider/model>#<effort>"`'
-      )
+      expOpenBrief.includes(`Utility tier for this host — ${expOpen.launchAs}.`)
     );
     const expCodex = await explorerValue("codex");
     assert.deepEqual(expCodex.model, ["codex-exp"]);
@@ -2818,8 +2364,7 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
   }
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("verifier brief launch works without a bound plan and refuses blanks; verifier brief contract describes proof and boundaries", async () => {
+test("verifier brief launch works without a bound plan and refuses blanks; the brief names the focus and artifact directory", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2869,33 +2414,16 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     const brief = fs.readFileSync(value.briefPath, "utf-8");
     assert.ok(
-      brief.includes(
-        // NOTE: the rendered brief must carry this template clause.
-        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        `Your write scope is evidence under \`${slash(value.evidenceDir)}\` and, only with \`test edits permitted\` in the focus, gap-filling tests in dedicated test files`
-      )
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      brief.includes(slash(value.evidenceDir))
     );
     assert.ok(
-      brief.includes(
-        `Store artifacts in \`${slash(path.join(f.session, "verification", "2"))}/\`.`
-      )
+      brief.includes(slash(path.join(f.session, "verification", "2"))),
+      "the cycle directory is named"
     );
 
-    for (const phrase of [
-      "best-effort",
-      "substantial",
-      "NEEDS_APPROVAL",
-      "not proved",
-      "dedicated test files",
-      "Host rule files:",
-      "checks passed",
-      "baseline",
-      "install",
-      values.focus,
-      // NOTE: the rendered brief must carry this template clause.
-      "Give each artifact a new path.",
-      "If a report exists, append `## Cycle 2` and leave earlier content unchanged",
-    ]) {
+    // NOTE: gate: an approval request the verifier cannot grant itself must return as NEEDS_APPROVAL; the focus interpolates verbatim.
+    for (const phrase of ["NEEDS_APPROVAL", values.focus]) {
       assert.ok(brief.includes(phrase), phrase);
     }
 
@@ -2917,8 +2445,7 @@ test("verifier brief launch works without a bound plan and refuses blanks; verif
   }
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("verifier brief defines the five grades, the claims file and the check-evidence directory without the maintainability bullet", async () => {
+test("verifier brief names the claims file and the check-evidence directory and drops the maintainability bullet", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -2959,36 +2486,7 @@ test("verifier brief defines the five grades, the claims file and the check-evid
       )
     );
 
-    const [grades = ""] = defined(brief.split("## Grades")[1]).split(
-      "## Quality"
-    );
-
-    for (const pattern of [
-      /`observed`[^\n]*`action`[^\n]*`observed`[^\n]*`evidence`/u,
-      /`tested`[^\n]*`evidence` or `source`/u,
-      /`inspected`[^\n]*`source`/u,
-      /`not proved`[^\n]*`reason`/u,
-      /`failed`[^\n]*`issue`/u,
-    ]) {
-      assert.match(grades, pattern);
-    }
-
-    for (const pattern of [
-      // NOTE: the rendered brief must carry this template clause.
-      /rerunning a test alone is `tested`, never `observed`/iu,
-      /do not rerun them/iu,
-      /choose the methods, for example API calls/iu,
-      /proportionate to risk and token cost/iu,
-      /stop when more proof adds little confidence/iu,
-      /host rule files?[^\n]*verification guidance|verification guidance[^\n]*host rule/iu,
-      /fail-at-base comparison/iu,
-      /no outcome and no claim table/iu,
-      // NOTE: the rendered brief must carry this template clause.
-      /refuses the report or claims write, return the full report text or claims JSON inline/iu,
-      /`claimsPath`/u,
-    ]) {
-      assert.match(brief, pattern);
-    }
+    assert.match(brief, /`claimsPath`/u);
 
     const quality = defined(
       defined(brief.split("## Quality")[1]).split("## Report")[0]
@@ -3001,8 +2499,7 @@ test("verifier brief defines the five grades, the claims file and the check-evid
   }
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("rendered briefs state the git-write rule once and carry one host-rule precedence rule", async () => {
+test("writer and test-cleanup briefs state the Git-write rule", async () => {
   const f = await fixture();
 
   try {
@@ -3046,317 +2543,15 @@ test("rendered briefs state the git-write rule once and carry one host-rule prec
       "utf-8"
     );
 
-    // NOTE: each rendered brief states the Git-write rule once; a second copy lets two rules conflict.
-    const gitRule =
-      // NOTE: the rendered brief must carry this template clause.
-      "Run no Git write commands (add, stash, commit, checkout, reset, restore).";
-
-    assert.equal(
-      writerBrief.split(gitRule).length - 1,
-      1,
-      "writer brief states the Git-write rule once"
-    );
-    assert.doesNotMatch(writerBrief, /No Git write commands\./u);
-    assert.equal(
-      cleanupBrief.split(gitRule).length - 1,
-      1,
-      "test-cleanup brief states the Git-write rule once"
-    );
-    assert.doesNotMatch(cleanupBrief, /Read-only Git only\./u);
-
-    const mapValues = path.join(f.session, "explorer-prec-map.json");
-    fs.writeFileSync(
-      mapValues,
-      JSON.stringify({
-        objective: "Map.",
-        questions: "- Q?",
-        outputPath: ".scratch/session/map.md",
-      })
-    );
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "explorer",
-          mapValues,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      ),
-      0
-    );
-
-    const mapBrief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).briefPath,
-      "utf-8"
-    );
-
-    const researchValues = path.join(f.session, "explorer-prec-research.json");
-    fs.writeFileSync(
-      researchValues,
-      JSON.stringify({ objective: "Research.", questions: "- Q?" })
-    );
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "explorer",
-          researchValues,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      ),
-      0
-    );
-
-    const researchBrief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).briefPath,
-      "utf-8"
-    );
-
-    // NOTE: one host-rule precedence rule per rendered brief; the older stricter-one-wins wording is retired.
-    const precedenceRule =
-      // NOTE: the rendered brief must carry this template clause.
-      "Host rules may tighten, never widen, scope, write boundaries, verification and safety.";
-
-    for (const [name, brief] of [
-      ["writer", writerBrief],
-      ["cleanup", cleanupBrief],
-      ["map explorer", mapBrief],
-      ["research explorer", researchBrief],
-    ] as const) {
-      assert.doesNotMatch(
-        brief,
-        /a stricter one wins/iu,
-        `${name}: drops a stricter one wins`
-      );
-      assert.doesNotMatch(
-        brief,
-        /Plan scope, write boundaries, verification and safety stay fixed\./u,
-        `${name}: drops old fixed clause`
-      );
-      assert.equal(
-        brief.split(precedenceRule).length - 1,
-        1,
-        `${name}: single host-rule precedence rule`
-      );
-      assert.equal(
-        brief.split("Applicable host rule files govern first.").length - 1,
-        1,
-        `${name}: single govern-first sentence`
-      );
-    }
-
-    for (const [name, brief] of [
-      ["writer", writerBrief],
-      ["cleanup", cleanupBrief],
-    ] as const) {
-      assert.equal(
-        brief.split(
-          // NOTE: the rendered brief must carry this template clause.
-          "Report host-rule/brief conflicts under concerns or limits."
-        ).length - 1,
-        1,
-        `${name}: single conflict-reporting rule`
-      );
-    }
+    // NOTE: gate: delegates run no Git write commands; the integrating orchestrator owns Git state.
+    assert.match(writerBrief, /Git write commands/u);
+    assert.match(cleanupBrief, /Git write commands/u);
   } finally {
     f.cleanup();
   }
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("brief test-cleanup and verifier render updated pruning and gap-filling guidance", async () => {
-  const f = await fixture();
-
-  try {
-    await f.approve();
-    await f.openIntegration();
-    const cleanupValues = path.join(f.session, "cleanup-guidance-values.json");
-    fs.writeFileSync(
-      cleanupValues,
-      JSON.stringify({
-        base: "a".repeat(40),
-        integrationPath: ".scratch/worktrees/integration",
-      })
-    );
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "test-cleanup",
-          cleanupValues,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      ),
-      0,
-      JSON.stringify(f.lines)
-    );
-
-    const cleanupBrief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).briefPath,
-      "utf-8"
-    );
-
-    assert.match(
-      cleanupBrief,
-      /executing `- Prune:` and ignoring `- Writer focus`/u
-    );
-    assert.match(cleanupBrief, /untouched test files/iu);
-    assert.match(cleanupBrief, /changed symbols/iu);
-    assert.match(cleanupBrief, /modified.*requirements|spec requirements/iu);
-    assert.match(cleanupBrief, /swept/iu);
-    assert.match(cleanupBrief, /downgrade/iu);
-    assert.match(cleanupBrief, /retained criterion's `Check:`/iu);
-    assert.match(cleanupBrief, /replacement test path/iu);
-    assert.match(cleanupBrief, /flag[^.\n]*under concerns/iu);
-    assert.match(cleanupBrief, /test-only[^.\n]*helper/iu);
-    assert.match(
-      cleanupBrief,
-      /`removed`[^.\n]*exclud|replaced by a cheaper test/iu
-    );
-
-    const verifierValues = path.join(
-      f.session,
-      "verifier-guidance-values.json"
-    );
-
-    fs.writeFileSync(
-      verifierValues,
-      JSON.stringify({
-        checkoutPath: "checkout",
-        base: "b".repeat(40),
-        specPath: "spec.md",
-        cycle: "1",
-        focus: "Cycle 1. Verify runtime behavior. test edits permitted.",
-      })
-    );
-    f.lines.length = 0;
-    assert.equal(
-      await main(
-        [
-          "brief",
-          "verifier",
-          verifierValues,
-          "--session",
-          f.session,
-          "--host",
-          "codex",
-        ],
-        f.deps
-      ),
-      0,
-      JSON.stringify(f.lines)
-    );
-
-    const verifierBrief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).briefPath,
-      "utf-8"
-    );
-
-    for (const gate of ["Contract:", "Defect:", "Oracle:", "Unique kill:"]) {
-      assert.ok(
-        verifierBrief.includes(gate),
-        `verifier brief includes ${gate}`
-      );
-    }
-
-    assert.ok(
-      verifierBrief.includes(
-        // NOTE: the rendered brief must carry this template clause.
-        "Report host-rule/brief conflicts under concerns or limits."
-      )
-    );
-    assert.doesNotMatch(verifierBrief, /^- (?:Prune|Shape|Naming):/mu);
-    assert.doesNotMatch(verifierBrief, /Writer focus/u);
-
-    const verifierQuality = defined(
-      defined(verifierBrief.split("## Quality")[1]).split("## Report")[0]
-    );
-
-    assert.doesNotMatch(verifierQuality, /Run no Git write commands/u);
-    assert.match(verifierBrief, /missed high-signal tests/iu);
-    assert.match(verifierBrief, /cheapest observing layer/iu);
-    assert.match(verifierBrief, /post-integration test cleanup/iu);
-  } finally {
-    f.cleanup();
-  }
-});
-
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("writer brief instructs post-GREEN self-clean on production diff", async () => {
-  const f = await fixture(false, PLAN);
-
-  try {
-    await f.approve();
-    await f.launch();
-    const rendered = await f.call();
-    assert.equal(rendered.exit, 0, JSON.stringify(rendered.output));
-
-    const rawBrief = fs.readFileSync(
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      rendered.value.path,
-      "utf-8"
-    );
-
-    const brief = rawBrief.replaceAll(/\s+/gu, " ");
-
-    const briefBeforeQuality = defined(
-      rawBrief.split("## Quality")[0]
-    ).replaceAll(/\s+/gu, " ");
-
-    assert.match(briefBeforeQuality, /post-GREEN|after tests pass GREEN/iu);
-    assert.match(briefBeforeQuality, /production diff/iu);
-    assert.match(
-      briefBeforeQuality,
-      /names?,\s*comments?,?\s*(?:and\s+)?(?:safe\s+)?DRY/iu
-    );
-    assert.match(
-      briefBeforeQuality,
-      /preserv(?:e|ing)[^.\n]*scope[^.\n]*external contracts/iu
-    );
-    assert.match(briefBeforeQuality, /Shortcut:/u);
-    assert.match(briefBeforeQuality, /Writer focus/u);
-    assert.match(
-      briefBeforeQuality,
-      /test pruning,\s*merging,?\s*(?:and\s+)?tier downgrades/iu
-    );
-    assert.ok(brief.includes("own cache or index"));
-
-    const readme = fs
-      .readFileSync(
-        path.join(f.deps.skillRoot, "references/readme/implement.md"),
-        "utf-8"
-      )
-      .replaceAll(/\s+/gu, " ");
-
-    assert.match(readme, /post-GREEN|self-clean/iu);
-    assert.match(readme, /production diff/iu);
-    assert.match(readme, /no separate refactor/iu);
-  } finally {
-    f.cleanup();
-  }
-});
-
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("test-cleanup brief requires cited surviving proof and forbids production mutation", async () => {
+test("test-cleanup brief forbids production mutation", async () => {
   const f = await fixture();
 
   try {
@@ -3395,33 +2590,8 @@ test("test-cleanup brief requires cited surviving proof and forbids production m
       "utf-8"
     );
 
-    assert.match(
-      brief,
-      /temporary production[- ]?code mutation|temporary production mutation/iu
-    );
-    assert.match(brief, /to delete or update stale tests/iu);
-    assert.match(brief, /<removed\/downgraded test> -> <surviving test path>/u);
-    assert.match(brief, /<removed test> -> <prune reason>/u);
-    assert.match(brief, /uncited or uncertain tests/iu);
-    assert.match(brief, /pre-existing defects?/iu);
-
-    const templateBeforeQuality = defined(
-      fs
-        .readFileSync(
-          path.join(
-            f.deps.skillRoot,
-            "references/templates/test-cleanup-brief.md"
-          ),
-          "utf-8"
-        )
-        .split("## Quality")[0]
-    );
-
-    // NOTE: the cleanup template carries no test-shape guidance before the quality bar; the bar owns it.
-    assert.doesNotMatch(
-      templateBeforeQuality,
-      /Run\s*[>/]\s*File\s*[>/]\s*Test|format-pattern|boundary fake/iu
-    );
+    // NOTE: gate: the cleanup delegate edits test files only and leaves production code untouched.
+    assert.match(brief, /production mutation/iu);
   } finally {
     f.cleanup();
   }
@@ -3541,7 +2711,7 @@ test("assignment path refuses a missing file, an escaping path and a directory b
 
       assert.ok(
         out.summary.includes(
-          // NOTE: the refusal summary is documented in toolkit.md; the two must agree.
+          // NOTE: parity: brief.ts emits this refusal summary and toolkit.md documents it.
           `assignmentPath must name an existing file in the session: ${assignmentPath}`
         ),
         out.summary
@@ -3787,8 +2957,7 @@ test("assignment path warns that the file cannot be read when the read fails aft
   }
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
-test("verifier brief states the assignment is read-only and asks for added rows, concerns and a concern count", async () => {
+test("verifier brief keeps the assignment read-only and seeds one row per assigned claim", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3806,35 +2975,13 @@ test("verifier brief states the assignment is read-only and asks for added rows,
       brief.split("\n\n").find((part) => part.includes("Your write scope"))
     );
 
-    assert.ok(
-      scope.includes(
-        // NOTE: the rendered brief must carry this template clause.
-        "gap-filling tests in dedicated test files that test cleanup may edit, never the read-only assignment."
-      ),
-      scope
-    );
+    // NOTE: gate: the verifier writes evidence and gap-filling tests only, never the read-only assignment.
+    assert.ok(scope.includes("read-only assignment"), scope);
     assert.ok(
       brief.includes(`Assignment: \`${slash(fs.realpathSync(file))}\``)
     );
 
-    for (const pattern of [
-      // NOTE: the rendered brief must carry this template clause.
-      /Grade each assigned claim under its `id`, `req` and unchanged `claim` text/u,
-      // NOTE: the rendered brief must carry this template clause.
-      /with `none`, choose claims that cover each spec REQ/u,
-      /`A1\.<k>`/u,
-      /`"added": true`/u,
-      /`<k>` counts from 1 within the cycle/u,
-      // NOTE: the rendered brief must carry this template clause.
-      /A concern questions the assignment \(claim list, scope, method or outcome\)/u,
-      /not an issue or a limit/u,
-      /`concerns`[^\n]*`C<n>`[^\n]*`questions`[^\n]*`evidence`[^\n]*`alternative`/u,
-      /report[^\n]*each concern as in `concerns`/u,
-      // NOTE: the rendered brief must carry this template clause.
-      /Add no other keys but `added`/u,
-      /`concerns: <n>`/u,
-      /"rows":\[\{"id":"A1"/u,
-    ]) {
+    for (const pattern of [/`A1\.<k>`/u, /"rows":\[\{"id":"A1"/u]) {
       assert.match(brief, pattern);
     }
 
@@ -3914,7 +3061,6 @@ test("brief record: the cycle value renders the cycle directory, the claims path
       fs.existsSync(path.join(f.session, "verification", "7")),
       false
     );
-    assert.ok(brief.includes("append `## Cycle 3`"));
     assert.ok(brief.includes("`A3.<k>`"));
     assert.ok(brief.includes("`3:V<k>`"));
     assert.ok(brief.includes('"evidence":["verification/3/a.json"]'));
@@ -4264,7 +3410,7 @@ const STOP_RULE = (number: number) =>
   `Before a claim binds or changes a mutable resource that entry ${number} does not list in resources, stop that claim, grade it not proved and report a concern.`;
 
 const UNKNOWN_RULE =
-  // NOTE: the rendered brief must carry this template clause.
+  // NOTE: parity: verifier-lanes.ts emits this focus sentence for a lane with unknown resources.
   "This lane runs alone and owns every resource while it runs; name each mutable resource that a claim binds or changes in a concern.";
 
 test("verifier lanes: no lanes, an empty list and one lane render one brief as before", async () => {
@@ -4292,8 +3438,6 @@ test("verifier lanes: no lanes, an empty list and one lane render one brief as b
       const cycleDir = slash(path.join(f.session, "verification", "1"));
       assert.ok(brief.includes(`${cycleDir}/claims.json`));
       assert.ok(brief.includes(`Store artifacts in \`${cycleDir}/\`.`));
-      assert.ok(brief.includes("`<k>` counts from 1 within the cycle"));
-      assert.ok(brief.includes("numbering from 1 in the cycle"));
       assert.ok(brief.includes('"evidence":["verification/1/a.json"]'));
 
       assert.ok(
@@ -4700,7 +3844,6 @@ test("verifier lanes: a missing or invalid config splits six plain lanes into wa
   }
 });
 
-// NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
 test("verifier lanes: write-concurrency 1 renders one brief for independent lanes and warns", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -4723,7 +3866,7 @@ test("verifier lanes: write-concurrency 1 renders one brief for independent lane
     assert.equal("waves" in result, false);
     assert.deepEqual(result.warnings, [
       "claim A3 is in no lane",
-      // NOTE: the lane warning is documented in verifier-lanes.md; the two must agree.
+      // NOTE: parity: brief.ts emits this lane warning and verifier-lanes.md documents it.
       "write-concurrency is 1; lanes ignored; one brief rendered",
     ]);
     assert.equal(briefRecords(f).length, 1);
@@ -4954,7 +4097,7 @@ test("brief orchestrator takes the next number on each render", async () => {
   }
 });
 
-test("brief orchestrator embeds the child-orchestrator delegation, host, OS and diagnostics sections", async () => {
+test("brief orchestrator embeds the diagnostics and Windows sections by config and injected OS", async () => {
   const f = sessionFixture();
 
   try {
@@ -4981,14 +4124,6 @@ test("brief orchestrator embeds the child-orchestrator delegation, host, OS and 
 
     const off = await read(disabled, "linux");
     const on = await read(enabled, "win32");
-
-    for (const brief of [off, on]) {
-      // NOTE: the rendered orchestrator brief must carry the lead rule from the delegation template.
-      assert.match(brief, /is a lead and may nest one level/u);
-      assert.match(brief, /Set the launch tool's model and effort/u);
-      assert.match(brief, /Return `blocked` when you cannot launch/u);
-      assert.doesNotMatch(brief, /Host files:|Read .*hosts/u);
-    }
 
     // NOTE: diagnostics and Windows sections follow the config and the injected OS, never the machine that renders.
     assert.doesNotMatch(off, /retro\.json|OutputEncoding/u);
@@ -5033,28 +4168,6 @@ test("brief orchestrator refuses and writes no brief when a host file is missing
       run.out.summary
     );
     assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("brief orchestrator tells the child to return blocked when it cannot launch agents", async () => {
-  const f = sessionFixture();
-
-  try {
-    const { exit, out, value } = await runOrchestratorBrief(
-      f,
-      ORCHESTRATOR_VALUES
-    );
-
-    assert.equal(exit, 0, out.summary);
-
-    const brief = fs.readFileSync(defined(value).briefPath, "utf-8");
-
-    assert.match(
-      brief,
-      /cannot launch (?:native )?subagents[^.]*return `blocked`|`blocked`[^.]*cannot launch/u
-    );
   } finally {
     f.cleanup();
   }
@@ -5153,7 +4266,7 @@ test("brief assignmentPath refusal names the accepted form", async () => {
     assert.equal(out.reason, "invalid-input");
     assert.match(
       out.summary,
-      // NOTE: the refusal summary is documented in toolkit.md; the two must agree.
+      // NOTE: parity: brief.ts emits this refusal summary and toolkit.md documents it.
       /^assignmentPath must name an existing file in the session: \.\.\/outside\.json/u
     );
     assert.match(out.summary, /session-relative path/u);

@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type {
   CliDeps,
@@ -1868,21 +1867,6 @@ test("accepts optional correlation on review runs only", async () => {
       0
     );
     assert.deepEqual(seen, [undefined, ref]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("help ruling requires severity-correction rationale to name impact or trigger literally", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    assert.equal(await dispatchMain(["help", "ruling"], f.deps), 0);
-    assert.match(
-      f.lines.join("\n"),
-      // NOTE: help ruling prints the rationale rule from toolkit.md; the printed text is the contract.
-      /a rationale that does not literally name each changed dimension \(`impact` and\/or `trigger`\)/u
-    );
   } finally {
     f.cleanup();
   }

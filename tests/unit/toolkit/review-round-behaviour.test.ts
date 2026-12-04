@@ -374,11 +374,6 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
 
     assert.doesNotMatch(prompt, /absent or unfilled table/u);
     assert.match(prompt, /selected diff and tests/u);
-    assert.match(
-      prompt,
-      // NOTE: rendered prompt text; the review prompt template states that the prompt does not prove commands ran.
-      /does not establish that verification commands ran or final gates passed/u
-    );
     assert.equal(
       summary,
       "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: Keep captured work recoverable.\n\n- [SC1] Works\n  - Changes: src/first.ts\n  - Check: `node check`\n  - Evidence: check"

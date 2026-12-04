@@ -183,7 +183,7 @@ test("fix-review-lite renders an accepted design fix and returns the design roun
   }
 });
 
-test("fix-review-lite brief: states the repository root, relative paths, readable paths, diff and reading bound", async () => {
+test("fix-review-lite brief: names the repository root, readable diff and artifact, and lists no round input", async () => {
   const f = await fixture();
 
   try {
@@ -196,7 +196,6 @@ test("fix-review-lite brief: states the repository root, relative paths, readabl
       text.includes(fs.realpathSync(f.root)),
       "repository root is named"
     );
-    assert.match(text, /relative paths? resolve against/iu);
     const diffPath = narrow(value?.["diffPath"], textCheck);
     assert.ok(text.includes(diffPath), "diff path is readable");
     assert.ok(!text.includes("round-1.input.md"), "round input is not listed");
@@ -204,14 +203,6 @@ test("fix-review-lite brief: states the repository root, relative paths, readabl
     assert.ok(
       text.includes(f.plan) || text.includes(path.basename(f.plan)),
       "artifact is readable"
-    );
-    assert.match(text, /## Reading bound/u);
-    // NOTE: the rendered brief must carry this template clause.
-    assert.match(text, /never read a withheld path, even as a search hit/u);
-    assert.match(
-      text,
-      // NOTE: the rendered brief must carry this template clause.
-      /against its finding's defect and governing requirement, not its proposed fix/u
     );
     assert.doesNotMatch(text, /\{\{\w+\}\}/u);
   } finally {
@@ -245,22 +236,6 @@ test("fix-review-lite brief: cites added-line references only and withholds noth
     assert.ok(text.includes("`skills/writer.ts:12-30`"));
     assert.ok(!text.includes("skills/context.ts"));
     assert.ok(!text.includes("skills/removed.ts"));
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("fix-review-lite brief: carries the quality-bar evidence line once and no host rule text", async () => {
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-    assert.equal(exit, 0);
-    assert.equal(text.match(/^- Evidence:/gmu)?.length, 1);
-    assert.ok(!text.includes("Host rule files"));
   } finally {
     f.cleanup();
   }
@@ -932,7 +907,6 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
       assert.ok(text.includes('":(exclude,literal)src/secrets.ts"'));
       assert.ok(text.includes('":(exclude,glob)weird?secret.txt"'));
       assert.ok(text.includes("`weird secret.txt`: sensitive"));
-      assert.match(text, /add `-w` before `-e`/u);
     } finally {
       f.cleanup();
     }
@@ -1700,37 +1674,8 @@ test("fix choice: the choice line follows the alternate lines and the whole defe
   }
 });
 
-test("shared bar: the objective states the alternative-fix and new-mechanism checks and five claim kinds", async () => {
-  const f = await fixture();
-
-  try {
-    await reviewed(f);
-    put(f, "skills/writer.ts");
-    gitStub(f, ["skills/writer.ts"]);
-    const { exit, text } = await brief(f);
-
-    assert.equal(exit, 0);
-    assert.match(
-      text,
-      // NOTE: the rendered brief must carry this template clause.
-      /For a fix choice of `alternative`, judge the applied fix against the fix bar below for every failing state the finding names\./u
-    );
-    assert.match(
-      text,
-      // NOTE: the rendered brief must carry this template clause.
-      /For each mechanism the diff adds, report an unhandled mechanism when the artifact violates the new-mechanism bar below\./u
-    );
-    assert.match(
-      text,
-      // NOTE: the rendered brief must carry this template clause.
-      /Report only false citations, contradictions, broken consumers, unmet requirement acceptance \(including an alternative fix that misses the fix bar\) and unhandled mechanisms, each as `\{kind, claim, citation\}`\./u
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
 test("shared bar: the brief carries the fix bar and new-mechanism lines byte-identical to the quality bar", async () => {
+  // NOTE: parity: fix-review-lite.ts copies these quality-bar lines into the brief and faults when one is missing (the next tests).
   const f = await fixture();
 
   try {

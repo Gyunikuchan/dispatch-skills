@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
   cpSync,
   mkdtempSync,
@@ -14,7 +13,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   assembleTemplate,
-  delegatePrompt,
   extractDocumentLayers,
   extractTemplate,
   fillTemplate,
@@ -64,7 +62,6 @@ function gcd(left: number, right: number) {
   return a;
 }
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 const SHARED_FAMILY_AUDIENCE = [
   ["intent", "code,plan,design,writer"],
   ["maintainability", "code,plan,design,writer"],
@@ -78,7 +75,6 @@ const SHARED_FAMILY_AUDIENCE = [
   ["usability", "code,plan,design,writer"],
 ] as const;
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 function sharedBarLines() {
   return [
     "## shared",
@@ -93,20 +89,17 @@ function sharedBarLines() {
     "<!-- for: code,plan,design -->",
     "- New-mechanism bar: mechanism bar.",
     "<!-- for: writer,cleanup,verifier -->",
-    // NOTE: fixture mirrors the shipped marker line the splitter parses.
-    "- Report host-rule/brief conflicts under concerns or limits.",
+    "- Writer clause: writer-side text.",
     "<!-- for: code,plan,design -->",
-    // NOTE: fixture mirrors the shipped marker line the splitter parses.
-    "- Exclude host-rule/brief conflicts from findings.",
+    "- Reviewer clause: reviewer-side text.",
     "<!-- for: code,plan,design,writer,cleanup -->",
     "- Maintainability: maintainability.",
     "<!-- for: writer,cleanup -->",
-    // NOTE: fixture mirrors the shipped marker line the splitter parses.
-    "- Run no Git write commands (add, stash, commit, checkout, reset, restore).",
+    "- Git rule: no writes.",
     "<!-- for: code,plan,design,writer -->",
     "- Reviewer and writer shared.",
     "<!-- for: code,plan,design,writer,cleanup -->",
-    // NOTE: fixture mirrors the shipped marker line the splitter parses.
+    // NOTE: parity: qualityCriteria swaps this exact link text (DOCUMENT_LAYERS_LINK in prompt.ts) for the inlined layers.
     "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
     "<!-- for: author -->",
     "- Author-only: never rendered.",
@@ -117,7 +110,6 @@ function sharedBarLines() {
   ];
 }
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 function testingBarLines() {
   return [
     "## testing",
@@ -547,7 +539,7 @@ const DECISION = {
 const DECISION_ROW =
   '- ceiling:plan-x.plan:4 — user decision: re-author: Keep the compact stdout line — quote: "approve"';
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
+// NOTE: parity: confirmationPrompt and the re-review prompt emit this sentence from prompts.ts.
 const CLOSED =
   "Listed user decisions are closed; re-raise one only with evidence that was not available when the user decided.";
 
@@ -676,28 +668,8 @@ test("fix bar: code, plan and design quality text carries both bar lines, and wr
   }
 });
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("assembles each review kind prompt; design reviewer prompt asks contracts to name input producers", () => {
+test("assembles each review kind prompt from frame, kind block and shared sections", () => {
   const frame = read(templates, "review-prompt.md");
-
-  const standardsRule =
-    "Report host-rule violations on changed lines or sections as `standards`; elsewhere, report them as `adjacent`.";
-
-  const specRouting =
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.";
-
-  const reuseCitation =
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "Anchor reuse findings on the new symbol and cite the existing equivalent as `path:L<line>` in `defect`";
-
-  const codeSpecCitation =
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "Anchor a code `spec` finding on the changed code line and cite `§ Spec: <heading>` in `defect`";
-
-  const inputProducerClause =
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "Each new contract names the existing code that produces each input it reads.";
 
   for (const kind of ["code", "design", "plan"] as const) {
     const { variables, template } = assembleTemplate(
@@ -713,48 +685,16 @@ test("assembles each review kind prompt; design reviewer prompt asks contracts t
       REVIEW_PROMPT_INPUTS[kind]
     );
 
-    assert.equal(
-      reviewPrompt(kind, reviewContext(kind)).includes(inputProducerClause),
-      kind === "design",
-      kind
-    );
-    assert.match(prompt, /Read the whole spec/u);
     assert.doesNotMatch(prompt, /\]\(quality-bar\.md/u, kind);
     assert.ok(
       prompt.includes(defined(REVIEW_PROMPT_INPUTS[kind]["Spec Hash"]))
     );
     assert.equal(
-      prompt.split(standardsRule).length - 1,
-      1,
-      `${kind}: standards rule`
-    );
-    assert.match(
-      prompt,
-      /A reviewer may run a host read tool that creates or updates only its own cache or index/u
-    );
-    assert.doesNotMatch(prompt, /A native reviewer/u);
-    assert.equal(
+      // NOTE: gate: reviewers edit no files and launch no subagents.
       prompt.split("Edit no files; launch no subagents.").length - 1,
       1,
       `${kind}: reviewer no-edit and subagent bar`
     );
-    assert.doesNotMatch(prompt, /delegation already permitted/u, kind);
-
-    if (kind === "code") {
-      const against = defined(
-        defined(
-          read(templates, "review-prompt-code.md").split(/^## against$/mu)[1]
-        ).split(/^## inspection$/mu)[0]
-      );
-
-      assert.ok(against.includes(reuseCitation));
-      assert.ok(against.includes(codeSpecCitation));
-      assert.ok(prompt.includes(reuseCitation));
-      assert.ok(prompt.includes(codeSpecCitation));
-    } else {
-      assert.ok(prompt.includes(specRouting), kind);
-      assert.match(prompt, /§ Spec: <heading>/u);
-    }
   }
 });
 
@@ -811,21 +751,13 @@ const familyBullets = (prompt: string) =>
     defined(match[1])
   );
 
-const linePositions = (prompt: string, marker: string) =>
+// Every line outside the family bullets keeps its position under rotation.
+const fixedSkeleton = (prompt: string) =>
   prompt
     .split("\n")
-    .flatMap((line, index) => (line.includes(marker) ? [index] : []));
+    .map((line) => (/^- \*\*[^*]+\*\* —/u.test(line) ? "<family>" : line));
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("review voices receive identical guidance in rotated axis order", () => {
-  const sharedFixedLines = [
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "Precedence: Applicable host rule files govern first.",
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "- Exclude host-rule/brief conflicts from findings.",
-    "- Altitude: check document layers (",
-  ];
-
   for (const kind of reviewKinds) {
     const base = reviewPrompt(kind, reviewContext(kind));
 
@@ -836,26 +768,6 @@ test("review voices receive identical guidance in rotated axis order", () => {
       .split("\n");
 
     assert.equal(tagsSection.length, 1, `${kind}: one Tags line`);
-
-    const fixedLines = [
-      ...sharedFixedLines,
-      ...(kind === "code" || kind === "plan"
-        ? [
-            // NOTE: the prompt builder embeds this shipped text verbatim.
-            "- Tooling: skip issues that configured linters, formatters, or type checkers enforce.",
-          ]
-        : []),
-      ...(kind === "plan"
-        ? [
-            // NOTE: the prompt builder embeds this shipped text verbatim.
-            "- Shared criteria: apply the shared section to proposed changes and touched interfaces at planning altitude; do not require written implementation.",
-          ]
-        : []),
-      ...(kind === "design" ? ["- Shared criteria:"] : []),
-      ...(kind === "plan" || kind === "design"
-        ? ["- Visuals, summaries, and callouts:"]
-        : []),
-    ];
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const familySections = qualitySections[
@@ -893,15 +805,11 @@ test("review voices receive identical guidance in rotated axis order", () => {
         `${kind}: line multiset at rotation ${rotation}`
       );
 
-      for (const marker of fixedLines) {
-        const positions = linePositions(base, marker);
-        assert.ok(positions.length, `${kind}: missing fixed line ${marker}`);
-        assert.deepEqual(
-          linePositions(prompt, marker),
-          positions,
-          `${kind}: fixed line ${marker}`
-        );
-      }
+      assert.deepEqual(
+        fixedSkeleton(prompt),
+        fixedSkeleton(base),
+        `${kind}: fixed lines at rotation ${rotation}`
+      );
 
       if (rotation === cycle) {
         assert.equal(prompt, base, `${kind}: wraparound`);
@@ -917,11 +825,6 @@ test("design prompt calibrates altitude, severity, and advisory Grounding leads"
     /^- Shared criteria: .*design altitude.*feasibility.*file-by-file plans/mu
   );
   assert.match(prompt, /a verifiable acceptance strategy/u);
-  assert.match(
-    prompt,
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    /Feasibility and architectural contract defects are `blocks`\.\s+Plan-level mechanics safely decidable during increment planning are out of altitude\./u
-  );
   assert.match(
     prompt,
     /Grounding leads:.*advisory.*binding .*REQ.*DEC.*invariant.*known dead ends/u
@@ -968,11 +871,6 @@ test("assembleTemplate binds slots and rejects mismatches", () => {
 
 // SECTION: Severity rubric
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-const CALIBRATION =
-  // NOTE: the prompt builder embeds this shipped text verbatim.
-  "In plan reviews, `blocks` means the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's own Check gates would surface deterministically during implementation, such as a fixture update or a test assertion, is `degrades`, not `blocks`.";
-
 const assembled = (kind: QualityConsumer) =>
   assembleTemplate(
     read(templates, "review-prompt.md"),
@@ -1006,14 +904,9 @@ test("all kinds share an identical severity rubric", () => {
     assert.doesNotMatch(reply, /"severity"/u, kind);
   }
 
-  assert.ok(flat("plan").includes(CALIBRATION));
-
   for (const kind of ["code", "design"] as const) {
     const template = assembled(kind);
-    assert.ok(
-      !template.includes("Check gates") && !template.includes("<<slot:"),
-      kind
-    );
+    assert.ok(!template.includes("<<slot:"), kind);
   }
 });
 
@@ -1022,59 +915,13 @@ test("all kinds share an identical severity rubric", () => {
 const flat = (kind: QualityConsumer) =>
   assembled(kind).replaceAll(/\s+/gu, " ");
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("review prompts: every kind grounds findings and reports a defective local convention once", () => {
-  for (const kind of ["code", "design", "plan"] as const) {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const text = flat(kind);
-
-    for (const rule of [
-      "Ground each finding in a concrete failure scenario, a host rule, a measurable cost, or a known vulnerability class.",
-      "Preference is not a finding; between technically equivalent approaches, the author's choice stands.",
-      "Simplicity findings name the cost removed: concepts, files, or code paths.",
-      "A pattern that matches established local convention is not a finding; when the convention itself is defective, report it once and name the other instances in `defect`.",
-    ]) {
-      assert.ok(text.includes(rule), `${kind}: ${rule}`);
-    }
-  }
-});
-
 const ruleText = (kind: QualityConsumer) =>
   qualityBar(read(templates, "quality-bar.md"), kind, 0, specStage).replaceAll(
     /\s+/gu,
     " "
   );
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("quality selection covers every consumer and includes each selected rule once", () => {
-  for (const kind of ["code", "plan", "design"] as const) {
-    assert.ok(
-      flat(kind).includes(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        "search the repository by name and behaviour for an existing equivalent"
-      )
-    );
-    assert.equal(
-      flat(kind).includes(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        "skip issues that configured linters, formatters, or type checkers enforce."
-      ),
-      kind !== "design"
-    );
-    assert.equal(
-      flat(kind).includes(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        "Anchor reuse findings on the new symbol and cite the existing equivalent as `path:L<line>` in `defect`"
-      ),
-      kind === "code"
-    );
-    assert.equal(
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      flat(kind).includes("Reuse searches do not count toward the target."),
-      kind === "code"
-    );
-  }
-
   for (const kind of ["code", "plan"] as const) {
     for (const term of [
       "N+1",
@@ -1120,7 +967,6 @@ test("quality selection covers every consumer and includes each selected rule on
 
 // SECTION: Quality bar and host-rule precedence
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("quality selection and audience filtering fail closed and hide tags", () => {
   const expected = {
     code: ["shared", "code", "testing"],
@@ -1226,7 +1072,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   );
 
   const noLayers = criteriaBar.replace(
-    // NOTE: fixture mirrors the shipped marker line the splitter parses.
+    // NOTE: parity: qualityCriteria swaps this exact link text (DOCUMENT_LAYERS_LINK in prompt.ts) for the inlined layers.
     "[document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.",
     "document layers missing."
   );
@@ -1245,8 +1091,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   }
 
   const dangling = criteriaBar.replace(
-    // NOTE: fixture mirrors the shipped marker line the splitter parses.
-    "<!-- for: writer,cleanup,verifier -->\n- Report host-rule/brief conflicts under concerns or limits.",
+    "<!-- for: writer,cleanup,verifier -->\n- Writer clause: writer-side text.",
     "<!-- for: writer,cleanup,verifier -->"
   );
 
@@ -1302,34 +1147,21 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   }
 
   const writer = qualityCriteria(bar, "writer", 0, specStage);
-  assert.ok(
-    writer.includes(
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      "Report host-rule/brief conflicts under concerns or limits."
-    ),
-    "writer report clause"
-  );
-  assert.ok(writer.includes("Run no Git write commands"), "writer git rule");
+  assert.ok(writer.includes("Writer clause"), "writer clause");
+  assert.ok(writer.includes("Git rule"), "writer git rule");
   assert.ok(writer.includes("Writer focus"), "writer focus");
-  assert.doesNotMatch(
-    writer,
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    /Exclude host-rule\/brief conflicts from findings\./u,
-    "writer no reviewer clause"
-  );
+  assert.doesNotMatch(writer, /Reviewer clause/u, "writer no reviewer clause");
   assert.doesNotMatch(writer, /^- Prune:/mu, "writer no prune");
 
   for (const consumer of ["code", "plan", "design"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage);
     assert.ok(
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      criteria.includes("Exclude host-rule/brief conflicts from findings."),
+      criteria.includes("Reviewer clause"),
       `${consumer} reviewer clause`
     );
     assert.doesNotMatch(
       criteria,
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      /Report host-rule\/brief conflicts under concerns or limits\./u,
+      /Writer clause/u,
       `${consumer} no writer clause`
     );
   }
@@ -1338,36 +1170,13 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     qualityCriteria(bar, "code", 0, specStage).includes("Prune:"),
     "code prune"
   );
-  assert.ok(
-    qualityCriteria(bar, "cleanup", 0, specStage).includes(
-      "Run no Git write commands"
-    ),
-    "cleanup git rule"
-  );
-  assert.ok(
-    qualityCriteria(bar, "cleanup", 0, specStage).includes("Prune:"),
-    "cleanup prune"
-  );
-  assert.ok(
-    qualityCriteria(bar, "cleanup", 0, specStage).includes(
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      "Report host-rule/brief conflicts under concerns or limits."
-    ),
-    "cleanup report clause"
-  );
+  const cleanup = qualityCriteria(bar, "cleanup", 0, specStage);
+  assert.ok(cleanup.includes("Git rule"), "cleanup git rule");
+  assert.ok(cleanup.includes("Prune:"), "cleanup prune");
+  assert.ok(cleanup.includes("Writer clause"), "cleanup writer clause");
   const verifier = qualityCriteria(bar, "verifier", 0, specStage);
-  assert.ok(
-    verifier.includes(
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      "Report host-rule/brief conflicts under concerns or limits."
-    ),
-    "verifier report clause"
-  );
-  assert.doesNotMatch(
-    verifier,
-    /Run no Git write commands/u,
-    "verifier no git rule"
-  );
+  assert.ok(verifier.includes("Writer clause"), "verifier writer clause");
+  assert.doesNotMatch(verifier, /Git rule/u, "verifier no git rule");
   assert.doesNotMatch(verifier, /Writer focus/u, "verifier no writer focus");
   assert.doesNotMatch(verifier, /^- Prune:/mu, "verifier no prune");
   assert.ok(
@@ -1385,12 +1194,12 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
   );
   assert.doesNotMatch(
     explorer,
-    /Report host-rule/u,
+    /Writer clause/u,
     "explorer drops writer clause"
   );
   assert.doesNotMatch(
     explorer,
-    /Exclude host-rule/u,
+    /Reviewer clause/u,
     "explorer drops reviewer clause"
   );
   const realBar = read(templates, "quality-bar.md");
@@ -1427,18 +1236,15 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     );
   }
 
-  assert.ok(
-    qualityCriteria(realBar, "writer", 0, specStage).includes(
-      "Run no Git write commands"
-    ),
-    "real writer git"
-  );
-  assert.ok(
-    qualityCriteria(realBar, "cleanup", 0, specStage).includes(
-      "Run no Git write commands"
-    ),
-    "real cleanup git"
-  );
+  for (const consumer of ["writer", "cleanup"] as const) {
+    assert.ok(
+      // NOTE: gate: writing consumers run no Git write commands.
+      qualityCriteria(realBar, consumer, 0, specStage).includes(
+        "Run no Git write commands"
+      ),
+      `real ${consumer} git`
+    );
+  }
 });
 
 const qualityConsumers = Object.keys(qualitySections).map(rawConsumer);
@@ -1609,8 +1415,7 @@ test("security rule: code and writer hold one OWASP/CWE-only bullet, plan and de
   }
 });
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("utility quality slices keep exactly their audience keep-lists and the explorer slice stays byte-stable", () => {
+test("utility quality slices keep exactly their audience keep-lists", () => {
   const bar = read(templates, "quality-bar.md");
 
   const slice = (consumer: QualityConsumer) =>
@@ -1619,8 +1424,7 @@ test("utility quality slices keep exactly their audience keep-lists and the expl
   const keptByBoth = [
     "- Host rule files:",
     "- Precedence:",
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "- Report host-rule/brief conflicts under concerns or limits.",
+    "- Report host-rule/brief conflicts",
     "- Evidence:",
     "- **correctness** —",
     "- **testing** —",
@@ -1669,62 +1473,6 @@ test("utility quality slices keep exactly their audience keep-lists and the expl
       );
     }
   }
-
-  // The explorer slice bytes and digest at 07909ac8, less the 341 B of fix and new-mechanism bars.
-  const explorer = qualityBar(bar, "explorer", 0, specStage);
-  assert.equal(Buffer.byteLength(explorer), 998);
-
-  assert.equal(
-    createHash("sha256").update(explorer).digest("hex"),
-    "aab497b2b3a1fe09559c7e0f238ecf0edb982b91afd1e0cb387825344ca27310"
-  );
-});
-
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("review prompts: host rules take precedence over dispatch defaults in every kind", () => {
-  const bar = read(templates, "quality-bar.md");
-
-  const discoveryRule =
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    "before judging or editing, find every file that sets conventions for in-scope paths";
-
-  for (const kind of ["code", "design", "plan"] as const) {
-    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const text = flat(kind);
-    assert.equal(
-      text.split("Applicable host rule files govern first.").length,
-      2,
-      kind
-    );
-    assert.equal(
-      text.split(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        "This bar supplements host rules where they are silent and yields where they conflict."
-      ).length,
-      2,
-      kind
-    );
-    assert.equal(
-      text.split(discoveryRule).length - 1,
-      1,
-      `${kind}: host-rule discovery`
-    );
-  }
-
-  assert.equal(
-    qualityCriteria(bar, "writer", 0, specStage).split(discoveryRule).length -
-      1,
-    1,
-    "writer: host-rule discovery"
-  );
-
-  const inspection = defined(
-    defined(
-      read(templates, "review-prompt.md").split(/^### Inspection\s*$/mu)[1]
-    ).split(/^### /mu)[0]
-  );
-
-  assert.doesNotMatch(inspection, /AGENTS\.md/u);
 });
 
 // SECTION: Durable test bar and plan-free naming
@@ -1755,7 +1503,6 @@ test("quality selection keeps artifact finding loci in review kind blocks", () =
   }
 });
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("plan authors and reviewers share the binding decision standard", () => {
   const bar = read(templates, "quality-bar.md");
 
@@ -1815,271 +1562,30 @@ test("plan authors and reviewers share the binding decision standard", () => {
   );
 });
 
-// SECTION: Computed turn target and context map
-
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("writer quality criteria omit prune directive while code and plan keep it", () => {
-  const bar = read(templates, "quality-bar.md");
-  const cleanup = read(templates, "test-cleanup-brief.md");
-  const writer = qualityCriteria(bar, "writer", 0, specStage);
-
-  for (const gate of ["Contract:", "Defect:", "Oracle:", "Unique kill:"]) {
-    assert.ok(writer.includes(gate), `writer: ${gate}`);
-  }
-
-  assert.ok(writer.includes("Shape:"), "writer: Shape");
-  assert.ok(writer.includes("Naming:"), "writer: Naming");
-  assert.ok(writer.includes("Writer focus"), "writer: Writer focus");
-  assert.match(writer, /free reign/iu, "writer: explicit free reign");
-  assert.match(
-    writer,
-    /defer[^.\n]*pruning[^.\n]*downgrades/iu,
-    "writer: defers pruning/downgrades to cleanup"
-  );
-  const writerBeforeFocus = defined(writer.split("- Writer focus")[0]);
-
-  const writerTestingLead = defined(
-    writerBeforeFocus.split("- **testing** —")[1]
-  );
-
-  assert.doesNotMatch(
-    writerTestingLead,
-    /Retain a regression-spec test only|default-delete|downgrade/iu,
-    "writer untagged testing has no retain/prune/downgrade mandate"
-  );
-  assert.doesNotMatch(writer, /^- Prune:/mu);
-  assert.doesNotMatch(writer, /disposable/u);
-
-  const verifier = qualityCriteria(bar, "verifier", 0, specStage);
-
-  for (const gate of ["Contract:", "Defect:", "Oracle:", "Unique kill:"]) {
-    assert.ok(verifier.includes(gate), `verifier: ${gate}`);
-  }
-
-  assert.doesNotMatch(verifier, /^- Shape:/mu, "verifier omits Shape");
-  assert.doesNotMatch(verifier, /^- Naming:/mu, "verifier omits Naming");
-  assert.ok(
-    verifier.includes(
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      "Report host-rule/brief conflicts under concerns or limits."
-    ),
-    "verifier: conflicts under concerns or limits"
-  );
-  assert.doesNotMatch(verifier, /^- Prune:/mu, "verifier omits Prune");
-  assert.doesNotMatch(verifier, /Writer focus/u, "verifier omits Writer focus");
-  assert.doesNotMatch(
-    verifier,
-    /Run no Git write commands/u,
-    "verifier omits non-verifier Git-write bullet"
-  );
-  assert.doesNotMatch(
-    verifier,
-    /Altitude|document layers/u,
-    "verifier omits Altitude"
-  );
-
-  for (const consumer of [
-    "code",
-    "plan",
-    "design",
-    "writer",
-    "cleanup",
-  ] as const) {
-    assert.match(
-      qualityCriteria(bar, consumer, 0, specStage),
-      /^- Altitude: check document layers \(/mu,
-      `${consumer}: Altitude`
-    );
-  }
-
-  for (const consumer of ["code", "plan", "cleanup"] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage);
-    assert.match(criteria, /^- Prune:/mu, `${consumer}: Prune`);
-    assert.doesNotMatch(criteria, /Writer focus/u, `${consumer}: Writer focus`);
-
-    const pruneLine = defined(
-      criteria.split("\n").find((line) => line.startsWith("- Prune:"))
-    );
-
-    for (const pattern of [
-      /default-delete|default to deleting/iu,
-      /downgrade/iu,
-      /over-tiered/iu,
-      /undocumented external contract/iu,
-      /the past/iu,
-      /nothing/iu,
-      /the implementation/iu,
-      /straight-line|lightly-branching/iu,
-      /nested control flow/iu,
-      /compound boolean/iu,
-      /regex/iu,
-      /parser/iu,
-      /formula/iu,
-      /simplicity-floor/iu,
-      /cheapest|lowest/iu,
-      /test-only.*helper/iu,
-      /code review/iu,
-    ]) {
-      assert.match(pruneLine, pattern, `${consumer} Prune missing ${pattern}`);
-    }
-  }
-
-  for (const forbidden of ["cccc", "prune-tests", "caldoai"]) {
-    assert.ok(
-      !bar.toLowerCase().includes(forbidden),
-      `quality-bar omits ${forbidden}`
-    );
-  }
-
-  assert.match(cleanup, /executing `- Prune:` and ignoring `- Writer focus`/u);
-});
-
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("code and writer receive naming, comments, and safe DRY rules", () => {
+test("quality bullets reach only their audience: labels sliced per consumer on the real bar", () => {
   const bar = read(templates, "quality-bar.md");
 
-  for (const consumer of ["code", "writer"] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage);
+  const audience = {
+    "- Prune:": ["code", "plan", "cleanup"],
+    "- Shape:": ["code", "plan", "writer", "cleanup"],
+    "- Writer focus": ["writer"],
+    "- Naming & comments:": ["code", "writer"],
+    "- Safe DRY:": ["code", "writer"],
+    "- Altitude:": ["code", "plan", "design", "writer", "cleanup"],
+  } as const;
 
-    const namingLine = defined(
-      criteria
-        .split("\n")
-        .find((line) => line.startsWith("- Naming & comments:"))
-    );
+  for (const consumer of qualityConsumers) {
+    const lines = qualityCriteria(bar, consumer, 0, specStage).split("\n");
 
-    const safeDryLine = defined(
-      criteria.split("\n").find((line) => line.startsWith("- Safe DRY:"))
-    );
+    for (const [label, readers] of Object.entries(audience)) {
+      const expected: readonly string[] = readers;
 
-    for (const pattern of [
-      /one concept/iu,
-      /domain meaning with units\/qualifiers/iu,
-      /filler.*data.*info.*manager.*helper.*util.*temp/iu,
-      /numeric suffix/iu,
-      /rename for meaning.*taste/iu,
-      /external contracts/iu,
-      /glossar/iu,
-      /rationale or .*external facts/iu,
-      /lift .*facts into names/iu,
-      /narrating.*section-label.*dead-code/iu,
-      /\/\/ SECTION:/u,
-      /TODO:.*FIXME:/u,
-      /linter\/doc directives/iu,
-    ]) {
-      assert.match(
-        namingLine,
-        pattern,
-        `${consumer}: naming missing ${pattern}`
+      assert.equal(
+        lines.some((line) => line.startsWith(label)),
+        expected.includes(consumer),
+        `${consumer}: ${label}`
       );
     }
-
-    for (const pattern of [
-      /intent.*not text/iu,
-      /pass-through wrappers/iu,
-      /`utils`\/`helpers`/iu,
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      /five axes—boundaries\/rounding\/units,\s*empty\/null\/invalid inputs,\s*timezone\/locale\/text,\s*errors,\s*and side-effect ordering\/logging/iu,
-      /call-site nuances before migrating callers/iu,
-      /leave copies separate and report/iu,
-      /coincidental/iu,
-      />2–3 options/iu,
-      /money.*auth\/permissions.*migrations.*concurrency\/locking/iu,
-    ]) {
-      assert.match(
-        safeDryLine,
-        pattern,
-        `${consumer}: safe DRY missing ${pattern}`
-      );
-    }
-  }
-
-  for (const consumer of [
-    "plan",
-    "design",
-    "verifier",
-    "explorer",
-    "cleanup",
-  ] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage);
-    assert.doesNotMatch(
-      criteria,
-      /^- Naming & comments:/mu,
-      `${consumer}: omits naming`
-    );
-    assert.doesNotMatch(
-      criteria,
-      /^- Safe DRY:/mu,
-      `${consumer}: omits safe DRY`
-    );
-  }
-});
-
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("testing consumers receive stack-neutral test design and setup amortization rules", () => {
-  const bar = read(templates, "quality-bar.md");
-
-  for (const consumer of ["code", "writer", "plan", "cleanup"] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage);
-
-    const shapeLine = defined(
-      criteria.split("\n").find((line) => line.startsWith("- Shape:"))
-    );
-
-    for (const pattern of [
-      /fastest-first ladder/iu,
-      /pure logic.*unit\/service.*integration\/route\/component.*end-to-end\/browser/iu,
-      /typed boundary fakes/iu,
-      /contract\/round-trip/iu,
-      /state over .*call counts/iu,
-      /exact literal values/iu,
-      /format-pattern assertions over type-only matchers/iu,
-      // NOTE: the prompt builder embeds this shipped text verbatim.
-      /amortize expensive setup at the highest viable level/iu,
-      /Run > File > Test/u,
-      /never add a browser\/E2E harness/iu,
-    ]) {
-      assert.match(shapeLine, pattern, `${consumer} Shape missing ${pattern}`);
-    }
-
-    assert.doesNotMatch(
-      shapeLine,
-      /\b(?:vitest|playwright|pnpm)\b/iu,
-      `${consumer}: stack-neutral`
-    );
-  }
-
-  for (const consumer of ["code", "plan", "cleanup"] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage);
-
-    const pruneLine = defined(
-      criteria.split("\n").find((line) => line.startsWith("- Prune:"))
-    );
-
-    assert.match(
-      pruneLine,
-      /key-shape-only without values/iu,
-      `${consumer}: prune oracle precision`
-    );
-    assert.match(
-      pruneLine,
-      /cheapest layer/iu,
-      `${consumer}: prune cheapest layer`
-    );
-  }
-
-  for (const consumer of ["design", "explorer"] as const) {
-    const criteria = qualityCriteria(bar, consumer, 0, specStage);
-    assert.doesNotMatch(criteria, /Run > File > Test/u, `${consumer}: no Run`);
-    assert.doesNotMatch(
-      criteria,
-      /typed boundary fakes/iu,
-      `${consumer}: no boundary fakes`
-    );
-    assert.doesNotMatch(
-      criteria,
-      /browser\/E2E harness/iu,
-      `${consumer}: no E2E harness`
-    );
   }
 });
 
@@ -2147,34 +1653,22 @@ test("reviewPrompt renders MUST rejection confirmation instructions only when re
   }
 });
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
 test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filters reviewer rules", () => {
   const bar = read(templates, "quality-bar.md");
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const specStage = read(templates, "../spec-stage.md");
   const layers = extractDocumentLayers(specStage);
-  assert.ok(layers.startsWith("Spec owns intent"), "layers paragraph");
-  assert.ok(
-    // NOTE: the prompt builder embeds this shipped text verbatim.
-    layers.includes("Cite upstream IDs instead of restating their layer."),
-    "layers tail"
-  );
-  const modified = specStage.replace("Spec owns intent", "Spec owns purpose");
-  assert.ok(
-    extractDocumentLayers(modified).startsWith("Spec owns purpose"),
+  assert.ok(layers.length > 0, "layers paragraph");
+
+  assert.equal(
+    extractDocumentLayers(stageWith("Alpha purpose.")),
+    "Alpha purpose.",
     "reflects input without hardcoded fallback"
   );
 
-  const dollar = specStage.replace(
-    "Spec owns intent",
-    () => "Spec owns intent ($&, $', $$)"
-  );
-
+  const dollar = stageWith("Lead ($&, $', $$).");
   const dollarLayers = extractDocumentLayers(dollar);
-  assert.ok(
-    dollarLayers.includes("Spec owns intent ($&, $', $$)"),
-    "layers keep $ tokens"
-  );
+  assert.equal(dollarLayers, "Lead ($&, $', $$).", "layers keep $ tokens");
   assert.ok(
     qualityCriteria(bar, "code", 0, dollar).includes(
       `document layers (${dollarLayers})`
@@ -2203,36 +1697,10 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
       /Treat settled DECs, non-goals, and prior accepted or rejected rulings/u,
       `${kind}: no settled-ruling text`
     );
-
-    if (kind === "code") {
-      assert.ok(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        criteria.includes("Exclude host-rule/brief conflicts from findings."),
-        "code reviewer filter"
-      );
-      assert.doesNotMatch(
-        criteria,
-        /Writers report host-rule\/brief conflicts/u,
-        "code no writer clause"
-      );
-    } else {
-      assert.ok(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        criteria.includes("Exclude host-rule/brief conflicts from findings."),
-        `${kind}: reviewer filter`
-      );
-    }
   }
 
   {
     const writer = qualityCriteria(bar, "writer", 0, specStage);
-    assert.ok(
-      writer.includes(
-        // NOTE: the prompt builder embeds this shipped text verbatim.
-        "Report host-rule/brief conflicts under concerns or limits."
-      ),
-      "writer filter"
-    );
     assert.ok(
       writer.includes(`document layers (${layers})`),
       "writer inlined layers"
@@ -2296,8 +1764,43 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
   }
 });
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-test("reviewPrompt renders round-conditional blocks once and narrows the settled sentence", () => {
+const frameMarkdown = read(templates, "review-prompt.md");
+
+const REREVIEW_BLOCK = extractTemplate(
+  frameMarkdown,
+  "Re-review template"
+).template;
+
+const PREREGISTER_BLOCK = extractTemplate(
+  frameMarkdown,
+  "Pre-registration template"
+).template;
+
+const occurrences = (haystack: string, part: string) =>
+  haystack.split(part).length - 1;
+
+const stageWith = (body: string) =>
+  `## Readers and document layers
+
+${body}
+
+## Next
+`;
+
+test("reviewPrompt renders round-conditional blocks once", () => {
+  const settled = [
+    {
+      id: "R1-F001",
+      locus: "§ Work",
+      defect: "Defect text",
+      ruling: "accepted",
+      reason: "Fixed",
+    },
+  ];
+
+  const narrowedScope =
+    "Re-review round 2 (narrowed) — changed: New work; comparison: a..b";
+
   for (const kind of reviewKinds) {
     const first = reviewPrompt(kind, {
       ...reviewContext(kind),
@@ -2305,11 +1808,7 @@ test("reviewPrompt renders round-conditional blocks once and narrows the settled
       scope: "Full review",
     });
 
-    assert.doesNotMatch(
-      first,
-      /On re-review,/u,
-      `${kind} round 1: no re-review`
-    );
+    assert.equal(occurrences(first, REREVIEW_BLOCK), 0, `${kind} round 1`);
     assert.doesNotMatch(
       first,
       /Settled in earlier rounds/u,
@@ -2319,12 +1818,11 @@ test("reviewPrompt renders round-conditional blocks once and narrows the settled
     const narrowed = reviewPrompt(kind, {
       ...reviewContext(kind),
       round: 2,
-      scope:
-        "Re-review round 2 (narrowed) — changed: New work; comparison: a..b",
+      scope: narrowedScope,
     });
 
     assert.equal(
-      narrowed.split("On re-review,").length - 1,
+      occurrences(narrowed, REREVIEW_BLOCK),
       1,
       `${kind} round 2 narrowed: single re-review block`
     );
@@ -2341,98 +1839,39 @@ test("reviewPrompt renders round-conditional blocks once and narrows the settled
     });
 
     assert.equal(
-      rerun.split("On re-review,").length - 1,
+      occurrences(rerun, REREVIEW_BLOCK),
       1,
       `${kind} round 2 rerun: single re-review block`
     );
-    assert.doesNotMatch(
-      rerun,
-      /Read the full review history/u,
-      `${kind} rerun: no external log instruction`
-    );
 
     const withSettled = reviewPrompt(kind, {
       ...reviewContext(kind),
       round: 1,
       scope: "Full review",
-      settled: [
-        {
-          id: "R1-F001",
-          locus: "§ Work",
-          defect: "Defect text",
-          ruling: "accepted",
-          reason: "Fixed",
-        },
-      ],
+      settled,
     });
 
     assert.equal(
-      withSettled.split("On re-review,").length - 1,
+      occurrences(withSettled, REREVIEW_BLOCK),
       1,
       `${kind} round 1 with settled: single re-review block`
     );
-  }
 
-  const marker =
-    "Before you open the artifact under review or the context map,";
-
-  for (const kind of reviewKinds) {
-    const first = reviewPrompt(kind, {
-      ...reviewContext(kind),
-      round: 1,
-      scope: "Full review",
-    });
-
+    // Pre-registration runs for the first round of plan and design reviews only.
     assert.equal(
-      first.split(marker).length - 1,
+      occurrences(first, PREREGISTER_BLOCK),
       kind === "code" ? 0 : 1,
       `${kind} round 1`
     );
-
-    const round2 = reviewPrompt(kind, {
-      ...reviewContext(kind),
-      round: 2,
-      scope:
-        "Re-review round 2 (narrowed) — changed: New work; comparison: a..b",
-    });
-
-    assert.equal(round2.split(marker).length - 1, 0, `${kind} round 2`);
-
-    const withSettled = reviewPrompt(kind, {
-      ...reviewContext(kind),
-      round: 1,
-      scope: "Full review",
-      settled: [
-        {
-          id: "R1-F001",
-          locus: "§ Work",
-          defect: "Defect text",
-          ruling: "accepted",
-          reason: "Fixed",
-        },
-      ],
-    });
-
     assert.equal(
-      withSettled.split(marker).length - 1,
+      occurrences(narrowed, PREREGISTER_BLOCK),
+      0,
+      `${kind} round 2`
+    );
+    assert.equal(
+      occurrences(withSettled, PREREGISTER_BLOCK),
       0,
       `${kind} round 1 with settled`
-    );
-  }
-
-  const settledSentence =
-    "The governing spec's Decisions and Non-goals, and decisions recorded in an approved governing design or plan other than the artifact under review, are settled:";
-
-  for (const kind of reviewKinds) {
-    const prompt = reviewPrompt(kind, {
-      ...reviewContext(kind),
-      round: 1,
-      scope: "Full review",
-    });
-
-    assert.ok(
-      prompt.includes(settledSentence),
-      `${kind}: narrowed settled sentence`
     );
   }
 });
@@ -2470,34 +1909,24 @@ const ACCEPTED_ROW = {
   reason: "Fixed",
 } as const;
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
-const VOLATILE_MARKERS = [
-  "### Context",
-  "Before you open the artifact under review or the context map,",
-  "On re-review, treat",
-];
-
 const slotNames = (markdown: string) =>
   [...markdown.matchAll(/\{\{(?<g1>\w+)\}\}/gu)]
     .map((match) => defined(match[1]))
     .toSorted((left, right) => left.localeCompare(right));
 
-/** Text before the first per-round field of a rendered review prompt, without its trailing blank line. */
-const staticBlockOf = (prompt: string) =>
-  prompt
-    .slice(
-      0,
-      Math.min(
-        ...VOLATILE_MARKERS.flatMap((marker) => {
-          const index = prompt.indexOf(marker);
+/** Text through the kind block's `## closing` section: the last static section of a rendered review prompt. */
+const staticBlockOf = (prompt: string, kind: (typeof reviewKinds)[number]) => {
+  const closing = defined(
+    defined(
+      read(templates, `review-prompt-${kind}.md`).split(/^## closing$/mu)[1]
+    ).trim()
+  );
 
-          return index === -1 ? [] : [index];
-        })
-      )
-    )
-    .trimEnd();
+  assert.equal(occurrences(prompt, closing), 1, `${kind}: one closing`);
 
-// NOTE: the builder embeds shipped quality-bar and review-prompt sentences verbatim; the assertions guard that each reaches the intended reviewer or writer prompt.
+  return prompt.slice(0, prompt.indexOf(closing) + closing.length);
+};
+
 test("review prompts: static before volatile — every static line precedes the first per-round field and repeats across rounds", () => {
   for (const kind of reviewKinds) {
     const first = reviewPrompt(kind, {
@@ -2514,8 +1943,12 @@ test("review prompts: static before volatile — every static line precedes the 
       interRound: { diff: "a..b", accepted: [{ id: "R1-F001", locus: "§ W" }] },
     });
 
-    const staticFirst = staticBlockOf(first);
-    assert.equal(staticBlockOf(second), staticFirst, `${kind}: static block`);
+    const staticFirst = staticBlockOf(first, kind);
+    assert.equal(
+      staticBlockOf(second, kind),
+      staticFirst,
+      `${kind}: static block`
+    );
 
     for (const heading of [
       "### Review against",
@@ -2527,17 +1960,6 @@ test("review prompts: static before volatile — every static line precedes the 
     ]) {
       assert.ok(staticFirst.includes(heading), `${kind}: ${heading} is static`);
     }
-
-    const closing = defined(
-      defined(
-        read(templates, `review-prompt-${kind}.md`).split(/^## closing$/mu)[1]
-      ).trim()
-    );
-
-    assert.ok(
-      staticFirst.endsWith(closing),
-      `${kind}: closing ends the static block`
-    );
 
     for (const field of [
       "Spec Path:",
@@ -2551,7 +1973,7 @@ test("review prompts: static before volatile — every static line precedes the 
     }
 
     const order = [
-      "On re-review, treat",
+      REREVIEW_BLOCK,
       "### Context",
       "\n### Settled in earlier rounds\n",
       "\n### Since the previous round\n",
@@ -2565,7 +1987,7 @@ test("review prompts: static before volatile — every static line precedes the 
     );
     assert.ok(!order.includes(-1), `${kind}: every volatile block renders`);
     assert.ok(
-      staticBlockOf(first).length < first.indexOf("### Context"),
+      staticFirst.length < first.indexOf("### Context"),
       `${kind}: Context follows the static block`
     );
   }
@@ -2577,9 +1999,9 @@ test("review prompts: static before volatile — every static line precedes the 
   });
 
   assert.ok(
-    preregister.indexOf("Before you open the artifact under review") >
-      defined(preregister.split("### Reply")[0]).length &&
-      preregister.indexOf("Before you open the artifact under review") <
+    preregister.indexOf(PREREGISTER_BLOCK) >=
+      staticBlockOf(preregister, "plan").length &&
+      preregister.indexOf(PREREGISTER_BLOCK) <
         preregister.indexOf("### Context"),
     "pre-registration sits between the static block and Context"
   );
@@ -2656,12 +2078,19 @@ test("packet: a confirmation prompt is byte-identical with and without it", () =
 
 test("review prompts: static before volatile — quality rotation differs across voices while tag parity holds", () => {
   for (const kind of reviewKinds) {
-    const base = staticBlockOf(reviewPrompt(kind, reviewContext(kind, 0)));
-    const next = staticBlockOf(reviewPrompt(kind, reviewContext(kind, 1)));
+    const base = staticBlockOf(
+      reviewPrompt(kind, reviewContext(kind, 0)),
+      kind
+    );
+
+    const next = staticBlockOf(
+      reviewPrompt(kind, reviewContext(kind, 1)),
+      kind
+    );
 
     assert.notEqual(next, base, `${kind}: rotation changes the static block`);
     assert.equal(
-      staticBlockOf(reviewPrompt(kind, reviewContext(kind, 1))),
+      staticBlockOf(reviewPrompt(kind, reviewContext(kind, 1)), kind),
       next,
       `${kind}: a fixed voice repeats its static block`
     );
@@ -2720,7 +2149,7 @@ test("fix-review-lite static: the brief template puts static sections before per
   );
 });
 
-test("plan and design context map renders locator wording with own-search instruction", () => {
+test("plan and design review prompts list the context map path", () => {
   for (const kind of ["plan", "design"] as const) {
     const prompt = reviewPrompt(kind, {
       ...reviewContext(kind),
@@ -2729,9 +2158,7 @@ test("plan and design context map renders locator wording with own-search instru
     });
 
     assert.ok(
-      prompt.includes(
-        "- Context Map: .scratch/session/context-map.md — pre-change locator, not a completeness claim: verify claims at source, and run your own consumer and caller search for each contract the artifact changes."
-      ),
+      prompt.includes("- Context Map: .scratch/session/context-map.md"),
       kind
     );
   }
@@ -2766,26 +2193,4 @@ test("reviewPrompt throws when rendered families diverge from REVIEW_TAGS_BY_KIN
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test("delegatePrompt includes deadline and wrap-up stop-tool-calls guidance", () => {
-  const prompt = delegatePrompt("Why?", "Context");
-  assert.ok(
-    prompt.includes("[DEADLINE]"),
-    "delegatePrompt must reference [DEADLINE]"
-  );
-  assert.ok(
-    prompt.includes("stop tool calls"),
-    "delegatePrompt must instruct stopping tool calls on wrap-up"
-  );
-});
-
-test("delegatePrompt states one no-edit and no-subagent line and no mode rule", () => {
-  const prompt = delegatePrompt("Why?", "Context");
-
-  assert.equal(
-    prompt.split("edit no files and launch no subagents").length - 1,
-    1
-  );
-  assert.doesNotMatch(prompt, /read-only/iu);
 });

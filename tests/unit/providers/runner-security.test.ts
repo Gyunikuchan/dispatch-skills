@@ -795,7 +795,7 @@ test("relocated worktree word patterns stay denied", () => {
 
 test("safety prompt states session exemption", async () => {
   const session = "/sessions/20261101T0000Z-prose-token-diet";
-  // NOTE: the safety prompt states the session exemption the providers doc describes; both must agree.
+  // NOTE: parity: formatSafetyPrompt in providers/runner.ts emits this exemption line that providers.md describes.
   const line = `[SESSION ARTIFACTS]: a file under ${session} whose resolved path is also under ${session} is exempt from the whole basename words token, secret, and secrets, except a file under ${session}/.state/worktrees; every other denied pattern applies; if the path cannot be resolved, no exemption applies.`;
   const prompt = formatSafetyPrompt("Review it", { sessionRoot: session });
   assert.ok(prompt.includes(line), prompt);

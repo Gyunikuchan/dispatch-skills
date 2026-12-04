@@ -116,7 +116,7 @@ test("lint run arity refusal names usage", async () => {
   assert.equal(output.reason, "invalid-input");
   assert.match(
     output.summary,
-    // NOTE: the doc states the text or format that code emits; the two must agree.
+    // NOTE: parity: the lint run contract in contracts.ts emits this usage line that toolkit.md prints.
     /lint run <artifact> --session <session> \[--edit <fields\.json\|-> \| --json <json>\]/u
   );
 });
