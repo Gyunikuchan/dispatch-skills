@@ -41,11 +41,11 @@ Handle `native-pending` under [native slots](references/providers.md#native-slot
 
 Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspection, `focus` bullets, small map corrections, remaining small integration fixes, standalone review fixes and small inline reads or edits—on the orchestrator; offload remaining work by capability tier, bounded by role.
 
-| Tier | Config | Scaling | Principle & examples |
-| --- | --- | --- | --- |
-| Utility | [utility](references/toolkit.md#doctor-run) | Fixed per host + `context-limit` | Cheapest hardworking grunt work: heavy reading/grounding, triage, verification, test cleanup, mechanical edits |
-| Coding | `coding` | Level-scaled | Capable coding offload: plan tasks, substantive code or prose edits, non-mechanical fixes |
-| Reasoning | `reasoning` | Level-scaled | Strongest judgment and diversity: independent reviews, delegated analysis (`review run` / `delegate run`) |
+| Tier | Config | Scaling | Cost | Principle & examples |
+| --- | --- | --- | --- | --- |
+| Utility | [utility](references/toolkit.md#doctor-run) | Fixed per host + `context-limit` | $ | Grunt work: heavy reading/grounding, triage, verification, test cleanup, mechanical edits |
+| Coding | `coding` | Level-scaled | $$ | Capable coding offload: plan tasks, substantive code or prose edits, non-mechanical fixes |
+| Reasoning | `reasoning` | Level-scaled | $$$ | Strongest judgment and diversity: independent reviews, delegated analysis (`review run` / `delegate run`) |
 
 | Role | Tier | Launched by |
 | --- | --- | --- |
