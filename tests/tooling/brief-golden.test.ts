@@ -149,8 +149,8 @@ describe("brief golden renders", () => {
     );
 
     assert.deepEqual(await renderBriefGoldens({ skillRoot: source }), rendered);
-    assert.match(golden("writer.md"), /claude-haiku-5-5/u);
-    assert.doesNotMatch(golden("writer.md"), /local-model/u);
+    assert.match(golden("explorer-research.md"), /claude-haiku-5-5/u);
+    assert.doesNotMatch(golden("explorer-research.md"), /local-model/u);
   });
 
   test("drift, a missing golden and a stale file fail and name the regenerate command", () => {

@@ -391,10 +391,7 @@ const delegationFor = (ctx: HandlerContext, role: DelegationRole) => {
     osPlatform: osPlatformOf(ctx.deps),
     diagnostics: diagnosticsOn(ctx.deps.skillRoot),
     utility: entry
-      ? {
-          launchAs: launchLine(entry.models, entry.effort),
-          contextLimit: entry.contextLimit,
-        }
+      ? { launchAs: launchLine(entry.models, entry.effort) }
       : null,
   });
 };
@@ -707,7 +704,6 @@ export const renderBrief = async (ctx: HandlerContext) => {
     section,
     criteria,
     quality,
-    delegation: delegationFor(ctx, "writer"),
     reportPath,
     redLogDir,
     redCapture: renderRedCapture(

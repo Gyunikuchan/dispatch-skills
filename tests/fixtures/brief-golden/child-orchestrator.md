@@ -36,20 +36,20 @@ Return `blocked` when you cannot launch native subagents in your own context; th
 
 ## Lead explorers
 
-An explorer launched by the orchestrator, a child orchestrator or a writer is a lead and may nest one level; a nested explorer launches nothing.
+An explorer launched by the orchestrator or a child orchestrator is a lead and may nest one level; a nested explorer launches nothing.
 
 ## Two writers
 
-Two writers never share a worktree. A utility worker under a writer is not a second writer.
+Two writers never share a worktree.
 
 ## Write boundaries
 
-Each role launches only the roles listed for it and writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)).
+Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)).
 
-- Utility worker (Utility; launched by the orchestrator, a child orchestrator or a writer): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
-- Writer (Coding; launched by the orchestrator or a child orchestrator): may launch a research explorer or utility worker; writes assigned task paths, or the integration worktree for a review fix.
+- Utility worker (Utility; launched by the orchestrator or a child orchestrator): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
+- Writer (Coding; launched by the orchestrator or a child orchestrator): writes assigned task paths, or the integration worktree for a review fix.
 - Reviewer or voice (Reasoning; launched by the orchestrator or a child orchestrator): launches nothing and reads directly; writes `replyPath` only.
-- Explorer, map or research (Utility; launched by the orchestrator, a child orchestrator, a lead explorer or a writer): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
+- Explorer, map or research (Utility; launched by the orchestrator, a child orchestrator or a lead explorer): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
 
 ## Claude Code
 

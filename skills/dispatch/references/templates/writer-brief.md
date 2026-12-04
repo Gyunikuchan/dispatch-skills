@@ -4,8 +4,6 @@ Work inside `{{worktree}}` and the task's listed paths. Outside it, write only `
 
 Read the governing spec whole: `{{specPath}}` (governed hash {{specHash}}). These are canonical governed hashes from the orchestrator; raw file SHA-256 values differ. Do not run the dispatch toolkit.
 
-{{delegation}}
-
 ## Task instructions
 {{design}}
 Governing plan: `{{planPath}}` (governed hash {{planHash}}). Use the plan sections embedded below. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside them.

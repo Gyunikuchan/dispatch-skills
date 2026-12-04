@@ -43,7 +43,7 @@ When you have no tool to launch a subagent, do the work yourself and say so in y
 
 ## Lead explorers
 
-An explorer launched by the orchestrator, a child orchestrator or a writer is a lead and may nest one level; a nested explorer launches nothing.
+An explorer launched by the orchestrator or a child orchestrator is a lead and may nest one level; a nested explorer launches nothing.
 
 ## Claude Code
 

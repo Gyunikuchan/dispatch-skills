@@ -828,106 +828,6 @@ test("writer brief keeps the task behaviour and criterion fields of collapsed pl
   }
 });
 
-test("writer brief renders the utility launch line and limits from the host entry", async () => {
-  const f = await fixture(false, PLAN);
-  const { skillRoot, orchestrator } = f.deps;
-  const skill = path.join(f.root, "explorer-skill");
-  const templates = path.join(skill, "references", "templates");
-  fs.mkdirSync(templates, { recursive: true });
-  fs.writeFileSync(
-    path.join(templates, "writer-brief.md"),
-    getWriterTemplate(skillRoot)
-  );
-  fs.writeFileSync(
-    path.join(templates, "quality-bar.md"),
-    getQuality(skillRoot)
-  );
-  fs.copyFileSync(
-    path.join(skillRoot, "references/spec-stage.md"),
-    path.join(skill, "references", "spec-stage.md")
-  );
-  copyDelegationSources(skill, skillRoot);
-  const config = path.join(skill, "config.jsonc");
-
-  const valid = JSON.stringify({
-    reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
-    utility: {
-      "claude-code": {
-        model: ["cheap-a", "cheap-b"],
-        effort: "medium",
-        "context-limit": 150_000,
-      },
-      "openai-codex": { model: "codex-mid", "context-limit": 300_000 },
-    },
-    coding: {
-      claude: { low: { model: "claude-writer" } },
-      "openai-codex": {
-        medium: { model: "codex-mid" },
-        high: { model: "codex-high", effort: "high" },
-      },
-    },
-  });
-
-  try {
-    await f.approve();
-    await f.launch();
-    f.deps.skillRoot = skill;
-
-    const render = async (host: ProviderId) => {
-      f.deps.orchestrator = { platform: host, model: null };
-      const result = await f.call("high");
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
-
-      return (
-        fs
-          // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          .readFileSync(result.value.path, "utf-8")
-          .replaceAll(/\s+/gu, " ")
-      );
-    };
-
-    fs.writeFileSync(config, valid);
-    const claudeBrief = await render("claude");
-    assert.match(
-      claudeBrief,
-      /Utility tier for this host — launch: model cheap-a, effort medium, else cheap-b/u
-    );
-    assert.match(claudeBrief, /150,000 tokens/u);
-    assert.match(claudeBrief, /8,192 UTF-8 bytes/u);
-
-    const codexBrief = await render("codex");
-    assert.match(codexBrief, /launch: model codex-mid, no effort set/u);
-    assert.match(codexBrief, /300,000 tokens/u);
-
-    const copilotBrief = await render("copilot");
-    assert.match(
-      copilotBrief,
-      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
-    );
-    assert.doesNotMatch(copilotBrief, /Utility tier for this host/u);
-
-    fs.writeFileSync(config, '{"unknown":true}');
-    assert.match(
-      await render("claude"),
-      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
-    );
-    fs.writeFileSync(config, "{");
-    assert.match(
-      await render("claude"),
-      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
-    );
-    fs.unlinkSync(config);
-    assert.match(
-      await render("claude"),
-      /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
-    );
-  } finally {
-    f.deps.skillRoot = skillRoot;
-    f.deps.orchestrator = orchestrator;
-    f.cleanup();
-  }
-});
-
 /** Skill root whose claude-code utility entry has a 150,000-token limit, with the explorer templates copied in. */
 const limitSkill = (skill: string, skillRoot: string) => {
   const templates = path.join(skill, "references", "templates");
@@ -1691,13 +1591,8 @@ test("agy briefs carry the host-neutral launch line", async () => {
     assert.equal(writer.exit, 0);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     const writerLaunch = String(writer.value.launchAs);
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    const writerBrief = fs.readFileSync(writer.value.path, "utf-8");
 
     assert.equal(writerLaunch, "launch: model agy-writer, no effort set");
-    assert.ok(
-      writerBrief.includes(`Utility tier for this host — ${utilityLaunch}.`)
-    );
   } finally {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = orchestrator;
@@ -2069,13 +1964,6 @@ test("brief results name the host model and effort", async () => {
     assert.equal(openLow.launchAs, "launch: model prov/model, effort my-eff");
     assert.equal("subagentModels" in openLow, false);
     assert.ok(openLow.summary.includes(openLow.launchAs));
-    assert.ok(
-      fs
-        .readFileSync(openLow.path, "utf-8")
-        .includes(
-          "Utility tier for this host — launch: model exp/model, effort exp-eff"
-        )
-    );
     // OpenCode writer without effort carries the plain value.
     const openHigh = await writerValue("opencode", "high");
     assert.deepEqual(openHigh.model, ["prov/plain"]);

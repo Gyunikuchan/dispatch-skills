@@ -4,53 +4,6 @@ Work inside `<worktree>` and the task's listed paths. Outside it, write only `<s
 
 Read the governing spec whole: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b). These are canonical governed hashes from the orchestrator; raw file SHA-256 values differ. Do not run the dispatch toolkit.
 
-## Launch
-
-Give each subagent a self-contained brief: objective, decisions, constraints, current state, next action and required evidence, with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
-
-Request fresh context without parent history through the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
-
-Utility tier for this host — launch: model claude-haiku-5-5, effort medium. Launch every subagent exactly this way: try configured models in order, never substitute or inherit otherwise.
-
-If the host cannot apply the launch, report a blocker with retained evidence; do not launch without it.
-
-Require every launched agent to run no Git write commands and no toolkit. For tedious, simple edits inside your task paths, you may launch utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers; require each to launch nothing (no token limit), inspect its delta, and run task verification yourself.
-
-## Await and continue
-
-Await completion notices; never poll status, reread outputs or sleep-loop while work runs.
-
-Retain handles until run end or host drop. Continue any retained agent with a concise targeted reaction when a follow-up depends on its prior reading; it keeps its model, write boundary and reply rules. Follow-ups return inline without files unless writing newly assigned paths (such as child increment continuation, newly assigned map or evidence paths, or an assigned review fix, which also replies inline), and never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch), or for a new review round. Never replace or duplicate work only for fresh context.
-
-## Replies and fallback
-
-Treat replies as claims and verify load-bearing claims at source.
-
-When you have no tool to launch a subagent, do the work yourself and say so in your reply.
-
-## Lead explorers
-
-An explorer launched by the orchestrator, a child orchestrator or a writer is a lead and may nest one level; a nested explorer launches nothing.
-
-For heavy reading outside your task paths, you may launch a research explorer that edits no files (token limit 150,000 tokens, reply size limit 8,192 UTF-8 bytes); read files you edit yourself.
-
-## Two writers
-
-Two writers never share a worktree. A utility worker under a writer is not a second writer.
-
-## Write boundaries
-
-Each role launches only the roles listed for it and writes only inside its boundary; no role runs Git write commands ([Git boundary](<<skill-root>/references/templates/quality-bar.md#shared>)).
-
-- Utility worker (Utility; launched by the orchestrator, a child orchestrator or a writer): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
-- Explorer, map or research (Utility; launched by the orchestrator, a child orchestrator, a lead explorer or a writer): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
-
-## Claude Code
-
-### Launch
-
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`. When a launch rejects the model, relaunch with the next `else` model.
-
 ## Task instructions
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
 Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:80dccfe6ab844766fb9a8d960f2866c0e2ccc50602cbb6f8a2844b7567263274). Use the plan sections embedded below. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside them.

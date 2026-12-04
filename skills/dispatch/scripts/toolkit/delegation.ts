@@ -2,11 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ProviderKey } from "../lib/platform.ts";
-import { DEFAULT_RESEARCH_REPLY_LIMIT } from "./domain/context.ts";
 import { ToolError } from "./output.ts";
 import { fillSlots } from "./template-blocks.ts";
 
-const ROLES = ["host", "child-orchestrator", "writer", "explorer"] as const;
+const ROLES = ["host", "child-orchestrator", "explorer"] as const;
 
 export type DelegationRole = (typeof ROLES)[number];
 
@@ -18,7 +17,7 @@ export interface DelegationInput {
   osPlatform: NodeJS.Platform;
   diagnostics: boolean;
   /** The host's utility entry; the host role ignores it. */
-  utility: { launchAs: string; contextLimit: number } | null;
+  utility: { launchAs: string } | null;
 }
 
 const UNCONFIGURED =
@@ -123,10 +122,6 @@ export const renderDelegation = (input: DelegationInput) => {
       utilityLaunch: entry
         ? `Utility tier for this host — ${entry.launchAs}.`
         : UNCONFIGURED,
-      contextLimit: entry
-        ? `${entry.contextLimit.toLocaleString("en-US")} tokens`
-        : "not configured",
-      replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
     }),
     templates
   );

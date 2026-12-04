@@ -50,8 +50,8 @@ Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspec
 | Role | Tier | Launched by |
 | --- | --- | --- |
 | Child orchestrator | Inherited | Orchestrator |
-| Explorer (map / research) | Utility | Orchestrator, child orchestrator, lead explorer, writer |
-| Utility worker | Utility | Orchestrator, child orchestrator, writer |
+| Explorer (map / research) | Utility | Orchestrator, child orchestrator, lead explorer |
+| Utility worker | Utility | Orchestrator, child orchestrator |
 | Writer | Coding | Orchestrator, child orchestrator |
 | Reviewer / voice | Reasoning | Orchestrator, child orchestrator |
 

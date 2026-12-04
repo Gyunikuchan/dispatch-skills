@@ -400,10 +400,7 @@ test("rendered packs stay within the per-actor byte budgets", () => {
               platform,
               osPlatform: "win32",
               diagnostics: false,
-              utility: {
-                launchAs: "launch: model m, effort e",
-                contextLimit: 150_000,
-              },
+              utility: { launchAs: "launch: model m, effort e" },
             }).replaceAll(skillRoot, "")
           )
       )
@@ -445,18 +442,15 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     `design reviewer prompt exceeds 13120 budget`
   );
 
-  const writer =
-    templateBytes("writer-brief.md") +
-    qualityBytes("writer") +
-    delegationBytes("writer");
+  const writer = templateBytes("writer-brief.md") + qualityBytes("writer");
 
   // NOTE: 11622 (-135 B from 11757) reflects the writer's OWASP/CWE-only security bullet; the notes below describe the earlier measure.
   // NOTE: 11757 reflects writer-brief.md compression + post-GREEN self-clean (3048 -> 3138 B, +90 B) and quality-bar updates (-299 B net shared after "partial failures and updates" restoration, +1174 B code, +256 B net testing excluding Prune).
   // NOTE: The reshape clause and the gate 3 Oracle points raise the measured writer pack 11530 -> 12002 B (+472 B; ceiling +380 B over 11622).
-  // NOTE: 15579 (+3577 B from 12002) is the measured writer pack with the rendered delegation section at its largest host (OpenCode); the added bytes are the launch, lead-explorer, two-writer and write-boundary rules moved from SKILL.md, brief.ts and the writer template, and the launch paragraph inlined from the host file (spec DEC-9).
+  // NOTE: 11955 (-3624 B from 15579) drops the rendered delegation section: writer briefs no longer carry launch or nested-subagent rules.
   assert.ok(
-    writer <= 15_579,
-    `writer brief pack ${writer} exceeds 15579 budget`
+    writer <= 11_955,
+    `writer brief pack ${writer} exceeds 11955 budget`
   );
   const explorerBrief = templateBytes("explorer-brief.md");
   // NOTE: 6047 (-1930 B from 7977) is the measured size after the explorer trim and the move of the nesting, no-launch-tool and launch rules into the delegation section.

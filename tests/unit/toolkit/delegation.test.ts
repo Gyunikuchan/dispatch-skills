@@ -14,13 +14,11 @@ const skillRoot = path.resolve("skills/dispatch");
 const ROLES: readonly DelegationRole[] = [
   "host",
   "child-orchestrator",
-  "writer",
   "explorer",
 ];
 
 const UTILITY = {
   launchAs: "launch: model util-a, effort medium, else util-b",
-  contextLimit: 150_000,
 } as const;
 
 const BLOCKER =
@@ -69,13 +67,13 @@ test("only the host role is told to pass pins", () => {
   // NOTE: anchor: the role-block marker selects the `--pins` block, and `--pins` is the flag `delegate run` and `review run` parse.
   assert.match(render("host"), /--pins/u);
 
-  for (const role of ["child-orchestrator", "writer", "explorer"] as const) {
+  for (const role of ["child-orchestrator", "explorer"] as const) {
     assert.doesNotMatch(render(role), /--pins/u, role);
   }
 });
 
 test("non-host roles state the utility launch line from the host entry", () => {
-  for (const role of ["child-orchestrator", "writer", "explorer"] as const) {
+  for (const role of ["child-orchestrator", "explorer"] as const) {
     assert.match(
       render(role),
       /Utility tier for this host — launch: model util-a, effort medium, else util-b\./u,
@@ -84,19 +82,8 @@ test("non-host roles state the utility launch line from the host entry", () => {
   }
 });
 
-test("writer render states the token and reply limits from the utility entry and code", () => {
-  const text = render("writer");
-
-  assert.match(text, /150,000 tokens/u);
-  assert.match(text, /8,192 UTF-8 bytes/u);
-
-  for (const role of ["host", "child-orchestrator", "explorer"] as const) {
-    assert.doesNotMatch(render(role), /150,000/u, role);
-  }
-});
-
 test("a missing utility entry renders the blocker sentence for each non-host role", () => {
-  for (const role of ["child-orchestrator", "writer", "explorer"] as const) {
+  for (const role of ["child-orchestrator", "explorer"] as const) {
     const text = render(role, { utility: null });
 
     assert.ok(text.includes(BLOCKER), role);
@@ -109,11 +96,10 @@ const renderBare = (role: DelegationRole) => render(role, { platform: null });
 test("each role keeps only the rule blocks tagged for it", () => {
   const host = renderBare("host");
   const child = renderBare("child-orchestrator");
-  const writer = renderBare("writer");
   const explorer = renderBare("explorer");
 
   // NOTE: anchor: role-block markers in the delegation template select the continuation block for roles that launch agents; explorers get none.
-  for (const text of [host, child, writer]) {
+  for (const text of [host, child]) {
     assert.match(text, /retained agent/u);
   }
 
@@ -122,7 +108,6 @@ test("each role keeps only the rule blocks tagged for it", () => {
   // NOTE: anchor: role-block markers select the boundary bullets; only the host launches child orchestrators and only host and child orchestrator launch reviewers.
   assert.match(host, /Reviewer or voice \(/u);
   assert.match(child, /Reviewer or voice \(/u);
-  assert.doesNotMatch(writer, /Reviewer or voice/u);
   assert.match(host, /Child orchestrator \(/u);
   assert.doesNotMatch(child, /Child orchestrator \(/u);
 });
@@ -131,7 +116,7 @@ test("the child orchestrator gets no generic no-launch-tool fallback", () => {
   // NOTE: anchor: role-block markers give the child orchestrator its own blocked sentence in place of the fallback the other roles share.
   const fallback = /no tool to launch a subagent/u;
 
-  for (const role of ["host", "writer", "explorer"] as const) {
+  for (const role of ["host", "explorer"] as const) {
     assert.match(render(role), fallback, role);
   }
 
@@ -172,7 +157,7 @@ test("host files add child orchestrator rules for the host role only", () => {
 
   assert.match(render("host", { platform: "codex" }), rule);
 
-  for (const role of ["child-orchestrator", "writer", "explorer"] as const) {
+  for (const role of ["child-orchestrator", "explorer"] as const) {
     assert.doesNotMatch(render(role, { platform: "codex" }), rule, role);
   }
 });
@@ -186,9 +171,7 @@ test("Windows rules render for win32 and the roles that pipe toolkit stdin", () 
     assert.doesNotMatch(render(role, { osPlatform: "darwin" }), stdin, role);
   }
 
-  for (const role of ["writer", "explorer"] as const) {
-    assert.doesNotMatch(render(role, { osPlatform: "win32" }), stdin, role);
-  }
+  assert.doesNotMatch(render("explorer", { osPlatform: "win32" }), stdin);
 });
 
 test("sandbox recovery renders for the host and child orchestrator only", () => {
@@ -196,7 +179,6 @@ test("sandbox recovery renders for the host and child orchestrator only", () => 
 
   assert.match(render("host"), recovery);
   assert.match(render("child-orchestrator"), recovery);
-  assert.doesNotMatch(render("writer"), recovery);
   assert.doesNotMatch(render("explorer"), recovery);
   assert.doesNotMatch(render("host", { platform: "codex" }), recovery);
 });
@@ -207,9 +189,10 @@ test("diagnostics rules render only for the host and child orchestrator when on"
     assert.doesNotMatch(render(role, { diagnostics: false }), /retro\.json/u);
   }
 
-  for (const role of ["writer", "explorer"] as const) {
-    assert.doesNotMatch(render(role, { diagnostics: true }), /retro\.json/u);
-  }
+  assert.doesNotMatch(
+    render("explorer", { diagnostics: true }),
+    /retro\.json/u
+  );
 });
 
 test("rendered links are absolute angle-bracket targets on every OS", () => {
@@ -264,7 +247,7 @@ test("a section that keeps no block for the role drops its heading", () => {
     "Write boundaries",
   ];
 
-  for (const role of ["host", "child-orchestrator", "writer"] as const) {
+  for (const role of ["host", "child-orchestrator"] as const) {
     assert.deepEqual(headings(role), launchers, role);
   }
 
