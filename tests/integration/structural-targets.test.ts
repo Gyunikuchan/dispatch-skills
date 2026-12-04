@@ -5,6 +5,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { helpHeading, stepReadTarget } from "../../scripts/path-bytes.ts";
+import type { ProviderKey } from "../../skills/dispatch/scripts/lib/platform.ts";
+import { renderDelegation } from "../../skills/dispatch/scripts/toolkit/delegation.ts";
+import type { DelegationRole } from "../../skills/dispatch/scripts/toolkit/delegation.ts";
 import { qualityCriteria } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type { ReviewKind } from "../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -93,7 +96,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Layered base orchestrator (I01): the tree measures 69460 at 3b31002c (the 69465 above is 5 lines stale). New behaviour adds 321 net lines, reaching 69781: the session doctor +141 (`readLedgerLevel` and `readIntegrity` fault guards, ranked reasons, `ledger`, `writersByLevel` and `readDelegates` in `doctor.ts` +113; the `fault` variant and exhaustive `integrityDiagnostic` in `integrity.ts` +20; the `doctor run` fold guard in `cli.ts` +8), session init and host instructions +71 (the embedded doctor, fallback and composed `instructions` in `dispatch.ts` +36, `hostInstructions` and `AGY_SELF_NOTE` in `platform.ts` +31, the `agy` self note on utility briefs in `brief.ts` +4), and `delegate run` +109 (`delegate.ts` 303 lines replace the deleted 198-line `ask.ts` of the retired verb, +105, with the override, single-provider and level-gate guards and the state key; the `--model`/`--effort` flags in `cli.ts` +2; the forwarded overrides in `fanout.ts` +2). Budget 69797 keeps 16 lines of headroom.
   // NOTE: Refusal skeletons (new behaviour): the tree measures 69781 at ad38e723 and T1 adds 74 net lines, reaching 69855: `ToolError.skeleton`, the `refuse` skeleton parameter, `skeletonSummary` and the `JsonObject` import in `output.ts` +30, the catch wiring in `cli.ts` +16, the ceiling escalation skeleton in `review-round.ts` +11, the `inStep` skeleton pass-through in `review.ts` +1, and the sync-review note skeleton with its key counter in `deliver.ts` +16. Budget 69871 keeps 16 lines of headroom.
   // NOTE: Deputy autonomy (new behaviour, REQ-3, REQ-4, REQ-6): the tree measures 69811 at e0cbf9f6 and the change adds 380 net lines, reaching 70191: the edit chain head derivation, `before` mismatch refusal and approval-edit stamping in `ledger.ts` +172 with `confirmations.ts` +20 and `deliver.ts` +15 (REQ-3), the deviation and inspection ruling subjects in `records.ts` +35 and the inspection tree stamping and subject refusal in `ledger.ts` (REQ-4), the `inspect` evidence class and `skipsToolEvidence` in `domain/plan-parse.ts` +12, `domain/types.ts` +4 and `evidence.ts` +62 (REQ-4), the `inspected` criterion state, `re-inspect` pending route and counts in `status.ts` +38, `walkthrough.ts` +21 and `check.ts` +1 (REQ-4), and the pending MUST rejection warnings on approval append and in `status show` (REQ-6). Budget 70207 keeps 16 lines of headroom.
-  const driverLocBudget = 70_207;
+  // NOTE: Role-tagged delegation (new behaviour): the tree measures 69867 before this change (69882 at 6f2c8bf8) and the change adds 146 net lines, reaching 70013: `delegation.ts` +154 and `template-blocks.ts` +45 (the moved `fillSlots` and `resolveHostUtility`), `osPlatformOf` and the `osPlatform` dep +6, minus 58 net lines in `brief.ts` (the host pointer, explorer text and nested launch helpers go) and 1 in `fix-review-lite.ts`. The budget falls from 70207 to the measured value.
+  // NOTE: Host brief (new behaviour): the tree measures 70013 before this change and the change nets -8 lines, reaching 70005: `renderHostBrief` and `writeHostBrief` in `dispatch.ts` replace the `instructions` composition (+45), and `hostInstructions`, `joinFiles` and the `doctor run` `instructions` field go (-53). The budget falls to the measured value.
+  const driverLocBudget = 70_005;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -109,9 +114,10 @@ test("toolkit stays within the structural size budgets", () => {
     bytes < 10_232,
     `SKILL.md bytes ${bytes} must stay strictly below the 10232 B pre-refactor baseline.`
   );
+  // NOTE: Host brief: `SKILL.md` measures 7197 B (down 2215 B from 9412 B) after the launch, continuation, reply and write-boundary rules moved to `delegation.md` and the role table lost its launch and write-boundary columns. The budget falls to the measured value.
   assert.ok(
-    bytes <= 9700,
-    `SKILL.md bytes ${bytes} exceeds 9700 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 7197,
+    `SKILL.md bytes ${bytes} exceeds 7197 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
 });
 
@@ -382,6 +388,27 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   const qualityBytes = (consumer: QualityConsumer) =>
     Buffer.byteLength(qualityCriteria(bar, consumer, 0, specStage));
 
+  // The largest render of the role's delegation section over every host, with diagnostics off; the skill-root prefix of its links is stripped so the figure ignores the checkout path.
+  const delegationBytes = (role: DelegationRole) =>
+    Math.max(
+      ...(["agy", "claude", "codex", "copilot", "opencode"] as const).map(
+        (platform: ProviderKey) =>
+          Buffer.byteLength(
+            renderDelegation({
+              skillRoot,
+              role,
+              platform,
+              osPlatform: "win32",
+              diagnostics: false,
+              utility: {
+                launchAs: "launch: model m, effort e",
+                contextLimit: 150_000,
+              },
+            }).replaceAll(skillRoot, "")
+          )
+      )
+    );
+
   const promptBytes = (kind: ReviewKind) =>
     Buffer.byteLength(
       reviewPrompt(kind, {
@@ -417,27 +444,37 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     promptBytes("design") <= 13_120,
     `design reviewer prompt exceeds 13120 budget`
   );
-  const writer = templateBytes("writer-brief.md") + qualityBytes("writer");
+
+  const writer =
+    templateBytes("writer-brief.md") +
+    qualityBytes("writer") +
+    delegationBytes("writer");
+
   // NOTE: 11622 (-135 B from 11757) reflects the writer's OWASP/CWE-only security bullet; the notes below describe the earlier measure.
   // NOTE: 11757 reflects writer-brief.md compression + post-GREEN self-clean (3048 -> 3138 B, +90 B) and quality-bar updates (-299 B net shared after "partial failures and updates" restoration, +1174 B code, +256 B net testing excluding Prune).
   // NOTE: The reshape clause and the gate 3 Oracle points raise the measured writer pack 11530 -> 12002 B (+472 B; ceiling +380 B over 11622).
+  // NOTE: 15579 (+3577 B from 12002) is the measured writer pack with the rendered delegation section at its largest host (OpenCode); the added bytes are the launch, lead-explorer, two-writer and write-boundary rules moved from SKILL.md, brief.ts and the writer template, and the launch paragraph inlined from the host file (spec DEC-9).
   assert.ok(
-    writer <= 12_002,
-    `writer brief pack ${writer} exceeds 12002 budget`
+    writer <= 15_579,
+    `writer brief pack ${writer} exceeds 15579 budget`
   );
   const explorerBrief = templateBytes("explorer-brief.md");
-  // NOTE: 7977 covers the explorer brief's split threshold, coherence, validation, reading, and output requirements.
+  // NOTE: 6047 (-1930 B from 7977) is the measured size after the explorer trim and the move of the nesting, no-launch-tool and launch rules into the delegation section.
   assert.ok(
-    explorerBrief <= 7977,
-    `explorer brief template ${explorerBrief} exceeds 7977 budget`
+    explorerBrief <= 6047,
+    `explorer brief template ${explorerBrief} exceeds 6047 budget`
   );
 
   const explorer =
-    explorerBrief + templateBytes("context-map.md") + qualityBytes("explorer");
+    explorerBrief +
+    templateBytes("context-map.md") +
+    qualityBytes("explorer") +
+    delegationBytes("explorer");
 
+  // NOTE: 10161 (-2477 B from the 12638 base) is the measured pack: the explorer trim and the fix bars leaving the explorer quality slice (-341 B) reached 9179 B, and the rendered explorer delegation section (1186 B at its largest host, OpenCode) replaces 192 B of template text that moved into it.
   assert.ok(
-    explorer <= 12_638,
-    `explorer pack ${explorer} exceeds 12638 budget`
+    explorer <= 10_161,
+    `explorer pack ${explorer} exceeds 10161 budget`
   );
   const cleanupQuality = qualityBytes("cleanup");
   // NOTE: 5051 (-2913 B from 7964) drops the intent, maintainability, security, performance, compatibility, operability and usability families from the test-cleanup slice by explicit audience tags.

@@ -253,6 +253,8 @@ export interface CliDeps {
   host: string;
   isAlive: (pid: number) => boolean;
   skillRoot: string;
+  /** OS that brief renders target; defaults to the running OS (`osPlatformOf` in `lib/platform.ts`). */
+  osPlatform?: NodeJS.Platform;
   handler?: (context: HandlerContext) => Promise<HandlerResult>;
   writeResult?: typeof writeResult;
 }

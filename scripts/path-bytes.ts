@@ -234,7 +234,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#code`]: unconditional,
       [`${BAR}#spec`]: unconditional,
       "SKILL.md#routing": unconditional,
-      "SKILL.md#launch-and-continue": conditional("relaunch"),
+      "references/templates/delegation.md#two-writers": conditional("relaunch"),
       "references/templates/test-cleanup-brief.md": conditional(
         "otherwise it renders"
       ),
@@ -295,6 +295,13 @@ export const SKILL_LINKS = {
     design: false,
     plan: false,
     implement: true,
+    review: false,
+    verify: false,
+  },
+  "references/templates/delegation.md#write-boundaries": {
+    design: false,
+    plan: false,
+    implement: false,
     review: false,
     verify: false,
   },
@@ -1182,11 +1189,10 @@ export interface PackCeiling {
   portable: number;
 }
 
-// NOTE: REQ-1 portable figures at 321d8e5c (rendered: 10,583, 10,871 and 11,032). The test-cleanup, verifier and pre-spec solo map briefs render at most 75% of them, rounded down. The pre-spec nested map keeps its nesting rules (DEC-15), so it holds a current-head ceiling instead (R1-F005: +26 B for the nested-only partial-map sentence). The host-reference prose move lowers it from 9,110 to 8,892 measured + 200 B rounded up to 100 B (9,100), with no raise.
+// NOTE: REQ-1 portable figures at 321d8e5c (rendered: 10,583 and 10,871). The test-cleanup and verifier briefs render at most 75% of them, rounded down. The launching and explorer briefs hold measured ceilings instead (win32, diagnostics off): each explorer render sits below its base figure, and the writer and orchestrator renders rise only by the role's delegation, host and OS bytes that the brief now embeds.
 const REQ1_BASELINE: readonly PackCeiling[] = [
   { label: "test-cleanup brief", portable: 10_433 },
   { label: "verifier brief", portable: 10_521 },
-  { label: "explorer brief (pre-spec solo map)", portable: 10_539 },
 ];
 
 export const PACK_CEILINGS: readonly PackCeiling[] = [
@@ -1194,7 +1200,18 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
     label,
     portable: Math.floor(portable * 0.75),
   })),
-  { label: "explorer brief (pre-spec nested map)", portable: 9100 },
+  // New row: the host brief that `session init` writes replaces the `SKILL.md` Launch and continue rules and the host-file reads; its largest render is the Claude host on win32 with diagnostics off.
+  { label: "host brief", portable: 5063 },
+  // Base 8,892 (nested map) before the shared delegation blocks; the lead rule replaces the solo and nesting variants.
+  { label: "explorer brief (pre-spec map)", portable: 8744 },
+  // Base 10,077.
+  { label: "explorer brief (scope map)", portable: 9569 },
+  // Base 4,057.
+  { label: "explorer brief (research)", portable: 3975 },
+  // Base 13,613: +2,699 B of writer delegation and the Claude host launch paragraph, which the brief reached through SKILL.md, host-file links and `brief.ts` text before; the writer gets no Windows block.
+  { label: "writer brief (no RED capture)", portable: 16_312 },
+  // Base 2,010: +3,557 B of child-orchestrator delegation, Claude host, sandbox-recovery and Windows blocks that the brief linked to as host files before.
+  { label: "increment orchestrator brief", portable: 5567 },
 ];
 
 export interface ReportOptions {
@@ -1301,6 +1318,19 @@ export const PACK_FIXTURE = {
     objective: "Map the fixture area before planning.",
     questions: ["Which module owns the fixture state?", "Who consumes it?"],
     mapFile: "explorer-map.spec.context.md",
+    scopeMapFile: "explorer-map.context.md",
+  },
+  // NOTE: pinned so a render never reads the host OS; win32 adds the Windows block to the host and child-orchestrator roles, so the orchestrator row is its largest.
+  osPlatform: "win32",
+  orchestrator: {
+    controllerPaths: "`skills/dispatch` (fixed controller paths)",
+    designSession: "`docs/design-session` with `design.md`",
+    specPath: "`docs/design-session/spec.md`",
+    incrementSession: "`docs/increment-session` (increment `one`)",
+    level: "medium",
+    parentModelEffort: "claude-sonnet, high",
+    priorWalkthroughs: "none",
+    launchAuthority: "native subagents, inherited from the parent",
   },
   commit: "a".repeat(40),
   verifier: { focus: "The first module serves the fixture state." },
@@ -1401,7 +1431,7 @@ const sequenceLines = () =>
 
 /** Names the fixed inputs of every pack row. */
 export const fixtureIdentity = () =>
-  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · platform ${process.platform}`;
+  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · platform ${PACK_FIXTURE.osPlatform} (delegation render)`;
 
 interface PathRoot {
   root: string;
@@ -1475,16 +1505,25 @@ const fixtureGit: GitDeps["run"] = async (argv) => {
 
 // NOTE: the toolkit loads on demand, so the no-argument workload gate keeps its startup cost.
 const loadToolkit = async () => {
-  const [brief, lite, prompts, domainPrompt, artifacts, confirmations, state] =
-    await Promise.all([
-      import("../skills/dispatch/scripts/toolkit/brief.ts"),
-      import("../skills/dispatch/scripts/toolkit/fix-review-lite.ts"),
-      import("../skills/dispatch/scripts/toolkit/prompts.ts"),
-      import("../skills/dispatch/scripts/toolkit/domain/prompt.ts"),
-      import("../skills/dispatch/scripts/toolkit/artifacts.ts"),
-      import("../skills/dispatch/scripts/toolkit/confirmations.ts"),
-      import("../skills/dispatch/scripts/toolkit/review-state.ts"),
-    ]);
+  const [
+    brief,
+    lite,
+    prompts,
+    domainPrompt,
+    artifacts,
+    confirmations,
+    state,
+    entry,
+  ] = await Promise.all([
+    import("../skills/dispatch/scripts/toolkit/brief.ts"),
+    import("../skills/dispatch/scripts/toolkit/fix-review-lite.ts"),
+    import("../skills/dispatch/scripts/toolkit/prompts.ts"),
+    import("../skills/dispatch/scripts/toolkit/domain/prompt.ts"),
+    import("../skills/dispatch/scripts/toolkit/artifacts.ts"),
+    import("../skills/dispatch/scripts/toolkit/confirmations.ts"),
+    import("../skills/dispatch/scripts/toolkit/review-state.ts"),
+    import("../skills/dispatch/scripts/dispatch.ts"),
+  ]);
 
   return {
     brief,
@@ -1494,6 +1533,7 @@ const loadToolkit = async () => {
     artifacts,
     confirmations,
     state,
+    entry,
   };
 };
 
@@ -1722,6 +1762,7 @@ const seedPacks = (
     host: "path-bytes",
     isAlive: () => true,
     skillRoot,
+    osPlatform: fixture.osPlatform,
   };
 
   const context = (
@@ -1739,36 +1780,58 @@ const seedPacks = (
 
   const { questions, objective } = fixture.explorer;
 
-  // A map whose `outputPath` ends in `.spec.context.md` is pre-spec; `solo` selects the render that omits the nesting rules.
-  const mapValues = (extra: { solo?: string } = {}) =>
+  // A map whose `outputPath` ends in `.spec.context.md` is pre-spec.
+  const mapValues = () =>
     json({
       objective,
       questions,
       outputPath: path.join(fixtureRoot, fixture.explorer.mapFile),
-      ...extra,
+    });
+
+  const scopeValues = () =>
+    json({
+      objective,
+      questions,
+      outputPath: path.join(fixtureRoot, fixture.explorer.scopeMapFile),
     });
 
   return [
+    {
+      label: "host brief",
+      render: () =>
+        kit.entry.renderHostBrief(fixture.host, {
+          skillRoot,
+          osPlatform: fixture.osPlatform,
+        }),
+    },
     {
       label: "writer brief (no RED capture)",
       render: async () =>
         await briefFile(kit.brief.renderBrief(context([fixture.task])), "path"),
     },
     {
-      label: "explorer brief (pre-spec solo map)",
+      label: "increment orchestrator brief",
       render: async () =>
         await briefFile(
-          kit.brief.renderExplorerBrief(
-            context([], mapValues({ solo: "true" }))
+          kit.brief.renderOrchestratorBrief(
+            context([], json(fixture.orchestrator))
           ),
           "briefPath"
         ),
     },
     {
-      label: "explorer brief (pre-spec nested map)",
+      label: "explorer brief (pre-spec map)",
       render: async () =>
         await briefFile(
           kit.brief.renderExplorerBrief(context([], mapValues())),
+          "briefPath"
+        ),
+    },
+    {
+      label: "explorer brief (scope map)",
+      render: async () =>
+        await briefFile(
+          kit.brief.renderExplorerBrief(context([], scopeValues())),
           "briefPath"
         ),
     },

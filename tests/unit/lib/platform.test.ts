@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 
 import {
   claudeHostSandboxed,
-  hostInstructions,
   launchLine,
   orchestratorFor,
   platformFacts,
@@ -139,103 +136,4 @@ test("launchLine and summaryLaunch use one host-neutral format", () => {
     summaryLaunch(["claude-haiku-5-5"], "medium"),
     "launch: model claude-haiku-5-5, effort medium"
   );
-});
-
-const HOSTS = ["claude", "agy", "copilot", "opencode", "codex"] as const;
-
-const OSES = ["win32", "linux", "darwin"] as const;
-
-const SKILL_ROOT = path.resolve(
-  import.meta.dirname,
-  "../../../skills/dispatch"
-);
-
-test("hostInstructions session form links exactly the applicable host, OS and diagnostics files", () => {
-  for (const host of HOSTS) {
-    for (const osPlatform of OSES) {
-      for (const diagnostics of [false, true]) {
-        const files = [
-          `references/hosts/${host}.md`,
-          ...(osPlatform === "win32" ? ["references/hosts/windows.md"] : []),
-          ...(diagnostics ? ["references/diagnostics.md"] : []),
-        ];
-
-        const expected = `Read ${
-          files.length === 1
-            ? files[0]
-            : `${files.slice(0, -1).join(", ")} and ${files.at(-1)}`
-        } from the Dispatch skill root.`;
-
-        const text = hostInstructions(host, osPlatform, diagnostics);
-
-        assert.equal(text, expected, `${host} on ${osPlatform} ${diagnostics}`);
-
-        for (const file of files) {
-          assert.ok(
-            fs.existsSync(path.join(SKILL_ROOT, file)),
-            `${file} exists`
-          );
-        }
-      }
-    }
-  }
-});
-
-test("hostInstructions session form stays within 200 bytes for the largest case", () => {
-  assert.ok(
-    Buffer.byteLength(hostInstructions("opencode", "win32", true)) <= 200
-  );
-  assert.equal(
-    hostInstructions("claude", "win32", true),
-    "Read references/hosts/claude.md, references/hosts/windows.md and references/diagnostics.md from the Dispatch skill root."
-  );
-});
-
-test("hostInstructions is empty only for a null host with diagnostics off and links diagnostics alone otherwise", () => {
-  assert.equal(hostInstructions(null, "linux", false), "");
-  assert.equal(
-    hostInstructions(null, "linux", true),
-    "Read references/diagnostics.md from the Dispatch skill root."
-  );
-  assert.equal(
-    hostInstructions(null, "win32", false),
-    "Read references/hosts/windows.md from the Dispatch skill root."
-  );
-});
-
-test("hostInstructions brief form lists absolute existing paths for the child's host, OS and diagnostics state", () => {
-  const brief = hostInstructions("agy", "win32", true, SKILL_ROOT);
-
-  assert.equal(
-    brief,
-    `Read ${path.join(SKILL_ROOT, "references", "hosts", "agy.md")}, ${path.join(SKILL_ROOT, "references", "hosts", "windows.md")} and ${path.join(SKILL_ROOT, "references", "diagnostics.md")}.`
-  );
-
-  const withoutDiagnostics = hostInstructions(
-    "agy",
-    "linux",
-    false,
-    SKILL_ROOT
-  );
-
-  assert.equal(
-    withoutDiagnostics,
-    `Read ${path.join(SKILL_ROOT, "references", "hosts", "agy.md")}.`
-  );
-
-  for (const host of HOSTS) {
-    const text = hostInstructions(host, "win32", true, SKILL_ROOT);
-    const listed = text.slice("Read ".length, -1).split(/, | and /u);
-
-    assert.equal(listed.length, 3);
-
-    for (const file of listed) {
-      assert.ok(path.isAbsolute(file), `${file} is absolute`);
-      assert.ok(fs.existsSync(file), `${file} exists`);
-    }
-
-    assert.doesNotMatch(text, /Dispatch skill root/u);
-  }
-
-  assert.equal(hostInstructions(null, "linux", false, SKILL_ROOT), "");
 });

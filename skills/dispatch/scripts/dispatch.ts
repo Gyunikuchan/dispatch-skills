@@ -4,7 +4,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { parseCommand, SESSION_ACTIONS, UsageError } from "./lib/cli.ts";
-import { hostInstructions } from "./lib/platform.ts";
+import { renameRetrying } from "./lib/node-fs-ext.ts";
+import { osPlatformOf } from "./lib/platform.ts";
 import type { ProviderKey } from "./lib/platform.ts";
 import {
   reprobeDeadCliBreaker,
@@ -25,14 +26,15 @@ import { SPECS, isProviderId } from "./providers/index.ts";
 import { main as toolkitMain, nodeDeps } from "./toolkit/cli.ts";
 import type { CliDeps } from "./toolkit/cli.ts";
 import { renderCallTable, stripGeneratedMarkers } from "./toolkit/contracts.ts";
+import { renderDelegation } from "./toolkit/delegation.ts";
 import { diagnosticsOn } from "./toolkit/diagnostics-capture.ts";
 import { doctorReport } from "./toolkit/doctor.ts";
-import { capSummary } from "./toolkit/output.ts";
+import { ToolError, capSummary } from "./toolkit/output.ts";
 
-/** The host-scoped doctor without a liveness probe, its host block lifted out; a throw becomes a fallback report so the session path still returns. */
+/** The host-scoped doctor without a liveness probe; a throw becomes a fallback report so the session path still returns. */
 const sessionDoctor = (session: string, host: ProviderKey, deps: EntryDeps) => {
   try {
-    const { instructions: hostBlock, ...doctor } = doctorReport(
+    return doctorReport(
       session,
       deps.skillRoot,
       undefined,
@@ -40,21 +42,55 @@ const sessionDoctor = (session: string, host: ProviderKey, deps: EntryDeps) => {
       undefined,
       deps.sandboxSupported
     );
-
-    return { doctor, hostBlock };
   } catch (error) {
     return {
-      doctor: {
-        ok: false,
-        reason: "fault",
-        error: error instanceof Error ? error.message : String(error),
-        level: "medium",
-        coding: {},
-        utility: {},
-      },
-      hostBlock: undefined,
+      ok: false,
+      reason: "fault",
+      error: error instanceof Error ? error.message : String(error),
+      level: "medium",
+      coding: {},
+      utility: {},
     };
   }
+};
+
+/** The host's delegation rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
+export const renderHostBrief = (
+  host: ProviderKey,
+  deps: Pick<CliDeps, "skillRoot" | "osPlatform">
+) =>
+  `# Host brief
+
+${renderDelegation({
+  skillRoot: deps.skillRoot,
+  role: "host",
+  platform: host,
+  osPlatform: osPlatformOf(deps),
+  diagnostics: diagnosticsOn(deps.skillRoot),
+  utility: null,
+})}
+`;
+
+/** Rewrites `<session>/.state/briefs/host.md` through a unique temp file, so concurrent reactivates never share one; returns the path. */
+const writeHostBrief = (session: string, text: string) => {
+  const file = path.join(session, ".state", "briefs", "host.md");
+  const temp = `${file}.${crypto.randomUUID()}.tmp`;
+
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(temp, text);
+    renameRetrying(temp, file);
+  } catch (error) {
+    throw new ToolError(
+      2,
+      "fault",
+      `Host brief ${file} cannot be written: ${error instanceof Error ? error.message : String(error)}`
+    );
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+
+  return file;
 };
 
 // SECTION: help — prints call table from contracts or one toolkit.md section as raw text; reads no session, config or ledger.
@@ -301,9 +337,11 @@ export const main = async (
               reused: true,
             };
 
+      // NOTE: the brief renders before `recordHost`, so a render fault records no host and a retried init reuses the session.
+      const brief = renderHostBrief(host, deps);
       recordHost(session.path, host);
-
-      const { doctor, hostBlock } = sessionDoctor(session.path, host, deps);
+      const instructions = `Read ${writeHostBrief(session.path, brief)}.`;
+      const doctor = sessionDoctor(session.path, host, deps);
       const complete = `Session ${command.action} complete`;
 
       print({
@@ -313,13 +351,7 @@ export const main = async (
         ),
         path: session.path,
         reused: session.reused,
-        instructions:
-          hostBlock ??
-          hostInstructions(
-            host,
-            process.platform,
-            diagnosticsOn(deps.skillRoot)
-          ),
+        instructions,
         doctor,
       });
 

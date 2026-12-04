@@ -4,7 +4,6 @@ import path from "node:path";
 import { mock, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
-import { hostInstructions } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import type { ProbeDeps } from "../../../skills/dispatch/scripts/providers/probe.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -35,7 +34,6 @@ const doctorRunCheck = withFields({
   reason: optional(text),
   integrity: optional(statusCheck),
   ledger: optional(statusCheck),
-  instructions: optional(text),
   codingByLevel: optional(
     dictionaryOf(dictionaryOf(withFields({ launchAs: text })))
   ),
@@ -1009,7 +1007,7 @@ const corruptLedger = (session: string) => {
   );
 };
 
-test("doctor run on a declared host adds ledger status, per-level writers, delegate summary and host instructions", async () => {
+test("doctor run on a declared host adds ledger status, per-level writers and delegate summary, and omits host instructions", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1030,12 +1028,15 @@ test("doctor run on a declared host adds ledger status, per-level writers, deleg
 
     const { out, report } = await run(["--host", "codex"]);
 
+    // Session commands own `instructions`, so the doctor report carries no such field.
+    const raw: unknown = JSON.parse(
+      fs.readFileSync(defined(out.path), "utf-8")
+    );
+
+    assert.ok(typeof raw === "object" && raw !== null);
+    assert.ok(!Object.hasOwn(raw, "instructions"));
     assert.equal(report.ok, true);
     assert.deepEqual(report.ledger, { status: "ok" });
-    assert.equal(
-      report.instructions,
-      hostInstructions("codex", process.platform, false)
-    );
     assert.equal(report.writers, undefined);
     assert.equal(report.writersByLevel, undefined);
     assert.equal(report.readDelegates, undefined);
@@ -1078,10 +1079,6 @@ test("doctor run on a declared host adds ledger status, per-level writers, deleg
       targets: 1,
       sandbox: true,
     });
-    assert.equal(
-      claude.instructions,
-      hostInstructions("claude", process.platform, false)
-    );
     assert.deepEqual(Object.keys(claude.utility ?? {}), ["claude"]);
 
     const { report: level } = await run(["--host", "codex", "--level", "high"]);
@@ -1092,53 +1089,24 @@ test("doctor run on a declared host adds ledger status, per-level writers, deleg
   }
 });
 
-test("doctor run on a declared host links the diagnostics reference only when diagnostics is on and reports a bad value as config-invalid", async () => {
+test("doctor run on a declared host reports a bad diagnostics value as config-invalid", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const run = async (diagnostics: boolean | string) => {
-      const skill = doctorSkill(f.root, `skill-${String(diagnostics)}`, {
-        diagnostics,
-      });
-
-      f.lines.length = 0;
-
-      assert.equal(
-        await main(
-          ["doctor", "run", "--session", f.session, "--host", "codex"],
-          { ...f.deps, skillRoot: skill }
-        ),
-        0
-      );
-
-      return readDoctorOutput(f.output().path);
-    };
-
-    const on = await run(true);
-
-    assert.equal(on.ok, true);
-    assert.equal(
-      on.instructions,
-      hostInstructions("codex", process.platform, true)
-    );
-    assert.match(on.instructions ?? "", /references\/diagnostics\.md/u);
-
-    const off = await run(false);
+    const skill = doctorSkill(f.root, "skill-yes", { diagnostics: "yes" });
 
     assert.equal(
-      off.instructions,
-      hostInstructions("codex", process.platform, false)
+      await main(["doctor", "run", "--session", f.session, "--host", "codex"], {
+        ...f.deps,
+        skillRoot: skill,
+      }),
+      0
     );
-    assert.doesNotMatch(off.instructions ?? "", /diagnostics/u);
 
-    const invalid = await run("yes");
+    const invalid = readDoctorOutput(f.output().path);
 
     assert.equal(invalid.ok, false);
     assert.equal(invalid.reason, "config-invalid");
-    assert.equal(
-      invalid.instructions,
-      hostInstructions("codex", process.platform, false)
-    );
   } finally {
     f.cleanup();
   }

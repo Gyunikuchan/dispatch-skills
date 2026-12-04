@@ -16,6 +16,27 @@ import type {
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { memoryNodeFs } from "../../../helpers/memory-node-fs.ts";
 
+/** Copies the files a delegation render reads, and the files its links name, into a test skill root. */
+export const copyDelegationSources = (skill: string, skillRoot: string) => {
+  const references = path.join(skill, "references");
+  fs.mkdirSync(path.join(references, "hosts"), { recursive: true });
+  fs.mkdirSync(path.join(references, "templates"), { recursive: true });
+
+  for (const file of [
+    "templates/delegation.md",
+    "templates/quality-bar.md",
+    "diagnostics.md",
+    ...fs
+      .readdirSync(path.join(skillRoot, "references", "hosts"))
+      .map((name) => `hosts/${name}`),
+  ]) {
+    fs.copyFileSync(
+      path.join(skillRoot, "references", file),
+      path.join(references, file)
+    );
+  }
+};
+
 export const useMemoryAtomicWrite = () => {
   // Route artifact updates through the active in-memory filesystem.
   const write = mock.method(

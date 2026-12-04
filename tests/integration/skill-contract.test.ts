@@ -1020,8 +1020,7 @@ test("grounding contracts carry conventions host tools and follow-up guidance", 
       "../grounding.md#scope-round"
     )
   );
-  assert.ok(explorer.includes("<slug>.spec.context.md"));
-  assert.ok(explorer.includes("<slug>.plan.context.md"));
+  assert.doesNotMatch(explorer, /<slug>\./u);
 
   for (const [name, text] of [
     ["grounding.md", grounding],
@@ -1035,7 +1034,7 @@ test("grounding contracts carry conventions host tools and follow-up guidance", 
 
   assert.ok(explorer.includes("## Host rules and tools"));
   assert.ok(explorer.includes("{{quality}}"));
-  assert.match(explorer, /native slots/u);
+  assert.doesNotMatch(explorer, /native slots|host rule discovery/u);
   assert.doesNotMatch(explorer, /\]\(/u);
   assert.match(explorer, /Conventions/u);
   assert.match(explorer, /parallel:/u);
@@ -1159,7 +1158,9 @@ test("references keep branch detail and use the utility entry", () => {
 
   const providers = referenceDoc("providers");
   assert.doesNotMatch(providers, /^## Subagent context$/mu);
-  assert.ok(links(providers).includes("../SKILL.md#launch-and-continue"));
+  assert.ok(
+    links(providers).includes("templates/delegation.md#await-and-continue")
+  );
 
   const step6 =
     referenceDoc("verbs/implement")
@@ -1633,7 +1634,7 @@ test("scope-round carry-forward and settled-decision deduplication contracts hol
   assert.ok(links(quality).includes("review-prompt.md#re-review-template"));
 });
 
-test("explorer brief marks scope-round and nesting rules as selectable blocks", () => {
+test("explorer brief marks scope-round rules as a selectable block and keeps the nesting rules in every render", () => {
   const explorer = read(`${root}references/templates/explorer-brief.md`);
 
   // Text of every marked block of one selector, joined; the rest is what every render keeps.
@@ -1653,25 +1654,21 @@ test("explorer brief marks scope-round and nesting rules as selectable blocks", 
     );
 
   const scope = marked("phase: scope");
-  const nesting = marked("nesting");
-  const solo = marked("solo");
 
-  assert.ok(scope.includes("<slug>.plan.context.md"));
-  assert.ok(!kept("phase: scope").includes("<slug>.plan.context.md"));
-  assert.ok(nesting.includes("{{nestedLaunch}}"));
-  assert.ok(!kept("nesting").includes("{{nestedLaunch}}"));
+  assert.ok(scope.includes("For a scope round"));
+  assert.ok(!kept("phase: scope").includes("For a scope round"));
 
-  // Every map render keeps the lead's lint run and the spec-phase map path.
-  for (const rule of [
-    "lint run {{outputPath}} --session {{session}}",
-    "<slug>.spec.context.md",
-  ]) {
-    assert.ok(kept("nesting").includes(rule), rule);
+  // Every render keeps the split threshold and the delegation slot, which owns the nesting rule.
+  for (const rule of ["{{delegation}}", "{{splitAt}}"]) {
     assert.ok(kept("phase: scope").includes(rule), rule);
   }
 
-  assert.ok(solo.includes("{{limit}}"));
-  assert.ok(!solo.includes("{{splitAt}}"));
+  // Every map render keeps the lead's lint run.
+  assert.ok(
+    kept("phase: scope").includes(
+      "lint run {{outputPath}} --session {{session}}"
+    )
+  );
 });
 
 const listOverlayFiles = (dir: string): string[] => {
@@ -1755,19 +1752,19 @@ test("grounding guidance defines two explorer kinds and limit-based conditions",
 
 test("subagent role table, shared rules and delegation contract", () => {
   const skill = read(`${root}SKILL.md`);
+  const delegation = read(`${root}references/templates/delegation.md`);
 
-  for (const col of [
-    "Role",
-    "Tier",
-    "Launched by",
-    "May launch",
-    "Write boundary",
-  ]) {
+  for (const col of ["Role", "Tier", "Launched by"]) {
     assert.match(
       skill,
       new RegExp(`\\| ${col} \\|`, "iu"),
       `missing column: ${col}`
     );
+  }
+
+  // NOTE: launch permissions and write boundaries live in delegation.md, so the role table keeps no such columns.
+  for (const moved of ["May launch", "Write boundary"]) {
+    assert.doesNotMatch(skill, new RegExp(`\\| ${moved} \\|`, "iu"), moved);
   }
 
   assert.doesNotMatch(skill, /May be continued/iu);
@@ -1786,24 +1783,24 @@ test("subagent role table, shared rules and delegation contract", () => {
     roleRows.find(([cell]) => defined(cell).startsWith(prefix));
 
   for (const [role, tier, boundary] of [
-    // NOTE: pins the exact role-table write boundary cell for child orchestrators.
-    ["Child orchestrator", "Inherited", "Increment session files"],
-    ["Explorer", "Utility", "Assigned map only"],
-    ["Utility worker", "Utility", "Assigned paths only"],
-    ["Writer", "Coding", "Assigned task paths"],
-    ["Reviewer / voice", "Reasoning", "`replyPath` only"],
+    // NOTE: pins the exact write-boundary phrase of each role in delegation.md.
+    ["Child orchestrator", "Inherited", "writes increment session files only"],
+    ["Explorer", "Utility", "writes its assigned map only"],
+    ["Utility worker", "Utility", "writes assigned paths only"],
+    ["Writer", "Coding", "writes assigned task paths"],
+    ["Reviewer / voice", "Reasoning", "writes `replyPath` only"],
   ] as const) {
     const row = roleRow(role);
     assert.ok(row, `missing role row: ${role}`);
     assert.equal(row[1], tier, `${role} tier`);
     assert.ok(
-      defined(row[4]).includes(boundary),
-      `${role} write boundary includes ${boundary}`
+      delegation.includes(boundary),
+      `delegation.md write boundary includes ${boundary}`
     );
   }
 
   assert.match(skill, /Explorer[^\n]*map[^\n]*research/iu);
-  assert.match(skill, /exact.*launchAs/iu);
+  assert.match(delegation, /exact.*launchAs/iu);
   assert.doesNotMatch(skill, /when no `?utility`? entry resolves/iu);
 });
 
@@ -2419,11 +2416,11 @@ test("verifier lanes guide and role table", () => {
     ).includes("verifier-lanes.md")
   );
 
-  const row = read(`${root}SKILL.md`)
+  const row = read(`${root}references/templates/delegation.md`)
     .split("\n")
-    .find((line) => line.startsWith("| Utility worker"));
+    .find((line) => line.startsWith("- Utility worker"));
 
-  assert.equal(row?.split("|")[4]?.trim(), "None");
+  assert.match(row ?? "", /launches nothing/u);
 });
 
 test("design increments route isolated sessions", () => {
@@ -2440,7 +2437,7 @@ test("design increments route isolated sessions", () => {
   }
 });
 
-test("child launch inherits through the host files and runs on every host without a handshake", () => {
+test("child launch inherits through the host brief and runs on every host without a handshake", () => {
   const providers = read(`${root}references/providers.md`);
   const design = read(`${root}references/verbs/design.md`);
   assert.match(
@@ -2448,7 +2445,7 @@ test("child launch inherits through the host files and runs on every host withou
     /definition with `model: inherit`/u
   );
   assert.doesNotMatch(providers, /model: inherit/u);
-  assert.ok(links(providers).includes("hosts/claude.md"));
+  assert.match(providers, /host brief/u);
   assert.ok(links(providers).includes("toolkit.md#brief-orchestrator"));
   assert.ok(links(design).includes("../toolkit.md#brief-orchestrator"));
   assert.match(design, /`blocked`/u);
@@ -2810,8 +2807,10 @@ test("each preserved rule has one canonical home; review fix procedure and light
     assert.doesNotMatch(text, /read the whole|whole read/iu, verb);
   }
 
-  // Never poll: canonical home in SKILL.md#launch-and-continue; toolkit links it.
-  assert.ok(links(toolkit).includes("../SKILL.md#launch-and-continue"));
+  // Never poll: canonical home in templates/delegation.md#await-and-continue; toolkit links it.
+  assert.ok(
+    links(toolkit).includes("templates/delegation.md#await-and-continue")
+  );
   assert.doesNotMatch(
     toolkit,
     /never poll, sleep-loop, or reread output while it runs/u
@@ -2921,10 +2920,10 @@ test("only a subagent assigned a map may lint it", () => {
   const callTable = section(toolkit, "call table");
   assert.match(callTable, /assigned a map/u);
 
-  const skill = read(`${root}SKILL.md`);
-
   const utilityRow =
-    skill.split("\n").find((line) => line.startsWith("| Utility worker")) ?? "";
+    read(`${root}references/templates/delegation.md`)
+      .split("\n")
+      .find((line) => line.startsWith("- Utility worker")) ?? "";
 
   assert.ok(utilityRow.includes("`lint run`"));
 
@@ -3309,14 +3308,17 @@ test("one home: spec stage owns the design and plan artifact lifecycle", () => {
   }
 });
 
-test("one home: native writer write boundary lives in the role table and quality bar", () => {
+test("one home: native writer write boundary lives in the delegation template and quality bar", () => {
   const skill = read(`${root}SKILL.md`);
 
   assert.doesNotMatch(skill, /Native writers edit only assigned paths/u);
   assert.ok(
     links(skill).includes("references/templates/quality-bar.md#shared")
   );
-  assert.match(guideLine(skill, "| Writer |"), /Assigned task paths/u);
+  assert.match(
+    templateDoc("delegation"),
+    /Writer \(Coding[^\n]*writes assigned task paths/u
+  );
   assert.ok(templateDoc("quality-bar").includes("Run no Git write commands"));
 });
 
@@ -3378,17 +3380,22 @@ test("one home: context-map sourcing lives in grounding check and recover", () =
   }
 });
 
-test("one home: two writers never share a worktree lives in launch and continue", () => {
+test("one home: two writers never share a worktree lives in the delegation template", () => {
   const implement = referenceDoc("verbs/implement");
 
   assert.doesNotMatch(implement, /do not run two writers/u);
   assert.doesNotMatch(implement, /not a second writer/u);
-  assert.ok(links(implement).includes("../../SKILL.md#launch-and-continue"));
+  assert.ok(
+    links(implement).includes("../templates/delegation.md#two-writers")
+  );
 
-  const launch = headingBody(read(`${root}SKILL.md`), "Launch and continue");
-
-  // NOTE: implement links to the write-isolation rule in Launch and continue; the sentence must stay there.
-  assert.ok(launch.includes("Two writers never share a worktree"));
+  // NOTE: implement links to the write-isolation rule in the delegation template; the sentence must stay there.
+  assert.ok(
+    headingBody(templateDoc("delegation"), "Two writers").includes(
+      // NOTE: the one-home pin: the sentence must stay in the delegation template, which implement links.
+      "Two writers never share a worktree"
+    )
+  );
 });
 
 test("one home: test cleanup runs only its edited test files in the cleanup brief", () => {
@@ -3550,12 +3557,11 @@ test("every resume route has an action, the recovery section explains each singl
   assert.deepEqual(errors, []);
 });
 
-test("toolkit contract: brief explorer names solo and review prose links its canonical owners", () => {
+test("toolkit contract: brief explorer documents its outputPath and invalid-input refusal, and review prose links its canonical owners", () => {
   const toolkit = read(`${root}references/toolkit.md`);
   const explorer = section(toolkit, "brief explorer");
 
   assert.ok(explorer.includes("`outputPath`"));
-  assert.ok(explorer.includes("`solo`"));
   assert.ok(explorer.includes("`invalid-input`"));
 
   const reviewRun = section(toolkit, "review run");
@@ -3630,14 +3636,16 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
     "SKILL.md names no host, host branch or per-action --host list"
   );
 
-  // NOTE: each offload-guard and launch/continuation principle lives once, in Routing or Launch and continue, so edits cannot leave two diverging copies.
+  // NOTE: each offload-guard principle lives once in Routing and each launch/continuation principle once in delegation.md, so edits cannot leave two diverging copies.
   const routing = block("Routing");
-  const launch = block("Launch and continue");
+  const launch = read(`${root}references/templates/delegation.md`);
+  const launchPointer = block("Launch and continue");
+
+  assert.match(launchPointer, /host brief/u);
+  assert.ok(launchPointer.length < 300, "Launch and continue stays a pointer");
 
   for (const [text, phrase] of [
     [routing, "known mechanical edit"],
-    // NOTE: single-home pin for the no-launch-tool inline fallback.
-    [routing, "when the host has no launch tool, read inline"],
     [routing, "Delegate reading on uncertainty"],
     [routing, "launched in one turn"],
     [routing, "distilled, cited reply"],
@@ -3655,10 +3663,12 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
       "Orchestrator-owned work stays with the orchestrator at any size",
     ],
     [routing, "orchestrator reads what it rules on"],
-    [routing, "verify load-bearing claims at source"],
     [routing, "brief explorer"],
     [routing, "8,192 UTF-8 bytes"],
     [routing, "rewriting no map"],
+    // NOTE: single-home pins for the no-launch-tool fallback and replies as claims.
+    [launch, "do the work yourself and say so in your reply"],
+    [launch, "verify load-bearing claims at source"],
     [launch, "Request fresh context without parent history"],
     [launch, "owned paths named"],
     [launch, "never repeat workspace rule files"],
@@ -3668,12 +3678,75 @@ test("base orchestrator layer bootstraps once, separates the tiers and scopes ba
     // NOTE: single-home pin for the never-overwrite continuation invariant.
     [launch, "never overwrite an existing `replyPath`, `reportPath` or map"],
     [launch, "or for a new review round"],
-    // NOTE: each launch rule appears once in Launch and continue.
+    // NOTE: each launch rule appears once in delegation.md.
     [launch, "on `delegate run` and `review run` (every round)"],
   ] as const) {
     assert.ok(text.includes(phrase), phrase);
-    assert.equal(skill.split(phrase).length - 1, 1, `${phrase} stated once`);
+
+    if (text === launch) {
+      assert.ok(!skill.includes(phrase), `${phrase} stays out of SKILL.md`);
+    } else {
+      assert.equal(skill.split(phrase).length - 1, 1, `${phrase} stated once`);
+    }
   }
+});
+
+test("launch rules have a single home in delegation.md", () => {
+  const home = `${root}references/templates/delegation.md`;
+  const delegation = read(home);
+
+  // Platform-parameter mappings in host files are different sentences, so they are no copies.
+  const rules = [
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "launch every native subagent, explorer, utility worker, writer and voice exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise",
+    "Give each subagent a self-contained brief",
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "Await completion notices; never poll status, reread outputs or sleep-loop while work runs.",
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "Continue any retained agent with a concise targeted reaction",
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "Treat replies as claims and verify load-bearing claims at source.",
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "When you have no tool to launch a subagent, do the work yourself and say so in your reply.",
+    "a nested explorer launches nothing",
+    "Two writers never share a worktree.",
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "A utility worker under a writer is not a second writer.",
+    // NOTE: pins the sentence that delegation.md owns, so a second copy fails.
+    "If the host cannot apply the launch, report a blocker with retained evidence",
+  ];
+
+  for (const rule of rules) {
+    assert.ok(delegation.includes(rule), `delegation.md holds: ${rule}`);
+  }
+
+  const elsewhere = listOverlayFiles("skills/dispatch").flatMap((file) => {
+    const normalized = file.replaceAll("\\", "/");
+
+    return normalized !== home &&
+      !normalized.startsWith(`${root}references/readme/`) &&
+      /\.(?:md|ts)$/u.test(normalized)
+      ? [normalized]
+      : [];
+  });
+
+  assert.ok(elsewhere.length > 20, "the scan covers the skill sources");
+
+  const copies = elsewhere.flatMap((file) => {
+    const text = read(file);
+
+    return rules.flatMap((rule) =>
+      text.includes(rule) ? [`${file}: ${rule}`] : []
+    );
+  });
+
+  assert.deepEqual(copies, [], "no launch rule has a second copy");
+
+  assert.doesNotMatch(
+    read(`${root}references/templates/explorer-brief.md`),
+    /launch tool|tool to launch/iu,
+    "explorer-brief.md holds no launch-tool sentence"
+  );
 });
 
 test("references take launches from the session doctor and host rules from host files", () => {
@@ -3712,6 +3785,8 @@ test("references take launches from the session doctor and host rules from host 
 
   for (const term of [
     "reused:<boolean>, instructions, doctor}",
+    "`<session>/.state/briefs/host.md`",
+    "naming only that file",
     "`Session <action> complete; doctor <reason>`",
     '`doctor: {ok:false, reason:"fault", error, level:"medium", coding:{}, utility:{}}`',
   ]) {
@@ -3729,7 +3804,6 @@ test("references take launches from the session doctor and host rules from host 
     "`ledger`",
     "`codingByLevel`",
     "`reasoning`",
-    "`instructions`",
     // NOTE: doctor run documents its refusal reasons in rank order.
     "`integrity-fault`, `integrity-drift`, `ledger-corrupt` or `fault`, `config-invalid`, then `probe-failed`",
   ]) {
@@ -3738,6 +3812,8 @@ test("references take launches from the session doctor and host rules from host 
 
   // NOTE: `probe-failed` ranks last so a probe failure never hides an integrity, ledger or config fault.
   assert.match(doctor, /only when no higher-ranked reason applies/u);
+  // NOTE: session commands own `instructions`, so the doctor run contract names no such field.
+  assert.doesNotMatch(doctor, /`instructions`/u);
 });
 
 // SECTION: Slimmed references keep every obligation

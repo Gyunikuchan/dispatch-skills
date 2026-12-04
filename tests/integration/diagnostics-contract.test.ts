@@ -46,7 +46,9 @@ test("phase prose records bounded retro observations as a JSON array", () => {
     assert.ok(instruction.includes(term), term);
   }
 
-  assert.ok(read("SKILL.md").includes("returned `instructions`"));
+  assert.ok(
+    read("SKILL.md").includes("host brief named by returned `instructions`")
+  );
 });
 
 test("phase prose completes the report before cleaning owned worktrees", () => {

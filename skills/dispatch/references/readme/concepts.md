@@ -34,12 +34,12 @@ Every run starts in the **base layer**: your host agent grounds the codebase fir
 Outside `implement`, the host may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; it checks the disk and diff after they return. `implement` keeps its isolated worktrees, ledger and approval gates.
 
 - **Orchestrator (your host agent):** Dispatches work, verifies claims at source, makes rulings, and keeps user gates and spec/plan authoring.
-- **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, working solo until expected reading exceeds 75% of `context-limit`.
+- **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, nesting one level only when expected reading exceeds 75% of `context-limit`; a nested explorer launches nothing. An explorer that you, a child orchestrator or a writer launches is a lead and may nest.
 - **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md), runtime verification, large map corrections, and mechanical fixes inside assigned paths with no Git writes.
 - **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits) and may launch a research explorer or task-scoped utility worker.
 - **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; CLI delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
 
-Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([routing](../../SKILL.md#routing)).
+Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([await and continue](../templates/delegation.md#await-and-continue)).
 
 ## What happens during implementation
 

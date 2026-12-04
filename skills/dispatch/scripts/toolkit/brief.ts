@@ -7,21 +7,18 @@ import {
   resolveWriteConcurrency,
   validateConfig,
 } from "../lib/config.ts";
-import {
-  hostInstructions,
-  launchLine,
-  summaryLaunch,
-} from "../lib/platform.ts";
+import { launchLine, osPlatformOf, summaryLaunch } from "../lib/platform.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
   normalizeProvider,
   resolveLevel,
   resolveSubagent,
-  resolveUtility,
 } from "../policy/roster.ts";
 import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
 import { readSpec } from "./artifacts.ts";
 import type { HandlerContext } from "./cli.ts";
+import { renderDelegation } from "./delegation.ts";
+import type { DelegationRole } from "./delegation.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import {
   DEFAULT_MAP_BUDGET,
@@ -48,13 +45,7 @@ import {
   withLedger,
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
-import {
-  isCodingTable,
-  isLevel,
-  isUtilityTable,
-  present,
-  textValue,
-} from "./narrow.ts";
+import { isCodingTable, isLevel, present, textValue } from "./narrow.ts";
 import {
   capSummary,
   clipBytes,
@@ -63,6 +54,7 @@ import {
 } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import { uncoveredReqs } from "./records.ts";
+import { fillSlots, resolveHostUtility } from "./template-blocks.ts";
 import type { Level } from "./types.ts";
 import {
   laneFocus,
@@ -172,34 +164,6 @@ const writerLaunchValues = (
   }
 };
 
-/** Explorer, test-cleanup and writer utility entry; null when the host or config does not resolve. */
-export const resolveHostUtility = (
-  skillRoot: string,
-  host: string | undefined
-) => {
-  try {
-    if (host === undefined || host === "") {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unresolved and entry branches.
-      return undefined;
-    }
-
-    const { config } = loadConfig(skillRoot);
-
-    if (validateConfig(config).length) {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unresolved and entry branches.
-      return undefined;
-    }
-
-    const section = config["utility"];
-    const utility = resolveUtility(isUtilityTable(section) ? section : {});
-
-    return utility[normalizeProvider(host)];
-  } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the resolved and failed branches.
-    return undefined;
-  }
-};
-
 /** Explorer and test-cleanup launch values from the `utility` entry; null when the host or config does not resolve. */
 export const utilityLaunchValues = (
   skillRoot: string,
@@ -306,15 +270,16 @@ const safeCapturePath = (value: string) => {
   return true;
 };
 
-const quoteCapturePath = (value: string) =>
-  process.platform === "win32" ? `"${value}"` : `'${value}'`;
+const quoteCapturePath = (osPlatform: NodeJS.Platform, value: string) =>
+  osPlatform === "win32" ? `"${value}"` : `'${value}'`;
 
 // oxlint-disable-next-line eslint/complexity -- red-capture branches per criterion eligibility, unsafe test path, and placeholder expansion.
 const renderRedCapture = (
   selected: SelectedTaskBrief,
   task: string,
   worktree: string,
-  redLogDir: string
+  redLogDir: string,
+  osPlatform: NodeJS.Platform
 ) => {
   const lines: string[] = [];
   const capturePath = path.join(redLogDir, "capture.cjs");
@@ -355,7 +320,7 @@ const renderRedCapture = (
 
     const command = criterion.red.replaceAll(
       "{files}",
-      testFiles.map(quoteCapturePath).join(" ")
+      testFiles.map((file) => quoteCapturePath(osPlatform, file)).join(" ")
     );
 
     if (!written) {
@@ -379,7 +344,7 @@ const renderRedCapture = (
     ).toString("base64url");
 
     const shellPath =
-      process.platform === "win32" && /^[A-Za-z]:/u.test(capturePath)
+      osPlatform === "win32" && /^[A-Za-z]:/u.test(capturePath)
         ? capturePath.slice(2)
         : capturePath;
 
@@ -387,7 +352,7 @@ const renderRedCapture = (
 
     for (const character of shellPath) {
       if (
-        !(process.platform === "win32" && character === "\\") &&
+        !(osPlatform === "win32" && character === "\\") &&
         CAPTURE_SHELL_META.has(character)
       ) {
         shellMeta = true;
@@ -402,7 +367,7 @@ const renderRedCapture = (
       !shellMeta;
 
     const wrapper = safe
-      ? `node ${quoteCapturePath(capturePath)} ${data}`
+      ? `node ${quoteCapturePath(osPlatform, capturePath)} ${data}`
       : `node -e "eval(Buffer.from(process.argv[1],'base64url').toString())" ${
           bootstrap
         } ${data}`;
@@ -414,48 +379,25 @@ const renderRedCapture = (
   return lines.join("\n");
 };
 
-/** The brief form of the host and OS pointer, with absolute paths for recipients that have no skill-root base; only the orchestrator's child carries diagnostics. */
-const briefPointer = (ctx: HandlerContext, diagnostics: boolean) =>
-  hostInstructions(
-    ctx.deps.orchestrator?.platform ?? null,
-    process.platform,
-    diagnostics,
-    ctx.deps.skillRoot
-  );
+/** The role's delegation rules for the host platform; an undetected host or unusable config never refuses the render. */
+const delegationFor = (ctx: HandlerContext, role: DelegationRole) => {
+  const platform = ctx.deps.orchestrator?.platform ?? null;
+  const entry = resolveHostUtility(ctx.deps.skillRoot, platform ?? undefined);
 
-const launchPointer = (ctx: HandlerContext) => briefPointer(ctx, false);
-
-/** The host's utility entry as brief text; an undetected host or unusable config never refuses the render. */
-const explorerText = (ctx: HandlerContext) => {
-  const entry = resolveHostUtility(
-    ctx.deps.skillRoot,
-    ctx.deps.orchestrator?.platform
-  );
-
-  if (!entry) {
-    return "Utility tier entry for this host is not configured; the orchestrator reports a blocker.";
-  }
-
-  const launch = launchLine(entry.models, entry.effort);
-  const limit = entry.contextLimit.toLocaleString("en-US");
-  const replyLimit = DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US");
-
-  return `Utility tier for this host — ${launch}. ${launchPointer(ctx)} Require every launched agent to run no Git write commands and no toolkit; if the host has no launch tool, act directly. For heavy reading outside your task paths, you may launch a research explorer that edits no files (token limit ${limit} tokens, reply size limit ${replyLimit} UTF-8 bytes); read files you edit yourself and treat replies as claims. For tedious, simple edits inside your task paths, you may launch utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers; require each to launch nothing (no token limit), inspect its delta, and run task verification yourself.`;
-};
-
-/** Shared `{{slot}}` substitution; an unknown slot name refuses instead of emitting raw braces. */
-export const fillSlots = (
-  label: string,
-  text: string,
-  slots: Record<string, string>
-) =>
-  text.replaceAll(/\{\{(?<cap1>\w+)\}\}/gu, (_, name: string) => {
-    if (!Object.hasOwn(slots, name)) {
-      throw new Error(`Unknown ${label} brief slot ${name}`);
-    }
-
-    return String(slots[name]);
+  return renderDelegation({
+    skillRoot: ctx.deps.skillRoot,
+    role,
+    platform,
+    osPlatform: osPlatformOf(ctx.deps),
+    diagnostics: diagnosticsOn(ctx.deps.skillRoot),
+    utility: entry
+      ? {
+          launchAs: launchLine(entry.models, entry.effort),
+          contextLimit: entry.contextLimit,
+        }
+      : null,
   });
+};
 
 export const assertFilled = (label: string, text: string) => {
   if (/\{\{\w+\}\}/u.test(text)) {
@@ -765,10 +707,16 @@ export const renderBrief = async (ctx: HandlerContext) => {
     section,
     criteria,
     quality,
-    explorer: explorerText(ctx),
+    delegation: delegationFor(ctx, "writer"),
     reportPath,
     redLogDir,
-    redCapture: renderRedCapture(selected, task, worktree, redLogDir),
+    redCapture: renderRedCapture(
+      selected,
+      task,
+      worktree,
+      redLogDir,
+      osPlatformOf(ctx.deps)
+    ),
     contracts: present(
       checks(parsed.plan).find((check) => check.criterion === "contract"),
       "contract checks"
@@ -832,28 +780,15 @@ const selectBlock = (text: string, marker: string, keep: boolean) =>
         ""
       );
 
-/** Which explorer render a values object selects: `outputPath` selects a map, a `.spec.context.md` map has no spec to scope against, and `solo` marks a map that expects to launch no nested explorer. */
-const explorerRender = (values: { outputPath?: string; solo?: string }) => {
-  const kind =
-    values.outputPath !== undefined && values.outputPath !== ""
-      ? "map"
-      : "research";
-
-  // NOTE: validateValues already refused a non-string; only the string "true" selects solo, and only a map has nesting to omit.
-  if (values.solo !== undefined && (values.solo !== "true" || kind !== "map")) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      'Value solo must be the string "true" on a map brief (with outputPath)'
-    );
-  }
-
-  return {
-    kind,
+/** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
+const explorerRender = (values: { outputPath?: string }) =>
+  ({
+    kind:
+      values.outputPath !== undefined && values.outputPath !== ""
+        ? "map"
+        : "research",
     preSpec: values.outputPath?.endsWith(".spec.context.md") ?? false,
-    solo: values.solo === "true",
-  } as const;
-};
+  }) as const;
 
 const selectExplorerBlocks = (
   text: string,
@@ -865,8 +800,6 @@ const selectExplorerBlocks = (
     [String.raw`kind:\s*map`, render.kind === "map"],
     [String.raw`kind:\s*research`, render.kind === "research"],
     [String.raw`phase:\s*scope`, !render.preSpec],
-    ["nesting", !render.solo],
-    ["solo", render.solo],
   ] as const) {
     out = selectBlock(out, marker, keep);
   }
@@ -875,7 +808,7 @@ const selectExplorerBlocks = (
 };
 
 const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
-const EXPLORER_OPTIONAL_VALUES = ["outputPath", "solo"] as const;
+const EXPLORER_OPTIONAL_VALUES = ["outputPath"] as const;
 const TEST_CLEANUP_VALUES = ["base", "integrationPath"] as const;
 
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
@@ -911,10 +844,6 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     ? `${Math.floor(entry.contextLimit * 0.75).toLocaleString("en-US")} tokens`
     : limit;
 
-  const nestedLaunch = entry
-    ? `${launchLine(entry.models, entry.effort)}. ${launchPointer(ctx)}`
-    : "utility entry not configured; the orchestrator reports a blocker.";
-
   const templateText = fs.readFileSync(
     path.join(templates, "explorer-brief.md"),
     "utf-8"
@@ -927,7 +856,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     limit,
     splitAt,
-    nestedLaunch,
+    delegation: delegationFor(ctx, "explorer"),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {
@@ -1121,8 +1050,6 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
 
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
-  const hostPointer = briefPointer(ctx, diagnosticsOn(ctx.deps.skillRoot));
-
   const text = fillSlots(
     "orchestrator",
     fs.readFileSync(
@@ -1132,7 +1059,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     {
       ...values,
       incrementFacts: values.incrementFacts ?? "none",
-      hostPointer: hostPointer === "" ? "none" : hostPointer,
+      delegation: delegationFor(ctx, "child-orchestrator"),
     }
   );
 

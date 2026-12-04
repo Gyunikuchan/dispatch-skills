@@ -503,7 +503,7 @@ describe("contracts and help call table", () => {
       /subagent assigned a map[^\n]*`lint run` on that map only/iu
     );
     assert.match(rendered, /\{ok, summary, path, reason\?\}/u);
-    // Host session instructions carry the Windows stdin note only on win32.
+    // The Windows stdin note reaches agents through the host brief, never the call table.
     assert.doesNotMatch(rendered, /PowerShell|\$OutputEncoding/u);
     assert.match(
       rendered,

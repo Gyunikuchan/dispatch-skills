@@ -592,10 +592,20 @@ export const setupTestSkill = (
       recursive: true,
     }
   );
-  fs.copyFileSync(
-    path.join(deps.skillRoot, "references/spec-stage.md"),
-    path.join(skill, "references/spec-stage.md")
+  fs.cpSync(
+    path.join(deps.skillRoot, "references/hosts"),
+    path.join(skill, "references/hosts"),
+    { recursive: true }
   );
+
+  // NOTE: a brief render reads the host, OS and diagnostics files its delegation section names, so the copy holds them.
+  for (const file of ["spec-stage.md", "diagnostics.md"]) {
+    fs.copyFileSync(
+      path.join(deps.skillRoot, "references", file),
+      path.join(skill, "references", file)
+    );
+  }
+
   fs.writeFileSync(path.join(skill, "config.jsonc"), JSON.stringify(config));
 
   return skill;

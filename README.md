@@ -112,7 +112,7 @@ Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.j
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call returns the session path and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check provider CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
+One `session init` call returns the session path, an `instructions` pointer to the host brief and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check provider CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
 
 > [!NOTE]
 >
@@ -133,6 +133,10 @@ Only `dispatch` runs the workflow; the aliases map familiar slash commands to `d
 
 - [Configuration](skills/dispatch/references/readme/configuration.md): levels, pins, model selection, sandboxing, and cost overrides
 - [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md): diagnostics, resuming interrupted runs, and common errors
+
+## Maintaining
+
+Each brief type has one generated golden render in [`tests/fixtures/brief-golden/`](tests/fixtures/brief-golden/). After you change a template, host file or renderer, run `npm run maintain` to regenerate the goldens; `npm test` fails on drift and names that command.
 
 ## License
 

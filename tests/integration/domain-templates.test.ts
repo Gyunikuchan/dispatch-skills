@@ -39,6 +39,7 @@ const KEPT = [
   "review-severity.md",
   "context-map.md",
   "explorer-brief.md",
+  "delegation.md",
   "fix-review-lite-brief.md",
   "increment-orchestrator-brief.md",
   "test-cleanup-brief.md",
@@ -675,9 +676,12 @@ test("templates: every kept template exists and none are extra", () => {
   assert.deepEqual(files.toSorted(), [...KEPT].toSorted());
 });
 
-// Explorer selectors: `kind: map|research`, `phase: scope`, `nesting` and `solo` blocks, each marker on its own line.
+// Explorer selectors: `kind: map|research` and `phase: scope` blocks, each marker on its own line.
 const EXPLORER_MARKER =
-  /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope|nesting|solo)\s*-->\s*$/u;
+  /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope)\s*-->\s*$/u;
+
+// Delegation role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
+const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
 
 test("templates: no kept template contains <!--, rebuttal, or consensus", () => {
   for (const name of KEPT) {
@@ -734,10 +738,114 @@ test("templates: no kept template contains <!--, rebuttal, or consensus", () => 
       text = stripped;
     }
 
+    if (name === "delegation.md") {
+      text = text
+        .split("\n")
+        .filter((line) => !ROLE_MARKER.test(line))
+        .join("\n");
+    }
+
     for (const token of [/<!--/u, /rebuttal/iu, /consensus/iu]) {
       assert.ok(!token.test(text), `${name} contains ${String(token)}`);
     }
   }
+});
+
+const DELEGATION_ROLES = new Set([
+  "host",
+  "child-orchestrator",
+  "writer",
+  "explorer",
+]);
+
+/** Problems in one file's role blocks: unpaired or nested markers, unknown roles, and text outside a block. */
+const roleBlockProblems = (text: string) => {
+  const problems: string[] = [];
+  let open: string | null = null;
+
+  for (const [index, line] of text.split("\n").entries()) {
+    const marker = /^<!-- (?<close>\/)?role: (?<roles>[a-z, -]+) -->$/u.exec(
+      line
+    )?.groups;
+
+    const roles = marker?.["roles"];
+    const where = `line ${String(index + 1)}`;
+
+    if (roles !== undefined) {
+      if (!roles.split(", ").every((role) => DELEGATION_ROLES.has(role))) {
+        problems.push(`${where}: unknown role in "${roles}"`);
+      }
+
+      if (marker?.["close"] === undefined) {
+        if (open !== null) {
+          problems.push(`${where}: nested block`);
+        }
+
+        open = roles;
+      } else {
+        if (open !== roles) {
+          problems.push(
+            `${where}: close "${roles}" does not repeat open "${String(open)}"`
+          );
+        }
+
+        open = null;
+      }
+    } else if (open === null && line.trim() !== "" && !/^#{1,2} /u.test(line)) {
+      problems.push(`${where}: text outside a role block`);
+    }
+  }
+
+  if (open !== null) {
+    problems.push(`unclosed block "${open}"`);
+  }
+
+  return problems;
+};
+
+test("templates: delegation.md and host files hold only paired role blocks and headings", () => {
+  const hosts = new URL("../hosts/", root);
+
+  const files = [
+    new URL("delegation.md", root),
+    ...readdirSync(hosts)
+      .filter((file) => file.endsWith(".md"))
+      .map((file) => new URL(file, hosts)),
+  ];
+
+  for (const file of files) {
+    assert.deepEqual(
+      roleBlockProblems(readFileSync(file, "utf-8")),
+      [],
+      file.pathname
+    );
+  }
+
+  assert.deepEqual(roleBlockProblems("text\n"), [
+    "line 1: text outside a role block",
+  ]);
+  assert.deepEqual(
+    roleBlockProblems("<!-- role: host -->\nx\n<!-- /role: writer -->\n"),
+    ['line 3: close "writer" does not repeat open "host"']
+  );
+});
+
+test("templates: delegation.md keeps the sections other files link to", () => {
+  const text = readFileSync(new URL("delegation.md", root), "utf-8");
+
+  assert.deepEqual(
+    [...text.matchAll(/^## (?<title>.+)$/gmu)].map(
+      (match) => match.groups?.["title"]
+    ),
+    [
+      "Launch",
+      "Await and continue",
+      "Replies and fallback",
+      "Lead explorers",
+      "Two writers",
+      "Write boundaries",
+    ]
+  );
 });
 
 test("templates: plan.md owns task metadata in its map and keeps generated inputs under task details", () => {
@@ -922,7 +1030,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     "utf-8"
   ).replaceAll(/\s+/gu, " ");
 
-  // NOTE: code-prompt rule sentences reach reviewers through tests/fixtures/review-prompt-golden/code.md.
+  // NOTE: code-prompt rule sentences reach reviewers through tests/fixtures/brief-golden/review-code.md.
   assert.notEqual(codePrompt, "");
 
   const explorerInputs = new Map(
@@ -931,7 +1039,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
       questions: "- Which callers and tests cover the interface?",
       limit: "150,000 tokens",
       splitAt: "112,500 tokens",
-      nestedLaunch: "model `claude-haiku-5-5`, effort `medium`",
+      delegation: "Delegation section for the explorer role.",
       replyLimit: "8,192",
       outputPath: ".scratch/session/work.spec.context.md",
       cliPath: "skills/dispatch/scripts/toolkit/cli.ts",
@@ -984,7 +1092,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     ["design", 15_297],
   ] as const) {
     t.diagnostic(
-      `${kind} golden: ${Buffer.byteLength(readFileSync(new URL(`../fixtures/review-prompt-golden/${kind}.md`, import.meta.url), "utf-8"), "utf-8")} UTF-8 bytes; baseline ${baseline}`
+      `${kind} golden: ${Buffer.byteLength(readFileSync(new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url), "utf-8"), "utf-8")} UTF-8 bytes; baseline ${baseline}`
     );
   }
 
@@ -1093,7 +1201,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
     ?.split(/^## /mu)[0]
     ?.replaceAll(/\s+/gu, " ");
 
-  // NOTE: the unrequested-behaviour intent rule reaches reviewers through tests/fixtures/review-prompt-golden/code.md.
+  // NOTE: the unrequested-behaviour intent rule reaches reviewers through tests/fixtures/brief-golden/review-code.md.
   assert.ok(against !== undefined && against !== null && against !== "");
 
   // Single-sourced judging rules
@@ -1240,7 +1348,7 @@ test("review prompt scope strings calibrate CLEAN, replace textbook smells, and 
 
   for (const kind of ["code", "plan", "design"] as const) {
     const golden = readFileSync(
-      new URL(`../fixtures/review-prompt-golden/${kind}.md`, import.meta.url),
+      new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url),
       "utf-8"
     );
 
@@ -1270,7 +1378,7 @@ test("review prompt scope strings calibrate CLEAN, replace textbook smells, and 
   const goldens = (["code", "plan", "design"] as const)
     .map((kind) =>
       readFileSync(
-        new URL(`../fixtures/review-prompt-golden/${kind}.md`, import.meta.url),
+        new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url),
         "utf-8"
       )
     )
@@ -1343,7 +1451,7 @@ test("review prompt scope strings calibrate CLEAN, replace textbook smells, and 
   // The split security bullet keeps STRIDE for plan and design and sends OWASP/CWE to every kind.
   for (const kind of ["code", "plan", "design"] as const) {
     const golden = readFileSync(
-      new URL(`../fixtures/review-prompt-golden/${kind}.md`, import.meta.url),
+      new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url),
       "utf-8"
     );
 
@@ -1438,4 +1546,61 @@ test("deliberate shortcuts flow from writer report to walkthrough focus and revi
 
   assert.ok(read("verbs/implement.md").includes("Shortcut"));
   assert.ok(read("review-rules.md").includes("writer-reported shortcut"));
+});
+
+const bullets = (section: string) =>
+  section
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => line.slice(2));
+
+test("context-map Coverage keys match the checklist", () => {
+  const contextMap = readFileSync(new URL("context-map.md", root), "utf-8");
+  const explorer = readFileSync(new URL("explorer-brief.md", root), "utf-8");
+
+  const coverage = defined(
+    defined(contextMap.split("\n## Coverage\n")[1]).split(/^## /mu)[0]
+  );
+
+  // Each Coverage bullet is `key: form` or `key | key | ...: (same form)`.
+  const keys = bullets(coverage).flatMap((line) =>
+    defined(line.split(": ")[0])
+      .split(" | ")
+      .map((key) => key.trim())
+  );
+
+  const checklist = bullets(
+    defined(
+      defined(explorer.split("## Coverage checklist\n")[1]).split(/^## /mu)[0]
+    )
+  );
+
+  assert.equal(keys.length, checklist.length);
+  assert.equal(new Set(keys).size, keys.length);
+
+  // One key per checklist item, in checklist order; the key's stem names its item.
+  const stems = [
+    "entry",
+    "validation",
+    "callers",
+    "helper",
+    "saved",
+    "tests",
+    "docs",
+    "config",
+    "generated",
+    "string",
+    "platform",
+  ];
+
+  assert.equal(stems.length, checklist.length);
+
+  for (const [index, key] of keys.entries()) {
+    const stem = defined(stems[index]);
+    assert.ok(key.startsWith(stem), `${key} starts with ${stem}`);
+    assert.ok(
+      defined(checklist[index]).includes(stem),
+      `${key} names checklist item ${index + 1}`
+    );
+  }
 });

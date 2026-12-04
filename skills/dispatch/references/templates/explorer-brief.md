@@ -4,39 +4,33 @@
 
 {{objective}}
 
+<!-- kind: map -->
 Map the landscape around the planned decision (constraints, consumers, reuse candidates, conventions and precedent) so grilling, design and planning do not miss load-bearing details.
 
+<!-- /kind: map -->
 ## Questions
 
 {{questions}}
 
-Answer the planned-decision questions, not a general repository survey.
+Answer the questions, not a general repository survey.
 
-<!-- nesting -->
 ## Limit and nesting rules
 
-Token limit for this host: {{limit}}. Split threshold: {{splitAt}}. Launch nested explorers with: {{nestedLaunch}}
+Token limit for this host: {{limit}}. Split threshold: {{splitAt}}.
 
-Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens). The token limit is a soft budget.
+Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) of about 15 files or 60 KB of expected reading. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four. Nesting is limited to one level; a nested explorer launches nothing.
+After recon, hand off only an independent sub-topic (no other shard reads its files) of about 15 files or 60 KB of expected reading. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
-When you have no tool to launch a subagent, do the work yourself and say so in your reply.
+Add the per-nested-explorer model and token report (or `unavailable`) to your reply.
 
-In your reply, report each nested explorer's model and tokens where available, or `unavailable`.
+{{delegation}}
 
-<!-- /nesting -->
-<!-- solo -->
-## Limit
-
-Token limit for this host: {{limit}} (soft budget). If the work runs past it, finish it whole and report the expected overrun (tokens above the limit) in your reply.
-
-<!-- /solo -->
 ## Host rules and tools
 
-Apply the host rule discovery rule below. Use repository read tools and skills named by applicable host rules before the generic tool order below (for example, a wiki reader or code index). Host tool caches follow the native slots rule.
+Use repository read tools and skills named by applicable host rules before the generic tool order below (for example, a wiki reader or code index).
 
 ## Tool order
 
@@ -46,9 +40,10 @@ For callers and references, use the first available tool in this order, moving o
 2. Language-server references
 3. Text search
 
-Mark consumers found only by text search as `(text-only)` and list unresolved dynamic dispatch under Not covered (map) or as open items (research).
+Mark consumers found only by text search as `(text-only)`.
 
 <!-- kind: map -->
+List unresolved dynamic dispatch under `Not covered`.
 
 ## Coverage checklist
 
@@ -72,50 +67,35 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 ## Map, budget and output
 
-For map tasks, use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), except host tool caches or indexes; edit no other file.
-<!-- nesting -->
-A nested explorer writes its assigned partial map in `{{session}}`.
-<!-- /nesting -->
+Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`{{outputPath}}`), except host tool caches or indexes; edit no other file. A nested explorer writes its assigned partial map in `{{session}}`.
 
 Keep this map within {{mapBudget}} UTF-8 bytes. If it exceeds the budget, compress wording while retaining every entry and `Not covered` item.
 
 When inspecting a file for a pre-spec map (`Commit: <sha>`), resolve any symlinked path with `realpath` and require the result inside the repository root. Check the cited path and its resolved target path: `git ls-tree <sha> -- <path>` lists the path and `git diff --name-only <sha> -- <path>` is empty. Mark any untracked, ignored, out-of-repository symlink or dirty cited path `(uncommitted)`.
 
 <!-- phase: scope -->
-For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. In a scope round, carry forward an entry from the spec-phase map only when its recorded `Commit: <sha>` is present, no cited path is marked `(uncommitted)`, every symlink resolves inside the repository root, `git ls-tree <sha> -- <cited-and-resolved-paths>` lists every cited and resolved target path, and `git diff --name-only <sha> -- <cited-and-resolved-paths>` is empty. Otherwise it re-reads the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase. When the spec-phase map exists, add to the reply entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
+For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. Carry forward an entry from the spec-phase map only when its recorded `Commit: <sha>` is present and every cited and resolved target path passes the cited-path check above; otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 
 <!-- /phase: scope -->
-<!-- nesting -->
 When the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
 Assign each nested explorer a partial map path in the session directory `{{session}}`. Consolidate the partial maps into the one phase map at `{{outputPath}}` within {{mapBudget}} UTF-8 bytes; keep partial maps as evidence.
-<!-- /nesting -->
-Answer every base grounding question and Coverage item or list it under `Not covered`.
 
-Use `<session>/<slug>.spec.context.md` for pre-spec grounding.
+After the lead writes the consolidated map at `{{outputPath}}`, run `node {{cliPath}} lint run {{outputPath}} --session {{session}}` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
 <!-- phase: scope -->
-Use `<session>/<slug>.plan.context.md` or `<session>/<slug>.design.context.md` for a scope round.
-<!-- /phase: scope -->
-After the lead writes the consolidated map at `{{outputPath}}`, run `node {{cliPath}} lint run {{outputPath}} --session {{session}}` and fix every reported defect before returning. For the lead's consolidated map at `{{outputPath}}`, reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun.
-<!-- nesting -->
-Add the per-nested-explorer model and token report to that reply. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
-<!-- /nesting -->
-<!-- phase: scope -->
-A scope round also includes its delta when the spec-phase map exists.
+When the spec-phase map exists, also add to the reply the entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
 <!-- /phase: scope -->
 
 ## Context map template
 
 {{contextMapTemplate}}
 <!-- /kind: map -->
-
 <!-- kind: research -->
-
 ## Research output and budget
 
-Edit no files (write no map file). Reply inline with a distilled answer and cited sources within {{replyLimit}} UTF-8 bytes; use no prescribed format and run no context-map lint. List any unread remainder as open items.
+Write no files. Reply inline with a distilled answer and cited sources within {{replyLimit}} UTF-8 bytes; use no prescribed format. List any unread remainder and unresolved dynamic dispatch as open items.
 
-When nesting: each nested explorer replies inline to the lead within {{replyLimit}} UTF-8 bytes. The lead consolidates the nested replies into its one reply within the {{replyLimit}} UTF-8 byte limit, preserves their citations, and adds the per-nested-explorer model and token report (or `unavailable`).
+When nesting: each nested explorer replies inline to the lead within {{replyLimit}} UTF-8 bytes. The lead consolidates the nested replies into its one reply within the {{replyLimit}} UTF-8 byte limit and preserves their citations.
 <!-- /kind: research -->
 
 ## Quality

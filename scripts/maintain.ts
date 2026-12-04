@@ -8,6 +8,7 @@ import {
   SESSION_CONTRACTS,
   renderCallTable,
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
+import { briefGolden } from "./brief-golden.ts";
 import { slug, validatePathLinks } from "./path-bytes.ts";
 
 const TOOLKIT = "references/toolkit.md";
@@ -230,7 +231,7 @@ export const maintain = (skillDir: string, check: boolean) => {
   return errors;
 };
 
-const main = (args: readonly string[]) => {
+const main = async (args: readonly string[]) => {
   if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
     process.stderr.write("Usage: node scripts/maintain.ts [--check]\n");
 
@@ -242,7 +243,13 @@ const main = (args: readonly string[]) => {
       new URL("../skills/dispatch/", import.meta.url)
     );
 
-    const errors = maintain(skillDir, args[0] === "--check");
+    const check = args[0] === "--check";
+    const errors = maintain(skillDir, check);
+
+    // NOTE: goldens embed contract-governed text, so they regenerate only from contracts that validate.
+    if (errors.length === 0) {
+      errors.push(...(await briefGolden(check)));
+    }
 
     for (const error of errors) {
       process.stderr.write(`${error}\n`);
@@ -262,5 +269,5 @@ if (
   process.argv[1] !== undefined &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
 ) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 }

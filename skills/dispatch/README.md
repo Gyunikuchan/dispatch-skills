@@ -28,7 +28,7 @@ Dispatch requires Node.js `^22.18 || >=23.6`, Git 2.38 or later, at least one au
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call returns the session `path`, the host `instructions` and a `doctor` report: skill integrity, ledger and configuration status, coding models for every level (`codingByLevel`), the `utility` entry and a `reasoning` summary. Your host agent makes the same call at the start of every run.
+One `session init` call returns the session `path`, the `instructions` (a pointer to the host brief, `<session>/.state/briefs/host.md`, which `session init` and `session reactivate` rewrite) and a `doctor` report: skill integrity, ledger and configuration status, coding models for every level (`codingByLevel`), the `utility` entry and a `reasoning` summary. Your host agent makes the same call at the start of every run.
 
 If the reply shows `doctor.ok: false`, the session path is still valid. Fix the named `doctor.reason` with [Run a configuration check](references/readme/troubleshooting.md#run-a-configuration-check), then rerun `session init`. To check provider CLIs live, run `node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --probe`.
 

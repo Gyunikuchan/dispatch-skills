@@ -1222,9 +1222,11 @@ const printedRows = (stdout: string) =>
   }));
 
 const PACK_LABELS = [
+  "host brief",
   "writer brief (no RED capture)",
-  "explorer brief (pre-spec solo map)",
-  "explorer brief (pre-spec nested map)",
+  "increment orchestrator brief",
+  "explorer brief (pre-spec map)",
+  "explorer brief (scope map)",
   "explorer brief (research)",
   "test-cleanup brief",
   "verifier brief",
@@ -1281,14 +1283,20 @@ test("report renders every actor pack through its renderer", async () => {
   );
 
   const markers: [string, string[]][] = [
+    ["host brief", ["# Host brief", "## Launch", "## Claude Code"]],
     ["writer brief (no RED capture)", ["# Writer task T1"]],
+    ["increment orchestrator brief", ["# Increment orchestrator brief"]],
     [
-      "explorer brief (pre-spec solo map)",
+      "explorer brief (pre-spec map)",
       ["# Explorer brief", PACK_FIXTURE.explorer.mapFile],
     ],
     [
-      "explorer brief (pre-spec nested map)",
-      ["# Explorer brief", PACK_FIXTURE.explorer.mapFile],
+      "explorer brief (scope map)",
+      [
+        "# Explorer brief",
+        PACK_FIXTURE.explorer.scopeMapFile,
+        "For a scope round",
+      ],
     ],
     ["explorer brief (research)", ["# Explorer brief"]],
     ["test-cleanup brief", ["# Test cleanup brief"]],
@@ -1317,6 +1325,17 @@ test("report renders every actor pack through its renderer", async () => {
     )
   );
 
+  assert.ok(
+    !rowFor(rows, "explorer brief (pre-spec map)").text.includes(
+      "For a scope round"
+    )
+  );
+
+  // The fixture pins win32 and leaves diagnostics off, so the orchestrator row holds the Windows block and no diagnostics block; the writer and explorer rows get neither.
+  const orchestrator = rowFor(rows, "increment orchestrator brief").text;
+  assert.match(orchestrator, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
+  assert.doesNotMatch(orchestrator, /retro\.json/u);
+
   const prompts = ["code", "plan", "design"].map(
     (kind) => rowFor(rows, `review prompt (${kind})`).text
   );
@@ -1334,7 +1353,7 @@ test("report prints the fixture identity, per-verb reading and every pack row on
     header,
     /^Fixture: host claude · level medium · fixed config · /u
   );
-  assert.ok(header.endsWith(` · platform ${process.platform}`));
+  assert.ok(header.endsWith(" · platform win32 (delegation render)"));
   assert.ok(out.stdout.startsWith(`${header}\n`));
 
   const order = [
@@ -1430,12 +1449,19 @@ test("report enforces the 75% actor-pack ceilings", async () => {
   const { exit, rows } = await successfulRun();
   assert.equal(exit, 0);
 
-  // 75% of the portable bytes at 321d8e5c, rounded down; the nested render keeps its nesting rules under its measured current-head bytes (R1-F005: the nested-only partial-map sentence).
+  // 75% of the portable bytes at 321d8e5c, rounded down; the explorer, writer and orchestrator briefs hold their measured bytes.
   const ceilings: [string, number][] = [
     ["test-cleanup brief", 7824],
     ["verifier brief", 7890],
-    ["explorer brief (pre-spec solo map)", 7904],
-    ["explorer brief (pre-spec nested map)", 9100],
+    // The host brief replaces the SKILL.md launch rules and the host-file reads (Claude on win32, diagnostics off).
+    ["host brief", 5063],
+    // Each explorer ceiling sits below its base figure (nested pre-spec map 8,892, scope map 10,077, research 4,057).
+    ["explorer brief (pre-spec map)", 8744],
+    ["explorer brief (scope map)", 9569],
+    ["explorer brief (research)", 3975],
+    // The writer and orchestrator briefs embed their role's delegation, host and OS blocks (base 13,613 and 2,010).
+    ["writer brief (no RED capture)", 16_312],
+    ["increment orchestrator brief", 5567],
   ];
 
   for (const [label, ceiling] of ceilings) {

@@ -4,7 +4,6 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
-import { hostInstructions } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import type { ProviderId } from "../../../skills/dispatch/scripts/providers/types.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -32,7 +31,7 @@ import {
   text,
 } from "./helpers/json.ts";
 import type { JsonObject } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { copyDelegationSources, sessionFixture } from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
 Shared gated context 日本語.
@@ -892,6 +891,35 @@ test("writer brief binds plan constraints, leaves routine choices to the writer 
   }
 });
 
+test("writer brief states the lead explorer rule", async () => {
+  const f = await fixture(false, PLAN);
+  const { orchestrator } = f.deps;
+
+  try {
+    await f.approve();
+    await f.launch();
+    f.deps.orchestrator = { platform: "claude", model: null };
+    const result = await f.call("high");
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    const brief = fs
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
+      .readFileSync(result.value.path, "utf-8")
+      .replaceAll(/\s+/gu, " ");
+
+    assert.ok(
+      brief.includes(
+        // NOTE: the writer brief must carry the lead rule from the delegation template.
+        "An explorer launched by the orchestrator, a child orchestrator or a writer is a lead and may nest one level; a nested explorer launches nothing."
+      ),
+      brief
+    );
+  } finally {
+    f.deps.orchestrator = orchestrator;
+    f.cleanup();
+  }
+});
+
 test("writer brief states utility tier explorer and worker rules", async () => {
   const f = await fixture(false, PLAN);
   const { skillRoot, orchestrator } = f.deps;
@@ -910,6 +938,7 @@ test("writer brief states utility tier explorer and worker rules", async () => {
     path.join(skillRoot, "references/spec-stage.md"),
     path.join(skill, "references", "spec-stage.md")
   );
+  copyDelegationSources(skill, skillRoot);
   const config = path.join(skill, "config.jsonc");
 
   const valid = JSON.stringify({
@@ -960,25 +989,26 @@ test("writer brief states utility tier explorer and worker rules", async () => {
     assert.match(claudeBrief, /edits no files/u);
     assert.doesNotMatch(claudeBrief, /read-only/u);
     assert.match(claudeBrief, /read files you edit yourself/u);
-    assert.match(claudeBrief, /treat replies as claims/u);
+    assert.match(claudeBrief, /Treat replies as claims/u);
     assert.match(claudeBrief, /token limit 150,000 tokens/u);
     assert.match(claudeBrief, /reply size limit 8,192 UTF-8 bytes/u);
     assert.match(
       claudeBrief,
+      // NOTE: the writer brief must carry the utility-worker rule from the delegation template.
       /utility workers on explicit disjoint paths inside your task paths, with no path shared between two running utility workers/u
     );
     assert.match(claudeBrief, /launch nothing \(no token limit\)/u);
-    // NOTE: the pointer carries the absolute host and OS files the writer's nested launches need, without diagnostics.
-    assert.ok(
-      claudeBrief.includes(
-        hostInstructions("claude", process.platform, false, skill)
-      ),
-      claudeBrief
-    );
     assert.match(claudeBrief, /inspect its delta/u);
     assert.match(claudeBrief, /run task verification yourself/u);
-    // NOTE: the single fallback marker selects the configured-host branch; Copilot and a missing config do not render it.
-    assert.match(claudeBrief, /if the host has no launch tool, act directly/u);
+    assert.match(
+      claudeBrief,
+      // NOTE: the writer brief must carry the clarifier from the two-writer rule of the delegation template.
+      /A utility worker under a writer is not a second writer/u
+    );
+    // NOTE: the writer's host section holds the launch paragraph only; it names no host file to read.
+    assert.match(claudeBrief, /Set the Agent tool's `model` and `effort`/u);
+    assert.doesNotMatch(claudeBrief, /Read .*hosts/u);
+    assert.doesNotMatch(claudeBrief, /sandbox\.excludedCommands/u);
 
     const codexBrief = await render("codex");
     assert.match(codexBrief, /launch: model codex-mid, no effort set/u);
@@ -989,9 +1019,7 @@ test("writer brief states utility tier explorer and worker rules", async () => {
       copilotBrief,
       /Utility tier entry for this host is not configured; the orchestrator reports a blocker\./u
     );
-    assert.ok(
-      !copilotBrief.includes("if the host has no launch tool, act directly")
-    );
+    assert.doesNotMatch(copilotBrief, /Utility tier for this host/u);
 
     fs.writeFileSync(config, '{"unknown":true}');
     assert.match(
@@ -1035,6 +1063,7 @@ const limitSkill = (skill: string, skillRoot: string) => {
     path.join(skillRoot, "references/spec-stage.md"),
     path.join(skill, "references", "spec-stage.md")
   );
+  copyDelegationSources(skill, skillRoot);
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
     JSON.stringify({
@@ -1207,7 +1236,15 @@ describe("explorer brief", () => {
       );
 
       // per-nested-explorer model and token report
-      assert.match(brief, /model and tokens.*unavailable/iu);
+      assert.match(
+        brief,
+        // NOTE: the rendered brief must carry this template clause.
+        /Add the per-nested-explorer model and token report \(or `unavailable`\) to your reply\./u
+      );
+      assert.equal(
+        brief.match(/per-nested-explorer model and token/gu)?.length,
+        1
+      );
 
       // Split threshold derives from the 150,000-token limit for map and research briefs.
       assert.match(brief, /Split threshold: 112,500 tokens\./u);
@@ -1348,7 +1385,7 @@ describe("explorer brief", () => {
       assert.ok(gatesBrief.includes("lint run"));
       assert.doesNotMatch(gatesBrief, /Apply the shared evidence rule below/u);
 
-      // Research brief writes no map file and runs no context-map lint.
+      // Research brief edits no file and names no map lint.
       const scopeResearchValues = path.join(
         f.session,
         "explorer-scope-research.json"
@@ -1383,8 +1420,9 @@ describe("explorer brief", () => {
         "utf-8"
       );
 
-      assert.ok(scopeResearchBrief.includes("write no map file"));
-      assert.ok(scopeResearchBrief.includes("run no context-map lint"));
+      // NOTE: the rendered brief must carry this template clause.
+      assert.ok(scopeResearchBrief.includes("Write no files."));
+      assert.doesNotMatch(scopeResearchBrief, /lint run|context-map/u);
       assert.doesNotMatch(
         scopeResearchBrief,
         /Apply the shared evidence rule below/u
@@ -1623,7 +1661,7 @@ describe("explorer brief", () => {
   });
 });
 
-/** Explorer values as a caller may send them, including the malformed `solo` forms the toolkit refuses. */
+/** Explorer values as a caller may send them, including the removed `solo` value the toolkit refuses as unknown. */
 interface ExplorerValues {
   objective: string;
   questions: string;
@@ -1672,14 +1710,14 @@ const renderExplorer = async (
   };
 };
 
-// NOTE: the lead lint-run sentence carries the interpolated lint command and session path; solo and nested briefs both keep it.
+// NOTE: the lead lint-run sentence carries the interpolated lint command and session path.
 const LEAD_SENTENCE =
   // NOTE: the rendered brief must carry this template clause.
   /After the lead writes the consolidated map at .*lint run .*--session .*fix every reported defect before returning/su;
 
 const NESTING_RULES = [
   /Split threshold: /u,
-  /Launch nested explorers with: /u,
+  /Launch every subagent exactly this way/u,
   // NOTE: the rendered brief must carry this template clause.
   /Work solo by default/u,
   /hand off only an independent sub-topic/u,
@@ -1696,50 +1734,13 @@ const NESTING_RULES = [
 // NOTE: shipped brief-template sentences render verbatim; the assertions guard which briefs carry or omit each rule.
 const SCOPE_ROUND_RULES = [
   /For a scope round, use the confirmed spec/u,
-  /<slug>\.plan\.context\.md/u,
-  /<slug>\.design\.context\.md/u,
   // NOTE: the rendered brief must carry this template clause.
-  /carries forward an entry from the spec-phase map|carry forward an entry from the spec-phase map/u,
-  /scope round also includes its delta/iu,
+  /Carry forward an entry from the spec-phase map/u,
+  /no material delta/u,
 ] as const;
 
 describe("explorer map brief selection", () => {
-  test("pre-spec solo map brief omits scope-round and nesting rules and keeps the lint run sentence and overrun rule", async () => {
-    const f = await fixture();
-
-    try {
-      await f.approve();
-
-      const { exit, brief } = await renderExplorer(f, "explorer-solo-pre", {
-        objective: "Map a shared interface change.",
-        questions: "- Which callers cover the interface?",
-        outputPath: ".scratch/session/work.spec.context.md",
-        solo: "true",
-      });
-
-      assert.equal(exit, 0, JSON.stringify(f.lines));
-
-      for (const rule of [...SCOPE_ROUND_RULES, ...NESTING_RULES]) {
-        assert.doesNotMatch(brief, rule);
-      }
-
-      assert.doesNotMatch(brief, /<!--/u);
-      assert.doesNotMatch(brief, /partial map/iu);
-
-      assert.match(brief, /Write only your assigned map \(`[^`]+`\)/u);
-
-      assert.match(brief, /<slug>\.spec\.context\.md/u);
-      assert.match(brief, LEAD_SENTENCE);
-      assert.match(brief, /lint status, counts of `Surprises`/u);
-      assert.match(brief, /Token limit for this host: [^\n]*\n/u);
-      assert.match(brief, /report the expected overrun/u);
-      assert.match(brief, /Keep this map within 16,384 UTF-8 bytes/u);
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("pre-spec non-solo map brief keeps nesting rules and omits the scope-round paragraph", async () => {
+  test("pre-spec map brief keeps nesting rules and omits the scope-round paragraph", async () => {
     const f = await fixture();
 
     try {
@@ -1763,6 +1764,9 @@ describe("explorer map brief selection", () => {
 
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, LEAD_SENTENCE);
+      assert.match(brief, /lint status, counts of `Surprises`/u);
+      assert.match(brief, /report the expected overrun/u);
+      assert.match(brief, /Keep this map within 16,384 UTF-8 bytes/u);
 
       assert.match(
         brief,
@@ -1774,54 +1778,70 @@ describe("explorer map brief selection", () => {
     }
   });
 
-  test("scope-round map briefs keep the scope-round paragraph and solo drops only the nesting rules", async () => {
+  test("scope-round map briefs keep the scope-round paragraph and the nesting rules", async () => {
     const f = await fixture();
 
     try {
       await f.approve();
 
       for (const suffix of ["plan", "design"]) {
-        const outputPath = `.scratch/session/work.${suffix}.context.md`;
-
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const nested = await renderExplorer(f, `explorer-scope-${suffix}`, {
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath,
-        });
+        const { exit, brief } = await renderExplorer(
+          f,
+          `explorer-scope-${suffix}`,
+          {
+            objective: "Map.",
+            questions: "- Q?",
+            outputPath: `.scratch/session/work.${suffix}.context.md`,
+          }
+        );
 
-        assert.equal(nested.exit, 0, JSON.stringify(f.lines));
+        assert.equal(exit, 0, JSON.stringify(f.lines));
 
         for (const rule of [...SCOPE_ROUND_RULES, ...NESTING_RULES]) {
-          assert.match(nested.brief, rule, `${suffix} nested`);
+          assert.match(brief, rule, suffix);
         }
 
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const solo = await renderExplorer(f, `explorer-scope-solo-${suffix}`, {
-          objective: "Map.",
-          questions: "- Q?",
-          outputPath,
-          solo: "true",
-        });
-
-        assert.equal(solo.exit, 0, JSON.stringify(f.lines));
-
-        for (const rule of SCOPE_ROUND_RULES) {
-          assert.match(solo.brief, rule, `${suffix} solo`);
-        }
-
-        for (const rule of NESTING_RULES) {
-          assert.doesNotMatch(solo.brief, rule, `${suffix} solo`);
-        }
-
-        assert.match(solo.brief, LEAD_SENTENCE);
+        assert.match(brief, LEAD_SENTENCE, suffix);
       }
     } finally {
       f.cleanup();
     }
   });
 
-  test("research brief renders its nesting rules and no map text", async () => {
+  test("map briefs state the cited-path check once and name no slug-based map file", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      for (const suffix of ["spec", "plan"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const { exit, brief } = await renderExplorer(
+          f,
+          `explorer-once-${suffix}`,
+          {
+            objective: "Map.",
+            questions: "- Q?",
+            outputPath: `.scratch/session/work.${suffix}.context.md`,
+          }
+        );
+
+        assert.equal(exit, 0, JSON.stringify(f.lines));
+        assert.equal(brief.match(/git ls-tree/gu)?.length, 1, suffix);
+        assert.equal(brief.match(/git diff --name-only/gu)?.length, 1, suffix);
+        assert.doesNotMatch(brief, /<slug>\./u, suffix);
+        assert.doesNotMatch(brief, /base grounding question/u, suffix);
+        assert.doesNotMatch(brief, /For map tasks/u, suffix);
+        assert.doesNotMatch(brief, /soft budget/u, suffix);
+        assert.doesNotMatch(brief, /DEFAULT_MAP_BUDGET/u, suffix);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("research explorer brief omits map-only text", async () => {
     const f = await fixture();
 
     try {
@@ -1839,14 +1859,34 @@ describe("explorer map brief selection", () => {
       assert.match(brief, /Work solo by default/u);
       assert.match(brief, /Split threshold: /u);
       assert.match(brief, /8,192 UTF-8 bytes/u);
-      assert.doesNotMatch(brief, /lint run/u);
-      assert.doesNotMatch(brief, /confirmed spec/u);
+      assert.match(brief, /\(text-only\)/u);
+
+      for (const mapOnly of [
+        /context[- ]map/iu,
+        /Coverage/u,
+        /lint (?:run|status)|map lint/iu,
+        /Not covered/u,
+        /confirmed spec/u,
+        /Map the landscape/u,
+        /planned decision/iu,
+        /write no map file/iu,
+        /native slots/iu,
+        /host rule discovery/iu,
+        /soft budget/iu,
+      ]) {
+        assert.doesNotMatch(brief, mapOnly);
+      }
+
+      assert.equal(
+        brief.match(/per-nested-explorer model and token/gu)?.length,
+        1
+      );
     } finally {
       f.cleanup();
     }
   });
 
-  test("solo refuses a boolean, another string and a research brief without writing", async () => {
+  test("brief explorer refuses solo as an unknown value", async () => {
     const f = await fixture();
 
     try {
@@ -1864,10 +1904,9 @@ describe("explorer map brief selection", () => {
       };
 
       const cases: ExplorerValues[] = [
+        { ...map, solo: "true" },
         { ...map, solo: true },
         { ...map, solo: "false" },
-        { ...map, solo: "TRUE" },
-        { ...map, solo: "" },
         { objective: "Research.", questions: "- Q?", solo: "true" },
       ];
 
@@ -1881,6 +1920,7 @@ describe("explorer map brief selection", () => {
 
         assert.equal(refused.exit, 1, JSON.stringify(values));
         assert.equal(refused.reason, "invalid-input", JSON.stringify(values));
+        assert.match(f.output().summary, /Unknown value solo/u);
       }
 
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -1889,6 +1929,53 @@ describe("explorer map brief selection", () => {
         : [];
 
       assert.deepEqual(after, before);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("explorer briefs render smaller than the untrimmed sizes", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      // NOTE: base sizes of the briefs before the trim, rendered from one-line inputs.
+      const cases = [
+        ["research", { objective: "Research.", questions: "- Q?" }, 4066],
+        [
+          "pre-spec map",
+          {
+            objective: "Map.",
+            questions: "- Q?",
+            outputPath: ".scratch/session/work.spec.context.md",
+          },
+          9494,
+        ],
+        [
+          "scope map",
+          {
+            objective: "Map.",
+            questions: "- Q?",
+            outputPath: ".scratch/session/work.plan.context.md",
+          },
+          10_704,
+        ],
+      ] as const;
+
+      for (const [label, values, base] of cases) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const { brief } = await renderExplorer(
+          f,
+          `explorer-size-${label}`,
+          values
+        );
+
+        assert.ok(
+          Buffer.byteLength(brief) < base,
+          `${label} ${Buffer.byteLength(brief)} is below ${base}`
+        );
+      }
     } finally {
       f.cleanup();
     }
@@ -1942,7 +2029,7 @@ const copyTree = (source: string, target: string) => {
   }
 };
 
-test("agy briefs carry the host-neutral launch line and the host file pointer", async () => {
+test("agy briefs carry the host-neutral launch line and the host launch rule", async () => {
   const f = await fixture();
   // NOTE: fixture deps are shared across tests, so the swapped skill root and host are restored.
   const { skillRoot, orchestrator } = f.deps;
@@ -1970,7 +2057,7 @@ test("agy briefs carry the host-neutral launch line and the host file pointer", 
     f.deps.orchestrator = { platform: "agy", model: null };
 
     const utilityLaunch = "launch: model agy-exp, effort low";
-    const pointer = hostInstructions("agy", process.platform, false, skill);
+    const hostRule = "Launch each subagent as `TypeName: self`";
 
     const brief = async (kind: string, values: Record<string, string>) => {
       const valuesPath = path.join(f.session, `${kind}-agy.json`);
@@ -2016,11 +2103,13 @@ test("agy briefs carry the host-neutral launch line and the host file pointer", 
       assert.doesNotMatch(explorer.summary, /TypeName/u);
       assert.ok(
         explorer.text.includes(
-          `Launch nested explorers with: ${utilityLaunch}. ${pointer}`
+          `Utility tier for this host — ${utilityLaunch}. Launch every subagent exactly this way`
         ),
         explorer.text
       );
-      assert.doesNotMatch(explorer.text, /TypeName|write-capable/u);
+      // NOTE: the host launch paragraph names the one verified writable type; the launch line stays host-neutral.
+      assert.ok(explorer.text.includes(hostRule), explorer.text);
+      assert.doesNotMatch(explorer.text, /write-capable/u);
     }
 
     const verifier = await brief("verifier", {
@@ -2052,7 +2141,10 @@ test("agy briefs carry the host-neutral launch line and the host file pointer", 
     const writerBrief = fs.readFileSync(writer.value.path, "utf-8");
 
     assert.equal(writerLaunch, "launch: model agy-writer, no effort set");
-    assert.ok(writerBrief.includes(pointer));
+    assert.ok(writerBrief.includes(hostRule));
+    assert.ok(
+      writerBrief.includes(`Utility tier for this host — ${utilityLaunch}.`)
+    );
   } finally {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = orchestrator;
@@ -2284,6 +2376,7 @@ test("brief results name the host model and effort", async () => {
     path.join(skillRoot, "references/spec-stage.md"),
     path.join(skill, "references", "spec-stage.md")
   );
+  copyDelegationSources(skill, skillRoot);
   const configPath = path.join(skill, "config.jsonc");
 
   const writeConfig = () => {
@@ -2504,12 +2597,17 @@ test("brief results name the host model and effort", async () => {
     assert.equal(expOpen.launchAs, "launch: model exp/model, effort exp-eff");
     assert.equal("subagentModels" in expOpen, false);
     assert.ok(expOpen.summary.includes(expOpen.launchAs));
+    const expOpenBrief = fs.readFileSync(expOpen.briefPath, "utf-8");
+
     assert.ok(
-      fs
-        .readFileSync(expOpen.briefPath, "utf-8")
-        .includes(
-          `Launch nested explorers with: ${expOpen.launchAs}. ${hostInstructions("opencode", process.platform, false, f.deps.skillRoot)}`
-        )
+      expOpenBrief.includes(
+        `Utility tier for this host — ${expOpen.launchAs}. Launch every subagent exactly this way`
+      )
+    );
+    assert.ok(
+      expOpenBrief.includes(
+        'Launch `subagent` with `model: "<provider/model>#<effort>"`'
+      )
     );
     const expCodex = await explorerValue("codex");
     assert.deepEqual(expCodex.model, ["codex-exp"]);
@@ -4692,7 +4790,7 @@ const orchestratorBriefCheck = withFields({
   bytes: numeric,
 });
 
-// The template and the host files the pointer lists are the only files the action needs, so a copy with a chosen config sets the diagnostics state.
+// The template and the delegation sources are the only files the action reads, so a copy with a chosen config sets the diagnostics state.
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
   const root = path.join(f.root, name);
   const templates = path.join(root, "references", "templates");
@@ -4708,14 +4806,7 @@ const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
     path.join(templates, "increment-orchestrator-brief.md")
   );
 
-  copyTree(
-    path.join(f.deps.skillRoot, "references", "hosts"),
-    path.join(root, "references", "hosts")
-  );
-  fs.copyFileSync(
-    path.join(f.deps.skillRoot, "references", "diagnostics.md"),
-    path.join(root, "references", "diagnostics.md")
-  );
+  copyDelegationSources(root, f.deps.skillRoot);
 
   if (config !== undefined) {
     fs.writeFileSync(path.join(root, "config.jsonc"), config);
@@ -4728,7 +4819,8 @@ const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
 const runOrchestratorBrief = async (
   f: Fixture,
   payload: unknown,
-  skillRoot = f.deps.skillRoot
+  skillRoot = f.deps.skillRoot,
+  osPlatform?: NodeJS.Platform
 ) => {
   const values = path.join(f.session, "orchestrator-values.json");
 
@@ -4745,7 +4837,9 @@ const runOrchestratorBrief = async (
       "--host",
       "codex",
     ],
-    { ...f.deps, skillRoot }
+    osPlatform === undefined
+      ? { ...f.deps, skillRoot }
+      : { ...f.deps, skillRoot, osPlatform }
   );
 
   const out = f.output();
@@ -4860,7 +4954,7 @@ test("brief orchestrator takes the next number on each render", async () => {
   }
 });
 
-test("brief orchestrator links the parent's host, OS and diagnostics files as absolute existing paths", async () => {
+test("brief orchestrator embeds the child-orchestrator delegation, host, OS and diagnostics sections", async () => {
   const f = sessionFixture();
 
   try {
@@ -4872,46 +4966,73 @@ test("brief orchestrator links the parent's host, OS and diagnostics files as ab
       '{ "diagnostics": true }'
     );
 
-    const off = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES, disabled);
-    const on = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES, enabled);
+    const read = async (skillRoot: string, osPlatform: NodeJS.Platform) => {
+      const run = await runOrchestratorBrief(
+        f,
+        ORCHESTRATOR_VALUES,
+        skillRoot,
+        osPlatform
+      );
 
-    assert.equal(off.exit, 0, off.out.summary);
-    assert.equal(on.exit, 0, on.out.summary);
+      assert.equal(run.exit, 0, run.out.summary);
 
-    const offText = fs.readFileSync(defined(off.value).briefPath, "utf-8");
-    const onText = fs.readFileSync(defined(on.value).briefPath, "utf-8");
+      return fs.readFileSync(defined(run.value).briefPath, "utf-8");
+    };
 
-    const offPointer = hostInstructions(
-      "codex",
-      process.platform,
-      false,
-      disabled
-    );
+    const off = await read(disabled, "linux");
+    const on = await read(enabled, "win32");
 
-    const onPointer = hostInstructions(
-      "codex",
-      process.platform,
-      true,
-      enabled
-    );
-
-    assert.ok(offText.includes(offPointer), offText);
-    assert.ok(onText.includes(onPointer), onText);
-    assert.doesNotMatch(offText, /diagnostics\.md/u);
-    assert.match(onText, /diagnostics\.md/u);
-
-    for (const pointer of [offPointer, onPointer]) {
-      const listed = pointer.slice("Read ".length, -1).split(/, | and /u);
-
-      assert.ok(listed.length >= 1);
-
-      for (const file of listed) {
-        assert.ok(path.isAbsolute(file), `${file} is absolute`);
-        assert.ok(fs.existsSync(file), `${file} exists`);
-      }
+    for (const brief of [off, on]) {
+      // NOTE: the rendered orchestrator brief must carry the lead rule from the delegation template.
+      assert.match(brief, /is a lead and may nest one level/u);
+      assert.match(brief, /Set the launch tool's model and effort/u);
+      assert.match(brief, /Return `blocked` when you cannot launch/u);
+      assert.doesNotMatch(brief, /Host files:|Read .*hosts/u);
     }
 
-    assert.ok(offPointer.includes(path.join("hosts", "codex.md")));
+    // NOTE: diagnostics and Windows sections follow the config and the injected OS, never the machine that renders.
+    assert.doesNotMatch(off, /retro\.json|OutputEncoding/u);
+    assert.match(on, /retro\.json/u);
+    assert.match(on, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
+
+    const targets = [...on.matchAll(/\]\(<(?<target>[^>]+)>\)/gu)].map(
+      (match) => defined(match.groups?.["target"]).split("#")[0] ?? ""
+    );
+
+    assert.ok(targets.length > 0);
+
+    for (const file of targets) {
+      assert.ok(path.isAbsolute(file), `${file} is absolute`);
+      // NOTE: the copied skill root holds only the render's sources, so each link target is checked in the shipped skill at the same relative path.
+      assert.ok(
+        fs.existsSync(
+          path.join(f.deps.skillRoot, path.relative(enabled, file))
+        ),
+        `${file} exists`
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator refuses and writes no brief when a host file is missing", async () => {
+  const f = sessionFixture();
+
+  try {
+    const root = orchestratorSkillRoot(f, "skill-no-host");
+    fs.rmSync(path.join(root, "references", "hosts", "codex.md"));
+
+    const run = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES, root);
+
+    assert.notEqual(run.exit, 0);
+    assert.ok(
+      run.out.summary.includes(
+        path.join(root, "references", "hosts", "codex.md")
+      ),
+      run.out.summary
+    );
+    assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
   } finally {
     f.cleanup();
   }

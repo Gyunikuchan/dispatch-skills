@@ -8,7 +8,6 @@ import {
   isEntry,
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
-import { hostInstructions } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
   publishDeadCli,
   readDeadCliBreaker,
@@ -37,7 +36,7 @@ import {
   withFields,
   text,
 } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { copyDelegationSources, sessionFixture } from "./helpers/session.ts";
 
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
   const f = sessionFixture();
@@ -180,6 +179,10 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       "cli",
     ];
 
+    // Init already wrote the host brief under `.state`; replace the directory with a file.
+    fs.rmSync(path.join(defined(explicit.path), ".state"), {
+      recursive: true,
+    });
     fs.writeFileSync(
       path.join(defined(explicit.path), ".state"),
       "blocks quota directory creation"
@@ -476,14 +479,248 @@ const sessionReplyCheck = withFields({
   doctor: jsonObject,
 });
 
-test("session commands embed the host doctor and emit one pointer to the host, OS and diagnostics files", async () => {
+const hostBriefFile = (session: string) =>
+  path.join(session, ".state", "briefs", "host.md");
+
+/** A session fixture whose skill root holds the config and delegation sources a host brief renders from. */
+const hostBriefFixture = (osPlatform: NodeJS.Platform) => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const skill = path.join(f.root, "skill");
+  fs.mkdirSync(skill);
+  copyDelegationSources(skill, f.deps.skillRoot);
+
+  const deps = { ...f.deps, skillRoot: skill, osPlatform, cwd: () => f.root };
+
+  const setDiagnostics = (diagnostics: boolean) => {
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        diagnostics,
+        reasoning: {
+          claude: { targets: [{ low: { model: "reader" } }] },
+          codex: { targets: [{ low: { model: "reader" } }] },
+        },
+        utility: {
+          claude: { model: "u-claude", "context-limit": 200_000 },
+          codex: { model: "u-codex", "context-limit": 200_000 },
+        },
+        coding: {
+          claude: { medium: { model: "w-claude" } },
+          codex: { medium: { model: "w-codex" } },
+        },
+      })
+    );
+  };
+
+  setDiagnostics(false);
+
+  const run = async (args: string[], exit = 0) => {
+    f.lines.length = 0;
+    assert.equal(await entryMain(["session", ...args], deps), exit);
+
+    return f.output();
+  };
+
+  const reply = async (args: string[]) => {
+    await run(args);
+
+    return parseJson(defined(f.lines[0]), sessionReplyCheck);
+  };
+
+  return { f, skill, setDiagnostics, run, reply };
+};
+
+const checkHostBriefOnInit = async (osPlatform: NodeJS.Platform) => {
+  const windows = osPlatform === "win32";
+  const h = hostBriefFixture(osPlatform);
+
+  try {
+    const init = ["init", "--objective", "host-brief", "--session-id", "hb"];
+    const created = await h.reply([...init, "--host", "claude"]);
+    const file = hostBriefFile(created.path);
+
+    assert.equal(created.instructions, `Read ${file}.`);
+
+    const brief = fs.readFileSync(file, "utf-8");
+
+    assert.ok(brief.includes("## Launch"), "template launch rules");
+    assert.ok(brief.includes("## Claude Code"), "host file section");
+    assert.equal(brief.includes("PowerShell 5.1"), windows, osPlatform);
+    assert.doesNotMatch(brief, /## Diagnostics/u);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
+
+    // A retried init reuses the session and rewrites the brief, now with diagnostics.
+    fs.writeFileSync(file, "stale");
+    h.setDiagnostics(true);
+    const again = await h.reply([...init, "--host", "claude"]);
+
+    assert.equal(again.reused, true);
+    assert.equal(again.path, created.path);
+    assert.equal(again.instructions, `Read ${file}.`);
+    assert.match(fs.readFileSync(file, "utf-8"), /## Diagnostics/u);
+  } finally {
+    h.f.cleanup();
+  }
+};
+
+test("session init writes the host brief", async () => {
+  await checkHostBriefOnInit("win32");
+  await checkHostBriefOnInit("linux");
+});
+
+const checkHostBriefOnReactivate = async (osPlatform: NodeJS.Platform) => {
+  const windows = osPlatform === "win32";
+  const h = hostBriefFixture(osPlatform);
+
+  try {
+    const created = await h.reply([
+      "init",
+      "--objective",
+      "hb",
+      "--host",
+      "codex",
+    ]);
+
+    const file = hostBriefFile(created.path);
+    const reactivate = ["reactivate", "--session-dir", created.path];
+
+    // A session folder with no `.state/briefs` gets the directory and the brief.
+    fs.rmSync(path.dirname(file), { recursive: true });
+    h.setDiagnostics(true);
+
+    const active = await h.reply([...reactivate, "--host", "codex"]);
+
+    assert.equal(active.instructions, `Read ${file}.`);
+
+    const brief = fs.readFileSync(file, "utf-8");
+
+    assert.ok(brief.includes("## Codex"), "host file section");
+    assert.equal(brief.includes("PowerShell 5.1"), windows, osPlatform);
+    assert.match(brief, /## Diagnostics/u);
+
+    fs.writeFileSync(file, "stale");
+    await h.reply([...reactivate, "--host", "codex"]);
+
+    assert.equal(fs.readFileSync(file, "utf-8"), brief);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
+  } finally {
+    h.f.cleanup();
+  }
+};
+
+test("session reactivate rewrites the host brief", async () => {
+  await checkHostBriefOnReactivate("win32");
+  await checkHostBriefOnReactivate("linux");
+});
+
+test("session commands fail closed when the host brief cannot render or write", async () => {
+  const h = hostBriefFixture("linux");
+
+  try {
+    const sessions = path.join(h.f.root, ".scratch", "dispatch-skills");
+    const codexFile = path.join(h.skill, "references", "hosts", "codex.md");
+    const codexSource = fs.readFileSync(codexFile, "utf-8");
+    const init = ["init", "--objective", "hb", "--session-id", "hb"];
+
+    // A render fault returns before `recordHost`; the retried init reuses the session.
+    fs.rmSync(codexFile);
+    const failedInit = await h.run([...init, "--host", "codex"], 2);
+
+    assert.equal(failedInit.ok, false);
+    assert.match(failedInit.summary, /codex\.md/u);
+    assert.ok(!("instructions" in failedInit));
+
+    const folder = fs
+      .readdirSync(sessions)
+      .find((name) => name !== path.basename(h.f.session));
+
+    const session = path.join(sessions, defined(folder));
+
+    assert.equal(readManifest(session).host, undefined);
+    assert.ok(!fs.existsSync(hostBriefFile(session)));
+
+    fs.writeFileSync(codexFile, codexSource);
+    const retried = await h.reply([...init, "--host", "codex"]);
+
+    assert.equal(retried.reused, true);
+    assert.equal(retried.path, session);
+    assert.equal(readManifest(session).host, "codex");
+
+    // A render fault on reactivate keeps the recorded host.
+    fs.rmSync(codexFile);
+
+    const failedReactivate = await h.run(
+      ["reactivate", "--session-dir", session, "--host", "codex"],
+      2
+    );
+
+    assert.equal(failedReactivate.ok, false);
+    fs.writeFileSync(codexFile, codexSource);
+    assert.equal(readManifest(session).host, "codex");
+
+    // A write fault after `recordHost` names the brief, returns no instructions and leaves no temp file; a reactivate retry rewrites it.
+    const briefFile = hostBriefFile(session);
+    fs.rmSync(path.dirname(briefFile), { recursive: true });
+    const rename = fs.renameSync;
+
+    const failing = mock.method(
+      fs,
+      "renameSync",
+      (from: fs.PathLike, to: fs.PathLike) => {
+        if (to === briefFile) {
+          throw Object.assign(new Error("EIO: rename failed"), { code: "EIO" });
+        }
+
+        rename(from, to);
+      }
+    );
+
+    try {
+      const failedWrite = await h.run(
+        ["reactivate", "--session-dir", session, "--host", "claude"],
+        2
+      );
+
+      assert.equal(failedWrite.ok, false);
+      assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
+      assert.ok(!("instructions" in failedWrite));
+      assert.equal(readManifest(session).host, "claude");
+      assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), []);
+    } finally {
+      failing.mock.restore();
+    }
+
+    const rewritten = await h.reply([
+      "reactivate",
+      "--session-dir",
+      session,
+      "--host",
+      "claude",
+    ]);
+
+    assert.equal(rewritten.instructions, `Read ${briefFile}.`);
+    assert.ok(fs.readFileSync(briefFile, "utf-8").includes("## Claude Code"));
+  } finally {
+    h.f.cleanup();
+  }
+});
+
+test("session commands embed the host doctor and point instructions at the host brief", async () => {
   const f = sessionFixture();
 
   try {
     fs.mkdirSync(path.join(f.root, ".git"));
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    const deps = { ...f.deps, skillRoot: skill, cwd: () => f.root };
+    copyDelegationSources(skill, f.deps.skillRoot);
+
+    const deps = {
+      ...f.deps,
+      skillRoot: skill,
+      osPlatform: "linux" as const,
+      cwd: () => f.root,
+    };
 
     const writeConfig = (diagnostics: boolean) => {
       fs.writeFileSync(
@@ -521,11 +758,7 @@ test("session commands embed the host doctor and emit one pointer to the host, O
     assert.equal(created.ok, true);
     assert.equal(created.reused, false);
     assert.equal(created.summary, "Session init complete");
-    assert.equal(
-      created.instructions,
-      hostInstructions("claude", process.platform, false)
-    );
-    assert.doesNotMatch(created.instructions, /diagnostics/u);
+    assert.equal(created.instructions, `Read ${hostBriefFile(created.path)}.`);
     assert.deepEqual(Object.keys(created.doctor), [
       "ok",
       "host",
@@ -558,22 +791,7 @@ test("session commands embed the host doctor and emit one pointer to the host, O
 
     assert.equal(active.path, created.path);
     assert.equal(active.summary, "Session reactivate complete");
-    assert.equal(
-      active.instructions,
-      hostInstructions("claude", process.platform, true)
-    );
-    assert.ok(
-      active.instructions.endsWith(
-        "references/diagnostics.md from the Dispatch skill root."
-      ),
-      active.instructions
-    );
-    assert.ok(!active.instructions.includes(f.root));
-
-    // The largest pointer (claude on win32 with diagnostics) stays inside the instructions budget.
-    assert.ok(
-      Buffer.byteLength(hostInstructions("claude", "win32", true)) <= 200
-    );
+    assert.equal(active.instructions, `Read ${hostBriefFile(active.path)}.`);
   } finally {
     f.cleanup();
   }
@@ -586,7 +804,15 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     fs.mkdirSync(path.join(f.root, ".git"));
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    const deps = { ...f.deps, skillRoot: skill, cwd: () => f.root };
+    copyDelegationSources(skill, f.deps.skillRoot);
+
+    const deps = {
+      ...f.deps,
+      skillRoot: skill,
+      osPlatform: "linux" as const,
+      cwd: () => f.root,
+    };
+
     fs.writeFileSync(
       path.join(skill, "config.jsonc"),
       JSON.stringify({
@@ -679,7 +905,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       });
       assert.equal(
         fallback.instructions,
-        hostInstructions("codex", process.platform, false)
+        `Read ${hostBriefFile(created.path)}.`
       );
     } finally {
       failing.mock.restore();

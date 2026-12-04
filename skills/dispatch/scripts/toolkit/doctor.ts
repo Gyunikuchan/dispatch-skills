@@ -9,7 +9,7 @@ import {
   validateConfig,
 } from "../lib/config.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
-import { hostInstructions, launchLine } from "../lib/platform.ts";
+import { launchLine } from "../lib/platform.ts";
 import type { ProviderKey } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
 import {
@@ -30,7 +30,6 @@ import type {
 import { SPECS, isProviderId } from "../providers/index.ts";
 import { probeProviders } from "../providers/probe.ts";
 import type { ProbeDeps } from "../providers/probe.ts";
-import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import {
@@ -270,13 +269,6 @@ const readDoctor = (
     writeConcurrency,
     codingByLevel,
     reasoning: reasoningSummary(reasoningTable, host),
-    ...(host && {
-      instructions: hostInstructions(
-        host,
-        process.platform,
-        diagnosticsOn(skillRoot)
-      ),
-    }),
   };
 
   return { report, reasoningTable };

@@ -9,9 +9,7 @@ import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   assertFilled,
   briefSummary,
-  fillSlots,
   nextBriefPath,
-  resolveHostUtility,
   utilityLaunchValues,
 } from "./brief.ts";
 import type { HandlerContext } from "./cli.ts";
@@ -44,6 +42,7 @@ import {
   reviewFindingsFile,
   reviewRoundNumber,
 } from "./review-state.ts";
+import { fillSlots, resolveHostUtility } from "./template-blocks.ts";
 
 interface Round {
   number: number;
@@ -701,7 +700,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       "utf-8"
     );
 
-    const criteria = qualityCriteria(bar, "explorer", 0, specStage).split("\n");
+    const criteria = qualityCriteria(bar, "code", 0, specStage).split("\n");
 
     const barLine = (label: string) => {
       const text = criteria.find((c) => c.startsWith(`- ${label}:`));

@@ -61,7 +61,7 @@ On re-entry, call `status show --resume` before starting implementation steps, r
 
 For review and native continuation, read `round` for the recorded level and pins. Pass pins text as one `--pins` argument, omit the flag for null, and follow the legacy arguments procedure when the field is absent. Pass any status `resumeRef` as `--resume-ref` on the resumed review call. Review and delivery enforce their own gates. Cleanup proof is independent of review progress and current checks.
 
-Inspect recorded launches and integration state and reconcile live handles before relaunching. A relaunch acknowledges the old writer as stopped; the [two-writer rule](../../SKILL.md#launch-and-continue) applies. Verification must follow the last relevant edit. Report completion only when criterion evidence is current, required reviews are resolved, and delivery and cleanup are accounted for.
+Inspect recorded launches and integration state and reconcile live handles before relaunching. A relaunch acknowledges the old writer as stopped; the [two-writer rule](../templates/delegation.md#two-writers) applies. Verification must follow the last relevant edit. Report completion only when criterion evidence is current, required reviews are resolved, and delivery and cleanup are accounted for.
 
 Before report completion, when plan Risk is `med` or `high`, record 3–5 `focus` bullets with evidence; Risk `low` does not require a record. When writers report shortcuts, record them as focus bullets at any Risk, with the session-relative writer report path as evidence; when bullets would exceed five, group shortcuts in one bullet that keeps each limit and trigger.
 

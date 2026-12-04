@@ -28,11 +28,11 @@
 
 - Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.
 
-<!-- for: code,plan,design,explorer -->
+<!-- for: code,plan,design -->
 
 - Fix bar: a fix removes the cause for every failing state, is the smallest change that does so, sits at the right document layer and leaves each consumer of the touched text or code holding.
 
-<!-- for: code,plan,design,explorer -->
+<!-- for: code,plan,design -->
 
 - New-mechanism bar: each state, branch, refusal, field or record a change adds states its failure, absent and unreadable states and their handling.
 

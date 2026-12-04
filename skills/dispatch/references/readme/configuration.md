@@ -79,7 +79,7 @@ From the Dispatch skill folder, run:
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call prints the session `path`, the host `instructions` and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
+One `session init` call prints the session `path`, the `instructions` (a read pointer to the host brief, `<session>/.state/briefs/host.md`, which holds your host's launch, OS and diagnostics rules) and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
 
 | `doctor` field | What it shows |
 | --- | --- |

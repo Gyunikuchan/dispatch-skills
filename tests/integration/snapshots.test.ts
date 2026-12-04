@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
-export const GOLDEN_DIR = "tests/fixtures/review-prompt-golden/";
+export const GOLDEN_DIR = "tests/fixtures/brief-golden/";
 
-/** Snapshots, golden files, and expected-output `.md` fixtures live only in the review-prompt golden dir. */
+/** Snapshots, golden files, and expected-output `.md` fixtures live only in the brief golden dir. */
 export const checkSnapshots = (files: FileTable) => {
   const errors: string[] = [];
 
@@ -24,7 +24,7 @@ export const checkSnapshots = (files: FileTable) => {
 
     if (snapshot) {
       errors.push(
-        `snapshot rule: ${file} is a full-file snapshot; assert observable fields inline instead, or move a review-prompt golden file under ${GOLDEN_DIR}`
+        `snapshot rule: ${file} is a full-file snapshot; assert observable fields inline instead, or move a brief golden file under ${GOLDEN_DIR}`
       );
     }
   }
@@ -32,7 +32,7 @@ export const checkSnapshots = (files: FileTable) => {
   return errors;
 };
 
-test("snapshots stay confined to the review-prompt golden dir and violations fail with the rule and the fix", () => {
+test("snapshots stay confined to the brief golden dir and violations fail with the rule and the fix", () => {
   assert.deepEqual(checkSnapshots(scanOverlay(undefined, false)), []);
 
   const files = [

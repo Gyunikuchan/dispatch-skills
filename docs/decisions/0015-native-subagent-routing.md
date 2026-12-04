@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-03
+- **Updated**: 2026-12-04
 - **Audience**: Maintainers
 
 ## Context
@@ -13,7 +13,7 @@ Heavy reading, routine utility work, and multi-increment designs bloat orchestra
 
 ### Capability tiers, roles, and offload guard
 
-The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-deputy.md)) and carries principle-first routing (separated **Tier** and **Role** tables, a merged offload guard with no standalone `## Context guard`, and launch/continuation rules) inline in [`SKILL.md`](../../skills/dispatch/SKILL.md#routing) so every branch has them without an extra reference read. Three transport- and permission-neutral capability tiers supply the workers: `Utility` (`utility`, fixed per host with required `context-limit`, never falling back to coding models), `Coding` (`coding`, scaled by level), and `Reasoning` (`reasoning`, scaled by level). Outside `implement`, the base layer may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; the orchestrator verifies the disk and diff after they return.
+The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-deputy.md)) and carries principle-first routing (separated **Tier** and **Role** tables and a merged offload guard with no standalone `## Context guard`) inline in [`SKILL.md`](../../skills/dispatch/SKILL.md#routing) so every branch has it without an extra reference read. Launch, continuation and write-boundary text lives in the role-tagged [delegation template](../../skills/dispatch/references/templates/delegation.md); the host reads it from the brief that `session init` writes ([ADR 0022](0022-single-sourced-delegation-brief.md)). Three transport- and permission-neutral capability tiers supply the workers: `Utility` (`utility`, fixed per host with required `context-limit`, never falling back to coding models), `Coding` (`coding`, scaled by level), and `Reasoning` (`reasoning`, scaled by level). Outside `implement`, the base layer may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; the orchestrator verifies the disk and diff after they return.
 
 - **Explorer (`utility`):** Handles research, triage, finding evidence, sweeps, grounding maps ([ADR 0014](0014-ground-first-intent-and-evidence-based-level.md)), and advisory plan/design `brief fix-review-lite` passes, writing only its assigned map (including nested partial maps) or replying inline.
 - **Utility worker (`utility`):** Handles assigned write-mode tasks such as runtime verification (`brief verifier`), post-integration test pruning (`brief test-cleanup`), large map corrections, and deterministic mechanical integration fixes within assigned paths, with no Git writes and no toolkit except `lint run` on an assigned map.

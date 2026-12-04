@@ -138,6 +138,10 @@ export const opencodeModelValue = (model: string, effort?: string | null) =>
     ? `${model}#${effort}`
     : model;
 
+/** The OS a brief renders for; tests set `osPlatform` so a render never depends on the machine that runs it. Lives here, not in `cli.ts`: `cli.ts` imports `brief.ts`, so `brief.ts` cannot value-import it. */
+export const osPlatformOf = (deps: { osPlatform?: NodeJS.Platform }) =>
+  deps.osPlatform ?? process.platform;
+
 /** Launch instruction for a configured model list and effort; the host file maps it onto the host's launch tool. */
 export const launchLine = (
   models: readonly string[],
@@ -182,35 +186,3 @@ export const orchestratorFor = (host: unknown, env: EnvGet) => {
 /** True when Claude Code's sandboxed Bash environment variables are present. */
 export const claudeHostSandboxed = (env: EnvGet) =>
   Boolean(env("SANDBOX_RUNTIME")) || env("SANDBOX") === "1";
-
-// SECTION: Host instructions
-
-const joinFiles = (files: readonly string[]) =>
-  files.length > 1
-    ? `${files.slice(0, -1).join(", ")} and ${files.at(-1)}`
-    : files.join("");
-
-/**
- * One sentence that links the host file, the OS file (win32) and, with diagnostics on, the diagnostics reference.
- * The session form names skill-root paths; with `skillRoot` the brief form names absolute paths for agents that have no skill-root base.
- */
-export const hostInstructions = (
-  host: ProviderKey | null,
-  osPlatform: NodeJS.Platform,
-  diagnostics: boolean,
-  skillRoot?: string
-) => {
-  const files = [
-    ...(host === null ? [] : [`references/hosts/${host}.md`]),
-    ...(osPlatform === "win32" ? ["references/hosts/windows.md"] : []),
-    ...(diagnostics ? ["references/diagnostics.md"] : []),
-  ];
-
-  if (files.length === 0) {
-    return "";
-  }
-
-  return skillRoot === undefined
-    ? `Read ${joinFiles(files)} from the Dispatch skill root.`
-    : `Read ${joinFiles(files.map((file) => path.join(skillRoot, file)))}.`;
-};
