@@ -58,6 +58,7 @@ On re-entry, call `status show --resume` before starting implementation steps, r
 | `state-unreadable`, `gate-blocked` | Use detailed status and existing refusal/escalation procedure. |
 | `native-pending` | Read `evidence` for `slot`, `state`, `attempt`, `replyPath`; reconcile host handle or saved reply before consume/failure handling. |
 | `arguments-unavailable` | Recover legacy invocation from host context or ask user to confirm arguments. |
+| `complete` | Run `worktree cleanup` if not yet run, then end the run; never rerun `report complete`. |
 
 For review and native continuation, read `round` for the recorded level and pins. Pass pins text as one `--pins` argument, omit the flag for null, and follow the legacy arguments procedure when the field is absent. Pass any status `resumeRef` as `--resume-ref` on the resumed review call. Review and delivery enforce their own gates. Cleanup proof is independent of review progress and current checks.
 

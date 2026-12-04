@@ -601,13 +601,9 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
 
   assert.equal(verify.component, "scripts/toolkit/check.ts");
   assert.equal(verify.impact, "Each repeated refusal costs another host turn.");
-  assert.equal(
-    verify.proposedFix,
-    "State the refused precondition at the step that calls the action, or return the allowed input and next action with the refusal."
-  );
   assert.match(
     verify.evidence,
-    /2 toolkit operations rejected \(check run: invalid-input ×2\)/u
+    /2 toolkit operations rejected \(check run: invalid-input, no message\)/u
   );
 
   const pending = assertStructure(
@@ -617,7 +613,7 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
 
   assert.match(
     pending.evidence,
-    /2 toolkit operations rejected \(check run: prerequisite-pending ×2\)/u
+    /2 toolkit operations rejected \(check run: prerequisite-pending, no message\)/u
   );
 
   const unknown = assertStructure(
@@ -626,24 +622,7 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
   );
 
   assert.equal(unknown.component, "scripts/toolkit/cli.ts");
-  assert.match(unknown.evidence, /record append: invalid-record ×2/u);
-
-  const grouped = h8([
-    ...rejections("ledger", "append", "approval-stale"),
-    ...rejections("ledger", "query", "invalid-input"),
-    ...rejections("worktree", "create", "invalid-input"),
-  ]);
-
-  assert.deepEqual(grouped.map((item) => item.component).toSorted(), [
-    "scripts/toolkit/ledger.ts",
-    "scripts/toolkit/writers.ts",
-  ]);
-  assert.match(
-    defined(
-      grouped.find((item) => item.component === "scripts/toolkit/ledger.ts")
-    ).evidence,
-    /4 toolkit operations rejected \(ledger append: approval-stale ×2, ledger query: invalid-input ×2\)/u
-  );
+  assert.match(unknown.evidence, /record append: invalid-record/u);
 
   for (const name of TOOL_ACTIONS) {
     const [tool = "", action = ""] = name.split(" ");
@@ -683,8 +662,90 @@ test("H8 names the handling module of repeated rejections and ignores one-offs",
 
   assert.match(
     defined(mixed).evidence,
-    /2 toolkit operations rejected \(check run: invalid-input ×2\)/u
+    /2 toolkit operations rejected \(check run: invalid-input, no message\)/u
   );
+});
+
+test("H8 emits one finding per refusal class and names its refusal as the fix location", () => {
+  const stated = (message: string, count = 2) =>
+    rejections("check", "run", "invalid-input", count).map((row) => ({
+      ...row,
+      message,
+    }));
+
+  const found = h8([
+    ...rejections("ledger", "append", "approval-stale"),
+    ...rejections("ledger", "query", "invalid-input"),
+    ...rejections("worktree", "create", "invalid-input"),
+  ]);
+
+  assert.equal(found.length, 3, "two absent-message classes stay separate");
+
+  const ledger = found.filter(
+    (item) => item.component === "scripts/toolkit/ledger.ts"
+  );
+
+  assert.deepEqual(ledger.map((item) => item.evidence).toSorted(), [
+    "2 toolkit operations rejected (ledger append: approval-stale, no message).",
+    "2 toolkit operations rejected (ledger query: invalid-input, no message).",
+  ]);
+
+  for (const item of found) {
+    assert.doesNotMatch(item.proposedFix, /refused precondition/u);
+    assert.match(item.proposedFix, /allowed input and next action/u);
+  }
+
+  assert.match(
+    defined(found.find((item) => item.evidence.includes("approval-stale")))
+      .proposedFix,
+    /`ledger append` refusal `approval-stale`/u
+  );
+
+  // Messages split a tool, action and reason code into classes by their stable prefix.
+  const classes = h8([
+    ...stated("Unknown value incrementFacts <redacted>"),
+    ...stated("Missing required key"),
+    ...stated("<redacted>"),
+    ...stated("Unknown value incrementFacts", 1),
+    ...stated("Empty segment", 1),
+  ]);
+
+  assert.deepEqual(classes.map((item) => item.evidence).toSorted(), [
+    '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
+    "2 toolkit operations rejected (check run: invalid-input, no message).",
+    '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts").',
+  ]);
+  assert.match(
+    defined(classes.find((item) => item.evidence.includes('"Missing')))
+      .proposedFix,
+    /`check run` refusal `invalid-input` \("Missing required key"\)/u
+  );
+});
+
+test("H2 reports no continuation label for a past-cap round whose recurrences were all accepted", () => {
+  const reviews = [1, 2, 3, 4].map((round) => ({
+    phase: "review",
+    round,
+    accepted: 1,
+    rejected: 0,
+    recurring: round === 4 ? 2 : 0,
+    cap: 3,
+  }));
+
+  assert.deepEqual(only(heuristics(facts({ reviews })), "H2"), []);
+
+  const [flagged] = only(
+    heuristics(
+      facts({
+        reviews: reviews.map((row) =>
+          row.round === 4 ? { ...row, reraised: ["R1-F001"] } : row
+        ),
+      })
+    ),
+    "H2"
+  );
+
+  assert.match(defined(flagged).evidence, /continued past the cap \(3\)/u);
 });
 
 test("diagnostics report: orders findings by severity", () => {

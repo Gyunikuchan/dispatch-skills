@@ -67,7 +67,7 @@ import { isLevel, present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, taskCriteria } from "./plan-view.ts";
 import type { LedgerRecord } from "./records.ts";
-import { pendingBriefWarnings, proofView } from "./report.ts";
+import { completionNote, pendingBriefWarnings, proofView } from "./report.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import { reviewIdentity } from "./review-identity.ts";
 import {
@@ -134,6 +134,11 @@ const isContainedInside = (
   );
 };
 
+const escapedPath = (relative: string): StoredPathCheck => ({
+  ok: false,
+  reason: `Stored path escapes session: ${relative}`,
+});
+
 const unreadablePath = (label: string, error: unknown): StoredPathCheck => ({
   ok: false,
   reason: `${label}: ${error instanceof Error ? error.message : String(error)}`,
@@ -148,20 +153,14 @@ const inspectStoredPath = (
     !safeRelativePath(relative) ||
     relative !== path.posix.normalize(relative)
   ) {
-    return {
-      ok: false,
-      reason: `Stored path escapes session: ${relative}`,
-    };
+    return escapedPath(relative);
   }
 
   const resolvedSession = path.resolve(session);
   const resolved = path.resolve(resolvedSession, relative);
 
   if (!isContainedInside(resolvedSession, resolved, false)) {
-    return {
-      ok: false,
-      reason: `Stored path escapes session: ${relative}`,
-    };
+    return escapedPath(relative);
   }
 
   let realSession: string;
@@ -176,10 +175,7 @@ const inspectStoredPath = (
     const realTarget = fs.realpathSync(resolved);
 
     if (!isContainedInside(realSession, realTarget, false)) {
-      return {
-        ok: false,
-        reason: `Stored path escapes session: ${relative}`,
-      };
+      return escapedPath(relative);
     }
 
     return { ok: true, cwd: resolved, exists: true };
@@ -201,10 +197,7 @@ const inspectStoredPath = (
         const realAncestor = fs.realpathSync(probe);
 
         if (!isContainedInside(realSession, realAncestor, true)) {
-          return {
-            ok: false,
-            reason: `Stored path escapes session: ${relative}`,
-          };
+          return escapedPath(relative);
         }
 
         break;
@@ -859,6 +852,7 @@ export const RESUME_ROUTES = {
   "sync-review-pending": { next: "continue", action: "brief explorer" },
   "delivery-pending": { next: "continue", action: "worktree deliver" },
   delivered: { next: "continue", action: "report complete" },
+  complete: { next: "done" },
   closed: { next: "inspect", action: "worktree cleanup" },
   // existing reasons: next unchanged
   "state-unreadable": { next: "inspect", action: "status show" },
@@ -875,9 +869,9 @@ export const RESUME_ROUTES = {
 export type ResumeReason = keyof typeof RESUME_ROUTES;
 
 interface ResumeView {
-  next: "inspect" | "adjudicate" | "continue" | "review";
+  next: "inspect" | "adjudicate" | "continue" | "review" | "done";
   reason: ResumeReason;
-  action: string;
+  action?: string;
   evidence?: string;
   round?: string;
   cleanup?: "checkpoint" | "unbound";
@@ -1159,16 +1153,18 @@ export const resumeStatus = async (ctx: HandlerContext) => {
     const route = RESUME_ROUTES[reason];
     const { task, recoverySelection, ...fields } = options;
 
+    const routeAction = "action" in route ? route.action : undefined;
+
     const action =
-      task !== undefined && task !== ""
-        ? `${route.action} ${task}`
-        : route.action;
+      task !== undefined && task !== "" && routeAction !== undefined
+        ? `${routeAction} ${task}`
+        : routeAction;
 
     return {
       value: {
         next: route.next,
         reason,
-        action,
+        ...(action !== undefined && { action }),
         ...fields,
         ...(cleanup && { cleanup }),
         ...(postFold && compactLateFixes(postFold)),
@@ -1226,7 +1222,11 @@ export const resumeStatus = async (ctx: HandlerContext) => {
     }
 
     if (landedDelivery(fold)) {
-      return result("delivered");
+      const { key } = completionNote(fold);
+
+      return result(
+        fold.records.some((row) => row.key === key) ? "complete" : "delivered"
+      );
     }
 
     const write = unlandedWrite(fold);

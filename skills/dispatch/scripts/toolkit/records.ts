@@ -473,6 +473,7 @@ const PHASE_OPTIONAL: Readonly<
   writer: {},
   integrate: {
     verification: [
+      "outcome",
       "report",
       "artifacts",
       "dirty",
@@ -725,97 +726,72 @@ const isTextList = (
   ok: (item: Json) => item is string
 ): value is string[] => Array.isArray(value) && value.every(ok);
 
-type GradeFields = Pick<ClaimRow, "evidence" | "source"> &
-  Partial<Record<(typeof ROW_TEXT_KEYS)[number], Json>>;
+type Refuse = (field: string, expected: string) => void;
 
-/** The first field that a row of this grade lacks, with what it needs; undefined when the row states enough. */
-const gradeGap = (
+// A list that the row already refused arrives undefined, so its grade checks skip.
+type GradeFields = Partial<Record<(typeof ROW_TEXT_KEYS)[number], Json>> & {
+  evidence: string[] | undefined;
+  source: string[] | undefined;
+};
+
+/** Refuses every field that a row of this grade lacks, with what it needs. */
+const refuseGradeGaps = (
   grade: Grade,
   { evidence, source, action, observed, reason, issue }: GradeFields,
-  cycle: number
-): [string, string] | undefined => {
+  cycle: number,
+  refuse: Refuse
+) => {
   const blank = "a non-blank string";
 
-  if (grade === "observed") {
-    if (!isText(action)) {
-      return ["action", blank];
+  const need = (ok: boolean, field: string, expected: string) => {
+    if (!ok) {
+      refuse(field, `${expected} for grade ${grade}`);
     }
-
-    if (!isText(observed)) {
-      return ["observed", blank];
-    }
-
-    return evidence.length > 0 ? undefined : ["evidence", "at least one entry"];
-  }
-
-  if (grade === "tested") {
-    return evidence.length + source.length > 0
-      ? undefined
-      : ["evidence", "at least one evidence or source entry"];
-  }
-
-  if (grade === "inspected") {
-    return source.length > 0 ? undefined : ["source", "at least one entry"];
-  }
-
-  if (grade === "not proved") {
-    return isText(reason) ? undefined : ["reason", blank];
-  }
-
-  return typeof issue === "string" &&
-    new RegExp(`^${cycle}:V[0-9]+$`, "u").test(issue)
-    ? undefined
-    : ["issue", `an issue ID ${cycle}:V<n>`];
-};
-
-type Refuse = (field: string, expected: string) => never;
-
-const rowRefuser =
-  (file: string, index: number, label: string): Refuse =>
-  (field, expected) => {
-    throw new ToolError(
-      1,
-      "invalid-record",
-      `${file} row ${index} id ${label} field ${field} is invalid; expected ${expected}`
-    );
   };
 
-/** The typed core of a row: the fields every grade shares, plus the evidence and source lists. */
-const rowCore = (given: JsonObject, correction: boolean, refuse: Refuse) => {
-  const { req, claim, grade, evidence = [], source = [] } = given;
-
-  if (!isText(req)) {
-    refuse("req", "a non-blank string");
-  }
-
-  if (!isText(claim)) {
-    refuse("claim", "a non-blank string");
-  }
-
-  if (!isGrade(grade) || (correction && grade !== "not proved")) {
-    refuse("grade", correction ? "not proved" : `one of ${GRADES.join(", ")}`);
-  }
-
-  if (!isTextList(evidence, isEvidencePath)) {
-    refuse("evidence", "an array of session file paths or HTTPS links");
-  }
-
-  if (!isTextList(source, isCitation)) {
-    refuse(
-      "source",
-      'an array of path, path:<n> or path:<n>-<m> citations, for example ["src/a.ts:12"]'
+  if (grade === "observed") {
+    need(isText(action), "action", blank);
+    need(isText(observed), "observed", blank);
+    need(evidence?.length !== 0, "evidence", "at least one entry");
+  } else if (grade === "tested") {
+    need(
+      evidence === undefined ||
+        source === undefined ||
+        evidence.length + source.length > 0,
+      "evidence",
+      "at least one evidence or source entry"
+    );
+  } else if (grade === "inspected") {
+    need(source?.length !== 0, "source", "at least one entry");
+  } else if (grade === "not proved") {
+    need(isText(reason), "reason", blank);
+  } else {
+    need(
+      typeof issue === "string" &&
+        new RegExp(`^${cycle}:V[0-9]+$`, "u").test(issue),
+      "issue",
+      `an issue ID ${cycle}:V<n>`
     );
   }
-
-  return { req, claim, grade, evidence, source };
 };
 
-// Only a verifier adds a row beyond the assigned list, so a corrections row never holds `added`.
-const refuseUnknownKeys = (
+type RowCore = Pick<
+  ClaimRow,
+  "id" | "req" | "claim" | "grade" | "evidence" | "source"
+>;
+
+type RowParts = { [Key in keyof RowCore]: RowCore[Key] | undefined };
+
+const isComplete = (parts: RowParts): parts is RowCore =>
+  Object.values(parts).every((part) => part !== undefined);
+
+/** The unknown keys and the wrongly typed optional fields of a row. */
+const refuseStrayFields = (
   given: JsonObject,
   correction: boolean,
   refuse: Refuse
 ) => {
+  // Only a verifier adds a row beyond the assigned list, so a corrections row never holds `added`.
   const allowed = correction ? ROW_KEYS : [...ROW_KEYS, "added"];
 
   for (const key of Object.keys(given)) {
@@ -823,39 +799,6 @@ const refuseUnknownKeys = (
       refuse(key, `no such field; allowed: ${allowed.join(", ")}`);
     }
   }
-};
-
-const parseRow = (
-  file: string,
-  index: number,
-  raw: unknown,
-  cycle: number,
-  seen: Set<string>,
-  correction: boolean
-): ClaimRow => {
-  const given: JsonObject = isRecord(raw) ? raw : {};
-  const rawId = given["id"];
-  const label = isText(rawId) ? rawId : "(no id)";
-
-  const refuse: Refuse = rowRefuser(file, index, label);
-
-  if (!isRecord(raw)) {
-    refuse("row", "an object");
-  }
-
-  refuseUnknownKeys(given, correction, refuse);
-
-  if (typeof rawId !== "string" || !/^\S+$/u.test(rawId)) {
-    refuse("id", "a non-blank string without whitespace");
-  }
-
-  if (seen.has(rawId)) {
-    refuse("id", "an id not used by another row of the record's files");
-  }
-
-  seen.add(rawId);
-
-  const core = rowCore(given, correction, refuse);
 
   for (const key of ROW_TEXT_KEYS) {
     if (given[key] !== undefined && !isText(given[key])) {
@@ -866,18 +809,111 @@ const parseRow = (
   if (given["added"] !== undefined && typeof given["added"] !== "boolean") {
     refuse("added", "a boolean");
   }
+};
 
-  const gap = gradeGap(core.grade, { ...given, ...core }, cycle);
+/** One row of a claims or corrections file; each missing or invalid field goes to `gaps` once, and a row with any gap returns undefined. `seen` maps each row id to the file of its first use. */
+const parseRow = (
+  file: string,
+  index: number,
+  raw: unknown,
+  cycle: number,
+  seen: Map<string, string>,
+  gaps: string[],
+  correction: boolean
+): ClaimRow | undefined => {
+  const given: JsonObject = isRecord(raw) ? raw : {};
+  const rawId = given["id"];
+  const label = isText(rawId) ? rawId : "(no id)";
+  const refused = new Map<string, string>();
 
-  if (gap) {
-    refuse(gap[0], `${gap[1]} for grade ${core.grade}`);
+  const refuse: Refuse = (field, expected) => {
+    if (!refused.has(field)) {
+      refused.set(
+        field,
+        `${file} row ${index} id ${label} field ${field} is invalid; expected ${expected}`
+      );
+    }
+  };
+
+  /** The value when it passes `ok`; else undefined and a gap. */
+  const take = <T extends Json>(
+    value: Json,
+    ok: (item: Json) => item is T,
+    field: string,
+    expected: string
+  ) => {
+    const accepted = ok(value);
+
+    if (!accepted) {
+      refuse(field, expected);
+    }
+
+    return accepted ? value : undefined;
+  };
+
+  const id = take(
+    rawId,
+    (item): item is string => typeof item === "string" && /^\S+$/u.test(item),
+    "id",
+    "a non-blank string without whitespace"
+  );
+
+  const first = id === undefined ? undefined : seen.get(id);
+
+  if (first !== undefined) {
+    refuse("id", `an id not used by another row; first used in ${first}`);
+  } else if (id !== undefined) {
+    seen.set(id, file);
+  }
+
+  const { evidence = [], source = [] } = given;
+
+  const parts: RowParts = {
+    id,
+    req: take(given["req"], isText, "req", "a non-blank string"),
+    claim: take(given["claim"], isText, "claim", "a non-blank string"),
+    grade: take(
+      given["grade"],
+      (item): item is Grade =>
+        isGrade(item) && (!correction || item === "not proved"),
+      "grade",
+      correction ? "not proved" : `one of ${GRADES.join(", ")}`
+    ),
+    evidence: take(
+      evidence,
+      (item): item is string[] => isTextList(item, isEvidencePath),
+      "evidence",
+      "an array of session file paths or HTTPS links"
+    ),
+    source: take(
+      source,
+      (item): item is string[] => isTextList(item, isCitation),
+      "source",
+      'an array of path, path:<n> or path:<n>-<m> citations, for example ["src/a.ts:12"]'
+    ),
+  };
+
+  refuseStrayFields(given, correction, refuse);
+
+  if (parts.grade !== undefined) {
+    refuseGradeGaps(
+      parts.grade,
+      { ...given, evidence: parts.evidence, source: parts.source },
+      cycle,
+      refuse
+    );
+  }
+
+  gaps.push(...refused.values());
+
+  if (refused.size > 0 || !isComplete(parts)) {
+    return undefined;
   }
 
   const { action, observed, reason, issue } = given;
 
   return {
-    id: rawId,
-    ...core,
+    ...parts,
     cycle,
     ...(isText(action) && { action }),
     ...(isText(observed) && { observed }),
@@ -936,14 +972,15 @@ const parseConcerns = (
   });
 };
 
-/** Reads one claims or corrections file; every refusal names the record field and the file path. */
+/** Reads one claims or corrections file; a file-level refusal names the record field and the file path, and row gaps join `gaps`. */
 export const parseClaimDocument = (
   kind: "claims" | "corrections",
   field: string,
   file: string,
   bytes: Uint8Array,
   cycle: number,
-  seen: Set<string>
+  seen: Map<string, string>,
+  gaps: string[]
 ): ClaimDocument => {
   const refuse: (problem: string) => never = (problem) => {
     throw new ToolError(1, "invalid-input", `${field} ${file}: ${problem}`);
@@ -992,8 +1029,10 @@ export const parseClaimDocument = (
   };
 
   return {
-    rows: rows.map((row, index) =>
-      parseRow(file, index, row, cycle, seen, kind === "corrections")
+    rows: rows.flatMap(
+      (row, index) =>
+        parseRow(file, index, row, cycle, seen, gaps, kind === "corrections") ??
+        []
     ),
     limits: textList("limits"),
     retire: textList("retire"),

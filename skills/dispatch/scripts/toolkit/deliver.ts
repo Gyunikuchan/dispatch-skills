@@ -295,7 +295,7 @@ const syncGates = async (
 
     refuse(
       "sync-review-required",
-      `Sync merge ${owed.merge} needs a lite review; brief an explorer, rule on its claims, fill the skeleton text as "raised <n>; confirmed <n>; rejected <id: evidence | none>; mode <explorer|inline>", append it, then rerun worktree deliver; owed for ${[
+      `Sync merge ${owed.merge} needs a lite review; brief an explorer, rule on its claims, fill the skeleton text as "raised <n>; confirmed <n>; rejected <id: evidence | none>", append it, then rerun worktree deliver; owed for ${[
         ...owed.paths.map((file) => `resolved ${file}`),
         ...owed.repairs.map((commit) => `repair ${commit}`),
       ].join(", ")}`,

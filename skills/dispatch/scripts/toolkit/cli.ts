@@ -75,7 +75,7 @@ import {
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { lintArtifact } from "./lint.ts";
-import { present } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import {
   capSummary,
   skeletonSummary,
@@ -771,7 +771,18 @@ const handlers: HandlerTable = {
         })`
       : `seq ${value.seq}${value.deduped ? " deduped" : " appended"}`;
 
-    const summary = warnedSummary(outcome, appended.warnings ?? []);
+    // A verification record may omit its outcome, so the summary states the stored one.
+    const last = postFold?.records.find((row) => row.seq === appended.seq);
+
+    const stored =
+      last?.kind === "integrate" && last.data["phase"] === "verification"
+        ? `, outcome ${textValue(last.data["outcome"])}`
+        : "";
+
+    const summary = warnedSummary(
+      `${outcome}${stored}`,
+      appended.warnings ?? []
+    );
 
     return { ok: true, value, summary, exit: 0, ...(postFold && { postFold }) };
   },

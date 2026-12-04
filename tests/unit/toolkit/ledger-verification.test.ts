@@ -337,7 +337,8 @@ test("row contract refuses repeated ids in one file and across two files", async
       "verification/1/other.json",
       "row 0",
       "id C4",
-      "field id"
+      "field id",
+      "verification/1/claims.json"
     );
   });
 });
@@ -1196,6 +1197,25 @@ test("spec identity refuses an unsafe spec path naming data.spec", async () => {
   });
 });
 
+test("an explicit-key retry with a different explicit outcome is a key conflict", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+
+    const key = "verification:1";
+
+    await appendRecord(f.session, { ...verification(), key }, f.deps);
+    await assert.rejects(
+      appendRecord(
+        f.session,
+        { ...verification({ outcome: "proved" }), key },
+        f.deps
+      ),
+      (error) => assertRefusal(error, "key-conflict", [])
+    );
+    assert.equal(verifications(f).length, 1);
+  });
+});
+
 test("spec identity dedupes an exact retry although the stored record holds the spec fields and concerns", async () => {
   await withFixture(async (f) => {
     putRoot(f, SPEC_PATH, specSource(3));
@@ -1475,6 +1495,192 @@ test("row contract names the grade of a row that lacks a field", async () => {
       "field action",
       "for grade observed"
     );
+  });
+});
+
+test("row contract names every gap of every row in one refusal", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(
+        omit(SAMPLE.observed, "action"),
+        SAMPLE.tested,
+        omit(SAMPLE.inspected, "source")
+      )
+    );
+    await refused(
+      f,
+      {},
+      "invalid-record",
+      "row 0",
+      "id C1",
+      "field action",
+      "row 2",
+      "id C3",
+      "field source"
+    );
+  });
+
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(omit(omit(SAMPLE.observed, "action"), "observed"))
+    );
+    await refused(
+      f,
+      {},
+      "invalid-record",
+      "id C1",
+      "field action",
+      "field observed",
+      "for grade observed"
+    );
+  });
+});
+
+test("row contract names a bad row of the claims file and of the corrections file together", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(omit(SAMPLE.notProved, "reason"))
+    );
+    put(
+      f,
+      "verification/1/corrections.json",
+      claims({ ...SAMPLE.notProved, id: "C9", grade: "observed" })
+    );
+    await refused(
+      f,
+      { corrections: "verification/1/corrections.json" },
+      "invalid-record",
+      "verification/1/claims.json",
+      "id C4",
+      "field reason",
+      "verification/1/corrections.json",
+      "id C9",
+      "field grade"
+    );
+  });
+});
+
+test("row contract gives a row with an unknown grade no grade-specific gap", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims({ ...omit(SAMPLE.notProved, "reason"), grade: "proved" })
+    );
+
+    let message = "";
+
+    await assert.rejects(append(f), (error) => {
+      message = narrow(error, refusal).message ?? "";
+
+      return assertRefusal(error, "invalid-record", ["field grade"]);
+    });
+    assert.doesNotMatch(message, /field (?:issue|reason)/u);
+  });
+});
+
+test("row contract refuses a row with a null list and another gap as an invalid record", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims({ ...omit(SAMPLE.observed, "action"), evidence: null })
+    );
+    await refused(
+      f,
+      {},
+      "invalid-record",
+      "id C1",
+      "field evidence",
+      "field action"
+    );
+  });
+});
+
+test("row contract lets a corrections row replace a claims row of the same record by id", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(SAMPLE.notProved));
+    put(
+      f,
+      "verification/1/corrections.json",
+      claims({ ...SAMPLE.notProved, reason: "declined re-check" })
+    );
+    await append(f, { corrections: "verification/1/corrections.json" });
+
+    const { rows } = storedTable(lastRecord(f).data);
+    assert.deepEqual(
+      rows.map(({ id, reason }) => `${id}:${reason}`),
+      ["C4:declined re-check"]
+    );
+  });
+});
+
+test("derived outcome is stored when the record omits it and an identical retry dedupes", async () => {
+  const cases: {
+    label: string;
+    file: unknown;
+    data: JsonObject;
+    derived: string;
+  }[] = [
+    {
+      label: "all observed",
+      file: claims(SAMPLE.observed),
+      data: {},
+      derived: "proved",
+    },
+    {
+      label: "open issue",
+      file: claims(SAMPLE.observed),
+      data: { open: ["1:V1"] },
+      derived: "partial",
+    },
+    {
+      label: "mixed grades",
+      file: claims(SAMPLE.observed, SAMPLE.tested),
+      data: {},
+      derived: "partial",
+    },
+    {
+      label: "no file",
+      file: undefined,
+      data: { claims: undefined, report: undefined },
+      derived: "no-op",
+    },
+  ];
+
+  for (const { label, file, data, derived } of cases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      if (file !== undefined) {
+        put(f, "verification/1/claims.json", file);
+      }
+
+      const input = { ...data, outcome: undefined };
+      const first = await append(f, input);
+      assert.equal(lastRecord(f).data["outcome"], derived, label);
+
+      const retry = await append(f, input);
+      assert.deepEqual(retry, { seq: first.seq, deduped: true }, label);
+      assert.equal(verifications(f).length, 1, label);
+    });
+  }
+});
+
+test("derived outcome refuses a stated outcome after an append that omitted it", async () => {
+  await withFixture(async (f) => {
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(SAMPLE.observed, SAMPLE.tested)
+    );
+    await append(f, { outcome: undefined });
+    await refused(f, { outcome: "proved" }, "invalid-record", "data.outcome");
   });
 });
 
@@ -1900,20 +2106,23 @@ test("covers gives a silent re-check for a late fix and the stored ledger reads 
   });
 });
 
-test("covers on a no-op record warns that it re-checks nothing", async () => {
-  await withFixture(async (f) => {
-    await appendOpened(f);
+test("covers on a no-op record warns that it re-checks nothing, with the outcome stated or derived", async () => {
+  for (const outcome of ["no-op", undefined]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    await withFixture(async (f) => {
+      await appendOpened(f);
 
-    const result = await append(f, {
-      outcome: "no-op",
-      claims: undefined,
-      covers: [FIX_A],
+      const result = await append(f, {
+        outcome,
+        claims: undefined,
+        covers: [FIX_A],
+      });
+
+      assert.deepEqual(result.warnings, [
+        "covers in cycle 1 re-checks nothing (no-op record)",
+      ]);
     });
-
-    assert.deepEqual(result.warnings, [
-      "covers in cycle 1 re-checks nothing (no-op record)",
-    ]);
-  });
+  }
 });
 
 test("covers on a record of another tree warns only about the other tree with and without an opening", async () => {

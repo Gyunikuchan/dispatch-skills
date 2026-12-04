@@ -1135,6 +1135,99 @@ test("an unreadable fanout record still counts as a native launch", () => {
   }
 });
 
+test("cli ledger append names the derived outcome of a verification record that omits it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+    fs.writeFileSync(
+      path.join(f.session, "verification", "report.txt"),
+      "# Report"
+    );
+
+    const file = f.artifact(
+      "verification-record.json",
+      JSON.stringify({
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification",
+          cycle: 1,
+          head: "a".repeat(40),
+          reason: "limited",
+          open: ["1:V1"],
+          report: "verification/report.txt",
+        },
+      })
+    );
+
+    assert.equal(
+      await main(["ledger", "append", file, "--session", f.session], f.deps),
+      0
+    );
+    assert.match(
+      f.output().summary,
+      /^seq 1 appended, outcome partial(?:;|$)/u
+    );
+    assert.equal(
+      foldLedger(f.session).records.at(-1)?.data["outcome"],
+      "partial"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("cli ledger append summarises a refusal that names every row gap", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+    fs.writeFileSync(
+      path.join(f.session, "verification", "report.txt"),
+      "# Report"
+    );
+    fs.writeFileSync(
+      path.join(f.session, "verification", "claims.json"),
+      JSON.stringify({
+        rows: [
+          { id: "C1", req: "REQ-1", claim: "a", grade: "inspected" },
+          { id: "C2", req: "REQ-2", claim: "b", grade: "not proved" },
+        ],
+      })
+    );
+
+    const file = f.artifact(
+      "verification-record.json",
+      JSON.stringify({
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification",
+          cycle: 1,
+          head: "a".repeat(40),
+          reason: "limited",
+          open: [],
+          report: "verification/report.txt",
+          claims: ["verification/claims.json"],
+        },
+      })
+    );
+
+    assert.equal(
+      await main(["ledger", "append", file, "--session", f.session], f.deps),
+      1
+    );
+
+    const { reason, summary } = f.output();
+    assert.equal(reason, "invalid-record");
+    assert.match(summary, /id C1 field source/u);
+    assert.match(summary, /id C2 field reason/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("cli ledger append formats array summary and refreshes findings for new and deduplicated ruling batches", async () => {
   const f = sessionFixture({ memory: true });
   const restoreAtomicWrite = useMemoryAtomicWrite();
@@ -1379,7 +1472,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
 
     assert.equal(
       warned.output.summary,
-      "seq 6 appended; 2 warnings; first 2: retire id C9 matches no row; cycle 1 holds no claim row of its own"
+      "seq 6 appended, outcome partial; 2 warnings; first 2: retire id C9 matches no row; cycle 1 holds no claim row of its own"
     );
     assert.deepEqual(defined(warned.value)["warnings"], [
       "retire id C9 matches no row",
@@ -1419,7 +1512,7 @@ test("cli ledger append formats array summary and refreshes findings for new and
 
     assert.equal(
       lateFix.output.summary,
-      `seq 8 appended; 2 warnings; first 2: cycle 2 holds no claim row of its own; covers ${covers} in cycle 2 matches no late fix`
+      `seq 8 appended, outcome partial; 2 warnings; first 2: cycle 2 holds no claim row of its own; covers ${covers} in cycle 2 matches no late fix`
     );
   } finally {
     restoreAtomicWrite();

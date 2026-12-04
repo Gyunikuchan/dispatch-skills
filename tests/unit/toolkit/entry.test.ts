@@ -1153,6 +1153,20 @@ test("help resolves headings regardless of letter case and trailing flags", asyn
   }
 });
 
+test("help worktree land names the out-of-scope recovery", async () => {
+  const f = sessionFixture();
+
+  try {
+    assert.equal(await entryMain(["help", "worktree", "land"], f.deps), 0);
+    assert.match(
+      f.lines[0] ?? "",
+      /out-of-scope[^\n]*lint run --edit[^\n]*--ack-stale/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("help refuses an unknown or empty heading with the valid headings inside the summary cap", async () => {
   const f = sessionFixture();
 

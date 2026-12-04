@@ -1253,7 +1253,7 @@ test("malformed data errors include the kind allowed field withFields within 102
         },
       },
       // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-      /; allowed for integrate: an object with phase, cycle, outcome, head, reason, open, report\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?, covers\?$/u,
+      /; allowed for integrate: an object with phase, cycle, outcome\?, head, reason, open, report\?, artifacts\?, dirty\?, target\?, spec\?, claims\?, corrections\?, covers\?$/u,
     ],
   ];
 
@@ -1299,7 +1299,7 @@ test("malformed data errors include the kind allowed field withFields within 102
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;
@@ -1928,7 +1928,7 @@ test("refusal lists every missing field with its shape after the first", () => {
 
   assert.ok(
     several.startsWith(
-      "data.cycle is invalid; expected required a positive integer; also missing: data.outcome (one of proved, partial, no-op), data.head (a full 40- or 64-hex Git object id), data.reason (a non-blank string), data.open (an array of non-blank strings);"
+      "data.cycle is invalid; expected required a positive integer; also missing: data.head (a full 40- or 64-hex Git object id), data.reason (a non-blank string), data.open (an array of non-blank strings);"
     ),
     several
   );

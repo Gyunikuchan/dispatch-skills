@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
+  appendCleanupCheckpoint,
   appendRecord,
   appendRecords,
   currentHashes,
@@ -809,6 +810,25 @@ test("severity correction and missing-bind approval rejections include current s
         );
       });
     }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("cleanup checkpoint refusal names the brief that appends the skip", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await assert.rejects(
+      appendCleanupCheckpoint(f.session, "skip", {}, f.deps),
+      (error) => {
+        const failure = narrow(error, refusal);
+        assert.equal(failure.reason, "invalid-input");
+        assert.match(failure.message ?? "", /brief test-cleanup/u);
+
+        return true;
+      }
+    );
   } finally {
     f.cleanup();
   }

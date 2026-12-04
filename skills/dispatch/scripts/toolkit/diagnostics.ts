@@ -180,18 +180,21 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
   const reraised = new Set<string>();
   let recurring = 0;
 
-  for (const finding of findings) {
-    const ruling = fold.records.findLast(
+  const rulingOf = (id: string) =>
+    fold.records.findLast(
       (record) =>
         record.kind === "ruling" &&
-        record.data["subject"] === `review:${round.review}:${finding.id}`
-    );
+        record.data["subject"] === `review:${round.review}:${id}`
+    )?.data["ruling"];
 
-    if (ruling?.data["ruling"] === "accepted") {
+  for (const finding of findings) {
+    const ruling = rulingOf(finding.id);
+
+    if (ruling === "accepted") {
       accepted += 1;
     }
 
-    if (ruling?.data["ruling"] === "rejected") {
+    if (ruling === "rejected") {
       rejected += 1;
     }
 
@@ -199,12 +202,11 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
       recurring += 1;
     }
 
-    if (typeof finding.recurrence?.of === "string") {
-      reraised.add(finding.recurrence.of);
-    }
-
-    if (typeof finding.unresolved?.of === "string") {
-      reraised.add(finding.unresolved.of);
+    // Only a re-raise of a rejected finding is churn; an accepted or unruled finding returns by design.
+    for (const earlier of [finding.recurrence?.of, finding.unresolved?.of]) {
+      if (typeof earlier === "string" && rulingOf(earlier) === "rejected") {
+        reraised.add(earlier);
+      }
     }
   }
 

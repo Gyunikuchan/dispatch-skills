@@ -681,7 +681,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       by: "orchestrator",
       key: noteKey,
       data: {
-        text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>; mode <explorer|inline>`,
+        text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
       },
     };
 

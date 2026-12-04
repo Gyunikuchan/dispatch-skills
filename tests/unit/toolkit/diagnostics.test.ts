@@ -1943,7 +1943,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
         accepted: 0,
         rejected: 0,
         recurring: 2,
-        reraised: ["F001", "F002"],
+        reraised: ["F002"],
       },
     ]);
     assert.deepEqual(facts.observations, observations);
@@ -1983,7 +1983,8 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     assert.ok(report.startsWith("# Dispatch diagnostics"));
     assert.match(report, /Host retro: collected · 1 accepted · 1 rejected/u);
     assert.match(report, /Review convergence/u);
-    assert.match(report, /F001/u);
+    assert.match(report, /1 finding re-raised across rounds \(F002\)/u);
+    assert.doesNotMatch(report, /F001/u);
 
     fs.writeFileSync(
       path.join(fixture.session, ".state", "retro.json"),
@@ -4830,37 +4831,26 @@ const refusedCheck = (message?: string, count = 1) =>
     return message === undefined ? row : { ...row, message };
   });
 
-test("H8 refusal message evidence quotes at most three messages with counts", () => {
+test("H8 groups captured refusals by message prefix and quotes it in the class evidence", () => {
   const findings = heuristics({
     phases: [],
     reviews: [],
     invocations: [],
     rejectedTools: [
-      ...refusedCheck("accepts only one input form"),
-      ...refusedCheck("Unknown value incrementFacts", 3),
+      ...refusedCheck("accepts only one input form", 2),
+      ...refusedCheck("Unknown value incrementFacts in <redacted>", 3),
       ...refusedCheck(undefined, 2),
       ...refusedCheck("Missing required key", 2),
       ...refusedCheck("Empty segment"),
     ],
   }).filter((f) => f.source === "H8");
 
-  assert.equal(findings.length, 1);
-  assert.equal(
-    defined(findings[0]).evidence,
-    '9 toolkit operations rejected (check run: invalid-input ×9). Messages: "Unknown value incrementFacts" ×3, "Missing required key" ×2, "accepts only one input form" ×1.'
-  );
-
-  const [unmessaged] = heuristics({
-    phases: [],
-    reviews: [],
-    invocations: [],
-    rejectedTools: refusedCheck(undefined, 2),
-  });
-
-  assert.equal(
-    defined(unmessaged).evidence,
-    "2 toolkit operations rejected (check run: invalid-input ×2)."
-  );
+  assert.deepEqual(findings.map((f) => f.evidence).toSorted(), [
+    '2 toolkit operations rejected (check run: invalid-input, "Missing required key").',
+    '2 toolkit operations rejected (check run: invalid-input, "accepts only one input form").',
+    "2 toolkit operations rejected (check run: invalid-input, no message).",
+    '3 toolkit operations rejected (check run: invalid-input, "Unknown value incrementFacts in").',
+  ]);
 });
 
 test("keeps bounded recovery facts and strips raw text and locators", () => {
@@ -4910,6 +4900,64 @@ const choiceFold = (...records: ReturnType<typeof choiceRuling>[]) => {
 
   return fold;
 };
+
+test("a re-raise counts only when the earlier finding was rejected", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const ruled = (seq: number, id: string, ruling: string) =>
+      choiceRuling(seq, `review:review-alpha:${id}`, ruling);
+
+    saveRound({
+      session: f.session,
+      review: "review-alpha",
+      round: 1,
+      roster: [rosterSlot("claude[0]", "claude")],
+      outcomes: [{ slot: "claude[0]", state: "done", text: "review complete" }],
+      findings: [finding("F001"), finding("F002"), finding("F003")],
+    });
+    saveRound({
+      session: f.session,
+      review: "review-alpha",
+      round: 2,
+      roster: [rosterSlot("claude[0]", "claude")],
+      outcomes: [{ slot: "claude[0]", state: "done", text: "review complete" }],
+      findings: [
+        finding("F004", { recurrence: { of: "F001" } }),
+        finding("F005", { unresolved: { of: "F002" } }),
+        finding("F006", { unresolved: { of: "F003" } }),
+      ],
+    });
+
+    const reviewsOf = (...records: ReturnType<typeof ruled>[]) =>
+      sessionFacts(f.session, choiceFold(...records), "pass").reviews.find(
+        (row) => row.round === 2
+      );
+
+    // A rejected finding that reappears as `unresolved.of` or `recurrence.of` is a re-raise; accepted and unruled findings are not.
+    const settled = defined(
+      reviewsOf(
+        ruled(1, "F001", "rejected"),
+        ruled(2, "F002", "accepted"),
+        ruled(3, "F003", "rejected"),
+        ruled(4, "F001", "accepted")
+      )
+    );
+
+    assert.deepEqual(settled.reraised, ["F003"]);
+    assert.equal(settled.recurring, 3);
+
+    assert.deepEqual(
+      defined(
+        reviewsOf(ruled(1, "F001", "rejected"), ruled(2, "F002", "rejected"))
+      ).reraised,
+      ["F001", "F002"]
+    );
+    assert.equal(defined(reviewsOf()).reraised, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
 
 test("review choices count the latest fix choice per finding and list every step-back in ledger order without a findings file", () => {
   const fixture = sessionFixture({ memory: true });

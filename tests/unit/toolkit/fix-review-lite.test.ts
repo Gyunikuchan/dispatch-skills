@@ -1907,7 +1907,7 @@ test("note skeleton: the summary keeps the absolute path and the filled note app
       by: "orchestrator",
       key: defined(value)["noteKey"],
       data: {
-        text: "kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>; mode <explorer|inline>",
+        text: "kind plan; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>",
       },
     });
     assert.deepEqual(defined(value)["noteSkeleton"], skeleton);

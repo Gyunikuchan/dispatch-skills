@@ -1925,7 +1925,7 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
     );
     assert.equal(
       continued.proposedFix,
-      "Reject re-raised findings that cite no new code or requirement evidence by citing the earlier ruling."
+      "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it."
     );
 
     const deadlockPast = h2(

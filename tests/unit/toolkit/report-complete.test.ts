@@ -22,6 +22,7 @@ import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
   flag,
+  jsonObject,
   nullable,
   optional,
   parseJson,
@@ -796,7 +797,14 @@ test("report complete statuses enforces user records and counts unique integrate
     const recordCount = foldLedger(f.session).records.length;
     result = await invoke(f, "report", "complete");
     assert.equal(result.exit, 0, result.output.summary);
-    assert.equal(foldLedger(f.session).records.length, recordCount);
+
+    const completed = foldLedger(f.session).records;
+    assert.equal(completed.length, recordCount + 1);
+    assert.equal(completed.at(-1)?.kind, "note");
+
+    result = await invoke(f, "report", "complete");
+    assert.equal(result.exit, 0, result.output.summary);
+    assert.equal(foldLedger(f.session).records.length, recordCount + 1);
 
     const walkthrough = fs.readFileSync(
       path.join(f.session, "report.walkthrough.md"),
@@ -827,6 +835,159 @@ test("report complete statuses enforces user records and counts unique integrate
     f.cleanup();
   }
 });
+
+const resumeView = async (f: ReturnType<typeof sessionFixture>) => {
+  const result = await invoke(f, "status", "show", "--resume");
+  assert.equal(result.exit, 0, result.output.summary);
+
+  return readJson(defined(result.output.path), jsonObject);
+};
+
+const resumeReason = async (f: ReturnType<typeof sessionFixture>) => {
+  const view = await resumeView(f);
+
+  return view["reason"];
+};
+
+const landedFixture = async () => {
+  const f = await fixture(1);
+  await integrate(f, gitState(f.session));
+  await evidenceForPlan(f, TREE_A);
+  await deliver(f, HEAD_A);
+
+  return f;
+};
+
+test("resume ends at complete after report complete and reopens on any later non-note record", async () => {
+  const f = await landedFixture();
+
+  try {
+    assert.equal(await resumeReason(f), "delivered");
+
+    const result = await invoke(f, "report", "complete");
+    assert.equal(result.exit, 0, result.output.summary);
+
+    const view = await resumeView(f);
+    assert.equal(view["reason"], "complete");
+    assert.equal(view["next"], "done");
+    assert.equal(Object.hasOwn(view, "action"), false);
+
+    await append(f, {
+      kind: "level",
+      by: "orchestrator",
+      key: "level:late",
+      data: { level: "low" },
+    });
+    assert.equal(await resumeReason(f), "delivered");
+
+    const again = await invoke(f, "report", "complete");
+    assert.equal(again.exit, 0, again.output.summary);
+    assert.equal(await resumeReason(f), "complete");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a completion note append fault after publishing leaves resume at delivered and a rerun appends the note", async (t) => {
+  const f = await landedFixture();
+
+  try {
+    const recordCount = foldLedger(f.session).records.length;
+    const { writeSync } = fs;
+
+    // The mock fails only the completion note's write; lock and walkthrough writes pass through.
+    //oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- the double keeps the write signature and forwards every call except the note's
+    const failNote = t.mock.method(fs, "writeSync", ((
+      fd: number,
+      data: unknown,
+      ...rest: unknown[]
+    ) => {
+      if (typeof data === "string" && data.includes("report-complete:")) {
+        throw new Error("ledger append failed");
+      }
+
+      //oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion, typescript/no-unsafe-type-assertion -- the double forwards every other call unchanged to the real writer it wraps
+      return (writeSync as (...args: unknown[]) => number)(fd, data, ...rest);
+    }) as typeof fs.writeSync);
+
+    let faulted: Awaited<ReturnType<typeof invoke>>;
+
+    try {
+      faulted = await invoke(f, "report", "complete");
+    } finally {
+      failNote.mock.restore();
+    }
+
+    assert.equal(faulted.output.reason, "fault");
+    assert.equal(
+      fs.existsSync(path.join(f.session, "report.walkthrough.md")),
+      true
+    );
+    assert.equal(foldLedger(f.session).records.length, recordCount);
+    assert.equal(await resumeReason(f), "delivered");
+
+    const rerun = await invoke(f, "report", "complete");
+    assert.equal(rerun.exit, 0, rerun.output.summary);
+    assert.equal(foldLedger(f.session).records.length, recordCount + 1);
+    assert.equal(await resumeReason(f), "complete");
+  } finally {
+    f.cleanup();
+  }
+});
+
+const nextActionCases = [
+  {
+    evidence: "inspect",
+    names: "inspection:SC1",
+    excludes: ["manual-complete", "check run"],
+  },
+  {
+    evidence: "review",
+    names: "manual-complete",
+    excludes: ["inspection:", "check run"],
+  },
+  {
+    evidence: "check",
+    names: "check run",
+    excludes: ["manual-complete", "inspection:"],
+  },
+];
+
+for (const item of nextActionCases) {
+  test(`the criteria-unmet refusal for a ${item.evidence} criterion names ${item.names}`, async () => {
+    const reviewLine =
+      "  - Review: artifact: src/task-1.ts; scenario: read the delivered source; pass: the source matches the outcome";
+
+    const source = planSource(1).replace(
+      "  - Evidence: check",
+      item.evidence === "check"
+        ? "  - Evidence: check"
+        : `  - Evidence: ${item.evidence}
+${reviewLine}`
+    );
+
+    const f = await fixture(1, undefined, source);
+
+    try {
+      await integrate(f, gitState(f.session));
+
+      // The contract row stays satisfied so only the class under test is missing.
+      await evidenceForPlan(f, TREE_A, ["contract"]);
+      await deliver(f, HEAD_A);
+
+      const refused = await invoke(f, "report", "complete");
+      assert.equal(refused.exit, 4);
+      assert.equal(refused.output.reason, "criteria-unmet");
+      assert.ok(refused.output.summary.includes(item.names));
+
+      for (const other of item.excludes) {
+        assert.ok(!refused.output.summary.includes(other), other);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+}
 
 test("report complete delivery binds evidence and delivery to the locked tree and HEAD", async () => {
   const f = await fixture(1);

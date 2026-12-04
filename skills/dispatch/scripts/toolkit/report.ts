@@ -22,6 +22,7 @@ import {
   cleanupBinding,
   criterionStatusCounts,
   criterionStatuses,
+  inspectionSubjects,
   latestCleanup,
   verifiedStage,
 } from "./evidence.ts";
@@ -1182,6 +1183,36 @@ export const reportRender = async (ctx: HandlerContext) => {
   return publishReport(ctx, facts, "rendered", diagnostics);
 };
 
+/** The note that marks `report complete` done, keyed by the latest non-note record so any later record reopens the completion. */
+export const completionNote = (fold: Fold) => {
+  const seq = fold.records.findLast((row) => row.kind !== "note")?.seq ?? 0;
+
+  return {
+    kind: "note",
+    by: "tool",
+    key: `report-complete:${seq}`,
+    data: { text: `report complete ${seq}` },
+  } as const;
+};
+
+/** The step that completes each missing criterion, by evidence class; `check run` covers all the others. */
+const nextActions = (plan: ParsedPlan, missing: readonly string[]) => {
+  const rows = checks(plan).filter((row) => missing.includes(row.criterion));
+  const rulings = inspectionSubjects(rows, missing);
+
+  const reviews = rows
+    .filter((row) => row.evidenceClass === "review")
+    .map((row) => row.criterion);
+
+  return [
+    rulings.length > 0 && `ruling ${rulings.join(", ")} on the current tree`,
+    reviews.length > 0 && `user manual-complete for ${reviews.join(", ")}`,
+    rulings.length + reviews.length < rows.length && "check run",
+  ]
+    .filter((step) => step !== false)
+    .join("; ");
+};
+
 const refusal = (snapshot: Snapshot) => {
   if (
     snapshot.confirmationError !== undefined &&
@@ -1228,7 +1259,7 @@ const refusal = (snapshot: Snapshot) => {
     return new ToolError(
       4,
       "criteria-unmet",
-      `Missing criteria: ${missing.join(", ")}${dirty ? "; dirty checkout (integration tree differs from HEAD tree)" : ""}`
+      `Missing criteria: ${missing.join(", ")}${dirty ? "; dirty checkout (integration tree differs from HEAD tree)" : ""}; next: ${nextActions(snapshot.plan, missing)}`
     );
   }
 
@@ -1307,10 +1338,20 @@ export const reportComplete = async (ctx: HandlerContext) => {
 
   const facts = await materialize(ctx, captured.snapshot);
 
-  return publishReport(
+  const published = publishReport(
     ctx,
     facts,
     "complete",
     diagnosticsEnabled(ctx.deps.skillRoot)
   );
+
+  // The note follows the publish so a failed append leaves resume at `delivered` and a rerun republishes.
+  await withLedger(
+    ctx.session,
+    "report complete",
+    ctx.deps,
+    async (tx) => await tx.append(completionNote(facts.fold))
+  );
+
+  return published;
 };

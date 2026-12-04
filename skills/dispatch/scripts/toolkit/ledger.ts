@@ -213,17 +213,27 @@ export const currentHashes = (root: string, bind: unknown) =>
 const isVerification = (record: RecordInput | LedgerRecord) =>
   record.kind === "integrate" && record.data["phase"] === "verification";
 
-// Dedupe compares input fields only: the append adds these fields to a stored verification record.
-const APPENDED = new Set(["rows", "limits", "specHash", "gaps", "concerns"]);
+// Dedupe compares input fields only: the append adds these fields to a stored verification record, and sets `outcome` when the input omits it; an explicit input `outcome` is still compared.
+const APPENDED = new Set([
+  "outcome",
+  "rows",
+  "limits",
+  "specHash",
+  "gaps",
+  "concerns",
+]);
 
-const content = (record: RecordInput | LedgerRecord) =>
+const content = (record: RecordInput | LedgerRecord, keep?: unknown) =>
   stableValue({
     kind: record.kind,
     by: record.by,
     ...(record.quote !== undefined && { quote: record.quote }),
     data: isVerification(record)
       ? Object.fromEntries(
-          Object.entries(record.data).filter(([key]) => !APPENDED.has(key))
+          Object.entries(record.data).filter(
+            ([key]) =>
+              !APPENDED.has(key) || (key === "outcome" && keep !== undefined)
+          )
         )
       : record.data,
   });
@@ -813,7 +823,8 @@ const claimDocument = (
   relative: string,
   file: string,
   cycle: number,
-  seen: Set<string>
+  seen: Map<string, string>,
+  gaps: string[]
 ) => {
   let bytes: Buffer;
 
@@ -827,7 +838,7 @@ const claimDocument = (
     );
   }
 
-  return parseClaimDocument(kind, field, relative, bytes, cycle, seen);
+  return parseClaimDocument(kind, field, relative, bytes, cycle, seen, gaps);
 };
 
 /** Existence of the named paths, then the parsed claims and corrections files. */
@@ -857,7 +868,8 @@ const readVerificationFiles = (
       ? sessionFile(session, "data.corrections", corrections)
       : undefined;
 
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
+  const gaps: string[] = [];
 
   const documents: ClaimDocument[] = claimPaths.map((relative, index) =>
     claimDocument(
@@ -866,7 +878,8 @@ const readVerificationFiles = (
       relative,
       present(claimFiles[index], "a claims file"),
       cycle,
-      seen
+      seen,
+      gaps
     )
   );
 
@@ -878,9 +891,14 @@ const readVerificationFiles = (
           corrections,
           correctionsFile,
           cycle,
-          new Set<string>()
+          new Map<string, string>(),
+          gaps
         )
       : undefined;
+
+  if (gaps.length > 0) {
+    refuseRecord(gaps.join("; "));
+  }
 
   return { documents, correctionsDocument };
 };
@@ -1129,13 +1147,13 @@ const prepareVerification = (
   // SECTION: derived outcome
   const derived = deriveOutcome(open, named, table.rows);
 
-  if (data["outcome"] !== derived) {
+  if (data["outcome"] !== undefined && data["outcome"] !== derived) {
     refuseRecord(
       `data.outcome is invalid; expected "${derived}" (derived from the open issues and the claim grades)`
     );
   }
 
-  assertVerificationClosure(data);
+  assertVerificationClosure({ ...data, outcome: derived });
 
   if (derived !== "no-op" && !table.rows.some((row) => row.cycle === cycle)) {
     warnings.push(`cycle ${cycle} holds no claim row of its own`);
@@ -1144,6 +1162,7 @@ const prepareVerification = (
   return {
     data: {
       ...data,
+      outcome: derived,
       ...appendedFields(session, data, derived, named, table, warnings),
     },
     warnings,
@@ -1168,7 +1187,9 @@ const prepareRecord = (
   const existing = fold.records.find((row) => row.key === key);
 
   if (existing) {
-    if (content(existing) !== content(record)) {
+    const keep = record.data["outcome"];
+
+    if (content(existing, keep) !== content(record, keep)) {
       throw new ToolError(
         2,
         "key-conflict",
@@ -1765,7 +1786,7 @@ export const appendCleanupCheckpoint = async (
     throw new ToolError(
       1,
       "invalid-input",
-      "Cleanup requires skip {head} or zero {head,report} with zero counts"
+      "Cleanup requires skip {head} or zero {head,report} with zero counts; `brief test-cleanup` appends the skip on a doc-only diff, otherwise pipe the cleanup reply's {head,report}"
     );
   }
 
@@ -2115,7 +2136,7 @@ export const appendLintEdit = async (
         "invalid-input",
         `--edit requires before for the first ${
           artifact
-        } edit at the bound path`
+        } edit at the bound path; pass the value.hash of the last lint run before the edit`
       );
     }
 

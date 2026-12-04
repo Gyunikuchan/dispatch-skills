@@ -1392,7 +1392,7 @@ test("implement landing step names the land calls and the step reads table names
   );
 });
 
-test("every resume route has an action, the recovery section explains each single-word action and its exception rows name known reasons once", () => {
+test("every resume route except complete has an action, the recovery section explains each single-word action and its exception rows name known reasons once", () => {
   const implement = referenceDoc("verbs/implement").replaceAll("\r\n", "\n");
   const recovery = headingBody(implement, "Interruption recovery");
   assert.ok(recovery.length > 0, "implement.md has Interruption recovery");
@@ -1419,6 +1419,19 @@ test("every resume route has an action, the recovery section explains each singl
   const errors: string[] = [];
 
   for (const [reason, route] of Object.entries(RESUME_ROUTES)) {
+    // The terminal route names no next call; every other route names one.
+    const hasAction = "action" in route;
+
+    if (hasAction === (reason === "complete")) {
+      errors.push(
+        `${reason}: action must be present exactly when not complete`
+      );
+    }
+
+    if (!hasAction) {
+      continue;
+    }
+
     if (!route.action.trim()) {
       errors.push(`${reason}: empty action`);
     }

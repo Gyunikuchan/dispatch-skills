@@ -22,9 +22,6 @@ const DIAGNOSTIC_THRESHOLDS = {
   minCacheTokens: 100_000,
 } as const;
 
-// A finding quotes the most frequent messages only; the cap bounds the evidence it adds.
-const MAX_REFUSAL_MESSAGES = 3;
-
 export const NON_REVIEW_STAGES = new Set([
   "spec",
   "design",
@@ -475,7 +472,7 @@ const h2Reviews = (run: RunFacts, add: AddFinding) => {
       impact: "Each extra round adds voice launches and a host ruling turn.",
       proposedFix: capReached
         ? "Follow the step-back procedure: record a step-back outcome, rewrite the churning units or re-author the artifact, or narrow scope."
-        : "Reject re-raised findings that cite no new code or requirement evidence by citing the earlier ruling.",
+        : "Reject re-raised settled findings that cite no new code or requirement evidence by citing the earlier ruling; re-verify an accepted MUST instead of closing it.",
       sources: reviewSourcesOf(key),
     });
   }
@@ -616,42 +613,39 @@ const h5DominantInvocation = (
   });
 };
 
-/** The distinct stored refusal messages, most frequent first and at most three, each quoted with its count. */
-const messageEvidence = (items: readonly { message?: string }[]) => {
-  const counts = new Map<string, number>();
+const NO_MESSAGE = "no message";
 
-  for (const { message } of items) {
-    if (message !== undefined) {
-      counts.set(message, (counts.get(message) ?? 0) + 1);
-    }
-  }
+/** The stable message prefix: the stored words before the first `<redacted>`, or the `no message` marker when none survives sanitizing. */
+const messagePrefix = (message = "") => {
+  const prefix = message.replace(/\s*<redacted>.*$/u, "");
 
-  const top = [...counts]
-    .toSorted(([, left], [, right]) => right - left)
-    .slice(0, MAX_REFUSAL_MESSAGES)
-    .map(([message, count]) => `"${message}" ×${count}`);
-
-  return top.length > 0 ? ` Messages: ${top.join(", ")}.` : "";
+  return prefix === "" ? NO_MESSAGE : prefix;
 };
 
 const h8RejectedTools = (run: RunFacts, add: AddFinding) => {
-  const repeated = [...groups(run.rejectedTools ?? [], rejection).values()]
-    .filter((items) => items.length >= 2)
-    .flat();
+  const classes = groups(
+    run.rejectedTools ?? [],
+    (item) => `${rejection(item)}|${messagePrefix(item.message)}`
+  );
 
-  for (const [component, items] of groups(
-    repeated,
-    (item) =>
-      `scripts/toolkit/${TOOL_MODULES[`${item.tool} ${item.action}`] ?? "cli"}.ts`
-  )) {
+  for (const items of classes.values()) {
+    const [first] = items;
+
+    if (items.length < 2 || !first) {
+      continue;
+    }
+
+    const prefix = messagePrefix(first.message);
+    const stated = prefix === NO_MESSAGE ? prefix : `"${prefix}"`;
+    const operation = `${first.tool} ${first.action}`;
+
     add({
       source: "H8",
       category: "instruction-clarity",
-      component,
-      evidence: `${plural(items.length, "toolkit operation")} rejected (${tally(items.map(rejection))}).${messageEvidence(items)}`,
+      component: `scripts/toolkit/${TOOL_MODULES[operation] ?? "cli"}.ts`,
+      evidence: `${plural(items.length, "toolkit operation")} rejected (${rejection(first)}, ${stated}).`,
       impact: "Each repeated refusal costs another host turn.",
-      proposedFix:
-        "State the refused precondition at the step that calls the action, or return the allowed input and next action with the refusal.",
+      proposedFix: `State the allowed input and next action in the \`${operation}\` refusal \`${first.cls}\` (${stated}).`,
       sources: { recordKind: "toolkit refusals" },
     });
   }

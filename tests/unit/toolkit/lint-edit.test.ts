@@ -386,6 +386,7 @@ test("lint edit refusals leave the ledger without edits", async (t) => {
   const missing = await run(FIELDS);
   assert.equal(missing.exit, 1);
   assert.match(missing.summary, /\bbefore\b/u);
+  assert.match(missing.summary, /value\.hash/u);
   const runResult3 = await run(fields);
 
   assert.equal(runResult3.reason, "no-change");

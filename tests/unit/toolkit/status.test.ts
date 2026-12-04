@@ -19,6 +19,7 @@ import {
   checks as planChecks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
+import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
 import { defined } from "../../helpers/guards.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import {
@@ -1543,6 +1544,7 @@ const checkTerminalResumeState = async (
     | "written"
     | "noop"
     | "committed"
+    | "completed"
     | "closed"
     | "sync-clean"
     | "sync-conflict"
@@ -1800,6 +1802,63 @@ const checkTerminalResumeState = async (
         action: "report complete",
         cleanup: "unbound",
       });
+    } else if (terminal === "completed") {
+      await appendRecord(
+        f.session,
+        {
+          kind: "integrate",
+          key: "delivered",
+          by: "tool",
+          data: {
+            phase: "delivered",
+            dest,
+            from: source,
+            source,
+            noop: true,
+          },
+        },
+        f.deps
+      );
+
+      const appendCompletionNote = async () => {
+        await appendRecord(
+          f.session,
+          completionNote(foldLedger(f.session)),
+          f.deps
+        );
+      };
+
+      const delivered = {
+        next: "continue",
+        reason: "delivered",
+        action: "report complete",
+        cleanup: "unbound",
+      };
+
+      assert.deepEqual(await resumeCompact(f), delivered);
+      await appendCompletionNote();
+
+      const complete = {
+        next: "done",
+        reason: "complete",
+        cleanup: "unbound",
+      };
+
+      assert.deepEqual(await resumeCompact(f), complete);
+
+      await appendRecord(
+        f.session,
+        {
+          kind: "level",
+          key: "level:late",
+          by: "orchestrator",
+          data: { level: "low" },
+        },
+        f.deps
+      );
+      assert.deepEqual(await resumeCompact(f), delivered);
+      await appendCompletionNote();
+      assert.deepEqual(await resumeCompact(f), complete);
     } else {
       await appendRecord(
         f.session,
@@ -1908,6 +1967,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
   await checkTerminalResumeState("written");
   await checkTerminalResumeState("noop");
   await checkTerminalResumeState("committed");
+  await checkTerminalResumeState("completed");
   await checkTerminalResumeState("closed");
   await checkTerminalResumeState("sync-clean");
   await checkTerminalResumeState("sync-conflict");
