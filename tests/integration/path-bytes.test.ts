@@ -1671,16 +1671,17 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: Deputy autonomy resets every figure to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the causes.
 // NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
 // NOTE: The host-reference prose move lowers every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
+// NOTE: The quality-bar principle clauses raise design, review, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the deltas (design +346 B, review, plan and implement +431 B each, beyond the 200 B reset allowance); verify and editable figures keep their values.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 68_800,
-    workload: 68_800,
+    distinct: 69_100,
+    workload: 69_100,
     editableDistinct: 54_100,
     editableWorkload: 54_100,
   },
   review: {
-    distinct: 47_000,
-    workload: 47_000,
+    distinct: 47_500,
+    workload: 47_500,
     editableDistinct: 34_400,
     editableWorkload: 34_400,
   },
@@ -1691,14 +1692,14 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 29_900,
   },
   plan: {
-    distinct: 77_100,
-    workload: 77_100,
+    distinct: 77_500,
+    workload: 77_500,
     editableDistinct: 57_600,
     editableWorkload: 57_600,
   },
   implement: {
-    distinct: 80_400,
-    workload: 80_400,
+    distinct: 80_800,
+    workload: 80_800,
     editableDistinct: 62_200,
     editableWorkload: 62_200,
   },
@@ -1708,15 +1709,16 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
 // NOTE: Deputy autonomy gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them. This reset exceeded +200 B on every path because of new rules (REQ-1, REQ-2, REQ-4, REQ-5: deputy role and decision classes, ruling reports, REQ deviations, `inspect` evidence class and plan trigger guidance), so the allowance did not apply. Workload/editable growth over the old figures: design +1,249/+1,249, review +313/+313, verify +1,120/+1,520 (editable over the old 28,909 value), plan +1,737/+1,737, implement +1,179/+1,195.
 // NOTE: Routing/tier refactor lowers every gated figure on the integrated tree: design -725/-725, review -715/-715, verify -717/-717, plan -725/-725, implement -923/-923 over the prior gated figures.
 // NOTE: The host-reference prose move gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them: design -343/-343, review -68/-68, verify -68/-68, plan -133/-133, implement -105/-105 over the prior gated figures.
+// NOTE: The quality-bar principle clauses gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them: design +346 B, review +431 B, plan +431 B, implement +431 B over the prior gated workload figures (editable figures unchanged).
 const PRIOR_READING: Record<
   PathName,
   Pick<Figures, "workload" | "editableWorkload">
 > = {
-  design: { workload: 68_548, editableWorkload: 53_874 },
-  review: { workload: 46_780, editableWorkload: 34_157 },
+  design: { workload: 68_894, editableWorkload: 53_874 },
+  review: { workload: 47_211, editableWorkload: 34_157 },
   verify: { workload: 31_235, editableWorkload: 29_644 },
-  plan: { workload: 76_807, editableWorkload: 57_389 },
-  implement: { workload: 80_151, editableWorkload: 61_967 },
+  plan: { workload: 77_238, editableWorkload: 57_389 },
+  implement: { workload: 80_582, editableWorkload: 61_967 },
 };
 
 test("combined actions grow no verb", () => {

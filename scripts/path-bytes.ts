@@ -430,16 +430,17 @@ export const SKILL_LINKS = {
 // NOTE: Deputy autonomy (REQ-1 to REQ-5) raises every ceiling to the integrated-tree reading plus 200 B rounded up to 100 B. Workload and editable growth over the old ceilings: design +1,249/+1,249 (68,367 to 69,616; 53,693 to 54,942), review +313/+313, verify +1,120/+1,229, plan +1,737/+1,737, implement +1,179/+1,195. `SKILL.md` adds 421 B to every path (deputy role with the orchestrator-decision classes moved in, ruling reports, REQ deviations, `inspect` exclusion; REQ-1, REQ-2, REQ-4); `decision-frame.md` adds 936 B to the paths that load it (deviation rule, ruling-report template, gate edit-summary rule, `inspect` gate; REQ-1, REQ-2); the plan template and its field notes add the `Evidence: inspect` class and non-gate trigger guidance (REQ-4, REQ-5); `verbs/implement.md` adds the `inspect` ruling clause and the `inspection-pending` route (+468 B, REQ-4); the walkthrough template and the `worktree deliver` toolkit section (+101 B on implement) add the inspected count and ruling wording (REQ-3, REQ-4).
 // NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): design 69,652 -> 68,891 (-761 B, ceiling 69,100; editable 54,978 -> 54,217, -761 B, ceiling 54,500), review 47,599 -> 46,848 (-751 B, ceiling 47,100; editable 34,976 -> 34,225, -751 B, ceiling 34,500), verify 32,056 -> 31,303 (-753 B, ceiling 31,600; editable 30,465 -> 29,712, -753 B, ceiling 30,000), plan 77,701 -> 76,940 (-761 B, ceiling 77,200; editable 58,283 -> 57,522, -761 B, ceiling 57,800), implement 81,013 -> 80,256 (-757 B, ceiling 80,500; editable 62,829 -> 62,072, -757 B, ceiling 62,300).
 // NOTE: Host-reference prose move lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): the host files take the host and OS rules, and the inline-reply, handshake and read-only prose leaves `SKILL.md`, `providers.md`, `grounding.md`, `toolkit.md` and `explorer-brief.md`. Measured workload/editable change: design 68,891 -> 68,548 (-343 B) / 54,217 -> 53,874 (-343 B, ceiling 68,800 and 54,100), review 46,848 -> 46,780 (-68 B) / 34,225 -> 34,157 (ceiling 47,000 and 34,400), verify 31,303 -> 31,235 (-68 B) / 29,712 -> 29,644 (ceiling 31,500 and 29,900), plan 76,940 -> 76,807 (-133 B) / 57,522 -> 57,389 (ceiling 77,100 and 57,600), implement 80,256 -> 80,151 (-105 B) / 62,072 -> 61,967 (ceiling 80,400 and 62,200).
+// NOTE: The quality-bar principle clauses (new-requirement reshape clause in `maintainability`, +346 B, on design; the same clause plus the gate 3 Oracle points net of the Prune trim, +85 B, on review, plan and implement) exceed the 200 B allowance over the prior reading on four verbs, so distinct and workload rise to measured + 200 B rounded up to 100 B: design 68,548 -> 68,894 (+346 B, ceiling 69,100), review 46,780 -> 47,211 (+431 B, ceiling 47,500), plan 76,807 -> 77,238 (+431 B, ceiling 77,500), implement 80,151 -> 80,582 (+431 B, ceiling 80,800). Verify and every editable figure are unchanged.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 68_800,
-    workload: 68_800,
+    distinct: 69_100,
+    workload: 69_100,
     editableDistinct: 54_100,
     editableWorkload: 54_100,
   },
   review: {
-    distinct: 47_000,
-    workload: 47_000,
+    distinct: 47_500,
+    workload: 47_500,
     editableDistinct: 34_400,
     editableWorkload: 34_400,
   },
@@ -450,14 +451,14 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 29_900,
   },
   plan: {
-    distinct: 77_100,
-    workload: 77_100,
+    distinct: 77_500,
+    workload: 77_500,
     editableDistinct: 57_600,
     editableWorkload: 57_600,
   },
   implement: {
-    distinct: 80_400,
-    workload: 80_400,
+    distinct: 80_800,
+    workload: 80_800,
     editableDistinct: 62_200,
     editableWorkload: 62_200,
   },

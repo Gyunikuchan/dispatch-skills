@@ -1230,11 +1230,12 @@ test("lean simplicity rules have one shared home reached by every quality consum
   }
 });
 
-test("review prompt scope strings calibrate CLEAN, replace textbook smells, and reduce golden bytes", () => {
+test("review prompt scope strings calibrate CLEAN, replace textbook smells, and keep golden bytes within pinned budgets", () => {
   const quality = readFileSync(new URL("quality-bar.md", root), "utf-8");
   const stage = readFileSync(new URL("../spec-stage.md", root), "utf-8");
   // NOTE: code baseline (16_587) reflects net-new naming/comments, safe-DRY, and test-design rules in quality-bar.md after lossless shared/testing compression, plus the Fix bar and New-mechanism bar lines (+341 B; 16_246 -> 16_587).
-  const baselines = { code: 16_587, plan: 19_533, design: 15_297 } as const;
+  // NOTE: The new-requirement reshape clause and the gate 3 Oracle points raise the code golden 16_448 -> 16_879 B (+431 B), so the code baseline rises 16_587 -> 16_880 (strict `<`, measured + 1).
+  const baselines = { code: 16_880, plan: 19_533, design: 15_297 } as const;
   const bytesByKind = { code: 0, plan: 0, design: 0 };
 
   for (const kind of ["code", "plan", "design"] as const) {
@@ -1251,14 +1252,15 @@ test("review prompt scope strings calibrate CLEAN, replace textbook smells, and 
     );
   }
 
-  // NOTE: The plan reduction margin fell 2500 -> 2276 B because the quality-bar `Pins:` bullet adds 267 B to the plan prompt, then 2276 -> 1935 B because the Fix bar and New-mechanism bar lines add 341 B (golden plan 17_597 B).
+  // NOTE: The plan reduction margin fell 2500 -> 2276 B because the quality-bar `Pins:` bullet adds 267 B to the plan prompt, then 2276 -> 1935 B because the Fix bar and New-mechanism bar lines add 341 B (golden plan 17_597 B), then 1935 -> 1507 B because the reshape clause and the gate 3 Oracle points add 431 B (golden plan 17_595 -> 18_026 B).
   assert.ok(
-    bytesByKind.plan <= baselines.plan - 1935,
-    `plan golden ${bytesByKind.plan} B not reduced by 1935 B from ${baselines.plan} B`
+    bytesByKind.plan <= baselines.plan - 1507,
+    `plan golden ${bytesByKind.plan} B not reduced by 1507 B from ${baselines.plan} B`
   );
+  // NOTE: The design margin falls 2500 -> 2445 B because the reshape clause adds 346 B to the design prompt (golden design 12_506 -> 12_852 B; the design prompt has no Oracle line).
   assert.ok(
-    bytesByKind.design <= baselines.design - 2500,
-    `design golden ${bytesByKind.design} B not reduced by 2500 B from ${baselines.design} B`
+    bytesByKind.design <= baselines.design - 2445,
+    `design golden ${bytesByKind.design} B not reduced by 2445 B from ${baselines.design} B`
   );
 
   const compiled = (["code", "plan", "design"] as const)
