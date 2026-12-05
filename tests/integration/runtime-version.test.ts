@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
-import { scanOverlay } from "./scan.ts";
+import { REPO_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 // The root manifest is not shipped, so the script tree declares its own type; other subtrees must not introduce package boundaries.
@@ -73,4 +75,51 @@ test("shipped code has no .mjs or nested package.json and violations identify th
     ]).length,
     1
   );
+});
+
+// The type check passes syntax and `.js` specifiers that type stripping on the Node 22 floor rejects; CI runs this load on Node 22.
+export const checkModulesLoad = async (
+  files: readonly string[],
+  load: (file: string) => Promise<unknown>
+) => {
+  const results = await Promise.allSettled(
+    files.map(async (file) => await load(file))
+  );
+
+  return results.flatMap((result, index) =>
+    result.status === "rejected"
+      ? [
+          `runtime rule: ${files[index]} fails to load on Node ${process.version} (${result.reason instanceof Error ? result.reason.message.split("\n")[0] : String(result.reason)}); shipped code must run by type stripping on the engines floor`,
+        ]
+      : []
+  );
+};
+
+test("every shipped module loads by type stripping and a load failure identifies the module and the runtime rule", async () => {
+  const shipped = scanOverlay(undefined, false)
+    .map(({ path: file }) => file)
+    .filter((file) => file.startsWith("skills/") && file.endsWith(".ts"));
+
+  assert.ok(shipped.includes("skills/dispatch/scripts/dispatch.ts"));
+  assert.deepEqual(
+    await checkModulesLoad(shipped, async (file) => {
+      await import(pathToFileURL(path.join(REPO_ROOT, file)).href);
+    }),
+    []
+  );
+
+  const errors = await checkModulesLoad(
+    ["skills/dispatch/scripts/a.ts", "skills/dispatch/scripts/b.ts"],
+    async (file) => {
+      if (file.endsWith("b.ts")) {
+        await Promise.reject(
+          new SyntaxError("Unexpected identifier 'r'\n    at stack")
+        );
+      }
+    }
+  );
+
+  assert.deepEqual(errors, [
+    `runtime rule: skills/dispatch/scripts/b.ts fails to load on Node ${process.version} (Unexpected identifier 'r'); shipped code must run by type stripping on the engines floor`,
+  ]);
 });
