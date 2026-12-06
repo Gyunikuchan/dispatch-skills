@@ -7,11 +7,11 @@ import { fillSlots } from "./template-blocks.ts";
 
 const ROLES = ["host", "child-orchestrator", "explorer"] as const;
 
-export type DelegationRole = (typeof ROLES)[number];
+export type DispatchRulesRole = (typeof ROLES)[number];
 
-export interface DelegationInput {
+export interface DispatchRulesInput {
   skillRoot: string;
-  role: DelegationRole;
+  role: DispatchRulesRole;
   /** The orchestrator host; null renders the template blocks without host-file blocks. */
   platform: PlatformKey | null;
   hostOs: NodeJS.Platform;
@@ -27,11 +27,11 @@ const UNCONFIGURED =
 const ROLE_BLOCK =
   /<!--[ \t]*role:[ \t]*(?<roles>[^\r\n]*?)[ \t]*-->\r?\n(?<body>[\s\S]*?)<!--[ \t]*\/role:[ \t]*\k<roles>[ \t]*-->\r?\n?/gu;
 
-const isRole = (value: string): value is DelegationRole =>
+const isRole = (value: string): value is DispatchRulesRole =>
   ROLES.some((role) => role === value);
 
 /** Keeps the body of each block whose role list holds `role` and drops every other block. */
-const selectRoleBlocks = (text: string, role: DelegationRole) =>
+const selectRoleBlocks = (text: string, role: DispatchRulesRole) =>
   text.replaceAll(ROLE_BLOCK, (_, roles: string, body: string) =>
     roles.split(",").some((listed) => listed.trim() === role) ? body : ""
   );
@@ -43,7 +43,7 @@ const readSource = (file: string) => {
     throw new ToolError(
       2,
       "fault",
-      `Delegation source ${file} cannot be read: ${error instanceof Error ? error.message : String(error)}`
+      `Dispatch rules source ${file} cannot be read: ${error instanceof Error ? error.message : String(error)}`
     );
   }
 };
@@ -64,7 +64,7 @@ const absoluteLinks = (text: string, directory: string) =>
   );
 
 /** One source file for a role: the H1 title, and the `##` sections that keep text after block selection; a heading whose section is empty goes. */
-const roleSections = (source: string, role: DelegationRole) => {
+const roleSections = (source: string, role: DispatchRulesRole) => {
   const kept = selectRoleBlocks(source, role);
   const title = /^# (?<title>.+)$/mu.exec(kept)?.groups?.["title"] ?? "";
 
@@ -82,7 +82,7 @@ const roleSections = (source: string, role: DelegationRole) => {
 /** A host, OS or diagnostics file as one `##` section of the brief, with its own headings one level lower. */
 const sourceSection = (
   file: string,
-  role: DelegationRole,
+  role: DispatchRulesRole,
   directory: string
 ) => {
   const { title, body } = roleSections(readSource(file), role);
@@ -95,15 +95,15 @@ const sourceSection = (
       );
 };
 
-/** The role- and platform-filtered delegation rules: template blocks, then host, Windows (win32) and diagnostics (host and child orchestrator) sections. */
-export const renderDelegation = (input: DelegationInput) => {
+/** The role- and platform-filtered dispatch rules: template blocks, then host, Windows (win32) and diagnostics (host and child orchestrator) sections. */
+export const renderDispatchRules = (input: DispatchRulesInput) => {
   const { skillRoot, role, platform, hostOs, diagnostics, utility } = input;
 
   if (!isRole(role)) {
     throw new ToolError(
       1,
       "invalid-input",
-      `Unknown delegation role ${String(role)}; expected one of ${ROLES.join(", ")}`
+      `Unknown dispatch-rules role ${String(role)}; expected one of ${ROLES.join(", ")}`
     );
   }
 
@@ -113,12 +113,12 @@ export const renderDelegation = (input: DelegationInput) => {
   const entry = role === "host" ? null : utility;
 
   const template = roleSections(
-    readSource(path.join(templates, "delegation.md")),
+    readSource(path.join(templates, "dispatch-rules.md")),
     role
   ).body;
 
-  const delegation = absoluteLinks(
-    fillSlots("delegation", template, {
+  const dispatchRules = absoluteLinks(
+    fillSlots("dispatch-rules", template, {
       utilityLaunch: entry
         ? `Utility tier for this host — ${entry.launchAs}.`
         : UNCONFIGURED,
@@ -127,7 +127,7 @@ export const renderDelegation = (input: DelegationInput) => {
   );
 
   return [
-    delegation,
+    dispatchRules,
     ...(platform === null
       ? []
       : [sourceSection(path.join(hosts, `${platform}.md`), role, hosts)]),

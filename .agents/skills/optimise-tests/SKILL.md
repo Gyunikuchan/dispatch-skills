@@ -52,7 +52,7 @@ node skills/dispatch/scripts/dispatch.ts doctor run --session <session> --host <
 Read the result JSON at the printed `path` and inspect `ok` and `reason` first:
 
 - If `ok` is `false` (for example `config-invalid` or `integrity-drift`), stop and report the blocker with `reason` and `problems`.
-- If `ok` is `true`, read `utility[<platform>]` (`models`, `effort`, `contextLimit`, `launchAs`) and `writeConcurrency` unchanged (defaults to `5` when omitted). Follow `utility[<platform>].launchAs` from [Dispatch routing](../../../skills/dispatch/SKILL.md#routing) and [launch rules](../../../skills/dispatch/references/templates/delegation.md#launch) when launching scouts and cleanup subagents; unlike Dispatch task worktrees, parallel cleanup subagents here run in utility write mode on strictly disjoint file scopes. Fall back to sequential inline execution in your own context only when `ok` is `true` and your host lacks a subagent launch tool.
+- If `ok` is `true`, read `utility[<platform>]` (`models`, `effort`, `contextLimit`, `launchAs`) and `writeConcurrency` unchanged (defaults to `5` when omitted). Follow `utility[<platform>].launchAs` from [Dispatch routing](../../../skills/dispatch/SKILL.md#routing) and [launch rules](../../../skills/dispatch/references/templates/dispatch-rules.md#launch) when launching scouts and cleanup subagents; unlike Dispatch task worktrees, parallel cleanup subagents here run in utility write mode on strictly disjoint file scopes. Fall back to sequential inline execution in your own context only when `ok` is `true` and your host lacks a subagent launch tool.
 
 **Done when:** `doctor run` returned `ok: true` and `utility[<platform>].launchAs` plus `writeConcurrency` are resolved.
 

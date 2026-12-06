@@ -39,7 +39,7 @@ Outside `implement`, the host may assign workspace edits to utility workers or w
 - **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits).
 - **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; CLI delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
 
-Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([await and continue](../templates/delegation.md#await-and-continue)).
+Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([await and continue](../templates/dispatch-rules.md#await-and-continue)).
 
 ## What happens during implementation
 

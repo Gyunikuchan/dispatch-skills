@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { helpHeading, stepReadTarget } from "../../scripts/path-bytes.ts";
 import type { PlatformKey } from "../../skills/dispatch/scripts/lib/platform.ts";
-import { renderDelegation } from "../../skills/dispatch/scripts/toolkit/delegation.ts";
-import type { DelegationRole } from "../../skills/dispatch/scripts/toolkit/delegation.ts";
+import { renderDispatchRules } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
+import type { DispatchRulesRole } from "../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import { qualityCriteria } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type { QualityConsumer } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import type { ReviewKind } from "../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -389,13 +389,13 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   const qualityBytes = (consumer: QualityConsumer) =>
     Buffer.byteLength(qualityCriteria(bar, consumer, 0, specStage));
 
-  // The largest render of the role's delegation section over every host, with diagnostics off; the skill-root prefix of its links is stripped so the figure ignores the checkout path.
-  const delegationBytes = (role: DelegationRole) =>
+  // The largest render of the role's dispatch-rules section over every host, with diagnostics off; the skill-root prefix of its links is stripped so the figure ignores the checkout path.
+  const dispatchRulesBytes = (role: DispatchRulesRole) =>
     Math.max(
       ...(["agy", "claude", "codex", "copilot", "opencode"] as const).map(
         (platform: PlatformKey) =>
           Buffer.byteLength(
-            renderDelegation({
+            renderDispatchRules({
               skillRoot,
               role,
               platform,
@@ -464,7 +464,7 @@ test("rendered packs stay within the per-actor byte budgets", () => {
     explorerBrief +
     templateBytes("context-map.md") +
     qualityBytes("explorer") +
-    delegationBytes("explorer");
+    dispatchRulesBytes("explorer");
 
   // NOTE: 10161 (-2477 B from the 12638 base) is the measured pack: the explorer trim and the fix bars leaving the explorer quality slice (-341 B) reached 9179 B, and the rendered explorer delegation section (1186 B at its largest host, OpenCode) replaces 192 B of template text that moved into it.
   assert.ok(

@@ -238,7 +238,8 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#code`]: unconditional,
       [`${BAR}#spec`]: unconditional,
       "SKILL.md#routing": unconditional,
-      "references/templates/delegation.md#two-writers": conditional("relaunch"),
+      "references/templates/dispatch-rules.md#two-writers":
+        conditional("relaunch"),
       "references/templates/test-cleanup-brief.md": conditional(
         "otherwise it renders"
       ),
@@ -302,7 +303,7 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/templates/delegation.md#write-boundaries": {
+  "references/templates/dispatch-rules.md#write-boundaries": {
     design: false,
     plan: false,
     implement: false,
@@ -1428,7 +1429,7 @@ const sequenceLines = () =>
 
 /** Names the fixed inputs of every pack row. */
 export const fixtureIdentity = () =>
-  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · os ${PACK_FIXTURE.hostOs} (delegation render)`;
+  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · os ${PACK_FIXTURE.hostOs} (dispatch-rules render)`;
 
 interface PathRoot {
   root: string;

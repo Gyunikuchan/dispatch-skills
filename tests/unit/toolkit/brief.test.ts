@@ -31,7 +31,7 @@ import {
   text,
 } from "./helpers/json.ts";
 import type { JsonObject } from "./helpers/json.ts";
-import { copyDelegationSources, sessionFixture } from "./helpers/session.ts";
+import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
 Shared gated context 日本語.
@@ -848,7 +848,7 @@ const limitSkill = (skill: string, skillRoot: string) => {
     path.join(skillRoot, "references/spec-stage.md"),
     path.join(skill, "references", "spec-stage.md")
   );
-  copyDelegationSources(skill, skillRoot);
+  copyDispatchRulesSources(skill, skillRoot);
   fs.writeFileSync(
     path.join(skill, "config.jsonc"),
     JSON.stringify({
@@ -1824,7 +1824,7 @@ test("brief results name the host model and effort", async () => {
     path.join(skillRoot, "references/spec-stage.md"),
     path.join(skill, "references", "spec-stage.md")
   );
-  copyDelegationSources(skill, skillRoot);
+  copyDispatchRulesSources(skill, skillRoot);
   const configPath = path.join(skill, "config.jsonc");
 
   const writeConfig = () => {
@@ -3821,7 +3821,7 @@ const orchestratorBriefCheck = withFields({
   bytes: numeric,
 });
 
-// The template and the delegation sources are the only files the action reads, so a copy with a chosen config sets the diagnostics state.
+// The template and the dispatch-rules sources are the only files the action reads, so a copy with a chosen config sets the diagnostics state.
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
   const root = path.join(f.root, name);
   const templates = path.join(root, "references", "templates");
@@ -3837,7 +3837,7 @@ const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
     path.join(templates, "increment-orchestrator-brief.md")
   );
 
-  copyDelegationSources(root, f.deps.skillRoot);
+  copyDispatchRulesSources(root, f.deps.skillRoot);
 
   if (config !== undefined) {
     fs.writeFileSync(path.join(root, "config.jsonc"), config);

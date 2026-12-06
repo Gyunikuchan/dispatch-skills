@@ -1349,7 +1349,7 @@ test("report prints the fixture identity, per-verb reading and every pack row on
     header,
     /^Fixture: host claude · level medium · fixed config · /u
   );
-  assert.ok(header.endsWith(" · os win32 (delegation render)"));
+  assert.ok(header.endsWith(" · os win32 (dispatch-rules render)"));
   assert.ok(out.stdout.startsWith(`${header}\n`));
 
   const order = [
@@ -1455,7 +1455,7 @@ test("report enforces the 75% actor-pack ceilings", async () => {
     ["explorer brief (pre-spec map)", 8744],
     ["explorer brief (scope map)", 9569],
     ["explorer brief (research)", 3975],
-    // The writer and orchestrator briefs embed their role's delegation, host and OS blocks (base 13,613 and 2,010).
+    // The writer and orchestrator briefs embed their role's dispatch-rules, host and OS blocks (base 13,613 and 2,010).
     ["writer brief (no RED capture)", 16_312],
     ["increment orchestrator brief", 5567],
   ];

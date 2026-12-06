@@ -12,7 +12,7 @@ Map the landscape around the planned decision (constraints, consumers, reuse can
 
 {{questions}}
 
-Answer the questions, not a general repository survey.
+Answer the questions, not a general survey.
 
 ## Limit and nesting rules
 
@@ -26,7 +26,7 @@ If no independent sub-topic qualifies, coherent single-topic work stays solo pas
 
 Add the per-nested-explorer model and token report (or `unavailable`) to your reply.
 
-{{delegation}}
+{{dispatchRules}}
 
 ## Host rules and tools
 

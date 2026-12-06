@@ -32,7 +32,7 @@ import {
   text,
 } from "./helpers/json.ts";
 import type { JsonObject } from "./helpers/json.ts";
-import { copyDelegationSources } from "./helpers/session.ts";
+import { copyDispatchRulesSources } from "./helpers/session.ts";
 
 const sessionFixture = () => {
   // Quota ancestor checks stay inside this shallow virtual root.
@@ -390,7 +390,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
       path.join(skill, "references/spec-stage.md")
     );
 
-    copyDelegationSources(skill, f.deps.skillRoot);
+    copyDispatchRulesSources(skill, f.deps.skillRoot);
 
     const add = async (
       kind: string,

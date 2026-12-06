@@ -17,9 +17,9 @@ import {
 import type { ResolvedSubagent, ResolvedUtility } from "../policy/roster.ts";
 import { readSpec } from "./artifacts.ts";
 import type { HandlerContext } from "./cli.ts";
-import { renderDelegation } from "./delegation.ts";
-import type { DelegationRole } from "./delegation.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
+import { renderDispatchRules } from "./dispatch-rules.ts";
+import type { DispatchRulesRole } from "./dispatch-rules.ts";
 import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
@@ -379,12 +379,12 @@ const renderRedCapture = (
   return lines.join("\n");
 };
 
-/** The role's delegation rules for the host platform; an undetected host or unusable config never refuses the render. */
-const delegationFor = (ctx: HandlerContext, role: DelegationRole) => {
+/** The role's dispatch rules for the host platform; an undetected host or unusable config never refuses the render. */
+const dispatchRulesFor = (ctx: HandlerContext, role: DispatchRulesRole) => {
   const platform = ctx.deps.orchestrator?.platform ?? null;
   const entry = resolveHostUtility(ctx.deps.skillRoot, platform ?? undefined);
 
-  return renderDelegation({
+  return renderDispatchRules({
     skillRoot: ctx.deps.skillRoot,
     role,
     platform,
@@ -852,7 +852,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     limit,
     splitAt,
-    delegation: delegationFor(ctx, "explorer"),
+    dispatchRules: dispatchRulesFor(ctx, "explorer"),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {
@@ -1055,7 +1055,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     {
       ...values,
       incrementFacts: values.incrementFacts ?? "none",
-      delegation: delegationFor(ctx, "child-orchestrator"),
+      dispatchRules: dispatchRulesFor(ctx, "child-orchestrator"),
     }
   );
 

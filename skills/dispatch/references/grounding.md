@@ -10,7 +10,7 @@ Dispatch defines two explorer kinds: the map explorer (outputs a linted map file
 
 Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` without `--level` after a config or level change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`.
 
-Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers alongside the map explorer under routing. Follow [native slot rules](platforms.md#native-slots) and [launch](templates/delegation.md#launch).
+Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers alongside the map explorer under routing. Follow [native slot rules](platforms.md#native-slots) and [launch](templates/dispatch-rules.md#launch).
 
 ## Scope round
 
@@ -38,7 +38,7 @@ After the first map of a phase, check it once for gaps: `Not covered` items, ver
 
 ## Publish
 
-An explorer keeps its [write boundary](templates/delegation.md#write-boundaries) (`outputPath` or assigned partial maps), plus host tool caches under [native slots](platforms.md#native-slots); do not run a `git status` check. Reply under the [explorer brief's output rule](templates/explorer-brief.md#map-budget-and-output). The orchestrator reads `Surprises` and `Not covered` from the map file. Context-map lint is the deterministic check.
+An explorer keeps its [write boundary](templates/dispatch-rules.md#write-boundaries) (`outputPath` or assigned partial maps), plus host tool caches under [native slots](platforms.md#native-slots); do not run a `git status` check. Reply under the [explorer brief's output rule](templates/explorer-brief.md#map-budget-and-output). The orchestrator reads `Surprises` and `Not covered` from the map file. Context-map lint is the deterministic check.
 
 Save the initial map as `<session>/<slug>.spec.context.md`. Save a scope-round map as `<session>/<slug>.plan.context.md` or `<session>/<slug>.design.context.md`, matching the artifact it grounds.
 

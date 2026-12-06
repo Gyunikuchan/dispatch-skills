@@ -1,4 +1,4 @@
-# Delegation
+# Dispatch rules
 
 ## Launch
 

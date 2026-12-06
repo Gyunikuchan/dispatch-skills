@@ -26,8 +26,8 @@ import { normalizePlatform } from "./policy/roster.ts";
 import { main as toolkitMain, nodeDeps } from "./toolkit/cli.ts";
 import type { CliDeps } from "./toolkit/cli.ts";
 import { renderCallTable, stripGeneratedMarkers } from "./toolkit/contracts.ts";
-import { renderDelegation } from "./toolkit/delegation.ts";
 import { diagnosticsOn } from "./toolkit/diagnostics-capture.ts";
+import { renderDispatchRules } from "./toolkit/dispatch-rules.ts";
 import { doctorReport } from "./toolkit/doctor.ts";
 import { ToolError, capSummary } from "./toolkit/output.ts";
 
@@ -54,14 +54,14 @@ const sessionDoctor = (session: string, host: PlatformKey, deps: EntryDeps) => {
   }
 };
 
-/** The host's delegation rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
+/** The host's dispatch rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
 export const renderHostBrief = (
   host: PlatformKey,
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
 ) =>
   `# Host brief
 
-${renderDelegation({
+${renderDispatchRules({
   skillRoot: deps.skillRoot,
   role: "host",
   platform: host,

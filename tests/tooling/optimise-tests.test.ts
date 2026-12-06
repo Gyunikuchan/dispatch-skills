@@ -350,7 +350,7 @@ test("optimise-tests skill delegates host discovery to Dispatch without static c
 
   for (const required of [
     "../../../skills/dispatch/SKILL.md#routing",
-    "../../../skills/dispatch/references/templates/delegation.md#launch",
+    "../../../skills/dispatch/references/templates/dispatch-rules.md#launch",
     "../../../skills/dispatch/references/templates/quality-bar.md#testing",
     "session init",
     "doctor run --session",

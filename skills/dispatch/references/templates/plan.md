@@ -1,6 +1,6 @@
 # Plan template
 
-External delegates read the plan file with no other context.
+Reviewers read the plan file with no other context.
 
 Keep deliverables at the root of `.scratch/dispatch-skills/<folder>/`, tool results in `.state/results/`, and records in `ledger.jsonl`, retaining the session in the workspace.
 

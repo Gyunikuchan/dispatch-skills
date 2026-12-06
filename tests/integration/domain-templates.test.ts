@@ -39,7 +39,7 @@ const KEPT = [
   "review-severity.md",
   "context-map.md",
   "explorer-brief.md",
-  "delegation.md",
+  "dispatch-rules.md",
   "fix-review-lite-brief.md",
   "increment-orchestrator-brief.md",
   "test-cleanup-brief.md",
@@ -439,7 +439,7 @@ test("templates: every kept template exists and none are extra", () => {
 const EXPLORER_MARKER =
   /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope)\s*-->\s*$/u;
 
-// Delegation role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
+// Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
 
 test("templates: kept templates hold only audience, selector and role comment markers", () => {
@@ -497,7 +497,7 @@ test("templates: kept templates hold only audience, selector and role comment ma
       text = stripped;
     }
 
-    if (name === "delegation.md") {
+    if (name === "dispatch-rules.md") {
       text = text
         .split("\n")
         .filter((line) => !ROLE_MARKER.test(line))
@@ -508,7 +508,7 @@ test("templates: kept templates hold only audience, selector and role comment ma
   }
 });
 
-const DELEGATION_ROLES = new Set([
+const DISPATCH_RULES_ROLES = new Set([
   "host",
   "child-orchestrator",
   "writer",
@@ -529,7 +529,7 @@ const roleBlockProblems = (text: string) => {
     const where = `line ${String(index + 1)}`;
 
     if (roles !== undefined) {
-      if (!roles.split(", ").every((role) => DELEGATION_ROLES.has(role))) {
+      if (!roles.split(", ").every((role) => DISPATCH_RULES_ROLES.has(role))) {
         problems.push(`${where}: unknown role in "${roles}"`);
       }
 
@@ -560,11 +560,11 @@ const roleBlockProblems = (text: string) => {
   return problems;
 };
 
-test("templates: delegation.md and host files hold only paired role blocks and headings", () => {
+test("templates: dispatch-rules.md and host files hold only paired role blocks and headings", () => {
   const hosts = new URL("../hosts/", root);
 
   const files = [
-    new URL("delegation.md", root),
+    new URL("dispatch-rules.md", root),
     ...readdirSync(hosts)
       .filter((file) => file.endsWith(".md"))
       .map((file) => new URL(file, hosts)),
@@ -587,8 +587,8 @@ test("templates: delegation.md and host files hold only paired role blocks and h
   );
 });
 
-test("templates: delegation.md keeps the sections other files link to", () => {
-  const text = readFileSync(new URL("delegation.md", root), "utf-8");
+test("templates: dispatch-rules.md keeps the sections other files link to", () => {
+  const text = readFileSync(new URL("dispatch-rules.md", root), "utf-8");
 
   const titles = new Set(
     [...text.matchAll(/^## (?<title>.+)$/gmu)].map(
@@ -596,7 +596,7 @@ test("templates: delegation.md keeps the sections other files link to", () => {
     )
   );
 
-  // NOTE: anchor: other references link to these sections as delegation.md#<slug>.
+  // NOTE: anchor: other references link to these sections as dispatch-rules.md#<slug>.
   for (const title of [
     "Launch",
     "Await and continue",
@@ -678,7 +678,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
       questions: "- Which callers and tests cover the interface?",
       limit: "150,000 tokens",
       splitAt: "112,500 tokens",
-      delegation: "Delegation section for the explorer role.",
+      dispatchRules: "Dispatch-rules section for the explorer role.",
       replyLimit: "8,192",
       outputPath: ".scratch/session/work.spec.context.md",
       cliPath: "skills/dispatch/scripts/toolkit/cli.ts",

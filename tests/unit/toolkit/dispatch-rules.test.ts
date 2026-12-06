@@ -5,13 +5,16 @@ import path from "node:path";
 import { test } from "node:test";
 
 import type { PlatformKey } from "../../../skills/dispatch/scripts/lib/platform.ts";
-import { renderDelegation } from "../../../skills/dispatch/scripts/toolkit/delegation.ts";
-import type { DelegationRole } from "../../../skills/dispatch/scripts/toolkit/delegation.ts";
+import { renderDispatchRules } from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
+import type {
+  DispatchRulesInput,
+  DispatchRulesRole,
+} from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 
 const skillRoot = path.resolve("skills/dispatch");
 
-const ROLES: readonly DelegationRole[] = [
+const ROLES: readonly DispatchRulesRole[] = [
   "host",
   "child-orchestrator",
   "explorer",
@@ -25,10 +28,10 @@ const BLOCKER =
   "Utility tier entry for this host is not configured; the orchestrator reports a blocker.";
 
 const render = (
-  role: DelegationRole,
-  overrides: Partial<Parameters<typeof renderDelegation>[0]> = {}
+  role: DispatchRulesRole,
+  overrides: Partial<DispatchRulesInput> = {}
 ) =>
-  renderDelegation({
+  renderDispatchRules({
     skillRoot,
     role,
     platform: "claude",
@@ -38,12 +41,12 @@ const render = (
     ...overrides,
   });
 
-/** Copy of the skill's delegation sources, so a test can remove or change one file. */
+/** Copy of the skill's dispatch-rules sources, so a test can remove or change one file. */
 const skillCopy = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "delegation-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-rules-"));
 
   for (const rel of [
-    "references/templates/delegation.md",
+    "references/templates/dispatch-rules.md",
     "references/diagnostics.md",
     "references/hosts/claude.md",
     "references/hosts/windows.md",
@@ -91,14 +94,15 @@ test("a missing utility entry renders the blocker sentence for each non-host rol
   }
 });
 
-const renderBare = (role: DelegationRole) => render(role, { platform: null });
+const renderBare = (role: DispatchRulesRole) =>
+  render(role, { platform: null });
 
 test("each role keeps only the rule blocks tagged for it", () => {
   const host = renderBare("host");
   const child = renderBare("child-orchestrator");
   const explorer = renderBare("explorer");
 
-  // NOTE: anchor: role-block markers in the delegation template select the continuation block for roles that launch agents; explorers get none.
+  // NOTE: anchor: role-block markers in the dispatch-rules template select the continuation block for roles that launch agents; explorers get none.
   for (const text of [host, child]) {
     assert.match(text, /retained agent/u);
   }
@@ -231,13 +235,13 @@ test("rendered text holds no placeholder, role marker or document title", () => 
   }
 });
 
-const headings = (role: DelegationRole) =>
+const headings = (role: DispatchRulesRole) =>
   [...render(role, { platform: null }).matchAll(/^## (?<title>.+)$/gmu)].map(
     (match) => match.groups?.["title"]
   );
 
 test("a section that keeps no block for the role drops its heading", () => {
-  // NOTE: anchor: renderDelegation splits the template on `##` headings and drops a heading whose blocks all fall away for the role.
+  // NOTE: anchor: renderDispatchRules splits the template on `##` headings and drops a heading whose blocks all fall away for the role.
   const launchers = [
     "Launch",
     "Await and continue",
@@ -269,18 +273,18 @@ test("an unknown role refuses", () => {
   try {
     // SAFETY: the role is outside the type on purpose; the renderer's runtime check is the behaviour under test.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the unknown role must reach the runtime check.
-    render("auditor" as DelegationRole);
+    render("auditor" as DispatchRulesRole);
   } catch (error) {
     refusal = error;
   }
 
   assert.ok(refusal instanceof ToolError);
-  assert.match(refusal.message, /auditor/u);
+  assert.match(refusal.message, /Unknown dispatch-rules role.*auditor/u);
 });
 
 test("a missing or unreadable source file refuses and names the file", () => {
   for (const [rel, options] of [
-    ["references/templates/delegation.md", {}],
+    ["references/templates/dispatch-rules.md", {}],
     ["references/hosts/claude.md", {}],
     ["references/hosts/windows.md", { hostOs: "win32" as const }],
     ["references/diagnostics.md", { diagnostics: true }],
@@ -294,6 +298,7 @@ test("a missing or unreadable source file refuses and names the file", () => {
         () => render("host", { skillRoot: root, ...options }),
         (error: unknown) =>
           error instanceof ToolError &&
+          error.message.includes("Dispatch rules source") &&
           error.message.includes(path.join(root, rel)),
         rel
       );

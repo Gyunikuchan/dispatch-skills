@@ -1,4 +1,4 @@
-# Review delegate prompt (shared frame)
+# Review prompt (shared frame)
 
 Shared by every review kind; `domain/prompt.ts` `assembleTemplate` fills each `<<slot:NAME>>` from its kind block. `qualityBar(markdown, consumer, rotation, specStageMarkdown)` fills the quality slot for code, plan and design reviews; variables are all inputs' declarations.
 
@@ -34,7 +34,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-CLI delegates get a `[DEADLINE]` line: answer before it; if a `wrap-up at` time is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
 <<slot:budget>>
 
 ### Severity

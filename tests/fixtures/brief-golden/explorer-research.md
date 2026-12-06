@@ -9,7 +9,7 @@ Map the fixture area before planning.
 Which module owns the fixture state?
 Who consumes it?
 
-Answer the questions, not a general repository survey.
+Answer the questions, not a general survey.
 
 ## Limit and nesting rules
 

@@ -11,7 +11,7 @@
 - Increment facts:
 {{incrementFacts}}
 
-{{delegation}}
+{{dispatchRules}}
 
 ## Increment instructions
 

@@ -65,6 +65,6 @@ The host brief owns the launch, continuation, reply and write-boundary rules; fo
 
 ## Invariants and recovery
 
-Every agent keeps its [role write scope](references/templates/delegation.md#write-boundaries) and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
+Every agent keeps its [role write scope](references/templates/dispatch-rules.md#write-boundaries) and [Git boundary](references/templates/quality-bar.md#shared). Preserve unrelated dirty and ignored files. Tools own ledger and result files; append records through the CLI. Retain uncertain effects until completion.
 
 For Dispatch changes, use [self-build](references/self-build.md).

@@ -668,7 +668,7 @@ test("explorer brief marks scope-round rules as a selectable block and keeps its
 
   assert.notEqual(marked("phase: scope"), "", "scope block is marked");
 
-  for (const slot of ["{{delegation}}", "{{splitAt}}"]) {
+  for (const slot of ["{{dispatchRules}}", "{{splitAt}}"]) {
     assert.ok(kept("phase: scope").includes(slot), slot);
   }
 
@@ -1366,13 +1366,59 @@ test("lint run and review run name the broken-citation refusal", () => {
   assert.ok(section(toolkit, "review run").includes("`broken-citation`"));
 });
 
-test("delegation template keeps the two-writers worktree rule", () => {
+test("dispatch-rules template keeps the two-writers worktree rule", () => {
   assert.ok(
-    headingBody(templateDoc("delegation"), "Two writers").includes(
+    headingBody(templateDoc("dispatch-rules"), "Two writers").includes(
       // NOTE: gate: two writers never share a worktree; implement links this section's anchor.
       "Two writers never share a worktree"
     )
   );
+});
+
+test("retired native-launch delegation artifacts and wording stay absent across owned docs and code", () => {
+  for (const retired of [
+    "skills/dispatch/references/templates/delegation.md",
+    "skills/dispatch/scripts/toolkit/delegation.ts",
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(OVERLAY_ROOT, retired)),
+      false,
+      `retired path ${retired} must not exist`
+    );
+  }
+
+  assert.ok(
+    templateDoc("review-prompt").startsWith("# Review prompt (shared frame)")
+  );
+  const planTemplate = templateDoc("plan");
+  assert.ok(planTemplate.includes("Reviewers read the plan file"));
+  assert.doesNotMatch(planTemplate, /External delegates/u);
+
+  const cleanPaths = [
+    `${root}SKILL.md`,
+    `${root}references/toolkit.md`,
+    `${root}references/platforms.md`,
+    `${root}references/grounding.md`,
+    `${root}references/verbs/implement.md`,
+    `${root}references/readme/concepts.md`,
+    ...markdown(`${root}references/templates`),
+    ".agents/skills/optimise-tests/SKILL.md",
+    `${root}scripts/toolkit/dispatch-rules.ts`,
+    `${root}scripts/toolkit/brief.ts`,
+    `${root}scripts/dispatch.ts`,
+    "tests/unit/toolkit/helpers/session.ts",
+    "tests/unit/toolkit/dispatch-rules.test.ts",
+    "tests/integration/path-bytes.test.ts",
+    "tests/integration/domain-templates.test.ts",
+  ];
+
+  for (const relPath of cleanPaths) {
+    assert.doesNotMatch(
+      read(relPath),
+      /delegation/iu,
+      `${relPath} must not contain delegation`
+    );
+  }
 });
 
 test("verifier brief classifies approval-needing proof calls", () => {

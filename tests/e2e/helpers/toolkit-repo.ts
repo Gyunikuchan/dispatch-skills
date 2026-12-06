@@ -598,7 +598,7 @@ export const setupTestSkill = (
     { recursive: true }
   );
 
-  // NOTE: a brief render reads the host, OS and diagnostics files its delegation section names, so the copy holds them.
+  // NOTE: a brief render reads the host, OS and diagnostics files its dispatch-rules section names, so the copy holds them.
   for (const file of ["spec-stage.md", "diagnostics.md"]) {
     fs.copyFileSync(
       path.join(deps.skillRoot, "references", file),

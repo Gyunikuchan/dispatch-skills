@@ -36,7 +36,7 @@ import {
   withFields,
   text,
 } from "./helpers/json.ts";
-import { copyDelegationSources, sessionFixture } from "./helpers/session.ts";
+import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
 
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
   const f = sessionFixture();
@@ -492,13 +492,13 @@ const sessionReplyCheck = withFields({
 const hostBriefFile = (session: string) =>
   path.join(session, ".state", "briefs", "host.md");
 
-/** A session fixture whose skill root holds the config and delegation sources a host brief renders from. */
+/** A session fixture whose skill root holds the config and dispatch-rules sources a host brief renders from. */
 const hostBriefFixture = (hostOs: NodeJS.Platform) => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(skill);
-  copyDelegationSources(skill, f.deps.skillRoot);
+  copyDispatchRulesSources(skill, f.deps.skillRoot);
 
   const deps = { ...f.deps, skillRoot: skill, hostOs, cwd: () => f.root };
 
@@ -723,7 +723,7 @@ test("session commands embed the host doctor and point instructions at the host 
     fs.mkdirSync(path.join(f.root, ".git"));
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    copyDelegationSources(skill, f.deps.skillRoot);
+    copyDispatchRulesSources(skill, f.deps.skillRoot);
 
     const deps = {
       ...f.deps,
@@ -814,7 +814,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     fs.mkdirSync(path.join(f.root, ".git"));
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    copyDelegationSources(skill, f.deps.skillRoot);
+    copyDispatchRulesSources(skill, f.deps.skillRoot);
 
     const deps = {
       ...f.deps,
