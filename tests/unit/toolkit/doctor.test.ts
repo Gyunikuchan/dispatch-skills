@@ -4,7 +4,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
-import type { ProbeDeps } from "../../../skills/dispatch/scripts/providers/probe.ts";
+import type { ProbeDeps } from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   doctorReport,
@@ -17,6 +17,7 @@ import {
   dictionaryOf,
   flag,
   listOf,
+  narrow,
   nullable,
   numeric,
   optional,
@@ -521,7 +522,7 @@ test("doctor reports the session host and keeps it inside the capped summary", a
   }
 });
 
-test("doctor lists sandbox removals only for dropped delegates excluding the host provider", async () => {
+test("doctor lists sandbox removals only for dropped delegates excluding the host platform", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -855,7 +856,7 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
     const calls: string[] = [];
 
     const probe: ProbeDeps = {
-      platform: {
+      osEnv: {
         os: "win32",
         bubblewrap: false,
         arch: "x64",
@@ -909,6 +910,13 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
     assert.deepEqual(calls, ["claude"]);
     assert.ok("probeSummary" in passing);
     assert.deepEqual(
+      narrow(
+        passing,
+        withFields({ probes: listOf(withFields({ platform: text })) })
+      ).probes.map((item) => item.platform),
+      ["claude"]
+    );
+    assert.deepEqual(
       [passing.ok, passing.probeSummary],
       [true, { ok: 1, failed: 0, unprobeable: 1, unverified: 0 }]
     );
@@ -937,6 +945,13 @@ test("doctorReportWithProbe preserves static doctor output and wires sandboxRequ
 
     assert.ok(calls.length > 0 && calls.every((name) => name === "codex"));
     assert.ok("probeSummary" in failing);
+    assert.deepEqual(
+      narrow(
+        failing,
+        withFields({ probes: listOf(withFields({ platform: text })) })
+      ).probes.map((item) => item.platform),
+      ["codex"]
+    );
     assert.deepEqual(
       [failing.ok, failing.reason, failing.probeSummary],
       [
@@ -1251,7 +1266,7 @@ test("a failing probe keeps an earlier doctor reason", async () => {
     const skill = doctorSkill(f.root);
 
     const probe: ProbeDeps = {
-      platform: {
+      osEnv: {
         os: "linux",
         bubblewrap: false,
         arch: "x64",

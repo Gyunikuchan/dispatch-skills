@@ -4,7 +4,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
-import type { ProviderId } from "../../../skills/dispatch/scripts/providers/types.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -1883,7 +1883,7 @@ test("brief results name the host model and effort", async () => {
       subagentModels: optional(anything),
     });
 
-    const writerValue = async (host: ProviderId, level: string) => {
+    const writerValue = async (host: PlatformId, level: string) => {
       await f.add(
         "level",
         { level },
@@ -1996,7 +1996,7 @@ test("brief results name the host model and effort", async () => {
       subagentModels: optional(anything),
     });
 
-    const explorerValue = async (host: ProviderId) => {
+    const explorerValue = async (host: PlatformId) => {
       const valuesPath = path.join(f.session, `explorer-${host}.json`);
       fs.writeFileSync(
         valuesPath,
@@ -2079,7 +2079,7 @@ test("brief results name the host model and effort", async () => {
       subagentModels: optional(anything),
     });
 
-    const cleanupValue = async (host: ProviderId) => {
+    const cleanupValue = async (host: PlatformId) => {
       const valuesPath = path.join(f.session, `cleanup-${host}.json`);
       fs.writeFileSync(
         valuesPath,
@@ -3851,7 +3851,7 @@ const runOrchestratorBrief = async (
   f: Fixture,
   payload: unknown,
   skillRoot = f.deps.skillRoot,
-  osPlatform?: NodeJS.Platform
+  hostOs?: NodeJS.Platform
 ) => {
   const values = path.join(f.session, "orchestrator-values.json");
 
@@ -3868,9 +3868,9 @@ const runOrchestratorBrief = async (
       "--host",
       "codex",
     ],
-    osPlatform === undefined
+    hostOs === undefined
       ? { ...f.deps, skillRoot }
-      : { ...f.deps, skillRoot, osPlatform }
+      : { ...f.deps, skillRoot, hostOs }
   );
 
   const out = f.output();
@@ -3997,12 +3997,12 @@ test("brief orchestrator embeds the diagnostics and Windows sections by config a
       '{ "diagnostics": true }'
     );
 
-    const read = async (skillRoot: string, osPlatform: NodeJS.Platform) => {
+    const read = async (skillRoot: string, hostOs: NodeJS.Platform) => {
       const run = await runOrchestratorBrief(
         f,
         ORCHESTRATOR_VALUES,
         skillRoot,
-        osPlatform
+        hostOs
       );
 
       assert.equal(run.exit, 0, run.out.summary);

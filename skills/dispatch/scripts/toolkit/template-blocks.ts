@@ -1,5 +1,5 @@
 import { loadConfig, validateConfig } from "../lib/config.ts";
-import { normalizeProvider, resolveUtility } from "../policy/roster.ts";
+import { normalizePlatform, resolveUtility } from "../policy/roster.ts";
 import { isUtilityTable } from "./narrow.ts";
 
 /** Shared `{{slot}}` substitution; an unknown slot name refuses instead of emitting raw braces. */
@@ -37,7 +37,7 @@ export const resolveHostUtility = (
     const section = config["utility"];
     const utility = resolveUtility(isUtilityTable(section) ? section : {});
 
-    return utility[normalizeProvider(host)];
+    return utility[normalizePlatform(host)];
   } catch {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the resolved and failed branches.
     return undefined;

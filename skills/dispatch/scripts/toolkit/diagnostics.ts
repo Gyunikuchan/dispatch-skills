@@ -6,7 +6,7 @@ import path from "node:path";
 import { isRecord } from "../lib/config.ts";
 import type { JsonObject, JsonValue } from "../lib/config.ts";
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
-import type { ProviderKey } from "../lib/platform.ts";
+import type { PlatformKey } from "../lib/platform.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import type { LaunchRecord } from "../lib/usage/dispatch-role.ts";
@@ -80,7 +80,7 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
   let responder:
     | NonNullable<Extract<SlotOutcome, { state: "done" }>["responder"]>
     | {
-        provider: string;
+        platform: string;
         model: string | null;
         native: true;
         effort?: string;
@@ -91,14 +91,14 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
     ({ responder } = slot);
   } else if (
     slot.state === "native" &&
-    slot.provider !== undefined &&
-    slot.provider !== ""
+    slot.platform !== undefined &&
+    slot.platform !== ""
   ) {
     const nativeModel =
       typeof slot.model === "string" ? slot.model : (slot.model?.[0] ?? null);
 
     responder = {
-      provider: slot.provider,
+      platform: slot.platform,
       model: nativeModel,
       native: true,
       ...(slot.effort !== undefined && { effort: slot.effort }),
@@ -107,7 +107,7 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
     responder = undefined;
   }
 
-  const provider = responder?.provider ?? target?.provider ?? "unavailable";
+  const platform = responder?.platform ?? target?.platform ?? "unavailable";
   const responderModel = responder?.model;
   const configured = target?.model;
 
@@ -145,7 +145,7 @@ const invocation = (round: ReviewRound, slot: SlotOutcome) => {
 
   const base = {
     phase: round.review,
-    provider,
+    platform,
     model,
     launched: false,
     surface,
@@ -303,7 +303,7 @@ const slotYieldFacts = (
   const rows = new Map<string, SlotYieldFacts>();
 
   const add = (value: SlotYieldFacts) => {
-    const key = [value.kind, value.provider, value.model ?? ""].join("\0");
+    const key = [value.kind, value.platform, value.model ?? ""].join("\0");
     const current = rows.get(key);
 
     if (!current) {
@@ -389,10 +389,10 @@ const slotYieldFacts = (
         (!responder &&
           (outcome?.state === "native" || roster?.native === true));
 
-      const provider =
-        responder?.provider ?? last?.provider ?? roster?.provider;
+      const platform =
+        responder?.platform ?? last?.platform ?? roster?.platform;
 
-      if (provider === undefined || provider === "") {
+      if (platform === undefined || platform === "") {
         continue;
       }
 
@@ -411,8 +411,8 @@ const slotYieldFacts = (
       ).length;
 
       const value: SlotYieldFacts = {
-        kind: native ? "native" : "provider",
-        provider,
+        kind: native ? "native" : "platform",
+        platform,
         model: native ? null : (responder?.model ?? last?.model ?? rosterModel),
         raised: emptyRaised(),
         accepted: 0,
@@ -426,7 +426,7 @@ const slotYieldFacts = (
         ...(recentCli.length && {
           attempts: recentCli.map(
             ({
-              provider: providerName,
+              platform: platformName,
               model,
               effort,
               usage,
@@ -435,7 +435,7 @@ const slotYieldFacts = (
               reportedModelAmbiguous,
               coverage,
             }) => ({
-              provider: providerName,
+              platform: platformName,
               model,
               effort: effort ?? null,
               ...(usage && { usage }),
@@ -458,7 +458,7 @@ const slotYieldFacts = (
 
         tokens =
           (tokens ?? 0) +
-          billedTokens(row.usage, row.provider, row.usage.reasoningInOutput);
+          billedTokens(row.usage, row.platform, row.usage.reasoningInOutput);
       }
 
       if (tokens !== undefined) {
@@ -519,7 +519,7 @@ const slotYieldFacts = (
   ) {
     add({
       kind: "tool",
-      provider: "tool",
+      platform: "tool",
       model: null,
       ...tool,
       measured: 0,
@@ -530,7 +530,7 @@ const slotYieldFacts = (
   return [...rows.values()].toSorted(
     (a, b) =>
       a.kind.localeCompare(b.kind) ||
-      a.provider.localeCompare(b.provider) ||
+      a.platform.localeCompare(b.platform) ||
       (a.model ?? "").localeCompare(b.model ?? "")
   );
 };
@@ -971,7 +971,7 @@ const roundTimeline = (
 
 const hostUsageRead = (
   deps: CliDeps,
-  platform: ProviderKey | null,
+  platform: PlatformKey | null,
   input: {
     startMs: number;
     endMs: number;
@@ -1094,7 +1094,7 @@ const matchesPhysical = (
   row: InvocationFacts
 ) =>
   capture?.surface === "native" &&
-  capture.provider === row.provider &&
+  capture.platform === row.platform &&
   capture.model === row.model &&
   capture.effort === row.effort;
 
@@ -1529,7 +1529,7 @@ export const sessionFacts = (
       }
 
       const descriptor =
-        slot.state === "native" && typeof slot.provider === "string";
+        slot.state === "native" && typeof slot.platform === "string";
 
       const responder =
         slot.state === "done" && slot.responder?.native === true;
@@ -1599,7 +1599,7 @@ export const sessionFacts = (
 
       const projected: InvocationFacts = {
         ...row,
-        provider: settings.provider,
+        platform: settings.platform,
         model: settings.model,
         surface: "native",
         outcome: projectedOutcome,

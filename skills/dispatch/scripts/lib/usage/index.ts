@@ -3,7 +3,7 @@ import zlib from "node:zlib";
 
 import { nodeErrorCode } from "../fs-ext.ts";
 import { readOpencodeMessages } from "../opencode-db.ts";
-import type { ProviderKey } from "../platform.ts";
+import type { PlatformKey } from "../platform.ts";
 import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
 import { readAgySqliteGenMetadata } from "./agy.ts";
@@ -430,7 +430,7 @@ const foldHostResponses = (
 };
 
 export const hostSessionId = (
-  platform: ProviderKey | null,
+  platform: PlatformKey | null,
   env: (name: string) => string | undefined
 ) => {
   const adapter = platform ? USAGE_ADAPTERS[platform] : undefined;
@@ -454,10 +454,10 @@ interface HostUsageInput {
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
 export const readHostUsage: (
-  platform: ProviderKey | null,
+  platform: PlatformKey | null,
   input: HostUsageInput,
   fsPort: HostUsageFs,
-  adapters?: Partial<Record<ProviderKey, HostUsageAdapter>>
+  adapters?: Partial<Record<PlatformKey, HostUsageAdapter>>
 ) => HostUsageFacts = (platform, input, fsPort, adapters = USAGE_ADAPTERS) => {
   const adapter = platform ? adapters[platform] : undefined;
   const empty = { platform, rows: [], agentsDropped: false };

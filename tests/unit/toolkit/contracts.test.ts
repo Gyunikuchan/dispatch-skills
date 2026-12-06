@@ -453,6 +453,15 @@ describe("contracts and help call table", () => {
       );
     }
 
+    assert.match(
+      SESSION_CONTRACTS["quota-reprobe"].arguments,
+      /--platform <id>/u
+    );
+    assert.doesNotMatch(
+      SESSION_CONTRACTS["quota-reprobe"].arguments,
+      /--provider/u
+    );
+
     assert.throws(
       () => parseCommand(["session", "bogus"]),
       /session requires init, reactivate, or quota-reprobe/u

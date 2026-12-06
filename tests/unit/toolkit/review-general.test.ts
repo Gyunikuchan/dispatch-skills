@@ -66,7 +66,7 @@ test("rejected MUST remains pending beyond cap and requires source-specific expl
   try {
     let phase = 0;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (_provider, request) => {
+    f.deps.delegate = (_platform, request) => {
       const prompt = fs.readFileSync(request.promptPath, "utf-8");
 
       if (!phase) {
@@ -161,7 +161,7 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
 
     const ids: string[] = [];
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (_provider, request) => {
+    f.deps.delegate = (_platform, request) => {
       const assigned = [
         ...fs
           .readFileSync(request.promptPath, "utf-8")
@@ -265,7 +265,7 @@ test("tool-only MUST rejection assigns the saved configured reviewer and fails c
     });
     let assigned = 0;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (_provider, request) => {
+    f.deps.delegate = (_platform, request) => {
       const ids = [
         ...fs
           .readFileSync(request.promptPath, "utf-8")
@@ -349,7 +349,7 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
     let launched = 0;
     let phase = 0;
 
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
       launched += 1;
       const prompt = fs.readFileSync(request.promptPath, "utf-8");
@@ -468,7 +468,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
     let launches = 0;
     let phase = "finding";
 
-    f.deps.delegate = async (provider, request) => {
+    f.deps.delegate = async (platform, request) => {
       await Promise.resolve();
       launches += 1;
 
@@ -490,7 +490,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
         };
       }
 
-      if (ids.length && phase === "missing" && provider === "claude") {
+      if (ids.length && phase === "missing" && platform === "claude") {
         return {
           outcome: {
             status: "fail",
@@ -509,7 +509,7 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
             findings: [],
             confirmations: ids.map((requestId) => ({
               requestId,
-              decision: provider === "agy" ? "agree" : phase,
+              decision: platform === "agy" ? "agree" : phase,
               rationale: "Checked the captured evidence",
             })),
           }),
@@ -639,7 +639,7 @@ test("rejected MUST saved confirmation generation survives crashes and supersede
       });
       let launches = 0;
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.delegate = (_provider, request) => {
+      f.deps.delegate = (_platform, request) => {
         launches += 1;
         const prompt = fs.readFileSync(request.promptPath, "utf-8");
 
@@ -726,8 +726,8 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
     let step = 0;
 
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
-      f.launches.push({ provider, request, mode });
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
 
       return Promise.resolve({
         outcome: {

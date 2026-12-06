@@ -8,17 +8,17 @@ import { validSessionId } from "../lib/session.ts";
 import { CODEX_COMPLETION_USAGE, codexUsage } from "../lib/usage/codex.ts";
 import { classifyFailure, failOutcome } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
-import type { PlatformEnv, ProcessResult, ProviderSpec } from "./types.ts";
+import type { OsEnv, PlatformSpec, ProcessResult } from "./types.ts";
 
 const REJECTED = [
   /(?:unrecognized|unknown|unexpected|invalid) (?:option|argument|value)[^\n]*--sandbox/iu,
   /sandbox[^\n]*(?:unavailable|unsupported|initialization failed|not supported)|(?:failed to initialize|failed to create)[^\n]*sandbox/iu,
 ];
 
-const join = (env: PlatformEnv, ...parts: string[]) =>
+const join = (env: OsEnv, ...parts: string[]) =>
   parts.join(env.os === "win32" ? "\\" : "/");
 
-const codexDesktopCandidates = (env: PlatformEnv) => {
+const codexDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
     return ["/Applications/Codex.app/Contents/Resources/codex"];
   }
@@ -111,7 +111,7 @@ const parseCodexEvents = (raw: string) => {
   return { answer, threadId, error };
 };
 
-export const codex: ProviderSpec = {
+export const codex: PlatformSpec = {
   usage: codexUsage,
   sessionUsage: sessionUsageReader(
     "codex",

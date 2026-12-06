@@ -80,7 +80,7 @@ export interface Manifest {
   createdAt: string;
   lastUsedAt: string;
   location: Location;
-  // canonical ProviderKey; absent before host declaration
+  // canonical PlatformKey; absent before host declaration
   host?: string;
 }
 
@@ -276,7 +276,7 @@ const matchingSession = (
 
 // SECTION: Lifecycle
 
-/** Replaces the recorded orchestrator host; callers pass a validated canonical ProviderKey. */
+/** Replaces the recorded orchestrator host; callers pass a validated canonical PlatformKey. */
 export const recordHost = (sessionDir: string, host: string) => {
   writeManifest(sessionDir, { ...readManifest(sessionDir), host });
 };

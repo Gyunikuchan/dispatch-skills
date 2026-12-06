@@ -622,7 +622,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
 
       const roster = ["codex[0]", "opencode[1]"].map((slot, index) => ({
         slot,
-        provider: "codex",
+        platform: "codex",
         index,
         reserve: false,
       }));
@@ -1175,17 +1175,17 @@ test("compact status points to the active round as history grows and rejects unr
       artifacts: hashes,
       target: { base, head },
       roster: [
-        { slot, provider: "codex", index: 0, native: true, reserve: false },
+        { slot, platform: "codex", index: 0, native: true, reserve: false },
         {
           slot: "agy[0]",
-          provider: "agy",
+          platform: "agy",
           index: 0,
           native: false,
           reserve: false,
         },
         {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           index: 0,
           native: true,
           reserve: true,
@@ -1272,7 +1272,7 @@ test("compact status points to the active round as history grows and rejects unr
     const pending = {
       slot,
       state: "native",
-      provider: "codex",
+      platform: "codex",
       attempt: `${slot}#abcdef`,
       replyPath: reply,
     };
@@ -1298,7 +1298,7 @@ test("compact status points to the active round as history grows and rejects unr
 
     write(nativePath, {
       ...pending,
-      provider: "agy",
+      platform: "agy",
       attempt: "agy[0]#abcdef",
     });
     const statusResult2 = await status(true);
@@ -1307,7 +1307,7 @@ test("compact status points to the active round as history grows and rejects unr
 
     const reserve = {
       ...pending,
-      provider: "claude",
+      platform: "claude",
       attempt: "claude[0]#abcdef",
     };
 
@@ -2813,7 +2813,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
         roster: [
           {
             slot: "opencode[0]",
-            provider: "opencode",
+            platform: "opencode",
             index: 0,
             native: true,
             reserve: false,
@@ -2853,13 +2853,13 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       artifacts: hashes,
       target: { base, head },
       roster: [
-        { slot, provider: "opencode", index: 0, native: true, reserve: false },
+        { slot, platform: "opencode", index: 0, native: true, reserve: false },
       ],
     });
     write(path.join(f.session, slotPath), {
       slot,
       state: "native",
-      provider: "opencode",
+      platform: "opencode",
       attempt: `${slot}#abcdef`,
       replyPath,
     });
@@ -3000,7 +3000,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
       roster: [
         {
           slot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           index: 0,
           native: true,
           reserve: false,
@@ -3554,7 +3554,7 @@ const syncFixture = async (plan = PLAN) => {
     roster: [
       {
         slot: "codex[0]",
-        provider: "codex",
+        platform: "codex",
         index: 0,
         native: true,
         reserve: false,
@@ -3603,7 +3603,7 @@ const syncFixture = async (plan = PLAN) => {
     put(`${round}/gen-1/slots/${slot}.json`, {
       slot,
       state: "native",
-      provider: "codex",
+      platform: "codex",
       attempt: `${slot}#abcdef`,
       replyPath: reply,
     });

@@ -19,10 +19,10 @@ import { defined } from "../../helpers/guards.ts";
 // SECTION: Quota cooldown eligibility
 
 describe("quota eligibility preserves exact keys and bounded expiry", () => {
-  const key: QuotaKey = { provider: "codex", model: null, mode: "cli" };
+  const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
 
   const marker: QuotaGeneration = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     key,
     generation: "00000000-0000-4000-8000-000000000001",
   };
@@ -39,10 +39,10 @@ describe("quota eligibility preserves exact keys and bounded expiry", () => {
     markers: readonly unknown[] = [marker]
   ) => defined(quotaSnapshot([key], markers, rows, now).decisions[0]);
 
-  test("only the exact provider model and mode are suppressed in configured order", () => {
+  test("only the exact platform model and mode are suppressed in configured order", () => {
     const keys = [
       key,
-      { ...key, provider: "claude" },
+      { ...key, platform: "claude" },
       { ...key, model: "default" },
       { ...key, model: "../alias" },
       { ...key, mode: "desktop" },
@@ -57,6 +57,7 @@ describe("quota eligibility preserves exact keys and bounded expiry", () => {
       result.decisions.map((row) => row.skipped),
       [true, false, false, false, false]
     );
+    assert.equal(result.schemaVersion, 1);
     assert.equal(result.policyVersion, 1);
     assert.equal(result.decidedAt, 4 * H);
     assert.equal(defined(result.decisions[0]).reason, "quota-cooldown");
@@ -85,7 +86,12 @@ describe("quota eligibility preserves exact keys and bounded expiry", () => {
     const invalid = [
       null,
       {},
-      { ...observation, schemaVersion: 2 },
+      { ...observation, schemaVersion: 1 },
+      { ...observation, schemaVersion: 3 },
+      {
+        ...observation,
+        key: { provider: "codex", model: null, mode: "cli" },
+      },
       { ...observation, key: { ...key, model: "default" } },
       { ...observation, generation: "00000000-0000-4000-8000-000000000002" },
       { ...observation, bucket: 2 },
@@ -95,6 +101,14 @@ describe("quota eligibility preserves exact keys and bounded expiry", () => {
 
     for (const row of invalid) {
       assert.equal(decide(4 * H, [row]).skipped, false);
+    }
+
+    for (const badMarker of [
+      { ...marker, schemaVersion: 1 },
+      { ...marker, schemaVersion: 3 },
+      { ...marker, key: { provider: "codex", model: null, mode: "cli" } },
+    ]) {
+      assert.equal(decide(4 * H, [observation], [badMarker]).skipped, false);
     }
 
     assert.equal(
@@ -121,9 +135,9 @@ const record = (
   seq: number,
   observedAt = seq
 ): EmptyOutputRecord => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   kind,
-  provider: "codex",
+  platform: "codex",
   model: null,
   seq,
   observedAt,
@@ -176,9 +190,9 @@ const deadFailure = (
   round: number,
   observedAt = seq
 ): DeadCliRecord => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   kind: "round-failure",
-  provider: "codex",
+  platform: "codex",
   slot: "codex[0]",
   review,
   round,
@@ -188,9 +202,9 @@ const deadFailure = (
 });
 
 const deadReset = (seq: number, observedAt = seq): DeadCliRecord => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   kind: "round-reset",
-  provider: "codex",
+  platform: "codex",
   slot: "codex[0]",
   reason: "settled",
   seq,

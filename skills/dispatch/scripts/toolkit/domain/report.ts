@@ -528,7 +528,7 @@ const parseFinding = (
   // Sanitization can strip a whole value (e.g. a tool-call line), so emptiness is re-checked after it.
   const category = categoryOf(normalizedTag, known);
 
-  // Markup-inert by construction; the raw spelling stays only in the provider log.
+  // Markup-inert by construction; the raw spelling stays only in the platform log.
   const originalTag = known
     ? undefined
     : normalizedTag.replaceAll(/[^A-Za-z0-9_.-]/gu, "_").slice(0, 80);

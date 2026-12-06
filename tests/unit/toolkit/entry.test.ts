@@ -13,8 +13,8 @@ import {
   readDeadCliBreaker,
 } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { H } from "../../../skills/dispatch/scripts/policy/quota.ts";
-import type { DelegateRequest } from "../../../skills/dispatch/scripts/providers/types.ts";
 import {
   main as toolkitMain,
   TOOL_ACTIONS,
@@ -102,7 +102,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
         "quota-reprobe",
         "--session-dir",
         defined(created.path),
-        "--provider",
+        "--platform",
         "codex",
         "--mode",
         "cli",
@@ -114,7 +114,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
     assert.deepEqual(JSON.parse(defined(f.lines[0])), {
       v: 1,
       action: "quota-reprobe",
-      key: { provider: "codex", model: null, mode: "cli" },
+      key: { platform: "codex", model: null, mode: "cli" },
       appliesTo: "future-waves",
     });
 
@@ -127,8 +127,18 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
         "quota-reprobe",
         "--session-dir",
         defined(created.path),
-        "--provider",
+        "--platform",
         "unknown",
+        "--mode",
+        "cli",
+      ],
+      [
+        "session",
+        "quota-reprobe",
+        "--session-dir",
+        defined(created.path),
+        "--provider",
+        "codex",
         "--mode",
         "cli",
       ],
@@ -173,7 +183,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       "quota-reprobe",
       "--session-dir",
       defined(explicit.path),
-      "--provider",
+      "--platform",
       "codex",
       "--mode",
       "cli",
@@ -221,7 +231,7 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
     bucketWidth: H,
   };
 
-  const target = { provider: "codex", slot: "codex[0]" };
+  const target = { platform: "codex", slot: "codex[0]" };
 
   try {
     publishDeadCli(
@@ -237,7 +247,7 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
         "quota-reprobe",
         "--session-dir",
         f.session,
-        "--provider",
+        "--platform",
         "codex",
         "--mode",
         "cli",
@@ -249,7 +259,7 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
     assert.deepEqual(JSON.parse(defined(f.lines[0])), {
       v: 1,
       action: "quota-reprobe",
-      key: { provider: "codex", model: null, mode: "cli" },
+      key: { platform: "codex", model: null, mode: "cli" },
       appliesTo: "future-waves",
     });
 
@@ -483,14 +493,14 @@ const hostBriefFile = (session: string) =>
   path.join(session, ".state", "briefs", "host.md");
 
 /** A session fixture whose skill root holds the config and delegation sources a host brief renders from. */
-const hostBriefFixture = (osPlatform: NodeJS.Platform) => {
+const hostBriefFixture = (hostOs: NodeJS.Platform) => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
   const skill = path.join(f.root, "skill");
   fs.mkdirSync(skill);
   copyDelegationSources(skill, f.deps.skillRoot);
 
-  const deps = { ...f.deps, skillRoot: skill, osPlatform, cwd: () => f.root };
+  const deps = { ...f.deps, skillRoot: skill, hostOs, cwd: () => f.root };
 
   const setDiagnostics = (diagnostics: boolean) => {
     fs.writeFileSync(
@@ -531,9 +541,9 @@ const hostBriefFixture = (osPlatform: NodeJS.Platform) => {
   return { f, skill, setDiagnostics, run, reply };
 };
 
-const checkHostBriefOnInit = async (osPlatform: NodeJS.Platform) => {
-  const windows = osPlatform === "win32";
-  const h = hostBriefFixture(osPlatform);
+const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
+  const windows = hostOs === "win32";
+  const h = hostBriefFixture(hostOs);
 
   try {
     const init = ["init", "--objective", "host-brief", "--session-id", "hb"];
@@ -546,7 +556,7 @@ const checkHostBriefOnInit = async (osPlatform: NodeJS.Platform) => {
 
     assert.ok(brief.includes("## Launch"), "template launch rules");
     assert.ok(brief.includes("## Claude Code"), "host file section");
-    assert.equal(brief.includes("PowerShell 5.1"), windows, osPlatform);
+    assert.equal(brief.includes("PowerShell 5.1"), windows, hostOs);
     assert.doesNotMatch(brief, /## Diagnostics/u);
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
 
@@ -569,9 +579,9 @@ test("session init writes the host brief", async () => {
   await checkHostBriefOnInit("linux");
 });
 
-const checkHostBriefOnReactivate = async (osPlatform: NodeJS.Platform) => {
-  const windows = osPlatform === "win32";
-  const h = hostBriefFixture(osPlatform);
+const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
+  const windows = hostOs === "win32";
+  const h = hostBriefFixture(hostOs);
 
   try {
     const created = await h.reply([
@@ -596,7 +606,7 @@ const checkHostBriefOnReactivate = async (osPlatform: NodeJS.Platform) => {
     const brief = fs.readFileSync(file, "utf-8");
 
     assert.ok(brief.includes("## Codex"), "host file section");
-    assert.equal(brief.includes("PowerShell 5.1"), windows, osPlatform);
+    assert.equal(brief.includes("PowerShell 5.1"), windows, hostOs);
     assert.match(brief, /## Diagnostics/u);
 
     fs.writeFileSync(file, "stale");
@@ -718,7 +728,7 @@ test("session commands embed the host doctor and point instructions at the host 
     const deps = {
       ...f.deps,
       skillRoot: skill,
-      osPlatform: "linux" as const,
+      hostOs: "linux" as const,
       cwd: () => f.root,
     };
 
@@ -809,7 +819,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     const deps = {
       ...f.deps,
       skillRoot: skill,
-      osPlatform: "linux" as const,
+      hostOs: "linux" as const,
       cwd: () => f.root,
     };
 
@@ -928,7 +938,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
     f.deps.skillRoot = skill;
     const requests: DelegateRequest[] = [];
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
+    f.deps.delegate = (platform, request, mode) => {
       requests.push(request);
 
       return Promise.resolve({
@@ -940,7 +950,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
         },
         invocations: [
           {
-            provider,
+            platform,
             model: null,
             mode,
             effort: null,
@@ -1243,7 +1253,7 @@ test("session refusals name the section to read", async () => {
           "quota-reprobe",
           "--session-dir",
           f.session,
-          "--provider",
+          "--platform",
           "unknown",
           "--mode",
           "cli",

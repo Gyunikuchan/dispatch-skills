@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type { Invocation } from "../../../skills/dispatch/scripts/providers/types.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
@@ -36,13 +36,13 @@ import {
 import { sessionFixture } from "./helpers/session.ts";
 
 const slot = (
-  provider: string,
+  platform: string,
   model: string | string[] = "good",
   reserve = false,
   native = false
 ) => ({
-  slot: `${provider}[0]`,
-  provider,
+  slot: `${platform}[0]`,
+  platform,
   index: 0,
   model,
   reserve,
@@ -116,7 +116,7 @@ test("Copilot native effort follows physical launches and saved replay", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: nativeOnly ? [] : ["copilot"],
+        nativeFirstPlatforms: nativeOnly ? [] : ["copilot"],
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -181,7 +181,7 @@ test("Copilot native effort follows physical launches and saved replay", async (
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["copilot"],
+      nativeFirstPlatforms: ["copilot"],
     };
 
     const first = await fanOutComplete(input, f.deps);
@@ -342,7 +342,7 @@ test("fan-out launches concurrent slots in roster order and persists before hook
   try {
     const dir = path.join(f.session, ".state", "fanout");
     const waiting: (() => void)[] = [];
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       assert.equal(fs.readFileSync(request.promptPath, "utf-8"), "question");
       // oxlint-disable-next-line promise/avoid-new -- barrier coordinates three concurrent delegates; no async rewrite preserves the rendezvous
       await new Promise<void>((resolve) => {
@@ -457,7 +457,7 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
       ["done", "failed", "done"]
     );
     assert.deepEqual(
-      f.launches.map((x) => `${x.provider}:${x.request.model}`),
+      f.launches.map((x) => `${x.platform}:${x.request.model}`),
       [
         "claude:bad",
         "agy:bad",
@@ -485,7 +485,7 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
     assert.equal(observations.length, 1);
     f.deps.modes = () => ["cli", "desktop"];
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-    f.deps.delegate = async (_provider, _request, mode) => ({
+    f.deps.delegate = async (_platform, _request, mode) => ({
       outcome:
         mode === "cli"
           ? { status: "fail", cls: "quota", detail: "quota" }
@@ -540,14 +540,14 @@ test("fan-out reruns failed slots and only missing crash outcomes", async () => 
       ["done", "done", "done"]
     );
     assert.deepEqual(
-      f.launches.map((x) => x.provider),
+      f.launches.map((x) => x.platform),
       ["codex"]
     );
     fs.unlinkSync(path.join(dir, "slots", "codex[0].json"));
     f.launches.length = 0;
     await fanOut({ dir, slots, prompt: "question", validate, quota }, f.deps);
     assert.deepEqual(
-      f.launches.map((x) => x.provider),
+      f.launches.map((x) => x.platform),
       ["codex"]
     );
   } finally {
@@ -627,7 +627,7 @@ test("resolveSlots for delegate ignores phases and forwards model and effort ove
 
     assert.deepEqual(
       [...overridden.targets, ...overridden.reserves].map((s) => [
-        s.provider,
+        s.platform,
         s.model,
         s.effort,
       ]),
@@ -677,7 +677,7 @@ test("resolveSlots applies pins and maps invalid pin errors to invalid-input", (
         "medium",
         f.deps,
         parsePinsFlag("(codex,agy)")
-      ).targets.map((s) => s.provider),
+      ).targets.map((s) => s.platform),
       ["codex", "agy"]
     );
     assert.throws(
@@ -715,7 +715,7 @@ test("voice deadline: targets share the wave budget across validation retries", 
     let now = 0;
     f.deps.clock = () => now;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (_provider, request) => {
+    f.deps.delegate = (_platform, request) => {
       budgets.push(request.timeoutMs);
       now += 100;
 
@@ -748,7 +748,7 @@ test("voice deadline: targets share the wave budget across validation retries", 
         text: "accepted",
         responder: {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "good",
           native: false,
         },
@@ -774,8 +774,8 @@ test("no-report resume retries the session report, defers other verdicts, resets
 
     const texts = ["Draft one", "Draft two", "FINAL"];
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
-      f.launches.push({ provider, request, mode });
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
       const index = f.launches.length - 1;
       fs.appendFileSync(request.logPath, `launch ${index + 1}\n`);
 
@@ -789,7 +789,7 @@ test("no-report resume retries the session report, defers other verdicts, resets
         // A report resume launch is itself a nudge; only later stall resumes count against the runner limit.
         invocations: [
           {
-            provider,
+            platform,
             model: request.model,
             mode,
             effort: null,
@@ -800,7 +800,7 @@ test("no-report resume retries the session report, defers other verdicts, resets
           ...(index < 2
             ? [
                 {
-                  provider,
+                  platform,
                   model: request.model,
                   mode,
                   effort: null,
@@ -879,8 +879,8 @@ test("no-report resume retries the session report, defers other verdicts, resets
     );
     const resumeBase = f.launches.length;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
-      f.launches.push({ provider, request, mode });
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
 
       return Promise.resolve({
         outcome: {
@@ -929,9 +929,9 @@ test("no-report resume retries the session report, defers other verdicts, resets
     const f = sessionFixture({ memory: true });
 
     try {
-      f.deps.delegate = async (provider, request, mode) => {
+      f.deps.delegate = async (platform, request, mode) => {
         await Promise.resolve();
-        f.launches.push({ provider, request, mode });
+        f.launches.push({ platform, request, mode });
 
         return {
           outcome: {
@@ -989,13 +989,13 @@ test("no-report resume retries the session report, defers other verdicts, resets
           : { ok: false, cls: "no-report", reason };
 
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.delegate = (provider, request, mode) => {
-        f.launches.push({ provider, request, mode });
+      f.deps.delegate = (platform, request, mode) => {
+        f.launches.push({ platform, request, mode });
         now += 100;
 
         const invocations = [
           {
-            provider,
+            platform,
             model: request.model,
             mode,
             effort: null,
@@ -1004,7 +1004,7 @@ test("no-report resume retries the session report, defers other verdicts, resets
             ...((request.resume ?? "") !== "" && { nudge: true as const }),
           },
           {
-            provider,
+            platform,
             model: request.model,
             mode,
             effort: null,
@@ -1076,9 +1076,9 @@ test("no-report resume retries the session report, defers other verdicts, resets
       f.deps.clock = () => now;
       const reason = "uncovered-scope: no JSON report object found";
       const check = (): Validation => ({ ok: false, cls: "no-report", reason });
-      f.deps.delegate = async (provider, request, mode) => {
+      f.deps.delegate = async (platform, request, mode) => {
         await Promise.resolve();
-        f.launches.push({ provider, request, mode });
+        f.launches.push({ platform, request, mode });
         now = 30 * 60 * 1000;
 
         return {
@@ -1122,12 +1122,12 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
     let now = 0;
     f.deps.clock = () => now;
     const budgets: number[] = [];
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
       budgets.push(request.timeoutMs);
 
-      if (provider === "claude") {
+      if (platform === "claude") {
         now += 31 * 60 * 1000;
 
         return {
@@ -1161,7 +1161,7 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
     const served = outcomes.find((outcome) => outcome.slot === "claude[0]");
     assert.equal(served?.state, "done");
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["claude", "copilot"]
     );
     assert.deepEqual(
@@ -1171,9 +1171,9 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
     );
 
     f.launches.length = 0;
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
       budgets.push(request.timeoutMs);
 
       if (request.model === "slow") {
@@ -1226,11 +1226,11 @@ test("voice deadline: a reserve started at minute 20 gets a fresh budget", async
   try {
     let now = 0;
     f.deps.clock = () => now;
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
 
-      if (provider === "claude") {
+      if (platform === "claude") {
         now = 20 * 60 * 1000;
 
         return {
@@ -1260,7 +1260,7 @@ test("voice deadline: a reserve started at minute 20 gets a fresh budget", async
       },
       f.deps
     );
-    const reserve = f.launches.find((launch) => launch.provider === "copilot");
+    const reserve = f.launches.find((launch) => launch.platform === "copilot");
     assert.equal(reserve?.request.timeoutMs, 1_800_000);
   } finally {
     f.cleanup();
@@ -1285,7 +1285,7 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -1295,14 +1295,14 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
       "failed"
     );
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["claude"],
       "a terminal config failure never spends the reserve"
     );
     f.launches.length = 0;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
-      f.launches.push({ provider, request, mode });
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
 
       return Promise.resolve({
         outcome: {
@@ -1517,7 +1517,7 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
     assert.equal(aliasOutcomes[0]?.state, "done");
     assert.deepEqual(aliasOutcomes[0]?.blocked, [
       {
-        provider: "claude",
+        platform: "claude",
         model: "bad",
         reason: "Artifact denied",
         reasonHash: "hash-1",
@@ -1547,7 +1547,7 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
     assert.equal(served.state === "done" && served.text, "reserve answer");
     assert.deepEqual(served?.blocked, [
       {
-        provider: "claude",
+        platform: "claude",
         model: "good",
         reason: "Artifact denied",
         reasonHash: "hash-1",
@@ -1590,7 +1590,7 @@ test("blocked attempt metadata is preserved across alias, reserve, and retry fal
     assert.equal(retryDone[0]?.state, "done");
     assert.deepEqual(retryDone[0]?.blocked, [
       {
-        provider: "claude",
+        platform: "claude",
         model: "good",
         reason: "Artifact denied",
         reasonHash: "hash-1",
@@ -1641,7 +1641,7 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
     assert.equal(done[0]?.state, "done");
     assert.deepEqual(done[0]?.blocked, [
       {
-        provider: "claude",
+        platform: "claude",
         model: "bad",
         reason: "Artifact denied",
         reasonHash: "hash-1",
@@ -1704,12 +1704,12 @@ test("reserve attempts carry target slot", async () => {
       f.deps
     );
     assert.equal(
-      f.launches.find((launch) => launch.provider === "claude")?.request
+      f.launches.find((launch) => launch.platform === "claude")?.request
         .targetSlot,
       undefined
     );
     assert.equal(
-      f.launches.find((launch) => launch.provider === "copilot")?.request
+      f.launches.find((launch) => launch.platform === "copilot")?.request
         .targetSlot,
       "claude[0]"
     );
@@ -1788,7 +1788,7 @@ test("native-first launch defers CLI work and consume replays its saved result",
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["claude"],
+      nativeFirstPlatforms: ["claude"],
     };
 
     const first = await fanOut(input, f.deps);
@@ -1804,7 +1804,7 @@ test("native-first launch defers CLI work and consume replays its saved result",
     );
     await fanOut(input, f.deps);
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["agy"]
     );
     assert.ok(
@@ -1823,7 +1823,7 @@ test("native-first launch defers CLI work and consume replays its saved result",
       ]
     );
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["agy"]
     );
     assert.deepEqual(replayed, ["agy[0]"]);
@@ -1849,7 +1849,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -1870,7 +1870,7 @@ test("native-first failure on host change runs the cli cascade", async () => {
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -1904,7 +1904,7 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
     const slots = [
       {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         index: 0,
         model: ["a", "b"],
         effort: "high",
@@ -1922,7 +1922,7 @@ test("native descriptor carries cwd model effort and guarded prompt", async () =
         quota,
         cwd: f.root,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -1971,7 +1971,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: "claude[0]#deadbe", reason: "gone", reasonHash: "h" },
         ],
@@ -1999,7 +1999,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: "claude[0]#deadbe", reason: "gone", reasonHash: "h" },
         ],
@@ -2022,7 +2022,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: native.attempt, reason: "late", reasonHash: "h2" },
         ],
@@ -2038,7 +2038,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
       "failed"
     );
     assert.ok(
-      !f.launches.some((launch) => launch.provider === "claude"),
+      !f.launches.some((launch) => launch.platform === "claude"),
       "no host CLI launches"
     );
     const replayIgnored: string[] = [];
@@ -2050,7 +2050,7 @@ test("stale and replayed reports are ignored without ending a later launch", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: native.attempt, reason: "late", reasonHash: "h2" },
         ],
@@ -2094,7 +2094,7 @@ test("native-only and native-first rosters skip the empty cli wave call", async 
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -2147,7 +2147,7 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
             state: "native",
             promptPath: path.join(dir, "prompts", "claude[0].native.md"),
             replyPath: path.join(dir, "replies", "claude[0].m1.md"),
-            provider: "claude",
+            platform: "claude",
             attempt: "claude[0]#m1",
             cwd: f.session,
             model: "good",
@@ -2170,7 +2170,7 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
             text: "kept",
             responder: {
               slot: "codex[0]",
-              provider: "codex",
+              platform: "codex",
               model: "good",
               native: false,
             },
@@ -2203,7 +2203,7 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
           ...(reports && { nativeFailures: reports }),
         },
         f.deps
@@ -2252,7 +2252,7 @@ test("blocked report shares one identity with a native reply and wins over the f
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2273,7 +2273,7 @@ test("blocked report shares one identity with a native reply and wins over the f
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: pending.attempt,
@@ -2318,7 +2318,7 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2347,7 +2347,7 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2359,7 +2359,7 @@ test("cli-only failed slot retries its cli and retakes a free reserve", async ()
     );
     assert.equal(f.launches.length, 2);
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["agy", "claude"]
     );
   } finally {
@@ -2386,14 +2386,14 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
 
     const pending = first.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(pending?.state === "native");
-    assert.equal(pending.provider, "claude");
+    assert.equal(pending.platform, "claude");
     const { attempt } = pending;
     assert.ok(attempt.startsWith("claude[0]#"));
 
@@ -2417,7 +2417,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2436,7 +2436,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2444,7 +2444,7 @@ test("non-host target consumes a host reserve reply under its logical slot", asy
     const finished = done.find((entry) => entry.slot === "agy[0]");
     assert.equal(finished?.state, "done");
     assert.equal(finished.text, "reserve answer");
-    assert.equal(finished.responder?.provider, "claude");
+    assert.equal(finished.responder?.platform, "claude");
     assert.equal(finished.responder?.slot, "agy[0]");
   } finally {
     f.cleanup();
@@ -2469,7 +2469,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2488,7 +2488,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["opencode"],
+        nativeFirstPlatforms: ["opencode"],
       },
       f.deps
     );
@@ -2499,7 +2499,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
     assert.ok(
       f.launches.some(
         (launch) =>
-          launch.provider === "claude" && launch.request.targetSlot === "agy[0]"
+          launch.platform === "claude" && launch.request.targetSlot === "agy[0]"
       )
     );
   } finally {
@@ -2507,7 +2507,7 @@ test("host change while a native reserve is pending runs the reserve cli", async
   }
 });
 
-for (const [title, nativeFirstProviders] of [
+for (const [title, nativeFirstPlatforms] of [
   ["CLI-only concurrent failures claim one reserve", []],
   ["native wave concurrent failures claim one reserve", ["codex"]],
 ] as const) {
@@ -2523,7 +2523,7 @@ for (const [title, nativeFirstProviders] of [
         slot("copilot", "good", true),
       ];
 
-      if (nativeFirstProviders.length) {
+      if (nativeFirstPlatforms.length) {
         slots.push(slot("codex"));
       }
 
@@ -2543,8 +2543,8 @@ for (const [title, nativeFirstProviders] of [
       const contenderFinished = gate();
       const ownersAtLaunch: (string | undefined)[] = [];
       const { delegate } = f.deps;
-      f.deps.delegate = async (provider, request, mode) => {
-        if (provider === "copilot") {
+      f.deps.delegate = async (platform, request, mode) => {
+        if (platform === "copilot") {
           const statePath = path.join(dir, "fanout.json");
 
           // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
@@ -2556,18 +2556,18 @@ for (const [title, nativeFirstProviders] of [
           ownersAtLaunch.push(saved?.reserveUsedBy);
         }
 
-        const result = await delegate(provider, request, mode);
+        const result = await delegate(platform, request, mode);
 
-        if (provider === "agy") {
+        if (platform === "agy") {
           await secondTargetStarted.promise;
         }
 
-        if (provider === "claude") {
+        if (platform === "claude") {
           secondTargetStarted.resolve();
           await ownerReserveStarted.promise;
         }
 
-        if (provider === "copilot") {
+        if (platform === "copilot") {
           ownerReserveStarted.resolve();
 
           // Keep the owner's substitute pending until the contender has tried the reserve.
@@ -2587,7 +2587,7 @@ for (const [title, nativeFirstProviders] of [
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders,
+        nativeFirstPlatforms,
         onFailed: (logical: string) => {
           if (logical === "claude[0]") {
             contenderFinished.resolve();
@@ -2595,7 +2595,7 @@ for (const [title, nativeFirstProviders] of [
         },
       };
 
-      if (nativeFirstProviders.length) {
+      if (nativeFirstPlatforms.length) {
         const initial = await fanOut(input, f.deps);
         assert.ok(
           initial.some(
@@ -2610,7 +2610,7 @@ for (const [title, nativeFirstProviders] of [
       assert.deepEqual(ownersAtLaunch, ["agy[0]"]);
 
       const reserveLaunches = f.launches.filter(
-        (launch) => launch.provider === "copilot"
+        (launch) => launch.platform === "copilot"
       );
 
       assert.deepEqual(
@@ -2628,7 +2628,7 @@ for (const [title, nativeFirstProviders] of [
       assert.equal(owner.text, "reserve answer");
       assert.deepEqual(owner.responder, {
         slot: "copilot[0]",
-        provider: "copilot",
+        platform: "copilot",
         model: "good",
         native: false,
       });
@@ -2664,7 +2664,7 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
           prompt: "question",
           validate,
           quota,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         f.deps
       ),
@@ -2693,7 +2693,7 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2708,7 +2708,7 @@ test("interrupted reservation resumes for its recorded owner only", async () => 
     );
 
     const reserveLaunches = f.launches.filter(
-      (launch) => launch.provider === "copilot"
+      (launch) => launch.platform === "copilot"
     );
 
     assert.equal(reserveLaunches.length, 1);
@@ -2732,7 +2732,7 @@ const interruptedNativeReserve = async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -2773,7 +2773,7 @@ test("interrupted native reservation resumes for its recorded owner", async () =
     const owner = resumed.find((entry) => entry.slot === "agy[0]");
     assert.ok(owner?.state === "native");
     assert.deepEqual(
-      [owner?.state, owner?.provider],
+      [owner?.state, owner?.platform],
       ["native", "claude"],
       `the recorded owner resumes its reserve: ${JSON.stringify(resumed)}`
     );
@@ -2805,7 +2805,7 @@ test("interrupted native reservation resumes for its recorded owner", async () =
     const owner = second.find((entry) => entry.slot === "agy[0]");
     assert.ok(owner?.state === "native");
     assert.deepEqual(
-      [owner?.state, owner?.provider],
+      [owner?.state, owner?.platform],
       ["native", "claude"],
       `the recorded owner keeps its reserve: ${JSON.stringify(second)}`
     );
@@ -2815,7 +2815,7 @@ test("interrupted native reservation resumes for its recorded owner", async () =
       "a second target does not take the held reserve"
     );
     assert.ok(
-      !g.launches.some((launch) => launch.provider === "claude"),
+      !g.launches.some((launch) => launch.platform === "claude"),
       "the stolen reserve never launches"
     );
   } finally {
@@ -2845,7 +2845,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2864,7 +2864,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
         nativeFailures: [
           { attempt: pending.attempt, reason: "stale voice", reasonHash: "h1" },
         ],
@@ -2887,7 +2887,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2912,7 +2912,7 @@ test("late write from an earlier attempt is not read as the reserve reply", asyn
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -2975,7 +2975,7 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -2994,7 +2994,7 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
         nativeFailures: [{ attempt, reason: "gone", reasonHash: "h1" }],
         // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
         onIgnoredReport: (attempt: string) => {
@@ -3023,7 +3023,7 @@ test("cli-only native-only report returns failed without minting a fresh descrip
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3055,7 +3055,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -3090,7 +3090,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -3101,7 +3101,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
       );
       assert.ok(
         // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-        !f.launches.some((launch) => launch.provider === "claude"),
+        !f.launches.some((launch) => launch.platform === "claude"),
         "no host CLI launches"
       );
       assert.equal(
@@ -3139,7 +3139,7 @@ test("reply quarantine failure preserves evidence or surfaces instead of silentl
             validate,
             quota,
             sessionRoot: f.session,
-            nativeFirstProviders: ["claude"],
+            nativeFirstPlatforms: ["claude"],
           },
           f.deps
         ),
@@ -3167,7 +3167,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
 
     const reserve = {
       slot: "claude[1]",
-      provider: "claude",
+      platform: "claude",
       index: 1,
       model: "good",
       reserve: true,
@@ -3184,7 +3184,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3203,7 +3203,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       ),
@@ -3234,7 +3234,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -3261,7 +3261,7 @@ test("wave consumes a report for a reserve substitute under a non-first target",
     assert.equal(
       f.launches.filter(
         (launch) =>
-          launch.provider === "claude" && launch.request.targetSlot === "agy[0]"
+          launch.platform === "claude" && launch.request.targetSlot === "agy[0]"
       ).length,
       0,
       "no host CLI launches for the substitute"
@@ -3294,7 +3294,7 @@ test("report on a native reserve attempt saves failed without host CLI", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3311,7 +3311,7 @@ test("report on a native reserve attempt saves failed without host CLI", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -3326,7 +3326,7 @@ test("report on a native reserve attempt saves failed without host CLI", async (
     assert.equal(done?.state, "failed");
     assert.deepEqual(ignored, []);
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "claude").length,
+      f.launches.filter((launch) => launch.platform === "claude").length,
       0,
       "no host CLI launches"
     );
@@ -3356,7 +3356,7 @@ test("host change while a native-only reserve is pending saves failed without a 
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3386,7 +3386,7 @@ test("host change while a native-only reserve is pending saves failed without a 
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["opencode"],
+        nativeFirstPlatforms: ["opencode"],
       },
       f.deps
     );
@@ -3425,7 +3425,7 @@ test("reported native-only reserve stays failed across retries", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3441,7 +3441,7 @@ test("reported native-only reserve stays failed across retries", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -3466,7 +3466,7 @@ test("reported native-only reserve stays failed across retries", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3483,7 +3483,7 @@ test("reported native-only reserve stays failed across retries", async () => {
     assert.ok(
       !f.launches
         .slice(launchesBefore)
-        .some((launch) => launch.provider === "codex")
+        .some((launch) => launch.platform === "codex")
     );
   } finally {
     f.cleanup();
@@ -3510,7 +3510,7 @@ test("cli-only failed slot releases its reserve for another target after recover
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3534,7 +3534,7 @@ test("cli-only failed slot releases its reserve for another target after recover
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -3549,7 +3549,7 @@ test("cli-only failed slot releases its reserve for another target after recover
     assert.ok(
       f.launches.some(
         (launch) =>
-          launch.provider === "copilot" &&
+          launch.platform === "copilot" &&
           launch.request.targetSlot === "codex[0]"
       )
     );
@@ -3575,7 +3575,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3592,7 +3592,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3609,8 +3609,8 @@ test("consume runs independent fallback cascades concurrently", async () => {
 
     // The gate fails a cascade that runs alone: only concurrent cascades both pass.
     const arrivals: string[] = [];
-    f.deps.delegate = async (provider) => {
-      arrivals.push(provider);
+    f.deps.delegate = async (platform) => {
+      arrivals.push(platform);
       await Promise.resolve();
 
       if (arrivals.length < 2) {
@@ -3623,7 +3623,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
       return {
         outcome: {
           status: "ok",
-          text: `${provider} answer`,
+          text: `${platform} answer`,
           resume: null,
           sessionId: null,
         },
@@ -3639,7 +3639,7 @@ test("consume runs independent fallback cascades concurrently", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
         nativeFailures: attempts.map((attempt) => ({
           attempt,
           reason: "launch gone",
@@ -3688,7 +3688,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         validate: check,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3704,7 +3704,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         validate: check,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3721,7 +3721,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         validate: check,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       f.deps
     );
@@ -3730,7 +3730,7 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
     assert.equal(done?.state, "done");
     assert.deepEqual(done?.blocked, [
       {
-        provider: "agy",
+        platform: "agy",
         model: "good",
         reason: "Artifact denied",
         reasonHash: "hash-1",
@@ -3749,17 +3749,17 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
     const seen: string[] = [];
     const { delegate } = f.deps;
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       seen.push(fs.readFileSync(request.promptPath, "utf-8"));
 
-      return await delegate(provider, request, mode);
+      return await delegate(platform, request, mode);
     };
 
     const dir = path.join(f.session, "retry-prompt-rewrite");
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -3776,7 +3776,7 @@ test("a failed-slot retry rewrites a base prompt modified by a native-only reser
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: providers,
+      nativeFirstPlatforms: providers,
     };
 
     const launched = await fanOut(waveInput, f.deps);
@@ -3879,7 +3879,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3902,7 +3902,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
           nativeFailures: [
             { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
           ],
@@ -3939,7 +3939,7 @@ test("interrupted fallback with ownership resumes for its owner", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -3972,7 +3972,7 @@ test("wave resumes a cli fallback marker without requiring the report", async ()
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4003,13 +4003,13 @@ test("wave resumes a cli fallback marker without requiring the report", async ()
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
 
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "claude").length,
+      f.launches.filter((launch) => launch.platform === "claude").length,
       0,
       "no host CLI launches"
     );
@@ -4041,7 +4041,7 @@ test("wave runs fallback cascades alongside cli targets", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4058,7 +4058,7 @@ test("wave runs fallback cascades alongside cli targets", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "gone", reasonHash: "h1" },
         ],
@@ -4079,12 +4079,12 @@ test("wave runs fallback cascades alongside cli targets", async () => {
       "done"
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "claude").length,
+      f.launches.filter((launch) => launch.platform === "claude").length,
       0,
       "no host CLI launches"
     );
-    assert.ok(f.launches.some((launch) => launch.provider === "agy"));
-    assert.ok(f.launches.some((launch) => launch.provider === "codex"));
+    assert.ok(f.launches.some((launch) => launch.platform === "agy"));
+    assert.ok(f.launches.some((launch) => launch.platform === "codex"));
   } finally {
     f.cleanup();
   }
@@ -4106,7 +4106,7 @@ test("completed substitute does not release the reserve to a second target", asy
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4129,7 +4129,7 @@ test("completed substitute does not release the reserve to a second target", asy
         prompt: "question",
         validate,
         quota,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -4141,7 +4141,7 @@ test("completed substitute does not release the reserve to a second target", asy
     assert.ok(
       !f.launches.some(
         (launch) =>
-          launch.provider === "copilot" &&
+          launch.platform === "copilot" &&
           launch.request.targetSlot === "codex[0]"
       ),
       "the consumed reserve serves no second target"
@@ -4166,7 +4166,7 @@ test("completed substitute does not release the reserve to a second target", asy
       validate,
       quota,
       sessionRoot: g.session,
-      nativeFirstProviders: providers,
+      nativeFirstPlatforms: providers,
     } satisfies FanOutInput;
 
     const first = await fanOut(input, g.deps);
@@ -4179,7 +4179,7 @@ test("completed substitute does not release the reserve to a second target", asy
     assert.equal(finished?.state, "done");
     assert.deepEqual(finished.responder, {
       slot: "agy[0]",
-      provider: "claude",
+      platform: "claude",
       model: "good",
       native: true,
     });
@@ -4197,7 +4197,7 @@ test("completed substitute does not release the reserve to a second target", asy
         validate,
         quota,
         sessionRoot: g.session,
-        nativeFirstProviders: providers,
+        nativeFirstPlatforms: providers,
       },
       g.deps
     );
@@ -4209,7 +4209,7 @@ test("completed substitute does not release the reserve to a second target", asy
     assert.ok(
       !g.launches.some(
         (launch) =>
-          launch.provider === "claude" &&
+          launch.platform === "claude" &&
           launch.request.targetSlot === "codex[0]"
       ),
       "the consumed native reserve serves no second target"
@@ -4237,7 +4237,7 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath,
-        provider: "claude",
+        platform: "claude",
         attempt: "claude[1]#m1",
         cwd: f.session,
         model: "good",
@@ -4249,7 +4249,7 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
 
     const reserve = {
       slot: "claude[1]",
-      provider: "claude",
+      platform: "claude",
       index: 1,
       model: "good",
       reserve: true,
@@ -4264,7 +4264,7 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4279,7 +4279,7 @@ test("interrupted cli fallback resumes without its report in the cli-only path",
     assert.ok(
       f.launches.some(
         (launch) =>
-          launch.provider === "claude" && launch.request.targetSlot === "agy[0]"
+          launch.platform === "claude" && launch.request.targetSlot === "agy[0]"
       )
     );
   } finally {
@@ -4304,7 +4304,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4325,7 +4325,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4337,7 +4337,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
       )}`
     );
     assert.ok(
-      !f.launches.some((launch) => launch.provider === "claude"),
+      !f.launches.some((launch) => launch.platform === "claude"),
       "no cli runs before the deferred return"
     );
 
@@ -4359,7 +4359,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4370,7 +4370,7 @@ test("host change to a native-first logical slot runs the physical cli", async (
     assert.ok(
       f.launches.some(
         (launch) =>
-          launch.provider === "claude" && launch.request.targetSlot === "agy[0]"
+          launch.platform === "claude" && launch.request.targetSlot === "agy[0]"
       )
     );
   } finally {
@@ -4400,7 +4400,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath,
-        provider: "codex",
+        platform: "codex",
         attempt: "codex[0]#m1",
         cwd: f.session,
         model: "good",
@@ -4409,7 +4409,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -4423,7 +4423,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["claude"],
+      nativeFirstPlatforms: ["claude"],
     } satisfies FanOutInput;
 
     const waved = await fanOut(waveInput, f.deps);
@@ -4433,7 +4433,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       "the wave keeps the host native-only substitute pending"
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0
     );
     fs.writeFileSync(
@@ -4448,7 +4448,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: [],
+      nativeFirstPlatforms: [],
     } satisfies FanOutInput;
 
     const outcomes = await fanOut(input, f.deps);
@@ -4463,7 +4463,7 @@ test("consume keeps a host native-only reserve substitute pending", async () => 
     assert.equal(finished.text, "reserve answer");
     assert.deepEqual(finished.responder, {
       slot: "agy[0]",
-      provider: "codex",
+      platform: "codex",
       model: "good",
       native: true,
     });
@@ -4489,7 +4489,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4509,7 +4509,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4537,7 +4537,7 @@ test("wave launches a newly native-first target that has no saved slot", async (
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4574,7 +4574,7 @@ test("launch replays every saved outcome when the host changes past a pending re
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4602,7 +4602,7 @@ test("launch replays every saved outcome when the host changes past a pending re
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -4641,7 +4641,7 @@ test("launch replays every saved outcome when the host changes past a pending re
       )}`
     );
     assert.ok(
-      !f.launches.some((launch) => launch.provider === "claude"),
+      !f.launches.some((launch) => launch.platform === "claude"),
       "no cli runs before the deferred return"
     );
 
@@ -4663,7 +4663,7 @@ test("launch replays every saved outcome when the host changes past a pending re
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -4673,7 +4673,7 @@ test("launch replays every saved outcome when the host changes past a pending re
     assert.equal(
       done?.state,
       "done",
-      `the pending reserve routes by its physical provider: ${JSON.stringify(
+      `the pending reserve routes by its physical platform: ${JSON.stringify(
         second.map((outcome) => `${outcome.slot}:${outcome.state}`)
       )}`
     );
@@ -4685,7 +4685,7 @@ test("launch replays every saved outcome when the host changes past a pending re
     assert.ok(
       f.launches.some(
         (launch) =>
-          launch.provider === "claude" &&
+          launch.platform === "claude" &&
           launch.request.targetSlot === "codex[0]"
       )
     );
@@ -4704,7 +4704,7 @@ test("native responder keeps the launched model and effort when the roster chang
     const launched = [
       {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         index: 0,
         model: ["launch-model"],
         effort: "high",
@@ -4721,7 +4721,7 @@ test("native responder keeps the launched model and effort when the roster chang
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4734,7 +4734,7 @@ test("native responder keeps the launched model and effort when the roster chang
     const changed = [
       {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         index: 0,
         model: ["changed-model"],
         effort: "low",
@@ -4751,7 +4751,7 @@ test("native responder keeps the launched model and effort when the roster chang
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4770,7 +4770,7 @@ test("native responder keeps the launched model and effort when the roster chang
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4779,7 +4779,7 @@ test("native responder keeps the launched model and effort when the roster chang
     assert.equal(done?.state, "done");
     assert.deepEqual(done.responder, {
       slot: "claude[0]",
-      provider: "claude",
+      platform: "claude",
       model: "launch-model",
       native: true,
       effort: "high",
@@ -4800,7 +4800,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -4817,7 +4817,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4835,7 +4835,7 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4843,10 +4843,10 @@ test("cli wave mints a native descriptor for a host native-only reserve", async 
     const substitute = waved.find((outcome) => outcome.slot === "agy[0]");
     assert.ok(substitute?.state === "native");
     assert.equal(substitute?.state, "native", JSON.stringify(waved));
-    assert.equal(substitute.provider, "codex");
+    assert.equal(substitute.platform, "codex");
     assert.ok(substitute.attempt.startsWith("codex[0]#"));
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0,
       "no cli runs for the native-only reserve"
     );
@@ -4882,7 +4882,7 @@ test("launch applies a matching failure report to a saved native-only attempt", 
         state: "native",
         promptPath: path.join(dir, "prompts", "claude[0].md"),
         replyPath,
-        provider: "claude",
+        platform: "claude",
         attempt: "claude[0]#m1",
         cwd: f.session,
         model: "good",
@@ -4899,7 +4899,7 @@ test("launch applies a matching failure report to a saved native-only attempt", 
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             attempt: "claude[0]#m1",
@@ -4951,7 +4951,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -4973,7 +4973,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["codex"],
+        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -4987,7 +4987,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         waved.map((outcome) => `${outcome.slot}:${outcome.state}`)
       )}`
     );
-    assert.equal(fresh.provider, "codex");
+    assert.equal(fresh.platform, "codex");
 
     // A later wave call settles the old target through its cli cascade.
     const settled = await fanOut(
@@ -4998,7 +4998,7 @@ test("wave creates a newly eligible native-only target after a host and roster c
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["codex"],
+        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5040,7 +5040,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath,
-        provider: "codex",
+        platform: "codex",
         attempt: "codex[0]#m1",
         cwd: f.session,
         model: "good",
@@ -5049,7 +5049,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -5063,7 +5063,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["claude"],
+      nativeFirstPlatforms: ["claude"],
     } satisfies FanOutInput;
 
     fs.writeFileSync(replyPath, "BLOCKED: host cannot write");
@@ -5082,7 +5082,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath,
-        provider: "codex",
+        platform: "codex",
         attempt: "codex[0]#m1",
         cwd: f.session,
         model: "good",
@@ -5098,7 +5098,7 @@ test("consume keeps a wave-created native-only reserve pending on blocked and in
       )}`
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0,
       "no cli runs for the native-only reserve"
     );
@@ -5123,7 +5123,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5144,7 +5144,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           {
             attempt: pending.attempt,
@@ -5224,7 +5224,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5238,7 +5238,7 @@ test("a reported native-first attempt defers to the cli fallback instead of fail
       )}`
     );
     assert.equal(done.text, "cli answer");
-    assert.ok(f.launches.some((launch) => launch.provider === "claude"));
+    assert.ok(f.launches.some((launch) => launch.platform === "claude"));
   } finally {
     f.cleanup();
   }
@@ -5267,7 +5267,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath,
-        provider: "claude",
+        platform: "claude",
         attempt: "claude[1]#m1",
         cwd: f.session,
         model: "good",
@@ -5276,7 +5276,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
 
     const reserve = {
       slot: "claude[1]",
-      provider: "claude",
+      platform: "claude",
       index: 1,
       model: "good",
       reserve: true,
@@ -5295,7 +5295,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["codex"],
+        nativeFirstPlatforms: ["codex"],
         nativeFailures: [
           {
             attempt: "claude[1]#m1",
@@ -5346,7 +5346,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["codex"],
+        nativeFirstPlatforms: ["codex"],
       },
       f.deps
     );
@@ -5358,7 +5358,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
       "the host substitute saves failed without its CLI"
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "claude").length,
+      f.launches.filter((launch) => launch.platform === "claude").length,
       0,
       "no host CLI launches for the substitute"
     );
@@ -5380,7 +5380,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         state: "native",
         promptPath: path.join(onlyDir, "prompts", "agy[0].native.md"),
         replyPath: onlyReply,
-        provider: "codex",
+        platform: "codex",
         attempt: "codex[1]#m1",
         cwd: f.session,
         model: "good",
@@ -5389,7 +5389,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
 
     const onlyReserve = {
       slot: "codex[1]",
-      provider: "codex",
+      platform: "codex",
       index: 1,
       model: "good",
       reserve: true,
@@ -5407,7 +5407,7 @@ test("early-wave blocked reports defer substitutes and fail native-only attempts
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
         nativeFailures: [
           {
             attempt: "codex[1]#m1",
@@ -5470,7 +5470,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -5486,7 +5486,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -5501,7 +5501,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -5515,7 +5515,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
       )}`
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0,
       "no cli runs for the off-host native-only reserve"
     );
@@ -5543,7 +5543,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
           validate,
           quota,
           sessionRoot: g.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         g.deps
       );
@@ -5562,7 +5562,7 @@ test("off-host retries keep the failed outcome without launching the wrong reser
           validate,
           quota,
           sessionRoot: g.session,
-          nativeFirstProviders: ["opencode"],
+          nativeFirstPlatforms: ["opencode"],
         },
         g.deps
       );
@@ -5610,7 +5610,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         state: "native",
         promptPath: path.join(dir, "prompts", "claude[0].native.md"),
         replyPath,
-        provider: "claude",
+        platform: "claude",
         attempt: "claude[0]#m1",
         cwd: f.session,
         model: "good",
@@ -5627,7 +5627,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5668,7 +5668,7 @@ test("wave early return omits a saved fallback marker and resumes it next call",
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5705,7 +5705,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5744,7 +5744,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["agy"],
+      nativeFirstPlatforms: ["agy"],
       nativeFailures: [
         {
           attempt: pending.attempt,
@@ -5792,7 +5792,7 @@ test("deferred fallback persists its marker before quarantining the reply", asyn
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -5839,7 +5839,7 @@ test("a launch with no launchable native falls through to the cli wave in the sa
         text: "kept",
         responder: {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "good",
           native: false,
         },
@@ -5854,7 +5854,7 @@ test("a launch with no launchable native falls through to the cli wave in the sa
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5871,7 +5871,7 @@ test("a launch with no launchable native falls through to the cli wave in the sa
       )}`
     );
     assert.ok(
-      f.launches.some((launch) => launch.provider === "agy"),
+      f.launches.some((launch) => launch.platform === "agy"),
       "the unsaved cli voice launches"
     );
   } finally {
@@ -5889,7 +5889,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -5906,7 +5906,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5924,7 +5924,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -5941,7 +5941,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: substitute.attempt,
@@ -5972,7 +5972,7 @@ test("a lowercase blocked report for a native-only reserve saves refusal without
     );
     assert.ok(failed.reason.startsWith("refusal: "), JSON.stringify(failed));
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0,
       "no cli runs for the native-only reserve"
     );
@@ -6001,7 +6001,7 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
         text: "kept",
         responder: {
           slot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "good",
           native: false,
         },
@@ -6016,7 +6016,7 @@ test("a launchable native returns before the cli wave when a saved orphan waits"
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6059,7 +6059,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
 
     const reserve = {
       slot: "claude[1]",
-      provider: "claude",
+      platform: "claude",
       index: 1,
       model: "good",
       reserve: true,
@@ -6082,7 +6082,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
         state: "native",
         promptPath: path.join(dir, "prompts", "claude[0].native.md"),
         replyPath,
-        provider: "claude",
+        platform: "claude",
         attempt: "claude[0]#r1",
         cwd: f.session,
         model: "good",
@@ -6098,7 +6098,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
         reason: "denied",
         blocked: [
           {
-            provider: "agy",
+            platform: "agy",
             model: "good",
             reason: "earlier refusal",
             reasonHash: "rh-prior",
@@ -6137,7 +6137,7 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -6176,7 +6176,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
 
     const reserve = {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       index: 0,
       model: "good",
       reserve: true,
@@ -6191,7 +6191,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: [],
+        nativeFirstPlatforms: [],
       },
       f.deps
     );
@@ -6205,7 +6205,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
       )}`
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0,
       "no cli runs for the off-host native-only reserve"
     );
@@ -6233,7 +6233,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6251,7 +6251,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6265,7 +6265,7 @@ test("off-host native-only reserve stops routing in cli-only and wave paths", as
       )}`
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "codex").length,
+      f.launches.filter((launch) => launch.platform === "codex").length,
       0,
       "no cli runs for the off-host native-only reserve"
     );
@@ -6304,7 +6304,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath: orphanReply,
-        provider: "agy",
+        platform: "agy",
         attempt: "agy[0]#orphan1",
         cwd: f.session,
         model: "good",
@@ -6319,7 +6319,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["claude"],
+      nativeFirstPlatforms: ["claude"],
       nativeFailures: [
         {
           attempt: "agy[0]#orphan1",
@@ -6407,11 +6407,11 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       `the marker keeps its reported evidence: ${JSON.stringify(run.blocked)}`
     );
     assert.ok(
-      f.launches.some((launch) => launch.provider === "agy"),
+      f.launches.some((launch) => launch.platform === "agy"),
       "the marked fallback launches its cli while a native stays pending"
     );
     assert.ok(
-      !f.launches.some((launch) => launch.provider === "claude"),
+      !f.launches.some((launch) => launch.platform === "claude"),
       "no cli launches for the still-pending native"
     );
     assert.equal(
@@ -6486,7 +6486,7 @@ test("a launchable native returns first and defers unrelated orphans while forwa
         state: "native",
         promptPath: path.join(dir, "prompts", "agy[0].native.md"),
         replyPath: path.join(dir, "replies", "agy[0].unrelated.md"),
-        provider: "agy",
+        platform: "agy",
         attempt: "agy[0]#unrelated",
         cwd: f.session,
         model: "good",
@@ -6501,7 +6501,7 @@ test("a launchable native returns first and defers unrelated orphans while forwa
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["claude"],
+      nativeFirstPlatforms: ["claude"],
       nativeFailures: [
         {
           attempt: "codex[0]#stale",
@@ -6559,8 +6559,8 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
     });
 
     const hasHost =
-      roster.targets.some((item) => item.provider === "claude") ||
-      roster.reserves.some((item) => item.provider === "claude");
+      roster.targets.some((item) => item.platform === "claude") ||
+      roster.reserves.some((item) => item.platform === "claude");
 
     assert.ok(
       hasHost,
@@ -6586,7 +6586,7 @@ test("host voice launches native for every nativeSubagentsOnly value", async () 
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: nativeFirst,
+          nativeFirstPlatforms: nativeFirst,
         },
         f.deps
       );
@@ -6620,7 +6620,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6636,7 +6636,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -6656,12 +6656,12 @@ test("host native failure routes by reserve presence without host CLI", async ()
       `reserve answer: ${JSON.stringify(outcome)}`
     );
     assert.equal(
-      outcome.responder?.provider,
+      outcome.responder?.platform,
       "copilot",
-      `reserve provider: ${JSON.stringify(outcome)}`
+      `reserve platform: ${JSON.stringify(outcome)}`
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "claude").length,
+      f.launches.filter((launch) => launch.platform === "claude").length,
       0,
       "no host CLI"
     );
@@ -6675,7 +6675,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
       },
       f.deps
     );
@@ -6695,7 +6695,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["claude"],
+        nativeFirstPlatforms: ["claude"],
         nativeFailures: [
           {
             attempt: alonePending.attempt,
@@ -6713,7 +6713,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
       "no reserve saves failed"
     );
     assert.equal(
-      f.launches.filter((launch) => launch.provider === "claude").length,
+      f.launches.filter((launch) => launch.platform === "claude").length,
       0,
       "no host CLI"
     );
@@ -6740,7 +6740,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -6765,7 +6765,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -6781,7 +6781,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
       );
       assert.equal(blockedOutcome.text, "reserve answer");
       assert.equal(
-        f.launches.filter((launch) => launch.provider === "codex").length,
+        f.launches.filter((launch) => launch.platform === "codex").length,
         0,
         "no host CLI"
       );
@@ -6795,7 +6795,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -6814,7 +6814,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
           nativeFailures: [
             {
               attempt: reportPending.attempt,
@@ -6832,7 +6832,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         `reserve or done: ${JSON.stringify(outcome)}`
       );
       assert.equal(
-        f.launches.filter((launch) => launch.provider === "codex").length,
+        f.launches.filter((launch) => launch.platform === "codex").length,
         0,
         "no host CLI"
       );
@@ -6858,7 +6858,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           state: "native",
           promptPath: path.join(aloneDir, "prompts", "agy[0].native.md"),
           replyPath: aloneReply,
-          provider: "codex",
+          platform: "codex",
           attempt: "codex[0]#m1",
           cwd: f.session,
           model: "good",
@@ -6874,7 +6874,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -6885,7 +6885,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         "no reserve saves failed"
       );
       assert.equal(
-        f.launches.filter((launch) => launch.provider === "codex").length,
+        f.launches.filter((launch) => launch.platform === "codex").length,
         0,
         "no host CLI"
       );
@@ -6912,7 +6912,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -6928,7 +6928,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
           nativeFailures: [
             {
               attempt: pending.attempt,
@@ -6955,7 +6955,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -6965,7 +6965,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         "failed"
       );
       assert.equal(
-        f.launches.filter((launch) => launch.provider === "claude").length,
+        f.launches.filter((launch) => launch.platform === "claude").length,
         0,
         "no host CLI on retake"
       );
@@ -6995,7 +6995,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7018,7 +7018,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["claude"],
+          nativeFirstPlatforms: ["claude"],
         },
         f.deps
       );
@@ -7030,7 +7030,7 @@ test("host native failure routes by reserve presence without host CLI", async ()
         `saved CLI failure mints a fresh host native attempt: ${JSON.stringify(outcome)}`
       );
       assert.equal(
-        f.launches.filter((launch) => launch.provider === "claude").length,
+        f.launches.filter((launch) => launch.platform === "claude").length,
         0,
         "no host CLI after host change"
       );
@@ -7056,7 +7056,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
       },
       f.deps
     );
@@ -7075,7 +7075,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
         validate,
         quota,
         sessionRoot: f.session,
-        nativeFirstProviders: ["agy"],
+        nativeFirstPlatforms: ["agy"],
         nativeFailures: [
           { attempt: pending.attempt, reason: "launch gone", reasonHash: "h1" },
         ],
@@ -7091,7 +7091,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
     );
     assert.equal(outcome.text, "cli answer after host change");
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["agy"],
       "off-host CLI runs"
     );
@@ -7112,7 +7112,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       const slots = [
         {
           slot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           index: 0,
           model: "prov/model",
           effort: "my-eff",
@@ -7151,7 +7151,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       const slots = [
         {
           slot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           index: 0,
           model: ["a", "b"],
           native: true,
@@ -7178,7 +7178,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
         const aslots = [
           {
             slot: "agy[0]",
-            provider: "agy",
+            platform: "agy",
             index: 0,
             model: "gemini-4-hydrogen",
             effort: "high",
@@ -7220,7 +7220,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       const slots = [
         {
           slot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           index: 0,
           model: ["x/y"],
           effort: "high",
@@ -7237,7 +7237,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: ["opencode"],
+          nativeFirstPlatforms: ["opencode"],
         },
         f.deps
       );
@@ -7246,7 +7246,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
         first.find((outcome) => outcome.slot === "opencode[0]")
       );
 
-      assert.equal(native.provider, "opencode");
+      assert.equal(native.platform, "opencode");
       assert.equal(native.launchAs, "launch: model x/y, effort high");
       assert.equal("subagentModels" in native, false);
     } finally {
@@ -7269,7 +7269,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
       const reserve = {
         slot: "opencode[0]",
-        provider: "opencode",
+        platform: "opencode",
         index: 0,
         model: "r/m",
         effort: "low",
@@ -7287,7 +7287,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           validate,
           quota,
           sessionRoot: f.session,
-          nativeFirstProviders: [],
+          nativeFirstPlatforms: [],
         },
         f.deps
       );
@@ -7324,7 +7324,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           state: "native",
           promptPath,
           replyPath,
-          provider: "opencode",
+          platform: "opencode",
           attempt: "opencode[0]#legacy1",
           cwd: f.session,
           model: "prov/legacy",
@@ -7336,7 +7336,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       const slots = [
         {
           slot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           index: 0,
           model: "prov/legacy",
           effort: "medium",
@@ -7365,7 +7365,7 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
 // Launch row of the continued slot: `startMs` undefined is an unlaunched row.
 const interruptedRow = (startMs: number | undefined): Invocation => ({
-  provider: "opencode",
+  platform: "opencode",
   model: "good",
   mode: "cli",
   effort: null,
@@ -7396,7 +7396,7 @@ const seedResumeState = (
     path.join(logs, "opencode[0].state.json"),
     JSON.stringify({
       physicalSlot: "opencode[0]",
-      provider: "opencode",
+      platform: "opencode",
       model: "good",
       position: { model: 0, mode: 0 },
       pending: "stall",
@@ -7686,7 +7686,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       path.join(logs, "opencode[0].state.json"),
       JSON.stringify({
         physicalSlot: "opencode[0]",
-        provider: "opencode",
+        platform: "opencode",
         model: "good",
         position: { model: 1, mode: 0 },
         pending: "stall",
@@ -7749,7 +7749,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       path.join(throwLogs, "opencode[0].state.json"),
       JSON.stringify({
         physicalSlot: "opencode[0]",
-        provider: "opencode",
+        platform: "opencode",
         model: "good",
         position: { model: 1, mode: 0 },
         pending: "stall",
@@ -7832,7 +7832,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           statePath,
           JSON.stringify({
             physicalSlot: "opencode[0]",
-            provider: "opencode",
+            platform: "opencode",
             model: "second",
             position: { model: 1, mode: 0 },
             pending: "stall",
@@ -7842,7 +7842,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           })
         );
         const calls: { model: string | null; resume: string | null }[] = [];
-        f.deps.delegate = async (_provider, req) => {
+        f.deps.delegate = async (_platform, req) => {
           await Promise.resolve();
           calls.push({ model: req.model, resume: req.resume });
 
@@ -7898,7 +7898,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         path.join(logs, "opencode[0].state.json"),
         JSON.stringify({
           physicalSlot: "other[0]",
-          provider: "opencode",
+          platform: "opencode",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -7950,24 +7950,24 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
     }
   }
 
-  for (const provider of ["claude", "agy"] as const) {
+  for (const platform of ["claude", "agy"] as const) {
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const f = sessionFixture({ memory: true });
 
     try {
-      const dir = path.join(f.session, `${provider}-exit-only`);
+      const dir = path.join(f.session, `${platform}-exit-only`);
       const logs = path.join(dir, "logs");
 
       fs.mkdirSync(logs, { recursive: true });
 
-      const statePath = path.join(logs, `${provider}[0].state.json`);
-      const logPath = path.join(logs, `${provider}[0].log`);
+      const statePath = path.join(logs, `${platform}[0].state.json`);
+      const logPath = path.join(logs, `${platform}[0].log`);
 
       fs.writeFileSync(
         statePath,
         JSON.stringify({
-          physicalSlot: `${provider}[0]`,
-          provider,
+          physicalSlot: `${platform}[0]`,
+          platform,
           model: "second",
           position: { model: 1, mode: 0 },
           pending: "stall",
@@ -7978,7 +7978,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       );
       fs.writeFileSync(logPath, "partial output without the exit envelope");
       const calls: { model: string | null; resume: string | null }[] = [];
-      f.deps.delegate = async (_provider, req) => {
+      f.deps.delegate = async (_platform, req) => {
         await Promise.resolve();
         calls.push({ model: req.model, resume: req.resume });
 
@@ -7997,7 +7997,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       await fanOut(
         {
           dir,
-          slots: [slot(provider, ["first", "second"])],
+          slots: [slot(platform, ["first", "second"])],
           prompt: "question",
           validate,
           quota,
@@ -8007,7 +8007,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       assert.deepEqual(
         calls,
         [{ model: "first", resume: null }],
-        `${provider} does not recover an ID from partial exit-only output`
+        `${platform} does not recover an ID from partial exit-only output`
       );
       assert.equal(
         // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
@@ -8099,7 +8099,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       }) as typeof fs.renameSync);
 
       const usageRow = {
-        provider: "codex" as const,
+        platform: "codex" as const,
         model: "good",
         mode: "cli" as const,
         effort: null,
@@ -8114,9 +8114,9 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
         },
       };
 
-      for (const provider of ["opencode", "codex"] as const) {
-        const dir = path.join(f.session, `checkpoint-${provider}`);
-        const log = path.join(dir, "logs", `${provider}[0].log`);
+      for (const platform of ["opencode", "codex"] as const) {
+        const dir = path.join(f.session, `checkpoint-${platform}`);
+        const log = path.join(dir, "logs", `${platform}[0].log`);
         const state = log.replace(/\.log$/u, ".state.json");
 
         let first = true;
@@ -8129,7 +8129,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             fs.writeFileSync(req.logPath, "leftover");
             failPath = state;
 
-            if (provider === "opencode") {
+            if (platform === "opencode") {
               req.onResume?.("ses_abc", 1);
             } else {
               req.onInvocation?.(usageRow);
@@ -8138,10 +8138,10 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             throw new Error("interrupted");
           }
 
-          assert.equal(req.resume, null, provider);
+          assert.equal(req.resume, null, platform);
 
-          if (provider === "codex") {
-            assert.equal(req.priorUsage, undefined, provider);
+          if (platform === "codex") {
+            assert.equal(req.priorUsage, undefined, platform);
           }
 
           return {
@@ -8157,7 +8157,7 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
 
         const input = {
           dir,
-          slots: [slot(provider)],
+          slots: [slot(platform)],
           prompt: "question",
           validate,
           quota,
@@ -8190,7 +8190,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         path.join(logs, "opencode[0].state.json"),
         JSON.stringify({
           physicalSlot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8200,7 +8200,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         })
       );
       fs.writeFileSync(path.join(logs, "opencode[0].log"), "old log");
-      f.deps.delegate = async (_provider, req) => {
+      f.deps.delegate = async (_platform, req) => {
         await Promise.resolve();
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
@@ -8237,7 +8237,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         path.join(spentLogs, "opencode[0].state.json"),
         JSON.stringify({
           physicalSlot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8300,7 +8300,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         path.join(logs, "opencode[0].state.json"),
         JSON.stringify({
           physicalSlot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "report",
@@ -8509,7 +8509,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
         path.join(logs, "codex[0].state.json"),
         JSON.stringify({
           physicalSlot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8523,7 +8523,7 @@ test("saved session usage: new-layer record resumes without counting saved sessi
       );
 
       const row1 = {
-        provider: "codex" as const,
+        platform: "codex" as const,
         model: "good",
         mode: "cli" as const,
         effort: null,
@@ -8609,7 +8609,7 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
         name: "pre-change-provenance",
         state: {
           physicalSlot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8630,7 +8630,7 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
         name: "codex-includes-cache",
         state: {
           physicalSlot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8651,7 +8651,7 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
         name: "missing-baseline-with-counters",
         state: {
           physicalSlot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8671,7 +8671,7 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
         name: "missing-baseline-without-counters",
         state: {
           physicalSlot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "good",
           position: { model: 0, mode: 0 },
           pending: "stall",
@@ -8741,7 +8741,7 @@ test("saved session usage: usageBaseline none resumes without restart and passes
       statePath,
       JSON.stringify({
         physicalSlot: "codex[0]",
-        provider: "codex",
+        platform: "codex",
         model: "good",
         position: { model: 0, mode: 0 },
         pending: "stall",
@@ -8773,7 +8773,7 @@ test("saved session usage: usageBaseline none resumes without restart and passes
           },
           invocations: [
             {
-              provider: "codex",
+              platform: "codex",
               model: "good",
               mode: "cli",
               effort: null,
@@ -8839,9 +8839,9 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
         ? { ok: true, text }
         : { ok: false, cls: "no-report", reason };
 
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
 
       if (f.launches.length === 1) {
         return {
@@ -8853,7 +8853,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
           },
           invocations: [
             {
-              provider,
+              platform,
               model: request.model,
               mode,
               effort: null,
@@ -8861,7 +8861,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
               outcome: "ok",
             },
             {
-              provider,
+              platform,
               model: request.model,
               mode,
               effort: null,
@@ -8938,7 +8938,7 @@ test("empty-output breaker routes a voice straight to reserve after two consecut
     assert.equal(routed.text, "reserve answer");
     assert.equal(routed.responder?.slot, "copilot[0]");
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["copilot"]
     );
   } finally {
@@ -8980,7 +8980,7 @@ test("empty-output breaker opens a voice whose open alias follows a healthy one"
     assert.ok(routed.state === "done");
     assert.equal(routed.text, "reserve answer");
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["copilot"]
     );
   } finally {
@@ -9120,9 +9120,9 @@ const deadRows = (f: Fixture, slotId: string) => {
     .map((row) => `${row.kind}:${row.round}:${row.cls ?? row.reason}`);
 };
 
-const launched = (f: Fixture, provider: string) =>
+const launched = (f: Fixture, platform: string) =>
   f.launches
-    .filter((launch) => launch.provider === provider)
+    .filter((launch) => launch.platform === platform)
     .map((launch) => launch.request.model);
 
 const deadCliDirectory = (f: Fixture) =>
@@ -9148,7 +9148,7 @@ test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () 
     assert.ok(routed.state === "done");
     assert.equal(routed.responder?.slot, "copilot[0]");
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["copilot"]
     );
     assert.deepEqual(deadRows(f, "codex[0]"), [
@@ -9210,7 +9210,7 @@ test("dead-CLI breaker resets on a mixed cascade after a prior failure", async (
       ...quota,
       decisions: [
         {
-          key: { provider: "codex", model: "b", mode: "cli" },
+          key: { platform: "codex", model: "b", mode: "cli" },
           generation: null,
           skipped: true,
           reason: "quota-cooldown" as const,
@@ -9291,7 +9291,7 @@ const seedResumedOpencode = (f: Fixture, name: string) => {
     path.join(logs, "opencode[0].state.json"),
     JSON.stringify({
       physicalSlot: "opencode[0]",
-      provider: "opencode",
+      platform: "opencode",
       model: "b",
       position: { model: 1, mode: 0 },
       pending: "stall",
@@ -9599,7 +9599,7 @@ test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-leve
 
       const input = {
         sessionRoot: f.session,
-        nativeFirstProviders: ["codex"],
+        nativeFirstPlatforms: ["codex"],
       };
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -9688,7 +9688,7 @@ test("mixed native and cli recovery replays a saved failure once across repeated
       validate,
       quota,
       sessionRoot: f.session,
-      nativeFirstProviders: ["claude"],
+      nativeFirstPlatforms: ["claude"],
     };
 
     const first = await fanOut(input, f.deps);
@@ -9776,9 +9776,9 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
     try {
       const texts = ["Draft one", "FINAL"];
 
-      f.deps.delegate = async (provider, request, mode) => {
+      f.deps.delegate = async (platform, request, mode) => {
         await Promise.resolve();
-        f.launches.push({ provider, request, mode });
+        f.launches.push({ platform, request, mode });
         const index = f.launches.length - 1;
         fs.appendFileSync(request.logPath, `launch ${index + 1}\n`);
 
@@ -9834,7 +9834,7 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
         path.join(logs, "opencode[0].state.json"),
         JSON.stringify({
           physicalSlot: "opencode[0]",
-          provider: "opencode",
+          platform: "opencode",
           model: "good",
           position: { model: 0, mode: 0 },
           pending,
@@ -9843,9 +9843,9 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           sessionId: "ses_abc",
         })
       );
-      f.deps.delegate = async (provider, request, mode) => {
+      f.deps.delegate = async (platform, request, mode) => {
         await Promise.resolve();
-        f.launches.push({ provider, request, mode });
+        f.launches.push({ platform, request, mode });
 
         return {
           outcome: {

@@ -60,7 +60,7 @@ export const runNativeWave = async (
   ports: {
     dir: string;
     targets: readonly RosterSlot[];
-    nativeFirstProviders: readonly string[];
+    nativeFirstPlatforms: readonly string[];
     nativeFailures: readonly NativeFailure[];
     files: Pick<
       ReturnType<typeof slotFiles>,
@@ -81,7 +81,7 @@ export const runNativeWave = async (
   const {
     dir,
     targets,
-    nativeFirstProviders,
+    nativeFirstPlatforms,
     nativeFailures,
     files: {
       basePathOf,
@@ -117,7 +117,7 @@ export const runNativeWave = async (
 
   // Native wave: launch, CLI wave, consume.
   const isFirst = (slot: RosterSlot) =>
-    isNativeFirstSlot(slot, nativeFirstProviders);
+    isNativeFirstSlot(slot, nativeFirstPlatforms);
 
   const notifyUnmatchedReports = (
     matchedReportAttempts: ReadonlySet<string>
@@ -239,7 +239,7 @@ export const runNativeWave = async (
           !(existing as { cliFallback?: true }).cliFallback
         ) {
           // A host change can make the logical slot native-first while the
-          // saved attempt belongs to another provider: check the physical
+          // saved attempt belongs to another platform: check the physical
           // route before replaying, or the old-host attempt stays pending.
           if (!routeForNative(existing).routeOk) {
             deferUnroutable(slot, existing);
@@ -275,7 +275,7 @@ export const runNativeWave = async (
     // Targets that are neither native-only nor native-first are normally
     // unsaved on launch. A host change can still leave them with a saved
     // outcome: replay done and failed saves, and route a pending reserve by
-    // its physical provider like the first-slot branch above, so no saved
+    // its physical platform like the first-slot branch above, so no saved
     // voice is omitted while a matching failure report is retained.
     for (const slot of targets) {
       if (isOnly(slot) || isFirst(slot)) {
@@ -615,7 +615,7 @@ export const runNativeWave = async (
 
     // Reports match any saved physical native attempt, not only first slots:
     // a reserve substitute saved under a non-first target falls back with its
-    // physical reserve provider under the logical slot and no second reserve,
+    // physical reserve platform under the logical slot and no second reserve,
     // and a reported attempt is never returned as pending.
     for (const slot of targets) {
       if (isOnly(slot)) {
@@ -863,7 +863,7 @@ export const runNativeWave = async (
           const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
           const { isBlocked, raw } = parseBlockedReply(text);
 
-          if (isBlocked && isCurrentHost(nativeSaved.provider)) {
+          if (isBlocked && isCurrentHost(nativeSaved.platform)) {
             // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
             const outcome = await settleHostBlocked(
               slot,
@@ -970,7 +970,7 @@ export const runNativeWave = async (
         }
 
         // Route false takes fallback even with reply present. Resolve the
-        // physical provider with the same gate as the CLI-only and wave
+        // physical platform with the same gate as the CLI-only and wave
         // paths: a host-platform reserve saved under any logical slot stays
         // route-ok while native-first or native-only from the current host,
         // so its reply consumes.
@@ -981,7 +981,7 @@ export const runNativeWave = async (
           continue;
         }
 
-        // Classify by the physical provider: a wave-minted native-only
+        // Classify by the physical platform: a wave-minted native-only
         // reserve answers the native-only way, so a BLOCKED or invalid reply
         // file stays pending-native and never falls back to a refusal.
         const nativeOnlyPhysical =
@@ -992,7 +992,7 @@ export const runNativeWave = async (
           const { isBlocked, raw } = parseBlockedReply(text);
 
           if (isBlocked) {
-            if (isCurrentHost(nativeSaved.provider)) {
+            if (isCurrentHost(nativeSaved.platform)) {
               // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
               const outcome = await settleHostBlocked(
                 slot,
@@ -1113,7 +1113,7 @@ export const runNativeWave = async (
             checked.blocked
               ? [
                   {
-                    provider: nativeSaved.provider,
+                    platform: nativeSaved.platform,
                     model: firstModelOf({
                       // SAFETY: nativeSaved is a native outcome parameter; the assertion only reads its optional model field.
                       model: (
@@ -1199,7 +1199,7 @@ export const runNativeWave = async (
             fs.writeFileSync(baseFile, baseTextOf(slot), { mode: 0o600 });
             let retryOutcome: SlotOutcome;
 
-            if (isCurrentHost(slot.provider)) {
+            if (isCurrentHost(slot.platform)) {
               retryOutcome =
                 savedFailed?.state === "failed"
                   ? savedFailed

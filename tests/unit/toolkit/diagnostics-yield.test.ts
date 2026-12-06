@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
-import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
+import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
@@ -27,11 +27,11 @@ const writeJson = (file: string, value: unknown) => {
 
 const rosterSlot = (
   slot: string,
-  provider: string,
+  platform: string,
   options: { native?: boolean; reserve?: boolean; model?: string } = {}
 ) => ({
   slot,
-  provider,
+  platform,
   index: 0,
   native: options.native ?? false,
   reserve: options.reserve ?? false,
@@ -107,7 +107,7 @@ const attempt = (
   subject: string,
   input: {
     slot: string;
-    provider: string;
+    platform: string;
     model: string;
     attempt?: number;
     targetSlot?: string;
@@ -119,7 +119,7 @@ const attempt = (
   phase: "plan-review",
   subject,
   attempt: input.attempt ?? 1,
-  provider: input.provider,
+  platform: input.platform,
   model: input.model,
   mode: "cli",
   surface: "cli",
@@ -246,7 +246,7 @@ test("review yield renders per slot outcomes", () => {
           text: "ok",
           responder: {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "model-a",
             native: false,
           },
@@ -257,7 +257,7 @@ test("review yield renders per slot outcomes", () => {
           text: "ok",
           responder: {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-b",
             native: false,
           },
@@ -269,7 +269,7 @@ test("review yield renders per slot outcomes", () => {
           text: "ok",
           responder: {
             slot: "native[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-a",
             native: true,
           },
@@ -290,17 +290,17 @@ test("review yield renders per slot outcomes", () => {
     captureRuns(f.session, [
       attempt(subject, {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: "model-a",
         tokens: 1000,
       }),
       attempt(subject, {
         slot: "codex[0]",
-        provider: "codex",
+        platform: "codex",
         model: "model-b",
         tokens: 500,
       }),
-      attempt(subject, { slot: "agy[0]", provider: "agy", model: "model-c" }),
+      attempt(subject, { slot: "agy[0]", platform: "agy", model: "model-c" }),
     ]);
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
@@ -320,16 +320,16 @@ test("review yield renders per slot outcomes", () => {
 
     const facts = sessionFacts(f.session, fold, "complete");
 
-    const row = (provider: string, kind = "provider") =>
+    const row = (platform: string, kind = "platform") =>
       defined(
         defined(facts.slotYield).find(
-          (value) => value.provider === provider && value.kind === kind
+          (value) => value.platform === platform && value.kind === kind
         )
       );
 
     assert.deepEqual(row("claude"), {
-      kind: "provider",
-      provider: "claude",
+      kind: "platform",
+      platform: "claude",
       model: "model-a",
       raised: { MUST: 2, SHOULD: 2, CONSIDER: 0 },
       accepted: 2,
@@ -342,7 +342,7 @@ test("review yield renders per slot outcomes", () => {
       launched: 1,
       attempts: [
         {
-          provider: "claude",
+          platform: "claude",
           model: "model-a",
           effort: null,
           usage: { input: 1000, output: 0 },
@@ -350,8 +350,8 @@ test("review yield renders per slot outcomes", () => {
       ],
     });
     assert.deepEqual(row("codex"), {
-      kind: "provider",
-      provider: "codex",
+      kind: "platform",
+      platform: "codex",
       model: "model-b",
       raised: { MUST: 1, SHOULD: 1, CONSIDER: 1 },
       accepted: 1,
@@ -364,7 +364,7 @@ test("review yield renders per slot outcomes", () => {
       launched: 1,
       attempts: [
         {
-          provider: "codex",
+          platform: "codex",
           model: "model-b",
           effort: null,
           usage: { input: 500, output: 0 },
@@ -372,8 +372,8 @@ test("review yield renders per slot outcomes", () => {
       ],
     });
     assert.deepEqual(row("agy"), {
-      kind: "provider",
-      provider: "agy",
+      kind: "platform",
+      platform: "agy",
       model: "model-c",
       raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
       accepted: 0,
@@ -383,11 +383,11 @@ test("review yield renders per slot outcomes", () => {
       unruled: 0,
       measured: 0,
       launched: 1,
-      attempts: [{ provider: "agy", model: "model-c", effort: null }],
+      attempts: [{ platform: "agy", model: "model-c", effort: null }],
     });
     assert.deepEqual(row("codex", "native"), {
       kind: "native",
-      provider: "codex",
+      platform: "codex",
       model: null,
       raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
       accepted: 1,
@@ -400,7 +400,7 @@ test("review yield renders per slot outcomes", () => {
     });
     assert.deepEqual(row("tool", "tool"), {
       kind: "tool",
-      provider: "tool",
+      platform: "tool",
       model: null,
       raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
       accepted: 1,
@@ -459,7 +459,7 @@ test("unconfigured native responder renders unavailable instead of the roster mo
           text: "ok",
           responder: {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: null,
             native: true,
           },
@@ -472,7 +472,7 @@ test("unconfigured native responder renders unavailable instead of the roster mo
     const row = facts.invocations.find((i) => i.slot === "codex[0]");
     assert.ok(row, "the native invocation is reported");
     assert.equal(row?.surface, "native");
-    assert.equal(row?.provider, "codex");
+    assert.equal(row?.platform, "codex");
     assert.equal(
       row?.model,
       "unavailable",
@@ -507,7 +507,7 @@ test("review yield counts every reserve alias attempt", () => {
           text: "ok",
           responder: {
             slot: "copilot[0]",
-            provider: "copilot",
+            platform: "copilot",
             model: "model-r",
             native: false,
           },
@@ -518,7 +518,7 @@ test("review yield counts every reserve alias attempt", () => {
           text: "ok",
           responder: {
             slot: "copilot[0]",
-            provider: "copilot",
+            platform: "copilot",
             model: "model-r",
             native: false,
           },
@@ -533,14 +533,14 @@ test("review yield counts every reserve alias attempt", () => {
     captureRuns(f.session, [
       attempt(subject, {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: "model-a",
         outcome: "auth",
         tokens: 100,
       }),
       attempt(subject, {
         slot: "copilot[0]",
-        provider: "copilot",
+        platform: "copilot",
         model: "model-r",
         targetSlot: "claude[0]",
         attempt: 2,
@@ -548,7 +548,7 @@ test("review yield counts every reserve alias attempt", () => {
       }),
       attempt(subject, {
         slot: "copilot[0]",
-        provider: "copilot",
+        platform: "copilot",
         model: "model-r",
         targetSlot: "claude[0]",
         attempt: 3,
@@ -556,7 +556,7 @@ test("review yield counts every reserve alias attempt", () => {
       }),
       attempt(subject, {
         slot: "copilot[0]",
-        provider: "copilot",
+        platform: "copilot",
         model: "model-r",
         targetSlot: "codex[0]",
         attempt: 1,
@@ -577,8 +577,8 @@ test("review yield counts every reserve alias attempt", () => {
     const facts = sessionFacts(f.session, fold, "complete");
     assert.deepEqual(facts.slotYield, [
       {
-        kind: "provider",
-        provider: "copilot",
+        kind: "platform",
+        platform: "copilot",
         model: "model-r",
         raised: { MUST: 2, SHOULD: 0, CONSIDER: 0 },
         accepted: 2,
@@ -591,25 +591,25 @@ test("review yield counts every reserve alias attempt", () => {
         launched: 4,
         attempts: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "model-a",
             effort: null,
             usage: { input: 100, output: 0 },
           },
           {
-            provider: "copilot",
+            platform: "copilot",
             model: "model-r",
             effort: null,
             usage: { input: 300, output: 0 },
           },
           {
-            provider: "copilot",
+            platform: "copilot",
             model: "model-r",
             effort: null,
             usage: { input: 300, output: 0 },
           },
           {
-            provider: "copilot",
+            platform: "copilot",
             model: "model-r",
             effort: null,
             usage: { input: 200, output: 0 },
@@ -647,7 +647,7 @@ test("review yield credits the last attempted responder across captures", () => 
       invocations: [
         attempt(subject, {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "model-a",
           attempt: 1,
           outcome: "auth",
@@ -655,7 +655,7 @@ test("review yield credits the last attempted responder across captures", () => 
         }),
         attempt(subject, {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "model-b",
           attempt: 2,
           outcome: "timeout",
@@ -670,7 +670,7 @@ test("review yield credits the last attempted responder across captures", () => 
       invocations: [
         attempt(subject, {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "model-a",
           attempt: 1,
           outcome: "timeout",
@@ -687,8 +687,8 @@ test("review yield credits the last attempted responder across captures", () => 
 
     assert.deepEqual(facts.slotYield, [
       {
-        kind: "provider",
-        provider: "claude",
+        kind: "platform",
+        platform: "claude",
         model: "model-a",
         raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         accepted: 0,
@@ -701,19 +701,19 @@ test("review yield credits the last attempted responder across captures", () => 
         launched: 3,
         attempts: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "model-a",
             effort: null,
             usage: { input: 100, output: 0 },
           },
           {
-            provider: "claude",
+            platform: "claude",
             model: "model-b",
             effort: null,
             usage: { input: 200, output: 0 },
           },
           {
-            provider: "claude",
+            platform: "claude",
             model: "model-a",
             effort: null,
             usage: { input: 300, output: 0 },
@@ -748,7 +748,7 @@ test("review yield responder change across rounds", () => {
           text: "ok",
           responder: {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "model-a",
             native: false,
           },
@@ -768,7 +768,7 @@ test("review yield responder change across rounds", () => {
           text: "ok",
           responder: {
             slot: "claude[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-b",
             native: false,
           },
@@ -783,20 +783,20 @@ test("review yield responder change across rounds", () => {
     captureRuns(f.session, [
       attempt(roundSubject(f.session, review, 1, 1), {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: "model-a",
         tokens: 900,
       }),
       attempt(roundSubject(f.session, review, 1, 2), {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: "model-a",
         attempt: 2,
         tokens: 100,
       }),
       attempt(roundSubject(f.session, review, 2), {
         slot: "claude[0]",
-        provider: "codex",
+        platform: "codex",
         model: "model-b",
         tokens: 200,
       }),
@@ -816,7 +816,7 @@ test("review yield responder change across rounds", () => {
     assert.deepEqual(
       facts.slotYield
         ?.map((row) => [
-          row.provider,
+          row.platform,
           row.model,
           row.tokens,
           row.accepted,
@@ -856,7 +856,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
       {
         phase: "plan-review",
         attempt: 1,
-        provider: "codex",
+        platform: "codex",
         model: "gpt",
         effort: "low",
         mode: "cli",
@@ -868,7 +868,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
       {
         phase: "plan-review",
         attempt: 2,
-        provider: "codex",
+        platform: "codex",
         model: "gpt",
         effort: "high",
         mode: "cli",
@@ -880,7 +880,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
       {
         phase: "plan-review",
         attempt: 3,
-        provider: "copilot",
+        platform: "copilot",
         model: "auto",
         effort: "high",
         mode: "cli",
@@ -892,7 +892,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
       {
         phase: "plan-review",
         attempt: 4,
-        provider: "claude",
+        platform: "claude",
         model: "m",
         effort: "high",
         mode: "cli",
@@ -919,11 +919,11 @@ test("token table groups by effort and persists reasoning tokens", () => {
     );
 
     assert.deepEqual(
-      facts.invocations.find((i) => i.provider === "copilot")?.coverage,
+      facts.invocations.find((i) => i.platform === "copilot")?.coverage,
       ["no usage"]
     );
     assert.deepEqual(
-      facts.invocations.find((i) => i.provider === "claude")?.usage,
+      facts.invocations.find((i) => i.platform === "claude")?.usage,
       {
         input: 100,
         output: 10,
@@ -990,7 +990,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
         },
         invocations: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "aggregate",
             effort: "high",
             mode: "cli",
@@ -1067,7 +1067,7 @@ test("origin: a nonzero fix-induced count renders the column", () => {
           text: "ok",
           responder: {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "model-a",
             native: false,
           },
@@ -1082,7 +1082,7 @@ test("origin: a nonzero fix-induced count renders the column", () => {
     captureRuns(f.session, [
       attempt(roundSubject(f.session, review, 2), {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: "model-a",
         tokens: 100,
       }),
@@ -1091,13 +1091,13 @@ test("origin: a nonzero fix-induced count renders the column", () => {
     const fold = { records: [], lastSeq: 0, torn: null } as Fold;
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(
-      facts.slotYield?.find((row) => row.provider === "claude")?.fixInduced,
+      facts.slotYield?.find((row) => row.platform === "claude")?.fixInduced,
       2
     );
     const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
     assert.match(
       report,
-      /^\| Provider \| Model \| M\/S\/C \| Fix-induced \| Accepted /mu
+      /^\| Platform \| Model \| M\/S\/C \| Fix-induced \| Accepted /mu
     );
     assert.match(
       report,
@@ -1126,7 +1126,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
           slot: "opencode[0]",
           state: "done",
           text: "ok",
-          responder: { provider: "opencode", model: configured, native: false },
+          responder: { platform: "opencode", model: configured, native: false },
         },
       ],
       findings: [finding("F1", { sources: ["opencode[0]"] })],
@@ -1134,7 +1134,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
 
     const raw = attempt(subject, {
       slot: "opencode[0]",
-      provider: "opencode",
+      platform: "opencode",
       model: configured,
       tokens: 1_000_000,
     });
@@ -1190,7 +1190,7 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     const { text } = renderDiagnostics([facts], pricer);
     assert.match(
       text,
-      /^\| CLI delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| — \| n\/a \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
+      /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 2,000,025 \| — \| — \| n\/a \| — \| — \| 2 session, 1 stdout fallback, transcript unavailable, 1 observed unit unpriced \|$/mu
     );
     const yieldRows = defined(text.split("### Responder yield")[1]);
     assert.match(
@@ -1212,7 +1212,7 @@ test("count value: a tool row prints n/a for Model, Cost and Cost / accepted and
       slotYield: [
         {
           kind: "tool",
-          provider: "tool",
+          platform: "tool",
           model: null,
           raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
           accepted: 1,
@@ -1256,8 +1256,8 @@ test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cell
         reviews: [],
         slotYield: [
           {
-            kind: "provider",
-            provider: "claude",
+            kind: "platform",
+            platform: "claude",
             model: "alpha",
             raised: { MUST: 2, SHOULD: 0, CONSIDER: 0 },
             accepted: 2,
@@ -1270,17 +1270,17 @@ test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cell
             launched: 2,
             attempts: [
               {
-                provider: "claude",
+                platform: "claude",
                 model: "alpha",
                 effort: "high",
                 usage: { input: 1_000_000, output: 0 },
               },
-              { provider: "claude", model: "alpha", effort: "high" },
+              { platform: "claude", model: "alpha", effort: "high" },
             ],
           },
           {
-            kind: "provider",
-            provider: "codex",
+            kind: "platform",
+            platform: "codex",
             model: "alpha",
             raised: { MUST: 0, SHOULD: 1, CONSIDER: 0 },
             accepted: 0,
@@ -1293,7 +1293,7 @@ test("review yield renders Cost, Cost / accepted, Cost notes and 0 accepted cell
             launched: 1,
             attempts: [
               {
-                provider: "codex",
+                platform: "codex",
                 model: "alpha",
                 effort: "low",
                 usage: { input: 1_000_000, output: 0 },

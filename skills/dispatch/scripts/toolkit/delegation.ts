@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ProviderKey } from "../lib/platform.ts";
+import type { PlatformKey } from "../lib/platform.ts";
 import { ToolError } from "./output.ts";
 import { fillSlots } from "./template-blocks.ts";
 
@@ -13,8 +13,8 @@ export interface DelegationInput {
   skillRoot: string;
   role: DelegationRole;
   /** The orchestrator host; null renders the template blocks without host-file blocks. */
-  platform: ProviderKey | null;
-  osPlatform: NodeJS.Platform;
+  platform: PlatformKey | null;
+  hostOs: NodeJS.Platform;
   diagnostics: boolean;
   /** The host's utility entry; the host role ignores it. */
   utility: { launchAs: string } | null;
@@ -97,7 +97,7 @@ const sourceSection = (
 
 /** The role- and platform-filtered delegation rules: template blocks, then host, Windows (win32) and diagnostics (host and child orchestrator) sections. */
 export const renderDelegation = (input: DelegationInput) => {
-  const { skillRoot, role, platform, osPlatform, diagnostics, utility } = input;
+  const { skillRoot, role, platform, hostOs, diagnostics, utility } = input;
 
   if (!isRole(role)) {
     throw new ToolError(
@@ -131,7 +131,7 @@ export const renderDelegation = (input: DelegationInput) => {
     ...(platform === null
       ? []
       : [sourceSection(path.join(hosts, `${platform}.md`), role, hosts)]),
-    ...(osPlatform === "win32"
+    ...(hostOs === "win32"
       ? [sourceSection(path.join(hosts, "windows.md"), role, hosts)]
       : []),
     ...(diagnostics && (role === "host" || role === "child-orchestrator")

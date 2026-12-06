@@ -210,7 +210,7 @@ const reviewRun = (subject: string) => ({
   phase: "review-run-plan",
   subject,
   attempt: 1,
-  provider: "claude",
+  platform: "claude",
   model: "m",
   surface: "cli",
   launched: true,
@@ -719,7 +719,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
 
     const delegate = {
       ...reviewRun("valid-subject"),
-      provider: "opencode",
+      platform: "opencode",
       model: "route/m",
     };
 
@@ -748,7 +748,7 @@ test("Matched comparisons disclose cost scope and basis", async () => {
               },
               invocations: [
                 {
-                  provider: "opencode",
+                  platform: "opencode",
                   model: "route/m",
                   effort: null,
                   mode: "cli",
@@ -930,7 +930,7 @@ test("a priced delegate unit with transcript-unavailable coverage marks cost par
         {
           phase: "delegate-run",
           attempt: 1,
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           surface: "cli",

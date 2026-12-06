@@ -8,20 +8,20 @@ import type {
   OpencodeRead,
   OpencodeReadOptions,
 } from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
-import { resolveEffectiveOpencodeLaunch } from "../../../skills/dispatch/scripts/providers/opencode-runtime.ts";
+import { resolveEffectiveOpencodeLaunch } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import {
   opencode,
   prepareOpencode,
   PROXY_TRAP,
-} from "../../../skills/dispatch/scripts/providers/opencode.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
+} from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   LaunchRequest,
   Launch,
   ProcessResult,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 // eslint-disable-next-line typescript/newline-after-import -- intentional test pattern.
 import { defined } from "../../helpers/guards.ts";
@@ -33,7 +33,7 @@ const EMPTY_TOKENS: JsonObject = {
   cache: { read: 0, write: 0 },
 };
 
-const platform = {
+const osEnv = {
   os: "darwin",
   arch: "arm64",
   wsl: false,
@@ -65,7 +65,7 @@ const launchReq = (over: Partial<LaunchRequest> = {}) => ({
   prompt: "P",
   briefFile: null,
   schemaText: null,
-  platform,
+  osEnv,
   ...over,
 });
 
@@ -104,7 +104,7 @@ test("OpenCode bubblewrapped launch keeps private server invocation", async () =
   const bubblewrapped = opencode.argv(
     launchReq({
       sandbox: true,
-      platform: { ...platform, os: "linux", bubblewrap: true },
+      osEnv: { ...osEnv, os: "linux", bubblewrap: true },
     }),
     "cli"
   ).argv;
@@ -143,7 +143,7 @@ const ports = (results: ProcessResult[], prepare?: RunnerPorts["prepare"]) => {
       readPrefix: () => "",
     },
     env: { HTTP_PROXY: "http://corp:8080", OPENAI_API_KEY: "sk-x" },
-    platform,
+    osEnv,
     binary: "opencode",
     nonce: () => "n",
   };
@@ -736,7 +736,7 @@ const readResult = (
 
 const sessionContext = (read: UsageReader) => ({
   mode: "cli" as const,
-  platform,
+  osEnv,
   env: {},
   launchStartMs: 100,
   launchEndMs: 200,

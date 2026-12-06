@@ -1,4 +1,4 @@
-import type { OsId, PlatformEnv } from "../lib/platform.ts";
+import type { OsEnv, OsId } from "../lib/platform.ts";
 
 // cmd.exe's own command-line ceiling (8191 chars) sits far below CreateProcess's 32767.
 const BATCH_LAUNCHER_ARG_BYTE_LIMIT = 8000;
@@ -121,7 +121,7 @@ export const isBatchLauncher = (os: string, binary: string) =>
 /** Whether the prompt must spill: over the argv ceiling, unsafe for a Windows command shim, or too large for a batch launcher. */
 export const mustSpill = (
   prompt: string,
-  env: PlatformEnv,
+  env: OsEnv,
   binary: string,
   reservedBytes = 0
 ) => {

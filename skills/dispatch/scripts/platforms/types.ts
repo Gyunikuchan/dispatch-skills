@@ -1,8 +1,8 @@
-// Provider contracts (spec §6.1–§6.3). Specs are declarative data plus pure `argv`/`parse`; the runner owns I/O
+// Platform contracts (spec §6.1–§6.3). Specs are declarative data plus pure `argv`/`parse`; the runner owns I/O
 // through `ProcessPort` (core `SpawnPort` is buffered and cannot stream, cap, or kill a tree).
 
 import type { readOpencodeMessages } from "../lib/opencode-db.ts";
-import type { PlatformEnv, ProviderKey } from "../lib/platform.ts";
+import type { OsEnv, PlatformKey } from "../lib/platform.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
 import type {
   CoverageReason,
@@ -13,9 +13,9 @@ import type {
 } from "../lib/usage/rows.ts";
 import type { FailureClass } from "../toolkit/types.ts";
 
-export type { PlatformEnv } from "../lib/platform.ts";
+export type { OsEnv } from "../lib/platform.ts";
 
-export type ProviderId = ProviderKey;
+export type PlatformId = PlatformKey;
 
 export type ModeId = "cli" | "desktop" | "vscode";
 
@@ -23,7 +23,7 @@ export const MODE_IDS: readonly ModeId[] = ["cli", "desktop", "vscode"];
 
 interface ModeSpec {
   id: ModeId;
-  candidates: (env: PlatformEnv) => readonly string[];
+  candidates: (env: OsEnv) => readonly string[];
 }
 
 export type UsageBaseline = "cumulative" | "none";
@@ -70,7 +70,7 @@ export interface DelegateRequest {
   briefPath: string;
   /** Per-slot spill file a fresh initial launch writes instead of `briefPath`, so Turn 1 stays identical across rounds. */
   stableBriefPath?: string;
-  /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default provider. */
+  /** OpenCode endpoint base URL (e.g. `http://127.0.0.1:1234/v1`); null for a remote or default model provider. */
   endpoint?: string | null;
   configSelectors?: Readonly<Record<string, string>>;
 }
@@ -82,7 +82,7 @@ export type LaunchRequest = DelegateRequest & {
   prompt: string;
   briefFile: string | null;
   schemaText: string | null;
-  platform: PlatformEnv;
+  osEnv: OsEnv;
   /** Pre-assigned session id for a fresh launch; only emitted when the spec presets sessions. */
   sessionPreset?: string | null;
 };
@@ -138,7 +138,7 @@ export interface LifecycleStep {
 
 /** One launch attempt, journaled on the slot row; `outcome` is `ok` or a failure class (`launch-failed` when the launch threw). */
 export interface Invocation {
-  provider: ProviderId;
+  platform: PlatformId;
   model: string | null;
   mode: ModeId;
   effort: string | null;
@@ -160,7 +160,7 @@ export interface Invocation {
   wrapUp?: true;
 }
 
-/** What a wave worker run returns: the provider outcome plus every attempt it took. */
+/** What a wave worker run returns: the platform outcome plus every attempt it took. */
 export interface RunResult {
   outcome: RunOutcome;
   invocations: Invocation[];
@@ -186,13 +186,13 @@ interface SandboxSpec {
   flags: readonly string[];
   /** Output signature meaning the sandbox did not take effect. */
   inactive: RegExp;
-  supported: (env: PlatformEnv) => boolean;
+  supported: (env: OsEnv) => boolean;
 }
 
-/** What a usage parser receives; DB-backed providers count only rows created inside the launch window. */
-export interface ProviderUsageContext {
+/** What a usage parser receives; DB-backed platforms count only rows created inside the launch window. */
+export interface PlatformUsageContext {
   mode: ModeId;
-  platform: PlatformEnv;
+  osEnv: OsEnv;
   env: Readonly<Record<string, string | undefined>>;
   appDataDir?: string;
   readSqliteGenMetadata?: (dbPath: string) => readonly Uint8Array[] | null;
@@ -207,8 +207,8 @@ export interface ProviderUsageContext {
   transcripts?: { fs: HostUsageFs; budget: ReadBudget };
 }
 
-export interface ProviderSpec {
-  id: ProviderId;
+export interface PlatformSpec {
+  id: PlatformId;
   modes: readonly ModeSpec[];
   argv: (req: LaunchRequest, mode: ModeId) => Launch;
   parse: (out: ProcessResult, req: LaunchRequest) => RunOutcome;
@@ -217,11 +217,11 @@ export interface ProviderSpec {
   stepEvent?: (line: string) => "step-start" | "step-end" | null;
   usage?: (
     raw: string,
-    context?: ProviderUsageContext
+    context?: PlatformUsageContext
   ) => DiagnosticUsage | undefined;
   sessionUsage?: (
     raw: string,
-    context: ProviderUsageContext
+    context: PlatformUsageContext
   ) => SessionRead | undefined;
   /** An attempt can identify a session even when stdout has no session ID. */
   sessionUsageFromAttempt?: true;
@@ -241,14 +241,14 @@ export interface ProviderSpec {
     /** A report kind that establishes model attribution even when per-model baselines are missing. */
     retainWithoutBaselineProvenance?: string;
   };
-  /** Marks a launched invocation whose provider has no machine-readable usage output. */
+  /** Marks a launched invocation whose platform has no machine-readable usage output. */
   usageUnavailable?: CoverageReason;
-  /** Provider-specific stdout cap; the runner default is 10 MiB. */
+  /** Platform-specific stdout cap; the runner default is 10 MiB. */
   outputCapBytes?: number;
   sandbox?: SandboxSpec;
   schema?: true;
-  /** Host platform whose native subagents can serve this provider's targets. */
-  native?: ProviderId;
+  /** Host platform whose native subagents can serve this platform's targets. */
+  native?: PlatformId;
   /** Classes that advance to the next mode (spec §6.4). */
   modeCascadeOn: readonly FailureClass[];
   resumeCommand: (id: string) => string;

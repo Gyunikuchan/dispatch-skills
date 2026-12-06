@@ -330,7 +330,7 @@ const briefRunner = (layout: Layout, kit: Toolkit) => {
     host: "brief-golden",
     isAlive: () => false,
     skillRoot: layout.skillRoot,
-    osPlatform: FIXTURE.osPlatform,
+    hostOs: FIXTURE.hostOs,
   };
 
   return async (argv: readonly string[], key: "path" | "briefPath") => {
@@ -405,7 +405,7 @@ const rendersOf = (layout: Layout, kit: Toolkit): Render[] => {
     onIntegration("host", () =>
       kit.entry.renderHostBrief(FIXTURE.host, {
         skillRoot,
-        osPlatform: FIXTURE.osPlatform,
+        hostOs: FIXTURE.hostOs,
       })
     ),
     {

@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SPECS } from "../../../skills/dispatch/scripts/providers/index.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
-import { MODE_IDS } from "../../../skills/dispatch/scripts/providers/types.ts";
+import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
+import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { MODE_IDS } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type {
-  PlatformEnv,
+  OsEnv,
+  PlatformId,
   ProcessResult,
-  ProviderId,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 
-const isProviderId = (key: string): key is ProviderId =>
+const isPlatformId = (key: string): key is PlatformId =>
   Object.hasOwn(SPECS, key);
 
-const env = (os: PlatformEnv["os"], bubblewrap = false) => ({
+const env = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
   arch: "x64",
   wsl: false,
@@ -25,7 +25,7 @@ const env = (os: PlatformEnv["os"], bubblewrap = false) => ({
   pathExt: [],
 });
 
-const request = (sandbox: boolean, platform = env("linux", true)) => ({
+const request = (sandbox: boolean, osEnv = env("linux", true)) => ({
   promptPath: "/r/p.md",
   model: "m",
   effort: "high",
@@ -42,10 +42,10 @@ const request = (sandbox: boolean, platform = env("linux", true)) => ({
   prompt: "PROMPT",
   briefFile: null,
   schemaText: null,
-  platform,
+  osEnv,
 });
 
-const RESUME_IDS: Record<ProviderId, string> = {
+const RESUME_IDS: Record<PlatformId, string> = {
   claude: "abc123",
   codex: "t-9",
   copilot: "preset-id-4",
@@ -69,7 +69,7 @@ const FORBIDDEN_ARGS = [
 ];
 
 const argvFor = (
-  id: ProviderId,
+  id: PlatformId,
   sandbox: boolean,
   mode: (typeof MODE_IDS)[number],
   resume: boolean
@@ -92,8 +92,8 @@ const valueAfter = (argv: readonly string[], flag: string) => {
   return index === -1 ? undefined : argv[index + 1];
 };
 
-test("every provider x mode x sandbox x fresh/resume argv has no read-only, plan, approval-judge or subagent-deny flag", () => {
-  for (const id of Object.keys(SPECS).filter(isProviderId)) {
+test("every platform x mode x sandbox x fresh/resume argv has no read-only, plan, approval-judge or subagent-deny flag", () => {
+  for (const id of Object.keys(SPECS).filter(isPlatformId)) {
     for (const mode of MODE_IDS) {
       for (const sandbox of [true, false]) {
         for (const resume of [false, true]) {
@@ -301,7 +301,7 @@ const okResult: ProcessResult = {
 };
 
 function ports(
-  platform: PlatformEnv,
+  osEnv: OsEnv,
   result: ProcessResult = okResult
 ): RunnerPorts & { launches: number } {
   const state = { launches: 0 };
@@ -328,7 +328,7 @@ function ports(
       readPrefix: () => "",
     },
     env: {},
-    platform,
+    osEnv,
     binary: "bin",
     nonce: () => "n",
   });
@@ -350,12 +350,12 @@ const delegate = {
 };
 
 test("delegates-sandbox-strict: sandbox on an unsupported host fails the slot without launching; never a downgrade", async () => {
-  for (const [id, platform] of [
+  for (const [id, osEnv] of [
     ["claude", env("win32")],
     ["opencode", env("darwin")],
     ["opencode", env("linux", false)],
   ] as const) {
-    const p = ports(platform);
+    const p = ports(osEnv);
     // eslint-disable-next-line no-await-in-loop
     const run = await runDelegate(SPECS[id], delegate, "cli", p);
     assert.equal(

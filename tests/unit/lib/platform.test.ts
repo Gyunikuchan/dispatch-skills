@@ -3,18 +3,24 @@ import { test } from "node:test";
 
 import {
   claudeHostSandboxed,
+  currentOs,
+  hostOsOf,
   launchLine,
   orchestratorFor,
-  platformFacts,
+  osFacts,
   summaryLaunch,
+} from "../../../skills/dispatch/scripts/lib/platform.ts";
+import type {
+  OsEnv,
+  PlatformKey,
 } from "../../../skills/dispatch/scripts/lib/platform.ts";
 
 const envOf = (values: Record<string, string>) => (name: string) =>
   values[name];
 
-test("platform facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
-  const win = platformFacts({
-    platform: "win32",
+test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
+  const win: OsEnv = osFacts({
+    os: "win32",
     arch: "x64",
     release: "10",
     home: String.raw`C:\u`,
@@ -33,8 +39,8 @@ test("platform facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => 
     pathExt: [".exe", ".cmd"],
   });
 
-  const wsl = platformFacts({
-    platform: "linux",
+  const wsl = osFacts({
+    os: "linux",
     arch: "x64",
     release: "5.15.0-microsoft-standard-WSL2",
     home: "/h",
@@ -47,8 +53,8 @@ test("platform facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => 
     ["linux", true, true, 100_000, ["/a", "/b"], []]
   );
   assert.equal(
-    platformFacts({
-      platform: "darwin",
+    osFacts({
+      os: "darwin",
       arch: "arm64",
       release: "",
       home: "/h",
@@ -57,13 +63,18 @@ test("platform facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => 
     }).bubblewrap,
     false
   );
+  assert.equal(hostOsOf({ hostOs: "win32" }), "win32");
+  assert.equal(hostOsOf({}), process.platform);
+  const live: OsEnv = currentOs();
+  assert.ok(["win32", "darwin", "linux"].includes(live.os));
 });
 
 test("orchestrator comes from the recorded host and that platform's model markers only", () => {
   assert.equal(orchestratorFor(undefined, envOf({ CLAUDECODE: "1" })), null);
+  const copilotHost: PlatformKey = "copilot";
   assert.deepEqual(
     orchestratorFor(
-      "copilot",
+      copilotHost,
       envOf({
         CLAUDECODE: "1",
         COPILOT_MODEL: "gpt-5",
@@ -84,7 +95,7 @@ test("orchestrator comes from the recorded host and that platform's model marker
     model: null,
   });
 
-  // A hand-edited manifest never yields a platform outside ProviderKey, including inherited object keys.
+  // A hand-edited manifest never yields a platform outside PlatformKey, including inherited object keys.
   for (const host of ["unknown-x", "github-copilot", "", 7, null, "toString"]) {
     assert.equal(
       orchestratorFor(host, envOf({ CODEX_MODEL: "x" })),

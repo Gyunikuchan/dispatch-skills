@@ -86,7 +86,7 @@ test("triage groups findings by code and component", () => {
     ok("20261201T1134Z-first", [
       finding("H8", "scripts/toolkit/brief.ts", "refused once"),
       finding("H8", "scripts/toolkit/brief.ts", "refused twice"),
-      finding("H1", "references/providers.md"),
+      finding("H1", "references/platforms.md"),
     ]),
     ok("20261202T0528Z-second", [
       finding("H8", "scripts/toolkit/brief.ts", "refused once"),

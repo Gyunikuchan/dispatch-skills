@@ -512,7 +512,7 @@ const usageSamples = (items: readonly InvocationFacts[]) =>
       ? [
           {
             usage,
-            platform: i.provider,
+            platform: i.platform,
             reasoningInOutput: usage.reasoningInOutput,
           },
         ]
@@ -661,7 +661,7 @@ const invocationUnits = (
         : part;
 
     return {
-      platform: i.provider,
+      platform: i.platform,
       ...opt("phase", phase),
       stage,
       role: "delegate",
@@ -677,7 +677,7 @@ const invocationUnits = (
       row: true,
       cost: priceUnit(
         pricer,
-        i.provider,
+        i.platform,
         configured ? model.slice(model.lastIndexOf("/") + 1) : model,
         cleanPart,
         usage?.reasoningInOutput,
@@ -814,7 +814,7 @@ const turnRowsOf = (run: RunFacts, units: readonly Unit[]) => {
         r.coverage === "complete" || codexLimited ? r.observed : undefined;
 
       out.push({
-        platform: i.provider,
+        platform: i.platform,
         stage,
         role: "subagent",
         cost: undefined,
@@ -899,7 +899,7 @@ const yieldModelOf = (
 const ROLE_LABELS = {
   host: "Host",
   subagent: "Subagents",
-  delegate: "CLI delegates",
+  delegate: "Platform delegates",
 } as const;
 
 const isRole = (key: string): key is keyof typeof ROLE_LABELS =>
@@ -2750,7 +2750,7 @@ const buildSections = (
     const delegates = runs
       .flatMap((r) => r.invocations)
       .filter(
-        (i) => i.provider === platform && i.surface === "cli" && i.launched
+        (i) => i.platform === platform && i.surface === "cli" && i.launched
       );
 
     if (delegates.length) {
@@ -2825,7 +2825,7 @@ const buildSections = (
 
   for (const run of runs) {
     for (const yRow of run.slotYield ?? []) {
-      const key = [yRow.kind, yRow.provider, yRow.model ?? ""].join("\0");
+      const key = [yRow.kind, yRow.platform, yRow.model ?? ""].join("\0");
 
       const units = (yRow.attempts ?? []).flatMap((a) =>
         invocationUnits(a, "code review", undefined, pricer, run.startedAt)
@@ -2853,14 +2853,14 @@ const buildSections = (
   const yieldRows = [...yields.values()].toSorted(
     (a, b) =>
       a.kind.localeCompare(b.kind) ||
-      a.provider.localeCompare(b.provider) ||
+      a.platform.localeCompare(b.platform) ||
       (a.model ?? "").localeCompare(b.model ?? "")
   );
 
   const showFixInduced = yieldRows.some((entry) => (entry.fixInduced ?? 0) > 0);
 
   const yieldEntries = yieldRows.map((entry) => {
-    const key = [entry.kind, entry.provider, entry.model ?? ""].join("\0");
+    const key = [entry.kind, entry.platform, entry.model ?? ""].join("\0");
     const units = yieldUnits.get(key) ?? [];
     const totalCost = sumCost(units.flatMap((u) => u.cost ?? []));
     const isToolRow = entry.kind === "tool";
@@ -2908,7 +2908,7 @@ const buildSections = (
 
     // A tool row has no launch and no cost, so its cost cells are `n/a` through the value.
     const value: ReviewYieldRowValues = {
-      provider: entry.provider,
+      platform: entry.platform,
       model,
       raised: entry.raised,
       fixInduced: entry.fixInduced ?? 0,
@@ -2926,7 +2926,7 @@ const buildSections = (
     };
 
     const line = row([
-      entry.provider,
+      entry.platform,
       value.model,
       msc,
       ...(showFixInduced ? [String(entry.fixInduced ?? 0)] : []),
@@ -3227,7 +3227,7 @@ const buildSections = (
         "### Responder yield",
         "",
         ...tableHeader([
-          "Provider",
+          "Platform",
           "Model",
           "M/S/C",
           ...(showFixInduced ? [":Fix-induced"] : []),
@@ -3564,16 +3564,16 @@ const buildSections = (
   };
 };
 
-const appendixProviderOf = (i: InvocationFacts) => {
+const appendixPlatformOf = (i: InvocationFacts) => {
   if (i.surface === "native") {
-    return `${i.provider} (native)`;
+    return `${i.platform} (native)`;
   }
 
   if (hasText(i.mode) && i.mode !== "cli") {
-    return `${i.provider} (${i.mode})`;
+    return `${i.platform} (${i.mode})`;
   }
 
-  return i.provider;
+  return i.platform;
 };
 
 const appendixIdentityOf = (
@@ -3649,7 +3649,7 @@ const invocationRowsOf = (runs: readonly RunFacts[]): InvocationRowValues[] =>
       run: index + 1,
       id: String(attemptIndex + 1),
       phase: appendixPhaseOf(run, i),
-      provider: appendixProviderOf(i),
+      platform: appendixPlatformOf(i),
       model: appendixModelOf(i),
       effort: i.effort ?? null,
       durationMs:
@@ -3677,7 +3677,7 @@ const appendix = (runs: readonly RunFacts[]) => {
       ...(singleRun ? [] : ["Run"]),
       "Phase",
       "Attempt id",
-      "Provider",
+      "Platform",
       "Model",
       "Effort",
       ...(configured ? ["Configured effort"] : []),
@@ -3700,7 +3700,7 @@ const appendix = (runs: readonly RunFacts[]) => {
         ? totals([
             {
               usage: launched,
-              platform: i.provider,
+              platform: i.platform,
               reasoningInOutput: i.usage?.reasoningInOutput,
             },
           ])
@@ -3726,7 +3726,7 @@ const appendix = (runs: readonly RunFacts[]) => {
           ...(singleRun ? [] : [String(index + 1)]),
           appendixPhaseOf(run, i),
           String(attemptIndex + 1),
-          appendixProviderOf(i),
+          appendixPlatformOf(i),
           appendixModelOf(i),
           i.surface === "native" && hasText(i.effort)
             ? `${i.effort} (configured)`
@@ -4616,7 +4616,7 @@ const copilotDetails = (runs: readonly RunFacts[]) => {
     }
 
     for (const i of run.invocations) {
-      if (i.provider === "copilot" && measured(i)) {
+      if (i.platform === "copilot" && measured(i)) {
         const actors = i.usage?.actors ?? [];
 
         if (actors.length > 0) {

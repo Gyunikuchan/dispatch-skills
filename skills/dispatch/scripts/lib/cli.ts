@@ -11,7 +11,7 @@ const FLAGS = new Set([
   "objective",
   "session-dir",
   "session-id",
-  "provider",
+  "platform",
   "model",
   "mode",
   "host",
@@ -33,7 +33,7 @@ const validateQuotaReprobe = (
   positional: boolean,
   quotaFlags: readonly string[]
 ) => {
-  need(out.flags, "provider");
+  need(out.flags, "platform");
   need(out.flags, "mode");
 
   if (
@@ -43,7 +43,7 @@ const validateQuotaReprobe = (
     )
   ) {
     throw new UsageError(
-      "quota-reprobe accepts only session-dir, provider, model, and mode"
+      "quota-reprobe accepts only session-dir, platform, model, and mode"
     );
   }
 
@@ -121,12 +121,12 @@ export const parseCommand = (argv: readonly string[]) => {
       need(out.flags, "host");
     }
 
-    const quotaFlags = ["provider", "model", "mode"];
+    const quotaFlags = ["platform", "model", "mode"];
 
     if (out.action === "quota-reprobe") {
       validateQuotaReprobe(out, positional, quotaFlags);
     } else if (quotaFlags.some((name) => out.flags[name] !== undefined)) {
-      throw new UsageError("provider, model, and mode are for quota-reprobe");
+      throw new UsageError("platform, model, and mode are for quota-reprobe");
     }
   }
 

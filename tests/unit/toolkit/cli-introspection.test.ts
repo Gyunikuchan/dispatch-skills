@@ -4,13 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { nodeProcess } from "../../../skills/dispatch/scripts/providers/node-process.ts";
-import { nativeOpencodeIntrospection } from "../../../skills/dispatch/scripts/providers/opencode-runtime.ts";
+import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
+import { nativeOpencodeIntrospection } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import type {
   DelegateRequest,
   Invocation,
   ProcessResult,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   main,
@@ -169,7 +169,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
     signals = 0;
     launches = [];
     child = deferredResult();
-    let restorePlatform: (() => void) | undefined;
+    let restoreHostOs: (() => void) | undefined;
 
     if (scenario === "group-unconfirmed") {
       const descriptor = defined(
@@ -180,7 +180,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
         ...descriptor,
         value: "linux",
       });
-      restorePlatform = () => {
+      restoreHostOs = () => {
         Object.defineProperty(process, "platform", descriptor);
       };
     }
@@ -270,7 +270,7 @@ test("OpenCode preparation classifies bounded lifecycle failures through the nat
         );
       }
     } finally {
-      restorePlatform?.();
+      restoreHostOs?.();
     }
   }
 });

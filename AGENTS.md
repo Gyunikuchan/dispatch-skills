@@ -12,7 +12,7 @@ Dispatch turns the host agent into an end-to-end orchestrator across native suba
 - **Scripts as spine:** Use deterministic scripts to save cost and guide execution. Add checks only for likely, costly faults that instructions and review miss; warn by default, block only to protect a user gate or prevent work loss, and delete checks that impede routine progress or cost more than the fault.
 - **Diagnostics:** Zero token overhead when disabled; load instructions and collect metrics only when enabled.
 - **Informed handoffs:** State objective, decisions, constraints, state, next action, and verified evidence; link artifacts for detail.
-- **Structural least privilege:** Run delegates headless and auto-approved with read and write access inside the optional `sandbox`; state no-edit rules in briefs for review, analysis, and research work; scope native writes explicitly ([providers.md](skills/dispatch/references/providers.md)); and verify submitted changes independently.
+- **Structural least privilege:** Run delegates headless and auto-approved with read and write access inside the optional `sandbox`; state no-edit rules in briefs for review, analysis, and research work; scope native writes explicitly ([platforms.md](skills/dispatch/references/platforms.md)); and verify submitted changes independently.
 - **Recoverable autonomy:** Automate routine progress in scope, preserve work and durable evidence, recover idempotently, and escalate unresolved blockers.
 - **Stack neutrality:** Derive host language, tooling, commands, and paths from the host repo, rules, and plan. This repo's Node tooling is a maintainer choice.
 - **Portable composition:** Keep skills standalone and composable across hosts without imposing framework rules on host repos.

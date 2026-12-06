@@ -12,7 +12,7 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/config.ts";
 import { parseJson } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { normalizeProvider } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import { normalizePlatform } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import {
   main,
   nodeDeps,
@@ -317,7 +317,7 @@ export const toolkitRepo = async (
 
           const present = new Set(
             Object.keys(config.reasoning ?? {}).map((key) =>
-              normalizeProvider(key)
+              normalizePlatform(key)
             )
           );
 
@@ -329,7 +329,7 @@ export const toolkitRepo = async (
           host = "opencode";
         }
       } else {
-        host = normalizeProvider(platform);
+        host = normalizePlatform(platform);
       }
 
       return [...args, "--host", host];

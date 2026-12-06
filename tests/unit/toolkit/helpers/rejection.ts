@@ -28,7 +28,7 @@ const metadata = (f: Fixture) => ({
   roster: [
     {
       slot: "claude[0]",
-      provider: "claude",
+      platform: "claude",
       index: 0,
       reserve: false,
       native: false,
@@ -87,7 +87,7 @@ export const confirmRejection = (f: Fixture) => {
 
   const responder = {
     slot: "claude[0]",
-    provider: "claude",
+    platform: "claude",
     model: null,
     native: false,
   };

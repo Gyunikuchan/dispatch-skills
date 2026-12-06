@@ -31,7 +31,7 @@ interface QuotaState {
   warnings: string[];
 }
 
-const WARNING = "Quota state unavailable; use the normal provider cascade.";
+const WARNING = "Quota state unavailable; use the normal platform cascade.";
 
 const samePath = (a: string, b: string) =>
   process.platform === "win32"
@@ -39,17 +39,17 @@ const samePath = (a: string, b: string) =>
     : path.resolve(a) === path.resolve(b);
 
 const tuple = (key: QuotaKey) =>
-  JSON.stringify([key.provider, key.model, key.mode]);
+  JSON.stringify(["v2", key.platform, key.model, key.mode]);
 
 const copyKey = (key: QuotaKey) => ({
-  provider: key.provider,
+  platform: key.platform,
   model: key.model,
   mode: key.mode,
 });
 
 const validKey = (key: QuotaKey) =>
-  typeof key.provider === "string" &&
-  !!key.provider.trim() &&
+  typeof key.platform === "string" &&
+  !!key.platform.trim() &&
   typeof key.mode === "string" &&
   !!key.mode.trim() &&
   (key.model === null ||
@@ -58,7 +58,7 @@ const validKey = (key: QuotaKey) =>
 
 const isKeyShape = (value: unknown): value is QuotaKey =>
   isRecord(value) &&
-  typeof value["provider"] === "string" &&
+  typeof value["platform"] === "string" &&
   typeof value["mode"] === "string" &&
   (value["model"] === null || typeof value["model"] === "string");
 
@@ -70,7 +70,7 @@ const validGeneration = (
   key: QuotaKey
 ): value is QuotaGeneration =>
   isRecord(value) &&
-  value["schemaVersion"] === 1 &&
+  value["schemaVersion"] === 2 &&
   isKeyShape(value["key"]) &&
   validKey(value["key"]) &&
   tuple(value["key"]) === tuple(key) &&
@@ -205,7 +205,7 @@ const marker = (dir: string, key: QuotaKey, create: boolean) => {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
     const fresh: QuotaGeneration = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       key: copyKey(key),
       generation: crypto.randomUUID(),
     };
@@ -311,7 +311,7 @@ export const publishQuotaFailure = (
 ) => {
   try {
     const row: QuotaObservation = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       key: copyKey(key),
       generation,
       observedAt,
@@ -358,7 +358,7 @@ export const reprobeQuota = (options: QuotaStoreOptions, key: QuotaKey) => {
   }
 
   const generation: QuotaGeneration = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     key: copyKey(key),
     generation: crypto.randomUUID(),
   };
@@ -400,11 +400,11 @@ export interface EmptyOutputSnapshot {
 const RECORD_LIMIT = 4096;
 
 const emptyOutputKeyValid = (key: EmptyOutputKey) =>
-  typeof key.provider === "string" &&
-  !!key.provider.trim() &&
+  typeof key.platform === "string" &&
+  !!key.platform.trim() &&
   (key.model === null ||
     (typeof key.model === "string" && !!key.model.trim())) &&
-  Buffer.byteLength(JSON.stringify([key.provider, key.model])) <= 2048;
+  Buffer.byteLength(JSON.stringify(["v2", key.platform, key.model])) <= 2048;
 
 const emptyOutputDirectory = (
   options: QuotaStoreOptions,
@@ -418,7 +418,7 @@ const emptyOutputDirectory = (
     ownedSession(options),
     ".state",
     "quota",
-    `empty-output-${sha256(JSON.stringify([key.provider, key.model]))}`
+    `empty-output-${sha256(JSON.stringify(["v2", key.platform, key.model]))}`
   );
 
   realAncestors(dir);
@@ -462,9 +462,9 @@ const emptyOutputRecordOf = (
   const { kind, observedAt } = value;
 
   if (
-    value["schemaVersion"] !== 1 ||
+    value["schemaVersion"] !== 2 ||
     (kind !== "empty-output-failure" && kind !== "empty-output-reset") ||
-    value["provider"] !== key.provider ||
+    value["platform"] !== key.platform ||
     value["model"] !== key.model ||
     value["seq"] !== seq ||
     typeof observedAt !== "number" ||
@@ -475,9 +475,9 @@ const emptyOutputRecordOf = (
   }
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind,
-    provider: key.provider,
+    platform: key.platform,
     model: key.model,
     seq,
     observedAt,
@@ -557,9 +557,9 @@ const publishEmptyOutput = (
   }
 
   return publishSeq(emptyOutputDirectory(options, key), (seq) => ({
-    schemaVersion: 1,
+    schemaVersion: 2,
     kind,
-    provider: key.provider,
+    platform: key.platform,
     model: key.model,
     seq,
     observedAt,
@@ -607,9 +607,9 @@ const safeInt = (value: unknown): value is number =>
 
 const validDeadCli = (value: unknown, seq: number): value is DeadCliRecord =>
   isRecord(value) &&
-  value["schemaVersion"] === 1 &&
+  value["schemaVersion"] === 2 &&
   value["seq"] === seq &&
-  typeof value["provider"] === "string" &&
+  typeof value["platform"] === "string" &&
   typeof value["slot"] === "string" &&
   safeInt(value["observedAt"]) &&
   (value["kind"] === "round-failure"
@@ -638,7 +638,7 @@ const deadCliRoot = (options: QuotaStoreOptions) =>
 const deadCliDirectory = (options: QuotaStoreOptions, key: DeadCliKey) => {
   const dir = path.join(
     deadCliRoot(options),
-    sha256(JSON.stringify([key.provider, key.slot]))
+    sha256(JSON.stringify(["v2", key.platform, key.slot]))
   );
 
   realAncestors(dir);
@@ -668,24 +668,24 @@ export const publishDeadCli = (
   observedAt: number
 ) =>
   publishSeq(deadCliDirectory(options, key), (seq): DeadCliRecord => ({
-    schemaVersion: 1,
+    schemaVersion: 2,
     ...entry,
-    provider: key.provider,
+    platform: key.platform,
     slot: key.slot,
     seq,
     observedAt,
   }));
 
-// Explicit reprobe resets every slot of the provider; a write failure surfaces; an absent store may create `.state/quota`, never `dead-cli`.
+// Explicit reprobe resets every slot of the platform; a write failure surfaces; an absent store may create `.state/quota`, never `dead-cli`.
 export const reprobeDeadCliBreaker = (
   options: QuotaStoreOptions,
-  provider: string,
+  platform: string,
   observedAt: number
 ) => {
   const root = deadCliRoot(options);
 
   realAncestors(root);
-  // A regular file at the quota path fails here on every platform; an absent store gains `.state/quota` only, and `dead-cli` stays absent.
+  // A regular file at the quota path fails here on every OS; an absent store gains `.state/quota` only, and `dead-cli` stays absent.
   fs.mkdirSync(path.dirname(root), { recursive: true, mode: 0o700 });
 
   for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
@@ -698,7 +698,7 @@ export const reprobeDeadCliBreaker = (
       continue;
     }
 
-    if (newest?.provider === provider) {
+    if (newest?.platform === platform) {
       publishDeadCli(
         options,
         newest,

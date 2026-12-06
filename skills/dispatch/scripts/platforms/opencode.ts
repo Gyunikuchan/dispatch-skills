@@ -15,10 +15,10 @@ import { classifyFailure, failOutcome } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
 import type {
   LaunchRequest,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
   Prelaunch,
   PreparePorts,
-  ProviderSpec,
 } from "./types.ts";
 
 interface ProxyEnv {
@@ -50,7 +50,7 @@ const NOOP_RELEASE = () => {
   /* no resources held */
 };
 
-const opencodeDesktopCandidates = (env: PlatformEnv) => {
+const opencodeDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
     return ["/Applications/OpenCode.app/Contents/MacOS/opencode-cli-*"];
   }
@@ -141,7 +141,7 @@ export const unsupportedStandaloneDiagnostic = (text: string) =>
     text
   );
 
-const join = (env: PlatformEnv, ...parts: string[]) =>
+const join = (env: OsEnv, ...parts: string[]) =>
   parts.join(env.os === "win32" ? "\\" : "/");
 
 /** Loopback hosts only: a LAN or remote host is not "local" for the WAN trap. */
@@ -166,27 +166,23 @@ const endpointHost = (endpoint: string) => {
 
 /** Bubblewrap: read-only root, private /tmp, writable `cwd` and OpenCode state; a brief directory inside `cwd` is re-bound read-only. */
 export const bwrapArgv = (
-  req: Pick<LaunchRequest, "platform" | "cwd" | "briefFile">,
+  req: Pick<LaunchRequest, "osEnv" | "cwd" | "briefFile">,
   inner: readonly string[]
 ) => {
-  const { home } = req.platform;
-  const xdg = req.platform.xdg ?? {};
+  const { home } = req.osEnv;
+  const xdg = req.osEnv.xdg ?? {};
 
   // OpenCode's writable dirs are XDG data/cache/state, each with an `opencode` leaf.
   const state = [
     join(
-      req.platform,
-      xdg.data ?? join(req.platform, home, ".local", "share"),
+      req.osEnv,
+      xdg.data ?? join(req.osEnv, home, ".local", "share"),
       "opencode"
     ),
+    join(req.osEnv, xdg.cache ?? join(req.osEnv, home, ".cache"), "opencode"),
     join(
-      req.platform,
-      xdg.cache ?? join(req.platform, home, ".cache"),
-      "opencode"
-    ),
-    join(
-      req.platform,
-      xdg.state ?? join(req.platform, home, ".local", "state"),
+      req.osEnv,
+      xdg.state ?? join(req.osEnv, home, ".local", "state"),
       "opencode"
     ),
   ];
@@ -283,7 +279,7 @@ export const prepareOpencode: (
   return { kind: "launch", env, release };
 };
 
-export const opencode: ProviderSpec = {
+export const opencode: PlatformSpec = {
   id: "opencode",
   invocationAttribution: { measured: "prefer-measured" },
   ownedTreeLabel: "OpenCode",

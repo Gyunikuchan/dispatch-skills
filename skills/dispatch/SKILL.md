@@ -35,7 +35,7 @@ Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action
 
 Run `node <skills-dir>/dispatch/scripts/dispatch.ts help call table` once per run. Run `help <heading>` on demand when uncertain about an action, record kind or session command, and after each `ok:false` result that has a `help` field. Follow [native-slot replies](references/toolkit.md#native-slot-replies). At each step read only its linked quality-bar sections, and run its `help <heading>` pointers when needed.
 
-Handle `native-pending` under [native slots](references/providers.md#native-slots). [Providers](references/providers.md) own provider controls.
+Handle `native-pending` under [native slots](references/platforms.md#native-slots). [Platforms](references/platforms.md) own platform controls.
 
 ## Routing
 

@@ -5,18 +5,18 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { currentPlatform } from "../../../skills/dispatch/scripts/lib/platform.ts";
+import { currentOs } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
   normalizeAgyModelEffort,
   decodeAgyGenMetadata,
   readAgySqliteGenMetadata,
 } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
-import { agy } from "../../../skills/dispatch/scripts/providers/agy.ts";
-import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
-import { codex } from "../../../skills/dispatch/scripts/providers/codex.ts";
-import { copilot } from "../../../skills/dispatch/scripts/providers/copilot.ts";
-import { opencode } from "../../../skills/dispatch/scripts/providers/opencode.ts";
-import type { PlatformEnv } from "../../../skills/dispatch/scripts/providers/types.ts";
+import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
+import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
+import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
+import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
@@ -25,7 +25,7 @@ import { defined } from "../../helpers/guards.ts";
 import { lines, memoryFs } from "../lib/usage/helpers/memory-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
 
-test("Copilot provider collection uses proven session identity", () => {
+test("Copilot platform collection uses proven session identity", () => {
   // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
   const fs = memoryFs({
     "/home/.copilot/session-state/proven/events.jsonl": lines({
@@ -51,7 +51,7 @@ test("Copilot provider collection uses proven session identity", () => {
 
   const context = {
     mode: "cli" as const,
-    platform: {
+    osEnv: {
       os: "linux" as const,
       arch: "x64",
       wsl: false,
@@ -109,8 +109,8 @@ const rawFixtures = new Map<string, RawFixture>([
   ],
 ]);
 
-const fixture = (provider: string) => {
-  const base = defined(rawFixtures.get(provider));
+const fixture = (platform: string) => {
+  const base = defined(rawFixtures.get(platform));
 
   return { cliVersion: base.cliVersion, stdout: base.stdout };
 };
@@ -402,8 +402,8 @@ const buildGenMetadataBlob = (options: {
   return new Uint8Array(encodeLengthDelimited(1, tag1Fields));
 };
 
-const makePlatform = (home: string) => ({
-  os: currentPlatform().os,
+const makeOsEnv = (home: string) => ({
+  os: currentOs().os,
   arch: "x64",
   wsl: false,
   bubblewrap: false,
@@ -611,7 +611,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsed1 = agy.usage?.(stdout1, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: { ANTIGRAVITY_APP_DATA_DIR: "/other/host/dir" },
     });
 
@@ -663,7 +663,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsed2 = agy.usage?.(stdout2, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: {},
     });
 
@@ -680,7 +680,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsedEnv = agy.usage?.(stdoutEnv, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: {},
     });
 
@@ -710,7 +710,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsedEnvModels = agy.usage?.(stdoutEnvModels, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: {},
     });
 
@@ -733,7 +733,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsedCollision = agy.usage?.(stdoutCollision, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: {},
     });
 
@@ -753,7 +753,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsedAgree = agy.usage?.(stdoutAgree, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: {},
     });
 
@@ -771,7 +771,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
 
     const parsedTraversal = agy.usage?.(stdoutTraversal, {
       mode: "cli",
-      platform: makePlatform(tempHome),
+      osEnv: makeOsEnv(tempHome),
       env: {},
     });
 
@@ -782,9 +782,9 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
   }
 });
 
-test("delegate session id extraction across providers and agy budget skip", () => {
-  const platform: PlatformEnv = {
-    os: currentPlatform().os,
+test("delegate session id extraction across platforms and agy budget skip", () => {
+  const osEnv: OsEnv = {
+    os: currentOs().os,
     arch: "x64",
     wsl: false,
     bubblewrap: false,
@@ -816,7 +816,7 @@ test("delegate session id extraction across providers and agy budget skip", () =
     JSON.stringify({ type: "result", session_id: "c-sess-1", result: "ok" }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       cwd: "/repo",
       launchStartMs: startMs,
@@ -859,7 +859,7 @@ test("delegate session id extraction across providers and agy budget skip", () =
     lines({ type: "thread.started", thread_id: "x-sess-1" }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       launchStartMs: startMs,
       launchEndMs: endMs,
@@ -897,7 +897,7 @@ test("delegate session id extraction across providers and agy budget skip", () =
     }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       launchStartMs: startMs,
       launchEndMs: endMs,
@@ -943,7 +943,7 @@ test("delegate session id extraction across providers and agy budget skip", () =
   ]) {
     const agyRes = agy.sessionUsage?.(JSON.stringify(payload), {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       launchStartMs: startMs,
       launchEndMs: endMs,
@@ -964,7 +964,7 @@ test("delegate session id extraction across providers and agy budget skip", () =
     }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       readSqliteGenMetadata: () => {
         sqliteCalls += 1;
@@ -980,8 +980,8 @@ test("delegate session id extraction across providers and agy budget skip", () =
 });
 
 test("agy fallback models omits models map on mismatched sums or undecodable model row", () => {
-  const platform: PlatformEnv = {
-    os: currentPlatform().os,
+  const osEnv: OsEnv = {
+    os: currentOs().os,
     arch: "x64",
     wsl: false,
     bubblewrap: false,
@@ -1015,7 +1015,7 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
     }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       readSqliteGenMetadata: () => [blobA, blobB],
     }
@@ -1035,7 +1035,7 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
     }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       readSqliteGenMetadata: () => [blobA, blobNoModel],
     }
@@ -1048,8 +1048,8 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
 test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeTool -> sanitizeFacts without leaking session data", async () => {
   const claudeFile = "/home/.claude/projects/-repo/c-wrapup-1.jsonl";
 
-  const platform: PlatformEnv = {
-    os: currentPlatform().os,
+  const osEnv: OsEnv = {
+    os: currentOs().os,
     arch: "x64",
     wsl: false,
     bubblewrap: false,
@@ -1070,7 +1070,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
     }),
     {
       mode: "cli",
-      platform,
+      osEnv,
       env: {},
       cwd: "/repo",
       launchStartMs: startMs,
@@ -1136,7 +1136,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
         },
         invocations: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "claude-haiku-5-5",
             effort: null,
             mode: "cli",

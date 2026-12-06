@@ -6,7 +6,7 @@ import type { FileTable } from "./scan.ts";
 
 export const TIERS = [
   "tests/unit/policy/",
-  "tests/unit/providers/",
+  "tests/unit/platforms/",
   "tests/unit/lib/",
   "tests/unit/toolkit/",
   "tests/integration/",

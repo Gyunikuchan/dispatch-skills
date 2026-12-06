@@ -59,7 +59,7 @@ Set the Agent tool's `model` and `effort` from the launch line; omit `effort` wh
 
 ### Sandbox recovery
 
-`host-sandboxed` means Claude Code's sandbox blocks CLI providers. Rerun the same command with `dangerouslyDisableSandbox: true`; to make it permanent, add the dispatch command to `sandbox.excludedCommands`.
+`host-sandboxed` means Claude Code's sandbox blocks CLI platforms. Rerun the same command with `dangerouslyDisableSandbox: true`; to make it permanent, add the dispatch command to `sandbox.excludedCommands`.
 
 ## Windows
 

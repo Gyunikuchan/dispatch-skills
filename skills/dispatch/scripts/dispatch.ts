@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 
 import { parseCommand, SESSION_ACTIONS, UsageError } from "./lib/cli.ts";
 import { renameRetrying } from "./lib/node-fs-ext.ts";
-import { osPlatformOf } from "./lib/platform.ts";
-import type { ProviderKey } from "./lib/platform.ts";
+import { hostOsOf } from "./lib/platform.ts";
+import type { PlatformKey } from "./lib/platform.ts";
 import {
   reprobeDeadCliBreaker,
   reprobeEmptyOutputBreaker,
@@ -20,9 +20,9 @@ import {
   reactivateSession,
   recordHost,
 } from "./lib/session.ts";
+import { SPECS, isPlatformId } from "./platforms/index.ts";
 import { H } from "./policy/quota.ts";
-import { normalizeProvider } from "./policy/roster.ts";
-import { SPECS, isProviderId } from "./providers/index.ts";
+import { normalizePlatform } from "./policy/roster.ts";
 import { main as toolkitMain, nodeDeps } from "./toolkit/cli.ts";
 import type { CliDeps } from "./toolkit/cli.ts";
 import { renderCallTable, stripGeneratedMarkers } from "./toolkit/contracts.ts";
@@ -32,7 +32,7 @@ import { doctorReport } from "./toolkit/doctor.ts";
 import { ToolError, capSummary } from "./toolkit/output.ts";
 
 /** The host-scoped doctor without a liveness probe; a throw becomes a fallback report so the session path still returns. */
-const sessionDoctor = (session: string, host: ProviderKey, deps: EntryDeps) => {
+const sessionDoctor = (session: string, host: PlatformKey, deps: EntryDeps) => {
   try {
     return doctorReport(
       session,
@@ -56,8 +56,8 @@ const sessionDoctor = (session: string, host: ProviderKey, deps: EntryDeps) => {
 
 /** The host's delegation rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
 export const renderHostBrief = (
-  host: ProviderKey,
-  deps: Pick<CliDeps, "skillRoot" | "osPlatform">
+  host: PlatformKey,
+  deps: Pick<CliDeps, "skillRoot" | "hostOs">
 ) =>
   `# Host brief
 
@@ -65,7 +65,7 @@ ${renderDelegation({
   skillRoot: deps.skillRoot,
   role: "host",
   platform: host,
-  osPlatform: osPlatformOf(deps),
+  hostOs: hostOsOf(deps),
   diagnostics: diagnosticsOn(deps.skillRoot),
   utility: null,
 })}
@@ -250,18 +250,18 @@ export const main = async (
 
     if (command.action === "quota-reprobe") {
       const runQuotaReprobe = () => {
-        const provider = required("provider");
+        const platform = required("platform");
         const mode = required("mode");
 
-        if (!isProviderId(provider)) {
-          throw new UsageError("Unknown --provider");
+        if (!isPlatformId(platform)) {
+          throw new UsageError("Unknown --platform");
         }
 
-        if (!SPECS[provider].modes.some((entry) => entry.id === mode)) {
-          throw new UsageError("Unknown --mode for provider");
+        if (!SPECS[platform].modes.some((entry) => entry.id === mode)) {
+          throw new UsageError("Unknown --mode for platform");
         }
 
-        const key = { provider, model: flag("model") ?? null, mode };
+        const key = { platform, model: flag("model") ?? null, mode };
         let result;
 
         const store = {
@@ -274,10 +274,10 @@ export const main = async (
           result = reprobeQuota(store, key);
           reprobeEmptyOutputBreaker(
             store,
-            { provider, model: key.model },
+            { platform, model: key.model },
             Date.now()
           );
-          reprobeDeadCliBreaker(store, provider, Date.now());
+          reprobeDeadCliBreaker(store, platform, Date.now());
         } catch (error) {
           if (
             error instanceof Error &&
@@ -310,9 +310,9 @@ export const main = async (
     }
 
     const runSessionCommand = () => {
-      const host = normalizeProvider(required("host"));
+      const host = normalizePlatform(required("host"));
 
-      if (!isProviderId(host)) {
+      if (!isPlatformId(host)) {
         throw new UsageError(
           `Unknown --host; use ${Object.keys(SPECS).join(", ")}`
         );

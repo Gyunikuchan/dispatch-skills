@@ -15,10 +15,10 @@ import { classifyFailure, failOutcome } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
 import type {
   ModeId,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
+  PlatformUsageContext,
   ProcessResult,
-  ProviderSpec,
-  ProviderUsageContext,
 } from "./types.ts";
 
 const AGY_MODE_PROFILES: Readonly<Record<ModeId, string>> = {
@@ -27,8 +27,8 @@ const AGY_MODE_PROFILES: Readonly<Record<ModeId, string>> = {
   vscode: "antigravity-ide",
 };
 
-const usageAppDataDir = (context: ProviderUsageContext | undefined) => {
-  const home = context?.platform?.home;
+const usageAppDataDir = (context: PlatformUsageContext | undefined) => {
+  const home = context?.osEnv?.home;
 
   const mode = context?.mode;
 
@@ -43,12 +43,12 @@ const usageAppDataDir = (context: ProviderUsageContext | undefined) => {
 const TOKEN_OR_SUBSCRIPTION =
   /\b(?<rg1>not signed in|no tokens?|subscription|license|selfassignlicense)/iu;
 
-const join = (env: PlatformEnv, ...parts: string[]) =>
+const join = (env: OsEnv, ...parts: string[]) =>
   parts.join(env.os === "win32" ? "\\" : "/");
 
 const dirname = (file: string) => file.replace(/[/\\][^/\\]*$/u, "") || file;
 
-const desktopCandidates = (env: PlatformEnv) => {
+const desktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
     return ["/Applications/Antigravity.app/Contents/Resources/app/bin/agy"];
   }
@@ -110,7 +110,7 @@ const parseEnvelope = (stdout: string) => {
   };
 };
 
-export const agy: ProviderSpec = {
+export const agy: PlatformSpec = {
   id: "agy",
   invocationAttribution: {
     normalize: normalizeAgyModelEffort,

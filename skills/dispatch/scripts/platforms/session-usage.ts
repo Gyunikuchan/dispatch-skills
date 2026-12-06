@@ -1,22 +1,22 @@
 import { readDelegateSession } from "../lib/usage/delegate.ts";
 import type { DelegateQuery, HostUsageFs } from "../lib/usage/rows.ts";
-import type { ProviderUsageContext } from "./types.ts";
+import type { PlatformUsageContext } from "./types.ts";
 
 export const sessionUsageReader =
   (
     platform: DelegateQuery["platform"],
     findSession: (
       raw: string,
-      context: ProviderUsageContext
+      context: PlatformUsageContext
     ) => string | null | undefined,
     options?: (
-      context: ProviderUsageContext,
+      context: PlatformUsageContext,
       fs: HostUsageFs
     ) => Partial<Pick<DelegateQuery, "appDataDir" | "cwd" | "fs">>
   ) =>
   (
     raw: string,
-    context: ProviderUsageContext
+    context: PlatformUsageContext
   ): ReturnType<typeof readDelegateSession> | undefined => {
     const { transcripts, launchStartMs, launchEndMs } = context;
 
@@ -49,7 +49,7 @@ export const sessionUsageReader =
       endMs: launchEndMs,
       resumed: context.resumed ?? false,
       ...(context.collectResponses && { collectResponses: true }),
-      home: context.platform.home,
+      home: context.osEnv.home,
       env: (name) => context.env[name],
       fs: transcripts.fs,
       budget: transcripts.budget,

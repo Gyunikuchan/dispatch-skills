@@ -4,12 +4,12 @@ import { test } from "node:test";
 import {
   createDiscovery,
   expandCandidate,
-} from "../../../skills/dispatch/scripts/providers/discovery.ts";
-import type { DiscoveryFs } from "../../../skills/dispatch/scripts/providers/discovery.ts";
-import { SPECS } from "../../../skills/dispatch/scripts/providers/index.ts";
-import type { PlatformEnv } from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/discovery.ts";
+import type { DiscoveryFs } from "../../../skills/dispatch/scripts/platforms/discovery.ts";
+import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
+import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
 
-const env: PlatformEnv = {
+const env: OsEnv = {
   os: "linux",
   arch: "x64",
   wsl: false,
@@ -44,7 +44,7 @@ function table(
   };
 }
 
-test("discovery resolves provider × mode to path | missing | unlaunchable on a fake fs table", () => {
+test("discovery resolves platform × mode to path | missing | unlaunchable on a fake fs table", () => {
   const fs = table({
     "/opt/bin/claude": "exec",
     "/h/.vscode/extensions/anthropic.claude-code-1.0.0/resources/native-binary/claude":
@@ -76,7 +76,7 @@ test("discovery resolves provider × mode to path | missing | unlaunchable on a 
   assert.ok(
     rows.some(
       (row) =>
-        row.provider === "agy" && row.mode === "cli" && row.status === "missing"
+        row.platform === "agy" && row.mode === "cli" && row.status === "missing"
     )
   );
 });
@@ -105,7 +105,7 @@ test("glob candidates sort newest versions first", () => {
 });
 
 test("Windows bare binary candidates use PATHEXT", () => {
-  const win: PlatformEnv = {
+  const win: OsEnv = {
     ...env,
     os: "win32",
     path: [String.raw`C:\bin`],
@@ -130,7 +130,7 @@ test("Windows bare binary candidates use PATHEXT", () => {
     path: candidate,
   });
 
-  const upperWin: PlatformEnv = {
+  const upperWin: OsEnv = {
     ...env,
     os: "win32",
     path: ["/bin"],

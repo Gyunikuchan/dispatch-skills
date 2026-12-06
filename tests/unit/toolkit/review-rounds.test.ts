@@ -5,7 +5,7 @@ import { mock, test } from "node:test";
 
 import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
-import type { RunOutcome } from "../../../skills/dispatch/scripts/providers/types.ts";
+import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
@@ -340,14 +340,14 @@ test("roster: a narrowed round keeps the source slot of a pending rejection", as
   try {
     let phase = "finding";
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request) => {
+    f.deps.delegate = (platform, request) => {
       const ids = [
         ...fs
           .readFileSync(request.promptPath, "utf-8")
           .matchAll(/Request ID: `(?<g1>[^`]+)`/gu),
       ].map((match) => defined(match[1]));
 
-      if (phase === "finding" && provider === "agy") {
+      if (phase === "finding" && platform === "agy") {
         return Promise.resolve({
           outcome: {
             status: "ok",
@@ -401,9 +401,9 @@ test("roster: a narrowed round keeps the source slot of a pending rejection", as
       narrow(
         f.read(1, "round.json"),
         withFields({
-          roster: listOf(withFields({ slot: text, provider: text })),
+          roster: listOf(withFields({ slot: text, platform: text })),
         })
-      ).roster.find((slot) => slot.slot === source)?.provider,
+      ).roster.find((slot) => slot.slot === source)?.platform,
       "agy"
     );
     await f.add("ruling", {
@@ -637,8 +637,8 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
       try {
         let phase = "finding";
         // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-        f.deps.delegate = (provider, request, mode) => {
-          f.launches.push({ provider, request, mode });
+        f.deps.delegate = (platform, request, mode) => {
+          f.launches.push({ platform, request, mode });
 
           const ids = [
             ...fs
@@ -646,7 +646,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
               .matchAll(/Request ID: `(?<g2>[^`]+)`/gu),
           ].map((match) => defined(match[1]));
 
-          if (phase === "finding" && provider === "agy") {
+          if (phase === "finding" && platform === "agy") {
             return Promise.resolve({
               outcome: {
                 status: "ok",
@@ -740,7 +740,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
           roster: [
             {
               slot: "reviewer",
-              provider: "codex",
+              platform: "codex",
               index: 0,
               native: false,
               reserve: false,
@@ -859,10 +859,10 @@ const replyOf = (...items: readonly (readonly [string, string, string])[]) =>
   });
 
 // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-const oneReviewerDelegate = (body: string) => async (provider: string) => ({
+const oneReviewerDelegate = (body: string) => async (platform: string) => ({
   outcome: {
     status: "ok" as const,
-    text: provider === "agy" ? body : CLEAN,
+    text: platform === "agy" ? body : CLEAN,
     resume: null,
     sessionId: null,
   },
@@ -1080,16 +1080,16 @@ const diffGit = (f: RoundFixture, result: { exit: number; stdout: string }) => {
 
 const script = (
   f: RoundFixture,
-  reply: (provider: string, prompt: string) => string
+  reply: (platform: string, prompt: string) => string
 ) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-  f.deps.delegate = (provider, request, mode) => {
-    f.launches.push({ provider, request, mode });
+  f.deps.delegate = (platform, request, mode) => {
+    f.launches.push({ platform, request, mode });
 
     return Promise.resolve({
       outcome: {
         status: "ok",
-        text: reply(provider, fs.readFileSync(request.promptPath, "utf-8")),
+        text: reply(platform, fs.readFileSync(request.promptPath, "utf-8")),
         resume: null,
         sessionId: null,
       },
@@ -1265,12 +1265,12 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
       roomy(f);
       diffGit(f, { exit: 1, stdout: DIFF });
       let phase = "finding";
-      script(f, (provider, prompt) => {
+      script(f, (platform, prompt) => {
         const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
           (match) => defined(match[1])
         );
 
-        if (phase === "finding" && provider === "agy") {
+        if (phase === "finding" && platform === "agy") {
           return replyOf(
             ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
             ["§ Notes", "Naming could be clearer today", "CONSIDER"]
@@ -1603,7 +1603,7 @@ const findingsOf = (
 /** Round 1 with one reviewer reporting `body`; every later reply is clean. */
 const reviewOnce = async (f: RoundFixture, body: string) => {
   let first = true;
-  script(f, (provider) => (first && provider === "agy" ? body : CLEAN));
+  script(f, (platform) => (first && platform === "agy" ? body : CLEAN));
   const result = await f.call();
   first = false;
   assert.equal(result.exit, 0, JSON.stringify(f.output()));
@@ -1805,8 +1805,8 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
     packetGit(f, DIFF, []);
     let phase = "finding";
 
-    script(f, (provider, prompt) => {
-      if (phase === "finding" && provider === "agy") {
+    script(f, (platform, prompt) => {
+      if (phase === "finding" && platform === "agy") {
         return replyOf(
           ["§ Work", "Concurrent writes overwrite captured results", "MUST"],
           ["§ Notes", "Naming could be clearer today", "CONSIDER"]
@@ -2242,12 +2242,12 @@ test("accepted findings and user decisions persist across rounds", async () => {
 
     try {
       let phase = "finding";
-      script(f, (provider, prompt) => {
+      script(f, (platform, prompt) => {
         const ids = [...prompt.matchAll(/Request ID: `(?<g4>[^`]+)`/gu)].map(
           (match) => defined(match[1])
         );
 
-        if (phase === "finding" && provider === "agy") {
+        if (phase === "finding" && platform === "agy") {
           return report(
             "§ Work",
             "Concurrent writes overwrite captured results",
@@ -3385,8 +3385,8 @@ const deadClaude = (
   const restore = memoryQuotaStore(f);
 
   roomy(f, providers);
-  script(f, (provider) =>
-    provider === "claude" ? "" : report("§ Work", `Defect ${step()}`, "SHOULD")
+  script(f, (platform) =>
+    platform === "claude" ? "" : report("§ Work", `Defect ${step()}`, "SHOULD")
   );
 
   return restore;
@@ -3417,7 +3417,7 @@ const deadRound = async (f: RoundFixture, pins?: string): Promise<string[]> => {
 
   assert.equal(exit, 0, JSON.stringify(f.output()));
 
-  return f.launches.map((launch) => launch.provider);
+  return f.launches.map((launch) => launch.platform);
 };
 
 // Accepting the round's finding and editing the plan makes the next round a full re-review of every target.
@@ -3431,8 +3431,8 @@ const settleRound = async (f: RoundFixture, step: number) => {
   fs.appendFileSync(f.plan, `\n## Fix ${step}\nChanged.\n`);
 };
 
-const count = (providers: readonly string[], provider: string) =>
-  providers.filter((name) => name === provider).length;
+const count = (platforms: readonly string[], platform: string) =>
+  platforms.filter((name) => name === platform).length;
 
 // The round-level breaker keeps one verdict file per voice call under each physical slot's directory.
 const deadCliVerdicts = (f: RoundFixture) => {
@@ -3524,7 +3524,7 @@ test("dead-CLI breaker holds in a later review", async () => {
     const second = await f.call("design", design);
 
     assert.equal(second.exit, 0, JSON.stringify(second.output));
-    assert.deepEqual(f.launches.map((launch) => launch.provider).toSorted(), [
+    assert.deepEqual(f.launches.map((launch) => launch.platform).toSorted(), [
       "agy",
       "copilot",
     ]);
@@ -3574,7 +3574,7 @@ test("dead-CLI breaker ignores a same-round supersede", async () => {
       const result = await f.call();
       claudeLaunches.push(
         count(
-          f.launches.map((l) => l.provider),
+          f.launches.map((l) => l.platform),
           "claude"
         )
       );
@@ -3617,7 +3617,7 @@ After.
 
     assert.equal(last.output.reason, "native-pending");
     assert.deepEqual(
-      f.launches.map((launch) => launch.provider),
+      f.launches.map((launch) => launch.platform),
       ["copilot"]
     );
     // Rounds 1 and 2 ran claude in both generations; round 3 is the first to skip it.
@@ -3659,12 +3659,12 @@ const timedOutClaude = (
   );
 
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-  f.deps.delegate = (provider, request, mode) => {
-    f.launches.push({ provider, request, mode });
+  f.deps.delegate = (platform, request, mode) => {
+    f.launches.push({ platform, request, mode });
 
     return Promise.resolve({
       outcome:
-        provider === "claude"
+        platform === "claude"
           ? claudeReply(request.model)
           : {
               status: "ok",

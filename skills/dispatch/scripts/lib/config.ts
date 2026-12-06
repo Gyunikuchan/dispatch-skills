@@ -273,7 +273,7 @@ const checkLevelConfig = (
 
   if ("effort" in value && !goodName(value["effort"])) {
     problems.push(
-      `${where}.effort must be a string and not blank; omit it for the provider default (${HINT}).`
+      `${where}.effort must be a string and not blank; omit it for the platform default (${HINT}).`
     );
   }
 
@@ -310,10 +310,10 @@ const checkLevelMap = (where: string, value: unknown, problems: string[]) => {
   }
 };
 
-const checkReadProviderKeys = (
+const checkReadPlatformKeys = (
   where: string,
   value: JsonObject,
-  provider: string,
+  platform: string,
   sandboxed: boolean,
   valid: string,
   problems: string[]
@@ -329,7 +329,7 @@ const checkReadProviderKeys = (
       }
     } else if (key === "sandbox") {
       problems.push(
-        `${where}.sandbox is not supported for ${provider}; remove it (${HINT}).`
+        `${where}.sandbox is not supported for ${platform}; remove it (${HINT}).`
       );
     } else {
       problems.push(
@@ -339,13 +339,13 @@ const checkReadProviderKeys = (
   }
 };
 
-const checkReadProvider = (
+const checkReadPlatform = (
   where: string,
   value: unknown,
-  provider: string,
+  platform: string,
   problems: string[]
 ) => {
-  const sandboxed = SANDBOXED.has(provider);
+  const sandboxed = SANDBOXED.has(platform);
 
   const valid = sandboxed
     ? "sandbox, nativeSubagentsOnly, targets"
@@ -357,7 +357,7 @@ const checkReadProvider = (
     return;
   }
 
-  checkReadProviderKeys(where, value, provider, sandboxed, valid, problems);
+  checkReadPlatformKeys(where, value, platform, sandboxed, valid, problems);
 
   const { targets } = value;
 
@@ -412,7 +412,7 @@ const checkPlatformTable = (
   table: string,
   value: unknown,
   problems: string[],
-  one: (where: string, entry: unknown, provider: string) => void
+  one: (where: string, entry: unknown, platform: string) => void
 ) => {
   if (!isRecord(value)) {
     problems.push(
@@ -432,26 +432,26 @@ const checkPlatformTable = (
       continue;
     }
 
-    const provider = canonical(key);
+    const platform = canonical(key);
 
-    if (!KNOWN.includes(provider)) {
+    if (!KNOWN.includes(platform)) {
       problems.push(
         `${table}: unknown platform "${key}" (expected ${KNOWN.join(", ")}).`
       );
       continue;
     }
 
-    const prior = seen.get(provider);
+    const prior = seen.get(platform);
 
     if (prior !== undefined) {
       problems.push(
-        `${table}: duplicate platform "${provider}" (keys "${prior}" and "${key}" normalize to the same provider).`
+        `${table}: duplicate platform "${platform}" (keys "${prior}" and "${key}" normalize to the same platform).`
       );
       continue;
     }
 
-    seen.set(provider, key);
-    one(`${table}.${key}`, entry, provider);
+    seen.set(platform, key);
+    one(`${table}.${key}`, entry, platform);
   }
 
   return [...seen.keys()];
@@ -608,8 +608,8 @@ export const validateConfig = (config: unknown) => {
       "reasoning",
       reasoning,
       problems,
-      (where, entry, provider) => {
-        checkReadProvider(where, entry, provider, problems);
+      (where, entry, platform) => {
+        checkReadPlatform(where, entry, platform, problems);
       }
     );
 

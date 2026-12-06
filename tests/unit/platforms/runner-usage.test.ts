@@ -6,26 +6,26 @@ import type {
   HostUsageFs,
   DiagnosticUsage,
 } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { agy } from "../../../skills/dispatch/scripts/providers/agy.ts";
-import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
-import { codex } from "../../../skills/dispatch/scripts/providers/codex.ts";
-import { copilot } from "../../../skills/dispatch/scripts/providers/copilot.ts";
-import { opencode } from "../../../skills/dispatch/scripts/providers/opencode.ts";
+import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
+import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
+import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
+import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   IDLE_TIMEOUT_MS,
   runDelegate,
-} from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
+} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   Launch,
-  PlatformEnv,
+  OsEnv,
   ProcessResult,
-  ProviderSpec,
-  ProviderUsageContext,
+  PlatformSpec,
+  PlatformUsageContext,
   RunOutcome,
   Invocation,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
   normalizeUsage,
   renderDiagnostics,
@@ -95,7 +95,7 @@ function memUsageFs(
   };
 }
 
-const posix: PlatformEnv = {
+const posix: OsEnv = {
   os: "linux",
   arch: "x64",
   wsl: false,
@@ -198,7 +198,7 @@ const manualClock = () => {
 };
 
 const harness = (
-  platform: PlatformEnv,
+  osEnv: OsEnv,
   files: Record<string, string> = defaultFiles()
 ) => {
   const launches: Launch[] = [];
@@ -241,7 +241,7 @@ const harness = (
     clock,
     fs,
     usageFs: memUsageFs({}),
-    platform,
+    osEnv,
     binary: "claude",
     nonce: () => "N0NCE",
     env: {
@@ -334,7 +334,7 @@ const claudeEntry = (
 
 test("resumed launch usage follows proven per-launch semantics", async () => {
   {
-    // a per-launch provider records resumed usage
+    // a per-launch platform records resumed usage
     const h = harness(posix);
 
     const usage = {
@@ -400,7 +400,7 @@ test("resumed launch usage follows proven per-launch semantics", async () => {
 
 test("OpenCode invocation rows attribute measured or launch model, effort, and window", async () => {
   const h = harness(posix);
-  let context: ProviderUsageContext | undefined;
+  let context: PlatformUsageContext | undefined;
 
   const usage = {
     input: 12,
@@ -415,7 +415,7 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
 
   const spec = {
     ...opencode,
-    usage: (_raw: string, seen?: ProviderUsageContext) => {
+    usage: (_raw: string, seen?: PlatformUsageContext) => {
       context = seen;
 
       return usage;
@@ -477,12 +477,12 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
 
 test("OpenCode resumed launch receives its own launch window", async () => {
   const h = harness(posix);
-  const contexts: ProviderUsageContext[] = [];
+  const contexts: PlatformUsageContext[] = [];
 
   const spec = {
     ...opencode,
     attemptSession: () => "sess1",
-    usage: (_raw: string, seen?: ProviderUsageContext) => {
+    usage: (_raw: string, seen?: PlatformUsageContext) => {
       contexts.push(defined(seen));
 
       // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined satisfies exactOptionalPropertyTypes where void is not assignable.
@@ -527,12 +527,12 @@ test("OpenCode resumed launch receives its own launch window", async () => {
 
 const windows = async (firstMs: number, pauseMs: number) => {
   const h = harness(posix);
-  const contexts: ProviderUsageContext[] = [];
+  const contexts: PlatformUsageContext[] = [];
 
   const spec = {
     ...opencode,
     attemptSession: () => "sess1",
-    usage: (_raw: string, seen?: ProviderUsageContext) => {
+    usage: (_raw: string, seen?: PlatformUsageContext) => {
       contexts.push(defined(seen));
 
       // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined satisfies exactOptionalPropertyTypes where void is not assignable.
@@ -667,7 +667,7 @@ test("resumed launch subtracts usage already recorded for its session", async ()
 
   const rows = [prior, usage].map((value) => ({
     phase: "delegate-run",
-    provider: "agy",
+    platform: "agy",
     model: "m",
     surface: "cli" as const,
     launched: true,
@@ -685,13 +685,13 @@ test("resumed launch subtracts usage already recorded for its session", async ()
   );
   assert.match(
     report,
-    /^\| CLI delegates \| ██████████ 100% \| — \| 22 \| .*2 legacy source unknown/mu
+    /^\| Platform delegates \| ██████████ 100% \| — \| 22 \| .*2 legacy source unknown/mu
   );
 });
 
 test("session usage sums optional counters once and preserves model keys safely", async () => {
   const { sumSessionUsage } =
-    await import("../../../skills/dispatch/scripts/providers/runner.ts");
+    await import("../../../skills/dispatch/scripts/platforms/runner.ts");
 
   const models = Object.fromEntries([
     ["__proto__", { input: 2, output: 1, cacheRead: 3 }],
@@ -955,7 +955,7 @@ const usageRow = (model: string, effort: string | null) => ({
 
 test("agy session usage unions models and effort over a table", async () => {
   const { sumSessionUsage } =
-    await import("../../../skills/dispatch/scripts/providers/runner.ts");
+    await import("../../../skills/dispatch/scripts/platforms/runner.ts");
 
   for (const [efforts, expected, models] of [
     [["medium", "medium"], "medium", ["model-a", "model-b"]],
@@ -1750,7 +1750,7 @@ test("session window: second-resolution row counts on fresh launch and makes res
 
   const wholeSecSpec = {
     ...claude,
-    sessionUsage: (raw: string, ctx: ProviderUsageContext) => {
+    sessionUsage: (raw: string, ctx: PlatformUsageContext) => {
       const base = defined(claude.sessionUsage)(raw, ctx);
 
       if (ctx.resumed === true && base?.complete === true) {
@@ -1811,7 +1811,7 @@ test("session window: agy stdout usage shares per-launch ReadBudget with session
 
   const spec = {
     ...agy,
-    usage(raw: string, context?: ProviderUsageContext) {
+    usage(raw: string, context?: PlatformUsageContext) {
       usageBudget = context?.transcripts?.budget;
       initialRemaining = usageBudget?.remaining ?? 0;
 
@@ -1824,7 +1824,7 @@ test("session window: agy stdout usage shares per-launch ReadBudget with session
         },
       });
     },
-    sessionUsage(raw: string, context: ProviderUsageContext) {
+    sessionUsage(raw: string, context: PlatformUsageContext) {
       sessionBudget = context.transcripts?.budget;
 
       return defined(agy.sessionUsage)(raw, context);
@@ -1858,7 +1858,7 @@ test("session window: agy stdout usage shares per-launch ReadBudget with session
 
   const spentSpec = {
     ...agy,
-    usage(raw: string, context?: ProviderUsageContext) {
+    usage(raw: string, context?: PlatformUsageContext) {
       if (context?.transcripts?.budget) {
         context.transcripts.budget.remaining = 0;
       }
@@ -2105,7 +2105,7 @@ const PRIOR_USAGE: DiagnosticUsage = {
 };
 
 // Cumulative stdout total: the runner subtracts the prior usage only on a cumulative baseline.
-const cumulativeClaude: ProviderSpec = {
+const cumulativeClaude: PlatformSpec = {
   ...claude,
   resumeUsage: "cumulative",
   usage: () => ({
@@ -2137,7 +2137,7 @@ interface ContinueOptions {
 
 /** Continues an interrupted launch once: the recovered row, then the resume row. */
 const continueInterrupted = async (
-  spec: ProviderSpec,
+  spec: PlatformSpec,
   options: ContinueOptions = {}
 ) => {
   const h = harness(posix);
@@ -2148,7 +2148,7 @@ const continueInterrupted = async (
   h.ports.usageFs = memUsageFs(files, options.usageFs);
   h.clock.advance(RECOVERED_END_MS);
 
-  const watched: ProviderSpec = {
+  const watched: PlatformSpec = {
     ...spec,
     parse: () => OK_OUTCOME,
     sessionUsage: (raw, context) => {
@@ -2537,7 +2537,7 @@ test("interrupted launch: without usage collection there is no launch observer c
   const delivered: Invocation[] = [];
   let reads = 0;
 
-  const spec: ProviderSpec = {
+  const spec: PlatformSpec = {
     ...claude,
     sessionUsage: (raw, context) => {
       reads += 1;

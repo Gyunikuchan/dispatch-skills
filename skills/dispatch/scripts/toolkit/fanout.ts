@@ -9,7 +9,7 @@ import {
   parsePins,
   resolveRoster,
   nativeFirstRoute,
-  normalizeProvider,
+  normalizePlatform,
 } from "../policy/roster.ts";
 import type { Pins, Roster, Underfill } from "../policy/roster.ts";
 import type { CliDeps } from "./cli.ts";
@@ -19,7 +19,7 @@ import {
   attemptOf,
   blockedEntryOf,
   firstModelOf,
-  isNativeFirstProvider,
+  isNativeFirstPlatform,
   isNativeFirstSlot,
   nativeVoice,
   reportEvidence,
@@ -133,10 +133,10 @@ export const resolveSlots = (
   }
 
   const seen = new Set<string>();
-  const nativeFirstProviders: string[] = [];
+  const nativeFirstPlatforms: string[] = [];
 
   for (const key of Object.keys(reasoning)) {
-    const normalized = normalizeProvider(key);
+    const normalized = normalizePlatform(key);
 
     if (seen.has(normalized)) {
       continue;
@@ -145,27 +145,27 @@ export const resolveSlots = (
     seen.add(normalized);
 
     if (nativeFirstRoute(key, reasoning, deps.orchestrator)) {
-      nativeFirstProviders.push(normalized);
+      nativeFirstPlatforms.push(normalized);
     }
   }
 
-  return { ...roster, nativeFirstProviders };
+  return { ...roster, nativeFirstPlatforms };
 };
 
-/** True when any target or reserve slot runs a non-native, non-native-first CLI provider. */
+/** True when any target or reserve slot runs a non-native, non-native-first CLI platform. */
 export const hasCliSlot = (
-  roster: Roster & { nativeFirstProviders: readonly string[] }
+  roster: Roster & { nativeFirstPlatforms: readonly string[] }
 ) =>
   [...roster.targets, ...roster.reserves].some(
     (slot) =>
       !slot.native &&
-      !isNativeFirstProvider(slot.provider, roster.nativeFirstProviders)
+      !isNativeFirstPlatform(slot.platform, roster.nativeFirstPlatforms)
   );
 
 /** Refuse CLI fan-out before state writes when a Claude host runs inside Claude Code's sandbox. */
 export const assertHostNotSandboxed = (
   deps: Pick<CliDeps, "orchestrator" | "env">,
-  roster: Roster & { nativeFirstProviders: readonly string[] },
+  roster: Roster & { nativeFirstPlatforms: readonly string[] },
   hasNativeFailed: boolean
 ) => {
   if (
@@ -176,7 +176,7 @@ export const assertHostNotSandboxed = (
     throw new ToolError(
       4,
       "host-sandboxed",
-      "Claude Code's sandbox blocks CLI providers; read the sandbox recovery in references/hosts/claude.md from the Dispatch skill root."
+      "Claude Code's sandbox blocks platform delegates; read the sandbox recovery in references/hosts/claude.md from the Dispatch skill root."
     );
   }
 };
@@ -226,7 +226,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         ...event,
         subject: input.dir,
         slot: slot.slot,
-        provider: slot.provider,
+        platform: slot.platform,
         ...(slot.effort !== undefined && { effort: slot.effort }),
         ...(model !== undefined && { model }),
         attempt: ordinals.get(slot.slot) ?? 0,
@@ -240,7 +240,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   const all = slotList(input.slots);
   const targets = all.filter((slot) => !slot.reserve);
   const firstReserve = all.find((slot) => slot.reserve);
-  const nativeFirstProviders = input.nativeFirstProviders ?? [];
+  const nativeFirstPlatforms = input.nativeFirstPlatforms ?? [];
   const nativeFailures = input.nativeFailures ?? [];
 
   const session = sessionOf(input.dir);
@@ -283,7 +283,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   });
 
   const hasNativeFirstNow = targets.some((slot) =>
-    isNativeFirstSlot(slot, nativeFirstProviders)
+    isNativeFirstSlot(slot, nativeFirstPlatforms)
   );
 
   let state = readState(input.dir);
@@ -334,7 +334,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   const native = nativeVoice(input, {
     all,
     firstReserve,
-    nativeFirstProviders,
+    nativeFirstPlatforms,
     host: () => deps.orchestrator,
     cwd,
     files,
@@ -350,7 +350,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     return await runNativeWave(input, {
       dir: input.dir,
       targets,
-      nativeFirstProviders,
+      nativeFirstPlatforms,
       nativeFailures,
       files,
       native,
@@ -416,12 +416,12 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
 
     const nativeSaved = saved?.state === "native" ? saved : undefined;
 
-    // Same physical-route gate as the wave and consume paths: a missing physical fails closed instead of consuming under saved provider.
-    // Route validity follows the current providers and opt-outs: a saved
-    // native whose physical provider is still native-first consumes here, so
+    // Same physical-route gate as the wave and consume paths: a missing physical fails closed instead of consuming under saved platform.
+    // Route validity follows the current platforms and opt-outs: a saved
+    // native whose physical platform is still native-first consumes here, so
     // a crash between a reserve save and its wave flag replays with
     // native-first behavior. A native-only attempt from the current host
-    // consumes like a native-only slot; its provider never runs the CLI
+    // consumes like a native-only slot; its platform never runs the CLI
     // cascade. Anything else takes the full fallback below.
     const route = nativeSaved
       ? routeForNative(nativeSaved)
@@ -453,7 +453,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
         const { isBlocked, raw } = parseBlockedReply(text);
 
-        if (isBlocked && isCurrentHost(nativeSaved.provider)) {
+        if (isBlocked && isCurrentHost(nativeSaved.platform)) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
           const outcome = await settleHostBlocked(
             slot,
@@ -548,7 +548,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         const invalidEvidence = checked.blocked
           ? [
               {
-                provider: nativeSaved.provider,
+                platform: nativeSaved.platform,
                 model: firstModelOf({ model: nativeSaved.model }),
                 ...checked.blocked,
               },

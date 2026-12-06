@@ -8,23 +8,23 @@ import { test } from "node:test";
 
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
-import { currentPlatform } from "../../skills/dispatch/scripts/lib/platform.ts";
-import { nodeProcess } from "../../skills/dispatch/scripts/providers/node-process.ts";
-import { nativeOpencodeIntrospection } from "../../skills/dispatch/scripts/providers/opencode-runtime.ts";
-import { opencode } from "../../skills/dispatch/scripts/providers/opencode.ts";
+import { currentOs } from "../../skills/dispatch/scripts/lib/platform.ts";
+import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
+import { nativeOpencodeIntrospection } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
+import { opencode } from "../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   nodeProbeSpawn,
-  probeProviders,
-} from "../../skills/dispatch/scripts/providers/probe.ts";
-import { runDelegate } from "../../skills/dispatch/scripts/providers/runner.ts";
+  probePlatforms,
+} from "../../skills/dispatch/scripts/platforms/probe.ts";
+import { runDelegate } from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   RunnerFs,
   RunnerPorts,
-} from "../../skills/dispatch/scripts/providers/runner.ts";
+} from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   LifecycleStep,
-} from "../../skills/dispatch/scripts/providers/types.ts";
+} from "../../skills/dispatch/scripts/platforms/types.ts";
 import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { arrayOf, defined, isString, narrow } from "./helpers/json.ts";
 
@@ -287,7 +287,7 @@ const runnerPorts = (
     },
     fs: runnerFs,
     env: process.env,
-    platform: currentPlatform(),
+    osEnv: currentOs(),
     binary,
     nonce: () => "lifecycle-test",
   } satisfies RunnerPorts;
@@ -892,8 +892,8 @@ test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leav
       [0, 65_536, 65_536]
     );
 
-    const { probes } = await probeProviders(
-      [{ provider: "codex", sandboxRequired: false }],
+    const { probes } = await probePlatforms(
+      [{ platform: "codex", sandboxRequired: false }],
       {
         cwd: probeCwd,
         discovery: {
@@ -922,11 +922,11 @@ test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leav
 
         const debugBytes: [number, number][] = [];
 
-        const { probes: overflowProbes } = await probeProviders(
-          [{ provider: "opencode", sandboxRequired: false }],
+        const { probes: overflowProbes } = await probePlatforms(
+          [{ platform: "opencode", sandboxRequired: false }],
           {
             cwd: probeCwd,
-            platform: { ...currentPlatform(), bubblewrap: false },
+            osEnv: { ...currentOs(), bubblewrap: false },
             discovery: {
               resolve: () => ({ status: "path", path: process.execPath }),
               doctor: () => [],

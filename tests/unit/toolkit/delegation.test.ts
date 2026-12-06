@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { ProviderKey } from "../../../skills/dispatch/scripts/lib/platform.ts";
+import type { PlatformKey } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import { renderDelegation } from "../../../skills/dispatch/scripts/toolkit/delegation.ts";
 import type { DelegationRole } from "../../../skills/dispatch/scripts/toolkit/delegation.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -32,7 +32,7 @@ const render = (
     skillRoot,
     role,
     platform: "claude",
-    osPlatform: "linux",
+    hostOs: "linux",
     diagnostics: false,
     utility: UTILITY,
     ...overrides,
@@ -124,7 +124,7 @@ test("the child orchestrator gets no generic no-launch-tool fallback", () => {
 });
 
 test("a platform adds its host file after the template blocks and null adds none", () => {
-  const platforms: ProviderKey[] = [
+  const platforms: PlatformKey[] = [
     "claude",
     "opencode",
     "codex",
@@ -166,12 +166,12 @@ test("Windows rules render for win32 and the roles that pipe toolkit stdin", () 
   const stdin = /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u;
 
   for (const role of ["host", "child-orchestrator"] as const) {
-    assert.match(render(role, { osPlatform: "win32" }), stdin, role);
-    assert.doesNotMatch(render(role, { osPlatform: "linux" }), stdin, role);
-    assert.doesNotMatch(render(role, { osPlatform: "darwin" }), stdin, role);
+    assert.match(render(role, { hostOs: "win32" }), stdin, role);
+    assert.doesNotMatch(render(role, { hostOs: "linux" }), stdin, role);
+    assert.doesNotMatch(render(role, { hostOs: "darwin" }), stdin, role);
   }
 
-  assert.doesNotMatch(render("explorer", { osPlatform: "win32" }), stdin);
+  assert.doesNotMatch(render("explorer", { hostOs: "win32" }), stdin);
 });
 
 test("sandbox recovery renders for the host and child orchestrator only", () => {
@@ -222,7 +222,7 @@ test("rendered links are absolute angle-bracket targets on every OS", () => {
 
 test("rendered text holds no placeholder, role marker or document title", () => {
   for (const role of ROLES) {
-    const text = render(role, { osPlatform: "win32", diagnostics: true });
+    const text = render(role, { hostOs: "win32", diagnostics: true });
 
     assert.doesNotMatch(text, /\{\{\w+\}\}/u, role);
     assert.doesNotMatch(text, /<!--/u, role);
@@ -255,7 +255,7 @@ test("a section that keeps no block for the role drops its heading", () => {
 });
 
 test("host files render under their own heading with nested headings demoted", () => {
-  const text = render("host", { osPlatform: "win32" });
+  const text = render("host", { hostOs: "win32" });
 
   assert.match(text, /^## Claude Code$/mu);
   assert.match(text, /^### Launch$/mu);
@@ -282,7 +282,7 @@ test("a missing or unreadable source file refuses and names the file", () => {
   for (const [rel, options] of [
     ["references/templates/delegation.md", {}],
     ["references/hosts/claude.md", {}],
-    ["references/hosts/windows.md", { osPlatform: "win32" as const }],
+    ["references/hosts/windows.md", { hostOs: "win32" as const }],
     ["references/diagnostics.md", { diagnostics: true }],
   ] as const) {
     const root = skillCopy();
@@ -307,15 +307,12 @@ test("a file that is not needed for the render stays optional", () => {
   const root = skillCopy();
 
   try {
-    const before = render("host", { skillRoot: root, osPlatform: "linux" });
+    const before = render("host", { skillRoot: root, hostOs: "linux" });
 
     fs.rmSync(path.join(root, "references/hosts/windows.md"));
     fs.rmSync(path.join(root, "references/diagnostics.md"));
 
-    assert.equal(
-      render("host", { skillRoot: root, osPlatform: "linux" }),
-      before
-    );
+    assert.equal(render("host", { skillRoot: root, hostOs: "linux" }), before);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

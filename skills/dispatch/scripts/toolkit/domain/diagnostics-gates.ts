@@ -32,7 +32,7 @@ import type {
   HostUsageRow,
   UsageSource,
 } from "../../lib/usage/rows.ts";
-import type { LifecycleStep } from "../../providers/types.ts";
+import type { LifecycleStep } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import {
   CATEGORIES,
@@ -581,7 +581,7 @@ const usageOf = (v: unknown, subtractCache: boolean) => {
     : usageDetails(v, base, subtractCache);
 };
 
-/** Canonical counters: `input` excludes cache reads, so providers that count them inside input (Codex) compare equally. */
+/** Canonical counters: `input` excludes cache reads, so platforms that count them inside input (Codex) compare equally. */
 
 export const normalizeUsage = (
   raw: unknown,
@@ -660,7 +660,7 @@ const pricingKeyOk = (key: string) =>
   modelName(key) !== undefined ||
   (key.endsWith("/*") && token(key.slice(0, -2)) !== undefined);
 
-/** Dotted ids and `provider/*` keys fail `configValue`'s key gate, so pricing keeps its own: model-like keys with valid entries, whose rates are numbers. */
+/** Dotted ids and `route/*` keys fail `configValue`'s key gate, so pricing keeps its own: model-like keys with valid entries, whose rates are numbers. */
 const pricingValue = (v: unknown) => {
   if (!record(v)) {
     return {};
@@ -1004,7 +1004,7 @@ const responsesFromItems = (value: unknown[], source: "host" | "delegate") => {
 
 const invocationIdentityOf = (v: JsonObject, surface: string) => ({
   phase: phaseKey(v["phase"]) ?? "",
-  provider: token(v["provider"]) ?? DASH,
+  platform: token(v["platform"]) ?? DASH,
   model: modelName(v["model"]) ?? DASH,
   ...opt(
     "effort",
@@ -1012,7 +1012,7 @@ const invocationIdentityOf = (v: JsonObject, surface: string) => ({
   ),
   ...opt(
     "configuredEffort",
-    surface === "cli" && v["provider"] === "copilot"
+    surface === "cli" && v["platform"] === "copilot"
       ? token(v["configuredEffort"])
       : undefined
   ),
@@ -1369,7 +1369,7 @@ const slotYieldAttemptsOf = (value: unknown) =>
         const usage = usageOf(a["usage"], false);
 
         return {
-          provider: token(a["provider"]) ?? DASH,
+          platform: token(a["platform"]) ?? DASH,
           model: modelName(a["model"]) ?? DASH,
           effort: slotYieldEffortOf(a),
           ...opt("usage", usage),
@@ -1801,13 +1801,13 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
       "slotYield",
       Array.isArray(r["slotYield"])
         ? r["slotYield"].filter(record).flatMap((v) => {
-            const kind = (["provider", "native", "tool"] as const).find(
+            const kind = (["platform", "native", "tool"] as const).find(
               (name) => name === v["kind"]
             );
 
-            const provider = token(v["provider"]);
+            const platform = token(v["platform"]);
 
-            if (kind === undefined || provider === undefined) {
+            if (kind === undefined || platform === undefined) {
               return [];
             }
 
@@ -1821,9 +1821,9 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
             return [
               {
                 kind,
-                provider,
+                platform,
                 model:
-                  kind === "provider" ? (modelName(v["model"]) ?? null) : null,
+                  kind === "platform" ? (modelName(v["model"]) ?? null) : null,
                 raised: {
                   MUST: count(raised["MUST"]) ?? 0,
                   SHOULD: count(raised["SHOULD"]) ?? 0,

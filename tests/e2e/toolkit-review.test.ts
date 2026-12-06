@@ -48,7 +48,7 @@ const source = planSource
     "  - Tests: tests/file.test.ts\n  - RED: `node --test tests/file.test.ts`\n  - Evidence: red"
   );
 
-const PROVIDERS = ["claude", "codex", "opencode"];
+const PLATFORMS = ["claude", "codex", "opencode"];
 
 const MUST_FINDING = {
   status: "FINDINGS",
@@ -221,10 +221,10 @@ const toolkitRepo = async (...args: Parameters<typeof createToolkitRepo>) => {
 
   const { deps } = fixture;
 
-  // Mock review providers expose one CLI mode when the test marks them live.
+  // Mock review platforms expose one CLI mode when the test marks them live.
   deps.liveness = {};
 
-  deps.modes = (provider) => (deps.liveness[provider] === true ? ["cli"] : []);
+  deps.modes = (platform) => (deps.liveness[platform] === true ? ["cli"] : []);
 
   return fixture;
 };
@@ -243,15 +243,15 @@ const coverageRepo = async (rounds: number) => {
 
   f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
     reasoning: Object.fromEntries(
-      PROVIDERS.map((provider) => [
-        provider,
+      PLATFORMS.map((platform) => [
+        platform,
         { targets: [{ low: { model: "fake" } }] },
       ])
     ),
     phases: { "code-review": { targets: { low: 3 }, rounds: { low: rounds } } },
   });
   f.deps.liveness = Object.fromEntries(
-    PROVIDERS.map((provider) => [provider, true])
+    PLATFORMS.map((platform) => [platform, true])
   );
   f.deps.orchestrator = null;
 
@@ -259,17 +259,17 @@ const coverageRepo = async (rounds: number) => {
 
   const replies = new Map<string, object>();
 
-  const calls: { provider: string; prompt: string }[] = [];
+  const calls: { platform: string; prompt: string }[] = [];
 
-  f.deps.delegate = async (provider, request) => {
+  f.deps.delegate = async (platform, request) => {
     await Promise.resolve();
 
     calls.push({
-      provider,
+      platform,
       prompt: fs.readFileSync(request.promptPath, "utf-8"),
     });
 
-    if (failing.has(provider)) {
+    if (failing.has(platform)) {
       return {
         outcome: { status: "fail", cls: "auth", detail: "denied" },
         invocations: [],
@@ -279,7 +279,7 @@ const coverageRepo = async (rounds: number) => {
     return {
       outcome: {
         status: "ok",
-        text: JSON.stringify(replies.get(provider) ?? CLEAN),
+        text: JSON.stringify(replies.get(platform) ?? CLEAN),
         resume: null,
         sessionId: null,
       },
@@ -368,11 +368,11 @@ test("native-first round runs native beside the cli wave", async () => {
     });
     f.deps.orchestrator = { platform: "claude", model: null };
     f.deps.liveness = { claude: true, agy: true };
-    f.deps.delegate = async (provider) => {
+    f.deps.delegate = async (platform) => {
       await Promise.resolve();
 
-      if (provider !== "agy") {
-        throw new Error(`native-first launch must not call ${provider}`);
+      if (platform !== "agy") {
+        throw new Error(`native-first launch must not call ${platform}`);
       }
 
       return {
@@ -649,14 +649,14 @@ test("unchanged target with a pending MUST rejection runs a confirmation-only ro
 
     const launched: string[] = [];
 
-    f.deps.delegate = async (provider, request) => {
+    f.deps.delegate = async (platform, request) => {
       await Promise.resolve();
 
-      launched.push(provider);
+      launched.push(platform);
 
       if (phase === "finding") {
         const response =
-          provider === "claude"
+          platform === "claude"
             ? JSON.stringify({
                 status: "FINDINGS",
                 findings: [
@@ -1087,7 +1087,7 @@ test("toolkit code review reports missing evidence without admission gates and t
 
     const prompts: string[] = [];
 
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
       prompts.push(fs.readFileSync(request.promptPath, "utf-8"));
 
@@ -1814,7 +1814,7 @@ test("open slot rerun selects whole-target scope and leaves narrowing unchanged 
       `Re-review round 2 (coverage) — changed paths: src/file.ts; comparison: ${metadata.target.base}..${metadata.target.head}`
     );
     assert.deepEqual(
-      t.calls.map((call) => call.provider),
+      t.calls.map((call) => call.platform),
       ["claude"]
     );
     assert.ok(defined(t.calls[0], "call").prompt.includes(metadata.scope));
@@ -1855,8 +1855,8 @@ test("open slot rerun selects whole-target scope with the full roster after a de
       /^Re-review round 2 \(coverage\) — changed paths: src\/file\.ts; comparison: /u
     );
     assert.deepEqual(
-      t.calls.map((call) => call.provider).toSorted(),
-      PROVIDERS
+      t.calls.map((call) => call.platform).toSorted(),
+      PLATFORMS
     );
   } finally {
     t.f.cleanup();
@@ -2002,9 +2002,9 @@ test("coverage round follows an all-failed narrowed round at whole-target scope"
 
     const narrowed = defined(t.targets(1)[0], "target");
 
-    const provider = narrowed.replace(/\[\d+\]$/u, "");
+    const platform = narrowed.replace(/\[\d+\]$/u, "");
 
-    t.failing.add(provider);
+    t.failing.add(platform);
 
     const second = await t.review();
 
@@ -2062,7 +2062,7 @@ test("coverage round past the cap counts an all-failed open-only round as used a
         data: {
           id: "coverage:code-integration:1",
           state: "resolved",
-          summary: "grant: provider restored",
+          summary: "grant: platform restored",
         },
       },
       t.f.deps
@@ -2122,8 +2122,8 @@ test("coverage round full-roster all-failed reuses its number and keeps every fa
   const t = await coverageRepo(1);
 
   try {
-    for (const provider of PROVIDERS) {
-      t.failing.add(provider);
+    for (const platform of PLATFORMS) {
+      t.failing.add(platform);
     }
 
     const failed = await t.review();
@@ -3279,10 +3279,10 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
     });
     f.deps.orchestrator = { platform: "claude", model: null };
     f.deps.liveness = { claude: true, agy: true };
-    f.deps.delegate = async (provider) => {
+    f.deps.delegate = async (platform) => {
       await Promise.resolve();
 
-      if (provider !== "agy") {
+      if (platform !== "agy") {
         throw new Error("CLI wave must only run agy");
       }
 
@@ -3738,10 +3738,10 @@ test("repository changes return target-moved when the review target itself chang
     });
     f.deps.orchestrator = { platform: "claude", model: null };
     f.deps.liveness = { claude: true, agy: true };
-    f.deps.delegate = async (provider) => {
+    f.deps.delegate = async (platform) => {
       await Promise.resolve();
 
-      if (provider !== "agy") {
+      if (platform !== "agy") {
         throw new Error("CLI wave must only run agy");
       }
 
@@ -5594,7 +5594,7 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
     );
 
     // Recover the CLI: the failed native slot still must not use it
-    // (REQ-3: the host CLI never runs for the host provider), so the
+    // (REQ-3: the host CLI never runs for the host platform), so the
     // retry stays failed and the first report stays open until the
     // orchestrator closes it with a note.
     f.deps.delegate = async () => {
@@ -7128,20 +7128,20 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
     f.deps.orchestrator = { platform: "claude", model: null };
     f.deps.liveness = { claude: true, agy: true, codex: true, copilot: true };
 
-    const launches: { provider: string; targetSlot: string | undefined }[] = [];
+    const launches: { platform: string; targetSlot: string | undefined }[] = [];
 
-    f.deps.delegate = async (provider, request) => {
+    f.deps.delegate = async (platform, request) => {
       await Promise.resolve();
-      launches.push({ provider, targetSlot: request.targetSlot });
+      launches.push({ platform, targetSlot: request.targetSlot });
 
-      if (provider === "copilot") {
+      if (platform === "copilot") {
         return {
           outcome: { status: "fail", cls: "config", detail: "unsupported" },
           invocations: [],
         };
       }
 
-      if (provider === "codex") {
+      if (platform === "codex") {
         return {
           outcome: { status: "fail", cls: "auth", detail: "denied" },
           invocations: [],
@@ -7240,7 +7240,7 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
     assert.ok(
       launches.some(
         (launch) =>
-          launch.provider === "claude" && launch.targetSlot === "codex[0]"
+          launch.platform === "claude" && launch.targetSlot === "codex[0]"
       ),
       `the pending reserve falls back through its physical cli: ${JSON.stringify(launches)}`
     );
@@ -7267,18 +7267,18 @@ test("an interrupted cli voice resumes with its saved reserve after a host chang
 
     const launches: string[] = [];
 
-    f.deps.delegate = async (provider) => {
+    f.deps.delegate = async (platform) => {
       await Promise.resolve();
-      launches.push(provider);
+      launches.push(platform);
 
-      if (provider === "copilot") {
+      if (platform === "copilot") {
         return {
           outcome: { status: "fail", cls: "config", detail: "unsupported" },
           invocations: [],
         };
       }
 
-      if (provider === "codex") {
+      if (platform === "codex") {
         return {
           outcome: { status: "fail", cls: "auth", detail: "denied" },
           invocations: [],
@@ -7396,11 +7396,11 @@ test("a partial cli-only round resumed on a new host keeps every voice", async (
 
     const launches: string[] = [];
 
-    f.deps.delegate = async (provider) => {
+    f.deps.delegate = async (platform) => {
       await Promise.resolve();
-      launches.push(provider);
+      launches.push(platform);
 
-      if (provider === "copilot") {
+      if (platform === "copilot") {
         return {
           outcome: { status: "fail", cls: "config", detail: "unsupported" },
           invocations: [],
@@ -7527,7 +7527,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
           cap: 1,
           startSeq: foldLedger(f.session).lastSeq,
           generation: 1,
-          roster: [{ slot: "claude[0]", provider: "claude", index: 0 }],
+          roster: [{ slot: "claude[0]", platform: "claude", index: 0 }],
           scope: "Full review",
         })
       );
@@ -7587,7 +7587,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
           cap: 1,
           startSeq: noteSeq,
           generation: 1,
-          roster: [{ slot: "claude[0]", provider: "claude", index: 0 }],
+          roster: [{ slot: "claude[0]", platform: "claude", index: 0 }],
           scope: "Re-review round 2 (full) — changed: x; comparison: a..b",
         })
       );
@@ -7684,7 +7684,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
           cap: 1,
           startSeq: foldLedger(f.session).lastSeq,
           generation: 1,
-          roster: [{ slot: "claude[0]", provider: "claude", index: 0 }],
+          roster: [{ slot: "claude[0]", platform: "claude", index: 0 }],
           scope: "Full review",
         })
       );
@@ -7742,7 +7742,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
           cap: 1,
           startSeq: noteSeq,
           generation: 1,
-          roster: [{ slot: "claude[0]", provider: "claude", index: 0 }],
+          roster: [{ slot: "claude[0]", platform: "claude", index: 0 }],
           scope: "Full review — changed paths: b-path; comparison: a..b",
         })
       );
@@ -7852,7 +7852,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
           cap: 1,
           startSeq: foldLedger(f.session).lastSeq,
           generation: 1,
-          roster: [{ slot: "claude[0]", provider: "claude", index: 0 }],
+          roster: [{ slot: "claude[0]", platform: "claude", index: 0 }],
           scope: "Full review",
         })
       );
@@ -7909,7 +7909,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
           cap: 1,
           startSeq: noteSeq,
           generation: 1,
-          roster: [{ slot: "claude[0]", provider: "claude", index: 0 }],
+          roster: [{ slot: "claude[0]", platform: "claude", index: 0 }],
           scope: "Full review — changed paths: b-path; comparison: a..b",
         })
       );
@@ -8276,9 +8276,9 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
 
     let cliCalls = 0;
 
-    f.deps.delegate = async (provider) => {
+    f.deps.delegate = async (platform) => {
       await Promise.resolve();
-      assert.equal(provider, "agy");
+      assert.equal(platform, "agy");
       cliCalls += 1;
 
       return {
@@ -8370,11 +8370,11 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
         head: head(),
       };
 
-      const roster = ["claude", "agy"].map((provider) => ({
-        slot: `${provider}[0]`,
-        provider,
+      const roster = ["claude", "agy"].map((platform) => ({
+        slot: `${platform}[0]`,
+        platform,
         index: 0,
-        native: provider === "claude",
+        native: platform === "claude",
         reserve: false,
       }));
 

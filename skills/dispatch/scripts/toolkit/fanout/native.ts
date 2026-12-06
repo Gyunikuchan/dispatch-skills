@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 
 import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
+import { nodeRunnerFs } from "../../platforms/node-process.ts";
+import { sessionScope, formatSafetyPrompt } from "../../platforms/runner.ts";
 import { failureDisposition } from "../../policy/cascade.ts";
-import { normalizeProvider } from "../../policy/roster.ts";
-import { nodeRunnerFs } from "../../providers/node-process.ts";
-import { sessionScope, formatSafetyPrompt } from "../../providers/runner.ts";
+import { normalizePlatform } from "../../policy/roster.ts";
 import type { CliDeps } from "../cli.ts";
 import {
   BLOCKED_MARKER,
@@ -47,39 +47,39 @@ export const firstModelOf = (slot: {
 
 export const isNativeFirstSlot = (
   slot: RosterSlot,
-  providers: readonly string[] | undefined
+  platforms: readonly string[] | undefined
 ) =>
   !slot.native &&
   !slot.reserve &&
-  isNativeFirstProvider(slot.provider, providers);
+  isNativeFirstPlatform(slot.platform, platforms);
 
-export const isNativeFirstProvider = (
-  provider: string,
-  providers: readonly string[] | undefined
+export const isNativeFirstPlatform = (
+  platform: string,
+  platforms: readonly string[] | undefined
 ) => {
-  if (providers === undefined || providers.length === 0) {
+  if (platforms === undefined || platforms.length === 0) {
     return false;
   }
 
-  const normalized = normalizeProvider(provider);
+  const normalized = normalizePlatform(platform);
 
-  return providers.some(
-    (candidate) => normalizeProvider(candidate) === normalized
+  return platforms.some(
+    (candidate) => normalizePlatform(candidate) === normalized
   );
 };
 
 const makeNonce = () => crypto.randomUUID().replaceAll("-", "").slice(0, 6);
 
 export const blockedEntry = (
-  provider: string,
+  platform: string,
   model: string | null,
   raw: string
-): BlockedAttempt => ({ provider, model, ...failureReasonEvidence(raw) });
+): BlockedAttempt => ({ platform, model, ...failureReasonEvidence(raw) });
 
 export const blockedEntryOf = (
-  voice: { provider: string; model?: string | readonly string[] },
+  voice: { platform: string; model?: string | readonly string[] },
   raw: string
-) => blockedEntry(voice.provider, firstModelOf(voice), raw);
+) => blockedEntry(voice.platform, firstModelOf(voice), raw);
 
 // Display form of a failure reason: reported BLOCKED evidence wins, the
 // protocol marker recovers its raw text, anything else keeps its wording.
@@ -99,7 +99,7 @@ const blockedDisplayOf = (reason: string, evidence?: BlockedAttempt[]) => {
 
 // Blocked evidence for a reported attempt, attributed to the voice that ran it.
 export const reportEvidence = (
-  native: { provider: string; model?: string | readonly string[] },
+  native: { platform: string; model?: string | readonly string[] },
   report: NativeFailure
 ): BlockedAttempt[] | undefined => {
   if (!isBlockedReply(report.reason)) {
@@ -109,7 +109,7 @@ export const reportEvidence = (
 
   return [
     {
-      provider: native.provider,
+      platform: native.platform,
       model: firstModelOf(native),
       reason: blockedDisplayOf(report.reason),
       reasonHash: report.reasonHash,
@@ -117,17 +117,17 @@ export const reportEvidence = (
   ];
 };
 
-// Native events name the voice that launched: a reserve attempt reports the reserve's provider and model under the logical slot.
+// Native events name the voice that launched: a reserve attempt reports the reserve's platform and model under the logical slot.
 export const attemptOf = (
   logical: RosterSlot,
   voice: {
-    provider: string;
+    platform: string;
     model?: string | readonly string[];
     effort?: string;
   }
 ) => ({
   slot: logical.slot,
-  provider: voice.provider,
+  platform: voice.platform,
   model: voice.model,
   ...(voice.effort !== undefined && { effort: voice.effort }),
 });
@@ -169,7 +169,7 @@ export const nativeVoice = (
   ports: {
     all: readonly RosterSlot[];
     firstReserve: RosterSlot | undefined;
-    nativeFirstProviders: readonly string[];
+    nativeFirstPlatforms: readonly string[];
     host: () => CliDeps["orchestrator"];
     cwd: string;
     files: Omit<ReturnType<typeof slotFiles>, "name">;
@@ -184,7 +184,7 @@ export const nativeVoice = (
   const {
     all,
     firstReserve,
-    nativeFirstProviders,
+    nativeFirstPlatforms,
     host: orchestrator,
     cwd,
     files,
@@ -238,7 +238,7 @@ export const nativeVoice = (
       state: "native",
       promptPath,
       replyPath,
-      provider: physical.provider,
+      platform: physical.platform,
       attempt,
       cwd,
       ...(physical.model !== undefined && { model: physical.model }),
@@ -339,7 +339,7 @@ export const nativeVoice = (
     const blocked = checked.blocked
       ? mergeBlocked(native.blocked, [
           {
-            provider: native.provider,
+            platform: native.platform,
             model: firstModelOf(native),
             ...checked.blocked,
           },
@@ -377,10 +377,10 @@ export const nativeVoice = (
   // One fallback transition for a saved native attempt, in this order:
   // (1) atomic slot file write with cliFallback, the native error and merged
   // blocked evidence; (2) rename any reply to .invalid-<n>; (3) run the
-  // physical provider's CLI cascade from the base prompt under the logical
+  // physical platform's CLI cascade from the base prompt under the logical
   // slot; (4) on CLI failure a non-substitute takes the reserve once, else the
   // slot saves failed. A substitute (physical.slot !== logical slot) never
-  // takes a second reserve, and a native-only attempt whose provider is no
+  // takes a second reserve, and a native-only attempt whose platform is no
   // longer the host saves failed without minting a descriptor. The current
   // host never runs its CLI: it takes the reserve or saves failed.
   const fallbackToCli = async (
@@ -419,7 +419,7 @@ export const nativeVoice = (
       ...(merged.length && { blocked: merged }),
     });
 
-    if (physical !== undefined && isCurrentHost(physical.provider)) {
+    if (physical !== undefined && isCurrentHost(physical.platform)) {
       const failed = failedForHost();
       const isReserveSubstitute = physical.slot !== logical.slot;
 
@@ -471,19 +471,19 @@ export const nativeVoice = (
     return await saveLogical(logical, { ...cliOutcome, slot: logical.slot });
   };
 
-  const isCurrentHost = (provider: string) => {
+  const isCurrentHost = (platform: string) => {
     const host = orchestrator()?.platform;
 
     if (!host) {
       return false;
     }
 
-    return normalizeProvider(provider) === normalizeProvider(host);
+    return normalizePlatform(platform) === normalizePlatform(host);
   };
 
   // A done owner frees the reserve only when it never consumed it: a CLI
   // substitute saves done under the owner with the reserve as responder, and
-  // a consumed native substitute answers natively as the reserve provider. A
+  // a consumed native substitute answers natively as the reserve platform. A
   // pending native substitute for the reserve, or a fallback still running
   // under the owner, keeps holding it, so substitutes stay single-use.
   const reserveConsumedBy = (ownerSaved: SlotOutcome | undefined) => {
@@ -500,7 +500,7 @@ export const nativeVoice = (
 
       if (
         responder?.native === true &&
-        responder?.provider === firstReserve.provider
+        responder?.platform === firstReserve.platform
       ) {
         return true;
       }
@@ -603,7 +603,7 @@ export const nativeVoice = (
       return false;
     }
 
-    return !(firstReserve.native && !isCurrentHost(firstReserve.provider));
+    return !(firstReserve.native && !isCurrentHost(firstReserve.platform));
   };
 
   // A native-only reserve never runs the CLI: mint its descriptor under the
@@ -656,19 +656,19 @@ export const nativeVoice = (
   // BEFORE substitution (missing physical fails closed on saved evidence,
   // no CLI under the wrong voice) and the exact BLOCKED report marker in
   // every report and replay path.
-  const routeForNative = (saved: { attempt: string; provider: string }) => {
+  const routeForNative = (saved: { attempt: string; platform: string }) => {
     const physicalSlot = saved.attempt.split("#")[0] ?? "";
     const physical = all.find((entry) => entry.slot === physicalSlot);
 
-    const first = isNativeFirstProvider(
-      physical?.provider ?? saved.provider,
-      nativeFirstProviders
+    const first = isNativeFirstPlatform(
+      physical?.platform ?? saved.platform,
+      nativeFirstPlatforms
     );
 
     const routeOk =
       physical !== undefined &&
       (first ||
-        ((physical.native ?? false) && isCurrentHost(physical.provider)));
+        ((physical.native ?? false) && isCurrentHost(physical.platform)));
 
     return { physical, routeOk, first };
   };
@@ -686,13 +686,13 @@ export const nativeVoice = (
       return undefined;
     }
 
-    const first = isNativeFirstProvider(
-      firstReserve.provider,
-      nativeFirstProviders
+    const first = isNativeFirstPlatform(
+      firstReserve.platform,
+      nativeFirstPlatforms
     );
 
     if (firstReserve.native) {
-      if (!isCurrentHost(firstReserve.provider)) {
+      if (!isCurrentHost(firstReserve.platform)) {
         // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the foreign-host and reserved branches.
         return undefined;
       }
@@ -702,7 +702,7 @@ export const nativeVoice = (
       return createNativeOnlyReserve(logical, firstReserve, failed);
     }
 
-    if (first || isCurrentHost(firstReserve.provider)) {
+    if (first || isCurrentHost(firstReserve.platform)) {
       const native = createNativeFirst(logical, firstReserve);
 
       const withBlocked =
@@ -755,7 +755,7 @@ export const nativeVoice = (
     emit(attemptOf(slot, native), { kind: "native", state: "failed" });
 
     const canSubstitute =
-      isCurrentHost(native.provider) &&
+      isCurrentHost(native.platform) &&
       native.attempt.split("#")[0] === slot.slot;
 
     const cls = isBlockedReply(report.reason) ? "blocked" : "refusal";
@@ -798,7 +798,7 @@ export const nativeVoice = (
       text,
       responder: {
         slot: slot.slot,
-        provider: native.provider,
+        platform: native.platform,
         model: firstModelOf(native),
         native: true,
         ...(native.effort !== undefined && { effort: native.effort }),

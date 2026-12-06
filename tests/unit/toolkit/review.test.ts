@@ -73,7 +73,7 @@ const configure = (
 const failFirstRoundRenames = (dir: string) => {
   const rename = fs.renameSync;
 
-  const platform = defined(
+  const hostOsDescriptor = defined(
     Object.getOwnPropertyDescriptor(process, "platform")
   );
 
@@ -105,7 +105,7 @@ const failFirstRoundRenames = (dir: string) => {
     attempts,
     restore() {
       lockedRename.mock.restore();
-      Object.defineProperty(process, "platform", platform);
+      Object.defineProperty(process, "platform", hostOsDescriptor);
     },
   };
 };
@@ -160,9 +160,9 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
 
         try {
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport("Cannot read the session artifact")
                 : report("§ Work", "A defect", "SHOULD")
             );
@@ -174,7 +174,7 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
             [
               {
                 slot: "claude[0]",
-                provider: "claude",
+                platform: "claude",
                 model: "fake",
                 reason: "Cannot read the session artifact",
               },
@@ -201,8 +201,8 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
 
         try {
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
-            reply(blockedReport(`${provider} cannot read the artifact`));
+          f.deps.delegate = (platform) =>
+            reply(blockedReport(`${platform} cannot read the artifact`));
           const result = await f.call();
           assert.equal(result.exit, 2);
           assert.equal(result.output.reason, "review-failed");
@@ -229,12 +229,12 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
           });
           const prefix = "p".repeat(240);
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider, request) => {
+          f.deps.delegate = (platform, request) => {
             let body = CLEAN;
 
-            if (provider === "claude" && request.model === "a") {
+            if (platform === "claude" && request.model === "a") {
               body = blockedReport(`${prefix}A`);
-            } else if (provider === "claude" && request.model === "b") {
+            } else if (platform === "claude" && request.model === "b") {
               body = blockedReport(`${prefix}B`);
             }
 
@@ -267,9 +267,9 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
 
         try {
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport('<invoke name="alpha">')
                 : report()
             );
@@ -284,9 +284,9 @@ test("blocked reasons list distinctly, carry failures and survive sanitizing", a
           });
           fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport('<invoke name="beta">')
                 : CLEAN
             );
@@ -360,7 +360,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           assert.deepEqual(pendingValue.blocked, [
             {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "fake",
               reason: "Cannot read the session artifact",
             },
@@ -440,15 +440,15 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           });
 
           const delegate = async (
-            provider: string,
+            platform: string,
             request: { model: string | null },
             finding: string
           ) => {
             let body = CLEAN;
 
-            if (provider === "claude" && models.includes(request.model ?? "")) {
+            if (platform === "claude" && models.includes(request.model ?? "")) {
               body = blockedReport(`${request.model} denied`);
-            } else if (provider === "agy") {
+            } else if (platform === "agy") {
               body = finding;
             }
 
@@ -456,8 +456,8 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           };
 
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider, request) =>
-            delegate(provider, request, report());
+          f.deps.delegate = (platform, request) =>
+            delegate(platform, request, report());
           const callResult2 = await f.call();
 
           assert.equal(callResult2.exit, 0, JSON.stringify(f.output()));
@@ -469,8 +469,8 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           });
           fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider, request) =>
-            delegate(provider, request, CLEAN);
+          f.deps.delegate = (platform, request) =>
+            delegate(platform, request, CLEAN);
           const second = await f.call();
           assert.equal(second.exit, 0, JSON.stringify(second));
 
@@ -502,9 +502,9 @@ test("blocked slots, blockers and pending keep their notice", async () => {
 
         try {
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport("Artifact denied by the guard")
                 : report()
             );
@@ -519,9 +519,9 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           });
           fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport("Artifact denied by the guard")
                 : CLEAN
             );
@@ -549,7 +549,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           assert.deepEqual(resumedValue.blocked, [
             {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "fake",
               reason: "Artifact denied by the guard",
             },
@@ -577,9 +577,9 @@ test("blocked slots, blockers and pending keep their notice", async () => {
 
         try {
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport("Artifact denied by the guard")
                 : report()
             );
@@ -594,9 +594,9 @@ test("blocked slots, blockers and pending keep their notice", async () => {
           });
           fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude"
+              platform === "claude"
                 ? blockedReport("Artifact denied by the guard")
                 : blockedReport("Second blocker")
             );
@@ -633,9 +633,9 @@ test("blocked slots, blockers and pending keep their notice", async () => {
             3
           );
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
+          f.deps.delegate = (platform) =>
             reply(
-              provider === "claude" ? blockedReport("First blocker") : CLEAN
+              platform === "claude" ? blockedReport("First blocker") : CLEAN
             );
           const callResult6 = await f.call();
 
@@ -667,8 +667,8 @@ test("blocked slots, blockers and pending keep their notice", async () => {
         try {
           const raw = `Denied because ${"x".repeat(300)} TAILMARKER`;
           // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-          f.deps.delegate = (provider) =>
-            reply(provider === "claude" ? blockedReport(raw) : CLEAN);
+          f.deps.delegate = (platform) =>
+            reply(platform === "claude" ? blockedReport(raw) : CLEAN);
           const result = await f.call();
           assert.equal(result.exit, 0, JSON.stringify(result));
 
@@ -749,8 +749,8 @@ test("report failure class names a missing report and keeps refusal wording", as
 
     try {
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.delegate = (provider) =>
-        reply(provider === "claude" ? item.text : CLEAN);
+      f.deps.delegate = (platform) =>
+        reply(platform === "claude" ? item.text : CLEAN);
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const result = await f.call();
       assert.equal(result.exit, 0, `${item.name}: ${JSON.stringify(result)}`);
@@ -891,9 +891,9 @@ const resolveCeiling = async (
 
 // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
 const planDelegate = (f: ReviewFixture, text: string) => {
-  f.deps.delegate = async (provider, request, mode) => {
+  f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
-    f.launches.push({ provider, request, mode });
+    f.launches.push({ platform, request, mode });
 
     return {
       outcome: { status: "ok", text, resume: null, sessionId: null },
@@ -1028,7 +1028,7 @@ const seedCompletedRound = (
     roster: [
       {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: "fake",
         index: 0,
         reserve: false,
@@ -1137,8 +1137,8 @@ const confirmDelegate = (
   decision: "agree" | "disagree" = "agree"
 ) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-  f.deps.delegate = (provider, request, mode) => {
-    f.launches.push({ provider, request, mode });
+  f.deps.delegate = (platform, request, mode) => {
+    f.launches.push({ platform, request, mode });
 
     const ids = [
       ...fs
@@ -1198,8 +1198,8 @@ const codeAccepted = async (
   review?: string
 ) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-  f.deps.delegate = (provider, request, mode) => {
-    f.launches.push({ provider, request, mode });
+  f.deps.delegate = (platform, request, mode) => {
+    f.launches.push({ platform, request, mode });
 
     return Promise.resolve({
       outcome: {
@@ -2407,7 +2407,7 @@ const VALID_TASK_PLAN = [
 ].join("\n");
 
 const delegateSlots = (f: ReviewFixture) =>
-  f.launches.map((launch) => launch.provider);
+  f.launches.map((launch) => launch.platform);
 
 const targetSlotIds = (metadata: {
   roster: { slot: string; reserve: boolean }[];
@@ -2433,13 +2433,13 @@ const rejectedMustRound = async (
   kind: "plan" | "code",
   level = "medium"
 ) => {
-  f.deps.delegate = async (provider, request, mode) => {
+  f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
-    f.launches.push({ provider, request, mode });
+    f.launches.push({ platform, request, mode });
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const text =
-      provider === "agy"
+      platform === "agy"
         ? report(
             kind === "code" ? "src/file.ts:L1" : "§ Work",
             "Writes are unbounded",
@@ -2465,12 +2465,12 @@ const rejectedMustRound = async (
 };
 
 const answerConfirmation = (f: ReviewFixture) => {
-  const reads: { provider: string; prompt: string }[] = [];
-  f.deps.delegate = async (provider, request, mode) => {
+  const reads: { platform: string; prompt: string }[] = [];
+  f.deps.delegate = async (platform, request, mode) => {
     await Promise.resolve();
-    f.launches.push({ provider, request, mode });
+    f.launches.push({ platform, request, mode });
     const prompt = fs.readFileSync(request.promptPath, "utf-8");
-    reads.push({ provider, prompt });
+    reads.push({ platform, prompt });
 
     const ids = [...prompt.matchAll(/Request ID: `(?<g2>[^`]+)`/gu)].map(
       (match) => defined(match[1])
@@ -2904,14 +2904,14 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         metadata["roster"] = [
           {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "fake",
             index: 0,
             reserve: false,
           },
           {
             slot: "agy[0]",
-            provider: "agy",
+            platform: "agy",
             model: "fake",
             index: 1,
             reserve: false,
@@ -2930,7 +2930,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         roster: [
           {
             slot: "agy[0]",
-            provider: "agy",
+            platform: "agy",
             model: "fake",
             index: 0,
             reserve: false,
@@ -3038,12 +3038,12 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
     try {
       configureAssignable(f);
       await rejectedMustRound(f, f.plan, "plan");
-      const reads: { provider: string; prompt: string }[] = [];
-      f.deps.delegate = async (provider, request, mode) => {
+      const reads: { platform: string; prompt: string }[] = [];
+      f.deps.delegate = async (platform, request, mode) => {
         await Promise.resolve();
-        f.launches.push({ provider, request, mode });
+        f.launches.push({ platform, request, mode });
 
-        if (provider === "agy") {
+        if (platform === "agy") {
           return {
             outcome: { status: "fail", cls: "auth", detail: "No credentials" },
             invocations: [],
@@ -3051,7 +3051,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         }
 
         const prompt = fs.readFileSync(request.promptPath, "utf-8");
-        reads.push({ provider, prompt });
+        reads.push({ platform, prompt });
 
         const ids = [...prompt.matchAll(/Request ID: `(?<g3>[^`]+)`/gu)].map(
           (match) => defined(match[1])
@@ -3127,14 +3127,14 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         metadata["roster"] = [
           {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "fake",
             index: 0,
             reserve: false,
           },
           {
             slot: "agy[0]",
-            provider: "agy",
+            platform: "agy",
             model: "fake",
             index: 1,
             reserve: false,
@@ -3195,14 +3195,14 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         metadata["roster"] = [
           {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "fake",
             index: 0,
             reserve: false,
           },
           {
             slot: "agy[0]",
-            provider: "agy",
+            platform: "agy",
             model: "fake",
             index: 1,
             reserve: false,
@@ -3326,7 +3326,7 @@ const runPinned = async (
   return { exit, output: f.output() };
 };
 
-test("review run honors pins for all and provider selection and rejects invalid pins", async () => {
+test("review run honors pins for all and platform selection and rejects invalid pins", async () => {
   {
     const f = await fixture();
 
@@ -3351,8 +3351,8 @@ test("review run honors pins for all and provider selection and rejects invalid 
       assert.deepEqual(
         narrow(
           f.read(1, "round.json"),
-          withFields({ roster: listOf(withFields({ provider: text })) })
-        ).roster.map((r) => r.provider),
+          withFields({ roster: listOf(withFields({ platform: text })) })
+        ).roster.map((r) => r.platform),
         ["claude", "agy"]
       );
     } finally {
@@ -3371,8 +3371,8 @@ test("review run honors pins for all and provider selection and rejects invalid 
       assert.deepEqual(
         narrow(
           f.read(1, "round.json"),
-          withFields({ roster: listOf(withFields({ provider: text })) })
-        ).roster.map((r) => r.provider),
+          withFields({ roster: listOf(withFields({ platform: text })) })
+        ).roster.map((r) => r.platform),
         ["agy"]
       );
 
@@ -3399,15 +3399,15 @@ test("explicit pins override prior-round narrowing on a non-decisive follow-up r
     assert.deepEqual(
       narrow(
         f.read(1, "round.json"),
-        withFields({ roster: listOf(withFields({ provider: text })) })
-      ).roster.map((r) => r.provider),
+        withFields({ roster: listOf(withFields({ platform: text })) })
+      ).roster.map((r) => r.platform),
       ["claude", "agy"]
     );
     f.launches.length = 0;
     fs.appendFileSync(f.plan, "\n## Update\nRevised.\n");
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
-      f.launches.push({ provider, request, mode });
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
 
       return reply(CLEAN);
     };
@@ -3437,12 +3437,12 @@ test("explicit pins override prior-round narrowing on a non-decisive follow-up r
     assert.deepEqual(
       narrow(
         f.read(2, "round.json"),
-        withFields({ roster: listOf(withFields({ provider: text })) })
-      ).roster.map((r) => r.provider),
+        withFields({ roster: listOf(withFields({ platform: text })) })
+      ).roster.map((r) => r.platform),
       ["agy"]
     );
     assert.deepEqual(
-      f.launches.map((l) => l.provider),
+      f.launches.map((l) => l.platform),
       ["agy"]
     );
     assert.match(
@@ -3463,14 +3463,14 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
       metadata["roster"] = [
         {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "fake",
           index: 0,
           reserve: false,
         },
         {
           slot: "agy[0]",
-          provider: "agy",
+          platform: "agy",
           model: "fake",
           index: 1,
           reserve: false,
@@ -3510,8 +3510,8 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
     );
     f.launches.length = 0;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
-      f.launches.push({ provider, request, mode });
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
 
       return reply(CLEAN);
     };
@@ -3541,12 +3541,12 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
     assert.deepEqual(
       narrow(
         f.read(3, "round.json"),
-        withFields({ roster: listOf(withFields({ provider: text })) })
-      ).roster.map((r) => r.provider),
+        withFields({ roster: listOf(withFields({ platform: text })) })
+      ).roster.map((r) => r.platform),
       ["agy"]
     );
     assert.deepEqual(
-      f.launches.map((l) => l.provider),
+      f.launches.map((l) => l.platform),
       ["agy"]
     );
   } finally {
@@ -4158,9 +4158,9 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
       "export const x = 1;\n"
     );
     fs.writeFileSync(f3.plan, "# Work\n## Work\nSee `src/real.ts:1`.\n");
-    f3.deps.delegate = async (provider, request, mode) => {
+    f3.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f3.launches.push({ provider, request, mode });
+      f3.launches.push({ platform, request, mode });
       fs.writeFileSync(f3.plan, "# Work\n## Work\nSee `src/missing.ts:1`.\n");
 
       return {

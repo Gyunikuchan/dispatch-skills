@@ -16,17 +16,17 @@ import type { FileTable } from "./scan.ts";
 
 const SCRIPTS = "skills/dispatch/scripts/";
 
-type Layer = "dispatch" | "policy" | "providers" | "lib" | "toolkit";
+type Layer = "dispatch" | "policy" | "platforms" | "lib" | "toolkit";
 
 // Design § Layers: anything not listed is forbidden (which also rules out cycles).
 type LayerRules = { readonly [K in Layer]: readonly Layer[] };
 
 export const ALLOWED: LayerRules = {
-  dispatch: ["lib", "providers", "policy", "toolkit"],
+  dispatch: ["lib", "platforms", "policy", "toolkit"],
   policy: [],
-  providers: ["lib"],
+  platforms: ["lib"],
   lib: [],
-  toolkit: ["toolkit", "providers", "lib", "policy"],
+  toolkit: ["toolkit", "platforms", "lib", "policy"],
 };
 
 const PURE = new Set<Layer>(["policy"]);
@@ -131,7 +131,7 @@ export const checkDependencies = (files: FileTable) => {
 
     if (!layer) {
       errors.push(
-        `dependency rule: ${file} is outside the shipped layers; move it to toolkit/, providers/, lib/ or policy/`
+        `dependency rule: ${file} is outside the shipped layers; move it to toolkit/, platforms/, lib/ or policy/`
       );
       continue;
     }
@@ -232,7 +232,7 @@ const file = (path: string, ...lines: string[]) => ({
 });
 
 test("dispatch entry imports only portable services and toolkit", () => {
-  for (const layer of ["lib", "providers", "policy", "toolkit"]) {
+  for (const layer of ["lib", "platforms", "policy", "toolkit"]) {
     assert.deepEqual(
       checkDependencies([
         file(
@@ -314,7 +314,7 @@ describe("toolkit import boundary", () => {
 
     for (const specifier of [
       "./domain/plan.ts",
-      "../providers/types.ts",
+      "../platforms/types.ts",
       "../lib/session.ts",
       "../policy/roster.ts",
     ]) {
@@ -329,7 +329,7 @@ describe("toolkit import boundary", () => {
       );
     }
 
-    for (const layer of ["policy", "providers", "lib"]) {
+    for (const layer of ["policy", "platforms", "lib"]) {
       for (const specifier of [
         "../toolkit/types.ts",
         "../toolkit/domain/types.ts",
@@ -397,7 +397,7 @@ test("dependency and purity violations identify the broken layer rule and correc
     file(
       `${SCRIPTS}policy/example.ts`,
       `${IMPORT} fs from 'node:fs';`,
-      `${IMPORT} { run } from '../providers/runner.ts';`,
+      `${IMPORT} { run } from '../platforms/runner.ts';`,
       "const t = new Date();"
     ),
     file(`${SCRIPTS}unknown/example.ts`, ""),
@@ -414,7 +414,7 @@ test("dependency and purity violations identify the broken layer rule and correc
   );
   assert.match(
     errors[1] ?? "",
-    /^dependency rule: .*\(policy\) imports .*providers.*may import only nothing/u
+    /^dependency rule: .*\(policy\) imports .*platforms.*may import only nothing/u
   );
   assert.match(errors[2] ?? "", /^purity rule: .*uses Date/u);
   assert.match(errors[3] ?? "", /outside the shipped layers; move it/u);

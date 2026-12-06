@@ -56,7 +56,7 @@ Check launch parameters, definition, environment and host overrides against [doc
 
 ### Sandbox recovery
 
-`host-sandboxed` means Claude Code's sandbox blocks CLI providers. Rerun the same command with `dangerouslyDisableSandbox: true`; to make it permanent, add the dispatch command to `sandbox.excludedCommands`.
+`host-sandboxed` means Claude Code's sandbox blocks CLI platforms. Rerun the same command with `dangerouslyDisableSandbox: true`; to make it permanent, add the dispatch command to `sandbox.excludedCommands`.
 
 ## Windows
 

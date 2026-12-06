@@ -86,7 +86,7 @@ test("delegates-model-array-cascade: cascade classes advance to the next model",
   );
 });
 
-test("delegates-mode-cascade: only provider-declared classes advance the mode, resetting the model", () => {
+test("delegates-mode-cascade: only platform-declared classes advance the mode, resetting the model", () => {
   assert.deepEqual(nextVoice("quota", lastModel, agy), {
     kind: "next-mode",
     position: { model: 0, mode: 1 },

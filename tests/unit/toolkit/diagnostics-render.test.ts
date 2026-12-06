@@ -105,7 +105,7 @@ const copilotCalls = (model: string) => {
 
   const invocation = {
     phase: "implementation",
-    provider: "copilot",
+    platform: "copilot",
     model,
     surface: "cli" as const,
     launched: true,
@@ -176,7 +176,7 @@ test("Copilot qualified models survive public collection gates rendering and exa
       invocations: [
         {
           phase: "implementation",
-          provider: "copilot",
+          platform: "copilot",
           model: bad,
           surface: "cli",
           launched: true,
@@ -212,7 +212,7 @@ test("Copilot child receipt turns are not supplemented twice in summary role or 
       .map((v) => v.trim());
 
   assert.equal(cells("Subagents")[8], "≥1 (1 unmeasured)");
-  assert.equal(cells("CLI delegates")[8], "1");
+  assert.equal(cells("Platform delegates")[8], "1");
   assert.equal(cells("implementation")[7], "≥2 (1 unmeasured)");
 });
 
@@ -283,7 +283,7 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
       invocations: [
         {
           phase: "implementation",
-          provider: "copilot",
+          platform: "copilot",
           model: "custom/model",
           surface: "cli",
           launched: true,
@@ -307,7 +307,7 @@ test("Copilot reports separate billing coverage from USD estimates", () => {
         },
         {
           phase: "implementation",
-          provider: "copilot",
+          platform: "copilot",
           model: "custom/model",
           surface: "native",
           launched: false,
@@ -341,7 +341,7 @@ test("renders copilot actor stages", () => {
       invocations: [
         {
           phase: "phase-impl",
-          provider: "copilot",
+          platform: "copilot",
           model: "m",
           surface: "cli",
           launched: true,
@@ -401,7 +401,7 @@ test("renders integration review usage under code review", () => {
       invocations: [
         {
           phase: "phase-ir",
-          provider: "codex",
+          platform: "codex",
           model: "m",
           surface: "cli",
           launched: true,
@@ -768,7 +768,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       );
       assert.match(
         text,
-        /^\| CLI delegates \| — \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
+        /^\| Platform delegates \| — \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
       );
       assert.equal(
         fs.existsSync(path.join(f.session, ".state", "diagnostics")),
@@ -787,7 +787,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       captureRuns(f.session, [
         {
           phase: "plan-review",
-          provider: "opencode",
+          platform: "opencode",
           model: "configured/alpha",
           surface: "cli",
           launched: true,
@@ -807,8 +807,9 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       const priced = fs.readFileSync(result.path, "utf-8");
       assert.match(
         priced,
-        /^\| CLI delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
+        /^\| Platform delegates \| ██████████ 100% \| ~\$3\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 stdout fallback, transcript unavailable \|$/mu
       );
+      assert.match(priced, /\| Phase \| Attempt id \| Platform \|/u);
       assert.match(priced, /1 qualified, 0 wildcard, 0 generic/u);
     } finally {
       f.cleanup();
@@ -824,7 +825,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         {
           phase: "plan-review",
           attempt: 1,
-          provider: "claude",
+          platform: "claude",
           model: "claude-sonnet-5-5",
           effort: "high",
           mode: "cli",
@@ -886,7 +887,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       );
       assert.match(
         text,
-        /^\| CLI delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
+        /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
       );
       assert.match(text, /table 2026-12-01 · UTC day .*1 shipped, 0 override/u);
 
@@ -1479,7 +1480,7 @@ test("Overview lists each zero-invocation phase without folding", () => {
         {
           phase: "check-run",
           attempt: 1,
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           surface: "cli",
@@ -1658,7 +1659,7 @@ test("round workload render rereads host usage for started rounds and flags over
               phase: "review-run-plan",
               subject,
               attempt: 1,
-              provider: "claude",
+              platform: "claude",
               model: "m",
               surface: "cli",
               launched: true,
@@ -2437,7 +2438,7 @@ test("json write: the pair writer's JSON holds no canary string", () => {
 
     const canaryInvocation: InvocationFacts = {
       phase: "review",
-      provider: "codex",
+      platform: "codex",
       model: "gpt-6-sol",
       surface: "cli",
       launched: true,

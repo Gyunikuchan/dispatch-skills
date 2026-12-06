@@ -17,7 +17,7 @@ export { reviewSlotsDirectory } from "./review-state.ts";
 
 interface RosterSlot {
   slot: string;
-  provider?: string;
+  platform?: string;
   model?: string | readonly string[];
   effort?: string;
   native?: boolean;
@@ -30,7 +30,7 @@ export type SlotOutcome =
       state: "done";
       responder?: {
         slot: string;
-        provider: string;
+        platform: string;
         model: string | null;
         native: boolean;
         effort?: string;
@@ -39,7 +39,7 @@ export type SlotOutcome =
   | {
       slot: string;
       state: "native";
-      provider?: string;
+      platform?: string;
       model?: string | readonly string[];
       effort?: string;
       error?: string;

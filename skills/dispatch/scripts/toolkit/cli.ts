@@ -10,31 +10,31 @@ import type { ParseArgsConfig } from "node:util";
 
 import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
-import { currentPlatform, orchestratorFor } from "../lib/platform.ts";
+import { currentOs, orchestratorFor } from "../lib/platform.ts";
 import type { Orchestrator } from "../lib/platform.ts";
 import { readManifest, recordHost } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import type { HostUsageFs } from "../lib/usage/rows.ts";
-import { normalizeProvider } from "../policy/roster.ts";
-import { createNodeDiscovery } from "../providers/discovery.ts";
-import { SPECS, isProviderId } from "../providers/index.ts";
-import { nodeProcess, nodeRunnerFs } from "../providers/node-process.ts";
+import { createNodeDiscovery } from "../platforms/discovery.ts";
+import { SPECS, isPlatformId } from "../platforms/index.ts";
+import { nodeProcess, nodeRunnerFs } from "../platforms/node-process.ts";
 import {
   createOpencodePreparePorts,
   nativeOpencodeIntrospection,
   resolveEffectiveOpencodeLaunch,
-} from "../providers/opencode-runtime.ts";
-import { nodeProbeSpawn } from "../providers/probe.ts";
-import type { ProbeDeps } from "../providers/probe.ts";
-import { runDelegate, sandboxBlocked } from "../providers/runner.ts";
+} from "../platforms/opencode-runtime.ts";
+import { nodeProbeSpawn } from "../platforms/probe.ts";
+import type { ProbeDeps } from "../platforms/probe.ts";
+import { runDelegate, sandboxBlocked } from "../platforms/runner.ts";
 import type {
   DelegateRequest,
   LifecycleStep,
   ModeId,
-  ProviderId,
+  PlatformId,
   RunResult,
-} from "../providers/types.ts";
+} from "../platforms/types.ts";
+import { normalizePlatform } from "../policy/roster.ts";
 import {
   briefSummary,
   renderBrief,
@@ -235,11 +235,11 @@ export interface CliDeps {
     | ((replies: readonly { slot: string; state: string }[]) => void)
     | undefined;
   delegate: (
-    provider: ProviderId,
+    platform: PlatformId,
     request: DelegateRequest,
     mode: ModeId
   ) => Promise<RunResult>;
-  modes: (provider: ProviderId) => readonly ModeId[];
+  modes: (platform: PlatformId) => readonly ModeId[];
   orchestrator: Orchestrator | null;
   liveness: Readonly<Record<string, boolean>>;
   sandboxSupported?: Readonly<Record<string, boolean>>;
@@ -253,8 +253,8 @@ export interface CliDeps {
   host: string;
   isAlive: (pid: number) => boolean;
   skillRoot: string;
-  /** OS that brief renders target; defaults to the running OS (`osPlatformOf` in `lib/platform.ts`). */
-  osPlatform?: NodeJS.Platform;
+  /** OS that brief renders target; defaults to the running OS (`hostOsOf` in `lib/platform.ts`). */
+  hostOs?: NodeJS.Platform;
   handler?: (context: HandlerContext) => Promise<HandlerResult>;
   writeResult?: typeof writeResult;
 }
@@ -270,12 +270,12 @@ const carriesInvocations = (
   Array.isArray(error.invocations);
 
 export const nodeDeps = (): CliDeps => {
-  const platform = currentPlatform();
-  const discovery = createNodeDiscovery(SPECS, platform);
+  const osEnv = currentOs();
+  const discovery = createNodeDiscovery(SPECS, osEnv);
 
-  const modes = (provider: ProviderId) =>
-    SPECS[provider].modes
-      .filter((mode) => discovery.resolve(provider, mode.id).status === "path")
+  const modes = (platform: PlatformId) =>
+    SPECS[platform].modes
+      .filter((mode) => discovery.resolve(platform, mode.id).status === "path")
       .map((mode) => mode.id);
 
   const runnerFs = nodeRunnerFs;
@@ -283,7 +283,7 @@ export const nodeDeps = (): CliDeps => {
   return {
     probe: {
       spawn: nodeProbeSpawn,
-      platform,
+      osEnv,
       discovery,
       exists: fs.existsSync,
       cwd: process.cwd(),
@@ -294,16 +294,16 @@ export const nodeDeps = (): CliDeps => {
     readStdin: () => fs.readFileSync(0, "utf-8"),
     liveness: Object.fromEntries(
       Object.keys(SPECS)
-        .filter(isProviderId)
-        .map((provider) => [provider, modes(provider).length > 0])
+        .filter(isPlatformId)
+        .map((platform) => [platform, modes(platform).length > 0])
     ),
     sandboxSupported: Object.fromEntries(
-      Object.entries(SPECS).map(([provider, spec]) => [
-        provider,
-        !sandboxBlocked(spec, true, platform),
+      Object.entries(SPECS).map(([platform, spec]) => [
+        platform,
+        !sandboxBlocked(spec, true, osEnv),
       ])
     ),
-    async delegate(provider, request, mode) {
+    async delegate(platform, request, mode) {
       // Preflight steps belong to this call's first invocation only, never to a later retry or reserve call.
       const steps: LifecycleStep[] = [];
       let attached = false;
@@ -343,7 +343,7 @@ export const nodeDeps = (): CliDeps => {
         detail: string
       ): RunResult => {
         const row: RunResult["invocations"][number] = {
-          provider,
+          platform,
           model: request.model,
           mode,
           effort: request.effort,
@@ -356,10 +356,10 @@ export const nodeDeps = (): CliDeps => {
         return { outcome: { status: "fail", cls, detail }, invocations: [row] };
       };
 
-      const binary = discovery.resolve(provider, mode).path;
+      const binary = discovery.resolve(platform, mode).path;
 
       if (typeof binary !== "string" || binary === "") {
-        return failedLaunch("not-found", `${provider}: missing ${mode}`);
+        return failedLaunch("not-found", `${platform}: missing ${mode}`);
       }
 
       const deadline = Date.now() + request.timeoutMs;
@@ -367,8 +367,8 @@ export const nodeDeps = (): CliDeps => {
 
       // A blocked sandbox skips introspection so the runner gate refuses before any process starts.
       if (
-        provider === "opencode" &&
-        !sandboxBlocked(SPECS[provider], request.sandbox, platform)
+        platform === "opencode" &&
+        !sandboxBlocked(SPECS[platform], request.sandbox, osEnv)
       ) {
         try {
           resolved = await resolveEffectiveOpencodeLaunch(
@@ -402,11 +402,11 @@ export const nodeDeps = (): CliDeps => {
       };
 
       try {
-        const run = await runDelegate(SPECS[provider], resolved, mode, {
+        const run = await runDelegate(SPECS[platform], resolved, mode, {
           process: nodeProcess,
           fs: runnerFs,
           env: process.env,
-          platform,
+          osEnv,
           binary,
           nonce: crypto.randomUUID,
           workspaceRoot: request.cwd,
@@ -420,7 +420,7 @@ export const nodeDeps = (): CliDeps => {
               };
             },
           },
-          ...(provider === "opencode" && {
+          ...(platform === "opencode" && {
             prepare: createOpencodePreparePorts(deadline),
           }),
         });
@@ -1116,9 +1116,9 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
         throw new TypeError("Missing --host");
       }
 
-      const normalized = normalizeProvider(hostRaw);
+      const normalized = normalizePlatform(hostRaw);
 
-      if (!isProviderId(normalized)) {
+      if (!isPlatformId(normalized)) {
         throw new Error(`Unknown --host; use ${Object.keys(SPECS).join(", ")}`);
       }
 

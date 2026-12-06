@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   nativeFirstRoute,
+  normalizePlatform,
   parsePins,
   resolveLevel,
   resolveRoster,
@@ -43,8 +44,10 @@ test("grammar-sparse-level-maps: nearest lower level, else the lowest higher one
 });
 
 test("grammar-pins: (a,b), (3), and (all) parse; count and all stand alone", () => {
+  assert.equal(normalizePlatform("Antigravity"), "agy");
+  assert.equal(normalizePlatform("Claude-Code"), "claude");
   assert.deepEqual(parsePins("(Antigravity, codex)"), {
-    kind: "providers",
+    kind: "platforms",
     keys: ["agy", "codex"],
   });
   assert.deepEqual(parsePins("(3)"), { kind: "count", count: 3 });
@@ -61,7 +64,7 @@ test("grammar-pins: (a,b), (3), and (all) parse; count and all stand alone", () 
     () =>
       resolveRoster({
         ...base,
-        pins: { kind: "providers", keys: ["codex", "typo"] },
+        pins: { kind: "platforms", keys: ["codex", "typo"] },
       }),
     /typo/u
   );
@@ -179,7 +182,7 @@ test("config-order: unpinned rosters follow config order with host last regardle
   );
 });
 
-test("grammar-target-identity: positional provider[index] slots; reserves follow targets", () => {
+test("grammar-target-identity: positional platform[index] slots; reserves follow targets", () => {
   const roster = resolveRoster(base);
   assert.equal(roster.rounds, 2);
   assert.deepEqual(
@@ -211,7 +214,7 @@ test("grammar-only-filter: phase only keeps listed platforms", () => {
   });
 
   assert.deepEqual(
-    roster.targets.map((slot) => slot.provider),
+    roster.targets.map((slot) => slot.platform),
     ["claude", "claude"]
   );
 });
@@ -244,8 +247,8 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
 
   const policy = { rounds: { low: 1 }, targets: { low: "all" as const } };
   const elsewhere = resolveRoster({ ...base, reasoning, policy });
-  assert.ok(!elsewhere.targets.some((slot) => slot.provider === "copilot"));
-  assert.ok(!elsewhere.reserves.some((slot) => slot.provider === "copilot"));
+  assert.ok(!elsewhere.targets.some((slot) => slot.platform === "copilot"));
+  assert.ok(!elsewhere.reserves.some((slot) => slot.platform === "copilot"));
 
   const limited = resolveRoster({
     ...base,
@@ -258,8 +261,8 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
     limited.targets.length > 0 && limited.reserves.length > 0,
     `limited roster keeps reserves: ${JSON.stringify(limited)}`
   );
-  assert.ok(!limited.targets.some((slot) => slot.provider === "copilot"));
-  assert.ok(!limited.reserves.some((slot) => slot.provider === "copilot"));
+  assert.ok(!limited.targets.some((slot) => slot.platform === "copilot"));
+  assert.ok(!limited.reserves.some((slot) => slot.platform === "copilot"));
 
   const native = resolveRoster({
     ...base,
@@ -270,7 +273,7 @@ test("grammar-native-subagents-only: such platforms serve only as the orchestrat
 
   assert.deepEqual(
     native.targets
-      .filter((slot) => slot.provider === "copilot")
+      .filter((slot) => slot.platform === "copilot")
       .map((slot) => [slot.slot, slot.native]),
     [["copilot[0]", true]]
   );
@@ -310,7 +313,7 @@ test("native-first route runs a host delegate unless it stays native-only", () =
       true,
     ],
     [
-      "another provider",
+      "another platform",
       "codex",
       { claude: { targets }, codex: { targets } },
       { platform: "claude" },
@@ -326,9 +329,9 @@ test("native-first route runs a host delegate unless it stays native-only", () =
     ],
   ];
 
-  for (const [name, provider, reasoning, orchestrator, expected] of cases) {
+  for (const [name, platform, reasoning, orchestrator, expected] of cases) {
     assert.equal(
-      nativeFirstRoute(provider, reasoning, orchestrator),
+      nativeFirstRoute(platform, reasoning, orchestrator),
       expected,
       name
     );
@@ -337,7 +340,7 @@ test("native-first route runs a host delegate unless it stays native-only", () =
 
 // SECTION: Underfill
 
-test("underfill-native-exclusion: native-only providers of another host are listed once each in config order", () => {
+test("underfill-native-exclusion: native-only platforms of another host are listed once each in config order", () => {
   const reasoning = {
     ...base.reasoning,
     copilot: {
@@ -395,7 +398,7 @@ const ids = (roster: ReturnType<typeof resolveRoster>) => [
 
 // SECTION: Sandbox support
 
-test("sandbox-unsupported provider leaves targets and reserves unless opted out or pinned", () => {
+test("sandbox-unsupported platform leaves targets and reserves unless opted out or pinned", () => {
   const policy = { rounds: { low: 1 }, targets: { low: 2 } };
   assert.deepEqual(ids(resolveRoster({ ...base, policy })), [
     ["codex[0]", "codex[1]"],
@@ -444,7 +447,7 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
         ...base,
         policy,
         sandboxSupported: unsupported,
-        pins: { kind: "providers", keys: ["codex"] },
+        pins: { kind: "platforms", keys: ["codex"] },
       })
     ),
     [["codex[0]", "codex[1]"], []]
@@ -455,7 +458,7 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
       policy,
       sandboxSupported: unsupported,
       pins: { kind: "all" },
-    }).targets.filter((slot) => slot.provider === "codex").length,
+    }).targets.filter((slot) => slot.platform === "codex").length,
     2
   );
   assert.equal(
@@ -464,11 +467,11 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
       policy,
       sandboxSupported: unsupported,
       pins: { kind: "count", count: 5 },
-    }).targets.filter((slot) => slot.provider === "codex").length,
+    }).targets.filter((slot) => slot.platform === "codex").length,
     2
   );
 
-  // A native slot runs as the host's own subagent, so no provider sandbox applies.
+  // A native slot runs as the host's own subagent, so no platform sandbox applies.
   const native = {
     copilot: {
       nativeSubagentsOnly: true,
@@ -490,7 +493,7 @@ test("sandbox-unsupported provider leaves targets and reserves unless opted out 
   );
 });
 
-test("underfill names the sandbox gap once per provider and only when a provider left", () => {
+test("underfill names the sandbox gap once per platform and only when a platform left", () => {
   const dropped = resolveRoster({
     ...base,
     sandboxSupported: { codex: false },
@@ -531,10 +534,10 @@ test("underfill names the sandbox gap once per provider and only when a provider
 });
 
 const hasHost = (roster: ReturnType<typeof resolveRoster>) =>
-  roster.targets.some((slot) => slot.provider === "claude") ||
-  roster.reserves.some((slot) => slot.provider === "claude");
+  roster.targets.some((slot) => slot.platform === "claude") ||
+  roster.reserves.some((slot) => slot.platform === "claude");
 
-test("host provider slots survive missing CLI and unsupported sandbox", () => {
+test("host platform slots survive missing CLI and unsupported sandbox", () => {
   const policy = { rounds: { low: 1 }, targets: { low: 2 } };
 
   const reasoning = {

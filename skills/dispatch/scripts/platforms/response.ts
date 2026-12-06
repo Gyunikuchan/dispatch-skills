@@ -61,7 +61,7 @@ export const classifyFailure = (text: string): FailureClass | null => {
   return null;
 };
 
-/** A provider diagnostic saying a sandbox flag or setting is unsupported. */
+/** A platform diagnostic saying a sandbox flag or setting is unsupported. */
 export const isSandboxUnsupported = (
   text: string,
   options: { includeSettings?: boolean; strict?: boolean } = {}

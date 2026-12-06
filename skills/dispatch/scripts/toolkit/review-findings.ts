@@ -66,14 +66,14 @@ const slotLabel = (round: ReviewRound, id: string) => {
   const physicalSlot =
     responder && round.roster.find((slot) => slot.slot === responder.slot);
 
-  const provider =
-    // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty provider strings fall through to the next source.
-    responder?.provider || sourceSlot?.provider || "provider unavailable";
+  const platform =
+    // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty platform strings fall through to the next source.
+    responder?.platform || sourceSlot?.platform || "platform unavailable";
 
   const model =
     typeof responder?.model === "string" && responder.model.trim()
       ? responder.model
-      : `unknown (${provider}/${responder?.slot ?? id})`;
+      : `unknown (${platform}/${responder?.slot ?? id})`;
 
   let effort: string | undefined;
 
@@ -82,11 +82,11 @@ const slotLabel = (round: ReviewRound, id: string) => {
       typeof responder.effort === "string" ? responder.effort : undefined;
   } else if (
     responder?.native === false &&
-    physicalSlot?.provider === responder.provider &&
-    // SAFETY: the provider-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional native flag.
+    physicalSlot?.platform === responder.platform &&
+    // SAFETY: the platform-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional native flag.
     (physicalSlot as { native?: boolean }).native !== true
   ) {
-    // SAFETY: the provider-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional effort field.
+    // SAFETY: the platform-equality guard above narrows physicalSlot to a defined roster entry; the assertion only reads its optional effort field.
     ({ effort } = physicalSlot as { effort?: string });
   } else {
     effort = undefined;

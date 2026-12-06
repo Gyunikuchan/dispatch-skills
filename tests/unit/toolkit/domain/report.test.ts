@@ -106,7 +106,7 @@ const SKILL_ROOT = fileURLToPath(
 const invocation = (overrides: Partial<InvocationFacts> = {}) =>
   ({
     phase: "review",
-    provider: "codex",
+    platform: "codex",
     model: "gpt-6-sol",
     effort: "medium",
     mode: "cli",
@@ -1353,7 +1353,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
       overrides: Partial<InvocationFacts> = {}
     ) =>
       invocation({
-        provider: "agy",
+        platform: "agy",
         model: "gemini-4-argon",
         outcome: "quota",
         subject,
@@ -1375,7 +1375,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "next-model",
       }),
       invocation({
-        provider: "agy",
+        platform: "agy",
         model: "gemini-3.8-flash",
         subject: "aaaaaaaaaaaaaaaa",
         slot: "agy[0]",
@@ -1385,7 +1385,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "next-model",
       }),
       invocation({
-        provider: "agy",
+        platform: "agy",
         model: "gemini-3.8-flash",
         subject: "bbbbbbbbbbbbbbbb",
         slot: "agy[1]",
@@ -1409,7 +1409,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "reserve",
       }),
       invocation({
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         subject: "cccccccccccccccc",
         slot: "claude[0]",
@@ -1423,7 +1423,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
     const unrecovered = quotaFinding([
       quotaFailure("dddddddddddddddd", "agy[3]"),
       invocation({
-        provider: "agy",
+        platform: "agy",
         model: "gemini-3.8-flash",
         subject: "dddddddddddddddd",
         slot: "agy[3]",
@@ -1431,7 +1431,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
       }),
       quotaFailure("eeeeeeeeeeeeeeee", "agy[4]", { routingOutcome: "stop" }),
       invocation({
-        provider: "agy",
+        platform: "agy",
         model: "gemini-3.8-flash",
         subject: "eeeeeeeeeeeeeeee",
         slot: "agy[4]",
@@ -1442,7 +1442,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "next-model",
       }),
       invocation({
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         outcome: "timeout",
         subject: "gggggggggggggggg",
@@ -1453,7 +1453,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "next-model",
       }),
       invocation({
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         surface: "native",
         mode: "native",
@@ -1467,7 +1467,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "next-mode",
       }),
       invocation({
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         outcome: "ok",
         validationOutcome: "invalid",
@@ -1479,7 +1479,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         routingOutcome: "next-model",
       }),
       invocation({
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         surface: "native",
         launched: false,
@@ -1521,7 +1521,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
       "correctness"
     );
 
-    assert.equal(cliFinding.component, "references/providers.md");
+    assert.equal(cliFinding.component, "references/platforms.md");
     assert.match(
       cliFinding.evidence,
       /`timeout`: 2 of 3 CLI attempts failed \(codex ×2\), 2m 0s of driver time/u
@@ -1530,7 +1530,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
     const reserve = facts({
       invocations: [
         invocation({ outcome: "quota", slot: "codex" }),
-        invocation({ provider: "gemini", slot: "codex" }),
+        invocation({ platform: "gemini", slot: "codex" }),
       ],
     });
 
@@ -1539,7 +1539,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
     const unrelated = facts({
       invocations: [
         invocation({ outcome: "timeout", slot: "codex" }),
-        invocation({ provider: "gemini", outcome: "quota", slot: "gemini" }),
+        invocation({ platform: "gemini", outcome: "quota", slot: "gemini" }),
         invocation(),
       ],
     });
@@ -1551,7 +1551,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
         invocations: [
           invocation({ outcome: "timeout", slot: "codex[0]" }),
           invocation({
-            provider: "gemini",
+            platform: "gemini",
             outcome: "quota",
             slot: "codex[0]",
           }),
@@ -1572,7 +1572,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
             invocation({ outcome: "model-not-loaded", slot: "codex" }),
             invocation({
               outcome: "model-not-loaded",
-              provider: "gemini",
+              platform: "gemini",
               slot: "codex",
             }),
           ],
@@ -1635,7 +1635,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
 
     const unclassified = h1(repeated({ outcome: "unclassified" }));
     assert.match(capacity.evidence, /`capacity`/u);
-    assert.match(capacity.proposedFix, /provider capacity and retry delay/iu);
+    assert.match(capacity.proposedFix, /platform capacity and retry delay/iu);
     assert.match(noReport.evidence, /`no-report`/u);
     assert.match(noReport.proposedFix, /required report JSON/iu);
 
@@ -1683,7 +1683,7 @@ test("diagnostics report: heuristic H4 fires above threshold and stays silent at
     });
 
     const run = facts({
-      invocations: [even, { ...even, provider: "claude" }],
+      invocations: [even, { ...even, platform: "claude" }],
       reviews: [
         { phase: "review", round: 1, accepted: 1, rejected: 1 },
         { phase: "review", round: 2, accepted: 1, rejected: 1 },
@@ -2166,7 +2166,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "opencode",
+            platform: "opencode",
             model: "opencode-go/deepseek-v4.1-flash",
             effort: "high",
             usage,
@@ -2207,7 +2207,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "opencode",
+            platform: "opencode",
             model: "opencode-go/deepseek-v4.1-flash",
             usage: {
               input: 15,
@@ -2306,7 +2306,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "opencode",
+            platform: "opencode",
             model: "lmstudio/qwen3.8-27b@iq4_xs",
             effort: "high",
             usage: {
@@ -2332,7 +2332,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "opencode",
+            platform: "opencode",
             usage: {
               input: 10,
               output: 1,
@@ -2358,7 +2358,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "opencode",
+            platform: "opencode",
             model: "opencode-go/deepseek-v4.1-flash",
             usage: {
               input: 30,
@@ -2398,7 +2398,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "opencode",
+            platform: "opencode",
             usage: {
               input: 30,
               output: 3,
@@ -2427,7 +2427,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
       facts({
         invocations: [
           invocation({
-            provider: "claude",
+            platform: "claude",
             model: "claude-opus-5-5[1m]",
             usage: {
               input: 100,

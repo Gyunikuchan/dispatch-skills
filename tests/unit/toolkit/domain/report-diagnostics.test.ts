@@ -62,7 +62,7 @@ const SKILL_ROOT = fileURLToPath(
 const invocation = (overrides: Partial<InvocationFacts> = {}) =>
   ({
     phase: "review",
-    provider: "codex",
+    platform: "codex",
     model: "gpt-6-sol",
     effort: "medium",
     mode: "cli",
@@ -373,12 +373,12 @@ test("diagnostics distinguish invalid retro native completion and unavailable co
   assert.doesNotMatch(text, /attempt 0\b|\/0\b/u);
   assert.doesNotMatch(text, /ok \(not launched\)/u);
   assert.doesNotMatch(text, /native (?:completed|pending) \(not launched\)/u);
-  assert.match(text, /\| CLI delegates \|[^|]+\| — \| — \|/u);
+  assert.match(text, /\| Platform delegates \|[^|]+\| — \| — \|/u);
   assert.match(
     render([
       facts({ invocations: [invocation({ usage: { input: 0, output: 0 } })] }),
     ]),
-    /\| CLI delegates \|[^|]+\| — \| 0 \|/u
+    /\| Platform delegates \|[^|]+\| — \| 0 \|/u
   );
 
   const semantic = render([
@@ -474,7 +474,7 @@ test("diagnostics report: renders duration, token, and estimate columns with una
   assert.ok(text.includes("| 1 | 1,000 | 2,000 | 300 | 40 | 1/1 |"), text);
   assert.ok(
     text.includes(
-      "| CLI delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
+      "| Platform delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
     ),
     text
   );
@@ -492,7 +492,7 @@ test("diagnostics report: renders duration, token, and estimate columns with una
       invocations: [
         invocation({ usage: { input: 500, output: 20 } }),
         bare({
-          provider: "claude",
+          platform: "claude",
           model: "claude-opus-5-5",
           outcome: "timeout",
         }),
@@ -521,7 +521,7 @@ test("diagnostics report: renders duration, token, and estimate columns with una
         {
           ...bare({
             surface: "native",
-            provider: "claude",
+            platform: "claude",
             model: "claude-opus-5-5",
             mode: "native",
           }),
@@ -534,7 +534,7 @@ test("diagnostics report: renders duration, token, and estimate columns with una
 
   assert.ok(
     legacy.includes(
-      "| CLI delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
+      "| Platform delegates | ██████████ 100% | — | 3,340 | 60% | 61% |"
     ),
     legacy
   );
@@ -554,7 +554,7 @@ test("elapsed waits and partial usage remain explicit", () => {
   const run = facts({
     invocations: [
       invocation({ usage }),
-      bare({ provider: "claude", outcome: "timeout" }),
+      bare({ platform: "claude", outcome: "timeout" }),
       bare({ surface: "native", mode: "native" }),
     ],
   });
@@ -788,11 +788,11 @@ test("diagnostics report: orders findings by severity", () => {
   );
 });
 
-const run = (provider: string, usage: Usage | undefined) =>
-  facts({ invocations: [invocation({ provider, ...(usage && { usage }) })] });
+const run = (platform: string, usage: Usage | undefined) =>
+  facts({ invocations: [invocation({ platform, ...(usage && { usage }) })] });
 
 const measuredLine = (text: string) =>
-  /^- Provider CLI measured tokens: .*$/mu.exec(text)?.[0];
+  /^- Platform CLI measured tokens: .*$/mu.exec(text)?.[0];
 
 test("diagnostics report: equivalent codex and claude usage yield equal totals and heuristics", () => {
   const codex = normalizeUsage(
@@ -843,7 +843,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
     facts({
       invocations: [
         invocation({
-          provider: "claude",
+          platform: "claude",
           model: "claude-opus-5-5",
           reportedModels: ["claude-opus-5-5", "claude-haiku-5"],
           usage: {
@@ -877,7 +877,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
     facts({
       invocations: [
         invocation({
-          provider: "claude",
+          platform: "claude",
           model: "claude-opus-5-5",
           usage: {
             input: 100,
@@ -886,7 +886,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
           },
         }),
         bare({
-          provider: "claude",
+          platform: "claude",
           model: "claude-opus-5-5",
           outcome: "timeout",
         }),
@@ -933,7 +933,7 @@ test("diagnostics report: renders per-model token rows across launch states", ()
     facts({
       invocations: [
         invocation({
-          provider: "claude",
+          platform: "claude",
           model: "claude-opus-5-5",
           reportedModels: ["claude-opus-5-5", "claude-haiku-5"],
           usage: { input: 100, output: 10 },
@@ -1175,7 +1175,7 @@ test("retro observations: sanitizes model and config facts", () => {
     invocations: [
       invocation({
         model: String.raw`C:\models\private`,
-        provider: "Codex Cloud",
+        platform: "Codex Cloud",
         effort: "h i g h",
         reportedModels: [
           "gpt-6-sol-2026",
@@ -1185,7 +1185,7 @@ test("retro observations: sanitizes model and config facts", () => {
       }),
       invocation({
         model: "opencode-go/glm-5.3-flash",
-        provider: "opencode",
+        platform: "opencode",
         effort: "max",
       }),
     ],
@@ -1216,11 +1216,11 @@ test("retro observations: sanitizes model and config facts", () => {
   });
   const [bad, good] = clean.invocations;
   assert.deepEqual(
-    [bad?.model, bad?.provider, bad?.effort, bad?.reportedModels],
+    [bad?.model, bad?.platform, bad?.effort, bad?.reportedModels],
     ["—", "—", "—", ["gpt-6-sol-2026"]]
   );
   assert.deepEqual(
-    [good?.model, good?.provider, good?.effort],
+    [good?.model, good?.platform, good?.effort],
     ["opencode-go/glm-5.3-flash", "opencode", "max"]
   );
   assert.ok(!("resume" in defined(bad)));
@@ -1429,7 +1429,7 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
       },
     },
     invocations: [
-      invocation({ provider: "claude", usage: { input: 7, output: 1 } }),
+      invocation({ platform: "claude", usage: { input: 7, output: 1 } }),
     ],
   });
 
@@ -1513,8 +1513,8 @@ test("Codex delegates keep their own platform under a Claude host and timing sco
       ],
     },
     invocations: [
-      invocation({ provider: "claude", usage: { input: 3, output: 1 } }),
-      invocation({ provider: "codex", usage: { input: 7, output: 4 } }),
+      invocation({ platform: "claude", usage: { input: 3, output: 1 } }),
+      invocation({ platform: "codex", usage: { input: 7, output: 4 } }),
     ],
   });
 
@@ -2483,7 +2483,7 @@ const multiRoundFixture = () => {
     invocations: [
       invocation({
         phase: "plan-review",
-        provider: "codex",
+        platform: "codex",
         model: "gpt-6-sol",
         reportedModels: ["gpt-6-sol"],
         effort: "medium",
@@ -2525,7 +2525,7 @@ const multiRoundFixture = () => {
       }),
       invocation({
         phase: review,
-        provider: "codex",
+        platform: "codex",
         model: "gpt-6-sol",
         reportedModels: ["gpt-6-sol"],
         effort: "medium",
@@ -2621,8 +2621,8 @@ const multiRoundFixture = () => {
     ],
     slotYield: [
       {
-        kind: "provider",
-        provider: "codex",
+        kind: "platform",
+        platform: "codex",
         model: "gpt-6-sol",
         raised: { MUST: 2, SHOULD: 3, CONSIDER: 1 },
         accepted: 5,
@@ -2635,14 +2635,14 @@ const multiRoundFixture = () => {
         launched: 2,
         attempts: [
           {
-            provider: "codex",
+            platform: "codex",
             model: "gpt-6-sol",
             effort: "medium",
             usageSource: "session",
             usage: { input: 20_000, cacheRead: 60_000, output: 2000, turns: 4 },
           },
           {
-            provider: "codex",
+            platform: "codex",
             model: "gpt-6-sol",
             effort: "medium",
             usageSource: "session",
@@ -2924,7 +2924,7 @@ test("legend: cache-read share is marked partial for a delegate role with an unm
     }),
   ]).text;
 
-  assert.deepEqual(roleCells(delegate, "CLI delegates").slice(3, 6), [
+  assert.deepEqual(roleCells(delegate, "Platform delegates").slice(3, 6), [
     "2,100",
     "48% (partial)",
     "50% (partial)",
@@ -2989,7 +2989,7 @@ test("legend: cache-read share is a dash when no unit reports the counter and n/
   ]);
 
   assert.deepEqual(roleCells(text, "Host").slice(3, 6), ["0", "n/a", "—"]);
-  assert.deepEqual(roleCells(text, "CLI delegates").slice(3, 6), [
+  assert.deepEqual(roleCells(text, "Platform delegates").slice(3, 6), [
     "110",
     "—",
     "—",
@@ -3021,28 +3021,28 @@ test("divergent cost vs token ranking uses priced midpoint bars, 1-block floor, 
       facts({
         invocations: [
           invocation({
-            provider: "claude",
+            platform: "claude",
             model: "claude-opus-5-5",
             usage: { input: 10_000, output: 2000, turns: 3 },
           }),
           invocation({
-            provider: "claude",
+            platform: "claude",
             model: "claude-haiku-5",
             usage: { input: 200_000, output: 20_000, turns: 5 },
           }),
           invocation({
-            provider: "codex",
+            platform: "codex",
             model: "gpt-6-sol",
             usage: { input: 1500, output: 100, turns: 1 },
           }),
           invocation({
-            provider: "codex",
+            platform: "codex",
             model: "gpt-6-sol",
             effort: "low",
             usage: { input: 10, output: 1, turns: 1 },
           }),
           invocation({
-            provider: "codex",
+            platform: "codex",
             model: "unpriced-model",
             usage: { input: 50_000, output: 1000, turns: 2 },
           }),
@@ -3111,8 +3111,8 @@ test("Review health consolidates round timing and responder yield and omits empt
         ],
         slotYield: [
           {
-            kind: "provider",
-            provider: "codex",
+            kind: "platform",
+            platform: "codex",
             model: "gpt-6-sol",
             raised: { MUST: 1, SHOULD: 1, CONSIDER: 1 },
             accepted: 2,
@@ -3125,7 +3125,7 @@ test("Review health consolidates round timing and responder yield and omits empt
             launched: 1,
             attempts: [
               {
-                provider: "codex",
+                platform: "codex",
                 model: "gpt-6-sol",
                 effort: "medium",
                 usageSource: "session",
@@ -3144,6 +3144,7 @@ test("Review health consolidates round timing and responder yield and omits empt
   );
 
   assert.match(health, /Reviewer turns ≥3 \(1 unmeasured\)/u);
+  assert.ok(health.includes("| Platform | Model | M/S/C |"));
   assert.match(health, /1\/1\/1/u);
   assert.doesNotMatch(withReview, /### Review CLI attempt spans/u);
 });
@@ -3192,7 +3193,7 @@ test("mixed undefined-turn units render lower bounds across Summary, Role, Stage
 
   assert.match(
     roleSection,
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\| — \| — \| n\/a \| ≥4 \(1 unmeasured\) \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\| — \| — \| n\/a \| ≥4 \(1 unmeasured\) \| ≥2 \(≥1\) \(1 unmeasured\) \|/u
   );
 });
 
@@ -3260,7 +3261,7 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
   assert.match(
     defined(shared.split("### Spend & Turns by Role")[1]),
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
   );
   assert.match(
     defined(shared.split("## Cost drivers")[1]),
@@ -3331,7 +3332,7 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   assert.match(split, /LLM ≥7 \(2 unmeasured\)/u);
   assert.match(
     defined(split.split("### Spend & Turns by Role")[1]),
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 3 \| 2 \(2\) \|/u
   );
 
   // Codex session delegate+child with limited codex-token-count coverage
@@ -3493,8 +3494,8 @@ test("folds Tier-2 details before Tier-1 yield and keeps Summary and Cost driver
         })),
         slotYield: [
           {
-            kind: "provider",
-            provider: "codex",
+            kind: "platform",
+            platform: "codex",
             model: "gpt-6-sol",
             raised: { MUST: 1, SHOULD: 0, CONSIDER: 0 },
             accepted: 1,
@@ -3522,8 +3523,8 @@ test("folds Tier-2 details before Tier-1 yield and keeps Summary and Cost driver
 
 test("yield-heavy overflow folds Tier-2 first and then folds Responder yield last-resort", () => {
   const slotYield = Array.from({ length: 3500 }, (_, i) => ({
-    kind: "provider" as const,
-    provider: `p${i}`,
+    kind: "platform" as const,
+    platform: `p${i}`,
     model: `model-${i}`,
     raised: { MUST: 1, SHOULD: 2, CONSIDER: 3 },
     accepted: 1,
@@ -3597,10 +3598,10 @@ test("Context efficiency tables keep exact header-to-cell alignment with distinc
   assert.equal(planRow[sHeaders.indexOf("Matched turns")], "5");
 });
 
-test("Summary qualifies missing host turns without degrading CLI delegates and preserves sparse zero User turns", () => {
+test("Summary qualifies missing host turns without degrading Platform delegates and preserves sparse zero User turns", () => {
   const pricer = testPricer();
 
-  // Missing host usage + session delegate -> Summary partial, CLI delegates and Stage unqualified
+  // Missing host usage + session delegate -> Summary partial, Platform delegates and Stage unqualified
   const delegateOnly = renderDiagnostics(
     [
       facts({
@@ -3643,7 +3644,7 @@ test("Summary qualifies missing host turns without degrading CLI delegates and p
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Role")[1]),
-    /\| CLI delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 4 \| 2 \(1\) \|/u
+    /\| Platform delegates \|[^|]+\|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| 4 \| 2 \(1\) \|/u
   );
   assert.match(
     defined(delegateOnly.split("### Spend & Turns by Stage")[1]),
@@ -4231,7 +4232,10 @@ test("count value: a failed host read adds two unmeasured units to each total an
     cellsOf(lineOf(roleSection(text), "| Host |"))[7],
     "≥3 (1 unmeasured)"
   );
-  assert.equal(cellsOf(lineOf(roleSection(text), "| CLI delegates |"))[7], "4");
+  assert.equal(
+    cellsOf(lineOf(roleSection(text), "| Platform delegates |"))[7],
+    "4"
+  );
   assert.equal(
     cellsOf(lineOf(stageSection(text), "| plan |"))[6],
     "≥3 (1 unmeasured)"
@@ -4346,7 +4350,7 @@ test("count value: n/a marks a visible cell with no meaning and — keeps a cell
   const role = roleSection(text);
   const host = cellsOf(lineOf(role, "| Host |"));
   const subagents = cellsOf(lineOf(role, "| Subagents |"));
-  const delegates = cellsOf(lineOf(role, "| CLI delegates |"));
+  const delegates = cellsOf(lineOf(role, "| Platform delegates |"));
 
   assert.equal(host[1], "n/a", "zero-token share of a group with usage");
   assert.equal(
@@ -4360,7 +4364,7 @@ test("count value: n/a marks a visible cell with no meaning and — keeps a cell
   assert.equal(subagents[4], "—", "cache-read share with no reporting unit");
   assert.equal(subagents[5], "—", "cache hit with no reporting unit");
   assert.equal(subagents[6], "n/a", "user turns of the subagent row");
-  assert.equal(delegates[6], "n/a", "user turns of the CLI delegates row");
+  assert.equal(delegates[6], "n/a", "user turns of the Platform delegates row");
 });
 
 test("count value: none marks a Cost drivers notes cell without a note", () => {
@@ -5731,7 +5735,7 @@ test("finding sources: invocation rows print an attempt id in print order and th
     testPricer()
   );
 
-  assert.ok(text.includes("| Phase | Attempt id | Provider |"));
+  assert.ok(text.includes("| Phase | Attempt id | Platform |"));
   assert.ok(text.includes("| code review · launch 2 | 1 | codex |"));
   assert.ok(
     text.includes(
@@ -6093,7 +6097,7 @@ test("diagnostics json: review health numbers, rows and line caps equal the Revi
       // The Fix-induced column is present only when a row has fix-induced launches; its absence shifts the counts one cell left.
       const shift = cells.length === 10 ? 1 : 0;
 
-      assert.equal(cells[0], expected.provider);
+      assert.equal(cells[0], expected.platform);
       assert.equal(cells[1], expected.model);
       assert.equal(
         cells[2],
@@ -6189,7 +6193,7 @@ const stateFixture = () =>
     invocations: [
       invocation({
         phase: "review",
-        provider: "codex",
+        platform: "codex",
         model: "gpt-6-sol",
         reportedModels: ["gpt-6-sol"],
         effort: "medium",
@@ -6238,7 +6242,7 @@ const stateFixture = () =>
       }),
       invocation({
         phase: "review",
-        provider: "codex",
+        platform: "codex",
         model: "gpt-6-sol",
         reportedModels: ["gpt-6-sol"],
         effort: "medium",
@@ -6259,8 +6263,8 @@ const stateFixture = () =>
     reviews: [],
     slotYield: [
       {
-        kind: "provider",
-        provider: "codex",
+        kind: "platform",
+        platform: "codex",
         model: "gpt-6-sol",
         raised: { MUST: 2, SHOULD: 3, CONSIDER: 1 },
         accepted: 5,
@@ -6274,7 +6278,7 @@ const stateFixture = () =>
         launched: 2,
         attempts: [
           {
-            provider: "codex",
+            platform: "codex",
             model: "gpt-6-sol",
             effort: "medium",
             usageSource: "session",
@@ -6283,8 +6287,8 @@ const stateFixture = () =>
         ],
       },
       {
-        kind: "provider",
-        provider: "claude",
+        kind: "platform",
+        platform: "claude",
         model: "unpriced-model",
         raised: { MUST: 0, SHOULD: 1, CONSIDER: 0 },
         accepted: 2,
@@ -6296,7 +6300,7 @@ const stateFixture = () =>
         launched: 1,
         attempts: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "unpriced-model",
             effort: "medium",
             usageSource: "session",
@@ -6306,7 +6310,7 @@ const stateFixture = () =>
       },
       {
         kind: "native",
-        provider: "host",
+        platform: "host",
         model: null,
         raised: { MUST: 0, SHOULD: 0, CONSIDER: 1 },
         accepted: 0,
@@ -6319,7 +6323,7 @@ const stateFixture = () =>
       },
       {
         kind: "tool",
-        provider: "toolkit",
+        platform: "toolkit",
         model: null,
         raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         accepted: 0,
@@ -6332,7 +6336,7 @@ const stateFixture = () =>
       },
       {
         kind: "tool",
-        provider: "review",
+        platform: "review",
         model: null,
         raised: { MUST: 0, SHOULD: 0, CONSIDER: 0 },
         accepted: 3,
@@ -6356,13 +6360,13 @@ test("diagnostics json: each yield and role state holds the value its report cel
 
   assert.equal(yieldCells.length, yields.length);
 
-  // Each row is found by its provider and model, so a missing or reordered state fails by name.
-  const yieldOf = (provider: string, modelText: string) => {
+  // Each row is found by its platform and model, so a missing or reordered state fails by name.
+  const yieldOf = (platform: string, modelText: string) => {
     const index = yields.findIndex(
-      (row) => row.provider === provider && row.model === modelText
+      (row) => row.platform === platform && row.model === modelText
     );
 
-    assert.ok(index !== -1, `yield row ${provider} ${modelText}`);
+    assert.ok(index !== -1, `yield row ${platform} ${modelText}`);
 
     return { row: defined(yields[index]), cells: defined(yieldCells[index]) };
   };
@@ -6490,7 +6494,7 @@ test("diagnostics json: invocation rows equal the appendix rows the text prints"
 
     assert.equal(cells[0], appendix.phase);
     assert.equal(cells[1], appendix.id);
-    assert.equal(cells[2], appendix.provider);
+    assert.equal(cells[2], appendix.platform);
     assert.equal(cells[3], appendix.model);
   }
 });

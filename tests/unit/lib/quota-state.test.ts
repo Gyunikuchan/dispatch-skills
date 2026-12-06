@@ -33,19 +33,19 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import { defined } from "../../helpers/guards.ts";
 
-const key: QuotaKey = { provider: "codex", model: null, mode: "cli" };
-const emptyKey: EmptyOutputKey = { provider: "codex", model: "m" };
+const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
+const emptyKey: EmptyOutputKey = { platform: "codex", model: "m" };
 const now = 100 * H + 100;
+
+const hash = (value: unknown) =>
+  crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 const emptyOutputDir = (sessionDir: string, target: EmptyOutputKey) =>
   path.join(
     sessionDir,
     ".state",
     "quota",
-    `empty-output-${crypto
-      .createHash("sha256")
-      .update(JSON.stringify([target.provider, target.model]))
-      .digest("hex")}`
+    `empty-output-${hash(["v2", target.platform, target.model])}`
   );
 
 const setup = () => {
@@ -83,7 +83,7 @@ const setup = () => {
       "quota",
       crypto
         .createHash("sha256")
-        .update(JSON.stringify([key.provider, key.model, key.mode]))
+        .update(JSON.stringify(["v2", key.platform, key.model, key.mode]))
         .digest("hex")
     );
 
@@ -130,7 +130,7 @@ test("reprobe race: Windows can replace the generation after a prolonged sharing
   );
 
   renameRetrying("pending.json", "generation.json", {
-    platform: "win32",
+    os: "win32",
     rename() {
       if (waited < 3200) {
         throw sharingViolation;
@@ -173,56 +173,104 @@ test("old bucket volume cannot hide valid current and previous bucket evidence",
 });
 
 test("malformed oversized unsupported and future records use normal routing", () => {
-  for (const corrupt of [
-    "{",
-    "x".repeat(8193),
-    JSON.stringify({ schemaVersion: 2 }),
-  ]) {
-    const f = setup();
+  const f = setup();
 
-    try {
-      f.capture();
-      fs.writeFileSync(path.join(f.quotaDir(), "generation.json"), corrupt);
-      const state = f.capture();
-      assert.equal(defined(state.snapshot.decisions[0]).skipped, false);
-      assert.equal(state.warnings.length, 1);
-    } finally {
-      f.cleanup();
+  try {
+    const keyDir = (target: QuotaKey) =>
+      path.join(
+        f.sessionDir,
+        ".state",
+        "quota",
+        crypto
+          .createHash("sha256")
+          .update(
+            JSON.stringify(["v2", target.platform, target.model, target.mode])
+          )
+          .digest("hex")
+      );
+
+    const badGenerations: [string, (target: QuotaKey) => string][] = [
+      ["malformed", () => "{"],
+      ["oversized", () => "x".repeat(8193)],
+      ["schemaVersion 1", () => JSON.stringify({ schemaVersion: 1 })],
+      ["schemaVersion 3", () => JSON.stringify({ schemaVersion: 3 })],
+      [
+        "legacy provider key",
+        (target) =>
+          JSON.stringify({
+            schemaVersion: 2,
+            key: {
+              provider: target.platform,
+              model: target.model,
+              mode: target.mode,
+            },
+            generation: "00000000-0000-4000-8000-000000000001",
+          }),
+      ],
+    ];
+
+    for (const [index, [label, makeCorrupt]] of badGenerations.entries()) {
+      const target: QuotaKey = { ...key, model: `bad-gen-${index}` };
+      f.capture([target]);
+      fs.writeFileSync(
+        path.join(keyDir(target), "generation.json"),
+        makeCorrupt(target)
+      );
+      const state = f.capture([target]);
+      assert.equal(defined(state.snapshot.decisions[0]).skipped, false, label);
+      assert.equal(state.warnings.length, 1, label);
     }
-  }
 
-  for (const corrupt of [
-    "{",
-    "x".repeat(4097),
-    JSON.stringify({ schemaVersion: 2 }),
-    "future",
-  ]) {
-    const f = setup();
+    const badObservations: [
+      string,
+      (marker: { generation: string }, target: QuotaKey) => string,
+    ][] = [
+      ["malformed", () => "{"],
+      ["oversized", () => "x".repeat(4097)],
+      ["schemaVersion 1", () => JSON.stringify({ schemaVersion: 1 })],
+      ["schemaVersion 3", () => JSON.stringify({ schemaVersion: 3 })],
+      [
+        "legacy provider key",
+        (marker, target) =>
+          JSON.stringify({
+            schemaVersion: 2,
+            key: {
+              provider: target.platform,
+              model: target.model,
+              mode: target.mode,
+            },
+            generation: marker.generation,
+            bucket: Math.floor(now / H),
+            observedAt: now,
+          }),
+      ],
+      [
+        "future",
+        (marker) =>
+          JSON.stringify({
+            ...marker,
+            bucket: Math.floor(now / H),
+            observedAt: now + 1,
+          }),
+      ],
+    ];
 
-    try {
-      const marker = defined(f.capture().generations[0]);
+    for (const [index, [label, makeCorrupt]] of badObservations.entries()) {
+      const target: QuotaKey = { ...key, model: `bad-obs-${index}` };
+      const marker = defined(f.capture([target]).generations[0]);
 
       const observation = path.join(
-        f.quotaDir(),
+        keyDir(target),
         `${marker.generation}.${Math.floor(now / H)}.json`
       );
 
-      fs.writeFileSync(
-        observation,
-        corrupt === "future"
-          ? JSON.stringify({
-              ...marker,
-              bucket: Math.floor(now / H),
-              observedAt: now + 1,
-            })
-          : corrupt
-      );
-      const state = f.capture();
-      assert.equal(defined(state.snapshot.decisions[0]).skipped, false);
-      assert.equal(state.warnings.length, 1);
-    } finally {
-      f.cleanup();
+      fs.writeFileSync(observation, makeCorrupt(marker, target));
+      const state = f.capture([target]);
+      assert.equal(defined(state.snapshot.decisions[0]).skipped, false, label);
+      assert.equal(state.warnings.length, 1, label);
     }
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -321,9 +369,9 @@ test("empty-output breaker persists monotonic records and closes on a later rese
     assert.deepEqual(
       JSON.parse(fs.readFileSync(path.join(dir, "3.json"), "utf-8")),
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
         kind: "empty-output-reset",
-        provider: "codex",
+        platform: "codex",
         model: "m",
         seq: 3,
         observedAt: now,
@@ -338,8 +386,8 @@ test("empty-output keys keep a null model and the string null apart", () => {
   const f = setup();
 
   try {
-    const nullKey: EmptyOutputKey = { provider: "codex", model: null };
-    const stringKey: EmptyOutputKey = { provider: "codex", model: "null" };
+    const nullKey: EmptyOutputKey = { platform: "codex", model: null };
+    const stringKey: EmptyOutputKey = { platform: "codex", model: "null" };
 
     recordEmptyOutputFailure(f.options, nullKey, now);
     recordEmptyOutputFailure(f.options, nullKey, now);
@@ -384,30 +432,70 @@ test("empty-output sequence allocation skips an existing record without overwrit
   }
 });
 
-test("malformed, oversized and linked empty-output records fail open", () => {
-  for (const corrupt of ["{", "x".repeat(4097)]) {
-    const f = setup();
-
-    try {
-      recordEmptyOutputFailure(f.options, emptyKey, now);
-      recordEmptyOutputFailure(f.options, emptyKey, now);
-      fs.writeFileSync(
-        path.join(emptyOutputDir(f.sessionDir, emptyKey), "2.json"),
-        corrupt
-      );
-
-      const snapshot = readEmptyOutputBreaker(f.options, emptyKey);
-
-      assert.equal(emptyOutputBreakerOpen(snapshot), false);
-      assert.equal(snapshot.warnings.length, 1);
-    } finally {
-      f.cleanup();
-    }
-  }
-
+test("malformed, oversized, unsupported and linked empty-output records fail open", () => {
   const f = setup();
 
   try {
+    const cases: [string, (target: EmptyOutputKey) => string][] = [
+      ["malformed", () => "{"],
+      ["oversized", () => "x".repeat(4097)],
+      [
+        "schemaVersion 1",
+        (target) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            kind: "empty-output-failure",
+            platform: target.platform,
+            model: target.model,
+            seq: 2,
+            observedAt: now,
+          }),
+      ],
+      [
+        "schemaVersion 3",
+        (target) =>
+          JSON.stringify({
+            schemaVersion: 3,
+            kind: "empty-output-failure",
+            platform: target.platform,
+            model: target.model,
+            seq: 2,
+            observedAt: now,
+          }),
+      ],
+      [
+        "legacy provider field",
+        (target) =>
+          JSON.stringify({
+            schemaVersion: 2,
+            kind: "empty-output-failure",
+            provider: target.platform,
+            model: target.model,
+            seq: 2,
+            observedAt: now,
+          }),
+      ],
+    ];
+
+    for (const [index, [label, makeCorrupt]] of cases.entries()) {
+      const target: EmptyOutputKey = {
+        platform: "codex",
+        model: `corrupt-${index}`,
+      };
+
+      recordEmptyOutputFailure(f.options, target, now);
+      recordEmptyOutputFailure(f.options, target, now);
+      fs.writeFileSync(
+        path.join(emptyOutputDir(f.sessionDir, target), "2.json"),
+        makeCorrupt(target)
+      );
+
+      const snapshot = readEmptyOutputBreaker(f.options, target);
+
+      assert.equal(emptyOutputBreakerOpen(snapshot), false, label);
+      assert.equal(snapshot.warnings.length, 1, label);
+    }
+
     recordEmptyOutputFailure(f.options, emptyKey, now);
     recordEmptyOutputFailure(f.options, emptyKey, now);
 
@@ -512,7 +600,7 @@ const deadStoreDir = (sessionDir: string, target: DeadCliKey) =>
     "dead-cli",
     crypto
       .createHash("sha256")
-      .update(JSON.stringify([target.provider, target.slot]))
+      .update(JSON.stringify(["v2", target.platform, target.slot]))
       .digest("hex")
   );
 
@@ -524,7 +612,7 @@ const allPaths = (dir: string): string[] =>
       ...(entry.isDirectory() ? allPaths(path.join(dir, entry.name)) : []),
     ]);
 
-// One session serves the cases below; each case keeps its own provider so the stores stay apart.
+// One session serves the cases below; each case keeps its own platform so the stores stay apart.
 describe("dead-CLI store", () => {
   let f: ReturnType<typeof setup>;
 
@@ -537,12 +625,12 @@ describe("dead-CLI store", () => {
   });
 
   test("hashes the slot into the directory name and gives each publish its own seq", () => {
-    const target: DeadCliKey = { provider: "codex", slot: "codex[0]" };
+    const target: DeadCliKey = { platform: "codex", slot: "codex[0]" };
     const first = publishDeadCli(f.options, target, deadFailure, now);
     const second = publishDeadCli(f.options, target, deadFailure, now);
 
     assert.deepEqual(first, {
-      schemaVersion: 1,
+      schemaVersion: 2,
       ...deadFailure,
       ...target,
       seq: 1,
@@ -567,14 +655,14 @@ describe("dead-CLI store", () => {
     ]);
 
     assert.deepEqual(
-      readDeadCliBreaker(f.options, { provider: "codex", slot: "codex[1]" })
+      readDeadCliBreaker(f.options, { platform: "codex", slot: "codex[1]" })
         .records,
       []
     );
   });
 
   test("reads only the records since the latest reset", () => {
-    const target: DeadCliKey = { provider: "claude", slot: "claude[0]" };
+    const target: DeadCliKey = { platform: "claude", slot: "claude[0]" };
 
     publishDeadCli(f.options, target, deadFailure, now);
 
@@ -593,10 +681,27 @@ describe("dead-CLI store", () => {
     );
   });
 
-  test("reads corrupt, oversized, wrong-seq and incomplete records as closed", () => {
+  test("reads corrupt, oversized, unsupported, wrong-seq and incomplete records as closed", () => {
     const rows: [string, (valid: DeadCliRecord) => string][] = [
       ["malformed", () => "{"],
       ["oversized", () => "x".repeat(4097)],
+      [
+        "legacy schemaVersion 1",
+        (valid) => JSON.stringify({ ...valid, schemaVersion: 1 }),
+      ],
+      [
+        "unsupported schemaVersion 3",
+        (valid) => JSON.stringify({ ...valid, schemaVersion: 3 }),
+      ],
+      [
+        "legacy provider field",
+        (valid) =>
+          JSON.stringify({
+            ...valid,
+            platform: undefined,
+            provider: valid.platform,
+          }),
+      ],
       ["wrong seq", (valid) => JSON.stringify({ ...valid, seq: 7 })],
       [
         "failure without review",
@@ -609,7 +714,7 @@ describe("dead-CLI store", () => {
     ];
 
     for (const [index, [label, corrupt]] of rows.entries()) {
-      const target: DeadCliKey = { provider: "copilot", slot: `slot-${index}` };
+      const target: DeadCliKey = { platform: "copilot", slot: `slot-${index}` };
 
       publishDeadCli(f.options, target, deadFailure, now);
 
@@ -631,7 +736,7 @@ test("timed-out round failure is stored and reads back", () => {
   const f = setup();
 
   try {
-    const target: DeadCliKey = { provider: "codex", slot: "codex[0]" };
+    const target: DeadCliKey = { platform: "codex", slot: "codex[0]" };
 
     const stored = publishDeadCli(
       f.options,
@@ -647,14 +752,14 @@ test("timed-out round failure is stored and reads back", () => {
   }
 });
 
-test("dead-CLI store reprobe resets only the slots of the named provider", () => {
+test("dead-CLI store reprobe resets only the slots of the named platform", () => {
   const f = setup();
 
   try {
     const targets: DeadCliKey[] = [
-      { provider: "codex", slot: "codex[0]" },
-      { provider: "codex", slot: "codex[1]" },
-      { provider: "claude", slot: "claude[0]" },
+      { platform: "codex", slot: "codex[0]" },
+      { platform: "codex", slot: "codex[1]" },
+      { platform: "claude", slot: "claude[0]" },
     ];
 
     for (const target of targets) {
@@ -697,8 +802,8 @@ test("dead-CLI store reprobe is a no-op without a store, skips a corrupt sibling
       false
     );
 
-    const live: DeadCliKey = { provider: "codex", slot: "codex[0]" };
-    const corrupt: DeadCliKey = { provider: "codex", slot: "codex[1]" };
+    const live: DeadCliKey = { platform: "codex", slot: "codex[0]" };
+    const corrupt: DeadCliKey = { platform: "codex", slot: "codex[1]" };
 
     publishDeadCli(f.options, live, deadFailure, now);
     publishDeadCli(f.options, corrupt, deadFailure, now);
@@ -720,6 +825,203 @@ test("dead-CLI store reprobe is a no-op without a store, skips a corrupt sibling
     assert.throws(() => {
       reprobeDeadCliBreaker(f.options, "codex", now);
     });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("v2 quota, empty-output and dead-CLI stores isolate from sibling legacy v1 provider directories", () => {
+  const f = setup();
+
+  try {
+    const v1QuotaDir = path.join(
+      f.sessionDir,
+      ".state",
+      "quota",
+      hash([key.platform, key.model, key.mode])
+    );
+
+    const v1EmptyDir = path.join(
+      f.sessionDir,
+      ".state",
+      "quota",
+      `empty-output-${hash([emptyKey.platform, emptyKey.model])}`
+    );
+
+    const deadKey: DeadCliKey = { platform: "codex", slot: "codex[0]" };
+
+    const v1DeadDir = path.join(
+      f.sessionDir,
+      ".state",
+      "quota",
+      "dead-cli",
+      hash([deadKey.platform, deadKey.slot])
+    );
+
+    assert.notEqual(v1QuotaDir, f.quotaDir());
+    assert.notEqual(v1EmptyDir, emptyOutputDir(f.sessionDir, emptyKey));
+    assert.notEqual(v1DeadDir, deadStoreDir(f.sessionDir, deadKey));
+
+    // Seed legacy v1 provider-keyed stores with active failure records.
+    const legacyGen = "00000000-0000-4000-8000-000000000009";
+    const legacyBucket = Math.floor(now / H);
+
+    const v1GenJson = JSON.stringify({
+      schemaVersion: 1,
+      key: { provider: key.platform, model: key.model, mode: key.mode },
+      generation: legacyGen,
+    });
+
+    const v1ObsJson = JSON.stringify({
+      schemaVersion: 1,
+      key: { provider: key.platform, model: key.model, mode: key.mode },
+      generation: legacyGen,
+      bucket: legacyBucket,
+      observedAt: now,
+    });
+
+    fs.mkdirSync(v1QuotaDir, { recursive: true });
+    fs.writeFileSync(path.join(v1QuotaDir, "generation.json"), v1GenJson);
+    fs.writeFileSync(
+      path.join(v1QuotaDir, `${legacyGen}.${legacyBucket}.json`),
+      v1ObsJson
+    );
+
+    const v1Empty1 = JSON.stringify({
+      schemaVersion: 1,
+      kind: "empty-output-failure",
+      provider: emptyKey.platform,
+      model: emptyKey.model,
+      seq: 1,
+      observedAt: now,
+    });
+
+    const v1Empty2 = JSON.stringify({
+      schemaVersion: 1,
+      kind: "empty-output-failure",
+      provider: emptyKey.platform,
+      model: emptyKey.model,
+      seq: 2,
+      observedAt: now,
+    });
+
+    fs.mkdirSync(v1EmptyDir, { recursive: true });
+    fs.writeFileSync(path.join(v1EmptyDir, "1.json"), v1Empty1);
+    fs.writeFileSync(path.join(v1EmptyDir, "2.json"), v1Empty2);
+
+    const v1Dead1 = JSON.stringify({
+      schemaVersion: 1,
+      kind: "round-failure",
+      provider: deadKey.platform,
+      slot: deadKey.slot,
+      review: "A",
+      round: 1,
+      cls: "empty-output",
+      seq: 1,
+      observedAt: now,
+    });
+
+    const v1Dead2 = JSON.stringify({
+      schemaVersion: 1,
+      kind: "round-failure",
+      provider: deadKey.platform,
+      slot: deadKey.slot,
+      review: "A",
+      round: 2,
+      cls: "empty-output",
+      seq: 2,
+      observedAt: now,
+    });
+
+    fs.mkdirSync(v1DeadDir, { recursive: true });
+    fs.writeFileSync(path.join(v1DeadDir, "1.json"), v1Dead1);
+    fs.writeFileSync(path.join(v1DeadDir, "2.json"), v1Dead2);
+
+    // Quota v2 ignores legacy v1, writes v2 cleanly, and reprobes without touching v1.
+    const initialQuota = f.capture();
+    assert.deepEqual(initialQuota.warnings, []);
+    assert.equal(defined(initialQuota.snapshot.decisions[0]).skipped, false);
+    const v2Gen = defined(initialQuota.generations[0]);
+    assert.equal(v2Gen.schemaVersion, 2);
+    assert.deepEqual(v2Gen.key, key);
+    assert.equal(
+      publishQuotaFailure(f.options, key, v2Gen.generation, now).published,
+      true
+    );
+    assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
+    const reprobed = reprobeQuota(f.options, key);
+    assert.equal(reprobed.schemaVersion, 2);
+    assert.notEqual(reprobed.generation, v2Gen.generation);
+    assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, false);
+
+    // Empty-output v2 ignores legacy v1, opens on v2 failures, and reprobes cleanly.
+    assert.deepEqual(readEmptyOutputBreaker(f.options, emptyKey), {
+      records: [],
+      warnings: [],
+    });
+    assert.equal(
+      recordEmptyOutputFailure(f.options, emptyKey, now).published,
+      true
+    );
+    assert.equal(
+      recordEmptyOutputFailure(f.options, emptyKey, now).published,
+      true
+    );
+    assert.equal(
+      emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, emptyKey)),
+      true
+    );
+    const emptyReset = reprobeEmptyOutputBreaker(f.options, emptyKey, now + 1);
+    assert.equal(emptyReset.schemaVersion, 2);
+    assert.equal(emptyReset.platform, emptyKey.platform);
+    assert.equal(
+      emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, emptyKey)),
+      false
+    );
+
+    // Dead-CLI v2 ignores legacy v1, writes v2, and reprobes v2 without failing on sibling v1.
+    assert.deepEqual(readDeadCliBreaker(f.options, deadKey).records, []);
+    const storedDead = publishDeadCli(f.options, deadKey, deadFailure, now);
+    assert.equal(storedDead.schemaVersion, 2);
+    assert.equal(storedDead.platform, deadKey.platform);
+    reprobeDeadCliBreaker(f.options, deadKey.platform, now + 1);
+    assert.deepEqual(
+      readDeadCliBreaker(f.options, deadKey).records.map((r) => [
+        r.schemaVersion,
+        r.kind,
+        r.platform,
+      ]),
+      [[2, "round-reset", deadKey.platform]]
+    );
+
+    // Legacy v1 files remain completely untouched.
+    assert.equal(
+      fs.readFileSync(path.join(v1QuotaDir, "generation.json"), "utf-8"),
+      v1GenJson
+    );
+    assert.equal(
+      fs.readFileSync(
+        path.join(v1QuotaDir, `${legacyGen}.${legacyBucket}.json`),
+        "utf-8"
+      ),
+      v1ObsJson
+    );
+    assert.deepEqual(fs.readdirSync(v1EmptyDir).toSorted(), [
+      "1.json",
+      "2.json",
+    ]);
+    assert.equal(
+      fs.readFileSync(path.join(v1EmptyDir, "1.json"), "utf-8"),
+      v1Empty1
+    );
+    assert.deepEqual(fs.readdirSync(v1DeadDir).toSorted(), [
+      "1.json",
+      "2.json",
+    ]);
+    assert.equal(
+      fs.readFileSync(path.join(v1DeadDir, "1.json"), "utf-8"),
+      v1Dead1
+    );
   } finally {
     f.cleanup();
   }

@@ -2,26 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { HostUsageFs } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
-import { codex } from "../../../skills/dispatch/scripts/providers/codex.ts";
-import { copilot } from "../../../skills/dispatch/scripts/providers/copilot.ts";
-import { nodeProcess } from "../../../skills/dispatch/scripts/providers/node-process.ts";
-import { opencode } from "../../../skills/dispatch/scripts/providers/opencode.ts";
+import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
+import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
+import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
+import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   CONTINUE_PROMPT,
   IDLE_TIMEOUT_MS,
   GUARDRAIL_HEADER,
   runDelegate,
-} from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
+} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   Invocation,
   Launch,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
   ProcessResult,
-  ProviderSpec,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 
 const defaultFiles = () => ({
@@ -87,7 +87,7 @@ function memUsageFs(
   };
 }
 
-const posix: PlatformEnv = {
+const posix: OsEnv = {
   os: "linux",
   arch: "x64",
   wsl: false,
@@ -98,7 +98,7 @@ const posix: PlatformEnv = {
   pathExt: [],
 };
 
-const windows: PlatformEnv = {
+const windows: OsEnv = {
   ...posix,
   os: "win32",
   bubblewrap: false,
@@ -197,7 +197,7 @@ const manualClock = () => {
 };
 
 const harness = (
-  platform: PlatformEnv,
+  osEnv: OsEnv,
   files: Record<string, string> = defaultFiles()
 ) => {
   const launches: Launch[] = [];
@@ -240,7 +240,7 @@ const harness = (
     clock,
     fs,
     usageFs: memUsageFs({}),
-    platform,
+    osEnv,
     binary: "claude",
     nonce: () => "N0NCE",
     env: {
@@ -511,7 +511,7 @@ test("resume: idle stall retries to the cap with the last valid session id", asy
   const h = harness(posix);
   let call = 0;
 
-  const spec: ProviderSpec = {
+  const spec: PlatformSpec = {
     ...makeNudgeSpec("sess1"),
     attemptSession: () => ((call += 1) === 1 ? "sess1" : null),
   };
@@ -1454,12 +1454,12 @@ test("diagnostics usage parsing on effort retry and resume stays result-neutral"
   assert.equal((await pending).outcome.status, "ok");
 });
 
-test("OpenCode settles its POSIX group after success, failure and timeout without changing other providers", async () => {
+test("OpenCode settles its POSIX group after success, failure and timeout without changing other platforms", async () => {
   for (const scenario of [
     "success",
     "failure",
     "timeout",
-    "other-provider",
+    "other-platform",
   ] as const) {
     for (const confirmed of [true, false]) {
       const h = harness(posix);
@@ -1474,7 +1474,7 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
           return confirmed;
         },
       });
-      const spec = scenario === "other-provider" ? claude : opencode;
+      const spec = scenario === "other-platform" ? claude : opencode;
 
       const pending = runDelegate(spec, req, "cli", h.ports);
 
@@ -1487,7 +1487,7 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
 
       const stdout =
         // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-        scenario === "other-provider"
+        scenario === "other-platform"
           ? "{}"
           : scenario === "failure"
             ? JSON.stringify({
@@ -1516,7 +1516,7 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
       h.finish(ok({ exit: scenario === "failure" ? 7 : 0, stdout }));
       // eslint-disable-next-line no-await-in-loop
       const result = await pending;
-      assert.equal(checks, scenario === "other-provider" ? 0 : 1);
+      assert.equal(checks, scenario === "other-platform" ? 0 : 1);
 
       if (scenario === "timeout") {
         assert.equal(
@@ -1530,7 +1530,7 @@ test("OpenCode settles its POSIX group after success, failure and timeout withou
             /process group.*unconfirmed/u
           );
         }
-      } else if (scenario !== "other-provider" && !confirmed) {
+      } else if (scenario !== "other-platform" && !confirmed) {
         assert.equal(
           result.outcome.status === "fail" && result.outcome.cls,
           "timeout"
@@ -1705,7 +1705,7 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
   });
 
   const run = async (
-    scenario: "ok" | "timeout" | "offline" | "other-provider"
+    scenario: "ok" | "timeout" | "offline" | "other-platform"
   ) => {
     const h = harness(posix);
     Object.assign(h.ports.process, {
@@ -1735,7 +1735,7 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
     };
 
     const pending = runDelegate(
-      scenario === "other-provider" ? claude : opencode,
+      scenario === "other-platform" ? claude : opencode,
       request,
       "cli",
       h.ports
@@ -1751,7 +1751,7 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
       h.clock.advance(req.timeoutMs);
     }
 
-    h.finish(ok({ stdout: scenario === "other-provider" ? "{}" : text }));
+    h.finish(ok({ stdout: scenario === "other-platform" ? "{}" : text }));
 
     return await pending;
   };
@@ -1786,9 +1786,9 @@ test("OpenCode lifecycle steps keep preparation, response and settlement separat
     [[false, [["prepare", "failed"]]]]
   );
   assert.deepEqual(
-    await steps("other-provider"),
+    await steps("other-platform"),
     [],
-    "other providers never record lifecycle steps"
+    "other platforms never record lifecycle steps"
   );
 });
 

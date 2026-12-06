@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { goodName, loadConfig } from "../lib/config.ts";
 import { sha256 } from "../lib/integrity.ts";
-import { normalizeProvider } from "../policy/roster.ts";
+import { normalizePlatform } from "../policy/roster.ts";
 import type { Pins } from "../policy/roster.ts";
 import type { HandlerContext } from "./cli.ts";
 import { delegatePrompt } from "./domain/prompt.ts";
@@ -41,8 +41,8 @@ interface DelegateKeyInput extends Overrides {
 /** State key: every input that changes the roster or prompt, so a rerun reuses answers only from the same roster. */
 export const delegateStateKey = (input: DelegateKeyInput) => {
   const pins =
-    input.pins?.kind === "providers"
-      ? { kind: "providers", keys: input.pins.keys.toSorted() }
+    input.pins?.kind === "platforms"
+      ? { kind: "platforms", keys: input.pins.keys.toSorted() }
       : input.pins;
 
   return sha256(
@@ -81,23 +81,23 @@ const readOverrides = (values: HandlerContext["values"]) => {
   return overrides;
 };
 
-const SINGLE_PROVIDER_MODEL =
-  "--model needs --pins naming one provider, or reasoning with one provider";
+const SINGLE_PLATFORM_MODEL =
+  "--model needs --pins naming one platform, or reasoning with one platform";
 
-// A provider-specific model ID must never reach another provider or a fallback reserve.
+// A platform-specific model ID must never reach another platform or a fallback reserve.
 const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
-  if (pins?.kind === "providers" && pins.keys.length === 1) {
+  if (pins?.kind === "platforms" && pins.keys.length === 1) {
     return;
   }
 
   const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
 
-  const providers = isReasoningTable(reasoning)
-    ? new Set(Object.keys(reasoning).map(normalizeProvider))
+  const platforms = isReasoningTable(reasoning)
+    ? new Set(Object.keys(reasoning).map(normalizePlatform))
     : new Set<string>();
 
-  if (providers.size !== 1) {
-    throw new ToolError(1, "invalid-input", SINGLE_PROVIDER_MODEL);
+  if (platforms.size !== 1) {
+    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
   }
 };
 
@@ -148,10 +148,10 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
   if (
     overrides.model !== undefined &&
-    new Set([...slots.targets, ...slots.reserves].map((slot) => slot.provider))
+    new Set([...slots.targets, ...slots.reserves].map((slot) => slot.platform))
       .size > 1
   ) {
-    throw new ToolError(1, "invalid-input", SINGLE_PROVIDER_MODEL);
+    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
   const nativeFailures = ctx.nativeFailures ?? [];
@@ -210,7 +210,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
                   reason: "empty sanitized answer",
                 };
           },
-          nativeFirstProviders: slots.nativeFirstProviders,
+          nativeFirstPlatforms: slots.nativeFirstPlatforms,
           nativeFailures,
           onIgnoredReport: (ignored) => {
             ignoredFailureReports.push(ignored);
@@ -224,13 +224,13 @@ export const delegateRun = async (ctx: HandlerContext) => {
           ? [
               {
                 slot: outcome.slot,
-                provider:
-                  outcome.responder?.provider ??
+                platform:
+                  outcome.responder?.platform ??
                   slots.targets.find((slot) => slot.slot === outcome.slot)
-                    ?.provider ??
-                  // Saved outcomes may carry a provider the done shape does not declare.
-                  ("provider" in outcome && typeof outcome.provider === "string"
-                    ? outcome.provider
+                    ?.platform ??
+                  // Saved outcomes may carry a platform the done shape does not declare.
+                  ("platform" in outcome && typeof outcome.platform === "string"
+                    ? outcome.platform
                     : undefined) ??
                   "unknown",
                 ...(outcome.responder && { responder: outcome.responder }),

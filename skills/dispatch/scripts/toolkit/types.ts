@@ -27,13 +27,13 @@ export type FailureClass =
   | "config";
 
 export interface QuotaKey {
-  provider: string;
+  platform: string;
   model: string | null;
   mode: string;
 }
 
 export interface QuotaGeneration {
-  schemaVersion: 1;
+  schemaVersion: 2;
   key: QuotaKey;
   generation: string;
 }
@@ -46,14 +46,14 @@ export type QuotaObservation = QuotaGeneration & {
 // SECTION: Empty-output breaker
 
 export interface EmptyOutputKey {
-  provider: string;
+  platform: string;
   model: string | null;
 }
 
 export interface EmptyOutputRecord {
-  schemaVersion: 1;
+  schemaVersion: 2;
   kind: "empty-output-failure" | "empty-output-reset";
-  provider: string;
+  platform: string;
   model: string | null;
   seq: number;
   observedAt: number;
@@ -62,7 +62,7 @@ export interface EmptyOutputRecord {
 // SECTION: Dead-CLI breaker
 
 export interface DeadCliKey {
-  provider: string;
+  platform: string;
   slot: string;
 }
 
@@ -81,7 +81,7 @@ export type DeadCliEntry =
     };
 
 export type DeadCliRecord = DeadCliKey &
-  DeadCliEntry & { schemaVersion: 1; seq: number; observedAt: number };
+  DeadCliEntry & { schemaVersion: 2; seq: number; observedAt: number };
 
 interface QuotaDecision {
   key: QuotaKey;

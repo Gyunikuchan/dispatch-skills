@@ -1,4 +1,4 @@
-// Delegate failure cascade (spec §6.4, ADR 0001): model array inside one voice, provider-declared mode cascade,
+// Delegate failure cascade (spec §6.4, ADR 0001): model array inside one voice, platform-declared mode cascade,
 // sandbox-unsupported skip, reserves once per fan-out directory.
 
 import type { FailureClass, SlotId } from "../toolkit/types.ts";
@@ -8,7 +8,7 @@ export interface Voice {
   platform: string;
   models: readonly (string | null)[];
   modes: readonly string[];
-  /** Classes the provider declares mode-cascadable (agy: quota/context-overflow/…; copilot: quota). */
+  /** Classes the platform declares mode-cascadable (agy: quota/context-overflow/…; copilot: quota). */
   modeCascadeOn: readonly FailureClass[];
 }
 

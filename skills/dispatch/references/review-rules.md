@@ -1,6 +1,6 @@
 # Review rules
 
-Keep findings, sources, fixes, duplicates, revision, scope and rulings in linked artifacts. The toolkit refreshes bound plan/design findings after each completed round, ruling or post-review bind. Walkthroughs derive findings from the ledger. Keep resolution rationale in rulings and leave generated sections to the toolkit. Retain a full standalone report. Inspect raw provider output when evidence is disputed.
+Keep findings, sources, fixes, duplicates, revision, scope and rulings in linked artifacts. The toolkit refreshes bound plan/design findings after each completed round, ruling or post-review bind. Walkthroughs derive findings from the ledger. Keep resolution rationale in rulings and leave generated sections to the toolkit. Retain a full standalone report. Inspect raw platform output when evidence is disputed.
 
 Review prompts carry the settled governing spec path and hash. Plan and design review prompts also name the session context map as a pre-change locator, not a completeness claim, when it exists; code review prompts never receive it. Round-1 plan and design reviewers pre-register expectations before opening the artifact or map. Every reviewer reads the whole spec. Inspect the relevant host standards and [quality bar](templates/quality-bar.md); the [shared review prompt](templates/review-prompt.md) owns adjacent discovery.
 
@@ -60,7 +60,7 @@ For code and integration fixes, before the next review round, whoever applied ac
 
 Adjacent work and optional findings need user opt-in when outside approved scope; preserve unselected findings as follow-ups. In-scope acceptance supplies opt-in only for the selected bounded work. A recurring finding after an accepted fix follows the step-back procedure.
 
-Malformed, empty, truncated or refused provider reports use [provider fallback](providers.md). Unknown nonempty tags remain usable as uncategorized with originalTag; do not silently drop their claims. A failed fix or failed check stays open with logs and options.
+Malformed, empty, truncated or refused platform reports use [platform fallback](platforms.md). Unknown nonempty tags remain usable as uncategorized with originalTag; do not silently drop their claims. A failed fix or failed check stays open with logs and options.
 
 ### Step-back procedure
 

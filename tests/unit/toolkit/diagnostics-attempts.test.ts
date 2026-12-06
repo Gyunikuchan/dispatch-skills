@@ -5,12 +5,12 @@ import path from "node:path";
 import test from "node:test";
 
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import { agy } from "../../../skills/dispatch/scripts/providers/agy.ts";
-import { nodeProcess } from "../../../skills/dispatch/scripts/providers/node-process.ts";
+import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
+import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import type {
   DelegateRequest,
-  ProviderUsageContext,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+  PlatformUsageContext,
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
@@ -34,11 +34,11 @@ const writeJson = (file: string, value: unknown) => {
 
 const rosterSlot = (
   slot: string,
-  provider: string,
+  platform: string,
   options: { native?: boolean; reserve?: boolean; model?: string } = {}
 ) => ({
   slot,
-  provider,
+  platform,
   index: 0,
   native: options.native ?? false,
   reserve: options.reserve ?? false,
@@ -93,7 +93,7 @@ const attempt = (
   subject: string,
   input: {
     slot: string;
-    provider: string;
+    platform: string;
     model: string;
     attempt?: number;
     targetSlot?: string;
@@ -105,7 +105,7 @@ const attempt = (
   phase: "plan-review",
   subject,
   attempt: input.attempt ?? 1,
-  provider: input.provider,
+  platform: input.platform,
   model: input.model,
   mode: "cli",
   surface: "cli",
@@ -320,12 +320,12 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
     const rejected = [step("prepare", 1, 1, "ok"), step("custom", 1, 1, "ok")];
 
     const seen = new Map<string, boolean | undefined>();
-    f.deps.delegate = (provider, request) => {
-      seen.set(provider, request.collectLifecycle);
+    f.deps.delegate = (platform, request) => {
+      seen.set(platform, request.collectLifecycle);
       throw Object.assign(new Error("private error"), {
         invocations: [
           {
-            provider,
+            platform,
             model: "m",
             mode: "cli",
             launched: true,
@@ -340,12 +340,12 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
       observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
-    for (const provider of ["opencode", "claude"] as const) {
+    for (const platform of ["opencode", "claude"] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await assert.rejects(
         observer.deps.delegate(
-          provider,
-          delegateReq(path.join(f.session, "logs", `${provider}[0].log`)),
+          platform,
+          delegateReq(path.join(f.session, "logs", `${platform}[0].log`)),
           "cli"
         )
       );
@@ -400,7 +400,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
         },
         invocations: [
           {
-            provider: "codex",
+            platform: "codex",
             model: "m",
             mode: "cli",
             effort: null,
@@ -409,7 +409,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
             durationMs: 10,
           },
           {
-            provider: "codex",
+            platform: "codex",
             model: "m",
             mode: "cli",
             effort: null,
@@ -457,7 +457,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
       {
         phase: "plan-review",
         attempt: 1,
-        provider: "codex",
+        platform: "codex",
         model: "m",
         mode: "cli",
         surface: "cli",
@@ -470,7 +470,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
       {
         phase: "plan-review",
         attempt: 2,
-        provider: "codex",
+        platform: "codex",
         model: "m",
         mode: "cli",
         surface: "cli",
@@ -507,7 +507,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -516,7 +516,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 2,
             outcome: "ok",
@@ -526,7 +526,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[1]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -535,7 +535,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[1]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 2,
             outcome: "ok",
@@ -567,7 +567,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -576,7 +576,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 2,
             outcome: "ok",
@@ -586,7 +586,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[1]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -620,7 +620,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -629,7 +629,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 2,
             outcome: "ok",
@@ -670,7 +670,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-a",
             attempt: 1,
             outcome: "timeout",
@@ -679,7 +679,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-a",
             attempt: 2,
             outcome: "timeout",
@@ -688,7 +688,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-b",
             attempt: 3,
             outcome: "timeout",
@@ -697,7 +697,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "model-b",
             attempt: 4,
             outcome: "ok",
@@ -736,7 +736,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -745,7 +745,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 2,
             outcome: "timeout",
@@ -755,7 +755,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 3,
             outcome: "timeout",
@@ -765,7 +765,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 4,
             outcome: "ok",
@@ -808,7 +808,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 1,
             outcome: "timeout",
@@ -817,7 +817,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 2,
             outcome: "timeout",
@@ -827,7 +827,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
         {
           ...attempt(subject, {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             attempt: 3,
             outcome: "timeout",
@@ -865,11 +865,11 @@ test("attempt rows persist once across callback and launch failure", async () =>
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
 
       const row = {
-        provider: "claude" as const,
+        platform: "claude" as const,
         model: "m",
         effort: null,
         mode: "cli" as const,
@@ -928,7 +928,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
     g.deps.skillRoot = skill;
 
     const row = {
-      provider: "claude" as const,
+      platform: "claude" as const,
       model: "m",
       effort: null,
       mode: "cli" as const,
@@ -936,7 +936,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
       outcome: "launch-failed",
     };
 
-    g.deps.delegate = (_provider, request) => {
+    g.deps.delegate = (_platform, request) => {
       request.onInvocation?.(row);
       throw Object.assign(new Error("launch"), { invocations: [row] });
     };
@@ -1082,7 +1082,7 @@ test("attempt persistence retries a failed write without repeating successful wr
     }) as typeof fs.renameSync);
 
     const row = {
-      provider: "claude" as const,
+      platform: "claude" as const,
       model: "m",
       effort: null,
       mode: "cli" as const,
@@ -1092,7 +1092,7 @@ test("attempt persistence retries a failed write without repeating successful wr
       endMs: 30,
     };
 
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
       request.onInvocation?.(row);
 
@@ -1123,7 +1123,7 @@ test("attempt persistence retries a failed write without repeating successful wr
     );
     writes = 0;
     const second = { ...row };
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
       request.onInvocation?.(second);
 
@@ -1163,7 +1163,7 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
     f.deps.skillRoot = skill;
 
     const invocation = {
-      provider: "claude",
+      platform: "claude",
       effort: null,
       mode: "cli",
       launched: true,
@@ -1196,7 +1196,7 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
       },
     ];
 
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
 
       for (const row of rows) {
@@ -1347,7 +1347,7 @@ test("response evidence retains verified aliases across captures and distinguish
         },
         invocations: [
           {
-            provider: "claude",
+            platform: "claude",
             effort: null,
             mode: "cli",
             launched: true,
@@ -1372,7 +1372,7 @@ test("response evidence retains verified aliases across captures and distinguish
     }
 
     const legacy = {
-      provider: "claude",
+      platform: "claude",
       model: "legacy",
       launched: true,
       outcome: "ok",
@@ -1482,9 +1482,9 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
       lastStepIndex: 5,
     });
 
-    const context: ProviderUsageContext = {
+    const context: PlatformUsageContext = {
       mode: "cli",
-      platform: {
+      osEnv: {
         os: "linux",
         arch: "x64",
         wsl: false,
@@ -1523,13 +1523,13 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     const usageInit = agy.usage?.(stdoutInit, context);
     const usageResume = agy.usage?.(stdoutResume, context);
 
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
       const isResume = Boolean(request.resume);
       const usage = isResume ? usageResume : usageInit;
 
       const row = {
-        provider: "agy" as const,
+        platform: "agy" as const,
         model: usage?.actualModels?.[0] ?? request.model,
         effort:
           usage?.actualEffort === undefined
@@ -1634,11 +1634,11 @@ test("coverage list: observeTool preserves coverage list for copilot", async () 
     fs.mkdirSync(skill);
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
     f.deps.skillRoot = skill;
-    f.deps.delegate = async (_provider, request) => {
+    f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
 
       const row = {
-        provider: "copilot" as const,
+        platform: "copilot" as const,
         model: "auto",
         mode: "cli" as const,
         effort: null,
@@ -1725,7 +1725,7 @@ test("review timing joins current generation and reserve attempts", async () => 
       outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
       invocations: [
         {
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           effort: null,
@@ -1735,7 +1735,7 @@ test("review timing joins current generation and reserve attempts", async () => 
           endMs: 30,
         },
         {
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           effort: null,
@@ -1800,7 +1800,7 @@ test("review timing joins current generation and reserve attempts", async () => 
         "gen-1"
       ),
       slot: "codex[0]",
-      provider: "native",
+      platform: "native",
       attempt: 1,
       state: "failed",
     });
@@ -1848,7 +1848,7 @@ test("review timing joins current generation and reserve attempts", async () => 
         "gen-1"
       ),
       slot: "native[0]",
-      provider: "native",
+      platform: "native",
       attempt: 1,
       state: "failed",
     });
@@ -1910,7 +1910,7 @@ test("review timing drops a reserve responder once the target retries", async ()
       outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
       invocations: [
         {
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           effort: null,
@@ -1999,7 +1999,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
           state: "done",
           responder: {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             model: "m",
             native: false,
           },
@@ -2011,7 +2011,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
       outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
       invocations: [
         {
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           effort: null,
@@ -2092,7 +2092,7 @@ test("review timing takes the responder from a saved done outcome without a rese
           state: "done",
           responder: {
             slot: "claude[0]",
-            provider: "claude",
+            platform: "claude",
             model: "m",
             native: false,
           },
@@ -2104,7 +2104,7 @@ test("review timing takes the responder from a saved done outcome without a rese
       outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
       invocations: [
         {
-          provider: "codex",
+          platform: "codex",
           model: "m",
           mode: "cli",
           effort: null,
@@ -2171,7 +2171,7 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
           state: "done",
           responder: {
             slot: "native[0]",
-            provider: "native",
+            platform: "native",
             model: null,
             native: true,
           },
@@ -2194,7 +2194,7 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
         ["codex[0]", "claude[0]"].map((slot) => ({
           ...attempt(roundSubject(f.session, "plan-a", round), {
             slot,
-            provider: "codex",
+            platform: "codex",
             model: "m",
             outcome: "timeout",
           }),
@@ -2259,7 +2259,7 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
       {
         ...attempt(subject, {
           slot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "m",
           outcome: "timeout",
         }),
@@ -2269,7 +2269,7 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
       {
         ...attempt(subject, {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           model: "m",
         }),
         startMs: 0,
@@ -2292,7 +2292,7 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
         "gen-1"
       ),
       slot: "codex[0]",
-      provider: "native",
+      platform: "native",
       attempt: 1,
       state: "failed",
     });
@@ -2372,7 +2372,7 @@ test("links a completed explicit selection to observed logical slot work", async
           },
           invocations: [
             {
-              provider: "claude",
+              platform: "claude",
               model: "m",
               effort: null,
               mode: "cli",

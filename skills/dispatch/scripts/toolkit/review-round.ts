@@ -252,7 +252,7 @@ export interface ReviewRoundEnv {
   level: Level;
   review: string;
   cap: number;
-  roster: Roster & { nativeFirstProviders: readonly string[] };
+  roster: Roster & { nativeFirstPlatforms: readonly string[] };
   pins: Pins | null;
   directory: string;
   artifact: string;
@@ -302,7 +302,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const noReviewer = () =>
     cap > 0
-      ? `No live or usable reviewer is configured for this review; restore a provider or configure one${underfillNote(
+      ? `No live or usable reviewer is configured for this review; restore a platform or configure one${underfillNote(
           roster
         )}`
       : `Review at ${level} has no reviewers; raise the level to continue`;
@@ -322,9 +322,9 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const blockedStateOf = () => (blockedState ??= blockedStateFor(directory, n));
 
   const publicBlocked = () =>
-    blockedStateOf().blocked.map(({ slot, provider, model, reason }) => ({
+    blockedStateOf().blocked.map(({ slot, platform, model, reason }) => ({
       slot,
-      provider,
+      platform,
       model,
       reason,
     }));
@@ -1364,7 +1364,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
         round: { review, round: round.round },
         pinsBypass: Boolean(pins),
         onFailed,
-        nativeFirstProviders: roster.nativeFirstProviders,
+        nativeFirstPlatforms: roster.nativeFirstPlatforms,
         nativeFailures,
         onIgnoredReport: (attempt) => {
           ignoredFailureReports.push(attempt);

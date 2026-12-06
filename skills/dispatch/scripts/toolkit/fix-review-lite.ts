@@ -4,7 +4,7 @@ import path from "node:path";
 import { isRecord } from "../lib/config.ts";
 import { parseJson } from "../lib/integrity.ts";
 import type { JsonObject } from "../lib/integrity.ts";
-import { findSensitiveMatch } from "../providers/runner.ts";
+import { findSensitiveMatch } from "../platforms/runner.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
   assertFilled,

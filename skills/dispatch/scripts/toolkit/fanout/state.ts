@@ -7,9 +7,9 @@ import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { parseJson } from "../../lib/integrity.ts";
 import { renameRetrying } from "../../lib/node-fs-ext.ts";
 import { launchLine, summaryLaunch } from "../../lib/platform.ts";
+import type { RunOutcome } from "../../platforms/types.ts";
 import type { quotaSnapshot } from "../../policy/quota.ts";
 import type { Roster } from "../../policy/roster.ts";
-import type { RunOutcome } from "../../providers/types.ts";
 import type { CliDeps } from "../cli.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics.ts";
 import type { RosterSlot } from "../domain/types.ts";
@@ -17,7 +17,7 @@ import type { RosterSlot } from "../domain/types.ts";
 export type FailureClass = Extract<RunOutcome, { status: "fail" }>["cls"];
 
 export interface BlockedAttempt {
-  provider: string;
+  platform: string;
   model: string | null;
   reason: string;
   reasonHash: string;
@@ -38,7 +38,7 @@ export type SlotOutcome = { slot: string; blocked?: BlockedAttempt[] } & (
       text: string;
       responder?: {
         slot: string;
-        provider: string;
+        platform: string;
         model: string | null;
         native: boolean;
         effort?: string;
@@ -48,7 +48,7 @@ export type SlotOutcome = { slot: string; blocked?: BlockedAttempt[] } & (
       state: "native";
       promptPath: string;
       replyPath: string;
-      provider: string;
+      platform: string;
       attempt: string;
       cwd: string;
       model?: string | readonly string[];
@@ -143,7 +143,7 @@ export interface FanOutInput {
     slot: string,
     outcome: Extract<SlotOutcome, { state: "failed" }>
   ) => void;
-  nativeFirstProviders?: readonly string[];
+  nativeFirstPlatforms?: readonly string[];
   nativeFailures?: readonly NativeFailure[];
   onIgnoredReport?: (attempt: string) => void;
 }
@@ -227,7 +227,7 @@ export const mergeBlocked = (
       if (
         out.some(
           (item) =>
-            item.provider === entry.provider &&
+            item.platform === entry.platform &&
             item.model === entry.model &&
             item.reasonHash === entry.reasonHash
         )
@@ -307,10 +307,10 @@ export const savedOrphanTargets = (dir: string) => {
 
     let saved: {
       state?: string;
-      provider?: unknown;
+      platform?: unknown;
       model?: string | readonly string[];
       effort?: string;
-      responder?: { provider?: unknown };
+      responder?: { platform?: unknown };
     };
 
     try {
@@ -323,21 +323,21 @@ export const savedOrphanTargets = (dir: string) => {
       continue;
     }
 
-    const provider =
-      typeof saved.provider === "string"
-        ? saved.provider
-        : saved.responder?.provider;
+    const platform =
+      typeof saved.platform === "string"
+        ? saved.platform
+        : saved.responder?.platform;
 
     if (
       (saved.state !== "native" && saved.state !== "done") ||
-      typeof provider !== "string"
+      typeof platform !== "string"
     ) {
       continue;
     }
 
     out.push({
       slot: name,
-      provider,
+      platform,
       index: Number(name.slice(name.lastIndexOf("[") + 1, -1)),
       native: false,
       reserve: false,
@@ -351,13 +351,13 @@ export const savedOrphanTargets = (dir: string) => {
 
 // Distributes over the event union so each kind keeps its own detail fields.
 type EventDetail<T> = T extends unknown
-  ? Omit<T, "subject" | "slot" | "provider" | "model" | "attempt">
+  ? Omit<T, "subject" | "slot" | "platform" | "model" | "attempt">
   : never;
 
 export type Emit = (
   slot: {
     slot: string;
-    provider: string;
+    platform: string;
     model?: string | readonly string[] | undefined;
     effort?: string;
   },

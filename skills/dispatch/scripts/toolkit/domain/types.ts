@@ -224,7 +224,7 @@ export interface ParsedDesign {
 
 export interface RosterSlot {
   slot: SlotId;
-  provider: string;
+  platform: string;
   index: number;
   model?: string | readonly string[];
   effort?: string;

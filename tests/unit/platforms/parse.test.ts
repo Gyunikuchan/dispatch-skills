@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SPECS } from "../../../skills/dispatch/scripts/providers/index.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
+import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
+import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   Launch,
   LaunchRequest,
+  PlatformId,
   ProcessResult,
-  ProviderId,
   RunOutcome,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 
 const req: LaunchRequest = {
@@ -30,7 +30,7 @@ const req: LaunchRequest = {
   prompt: "P",
   briefFile: null,
   schemaText: null,
-  platform: {
+  osEnv: {
     os: "linux",
     arch: "x64",
     wsl: false,
@@ -68,7 +68,7 @@ const opencodeText = (text: string) =>
   });
 
 const parse = (
-  id: ProviderId,
+  id: PlatformId,
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
 ) => SPECS[id].parse(result, { ...req, ...over });
@@ -108,7 +108,7 @@ function runnerPorts(
       readPrefix: () => "",
     },
     env: {},
-    platform: req.platform,
+    osEnv: req.osEnv,
     binary: "copilot",
     nonce: () => "n",
   };
@@ -116,7 +116,7 @@ function runnerPorts(
   return Object.assign(ports, { launches });
 }
 
-test("delegates-resume-handles: recorded successes yield text, session id, and each provider’s resume handle", () => {
+test("delegates-resume-handles: recorded successes yield text, session id, and each platform’s resume handle", () => {
   assert.deepEqual(
     parse(
       "claude",
@@ -241,7 +241,7 @@ test("recorded failures map to the ported failure classes", () => {
   );
 });
 
-test("mode-cascade classes are declared per provider: agy token/subscription/execution, copilot quota not auth", () => {
+test("mode-cascade classes are declared per platform: agy token/subscription/execution, copilot quota not auth", () => {
   assert.deepEqual([...SPECS.agy.modeCascadeOn].toSorted(), [
     "auth",
     "not-found",
@@ -390,7 +390,7 @@ test("copilot effort rejection yields to sandbox and auth errors", () => {
 });
 
 const attempt = (
-  id: ProviderId,
+  id: PlatformId,
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
 ): string | null =>

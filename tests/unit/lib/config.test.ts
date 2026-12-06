@@ -364,7 +364,7 @@ test("write-concurrency read faults propagate instead of falling back to the def
   );
 });
 
-// SECTION: Reasoning provider unknown keys
+// SECTION: Reasoning platform unknown keys
 
 test("config rejects removed nativeSubagents via standard unrecognized-key validation", () => {
   const targets = [{ low: { model: "m" } }];
@@ -377,6 +377,26 @@ test("config rejects removed nativeSubagents via standard unrecognized-key valid
   assert.deepEqual(problems, [
     'reasoning.codex has unrecognized key "nativeSubagents". Valid keys: sandbox, nativeSubagentsOnly, targets (diff against config.sample.jsonc).',
   ]);
+
+  const dupProblems = validateConfig({
+    reasoning: {
+      claude: { targets },
+      "claude-code": { targets },
+    },
+  });
+
+  assert.match(
+    dupProblems.join(" "),
+    /duplicate platform "claude" \(keys "claude" and "claude-code" normalize to the same platform\)/u
+  );
+
+  const effortProblems = validateConfig({
+    reasoning: {
+      codex: { targets: [{ low: { model: "m", effort: " " } }] },
+    },
+  });
+
+  assert.match(effortProblems.join(" "), /omit it for the platform default/u);
 });
 
 // SECTION: Removed keys

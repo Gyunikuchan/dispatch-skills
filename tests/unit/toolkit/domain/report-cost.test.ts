@@ -37,7 +37,7 @@ const SKILL_ROOT = fileURLToPath(
 const invocation = (overrides: Partial<InvocationFacts> = {}) =>
   ({
     phase: "review",
-    provider: "codex",
+    platform: "codex",
     model: "gpt-6-sol",
     effort: "medium",
     mode: "cli",
@@ -145,7 +145,7 @@ const mega = (
   overrides: Partial<InvocationFacts> = {}
 ) =>
   invocation({
-    provider: "codex",
+    platform: "codex",
     model,
     effort,
     usage: { input, output: 0 },
@@ -300,7 +300,7 @@ const assertFolded = (
   return rest;
 };
 
-const roleLine = (t: string) => /^\| CLI delegates \|.*$/mu.exec(t)?.[0];
+const roleLine = (t: string) => /^\| Platform delegates \|.*$/mu.exec(t)?.[0];
 
 const host = (
   phase: string | undefined,
@@ -398,7 +398,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
         invocations: [
           mega("beta", "low", M),
           mega("mystery", "low", M),
-          bare({ provider: "codex" }),
+          bare({ platform: "codex" }),
         ],
       }),
     ]);
@@ -406,7 +406,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     assert.match(text, /priced 1 · unpriced 2/mu);
   }
 
-  // phase cost sums CLI delegates and host rows by phase, with the rest in unattributed phase and a run total
+  // phase cost sums Platform delegates and host rows by phase, with the rest in unattributed phase and a run total
   {
     const run = facts({
       phases: [
@@ -472,15 +472,15 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
   {
     const usage = { input: 0, output: M, reasoning: M };
 
-    const run = (provider: string, extra: Partial<Usage> = {}) =>
+    const run = (platform: string, extra: Partial<Usage> = {}) =>
       facts({
         invocations: [
-          mega("alpha", "low", 0, { provider, usage: { ...usage, ...extra } }),
+          mega("alpha", "low", 0, { platform, usage: { ...usage, ...extra } }),
         ],
       });
 
-    const cost = (provider: string, extra?: Partial<Usage>) =>
-      phaseCost(costRender([run(provider, extra)]), "code review")[0];
+    const cost = (platform: string, extra?: Partial<Usage>) =>
+      phaseCost(costRender([run(platform, extra)]), "code review")[0];
 
     assert.equal(cost("opencode"), "~$40.00");
     assert.equal(cost("agy"), "~$40.00");
@@ -575,16 +575,16 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
 
     const run = facts({
       invocations: [
-        mega("mystery", "low", 10, { provider: "unpriced" }),
-        mega("tiered", "low", 150_000, { provider: "tier" }),
+        mega("mystery", "low", 10, { platform: "unpriced" }),
+        mega("tiered", "low", 150_000, { platform: "tier" }),
         invocation({
-          provider: "ttl",
+          platform: "ttl",
           model: "ttl",
           usage: { input: 0, output: 0, cacheWrite: 1000 },
         }),
-        bare({ provider: "copilot", coverage: ["no usage"] }),
+        bare({ platform: "copilot", coverage: ["no usage"] }),
         mega("beta", "low", 10, {
-          provider: "transcript",
+          platform: "transcript",
           coverage: ["transcript unavailable"],
         }),
       ],
@@ -872,7 +872,7 @@ test("cost folding folds Tokens by platform rows last, after earlier tables fold
     [
       facts({
         invocations: rows.map((r) =>
-          mega(r.model, "low", r.tokens, { provider: r.platform })
+          mega(r.model, "low", r.tokens, { platform: r.platform })
         ),
       }),
     ],
@@ -1013,12 +1013,12 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
         }),
         // OpenCode reports reasoning apart from output, so it adds at the output rate
         mega("gemini-4-hydrogen", "low", 0, {
-          provider: "opencode",
+          platform: "opencode",
           phase: "review",
           usage: { input: 0, output: 100_000, reasoning: 100_000 },
         }),
         mega(lmstudio, "low", 1_000_000, {
-          provider: "opencode",
+          platform: "opencode",
           phase: "review",
           usageSource: "session",
           reportedModels: [lmstudio],
@@ -1076,7 +1076,7 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
 
   const filler = Array.from({ length: 1500 }, () =>
     mega(lmstudio, "low", 1000, {
-      provider: "opencode",
+      platform: "opencode",
       phase: "review",
       usageSource: "session",
       reportedModels: [lmstudio],
@@ -1089,13 +1089,16 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
   assert.ok(!large.includes("smaller rows"));
   assert.match(large, /^\| Host \|[^|]+\| ~\$0\.06 \| 200,000 \|/mu);
   assert.match(large, /^\| Subagents \|[^|]+\| ~\$3\.00 \| 1,100,000 \|/mu);
-  assert.match(large, /^\| CLI delegates \|[^|]+\| ~\$3\.20 \| 5,800,000 \|/mu);
+  assert.match(
+    large,
+    /^\| Platform delegates \|[^|]+\| ~\$3\.20 \| 5,800,000 \|/mu
+  );
   assertCosts(large);
 });
 
 test("usage-less launched unit shows no usage instead of unpriced model", () => {
   const text = costRender([
-    facts({ invocations: [bare({ provider: "codex", model: "alpha" })] }),
+    facts({ invocations: [bare({ platform: "codex", model: "alpha" })] }),
   ]);
 
   const stage = defined(
@@ -1124,11 +1127,11 @@ test("apart reasoning counts once in every token total and token share", () => {
   const run = facts({
     invocations: [
       mega("mystery", "low", 100, {
-        provider: "opencode",
+        platform: "opencode",
         usage: { input: 100, output: 20, reasoning: 30 },
       }),
       mega("lost", "low", 100, {
-        provider: "claude",
+        platform: "claude",
         usage: { input: 100, output: 20, reasoning: 30 },
       }),
     ],
@@ -1136,7 +1139,7 @@ test("apart reasoning counts once in every token total and token share", () => {
 
   const text = costRender([run]);
   // opencode adds reasoning (150), claude does not (120) -> total 270
-  assert.match(text, /^\| CLI delegates \|[^|]+\| — \| 270 \|/mu);
+  assert.match(text, /^\| Platform delegates \|[^|]+\| — \| 270 \|/mu);
   // token shares: 150/270 = 56%, 120/270 = 44%
   assert.match(text, /mystery \(configured\).*56% \| 150/u);
   assert.match(text, /lost \(configured\).*44% \| 120/u);
@@ -1248,15 +1251,15 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
   const pricedRun = facts({
     invocations: [
       mega("alpha", "high", 500_000, {
-        provider: "claude",
+        platform: "claude",
         usage: { input: 500_000, cacheRead: 500_000, output: 0 },
       }),
-      mega("alpha", "low", 400_000, { provider: "claude" }),
-      mega("alpha", "medium", 300_000, { provider: "claude" }),
-      mega("beta", "high", 500_000, { provider: "codex" }),
-      mega("beta", "low", 400_000, { provider: "codex" }),
-      mega("beta", "medium", 300_000, { provider: "codex" }),
-      mega("beta", "xhigh", 200_000, { provider: "codex" }),
+      mega("alpha", "low", 400_000, { platform: "claude" }),
+      mega("alpha", "medium", 300_000, { platform: "claude" }),
+      mega("beta", "high", 500_000, { platform: "codex" }),
+      mega("beta", "low", 400_000, { platform: "codex" }),
+      mega("beta", "medium", 300_000, { platform: "codex" }),
+      mega("beta", "xhigh", 200_000, { platform: "codex" }),
     ],
   });
 
@@ -1273,13 +1276,13 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
   // Priced + unpriced + remainder: 2 priced, 5 unpriced -> 5 listed (2 priced + 3 unpriced), 2 more (2 unpriced)
   const mixedRun = facts({
     invocations: [
-      mega("alpha", "high", M, { provider: "claude" }),
-      mega("beta", "low", M, { provider: "codex" }),
-      mega("mystery", "low", 500, { provider: "p1" }),
-      mega("mystery", "low", 400, { provider: "p2" }),
-      mega("mystery", "low", 300, { provider: "p3" }),
-      mega("mystery", "low", 200, { provider: "p4" }),
-      mega("mystery", "low", 100, { provider: "p5" }),
+      mega("alpha", "high", M, { platform: "claude" }),
+      mega("beta", "low", M, { platform: "codex" }),
+      mega("mystery", "low", 500, { platform: "p1" }),
+      mega("mystery", "low", 400, { platform: "p2" }),
+      mega("mystery", "low", 300, { platform: "p3" }),
+      mega("mystery", "low", 200, { platform: "p4" }),
+      mega("mystery", "low", 100, { platform: "p5" }),
     ],
   });
 
@@ -1307,8 +1310,8 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
   const unpricedText = costRender([
     facts({
       invocations: [
-        mega("mystery", "low", 300, { provider: "claude" }),
-        mega("mystery", "high", 100, { provider: "codex" }),
+        mega("mystery", "low", 300, { platform: "claude" }),
+        mega("mystery", "high", 100, { platform: "codex" }),
       ],
     }),
   ]);
@@ -1322,8 +1325,8 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
   const zeroPricedText = costRender([
     facts({
       invocations: [
-        mega("zero", "low", 100, { provider: "claude" }),
-        mega("mystery", "low", 500, { provider: "codex" }),
+        mega("zero", "low", 100, { platform: "claude" }),
+        mega("mystery", "low", 500, { platform: "codex" }),
       ],
     }),
   ]);
@@ -1338,7 +1341,7 @@ test("Cost drivers ranks up to five groups with remainder summing to 100% and ca
 
   // Only usage-less launched units -> No priced cost or tokens, zero cache-hit denominator -> —
   const bareText = costRender([
-    facts({ invocations: [bare({ provider: "codex" })] }),
+    facts({ invocations: [bare({ platform: "codex" })] }),
   ]);
 
   assert.match(drivers(bareText), /No priced cost or tokens\./u);
@@ -1397,7 +1400,7 @@ test("Role cost and usage coverage reconcile", () => {
   );
   assert.match(
     text,
-    /^\| CLI delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,005 \| .*1 session.*1 stdout fallback.*1 unmeasured/mu
+    /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,005 \| .*1 session.*1 stdout fallback.*1 unmeasured/mu
   );
   assert.match(text, /cost-midpoint share/u);
   assert.match(text, /1 observed unit unpriced/u);

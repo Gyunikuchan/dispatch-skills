@@ -11,7 +11,7 @@ import {
   sha256,
 } from "../lib/integrity.ts";
 import { nodeLinkFs } from "../lib/node-fs-ext.ts";
-import type { ProviderKey } from "../lib/platform.ts";
+import type { PlatformKey } from "../lib/platform.ts";
 import {
   delegateAgentsDropped,
   delegateResponseActor,
@@ -24,7 +24,7 @@ import type {
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
-import type { Invocation } from "../providers/types.ts";
+import type { Invocation } from "../platforms/types.ts";
 import type { CliDeps, HandlerResult } from "./cli.ts";
 import {
   opt,
@@ -52,7 +52,7 @@ export const diagnosticSubject = (directory: string) =>
   sha256(directory).slice(0, 16);
 
 export const hostThreadId = (
-  platform: ProviderKey | null,
+  platform: PlatformKey | null,
   env: Record<string, string | undefined>,
   sessionPath: string
 ) => {
@@ -393,7 +393,7 @@ export const observeTool = (
                       ? undefined
                       : `delegate-${role === "subagent" ? "child-" : ""}${crypto
                           .createHmac("sha256", path.resolve(session))
-                          .update(JSON.stringify([i.provider, role, actor]))
+                          .update(JSON.stringify([i.platform, role, actor]))
                           .digest("hex")
                           .slice(0, 16)}`;
 
@@ -415,9 +415,9 @@ export const observeTool = (
             phase,
             subject,
             attempt,
-            provider: i.provider,
+            platform: i.platform,
             model:
-              i.model ?? (i.provider === "copilot" ? "unavailable" : "default"),
+              i.model ?? (i.platform === "copilot" ? "unavailable" : "default"),
             mode: i.mode,
             surface: "cli",
             launched: i.launched,
@@ -572,7 +572,7 @@ export const observeTool = (
               attempt: event.attempt,
               ...(event.targetSlot !== undefined &&
                 event.targetSlot !== "" && { targetSlot: event.targetSlot }),
-              provider: event.provider ?? "unavailable",
+              platform: event.platform ?? "unavailable",
               model: event.model ?? "unavailable",
               launched: false,
             };
@@ -641,14 +641,14 @@ export const observeTool = (
             // Diagnostic events never change a workflow outcome.
           }
         },
-        async delegate(provider, request, mode) {
+        async delegate(platform, request, mode) {
           try {
             const result = await deps.delegate(
-              provider,
+              platform,
               {
                 ...request,
                 collectUsage: true,
-                ...(provider === "opencode" && { collectLifecycle: true }),
+                ...(platform === "opencode" && { collectLifecycle: true }),
                 onInvocation(row) {
                   collect([row], request);
 

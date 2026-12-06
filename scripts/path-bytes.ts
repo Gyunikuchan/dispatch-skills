@@ -106,7 +106,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/verbs/implement.md": conditional("increment"),
       [`${TOOLKIT}#session-init`]: conditional("For each ready increment"),
       [`${TOOLKIT}#brief-orchestrator`]: conditional("child orchestrator"),
-      "references/providers.md#child-orchestrators":
+      "references/platforms.md#child-orchestrators":
         conditional("child orchestrator"),
       "references/grounding.md#design-increments": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
@@ -309,14 +309,14 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/providers.md": {
+  "references/platforms.md": {
     design: false,
     plan: false,
     implement: false,
     review: false,
     verify: false,
   },
-  "references/providers.md#native-slots": {
+  "references/platforms.md#native-slots": {
     design: false,
     plan: false,
     implement: false,
@@ -1318,7 +1318,7 @@ export const PACK_FIXTURE = {
     scopeMapFile: "explorer-map.context.md",
   },
   // NOTE: pinned so a render never reads the host OS; win32 adds the Windows block to the host and child-orchestrator roles, so the orchestrator row is its largest.
-  osPlatform: "win32",
+  hostOs: "win32",
   orchestrator: {
     controllerPaths: "`skills/dispatch` (fixed controller paths)",
     designSession: "`docs/design-session` with `design.md`",
@@ -1428,7 +1428,7 @@ const sequenceLines = () =>
 
 /** Names the fixed inputs of every pack row. */
 export const fixtureIdentity = () =>
-  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · platform ${PACK_FIXTURE.osPlatform} (delegation render)`;
+  `Fixture: host ${PACK_FIXTURE.host} · level ${PACK_FIXTURE.level} · fixed config · os ${PACK_FIXTURE.hostOs} (delegation render)`;
 
 interface PathRoot {
   root: string;
@@ -1759,7 +1759,7 @@ const seedPacks = (
     host: "path-bytes",
     isAlive: () => true,
     skillRoot,
-    osPlatform: fixture.osPlatform,
+    hostOs: fixture.hostOs,
   };
 
   const context = (
@@ -1798,7 +1798,7 @@ const seedPacks = (
       render: () =>
         kit.entry.renderHostBrief(fixture.host, {
           skillRoot,
-          osPlatform: fixture.osPlatform,
+          hostOs: fixture.hostOs,
         }),
     },
     {

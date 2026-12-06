@@ -32,7 +32,7 @@ const TRANSIENT_RENAME = new Set(["EPERM", "EACCES", "EBUSY"]);
 export const renameRetrying = (
   from: string,
   to: string,
-  { platform = process.platform, rename = fs.renameSync } = {}
+  { os = process.platform, rename = fs.renameSync } = {}
 ) => {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -43,7 +43,7 @@ export const renameRetrying = (
       const code = nodeErrorCode(error);
 
       if (
-        platform !== "win32" ||
+        os !== "win32" ||
         code === undefined ||
         !TRANSIENT_RENAME.has(code) ||
         attempt >= 14

@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { bwrapArgv } from "../../../skills/dispatch/scripts/providers/opencode.ts";
-import { probeProviders } from "../../../skills/dispatch/scripts/providers/probe.ts";
+import { bwrapArgv } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
+import { probePlatforms } from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import type {
   ProbeDeps,
   ProbeSpawnPort,
-} from "../../../skills/dispatch/scripts/providers/probe.ts";
+} from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import type {
   ModeId,
-  PlatformEnv,
-  ProviderId,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+  OsEnv,
+  PlatformId,
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 
-const platform = (os: PlatformEnv["os"], bubblewrap = false) => ({
+const makeOsEnv = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
   bubblewrap,
   arch: "x64",
@@ -32,8 +32,8 @@ const result = (
   stderr = ""
 ) => ({ stdout, stderr, exit });
 
-const target = (provider: ProviderId, sandboxRequired = true) => ({
-  provider,
+const target = (platform: PlatformId, sandboxRequired = true) => ({
+  platform,
   sandboxRequired,
 });
 
@@ -43,17 +43,17 @@ const deps = (
 
     return result();
   },
-  env = platform("win32")
+  env = makeOsEnv("win32")
 ): ProbeDeps => ({
   spawn,
-  platform: env,
+  osEnv: env,
   cwd: "/work",
   exists: () => true,
   discovery: {
     // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
-    resolve: (provider: ProviderId) => ({
+    resolve: (platform: PlatformId) => ({
       status: "path" as const,
-      path: provider,
+      path: platform,
     }),
     doctor: () => [],
     probes: 0,
@@ -61,17 +61,17 @@ const deps = (
 });
 
 const rows = async (
-  provider: ProviderId,
+  platform: PlatformId,
   options: ProbeDeps,
   required = true
 ) =>
   defined(
     // eslint-disable-next-line eslint/no-await-expression-member -- direct await member access is intentional in this assertion.
-    (await probeProviders([target(provider, required)], options)).probes[0]
+    (await probePlatforms([target(platform, required)], options)).probes[0]
   );
 
-test("probes all five providers across supported and unsupported OS sandboxes", async () => {
-  const { probes, probeSummary } = await probeProviders(
+test("probes all five platforms across supported and unsupported OS sandboxes", async () => {
+  const { probes, probeSummary } = await probePlatforms(
     (["agy", "claude", "codex", "copilot", "opencode"] as const).map((name) =>
       target(name, name !== "agy")
     ),
@@ -84,7 +84,7 @@ test("probes all five providers across supported and unsupported OS sandboxes", 
 
   assert.deepEqual(
     probes.map((row) => [
-      row.provider,
+      row.platform,
       row.readiness,
       row.sandbox,
       row.failureCategory,
@@ -108,15 +108,22 @@ test("probes all five providers across supported and unsupported OS sandboxes", 
     probes.filter((row) => row.failureCategory).every((row) => row.remediation)
   );
 
+  const claudeRemediation = defined(
+    probes.find((row) => row.platform === "claude")?.remediation
+  );
+
+  assert.match(claudeRemediation, /sandbox: false for this platform/u);
+  assert.match(claudeRemediation, /use an OS that supports its sandbox/u);
+
   for (const os of ["linux", "darwin"] as const) {
     // eslint-disable-next-line no-await-in-loop
-    const outcome = await probeProviders(
-      probes.map((row) => target(row.provider, row.provider !== "agy")),
+    const outcome = await probePlatforms(
+      probes.map((row) => target(row.platform, row.platform !== "agy")),
       deps(
         async (_binary, args) =>
           // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
           await result(args.includes("debug") ? "[]" : undefined),
-        platform(os)
+        makeOsEnv(os)
       )
     );
 
@@ -171,7 +178,7 @@ test("respects sandboxRequired false opt-out and uniform failure predicate", asy
   // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
   const probe = deps(async () => await result("opaque"));
 
-  const { probes, probeSummary } = await probeProviders(
+  const { probes, probeSummary } = await probePlatforms(
     [target("claude", false), target("claude")],
     probe
   );
@@ -192,7 +199,7 @@ test("respects sandboxRequired false opt-out and uniform failure predicate", asy
 });
 
 test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
-  const env = { ...platform("linux", true), xdg: { cache: "/xdg/cache" } };
+  const env = { ...makeOsEnv("linux", true), xdg: { cache: "/xdg/cache" } };
   const launches: [string, readonly string[]][] = [];
 
   const options = deps(async (binary, args) => {
@@ -206,7 +213,7 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
   assert.deepEqual([row.readiness, row.sandbox], ["ok", "ok"]);
 
   const [bwrap, ...args] = bwrapArgv(
-    { platform: env, cwd: "/work", briefFile: null },
+    { osEnv: env, cwd: "/work", briefFile: null },
     ["true"]
   );
 
@@ -261,7 +268,7 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
         async (_bin, args) =>
           // eslint-disable-next-line typescript/await-thenable, typescript/return-await -- mock value is wrapped by async on return.
           await (args.includes("debug") ? output : result()),
-        platform("linux")
+        makeOsEnv("linux")
       )
     );
 
@@ -293,8 +300,8 @@ test("probes OpenCode standalone readiness and Linux bwrapArgv", async () => {
   }
 });
 
-test("enforces provider budgets across queued and active timeouts", async () => {
-  const providers: ProviderId[] = [
+test("enforces platform budgets across queued and active timeouts", async () => {
+  const platforms: PlatformId[] = [
     "agy",
     "claude",
     "codex",
@@ -317,12 +324,12 @@ test("enforces provider budgets across queued and active timeouts", async () => 
 
         return { ...result(), timedOut: true };
       },
-      platform("linux", true)
+      makeOsEnv("linux", true)
     );
 
     // eslint-disable-next-line no-await-in-loop
-    const { probes } = await probeProviders(
-      providers.map((name) => target(name)),
+    const { probes } = await probePlatforms(
+      platforms.map((name) => target(name)),
       { ...options, now: () => now }
     );
 
@@ -334,7 +341,7 @@ test("enforces provider budgets across queued and active timeouts", async () => 
     );
     assert.deepEqual(
       probes.map((row) => [row.failureCategory, row.binaryFound, row.version]),
-      providers.map(() => ["timeout", false, null])
+      platforms.map(() => ["timeout", false, null])
     );
     assert.equal(defined(probes[4]).sandbox, "unverified");
   }
@@ -355,7 +362,7 @@ test("enforces provider budgets across queued and active timeouts", async () => 
 
       return { ...result(), timedOut: true };
     },
-    platform("linux", true)
+    makeOsEnv("linux", true)
   );
 
   const row = await rows("opencode", { ...options, now: () => now });
@@ -397,7 +404,7 @@ test("reconstructs numeric version from integers and leaks zero credentials from
 
   const source = fs.readFileSync(
     new URL(
-      "../../../skills/dispatch/scripts/providers/probe.ts",
+      "../../../skills/dispatch/scripts/platforms/probe.ts",
       import.meta.url
     ),
     "utf-8"
@@ -409,7 +416,7 @@ test("reconstructs numeric version from integers and leaks zero credentials from
   );
 });
 
-test("resolves first launchable provider mode including desktop or vscode installs", async () => {
+test("resolves first launchable platform mode including desktop or vscode installs", async () => {
   const called: string[] = [];
 
   const options = deps(async (binary) => {
@@ -419,7 +426,7 @@ test("resolves first launchable provider mode including desktop or vscode instal
     return result();
   });
 
-  defined(options.discovery).resolve = (_provider: ProviderId, mode: ModeId) =>
+  defined(options.discovery).resolve = (_id: PlatformId, mode: ModeId) =>
     mode === "desktop"
       ? { status: "path", path: "desktop-binary" }
       : { status: "unlaunchable", path: "nonexec" };

@@ -17,7 +17,7 @@
   "diagnostics": false,
   // Optional; max active task writers and lane verifiers in one wave (default 5).
   "write-concurrency": 5,
-  // Optional; USD per 1M token overrides over references/pricing.json (key: model id or "provider/*").
+  // Optional; USD per 1M token overrides over references/pricing.json (key: model id or "route/*").
   "pricing": {
     "lmstudio/*": {
       "rates": {
@@ -30,7 +30,7 @@
     },
   },
   // Reasoning tier: level-scaled reasoning voices. Required for delegate run and reviews.
-  // Keep only providers you use; each target is one voice.
+  // Keep only platforms you use; each target is one voice.
   // Hint: models with higher reasoning effort (e.g. medium+) tends to do better.
   // https://arena.liebig.gg/
   "reasoning": {
@@ -51,12 +51,12 @@
     "agy": {
       "targets": [
         {
-          // No effort uses the provider default. agy accepts low/medium/high.
+          // No effort uses the platform default. agy accepts low/medium/high.
           "low": { "model": "gemini-4-hydrogen" },
         },
       ],
     },
-    // Multiple targets under one provider are separate voices, not fallback models.
+    // Multiple targets under one platform are separate voices, not fallback models.
     "copilot": {
       // Optional (default false); true skips the CLI and uses native subagents when running on this host.
       "nativeSubagentsOnly": true,
@@ -197,7 +197,7 @@
       "targets": { "low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": "all" },
       // Max review rounds; 0 disables this level.
       "rounds": { "low": 0, "medium": 2, "high": 3, "max": 5 },
-      // Optional: use only these providers (and all their targets).
+      // Optional: use only these platforms (and all their targets).
       "only": ["claude", "agy", "copilot"],
     },
     "code-review": {

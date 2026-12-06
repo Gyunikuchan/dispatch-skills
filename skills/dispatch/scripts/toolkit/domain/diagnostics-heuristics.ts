@@ -134,7 +134,7 @@ const groups = <T>(items: readonly T[], key: (item: T) => string) => {
 
 const PREFLIGHT = [
   "scripts/toolkit/doctor.ts",
-  "Detect this condition in the preflight check and skip the provider before launch.",
+  "Detect this condition in the preflight check and skip the platform before launch.",
 ] as const;
 
 // Keyed by a recorded failure class or tool action, so any string may be looked up.
@@ -152,27 +152,27 @@ const FAILURE_FIXES: FailureFixes = {
     "Check configured model names in the preflight and cascade past unknown models before launch.",
   ],
   "model-not-loaded": [
-    "references/providers.md",
-    "Check that the configured model is installed and loadable on the provider, or replace it in config.",
+    "references/platforms.md",
+    "Check that the configured model is installed and loadable on the platform, or replace it in config.",
   ],
   quota: [
-    "references/providers.md",
+    "references/platforms.md",
     "Reorder or remove the exhausted model alias, or check its quota; quota limits may be shared.",
   ],
   capacity: [
-    "references/providers.md",
-    "Check the provider capacity and retry delay; reduce concurrent launches on that provider or wait before re-running.",
+    "references/platforms.md",
+    "Check the platform capacity and retry delay; reduce concurrent launches on that platform or wait before re-running.",
   ],
   "no-report": [
     "references/templates/review-prompt.md",
     "Keep the required report JSON in the prompt and inspect the slot log when an answer ends without a report.",
   ],
   timeout: [
-    "references/providers.md",
-    "Inspect the slot log nudge rows: if the stall persisted through three resumes, check provider health and model load before re-running.",
+    "references/platforms.md",
+    "Inspect the slot log nudge rows: if the stall persisted through three resumes, check platform health and model load before re-running.",
   ],
   blocked: [
-    "references/providers.md",
+    "references/platforms.md",
     "Read the blocked reason; fix the denied path or brief, or replace the model.",
   ],
   "context-overflow": [
@@ -187,8 +187,8 @@ const FAILURE_FIXES: FailureFixes = {
 };
 
 const DEFAULT_FIX = [
-  "references/providers.md",
-  "Inspect the slot log for the delegate's last output and consider replacing the model or provider.",
+  "references/platforms.md",
+  "Inspect the slot log for the delegate's last output and consider replacing the model or platform.",
 ] as const;
 
 // The domain layer cannot import cli.ts, so this table mirrors its handler map.
@@ -231,7 +231,7 @@ const isFailure = (i: InvocationFacts) =>
   (i.validationOutcome !== undefined && i.validationOutcome !== "ok");
 
 const attemptIdentity = (i: InvocationFacts) =>
-  [i.subject ?? i.phase, i.slot, i.provider, i.model].join("\0");
+  [i.subject ?? i.phase, i.slot, i.platform, i.model].join("\0");
 
 const failureClass = (i: InvocationFacts) =>
   i.outcome === "ok" ? defined(i.validationOutcome) : i.outcome;
@@ -243,7 +243,7 @@ const rejection = (item: { tool: string; action: string; cls: string }) =>
 const idList = (values: readonly string[]) =>
   values.length ? ` (${values.slice(0, 5).join(", ")})` : "";
 
-// A stall or missing report that a resume chain recovers is not waste: consecutive resume attempts of the same subject, slot, provider and model must end in a valid ok row for the whole chain to leave the failure set.
+// A stall or missing report that a resume chain recovers is not waste: consecutive resume attempts of the same subject, slot, platform and model must end in a valid ok row for the whole chain to leave the failure set.
 const recoveredByResume = (
   row: InvocationFacts,
   cli: readonly InvocationFacts[],
@@ -358,13 +358,13 @@ const h1Failures = (
   };
 
   const bySlot = count((i) => `${i.subject ?? i.phase}|${i.slot ?? ""}`);
-  const byProvider = count((i) => i.provider);
+  const byPlatform = count((i) => i.platform);
 
   const wasted = failed.filter(
     (i) =>
       (i.slot !== undefined &&
         (bySlot.get(`${i.subject ?? i.phase}|${i.slot}`) ?? 0) >= 2) ||
-      (byProvider.get(i.provider) ?? 0) >= 2
+      (byPlatform.get(i.platform) ?? 0) >= 2
   );
 
   for (const [cls, items] of groups(wasted, failureClass)) {
@@ -373,7 +373,7 @@ const h1Failures = (
     const quota = cls === "quota";
 
     const attempts = tally(
-      items.map((i) => (quota ? `${i.provider}/${i.model}` : i.provider))
+      items.map((i) => (quota ? `${i.platform}/${i.model}` : i.platform))
     );
 
     const recovery = quota
@@ -502,14 +502,14 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
   }
 };
 
-const h4ProviderCache = (
+const h4PlatformCache = (
   run: RunFacts,
   metered: readonly MeteredInvocation[],
   add: AddFinding
 ) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
-  for (const [provider, items] of groups(metered, (i) => i.provider)) {
+  for (const [platform, items] of groups(metered, (i) => i.platform)) {
     const reporting = items.filter((i) => i.usage.cacheRead !== undefined);
 
     const {
@@ -526,10 +526,10 @@ const h4ProviderCache = (
       source: "H4",
       category: "token-economy",
       component: "scripts/toolkit/domain/prompt.ts",
-      evidence: `${provider}: cache read ${pct(share)} of input (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
+      evidence: `${platform}: cache read ${pct(share)} of input (${num(cacheRead)} of ${num(input)} tokens) across ${plural(reporting.length, "invocation")}.`,
       impact: "Uncached input is billed and processed in full on every launch.",
       proposedFix:
-        "Put stable content (rules, templates, shared context) before per-voice and per-round content so provider prompt caches hit.",
+        "Put stable content (rules, templates, shared context) before per-voice and per-round content so platform prompt caches hit.",
       sources: { attempts: reporting.map((i) => attemptIdOf(run, i)) },
     });
   }
@@ -604,7 +604,7 @@ const h5DominantInvocation = (
     source: "H5",
     category: "token-economy",
     component: "scripts/toolkit/prompts.ts",
-    evidence: `${top.provider} ${top.model} in ${phaseName(run, top.phase)}: ${num(n)} of ${num(all)} measured uncached tokens (${pct(n / all)}).`,
+    evidence: `${top.platform} ${top.model} in ${phaseName(run, top.phase)}: ${num(n)} of ${num(all)} measured uncached tokens (${pct(n / all)}).`,
     impact:
       "One invocation dominates token spend; its own repository exploration likely drives most of it.",
     proposedFix:
@@ -715,7 +715,7 @@ export const selectFindings = (
   h1Failures(run, cli, add, formatDuration);
   h2Reviews(run, add);
   h3Rejections(run, add);
-  h4ProviderCache(run, metered, add);
+  h4PlatformCache(run, metered, add);
   h10HostCache(run, add);
   h5DominantInvocation(run, metered, add);
   h8RejectedTools(run, add);

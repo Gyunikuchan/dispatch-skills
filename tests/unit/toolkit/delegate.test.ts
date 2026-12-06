@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { normalizeProvider } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import { normalizePlatform } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
@@ -30,9 +30,9 @@ import { sessionFixture } from "./helpers/session.ts";
 
 const answerCheck = withFields({
   slot: text,
-  provider: text,
+  platform: text,
   responder: optional(
-    withFields({ slot: text, provider: text, model: text, native: flag })
+    withFields({ slot: text, platform: text, model: text, native: flag })
   ),
   text,
 });
@@ -59,7 +59,7 @@ const nativeEventCheck = withFields({
   kind: literal("native"),
   state: text,
   slot: optional(text),
-  provider: optional(text),
+  platform: optional(text),
   model: optional(text),
 });
 
@@ -92,7 +92,7 @@ const fixture = (native = false) => {
       ?.platform;
 
     if (typeof platform === "string" && platform) {
-      return normalizeProvider(platform);
+      return normalizePlatform(platform);
     }
 
     try {
@@ -102,7 +102,7 @@ const fixture = (native = false) => {
       );
 
       const present = new Set(
-        Object.keys(config.reasoning ?? {}).map((key) => normalizeProvider(key))
+        Object.keys(config.reasoning ?? {}).map((key) => normalizePlatform(key))
       );
 
       return (
@@ -161,10 +161,10 @@ test("delegate run returns sanitized source answers and launches a new completed
     assert.deepEqual(first.value.answers, [
       {
         slot: "codex[0]",
-        provider: "codex",
+        platform: "codex",
         responder: {
           slot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           model: "answer",
           native: false,
         },
@@ -177,10 +177,15 @@ test("delegate run returns sanitized source answers and launches a new completed
     assert.equal(callResult.exit, 0);
     assert.equal(f.launches.length, 2);
     assert.match(defined(f.launches[1]).request.promptPath, /attempt-2/u);
-    assert.match(
-      fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
-      /Why does this work\?/u
+
+    const firstPrompt = fs.readFileSync(
+      defined(f.launches[0]).request.promptPath,
+      "utf-8"
     );
+
+    assert.match(firstPrompt, /Why does this work\?/u);
+    assert.match(firstPrompt, /Platform delegates receive a `\[DEADLINE\]`/u);
+    assert.doesNotMatch(firstPrompt, /CLI delegates/u);
     assert.equal(f.launches[0]?.request.sessionRoot, f.session);
     assert.deepEqual(foldLedger(f.session).records, []);
   } finally {
@@ -217,7 +222,7 @@ test("delegate run refuses missing input before launch", async () => {
   }
 });
 
-test("delegate run exposes provider failures and retries the unfinished attempt", async () => {
+test("delegate run exposes platform failures and retries the unfinished attempt", async () => {
   const f = fixture();
 
   try {
@@ -337,7 +342,7 @@ test("delegate run promotes native replies before publishing answers", async () 
     assert.equal(done.value.answers?.[0]?.text, "Native answer");
     assert.deepEqual(done.value.answers?.[0]?.responder, {
       slot: "codex[0]",
-      provider: "codex",
+      platform: "codex",
       model: "answer",
       native: true,
     });
@@ -418,7 +423,7 @@ test("delegate run follows native-first launch wave consume order with a cli slo
     const waved = await f.call(...pins);
     assert.equal(waved.output.reason, "native-pending");
     assert.equal(waved.value.cliWave, "done");
-    assert.ok(f.launches.some((launch) => launch.provider === "agy"));
+    assert.ok(f.launches.some((launch) => launch.platform === "agy"));
     assert.doesNotMatch(waved.output.summary, /at once/iu);
     assert.doesNotMatch(waved.output.summary, /launch them now/iu);
     const wavedReplyPath = waved.value.native?.[0]?.replyPath;
@@ -432,7 +437,7 @@ test("delegate run follows native-first launch wave consume order with a cli slo
   }
 });
 
-test("delegate run attributes reserve and cross-provider native answers to their actual responder", async () => {
+test("delegate run attributes reserve and cross-platform native answers to their actual responder", async () => {
   for (const native of [false, true]) {
     const f = fixture();
 
@@ -485,14 +490,14 @@ test("delegate run attributes reserve and cross-provider native answers to their
       }
 
       assert.equal(result.exit, 0);
-      const provider = native ? "codex" : "copilot";
+      const platform = native ? "codex" : "copilot";
       assert.deepEqual(result.value.answers, [
         {
           slot: "claude[0]",
-          provider,
+          platform,
           responder: {
             slot: native ? "claude[0]" : "copilot[0]",
-            provider,
+            platform,
             model: "reserve",
             native,
           },
@@ -531,7 +536,7 @@ const nativeExclusionFixture = () => {
   return f;
 };
 
-test("delegate summary reports underfill for native-only providers excluded for another host", async () => {
+test("delegate summary reports underfill for native-only platforms excluded for another host", async () => {
   const f = nativeExclusionFixture();
 
   try {
@@ -650,8 +655,8 @@ test("host native failures persist reports in failed saves", async () => {
 
           assert.equal(done.exit, 2, JSON.stringify(done.output));
           assert.equal(done.output.reason, "delegate-failed");
-          assert.ok(f.launches.some((launch) => launch.provider === "claude"));
-          assert.ok(!f.launches.some((launch) => launch.provider === "codex"));
+          assert.ok(f.launches.some((launch) => launch.platform === "claude"));
+          assert.ok(!f.launches.some((launch) => launch.platform === "codex"));
         } finally {
           f.cleanup();
         }
@@ -757,9 +762,9 @@ test("host native failures persist reports in failed saves", async () => {
             "the pending marker keeps the logical target slot"
           );
           assert.equal(
-            pendingEvent.provider,
+            pendingEvent.platform,
             "codex",
-            "the pending marker names the reserve provider"
+            "the pending marker names the reserve platform"
           );
           assert.equal(
             pendingEvent.model,
@@ -768,7 +773,7 @@ test("host native failures persist reports in failed saves", async () => {
           );
           assert.ok(
             nativeEvents.some(
-              (event) => event.state === "failed" && event.provider === "codex"
+              (event) => event.state === "failed" && event.platform === "codex"
             ),
             `a reported native-only reserve failure emits a native failed event: ${JSON.stringify(nativeEvents)}`
           );
@@ -886,7 +891,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
                     slot: "claude[0]",
                     state: "done",
                     text: "kept",
-                    provider: "claude",
+                    platform: "claude",
                     model: "target",
                   })
                 : JSON.stringify({
@@ -895,7 +900,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
                     text: "kept",
                     responder: {
                       slot: "claude[0]",
-                      provider: "claude",
+                      platform: "claude",
                       model: "target",
                       native: false,
                     },
@@ -921,7 +926,7 @@ test("host changes start a new state key and deferred waves reconcile saved stat
             );
             assert.equal(
               done.value.answers?.find((answer) => answer.slot === "claude[0]")
-                ?.provider,
+                ?.platform,
               "claude"
             );
             assert.equal(
@@ -978,10 +983,10 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
     // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
     const minted = events.findLast(
       (event) => nativeEventCheck(event) && event.state === "pending"
-    ) as { slot: string; provider: string; model: string } | undefined;
+    ) as { slot: string; platform: string; model: string } | undefined;
 
     assert.deepEqual(
-      [minted?.slot, minted?.provider],
+      [minted?.slot, minted?.platform],
       ["claude[0]", "codex"],
       `the reserve mint keeps the logical slot and names the reserve: ${JSON.stringify(events)}`
     );
@@ -999,10 +1004,10 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
     // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
     const invalid = events.findLast(
       (event) => nativeEventCheck(event) && event.state === "invalid"
-    ) as { slot: string; provider: string } | undefined;
+    ) as { slot: string; platform: string } | undefined;
 
     assert.deepEqual(
-      [invalid?.slot, invalid?.provider],
+      [invalid?.slot, invalid?.platform],
       ["claude[0]", "codex"],
       `the invalid reserve reply keeps the logical slot and names the reserve: ${JSON.stringify(events)}`
     );
@@ -1014,10 +1019,10 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
     // eslint-disable-next-line typescript/no-unsafe-type-assertion -- test restores the static fixture type the double was built with; the runtime shape is asserted below
     const completed = events.findLast(
       (event) => nativeEventCheck(event) && event.state === "completed"
-    ) as { slot: string; provider: string } | undefined;
+    ) as { slot: string; platform: string } | undefined;
 
     assert.deepEqual(
-      [completed?.slot, completed?.provider],
+      [completed?.slot, completed?.platform],
       ["claude[0]", "codex"],
       `the completed reserve reply names the reserve voice: ${JSON.stringify(events)}`
     );
@@ -1026,7 +1031,7 @@ test("delegate diagnostics name the reserve voice on invalid and completed nativ
   }
 });
 
-test("delegate run honors pins for all, count, and provider selection and rejects invalid pins", async () => {
+test("delegate run honors pins for all, count, and platform selection and rejects invalid pins", async () => {
   const f = fixture();
 
   try {
@@ -1047,13 +1052,13 @@ test("delegate run honors pins for all, count, and provider selection and reject
     const all = await f.call("--pins", "(all)");
     assert.equal(all.exit, 0, JSON.stringify(all.output));
     assert.deepEqual(
-      (all.value.answers ?? []).map((a) => a.provider).toSorted(),
+      (all.value.answers ?? []).map((a) => a.platform).toSorted(),
       ["agy", "claude", "codex"]
     );
-    const providers = await f.call("--pins", "(codex,agy)");
-    assert.equal(providers.exit, 0, JSON.stringify(providers.output));
+    const platforms = await f.call("--pins", "(codex,agy)");
+    assert.equal(platforms.exit, 0, JSON.stringify(platforms.output));
     assert.deepEqual(
-      (providers.value.answers ?? []).map((a) => a.provider),
+      (platforms.value.answers ?? []).map((a) => a.platform),
       ["codex", "agy"]
     );
     const count = await f.call("--pins", "(2)");
@@ -1158,7 +1163,7 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
             targets: [
               {
                 slot: "claude[0]",
-                provider: "claude",
+                platform: "claude",
                 index: 0,
                 reserve: false,
                 native: true,
@@ -1167,13 +1172,13 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
             reserves: [
               {
                 slot: "codex[0]",
-                provider: "codex",
+                platform: "codex",
                 index: 0,
                 reserve: true,
                 native: false,
               },
             ],
-            nativeFirstProviders: ["claude"],
+            nativeFirstPlatforms: ["claude"],
           }),
           true
         );
@@ -1183,14 +1188,14 @@ test("host-sandboxed refuses sandboxed runs and allows safe rosters", async () =
             targets: [
               {
                 slot: "claude[0]",
-                provider: "claude",
+                platform: "claude",
                 index: 0,
                 reserve: false,
                 native: false,
               },
             ],
             reserves: [],
-            nativeFirstProviders: ["claude"],
+            nativeFirstPlatforms: ["claude"],
           }),
           false
         );
@@ -1405,7 +1410,7 @@ test("delegate run refuses blank, trailing-colon and dash-led overrides before l
   }
 });
 
-test("delegate run sends --model to one provider only", async () => {
+test("delegate run sends --model to one platform only", async () => {
   const f = fixture();
 
   try {
@@ -1426,7 +1431,7 @@ test("delegate run sends --model to one provider only", async () => {
       assert.equal(refused.output.reason, "invalid-input", flags.join(" "));
       assert.equal(
         refused.output.summary,
-        "--model needs --pins naming one provider, or reasoning with one provider",
+        "--model needs --pins naming one platform, or reasoning with one platform",
         flags.join(" ")
       );
     }
@@ -1436,7 +1441,7 @@ test("delegate run sends --model to one provider only", async () => {
     const pinned = await f.call("--pins", "(codex)", "--model", "m");
     assert.equal(pinned.exit, 0, JSON.stringify(pinned.output));
     assert.deepEqual(
-      f.launches.map((launch) => [launch.provider, launch.request.model]),
+      f.launches.map((launch) => [launch.platform, launch.request.model]),
       [["codex", "m"]]
     );
     f.script("codex", "x", "Codex answer");
@@ -1452,7 +1457,7 @@ test("delegate run sends --model to one provider only", async () => {
   }
 });
 
-test("delegate run refuses a pinned provider absent from reasoning", async () => {
+test("delegate run refuses a pinned platform absent from reasoning", async () => {
   const f = fixture();
 
   try {

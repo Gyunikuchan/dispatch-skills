@@ -1028,7 +1028,7 @@ test("review identity reads coverage decision: failures outside the applicable r
 const identityRoster = [
   {
     slot: "reviewer",
-    provider: "codex",
+    platform: "codex",
     model: null,
     index: 0,
     reserve: false,
@@ -1107,7 +1107,7 @@ const seedIdentityRounds = (
 const confirmationOf = (request: RejectionRequest, rationale: string) => {
   const responder = {
     slot: "reviewer",
-    provider: "codex",
+    platform: "codex",
     model: null,
     native: false,
   };

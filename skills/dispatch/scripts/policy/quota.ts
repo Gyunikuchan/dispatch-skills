@@ -20,7 +20,7 @@ const isRecord = (value: unknown): value is StoredRow =>
 
 const matchesKey = (value: unknown, key: QuotaKey) =>
   isRecord(value) &&
-  value["provider"] === key.provider &&
+  value["platform"] === key.platform &&
   value["model"] === key.model &&
   value["mode"] === key.mode;
 
@@ -38,7 +38,7 @@ const generationRecord = (
 ): value is QuotaGeneration =>
   isRecord(value) &&
   bounded(value, 8192) &&
-  value["schemaVersion"] === 1 &&
+  value["schemaVersion"] === 2 &&
   matchesKey(value["key"], key) &&
   typeof value["generation"] === "string" &&
   /^[a-f0-9-]{36}$/u.test(value["generation"]);

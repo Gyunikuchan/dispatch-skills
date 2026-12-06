@@ -191,39 +191,39 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       [
         {
           slot: "reviewer[0]",
-          provider: "claude",
+          platform: "claude",
           model: ["configured-first", "configured-fallback"],
           effort: "low",
         },
         {
           slot: "reserve-target[0]",
-          provider: "claude",
+          platform: "claude",
           model: ["target-configured"],
           effort: "low",
         },
         {
           slot: "reserve[0]",
-          provider: "codex",
+          platform: "codex",
           model: ["reserve-configured"],
           effort: "xhigh",
           reserve: true,
         },
         {
           slot: "native[0]",
-          provider: "codex",
+          platform: "codex",
           model: ["native-configured"],
           effort: "low",
           native: true,
         },
         {
           slot: "historical[0]",
-          provider: "claude",
+          platform: "claude",
           model: ["legacy-first", "legacy-fallback"],
           effort: "medium",
         },
         {
           slot: "null[0]",
-          provider: "opencode",
+          platform: "opencode",
           model: ["opencode-configured"],
           effort: "medium",
         },
@@ -236,7 +236,7 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       text: "stale",
       responder: {
         slot: "reviewer[0]",
-        provider: "claude",
+        platform: "claude",
         model: "stale-generation-model",
         native: false,
       },
@@ -247,7 +247,7 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       text: "fallback response",
       responder: {
         slot: "reviewer[0]",
-        provider: "claude",
+        platform: "claude",
         model: "actual-fallback",
         native: false,
       },
@@ -258,7 +258,7 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       text: "reserve response",
       responder: {
         slot: "reserve[0]",
-        provider: "codex",
+        platform: "codex",
         model: "reserve-actual",
         native: false,
       },
@@ -269,7 +269,7 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       text: "native response",
       responder: {
         slot: "native[0]",
-        provider: "codex",
+        platform: "codex",
         model: "native-model",
         native: true,
         effort: "high",
@@ -286,7 +286,7 @@ test("findings sources use current responder metadata and explicit unknowns", ()
       text: "null-model response",
       responder: {
         slot: "null[0]",
-        provider: "opencode",
+        platform: "opencode",
         model: null,
         native: false,
       },
@@ -340,7 +340,7 @@ test("plan and design refresh only the findings section and preserve governed ha
       [
         {
           slot: "plan-reviewer[0]",
-          provider: "claude",
+          platform: "claude",
           model: ["configured-plan-reviewer"],
           effort: "medium",
         },
@@ -355,7 +355,7 @@ test("plan and design refresh only the findings section and preserve governed ha
       text: "plan finding",
       responder: {
         slot: "plan-reviewer[0]",
-        provider: "claude",
+        platform: "claude",
         model: "actual-plan-reviewer",
         native: false,
       },

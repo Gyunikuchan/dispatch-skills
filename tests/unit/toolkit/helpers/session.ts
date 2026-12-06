@@ -10,9 +10,9 @@ import { canonicalRepositoryRoot } from "../../../../skills/dispatch/scripts/lib
 import type {
   DelegateRequest,
   ModeId,
-  ProviderId,
+  PlatformId,
   RunOutcome,
-} from "../../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { memoryNodeFs } from "../../../helpers/memory-node-fs.ts";
 
@@ -83,7 +83,7 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
   const replies = new Map<string, RunOutcome>();
 
   const launches: {
-    provider: ProviderId;
+    platform: PlatformId;
     request: DelegateRequest;
     mode: ModeId;
   }[] = [];
@@ -93,13 +93,13 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
       await Promise.resolve();
       throw new Error("Unit tests must not spawn processes");
     },
-    delegate: async (provider, request, mode) => {
+    delegate: async (platform, request, mode) => {
       await Promise.resolve();
-      launches.push({ provider, request, mode });
-      const outcome = replies.get(`${provider}:${request.model}`);
+      launches.push({ platform, request, mode });
+      const outcome = replies.get(`${platform}:${request.model}`);
 
       if (!outcome) {
-        throw new Error(`Unscripted delegate ${provider}:${request.model}`);
+        throw new Error(`Unscripted delegate ${platform}:${request.model}`);
       }
 
       return { outcome, invocations: [] };
@@ -135,9 +135,9 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
     return file;
   };
 
-  const script = (provider: string, model: string, text: string | RunOutcome) =>
+  const script = (platform: string, model: string, text: string | RunOutcome) =>
     replies.set(
-      `${provider}:${model}`,
+      `${platform}:${model}`,
       typeof text === "string"
         ? { status: "ok", text, resume: null, sessionId: null }
         : text

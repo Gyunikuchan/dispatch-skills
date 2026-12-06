@@ -100,11 +100,11 @@ const execFailureOf = (cause: unknown) => {
   return assert.fail("expected exec failure with code/stdout/stderr");
 };
 
-const key: QuotaKey = { provider: "codex", model: null, mode: "cli" };
+const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
 
 /** Interfaces lack implicit index signatures; pass a JSON-shaped copy across the subprocess boundary. */
 const jsonKey = (value: QuotaKey): JsonValue => ({
-  provider: value.provider,
+  platform: value.platform,
   model: value.model,
   mode: value.mode,
 });
@@ -172,7 +172,7 @@ const setup = () => {
   };
 
   const cli = async (
-    provider: string,
+    platform: string,
     mode: string,
     session = sessionDir,
     model?: string
@@ -186,8 +186,8 @@ const setup = () => {
           "quota-reprobe",
           "--session-dir",
           session,
-          "--provider",
-          provider,
+          "--platform",
+          platform,
           "--mode",
           mode,
           ...(model === undefined ? [] : ["--model", model]),
@@ -218,7 +218,7 @@ const setup = () => {
       "quota",
       crypto
         .createHash("sha256")
-        .update(JSON.stringify([key.provider, key.model, key.mode]))
+        .update(JSON.stringify(["v2", key.platform, key.model, key.mode]))
         .digest("hex")
     );
 
@@ -465,9 +465,9 @@ describe("quota state survives sessions and reprobe races", () => {
     const f = setup();
 
     try {
-      const unknownProvider = await f.cli("unknown", "cli");
+      const unknownPlatform = await f.cli("unknown", "cli");
 
-      assert.equal(unknownProvider.exit, 1);
+      assert.equal(unknownPlatform.exit, 1);
       assert.equal(
         fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
         false
@@ -536,10 +536,10 @@ describe("quota state survives sessions and reprobe races", () => {
 });
 
 describe("empty-output breaker survives sessions and reprobes", () => {
-  const target: EmptyOutputKey = { provider: "codex", model: "m" };
-  const nullModel: EmptyOutputKey = { provider: "codex", model: null };
+  const target: EmptyOutputKey = { platform: "codex", model: "m" };
+  const nullModel: EmptyOutputKey = { platform: "codex", model: null };
 
-  test("session quota-reprobe closes only the breaker for its provider and model", async () => {
+  test("session quota-reprobe closes only the breaker for its platform and model", async () => {
     const f = setup();
 
     try {
@@ -577,7 +577,7 @@ describe("empty-output breaker survives sessions and reprobes", () => {
           async () =>
             await f.subprocess(publish, {
               options: f.options,
-              key: { provider: target.provider, model: target.model },
+              key: { platform: target.platform, model: target.model },
               now,
             })
         )
@@ -613,7 +613,7 @@ describe("empty-output breaker survives sessions and reprobes", () => {
         "quota",
         `empty-output-${crypto
           .createHash("sha256")
-          .update(JSON.stringify([target.provider, target.model]))
+          .update(JSON.stringify(["v2", target.platform, target.model]))
           .digest("hex")}`
       );
 

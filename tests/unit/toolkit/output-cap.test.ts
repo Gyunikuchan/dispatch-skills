@@ -67,13 +67,13 @@ const sessionFixture = () => {
     run: () => {
       throw new Error("Unit tests must not spawn processes");
     },
-    delegate: async (provider, request) => {
+    delegate: async (platform, request) => {
       await Promise.resolve();
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-      const text = replies.get(`${provider}:${request.model}`);
+      const text = replies.get(`${platform}:${request.model}`);
 
       if (text === undefined) {
-        throw new Error(`Unscripted delegate ${provider}:${request.model}`);
+        throw new Error(`Unscripted delegate ${platform}:${request.model}`);
       }
 
       return {
@@ -115,8 +115,8 @@ const sessionFixture = () => {
       return file;
     },
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    script: (provider: string, model: string, text: string) =>
-      replies.set(`${provider}:${model}`, text),
+    script: (platform: string, model: string, text: string) =>
+      replies.set(`${platform}:${model}`, text),
     output: () => {
       assert.equal(lines.length, 1);
 
@@ -282,10 +282,10 @@ test("summary byte cap preserves large delegate answers review findings and nati
         assert.deepEqual(defined(result.answers), [
           {
             slot: "codex[0]",
-            provider: "codex",
+            platform: "codex",
             responder: {
               slot: "codex[0]",
-              provider: "codex",
+              platform: "codex",
               model: "fixture",
               native: false,
             },

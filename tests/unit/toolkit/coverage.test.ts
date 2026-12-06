@@ -100,11 +100,11 @@ const tree = () => {
       roster: [
         ...input.roster.map((slot) => ({
           slot,
-          provider: "codex",
+          platform: "codex",
           index: 0,
           reserve: false,
         })),
-        { slot: "reserve[9]", provider: "opencode", index: 9, reserve: true },
+        { slot: "reserve[9]", platform: "opencode", index: 9, reserve: true },
       ],
       ...(input.coverage && { coverage: input.coverage }),
       ...(input.coverageUse && { coverageUse: input.coverageUse }),
@@ -119,7 +119,7 @@ const tree = () => {
         ...(input.substitute?.includes(slot) === true && {
           responder: {
             slot: "reserve[9]",
-            provider: "opencode",
+            platform: "opencode",
             model: null,
             native: false,
           },
@@ -506,7 +506,7 @@ test("coverage override ignores records that are not a quoted user decision", ()
       ),
       [A]
     );
-    assert.deepEqual(open(user(5, `grant: provider restored`)), [A]);
+    assert.deepEqual(open(user(5, `grant: platform restored`)), [A]);
     assert.deepEqual(
       open(
         user(5, `accept: ${A}`, {

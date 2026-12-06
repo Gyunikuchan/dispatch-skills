@@ -228,7 +228,7 @@ export const rejectionState = (
             !replyRound.metadata.roster.some(
               (slot) =>
                 slot.slot === responder.slot &&
-                slot.provider === responder.provider &&
+                slot.platform === responder.platform &&
                 (slot.slot === reply.sourceSlot || slot.reserve)
             )
           ) {

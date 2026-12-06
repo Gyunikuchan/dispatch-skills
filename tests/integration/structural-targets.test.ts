@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { helpHeading, stepReadTarget } from "../../scripts/path-bytes.ts";
-import type { ProviderKey } from "../../skills/dispatch/scripts/lib/platform.ts";
+import type { PlatformKey } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { renderDelegation } from "../../skills/dispatch/scripts/toolkit/delegation.ts";
 import type { DelegationRole } from "../../skills/dispatch/scripts/toolkit/delegation.ts";
 import { qualityCriteria } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
@@ -393,13 +393,13 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   const delegationBytes = (role: DelegationRole) =>
     Math.max(
       ...(["agy", "claude", "codex", "copilot", "opencode"] as const).map(
-        (platform: ProviderKey) =>
+        (platform: PlatformKey) =>
           Buffer.byteLength(
             renderDelegation({
               skillRoot,
               role,
               platform,
-              osPlatform: "win32",
+              hostOs: "win32",
               diagnostics: false,
               utility: { launchAs: "launch: model m, effort e" },
             }).replaceAll(skillRoot, "")

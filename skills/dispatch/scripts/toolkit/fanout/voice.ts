@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { isRecord } from "../../lib/config.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
-import { currentPlatform } from "../../lib/platform.ts";
+import { currentOs } from "../../lib/platform.ts";
 import {
   readDeadCliBreaker,
   readEmptyOutputBreaker,
@@ -15,22 +15,22 @@ import {
 } from "../../lib/quota-store.ts";
 import { validSessionId } from "../../lib/session.ts";
 import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
+import { SPECS, isPlatformId } from "../../platforms/index.ts";
+import { sumSessionUsage, CONTINUE_PROMPT } from "../../platforms/runner.ts";
+import type {
+  PlatformId,
+  Invocation,
+  LaunchRequest,
+  LaunchStart,
+  ProcessResult,
+  UsageBaseline,
+} from "../../platforms/types.ts";
 import { next as nextCascade } from "../../policy/cascade.ts";
 import {
   deadCliBreakerOpen,
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../policy/quota.ts";
-import { SPECS, isProviderId } from "../../providers/index.ts";
-import { sumSessionUsage, CONTINUE_PROMPT } from "../../providers/runner.ts";
-import type {
-  ProviderId,
-  Invocation,
-  LaunchRequest,
-  LaunchStart,
-  ProcessResult,
-  UsageBaseline,
-} from "../../providers/types.ts";
 import type { CliDeps } from "../cli.ts";
 import type { RosterSlot } from "../domain/types.ts";
 import { present } from "../narrow.ts";
@@ -183,17 +183,17 @@ export const cliVoice = (
   >();
 
   const quotaFor = (
-    provider: ProviderId,
+    platform: PlatformId,
     model: string | null,
     mode: string
   ) => {
-    const key = { provider, model, mode };
+    const key = { platform, model, mode };
     const id = JSON.stringify(key);
 
     if (input.quota) {
       return input.quota.decisions.find(
         (row) =>
-          row.key.provider === provider &&
+          row.key.platform === platform &&
           row.key.model === model &&
           row.key.mode === mode
       );
@@ -215,7 +215,7 @@ export const cliVoice = (
     return decisions.get(id);
   };
 
-  // oxlint-disable-next-line eslint/complexity -- voice launch branches per provider id, model shape, and mode availability.
+  // oxlint-disable-next-line eslint/complexity -- voice launch branches per platform id, model shape, and mode availability.
   const voiceCLI = async (
     physical: RosterSlot,
     logicalSlot: string,
@@ -234,12 +234,12 @@ export const cliVoice = (
       ...(attempts.length && { blocked: attempts }),
     });
 
-    if (!isProviderId(physical.provider)) {
-      return failed("config", `Unknown provider ${physical.provider}`);
+    if (!isPlatformId(physical.platform)) {
+      return failed("config", `Unknown platform ${physical.platform}`);
     }
 
-    const { provider } = physical;
-    const modes = deps.modes(provider);
+    const { platform } = physical;
+    const modes = deps.modes(platform);
 
     let models: readonly (string | null)[];
 
@@ -253,7 +253,7 @@ export const cliVoice = (
 
     // Review rounds trade the attempt-level breaker for one round-level record per physical slot, kept apart from a reserve substitute; a native slot's CLI fallback stays outside it.
     const round = nativeFallback ? undefined : input.round;
-    const deadKey = { provider, slot: physical.slot };
+    const deadKey = { platform, slot: physical.slot };
     // Every attempted (model, mode) ended dead so far; undefined once a resumed voice lacks the earlier classes.
     let allDead: boolean | undefined = true;
     // A deadline that passes before the first launch says nothing about the CLI.
@@ -311,17 +311,17 @@ export const cliVoice = (
     if (!modes.length) {
       settleRound("not-found");
 
-      return failed("not-found", `No launchable ${provider} binary`);
+      return failed("not-found", `No launchable ${platform} binary`);
     }
 
     let blocked: BlockedAttempt[] = [];
 
     const config = {
       slot: physical.slot,
-      platform: provider,
+      platform,
       models,
       modes,
-      modeCascadeOn: SPECS[provider].modeCascadeOn,
+      modeCascadeOn: SPECS[platform].modeCascadeOn,
     };
 
     let position = { model: 0, mode: 0 };
@@ -356,7 +356,7 @@ export const cliVoice = (
 
     interface SlotState {
       physicalSlot: string;
-      provider: string;
+      platform: string;
       model: string | null;
       position: { model: number; mode: number };
       pending: "stall" | "report";
@@ -426,7 +426,7 @@ export const cliVoice = (
 
       if (
         saved.physicalSlot !== physical.slot ||
-        saved.provider !== provider ||
+        saved.platform !== platform ||
         !pos ||
         typeof pos.model !== "number" ||
         typeof pos.mode !== "number" ||
@@ -438,9 +438,9 @@ export const cliVoice = (
         pos.mode >= modes.length ||
         saved.model !== (models[pos.model] ?? null)
       ) {
-        restart = "stale: slot, provider, model or position changed";
+        restart = "stale: slot, platform, model or position changed";
       } else if (
-        SPECS[provider].resumeUsage === "cumulative" &&
+        SPECS[platform].resumeUsage === "cumulative" &&
         saved.sessionUsage !== undefined &&
         !savedUsage(saved.sessionUsage)
       ) {
@@ -465,7 +465,7 @@ export const cliVoice = (
       } else {
         let id = validSessionId(saved.sessionId);
 
-        if (id === null && leftover && SPECS[provider].attemptSession) {
+        if (id === null && leftover && SPECS[platform].attemptSession) {
           try {
             const output: ProcessResult = {
               exit: null,
@@ -483,7 +483,7 @@ export const cliVoice = (
               prompt: "",
               briefFile: null,
               schemaText: null,
-              platform: currentPlatform(),
+              osEnv: currentOs(),
               promptPath,
               model: models[pos.model] ?? null,
               effort: physical.effort ?? null,
@@ -499,7 +499,7 @@ export const cliVoice = (
             };
 
             id = validSessionId(
-              SPECS[provider].attemptSession(output, request)
+              SPECS[platform].attemptSession(output, request)
             );
           } catch {
             void 0;
@@ -510,7 +510,7 @@ export const cliVoice = (
         if (id === null) {
           restart = "stale: no valid session ID";
         } else if (
-          SPECS[provider].resumeUsage === "cumulative" &&
+          SPECS[platform].resumeUsage === "cumulative" &&
           validBaseline === undefined
         ) {
           restart = "stale: invalid session usage";
@@ -521,10 +521,10 @@ export const cliVoice = (
           resumeSessionId = id;
           ({ pending } = saved);
           sessionUsage =
-            SPECS[provider].resumeUsage === "cumulative"
+            SPECS[platform].resumeUsage === "cumulative"
               ? savedUsage(saved.sessionUsage)
               : undefined;
-          // A cumulative provider without a valid baseline restarted above.
+          // A cumulative platform without a valid baseline restarted above.
           usageBaseline = validBaseline ?? "none";
           usageWindowEndMs = validWindowEnd;
           crossRun = true;
@@ -544,7 +544,7 @@ export const cliVoice = (
       try {
         atomic(statePath, {
           physicalSlot: physical.slot,
-          provider,
+          platform,
           model,
           position,
           pending,
@@ -556,7 +556,7 @@ export const cliVoice = (
           ...(openLaunch !== undefined && { openLaunch }),
           ...(restart !== undefined && restart !== "" && { restart }),
           ...(sessionUsage &&
-            SPECS[provider].resumeUsage === "cumulative" && { sessionUsage }),
+            SPECS[platform].resumeUsage === "cumulative" && { sessionUsage }),
         });
       } catch {
         stateEnabled = false;
@@ -570,12 +570,12 @@ export const cliVoice = (
       }
     };
 
-    // Any open (provider, model) breaker ends the voice before an alias launches, so the wave reserves directly.
+    // Any open (platform, model) breaker ends the voice before an alias launches, so the wave reserves directly.
     const breakerOpen =
       round === undefined &&
       models.some((model) =>
         emptyOutputBreakerOpen(
-          readEmptyOutputBreaker(store, { provider, model })
+          readEmptyOutputBreaker(store, { platform, model })
         )
       );
 
@@ -589,7 +589,7 @@ export const cliVoice = (
         return;
       }
 
-      const key = { provider, model };
+      const key = { platform, model };
 
       if (emptyOutput) {
         recordEmptyOutputFailure(store, key, deps.clock());
@@ -612,9 +612,9 @@ export const cliVoice = (
       }
 
       const model = models[position.model] ?? null;
-      const mode = present(modes[position.mode], "provider mode");
+      const mode = present(modes[position.mode], "platform mode");
 
-      const decision = quotaFor(provider, model, mode);
+      const decision = quotaFor(platform, model, mode);
       let failure: Extract<Validation, { ok: false }>;
 
       if (decision?.skipped === true) {
@@ -695,7 +695,7 @@ export const cliVoice = (
               ({ usageWindowEndMs } = row);
             }
 
-            if (SPECS[provider].resumeUsage === "cumulative" && row.usage) {
+            if (SPECS[platform].resumeUsage === "cumulative" && row.usage) {
               try {
                 sessionUsage = sumSessionUsage([sessionUsage, row.usage]);
               } catch {
@@ -730,7 +730,7 @@ export const cliVoice = (
 
             // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
             result = await deps.delegate(
-              provider,
+              platform,
               {
                 promptPath: activePromptPath,
                 model,
@@ -749,7 +749,7 @@ export const cliVoice = (
                 ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
                 timeoutMs: budget,
                 outputCapBytes:
-                  SPECS[provider].outputCapBytes ?? 10 * 1024 * 1024,
+                  SPECS[platform].outputCapBytes ?? 10 * 1024 * 1024,
                 attachments: [],
                 logPath,
                 briefPath: `${logPath}.spill.md`,
@@ -871,7 +871,7 @@ export const cliVoice = (
                 text: checked.text ?? result.outcome.text,
                 responder: {
                   slot: physical.slot,
-                  provider,
+                  platform,
                   model,
                   native: false,
                 },
@@ -883,7 +883,7 @@ export const cliVoice = (
 
             if (checked.blocked) {
               blocked = mergeBlocked(blocked, [
-                { provider, model, ...checked.blocked },
+                { platform, model, ...checked.blocked },
               ]);
             }
 
@@ -934,7 +934,7 @@ export const cliVoice = (
             ) {
               publishQuotaFailure(
                 store,
-                { provider, model, mode },
+                { platform, model, mode },
                 generation,
                 deps.clock()
               );

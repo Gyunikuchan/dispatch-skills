@@ -142,7 +142,7 @@ export const SESSION_CONTRACTS: Readonly<
   },
   "quota-reprobe": {
     arguments:
-      "session quota-reprobe --session-dir <session> --provider <id> --mode <mode> [--model <alias>]",
+      "session quota-reprobe --session-dir <session> --platform <id> --mode <mode> [--model <alias>]",
   },
 };
 

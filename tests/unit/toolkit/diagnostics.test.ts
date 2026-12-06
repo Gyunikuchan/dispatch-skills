@@ -116,7 +116,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
           },
           invocations: [
             {
-              provider: "copilot",
+              platform: "copilot",
               model: "custom/model",
               mode: "cli",
               effort: null,
@@ -363,7 +363,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         subject: roundSubject(f.session, "code-alpha", 1),
         slot: primary.slot,
         surface: "native",
-        provider: "copilot",
+        platform: "copilot",
         model: "primary",
         effort: "high",
         launched: false,
@@ -392,7 +392,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
 
     assert.deepEqual(
       [
-        pendingReplay.provider,
+        pendingReplay.platform,
         pendingReplay.model,
         pendingReplay.effort,
         pendingReplay.nativeState,
@@ -406,7 +406,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         subject: roundSubject(f.session, "code-alpha", 1),
         slot: primary.slot,
         surface: "native",
-        provider: "copilot",
+        platform: "copilot",
         model: "reserve",
         launched: false,
         outcome: "native-failed",
@@ -446,7 +446,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         subject: roundSubject(f.session, "code-alpha", 1),
         slot: primary.slot,
         surface: "native",
-        provider: "copilot",
+        platform: "copilot",
         model: "primary",
         effort: "high",
         launched: false,
@@ -466,7 +466,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
           state: "done",
           responder: {
             slot: reserve.slot,
-            provider: "copilot",
+            platform: "copilot",
             model: "reserve",
             native: true,
           },
@@ -499,7 +499,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
           state: "done",
           responder: {
             slot: primary.slot,
-            provider: "copilot",
+            platform: "copilot",
             model: "primary",
             native: true,
             effort: "high",
@@ -664,7 +664,7 @@ test("native failed slots retain captured physical settings after roster changes
       );
 
       assert.deepEqual(
-        [row.provider, row.model, row.effort, row.nativeState, row.outcome],
+        [row.platform, row.model, row.effort, row.nativeState, row.outcome],
         [
           "copilot",
           failReserve ? "reserve-model" : "primary-model",
@@ -975,11 +975,11 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
 
 const rosterSlot = (
   slot: string,
-  provider: string,
+  platform: string,
   options: { native?: boolean; reserve?: boolean; model?: string } = {}
 ) => ({
   slot,
-  provider,
+  platform,
   index: 0,
   native: options.native ?? false,
   reserve: options.reserve ?? false,
@@ -1070,7 +1070,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
         },
         invocations: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "m",
             effort: null,
             mode: "cli",
@@ -1125,7 +1125,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
       state: "stop",
       subject: dir,
       slot: "claude[0]",
-      provider: "claude",
+      platform: "claude",
       model: "m",
       attempt: 1,
     });
@@ -1218,7 +1218,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
           decidedAt: 0,
           decisions: [
             {
-              key: { provider: "copilot", model: "model-a", mode: "cli" },
+              key: { platform: "copilot", model: "model-a", mode: "cli" },
               generation: null,
               skipped: true,
               reason: "quota-cooldown",
@@ -1239,7 +1239,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     });
 
     const skipped = sessionFacts(f.session, fold, "pending").invocations.find(
-      (i) => i.provider === "copilot"
+      (i) => i.platform === "copilot"
     );
 
     assert.equal(skipped?.outcome, "quota");
@@ -1253,7 +1253,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       outcome: { status: "fail", cls: "auth", detail: "private" },
       invocations: [
         {
-          provider: "claude",
+          platform: "claude",
           model: "model-a",
           effort: null,
           mode: "cli",
@@ -1519,7 +1519,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
         kind: "native",
         subject: nativeDir,
         slot: "codex[0]",
-        provider: "codex",
+        platform: "codex",
         model: "m",
         attempt: state === "pending" ? 1 : 0,
         state,
@@ -1818,7 +1818,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
           slot: "claude[0]",
           state: "failed",
           cls: "config",
-          reason: "provider unavailable",
+          reason: "platform unavailable",
         },
         { slot: "copilot[0]", state: "done", text: "reserve review complete" },
       ],
@@ -1848,7 +1848,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
           slot: "agy[0]",
           state: "failed",
           cls: "not-found",
-          reason: "provider missing",
+          reason: "platform missing",
         },
         {
           slot: "claude[0]",
@@ -1975,7 +1975,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
         },
       ]
     );
-    assert.equal(invocations[0]?.provider, "codex");
+    assert.equal(invocations[0]?.platform, "codex");
 
     const outputPath = writeDiagnostics(fixture.session, facts);
     assert.equal(path.basename(outputPath), "diagnostics.md");
@@ -2374,11 +2374,11 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
     let now = 0;
     f.deps.clock = () => now;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider, request, mode) => {
+    f.deps.delegate = (platform, request, mode) => {
       now += 1200;
 
       const outcome =
-        provider === "claude"
+        platform === "claude"
           ? {
               status: "fail" as const,
               cls: "auth" as const,
@@ -2395,7 +2395,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
         outcome,
         invocations: [
           {
-            provider,
+            platform,
             model: request.model,
             effort: request.effort,
             mode,
@@ -2456,7 +2456,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
 
     assert.deepEqual(
       facts.invocations.map((i) => [
-        i.provider,
+        i.platform,
         i.model,
         i.outcome,
         i.durationMs,
@@ -2570,7 +2570,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
         },
         invocations: [
           {
-            provider: "codex",
+            platform: "codex",
             model: "first",
             effort: "high",
             mode: "cli",
@@ -2585,7 +2585,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
             },
           },
           {
-            provider: "codex",
+            platform: "codex",
             model: "second",
             effort: "high",
             mode: "cli",
@@ -2693,7 +2693,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
     const error = Object.assign(new Error("private error"), {
       invocations: [
         {
-          provider: "claude",
+          platform: "claude",
           model: "m",
           mode: "cli",
           launched: true,
@@ -2861,7 +2861,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           roster: [
             {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "m",
               native: false,
             },
@@ -2877,7 +2877,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           roster: [
             {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "m",
               native: false,
             },
@@ -2915,7 +2915,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
               phase: "review-run-code",
               subject,
               attempt,
-              provider: "claude",
+              platform: "claude",
               model: "m",
               surface: "cli",
               launched: true,
@@ -3017,7 +3017,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           roster: [
             {
               slot: "opencode[0]",
-              provider: "opencode",
+              platform: "opencode",
               index: 0,
               native: false,
               reserve: false,
@@ -3035,7 +3035,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           text: "ok",
           responder: {
             slot: "opencode[0]",
-            provider: "opencode",
+            platform: "opencode",
             model: "model-a",
             native: false,
           },
@@ -3068,7 +3068,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
             phase: "plan-review",
             subject: sub1,
             attempt: 1,
-            provider: "opencode",
+            platform: "opencode",
             model: "model-a",
             effort: "low",
             mode: "cli",
@@ -3094,7 +3094,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
             phase: "plan-review",
             subject: sub2,
             attempt: 1,
-            provider: "opencode",
+            platform: "opencode",
             model: "model-a",
             mode: "cli",
             surface: "cli",
@@ -3124,7 +3124,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
       assert.equal(row.tokens, 360);
       assert.equal(row.attempts?.length, 2);
       assert.deepEqual(
-        row.attempts?.map((a) => [a.provider, a.model, a.effort]),
+        row.attempts?.map((a) => [a.platform, a.model, a.effort]),
         [
           ["opencode", "model-a", "low"],
           ["opencode", "model-a", null],
@@ -3247,7 +3247,7 @@ const reviewRun = (subject: string) => ({
   phase: "review-run-plan",
   subject,
   attempt: 1,
-  provider: "claude",
+  platform: "claude",
   model: "m",
   surface: "cli",
   launched: true,
@@ -3684,7 +3684,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         },
         invocations: [
           {
-            provider: "claude",
+            platform: "claude",
             model: "m",
             effort: "high",
             mode: "cli",
@@ -3828,7 +3828,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         invocations: [
           {
             phase: "delegate-run",
-            provider: "claude",
+            platform: "claude",
             model: "m",
             surface: "cli",
             launched: true,
@@ -4290,7 +4290,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             state: "done",
             responder: {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "m",
               native: false,
             },
@@ -4312,7 +4312,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             state: "done",
             responder: {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "m",
               native: false,
             },
@@ -4401,7 +4401,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             state: "done",
             responder: {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "m",
               native: false,
             },
@@ -4421,7 +4421,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
             state: "done",
             responder: {
               slot: "claude[0]",
-              provider: "claude",
+              platform: "claude",
               model: "m",
               native: false,
             },
@@ -4486,10 +4486,10 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
   }
 });
 
-const done = (slot: string, provider: string) => ({
+const done = (slot: string, platform: string) => ({
   slot,
   state: "done",
-  responder: { slot, provider, model: "m", native: false },
+  responder: { slot, platform, model: "m", native: false },
 });
 
 test("reviewer units count each unmeasured launch and native slot beside the measured turns", () => {
@@ -4553,7 +4553,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
         {
           ...reviewRun(subjectOf(1)),
           slot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           usage: { input: 10, output: 1 },
         },
       ]
@@ -4567,7 +4567,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
         {
           ...reviewRun(subjectOf(2)),
           slot: "codex[0]",
-          provider: "codex",
+          platform: "codex",
           usage: { input: 10, output: 1, turns: 4 },
         },
       ]
@@ -4612,7 +4612,7 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
     invocations: [
       {
         phase: "delegate",
-        provider: "claude",
+        platform: "claude",
         model: "m",
         surface: "cli",
         launched: true,
@@ -4691,7 +4691,7 @@ test("turn counts produce no finding", () => {
     invocations: [
       {
         phase: "impl",
-        provider: "codex",
+        platform: "codex",
         model: "m",
         surface: "cli",
         launched: true,
@@ -5551,7 +5551,7 @@ interface LaunchRowFields {
 
 const launchRow = (fields: LaunchRowFields = {}) => ({
   phase: "plan-review",
-  provider: "claude",
+  platform: "claude",
   model: "m",
   mode: "cli",
   surface: "cli",
@@ -5853,7 +5853,7 @@ test("launch record: review run and delegate run invocations hold the reviewer d
           },
           invocations: [
             {
-              provider: "claude",
+              platform: "claude",
               model: null,
               mode: "cli",
               effort: null,
@@ -6114,7 +6114,7 @@ test("dispatch role: the allowlist keeps the invocation and delegate response ro
     invocations: [
       {
         phase: "delegate-run",
-        provider: "claude",
+        platform: "claude",
         model: "custom/model",
         mode: "cli",
         surface: "cli",
@@ -6142,7 +6142,7 @@ const delegateResponse = (index: number) => ({
 
 const agentInvocation = (responses: unknown[], agentsDropped?: boolean) => ({
   phase: "delegate-run",
-  provider: "claude",
+  platform: "claude",
   model: "custom/model",
   mode: "cli",
   surface: "cli",

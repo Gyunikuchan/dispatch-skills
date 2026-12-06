@@ -1,8 +1,8 @@
-// Platform facts and the recorded-host orchestrator.
-// Pure over injected getters; `currentPlatform()` binds the real process.
+// OS facts and the recorded-host orchestrator.
+// Pure over injected getters; `currentOs()` binds the real process.
 
 import fs from "node:fs";
-import os from "node:os";
+import nodeOs from "node:os";
 import path from "node:path";
 
 /** XDG base-dir overrides that are set; omitted entirely when none are. */
@@ -18,11 +18,11 @@ const xdgOverrides = (env: EnvGet) => {
   return Object.keys(xdg).length ? { xdg } : {};
 };
 
-export type ProviderKey = "claude" | "agy" | "copilot" | "opencode" | "codex";
+export type PlatformKey = "claude" | "agy" | "copilot" | "opencode" | "codex";
 
 export type OsId = "win32" | "darwin" | "linux";
 
-export interface PlatformEnv {
+export interface OsEnv {
   os: OsId;
   arch: string;
   wsl: boolean;
@@ -40,8 +40,8 @@ export interface PlatformEnv {
 
 type EnvGet = (name: string) => string | undefined;
 
-interface PlatformInput {
-  platform: string;
+interface OsInput {
+  os: string;
   arch: string;
   release: string;
   home: string;
@@ -49,12 +49,12 @@ interface PlatformInput {
   bubblewrap: boolean;
 }
 
-const toOs: (platform: string) => OsId = (platform) => {
-  if (platform === "win32") {
+const toOs: (os: string) => OsId = (os) => {
+  if (os === "win32") {
     return "win32";
   }
 
-  if (platform === "darwin") {
+  if (os === "darwin") {
     return "darwin";
   }
 
@@ -64,8 +64,8 @@ const toOs: (platform: string) => OsId = (platform) => {
 // NOTE: Windows caps a whole command line at 32767 chars; POSIX ARG_MAX is shared with the environment block.
 const argvLimitFor = (osId: OsId) => (osId === "win32" ? 24_000 : 100_000);
 
-export const platformFacts = (input: PlatformInput) => {
-  const osId = toOs(input.platform);
+export const osFacts = (input: OsInput) => {
+  const osId = toOs(input.os);
 
   const wsl =
     osId === "linux" &&
@@ -97,7 +97,7 @@ export const platformFacts = (input: PlatformInput) => {
 const processEnv: EnvGet = (name) => process.env[name];
 
 /** Real process facts; bubblewrap is present when `bwrap` sits on PATH. */
-export const currentPlatform: () => PlatformEnv = () => {
+export const currentOs: () => OsEnv = () => {
   const dirs = (process.env["PATH"] ?? "")
     .split(path.delimiter)
     .filter(Boolean);
@@ -106,11 +106,11 @@ export const currentPlatform: () => PlatformEnv = () => {
     process.platform === "linux" &&
     dirs.some((dir) => fs.existsSync(path.join(dir, "bwrap")));
 
-  return platformFacts({
-    platform: process.platform,
+  return osFacts({
+    os: process.platform,
     arch: process.arch,
-    release: os.release(),
-    home: os.homedir(),
+    release: nodeOs.release(),
+    home: nodeOs.homedir(),
     env: processEnv,
     bubblewrap,
   });
@@ -119,7 +119,7 @@ export const currentPlatform: () => PlatformEnv = () => {
 // SECTION: Orchestrator
 
 // The host platform comes only from the session record; env supplies the model.
-const MODEL_ENV: Readonly<Record<ProviderKey, readonly string[]>> = {
+const MODEL_ENV: Readonly<Record<PlatformKey, readonly string[]>> = {
   agy: ["ANTIGRAVITY_MODEL", "GEMINI_MODEL"],
   claude: ["CLAUDE_MODEL", "ANTHROPIC_MODEL"],
   copilot: ["COPILOT_MODEL", "GITHUB_COPILOT_MODEL"],
@@ -128,7 +128,7 @@ const MODEL_ENV: Readonly<Record<ProviderKey, readonly string[]>> = {
 };
 
 export interface Orchestrator {
-  platform: ProviderKey;
+  platform: PlatformKey;
   model: string | null;
 }
 
@@ -138,9 +138,9 @@ export const opencodeModelValue = (model: string, effort?: string | null) =>
     ? `${model}#${effort}`
     : model;
 
-/** The OS a brief renders for; tests set `osPlatform` so a render never depends on the machine that runs it. Lives here, not in `cli.ts`: `cli.ts` imports `brief.ts`, so `brief.ts` cannot value-import it. */
-export const osPlatformOf = (deps: { osPlatform?: NodeJS.Platform }) =>
-  deps.osPlatform ?? process.platform;
+/** The OS a brief renders for; tests set `hostOs` so a render never depends on the machine that runs it. Lives here, not in `cli.ts`: `cli.ts` imports `brief.ts`, so `brief.ts` cannot value-import it. */
+export const hostOsOf = (deps: { hostOs?: NodeJS.Platform }) =>
+  deps.hostOs ?? process.platform;
 
 /** Launch instruction for a configured model list and effort; the host file maps it onto the host's launch tool. */
 export const launchLine = (
@@ -168,12 +168,12 @@ export const summaryLaunch = (
     ? launchLine(models, effort)
     : `${launchLine(models.slice(0, 1), effort)} (+${models.length - 1} fallbacks in result)`;
 
-const isProviderKey = (host: string): host is ProviderKey =>
+const isPlatformKey = (host: string): host is PlatformKey =>
   Object.hasOwn(MODEL_ENV, host);
 
-/** The orchestrator for a recorded host, or null when the value is not a ProviderKey. */
+/** The orchestrator for a recorded host, or null when the value is not a PlatformKey. */
 export const orchestratorFor = (host: unknown, env: EnvGet) => {
-  if (typeof host !== "string" || !isProviderKey(host)) {
+  if (typeof host !== "string" || !isPlatformKey(host)) {
     return null;
   }
 

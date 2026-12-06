@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { currentPlatform } from "../lib/platform.ts";
+import { currentOs } from "../lib/platform.ts";
 import { createNodeDiscovery } from "./discovery.ts";
 import type { Discovery } from "./discovery.ts";
 import { SPECS } from "./index.ts";
@@ -13,16 +13,16 @@ import {
   resolveComSpec,
   sanitizeEnv,
 } from "./process-policy.ts";
-import type { PlatformEnv, ProviderId } from "./types.ts";
+import type { OsEnv, PlatformId } from "./types.ts";
 
 const CONCURRENCY = 4;
-const PROVIDER_MS = 10_000;
+const PROBE_MS = 10_000;
 const GLOBAL_MS = 15_000;
 const STREAM_BYTES = 64 * 1024;
 const STANDALONE_STDOUT_BYTES = 1024 * 1024;
 
 export interface ProbeTarget {
-  provider: ProviderId;
+  platform: PlatformId;
   sandboxRequired: boolean;
 }
 
@@ -36,20 +36,20 @@ export type ProbeReadiness =
 export type ProbeSandbox = "ok" | "unverified" | "unsupported" | "unavailable";
 
 const REMEDIATION = {
-  "not-found": "Install the provider CLI and make its launcher discoverable.",
-  timeout: "Check whether the provider starts promptly, then retry the probe.",
+  "not-found": "Install the platform CLI and make its launcher discoverable.",
+  timeout: "Check whether the platform starts promptly, then retry the probe.",
   "unsupported-version": "Upgrade OpenCode to a release with standalone mode.",
   "sandbox-unavailable": "Check bubblewrap and OpenCode state directories.",
   "sandbox-unsupported":
-    "Set sandbox: false for this provider to opt out of OS isolation, or use a platform that supports its sandbox.",
-  "config-error": "Check the provider configuration and available agents.",
-  "probe-error": "Check that the installed provider CLI starts successfully.",
+    "Set sandbox: false for this platform to opt out of OS isolation, or use an OS that supports its sandbox.",
+  "config-error": "Check the platform configuration and available agents.",
+  "probe-error": "Check that the installed platform CLI starts successfully.",
 } as const;
 
 export type ProbeFailureCategory = keyof typeof REMEDIATION | null;
 
-export interface ProviderProbeResult {
-  provider: ProviderId;
+export interface PlatformProbeResult {
+  platform: PlatformId;
   binaryFound: boolean;
   version: string | null;
   readiness: ProbeReadiness;
@@ -88,7 +88,7 @@ export type ProbeSpawnPort = (
 
 export interface ProbeDeps {
   spawn?: ProbeSpawnPort;
-  platform?: PlatformEnv;
+  osEnv?: OsEnv;
   discovery?: Discovery;
   exists?: (path: string) => boolean;
   cwd?: string;
@@ -237,16 +237,16 @@ export const nodeProbeSpawn: ProbeSpawnPort = async (
     }, timeoutMs);
   });
 
-const initialSandbox = (provider: ProviderId, platform: PlatformEnv) => {
-  if (provider === "opencode") {
-    if (platform.os !== "linux") {
+const initialSandbox = (platform: PlatformId, osEnv: OsEnv) => {
+  if (platform === "opencode") {
+    if (osEnv.os !== "linux") {
       return "unsupported";
     }
 
-    return platform.bubblewrap ? "unverified" : "unavailable";
+    return osEnv.bubblewrap ? "unverified" : "unavailable";
   }
 
-  return SPECS[provider].sandbox?.supported(platform) === true
+  return SPECS[platform].sandbox?.supported(osEnv) === true
     ? "unverified"
     : "unsupported";
 };
@@ -314,16 +314,16 @@ const hasAllBindSources = (
   return true;
 };
 
-// oxlint-disable-next-line eslint/complexity -- probe outcome table enumerates every provider mode; refactor deferred to avoid behavior drift.
-const probeProvider = async (
+// oxlint-disable-next-line eslint/complexity -- probe outcome table enumerates every platform mode; refactor deferred to avoid behavior drift.
+const probePlatform = async (
   target: ProbeTarget,
   deps: Required<ProbeDeps>,
   globalDeadline: number
 ) => {
-  const { provider, sandboxRequired } = target;
-  const { discovery, platform, now, cwd, exists } = deps;
-  const providerDeadline = now() + PROVIDER_MS;
-  const baseline = initialSandbox(provider, platform);
+  const { platform, sandboxRequired } = target;
+  const { discovery, osEnv, now, cwd, exists } = deps;
+  const probeDeadline = now() + PROBE_MS;
+  const baseline = initialSandbox(platform, osEnv);
   let binaryFound = false;
   let version: string | null = null;
 
@@ -332,7 +332,7 @@ const probeProvider = async (
     sandbox: ProbeSandbox,
     failureCategory: ProbeFailureCategory
   ) => ({
-    provider,
+    platform,
     binaryFound,
     version,
     readiness,
@@ -342,7 +342,7 @@ const probeProvider = async (
   });
 
   const timeout = () => row("error", baseline, "timeout");
-  const remaining = () => Math.min(providerDeadline, globalDeadline) - now();
+  const remaining = () => Math.min(probeDeadline, globalDeadline) - now();
 
   const run = async (
     binary: string,
@@ -373,8 +373,8 @@ const probeProvider = async (
 
   let binary: string | null = null;
 
-  for (const mode of SPECS[provider].modes) {
-    const resolution = discovery.resolve(provider, mode.id);
+  for (const mode of SPECS[platform].modes) {
+    const resolution = discovery.resolve(platform, mode.id);
 
     if (resolution.status === "path") {
       binary = resolution.path;
@@ -410,7 +410,7 @@ const probeProvider = async (
   let sandbox: ProbeSandbox = baseline;
   let failure: ProbeFailureCategory = null;
 
-  if (provider === "opencode") {
+  if (platform === "opencode") {
     for (const command of ["config", "agents"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential config probes share one short-lived process budget.
       const output = await run(
@@ -440,7 +440,7 @@ const probeProvider = async (
 
     if (baseline === "unverified") {
       // The launch binds `cwd` writable, so a missing `cwd` makes `hasAllBindSources` fail the probe.
-      const [command, ...args] = bwrapArgv({ cwd, platform, briefFile: null }, [
+      const [command, ...args] = bwrapArgv({ cwd, osEnv, briefFile: null }, [
         "true",
       ]);
 
@@ -474,7 +474,7 @@ const probeProvider = async (
 };
 
 const failedProbe = (
-  row: ProviderProbeResult,
+  row: PlatformProbeResult,
   { sandboxRequired }: ProbeTarget
 ) =>
   !row.binaryFound ||
@@ -485,24 +485,24 @@ const failedProbe = (
   row.readiness === "unauthenticated" ||
   row.readiness === "error";
 
-export const probeProviders = async (
+export const probePlatforms = async (
   targets: readonly ProbeTarget[],
   options: ProbeDeps = {}
 ) => {
   const now = options.now ?? Date.now;
   const globalDeadline = now() + GLOBAL_MS;
-  const platform = options.platform ?? currentPlatform();
+  const osEnv = options.osEnv ?? currentOs();
 
   const deps = {
     now,
-    platform,
+    osEnv,
     cwd: options.cwd ?? process.cwd(),
     exists: options.exists ?? fs.existsSync,
-    discovery: options.discovery ?? createNodeDiscovery(SPECS, platform),
+    discovery: options.discovery ?? createNodeDiscovery(SPECS, osEnv),
     spawn: options.spawn ?? nodeProbeSpawn,
   };
 
-  const probes: ProviderProbeResult[] = [];
+  const probes: PlatformProbeResult[] = [];
   let next = 0;
 
   const worker = async () => {
@@ -513,7 +513,7 @@ export const probeProviders = async (
 
       if (target) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- probes run against a shared global deadline and are intentionally ordered.
-        probes[index] = await probeProvider(target, deps, globalDeadline);
+        probes[index] = await probePlatform(target, deps, globalDeadline);
       }
     }
   };

@@ -16,9 +16,9 @@ import {
 import { sessionUsageReader } from "./session-usage.ts";
 import type {
   LaunchRequest,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
   ProcessResult,
-  ProviderSpec,
   RunOutcome,
 } from "./types.ts";
 
@@ -38,12 +38,12 @@ const CLI_OUTDATED =
 
 const ADVISORY = /^[^\n]*Sandbox disabled[^\n]*not active[^\n]*$/gimu;
 
-const exe = (env: PlatformEnv) => (env.os === "win32" ? ".exe" : "");
+const exe = (env: OsEnv) => (env.os === "win32" ? ".exe" : "");
 
-const join = (env: PlatformEnv, ...parts: string[]) =>
+const join = (env: OsEnv, ...parts: string[]) =>
   parts.join(env.os === "win32" ? "\\" : "/");
 
-const claudeDesktopCandidates = (env: PlatformEnv) => {
+const claudeDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
     return [
       "/Applications/Claude.app/Contents/Resources/claude-code/claude",
@@ -159,7 +159,7 @@ const claudeSuccess = (
   };
 };
 
-export const claude: ProviderSpec = {
+export const claude: PlatformSpec = {
   usage: claudeUsage,
   sessionUsage: sessionUsageReader(
     "claude",

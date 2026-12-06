@@ -10,11 +10,14 @@ import {
 } from "../lib/config.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
 import { launchLine } from "../lib/platform.ts";
-import type { ProviderKey } from "../lib/platform.ts";
+import type { PlatformKey } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
+import { SPECS, isPlatformId } from "../platforms/index.ts";
+import { probePlatforms } from "../platforms/probe.ts";
+import type { ProbeDeps } from "../platforms/probe.ts";
 import {
   LEVELS,
-  normalizeProvider,
+  normalizePlatform,
   resolveLevel,
   resolveRoster,
   resolveSubagent,
@@ -27,9 +30,6 @@ import type {
   ResolvedUtility,
   SubagentEntry,
 } from "../policy/roster.ts";
-import { SPECS, isProviderId } from "../providers/index.ts";
-import { probeProviders } from "../providers/probe.ts";
-import type { ProbeDeps } from "../providers/probe.ts";
 import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import {
@@ -94,16 +94,16 @@ const codingPerLevel = (levels: LevelMap<SubagentEntry>) =>
     })
   );
 
-/** Pinnable reasoning providers: a native-only provider serves only its own host. */
+/** Pinnable reasoning platforms: a native-only platform serves only its own host. */
 const reasoningSummary = (
   table: Readonly<Record<string, ReasoningEntry>>,
-  host: ProviderKey | null
+  host: PlatformKey | null
 ) =>
   Object.fromEntries(
     Object.entries(table).flatMap(([key, delegate]) => {
-      const provider = normalizeProvider(key);
+      const platform = normalizePlatform(key);
 
-      if (host && delegate.nativeSubagentsOnly === true && provider !== host) {
+      if (host && delegate.nativeSubagentsOnly === true && platform !== host) {
         return [];
       }
 
@@ -113,14 +113,14 @@ const reasoningSummary = (
 
       return [
         [
-          provider,
+          platform,
           {
             levels: LEVELS.filter((level) => keys.has(level)),
             targets: delegate.targets?.length ?? 0,
             sandbox:
               delegate.sandbox !== false &&
-              isProviderId(provider) &&
-              SPECS[provider].sandbox !== undefined,
+              isPlatformId(platform) &&
+              SPECS[platform].sandbox !== undefined,
           },
         ],
       ];
@@ -132,7 +132,7 @@ const readDoctor = (
   session: string,
   skillRoot: string,
   requested: unknown,
-  host: ProviderKey | null,
+  host: PlatformKey | null,
   liveness?: Readonly<Record<string, boolean>>,
   sandboxSupported?: Readonly<Record<string, boolean>>,
   fold?: Fold
@@ -185,7 +185,7 @@ const readDoctor = (
       for (const [platform, levels] of Object.entries(
         isCodingTable(codingSection) ? codingSection : {}
       )) {
-        const canonical = normalizeProvider(platform);
+        const canonical = normalizePlatform(platform);
 
         if (host && canonical !== host) {
           continue;
@@ -210,16 +210,16 @@ const readDoctor = (
       for (const [platform, entry] of Object.entries(
         resolveUtility(isUtilityTable(utilitySection) ? utilitySection : {})
       )) {
-        if (!host || normalizeProvider(platform) === host) {
+        if (!host || normalizePlatform(platform) === host) {
           utility[platform] = withLaunch(entry);
         }
       }
 
-      if (host && !utility[normalizeProvider(host)]) {
+      if (host && !utility[normalizePlatform(host)]) {
         problems.push(`Missing required entry "utility.${host}" (${HINT}).`);
       }
 
-      if (host && !coding[normalizeProvider(host)]) {
+      if (host && !coding[normalizePlatform(host)]) {
         problems.push(`Missing required entry "coding.${host}" (${HINT}).`);
       }
 
@@ -278,7 +278,7 @@ export const doctorReport = (
   session: string,
   skillRoot: string,
   requested?: unknown,
-  host: ProviderKey | null = null,
+  host: PlatformKey | null = null,
   liveness?: Readonly<Record<string, boolean>>,
   sandboxSupported?: Readonly<Record<string, boolean>>,
   fold?: Fold
@@ -297,7 +297,7 @@ export const doctorReportWithProbe = async (
   session: string,
   skillRoot: string,
   requested?: unknown,
-  host: ProviderKey | null = null,
+  host: PlatformKey | null = null,
   liveness?: Readonly<Record<string, boolean>>,
   sandboxSupported?: Readonly<Record<string, boolean>>,
   fold?: Fold,
@@ -318,21 +318,21 @@ export const doctorReportWithProbe = async (
   }
 
   const targets = Object.entries(reasoningTable).flatMap(([key, delegate]) => {
-    const provider = normalizeProvider(key);
+    const platform = normalizePlatform(key);
 
-    return isProviderId(provider)
+    return isPlatformId(platform)
       ? [
           {
-            provider,
+            platform,
             sandboxRequired:
               delegate.sandbox !== false &&
-              SPECS[provider].sandbox !== undefined,
+              SPECS[platform].sandbox !== undefined,
           },
         ]
       : [];
   });
 
-  const probe = await probeProviders(targets, probeDeps);
+  const probe = await probePlatforms(targets, probeDeps);
 
   return {
     ...report,

@@ -345,13 +345,13 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
       return { exit: 0, stdout: "src/first.ts\0src/second.ts\0", stderr: "" };
     };
 
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
 
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const text = report(
-        provider === "claude" ? "src/first.ts:L1" : "src/second.ts:L1"
+        platform === "claude" ? "src/first.ts:L1" : "src/second.ts:L1"
       );
 
       return {
@@ -390,11 +390,11 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
       findings.clusters.map((cluster) => cluster.file),
       ["src/first.ts", "src/second.ts"]
     );
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
 
-      return provider === "agy"
+      return platform === "agy"
         ? await Promise.resolve({
             outcome: { status: "fail", cls: "auth", detail: "No access" },
             invocations: [],
@@ -492,9 +492,9 @@ test("review voices receive prompts rotated by roster position", async () => {
       return { exit: 0, stdout: "src/first.ts\0src/second.ts\0", stderr: "" };
     };
 
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
 
       return {
         outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
@@ -520,7 +520,7 @@ test("review voices receive prompts rotated by roster position", async () => {
         roster: listOf(
           withFields({
             slot: text,
-            provider: text,
+            platform: text,
             index: numeric,
             reserve: flag,
           })
@@ -536,8 +536,8 @@ test("review voices receive prompts rotated by roster position", async () => {
     );
 
     for (const [position, slot] of targets.entries()) {
-      const launch = f.launches.find((item) => item.provider === slot.provider);
-      assert.ok(launch, `missing launch for ${slot.provider}`);
+      const launch = f.launches.find((item) => item.platform === slot.platform);
+      assert.ok(launch, `missing launch for ${slot.platform}`);
       const prompt = fs.readFileSync(launch.request.promptPath, "utf-8");
 
       const tagsLines = defined(
@@ -705,7 +705,7 @@ const underfilled = {
   excluded: ["copilot"],
 };
 
-test("review native-pending and resumed final results report and retain underfill for excluded native-only providers", async () => {
+test("review native-pending and resumed final results report and retain underfill for excluded native-only platforms", async () => {
   const f = await underfillFixture();
 
   try {
@@ -875,9 +875,9 @@ test("review run forwards round 2 on repository-rerun with empty settled", async
   const f = await fixture();
 
   try {
-    f.deps.delegate = async (provider, request, mode) => {
+    f.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
-      f.launches.push({ provider, request, mode });
+      f.launches.push({ platform, request, mode });
 
       return {
         outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
@@ -1083,12 +1083,12 @@ test("findings file: long review IDs and trailing notices retain both paths in t
       rationale: "Fix the defect",
     });
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-    f.deps.delegate = (provider) =>
+    f.deps.delegate = (platform) =>
       Promise.resolve({
         outcome: {
           status: "ok",
           text:
-            provider === "agy"
+            platform === "agy"
               ? JSON.stringify({
                   status: "BLOCKED",
                   reason: `Denied ${"x".repeat(170)}`,

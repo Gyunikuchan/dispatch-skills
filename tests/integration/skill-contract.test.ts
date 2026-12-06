@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
+import { createScanner } from "typescript/unstable/ast/scanner";
+
 import { maintain, renderContractRegions } from "../../scripts/maintain.ts";
 import { TOOL_ACTIONS } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -20,7 +23,8 @@ import {
 import type { RecordSchema } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { RESUME_ROUTES } from "../../skills/dispatch/scripts/toolkit/status.ts";
 import { defined } from "../helpers/guards.ts";
-import { OVERLAY_ROOT } from "./scan.ts";
+import { OVERLAY_ROOT, scanOverlay } from "./scan.ts";
+import type { FileTable } from "./scan.ts";
 
 const root = "skills/dispatch/";
 
@@ -44,7 +48,7 @@ const refs = [
   "spec-stage",
   "review-rules",
   "decision-frame",
-  "providers",
+  "platforms",
   "worktree-cleanup",
   "diagnostics",
   "glossary",
@@ -207,11 +211,14 @@ test("contract regeneration preserves surrounding prose and fails closed on misp
   }
 });
 
+// NOTE: archival ADRs 0001–0022 stay untouched per Spec REQ-7 / Non-goals; keep README.md, skills/**, and docs/decisions/0023+ link-checked.
+const ARCHIVAL_ADR = /^docs\/decisions\/00(?:0\d|1\d|2[0-2])-/u;
+
 test("markdown links resolve to files and headings and carry no machine-local paths", () => {
   for (const file of [
     "README.md",
     ...markdown("skills"),
-    ...markdown("docs"),
+    ...markdown("docs").filter((doc) => !ARCHIVAL_ADR.test(doc)),
   ]) {
     const text = read(file);
 
@@ -489,10 +496,10 @@ test("merge-back delivery: implement guide names the delivery refusals and route
 });
 
 test("native-slot docs name the cliWave, --native-failed and repository-change tokens the toolkit emits", () => {
-  const providers = read(`${root}references/providers.md`);
+  const platforms = read(`${root}references/platforms.md`);
 
   for (const term of ['`cliWave: "pending"`', "--native-failed"]) {
-    assert.ok(providers.includes(term), term);
+    assert.ok(platforms.includes(term), term);
   }
 
   const coverage = read(`${root}references/review-coverage.md`);
@@ -520,7 +527,7 @@ test("native-slot docs name the cliWave, --native-failed and repository-change t
 
 test("native slots and test cleanup docs name the prompt path, reason codes and review-fix flag", () => {
   assert.ok(
-    read(`${root}references/providers.md`).includes("`promptPath`"),
+    read(`${root}references/platforms.md`).includes("`promptPath`"),
     "promptPath"
   );
 
@@ -1503,8 +1510,8 @@ test("toolkit session and doctor sections name the fields, files and reasons the
   }
 });
 
-test("providers and review run docs name the runner constants and tokens the code emits", () => {
-  const providers = referenceDoc("providers");
+test("platforms and review run docs name the runner constants and tokens the code emits", () => {
+  const platforms = referenceDoc("platforms");
 
   for (const term of [
     "60 s",
@@ -1514,8 +1521,14 @@ test("providers and review run docs name the runner constants and tokens the cod
     "`OPENCODE_CONFIG_CONTENT`",
     "`taskkill`",
   ]) {
-    assert.ok(providers.includes(term), term);
+    assert.ok(platforms.includes(term), term);
   }
+
+  assert.doesNotMatch(
+    platforms,
+    /\bproviders?\b|\bCLI delegates?\b/iu,
+    "platforms.md keeps platform/platform delegate wording without harness provider or CLI delegate prose"
+  );
 
   assert.ok(
     section(referenceDoc("toolkit"), "review run").includes(
@@ -1576,4 +1589,1091 @@ test("plan triggers: trigger guidance writes no user stop outside the user-gate 
       );
     }
   }
+});
+
+// SECTION: OS vs harness platform identifier audit
+
+interface ScannedToken {
+  kind: SyntaxKind;
+  text: string;
+  start: number;
+}
+
+const REGEX_PREFIXES = new Set([
+  "",
+  "(",
+  "[",
+  "{",
+  ",",
+  ";",
+  ":",
+  "?",
+  "=",
+  "!",
+  "~",
+  "+",
+  "-",
+  "*",
+  "%",
+  "&",
+  "|",
+  "^",
+  "&&",
+  "||",
+  "??",
+  "=>",
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "new",
+  "yield",
+  "await",
+  "else",
+  "do",
+  "instanceof",
+  "in",
+  "of",
+]);
+
+const RETIRED_OS_IDENTIFIERS = new Set([
+  "PlatformEnv",
+  "PlatformInput",
+  "platformFacts",
+  "currentPlatform",
+  "osPlatformOf",
+  "osPlatform",
+]);
+
+const OS_SIGNAL_IDENTIFIERS = new Set([
+  "OsEnv",
+  "OsInput",
+  "OsId",
+  "currentOs",
+  "osFacts",
+  "hostOsOf",
+  "argvLimit",
+  "pathExt",
+  "bubblewrap",
+]);
+
+const OS_LITERAL_ARGS = new Set([
+  '"win32"',
+  "'win32'",
+  '"darwin"',
+  "'darwin'",
+  '"linux"',
+  "'linux'",
+]);
+
+// Fail-closed allowlist of compound harness identifiers across scripts and tests.
+const ALLOWED_HARNESS_COMPOUNDS = new Set([
+  "_platform",
+  "appendixPlatformOf",
+  "byPlatform",
+  "checkPlatformTable",
+  "checkReadPlatform",
+  "checkReadPlatformKeys",
+  "h4PlatformCache",
+  "hostPlatform",
+  "isNativeFirstPlatform",
+  "isPlatformId",
+  "isPlatformKey",
+  "measuredPlatforms",
+  "mergePlatforms",
+  "nativeFirstPlatforms",
+  "normalizePlatform",
+  "PLATFORM_ALIASES",
+  "PlatformAliases",
+  "PlatformId",
+  "PlatformKey",
+  "platformName",
+  "PlatformProbeResult",
+  "PlatformRow",
+  "platformRows",
+  "platforms",
+  "PLATFORMS",
+  "platformSessionId",
+  "PlatformSpec",
+  "PlatformUsageContext",
+  "probePlatform",
+  "probePlatforms",
+  "SANDBOX_PLATFORMS",
+  "SINGLE_PLATFORM_MODEL",
+  "unknownPlatform",
+]);
+
+const MEMBER_BINDING_PREFIXES = new Set([
+  "(",
+  ",",
+  "{",
+  ";",
+  "readonly",
+  "public",
+  "private",
+  "protected",
+  "...",
+]);
+
+const scanTsTokens = (text: string): ScannedToken[] => {
+  const scanner = createScanner(true, LanguageVariant.Standard, text);
+  const tokens: ScannedToken[] = [];
+  const templateBraces: number[] = [];
+  let prev = "";
+
+  for (
+    let kind = scanner.scan();
+    kind !== SyntaxKind.EndOfFile;
+    kind = scanner.scan()
+  ) {
+    if (
+      (kind === SyntaxKind.SlashToken ||
+        kind === SyntaxKind.SlashEqualsToken) &&
+      REGEX_PREFIXES.has(prev)
+    ) {
+      kind = scanner.reScanSlashToken();
+    } else if (kind === SyntaxKind.TemplateHead) {
+      templateBraces.push(0);
+    } else if (kind === SyntaxKind.OpenBraceToken) {
+      if (templateBraces.length > 0) {
+        const top = templateBraces.length - 1;
+        templateBraces[top] = defined(templateBraces[top]) + 1;
+      }
+    } else if (
+      kind === SyntaxKind.CloseBraceToken &&
+      templateBraces.length > 0
+    ) {
+      const top = templateBraces.length - 1;
+
+      if (templateBraces[top] === 0) {
+        kind = scanner.reScanTemplateToken(false);
+
+        if (kind === SyntaxKind.TemplateTail) {
+          templateBraces.pop();
+        }
+      } else {
+        templateBraces[top] = defined(templateBraces[top]) - 1;
+      }
+    }
+
+    const tokenText = scanner.getTokenText();
+    tokens.push({ kind, text: tokenText, start: scanner.getTokenStart() });
+    prev = tokenText;
+  }
+
+  return tokens;
+};
+
+const CLOSE_BRACKET = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+]);
+
+const findMatchingClose = (
+  tokens: readonly ScannedToken[],
+  openIndex: number
+) => {
+  const open = tokens[openIndex]?.text ?? "";
+  const close = CLOSE_BRACKET.get(open) ?? "}";
+  let depth = 0;
+
+  for (let i = openIndex; i < tokens.length; i += 1) {
+    const text = tokens[i]?.text;
+
+    if (text === open) {
+      depth += 1;
+    } else if (text === close) {
+      depth -= 1;
+
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+
+  return tokens.length - 1;
+};
+
+const sliceToDelimiter = (
+  tokens: readonly ScannedToken[],
+  start: number,
+  stopAtComma: boolean
+) => {
+  let depth = 0;
+  let i = start;
+
+  for (; i < tokens.length; i += 1) {
+    const text = tokens[i]?.text;
+
+    if (text === "(" || text === "[" || text === "{") {
+      depth += 1;
+    } else if (text === ")" || text === "]" || text === "}") {
+      if (depth === 0) {
+        break;
+      }
+
+      depth -= 1;
+    } else if (depth === 0 && (text === ";" || (stopAtComma && text === ","))) {
+      break;
+    }
+  }
+
+  return tokens.slice(start, i);
+};
+
+const hasOsSignal = (slice: readonly ScannedToken[]): string | null => {
+  for (let i = 0; i < slice.length; i += 1) {
+    const tok = defined(slice[i]);
+
+    if (tok.kind !== SyntaxKind.Identifier) {
+      continue;
+    }
+
+    if (OS_SIGNAL_IDENTIFIERS.has(tok.text)) {
+      return tok.text;
+    }
+
+    const next = slice[i + 1]?.text;
+    const next2 = slice[i + 2]?.text ?? "";
+
+    if (tok.text === "NodeJS" && next === "." && next2 === "Platform") {
+      return "NodeJS.Platform";
+    }
+
+    if (tok.text === "process" && next === "." && next2 === "platform") {
+      return "process.platform";
+    }
+
+    if (
+      tok.text === "process" &&
+      next === "," &&
+      (next2 === '"platform"' || next2 === "'platform'")
+    ) {
+      return 'process,"platform"';
+    }
+
+    if (tok.text === "env" && next === "(" && OS_LITERAL_ARGS.has(next2)) {
+      return `env(${next2})`;
+    }
+  }
+
+  return null;
+};
+
+const inspectBlockReturns = (block: readonly ScannedToken[]): string | null => {
+  for (let i = 0; i < block.length; i += 1) {
+    const tok = defined(block[i]);
+
+    if (
+      tok.kind === SyntaxKind.Identifier &&
+      tok.text === "process" &&
+      block[i + 1]?.text === "," &&
+      (block[i + 2]?.text === '"platform"' ||
+        block[i + 2]?.text === "'platform'")
+    ) {
+      return 'process,"platform"';
+    }
+
+    if (tok.text === "return") {
+      const signal = hasOsSignal(sliceToDelimiter(block, i + 1, false));
+
+      if (signal !== null) {
+        return signal;
+      }
+    }
+  }
+
+  return null;
+};
+
+const skipAngleBrackets = (tokens: readonly ScannedToken[], index: number) => {
+  if (tokens[index]?.text !== "<") {
+    return index;
+  }
+
+  let depth = 0;
+
+  for (let i = index; i < tokens.length; i += 1) {
+    const text = tokens[i]?.text;
+
+    if (text === "<") {
+      depth += 1;
+    } else if (text === ">") {
+      depth -= 1;
+
+      if (depth === 0) {
+        return i + 1;
+      }
+    }
+  }
+
+  return index;
+};
+
+// eslint-disable-next-line eslint/complexity -- distinguishes arrow, function expression, and method forms cleanly in one pass.
+const inspectFunctionOrArrow = (
+  tokens: readonly ScannedToken[],
+  start: number
+): string | null | undefined => {
+  let cursor = start;
+
+  if (tokens[cursor]?.text === "async") {
+    cursor += 1;
+  }
+
+  if (tokens[cursor]?.text === "function") {
+    cursor += 1;
+
+    if (tokens[cursor]?.kind === SyntaxKind.Identifier) {
+      cursor += 1;
+    }
+
+    cursor = skipAngleBrackets(tokens, cursor);
+
+    if (tokens[cursor]?.text !== "(") {
+      return undefined;
+    }
+
+    const closeParen = findMatchingClose(tokens, cursor);
+    let bodyStart = closeParen + 1;
+
+    if (tokens[bodyStart]?.text === ":") {
+      let brace = bodyStart + 1;
+
+      while (brace < tokens.length && tokens[brace]?.text !== "{") {
+        brace += 1;
+      }
+
+      const retSignal = hasOsSignal(tokens.slice(bodyStart + 1, brace));
+
+      if (retSignal !== null) {
+        return retSignal;
+      }
+
+      bodyStart = brace;
+    }
+
+    if (tokens[bodyStart]?.text === "{") {
+      const closeBrace = findMatchingClose(tokens, bodyStart);
+
+      return inspectBlockReturns(tokens.slice(bodyStart + 1, closeBrace));
+    }
+
+    return null;
+  }
+
+  // Single-parameter arrow without parens: `x => expr`
+  if (
+    tokens[cursor]?.kind === SyntaxKind.Identifier &&
+    tokens[cursor + 1]?.text === "=>"
+  ) {
+    const bodyStart = cursor + 2;
+
+    if (tokens[bodyStart]?.text === "{") {
+      const closeBrace = findMatchingClose(tokens, bodyStart);
+
+      return inspectBlockReturns(tokens.slice(bodyStart + 1, closeBrace));
+    }
+
+    return hasOsSignal(sliceToDelimiter(tokens, bodyStart, true));
+  }
+
+  cursor = skipAngleBrackets(tokens, cursor);
+
+  if (tokens[cursor]?.text !== "(") {
+    return undefined;
+  }
+
+  const closeParen = findMatchingClose(tokens, cursor);
+  let afterParams = closeParen + 1;
+  let retSlice: readonly ScannedToken[] = [];
+
+  if (tokens[afterParams]?.text === ":") {
+    let arrowOrBrace = afterParams + 1;
+    let depth = 0;
+
+    while (arrowOrBrace < tokens.length) {
+      const text = tokens[arrowOrBrace]?.text;
+
+      if (text === "(" || text === "[" || text === "{") {
+        depth += 1;
+      } else if (text === ")" || text === "]" || text === "}") {
+        depth -= 1;
+      } else if (depth === 0 && (text === "=>" || text === ";")) {
+        break;
+      }
+
+      if (
+        depth === 1 &&
+        text === "{" &&
+        tokens[start]?.text !== "async" &&
+        tokens[closeParen + 1]?.text === ":"
+      ) {
+        // Peek past the balanced block to distinguish a method body from an inline object return type.
+        const probe = findMatchingClose(tokens, arrowOrBrace) + 1;
+
+        if (tokens[probe]?.text !== "=>") {
+          depth = 0;
+          break;
+        }
+      }
+
+      arrowOrBrace += 1;
+    }
+
+    retSlice = tokens.slice(afterParams + 1, arrowOrBrace);
+    afterParams = arrowOrBrace;
+  }
+
+  const opener = tokens[afterParams]?.text;
+
+  if (opener !== "=>" && opener !== "{") {
+    return undefined;
+  }
+
+  const retSignal = hasOsSignal(retSlice);
+
+  if (retSignal !== null) {
+    return retSignal;
+  }
+
+  const bodyStart = opener === "=>" ? afterParams + 1 : afterParams;
+
+  if (tokens[bodyStart]?.text === "{") {
+    const closeBrace = findMatchingClose(tokens, bodyStart);
+
+    return inspectBlockReturns(tokens.slice(bodyStart + 1, closeBrace));
+  }
+
+  return hasOsSignal(sliceToDelimiter(tokens, bodyStart, true));
+};
+
+const OPEN_BRACKETS = new Set(["(", "[", "{"]);
+const CLOSE_BRACKETS = new Set([")", "]", "}"]);
+const TYPE_MEMBER_PREFIXES = new Set(["{", ";", ",", "readonly"]);
+
+const findObjectTypeMemberSlice = (
+  typeSlice: readonly ScannedToken[],
+  propKey: string
+): readonly ScannedToken[] | null => {
+  let depth = 0;
+
+  for (let i = 1; i < typeSlice.length - 1; i += 1) {
+    const text = typeSlice[i]?.text ?? "";
+
+    if (OPEN_BRACKETS.has(text)) {
+      depth += 1;
+      continue;
+    }
+
+    if (CLOSE_BRACKETS.has(text)) {
+      depth -= 1;
+      continue;
+    }
+
+    if (depth !== 0 || text !== propKey) {
+      continue;
+    }
+
+    const prev = typeSlice[i - 1]?.text ?? "";
+    const next = typeSlice[i + 1]?.text ?? "";
+
+    const isTypedMember =
+      next === ":" || (next === "?" && typeSlice[i + 2]?.text === ":");
+
+    if (TYPE_MEMBER_PREFIXES.has(prev) && isTypedMember) {
+      const valStart = next === "?" ? i + 3 : i + 2;
+
+      return sliceToDelimiter(typeSlice, valStart, true);
+    }
+  }
+
+  return null;
+};
+
+const findObjectTypePropertySignal = (
+  typeSlice: readonly ScannedToken[],
+  propPath: readonly string[]
+): string | null => {
+  let currentSlice = typeSlice;
+
+  for (let step = 0; step < propPath.length; step += 1) {
+    const propKey = defined(propPath[step]);
+    const valSlice = findObjectTypeMemberSlice(currentSlice, propKey);
+
+    if (valSlice === null) {
+      return null;
+    }
+
+    if (
+      step === propPath.length - 1 ||
+      valSlice[0]?.text !== "{" ||
+      valSlice.at(-1)?.text !== "}"
+    ) {
+      return hasOsSignal(valSlice);
+    }
+
+    currentSlice = valSlice;
+  }
+
+  return null;
+};
+
+// eslint-disable-next-line eslint/complexity -- handles type annotations, for-of/for-in iterables, and initializers in one pass.
+const inspectDeclaratorTail = (
+  tokens: readonly ScannedToken[],
+  start: number,
+  propPath: readonly string[] | null
+): string | null => {
+  let cursor = start;
+
+  if (tokens[cursor]?.text === ":") {
+    let depth = 0;
+    let end = cursor + 1;
+
+    while (end < tokens.length) {
+      const text = tokens[end]?.text;
+
+      if (text === "(" || text === "[" || text === "{") {
+        depth += 1;
+      } else if (text === ")" || text === "]" || text === "}") {
+        if (depth === 0) {
+          break;
+        }
+
+        depth -= 1;
+      } else if (
+        depth === 0 &&
+        (text === "=" ||
+          text === ";" ||
+          text === "," ||
+          text === "of" ||
+          text === "in")
+      ) {
+        break;
+      }
+
+      end += 1;
+    }
+
+    const typeSlice = tokens.slice(cursor + 1, end);
+
+    const typeSignal =
+      propPath !== null &&
+      typeSlice[0]?.text === "{" &&
+      typeSlice.at(-1)?.text === "}"
+        ? findObjectTypePropertySignal(typeSlice, propPath)
+        : hasOsSignal(typeSlice);
+
+    if (typeSignal !== null) {
+      return typeSignal;
+    }
+
+    cursor = end;
+  }
+
+  if (tokens[cursor]?.text === "of" || tokens[cursor]?.text === "in") {
+    return hasOsSignal(sliceToDelimiter(tokens, cursor + 1, false));
+  }
+
+  if (tokens[cursor]?.text !== "=") {
+    return null;
+  }
+
+  const fnResult = inspectFunctionOrArrow(tokens, cursor + 1);
+
+  if (fnResult !== undefined) {
+    return fnResult;
+  }
+
+  return hasOsSignal(sliceToDelimiter(tokens, cursor + 1, true));
+};
+
+const DESTRUCTURE_PREV_TOKENS = new Set(["{", "[", ",", ":", "..."]);
+
+// eslint-disable-next-line eslint/complexity -- walks outward through nested destructuring brackets to locate the binding tail.
+const findEnclosingDestructuringPattern = (
+  tokens: readonly ScannedToken[],
+  index: number
+): { closeIndex: number; propPath: readonly string[] | null } | null => {
+  const prev = tokens[index - 1]?.text ?? "";
+
+  if (!DESTRUCTURE_PREV_TOKENS.has(prev)) {
+    return null;
+  }
+
+  let depth = 0;
+  let propPath: string[] | null = null;
+  let seenContainer = false;
+  let paramCloseIndex: number | null = null;
+
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const text = tokens[i]?.text ?? "";
+
+    if (text === ")" || text === "]" || text === "}") {
+      depth += 1;
+      continue;
+    }
+
+    if (text === "(") {
+      if (depth === 0) {
+        return paramCloseIndex === null
+          ? null
+          : { closeIndex: paramCloseIndex, propPath };
+      }
+
+      depth -= 1;
+      continue;
+    }
+
+    if (text === "{" || text === "[") {
+      if (depth > 0) {
+        depth -= 1;
+        continue;
+      }
+
+      if (!seenContainer) {
+        seenContainer = true;
+
+        if (text === "{") {
+          const leafKey =
+            prev === ":" && tokens[index - 2]?.kind === SyntaxKind.Identifier
+              ? tokens[index - 2]?.text
+              : tokens[index]?.text;
+
+          if (leafKey !== undefined) {
+            propPath = [leafKey];
+          }
+        }
+      } else if (text === "[") {
+        propPath = null;
+      }
+
+      const beforeOpen = tokens[i - 1]?.text ?? "";
+
+      if (
+        beforeOpen === "const" ||
+        beforeOpen === "let" ||
+        beforeOpen === "var"
+      ) {
+        return { closeIndex: findMatchingClose(tokens, i), propPath };
+      }
+
+      if (beforeOpen === "(" || beforeOpen === ",") {
+        const closeIndex = findMatchingClose(tokens, i);
+        const afterClose = tokens[closeIndex + 1]?.text;
+
+        if (afterClose === ":" || afterClose === "=" || beforeOpen === "(") {
+          return { closeIndex, propPath };
+        }
+
+        paramCloseIndex = closeIndex;
+      }
+
+      if (beforeOpen === ":" && propPath !== null) {
+        const parentKey =
+          tokens[i - 2]?.kind === SyntaxKind.Identifier
+            ? tokens[i - 2]?.text
+            : undefined;
+
+        if (parentKey === undefined) {
+          propPath = null;
+        } else {
+          propPath.unshift(parentKey);
+        }
+      }
+
+      if (
+        beforeOpen === "," ||
+        beforeOpen === ":" ||
+        beforeOpen === "[" ||
+        beforeOpen === "{" ||
+        beforeOpen === "..."
+      ) {
+        continue;
+      }
+
+      return null;
+    }
+
+    if (
+      depth === 0 &&
+      (text === ";" ||
+        text === "=>" ||
+        text === "return" ||
+        text === "throw" ||
+        text === "const" ||
+        text === "let" ||
+        text === "var")
+    ) {
+      return null;
+    }
+  }
+
+  return null;
+};
+
+const inspectValueSlice = (
+  tokens: readonly ScannedToken[],
+  valueStart: number
+): string | null => {
+  const slice = sliceToDelimiter(tokens, valueStart, true);
+  const fnResult = inspectFunctionOrArrow(slice, 0);
+
+  return fnResult === undefined ? hasOsSignal(slice) : fnResult;
+};
+
+// eslint-disable-next-line eslint/complexity -- inspects variable, destructuring, function, parameter, and property binding shapes in one place.
+const inspectOsBinding = (
+  tokens: readonly ScannedToken[],
+  index: number
+): string | null => {
+  const prev = tokens[index - 1]?.text ?? "";
+  const next = tokens[index + 1]?.text ?? "";
+  const next2 = tokens[index + 2]?.text ?? "";
+
+  if (prev === "const" || prev === "let" || prev === "var") {
+    return inspectDeclaratorTail(tokens, index + 1, null);
+  }
+
+  if (prev === "function") {
+    const fnStart = skipAngleBrackets(tokens, index + 1);
+    const fnResult = inspectFunctionOrArrow(tokens, fnStart);
+
+    return fnResult ?? null;
+  }
+
+  if (MEMBER_BINDING_PREFIXES.has(prev)) {
+    if (next === ":" || next === "=" || (next === "?" && next2 === ":")) {
+      const valueStart = next === "?" ? index + 3 : index + 2;
+      const signal = inspectValueSlice(tokens, valueStart);
+
+      if (signal !== null) {
+        return signal;
+      }
+    }
+
+    if (
+      (prev === "{" || prev === "," || prev === ";") &&
+      (next === "(" || next === "<")
+    ) {
+      const fnResult = inspectFunctionOrArrow(tokens, index + 1);
+
+      return fnResult ?? null;
+    }
+  }
+
+  const destructured = findEnclosingDestructuringPattern(tokens, index);
+
+  if (destructured !== null) {
+    if (next === "=") {
+      const signal = inspectValueSlice(tokens, index + 2);
+
+      if (signal !== null) {
+        return signal;
+      }
+    }
+
+    return inspectDeclaratorTail(
+      tokens,
+      destructured.closeIndex + 1,
+      destructured.propPath
+    );
+  }
+
+  return null;
+};
+
+const osModuleAllowedRanges = (
+  file: string,
+  tokens: readonly ScannedToken[]
+): readonly [number, number][] => {
+  if (file !== "skills/dispatch/scripts/lib/platform.ts") {
+    return [];
+  }
+
+  const ranges: [number, number][] = [];
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = defined(tokens[i]);
+
+    if (
+      tok.text === "interface" &&
+      tokens[i + 1]?.text === "Orchestrator" &&
+      tokens[i + 2]?.text === "{"
+    ) {
+      ranges.push([i + 2, findMatchingClose(tokens, i + 2)]);
+    } else if (
+      tok.kind === SyntaxKind.Identifier &&
+      tok.text === "orchestratorFor" &&
+      tokens[i + 1]?.text === "="
+    ) {
+      let brace = i + 2;
+
+      while (brace < tokens.length && tokens[brace]?.text !== "{") {
+        brace += 1;
+      }
+
+      if (tokens[brace]?.text === "{") {
+        ranges.push([brace, findMatchingClose(tokens, brace)]);
+      }
+    }
+  }
+
+  return ranges;
+};
+
+const lineOf = (text: string, offset: number) =>
+  text.slice(0, offset).split("\n").length;
+
+const OS_OWNED_MODULES = new Set([
+  "skills/dispatch/scripts/lib/platform.ts",
+  "skills/dispatch/scripts/lib/node-fs-ext.ts",
+]);
+
+// eslint-disable-next-line eslint/complexity -- three-part OS-vs-harness identifier audit stays cohesive in one pass.
+const auditOsHarnessBoundary = (files: FileTable): string[] => {
+  const violations: string[] = [];
+
+  for (const { path: file, text } of files) {
+    if (!file.endsWith(".ts")) {
+      continue;
+    }
+
+    const tokens = scanTsTokens(text);
+
+    const allowedBareRanges = OS_OWNED_MODULES.has(file)
+      ? osModuleAllowedRanges(file, tokens)
+      : [];
+
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = defined(tokens[i]);
+
+      if (tok.kind !== SyntaxKind.Identifier) {
+        continue;
+      }
+
+      const prev = tokens[i - 1]?.text ?? "";
+      const prev2 = tokens[i - 2]?.text ?? "";
+
+      const isNodeBuiltin =
+        prev === "." &&
+        ((prev2 === "process" && tok.text === "platform") ||
+          (prev2 === "NodeJS" && tok.text === "Platform"));
+
+      if (isNodeBuiltin) {
+        continue;
+      }
+
+      if (RETIRED_OS_IDENTIFIERS.has(tok.text)) {
+        violations.push(
+          `${file}:${lineOf(text, tok.start)}: retired OS identifier ${tok.text}`
+        );
+        continue;
+      }
+
+      if (!/platform/iu.test(tok.text)) {
+        continue;
+      }
+
+      const osSignal = inspectOsBinding(tokens, i);
+
+      if (osSignal !== null) {
+        violations.push(
+          `${file}:${lineOf(text, tok.start)}: OS-bound platform identifier ${tok.text} (${osSignal})`
+        );
+      }
+
+      if (tok.text === "platform") {
+        if (
+          OS_OWNED_MODULES.has(file) &&
+          !allowedBareRanges.some(([from, to]) => i >= from && i <= to)
+        ) {
+          violations.push(
+            `${file}:${lineOf(text, tok.start)}: bare platform identifier in OS-owned module`
+          );
+        }
+      } else if (!ALLOWED_HARNESS_COMPOUNDS.has(tok.text)) {
+        violations.push(
+          `${file}:${lineOf(text, tok.start)}: unlisted compound platform identifier ${tok.text}`
+        );
+      }
+    }
+  }
+
+  return violations;
+};
+
+test("OS and harness platform identifiers stay disambiguated and retired providers paths stay absent", () => {
+  const tsFiles = ["skills/dispatch/scripts", "scripts", "tests"].flatMap(
+    (dir) =>
+      scanOverlay(path.join(OVERLAY_ROOT, dir))
+        .filter((entry) => entry.path.endsWith(".ts"))
+        .map((entry) => ({ path: `${dir}/${entry.path}`, text: entry.text }))
+  );
+
+  assert.deepEqual(auditOsHarnessBoundary(tsFiles), []);
+
+  for (const retiredPath of [
+    "skills/dispatch/scripts/providers",
+    "tests/unit/providers",
+    "skills/dispatch/references/providers.md",
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(OVERLAY_ROOT, retiredPath)),
+      false,
+      `retired path stays absent: ${retiredPath}`
+    );
+  }
+});
+
+test("OS-vs-harness identifier audit rejects retired OS names, OS-bound platform bindings, unlisted compounds and OS-module bare platform", () => {
+  const retired = auditOsHarnessBoundary([
+    {
+      path: "skills/dispatch/scripts/lib/example.ts",
+      text: [
+        "// Historical note mentioning PlatformEnv and currentPlatform is ignored.",
+        'const doc = "PlatformInput platformFacts osPlatformOf osPlatform";',
+        "const env: PlatformEnv = currentPlatform();",
+      ].join("\n"),
+    },
+  ]);
+
+  assert.equal(retired.length, 2, retired.join("\n"));
+  assert.ok(
+    retired.some((v) => v.includes("retired OS identifier PlatformEnv"))
+  );
+  assert.ok(
+    retired.some((v) => v.includes("retired OS identifier currentPlatform"))
+  );
+
+  const osBound = auditOsHarnessBoundary([
+    {
+      path: "tests/unit/example.test.ts",
+      text: [
+        "const platform = currentOs();",
+        "const f = (platform: OsEnv, ok: OsId) => ok;",
+        "interface Bad { platform?: NodeJS.Platform; }",
+        "const g = ({ platform = process.platform } = {}) => platform;",
+        'const p2 = { platform: env("win32", {}) };',
+        'const p3 = Object.getOwnPropertyDescriptor(process, "platform");',
+        'const platformDesc = Object.getOwnPropertyDescriptor(process, "platform");',
+        'const makePlatform = () => ({ os: "linux", argvLimit: 100, pathExt: [], bubblewrap: false });',
+        'const restorePlatform = () => { Object.defineProperty(process, "platform", p3); };',
+        "for (const platform of [currentOs()]) { void platform; }",
+        "for (const platform in currentOs()) { void platform; }",
+        'for (const [id, platform] of [["claude", env("win32")]]) { void id; void platform; }',
+        "const { platform } = currentOs();",
+        "const { platform }: { platform: OsEnv } = deps;",
+        "const { os: platform }: { os: OsEnv } = deps;",
+        "const [platform] = [currentOs()];",
+        "const h = (id: string, { platform }: { platform: OsEnv }) => [id, platform];",
+        "const { os: platform = currentOs() } = deps;",
+        "const [platform = currentOs()] = deps;",
+        "const f2 = ({ os: platform = currentOs() }) => platform;",
+        "const f3 = ([platform = currentOs()] = deps) => platform;",
+        "for (const { os: platform = currentOs() } of items) { void platform; }",
+        "const { nested: { platform } }: { nested: { platform: OsEnv } } = deps;",
+      ].join("\n"),
+    },
+  ]);
+
+  for (const expected of [
+    "OS-bound platform identifier platform (currentOs)",
+    "OS-bound platform identifier platform (OsEnv)",
+    "OS-bound platform identifier platform (NodeJS.Platform)",
+    "OS-bound platform identifier platform (process.platform)",
+    'OS-bound platform identifier platform (env("win32"))',
+    'OS-bound platform identifier platformDesc (process,"platform")',
+    "OS-bound platform identifier makePlatform (argvLimit)",
+    'OS-bound platform identifier restorePlatform (process,"platform")',
+    ":10: OS-bound platform identifier platform (currentOs)",
+    ":11: OS-bound platform identifier platform (currentOs)",
+    ':12: OS-bound platform identifier platform (env("win32"))',
+    ":13: OS-bound platform identifier platform (currentOs)",
+    ":14: OS-bound platform identifier platform (OsEnv)",
+    ":15: OS-bound platform identifier platform (OsEnv)",
+    ":16: OS-bound platform identifier platform (currentOs)",
+    ":17: OS-bound platform identifier platform (OsEnv)",
+    ":18: OS-bound platform identifier platform (currentOs)",
+    ":19: OS-bound platform identifier platform (currentOs)",
+    ":20: OS-bound platform identifier platform (currentOs)",
+    ":21: OS-bound platform identifier platform (currentOs)",
+    ":22: OS-bound platform identifier platform (currentOs)",
+    ":23: OS-bound platform identifier platform (OsEnv)",
+  ]) {
+    assert.ok(
+      osBound.some((v) => v.includes(expected)),
+      `missing violation "${expected}" in:\n${osBound.join("\n")}`
+    );
+  }
+
+  const permitted = auditOsHarnessBoundary([
+    {
+      path: "skills/dispatch/scripts/platforms/example.ts",
+      text: [
+        "const env: OsEnv = currentOs();",
+        'const os: OsId = "linux";',
+        "const hostOs: NodeJS.Platform = process.platform;",
+        'const row = { platform: "claude", osEnv: currentOs() };',
+        "const { platform } = physical;",
+        'const { platform = "claude" } = deps;',
+        "const { nested: { platform, osEnv } }: { nested: { platform: PlatformId; osEnv: OsEnv } } = deps;",
+        'for (const platform of ["claude", "codex"]) { void platform; }',
+        "const keep = ({ platform, osEnv }: { platform: PlatformId; osEnv: OsEnv }) => [platform, osEnv];",
+        "export const probePlatforms = () => { const osEnv = currentOs(); return [osEnv]; };",
+      ].join("\n"),
+    },
+    {
+      path: "skills/dispatch/scripts/lib/platform.ts",
+      text: [
+        "export interface Orchestrator { platform: PlatformKey; }",
+        "export const currentOs = () => process.platform;",
+        "export const orchestratorFor = (host: PlatformKey) => { return { platform: host }; };",
+      ].join("\n"),
+    },
+  ]);
+
+  assert.deepEqual(permitted, []);
+
+  const part3 = auditOsHarnessBoundary([
+    {
+      path: "scripts/example.ts",
+      text: "const customPlatformHelper = 1;",
+    },
+    {
+      path: "skills/dispatch/scripts/lib/platform.ts",
+      text: 'const toOs = (platform: string) => platform === "win32";',
+    },
+    {
+      path: "skills/dispatch/scripts/lib/node-fs-ext.ts",
+      text: 'export const renameRetrying = ({ platform = "win32" }) => platform;',
+    },
+  ]);
+
+  assert.ok(
+    part3.some((v) =>
+      v.includes("unlisted compound platform identifier customPlatformHelper")
+    ),
+    part3.join("\n")
+  );
+  assert.ok(
+    part3.some(
+      (v) =>
+        v.includes("lib/platform.ts") &&
+        v.includes("bare platform identifier in OS-owned module")
+    ),
+    part3.join("\n")
+  );
+  assert.ok(
+    part3.some(
+      (v) =>
+        v.includes("lib/node-fs-ext.ts") &&
+        v.includes("bare platform identifier in OS-owned module")
+    ),
+    part3.join("\n")
+  );
 });

@@ -1540,7 +1540,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
             !attempt ||
             !logical ||
             !physical ||
-            physical.provider !== slot.provider ||
+            physical.platform !== slot.platform ||
             (physical !== logical &&
               (physical !== saved.roster.find((entry) => entry.reserve) ||
                 readOptional(

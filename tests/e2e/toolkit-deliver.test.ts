@@ -2399,7 +2399,7 @@ const coverageRound = (r: Repo, input: RoundInput) => {
     },
     roster: input.roster.map((slot) => ({
       slot,
-      provider: "codex",
+      platform: "codex",
       index: 0,
       reserve: false,
     })),

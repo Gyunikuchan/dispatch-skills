@@ -10,7 +10,7 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../skills/dispatch/scripts/lib/integrity.ts";
-import { normalizeProvider } from "../../skills/dispatch/scripts/policy/roster.ts";
+import { normalizePlatform } from "../../skills/dispatch/scripts/policy/roster.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -149,7 +149,7 @@ const tryReadJson = (file: string) => {
 
 const tryNormalize = (host: string) => {
   try {
-    return normalizeProvider(host);
+    return normalizePlatform(host);
   } catch {
     return null;
   }
@@ -184,7 +184,7 @@ export const fixture = async (bound = true, confirmed = true) => {
   const lines: string[] = [];
 
   const launches: {
-    provider: Parameters<CliDeps["delegate"]>[0];
+    platform: Parameters<CliDeps["delegate"]>[0];
     request: Parameters<CliDeps["delegate"]>[1];
     mode: Parameters<CliDeps["delegate"]>[2];
   }[] = [];
@@ -331,8 +331,8 @@ export const fixture = async (bound = true, confirmed = true) => {
     await confirm();
   }
 
-  f.deps.delegate = async (provider, request, mode) => {
-    f.launches.push({ provider, request, mode });
+  f.deps.delegate = async (platform, request, mode) => {
+    f.launches.push({ platform, request, mode });
 
     return await Promise.resolve({
       outcome: { status: "ok", text: report(), resume: null, sessionId: null },
@@ -349,7 +349,7 @@ export const fixture = async (bound = true, confirmed = true) => {
         ?.platform;
 
       if (isString(platform) && platform !== "") {
-        return normalizeProvider(platform);
+        return normalizePlatform(platform);
       }
 
       const manifest: JsonValue | null = tryReadJson(
@@ -381,7 +381,7 @@ export const fixture = async (bound = true, confirmed = true) => {
 
         const present = new Set(
           Object.keys(delegates ?? {}).map((delegateName) =>
-            normalizeProvider(delegateName)
+            normalizePlatform(delegateName)
           )
         );
 

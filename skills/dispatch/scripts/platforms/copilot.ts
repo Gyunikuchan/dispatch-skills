@@ -12,21 +12,21 @@ import {
 import { sessionUsageReader } from "./session-usage.ts";
 import type {
   LaunchRequest,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
   ProcessResult,
-  ProviderSpec,
 } from "./types.ts";
 
 const AUTH =
   /(?<rg1>no authentication|can be authenticated|oauth token|personal access token|gh auth login|subscription required|not subscribed|active github copilot subscription)/iu;
 
-const join = (env: PlatformEnv, ...parts: string[]) =>
+const join = (env: OsEnv, ...parts: string[]) =>
   parts.join(env.os === "win32" ? "\\" : "/");
 
 const hasText = (value: string | null | undefined): value is string =>
   value !== undefined && value !== null && value !== "";
 
-const copilotDesktopCandidates = (env: PlatformEnv) => {
+const copilotDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
     return ["/Applications/GitHub Copilot.app/Contents/Resources/copilot"];
   }
@@ -68,7 +68,7 @@ const classify = (text: string, checkSandbox = true) => {
   return classifyFailure(text);
 };
 
-export const copilot: ProviderSpec = {
+export const copilot: PlatformSpec = {
   id: "copilot",
   invocationAttribution: { measured: "measured-only" },
   sessionUsageFromAttempt: true,

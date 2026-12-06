@@ -454,7 +454,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
       roster: [
         {
           slot: "claude[0]",
-          provider: "claude",
+          platform: "claude",
           index: 0,
           reserve: false,
           native: false,
@@ -619,7 +619,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
       ...reply,
       responder: {
         slot: "agy[0]",
-        provider: "agy",
+        platform: "agy",
         model: null,
         native: false,
       },
@@ -632,7 +632,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
       replyRationale: " ",
       responder: {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: null,
         native: false,
       },
@@ -663,7 +663,7 @@ test("pending MUST rejection prevents report completion until attributed agreeme
       ...reply,
       responder: {
         slot: "claude[0]",
-        provider: "claude",
+        platform: "claude",
         model: null,
         native: false,
       },

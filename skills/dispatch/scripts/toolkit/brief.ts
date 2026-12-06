@@ -7,10 +7,10 @@ import {
   resolveWriteConcurrency,
   validateConfig,
 } from "../lib/config.ts";
-import { launchLine, osPlatformOf, summaryLaunch } from "../lib/platform.ts";
+import { hostOsOf, launchLine, summaryLaunch } from "../lib/platform.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
-  normalizeProvider,
+  normalizePlatform,
   resolveLevel,
   resolveSubagent,
 } from "../policy/roster.ts";
@@ -136,7 +136,7 @@ const writerLaunchValues = (
       return { model: null, effort: null, launchAs: null };
     }
 
-    const normalized = normalizeProvider(host);
+    const normalized = normalizePlatform(host);
     const { config } = loadConfig(skillRoot);
 
     if (validateConfig(config).length) {
@@ -150,7 +150,7 @@ const writerLaunchValues = (
       codingTable === undefined
         ? undefined
         : Object.keys(codingTable).find(
-            (candidate) => normalizeProvider(candidate) === normalized
+            (candidate) => normalizePlatform(candidate) === normalized
           );
 
     const entry =
@@ -270,8 +270,8 @@ const safeCapturePath = (value: string) => {
   return true;
 };
 
-const quoteCapturePath = (osPlatform: NodeJS.Platform, value: string) =>
-  osPlatform === "win32" ? `"${value}"` : `'${value}'`;
+const quoteCapturePath = (hostOs: NodeJS.Platform, value: string) =>
+  hostOs === "win32" ? `"${value}"` : `'${value}'`;
 
 // oxlint-disable-next-line eslint/complexity -- red-capture branches per criterion eligibility, unsafe test path, and placeholder expansion.
 const renderRedCapture = (
@@ -279,7 +279,7 @@ const renderRedCapture = (
   task: string,
   worktree: string,
   redLogDir: string,
-  osPlatform: NodeJS.Platform
+  hostOs: NodeJS.Platform
 ) => {
   const lines: string[] = [];
   const capturePath = path.join(redLogDir, "capture.cjs");
@@ -320,7 +320,7 @@ const renderRedCapture = (
 
     const command = criterion.red.replaceAll(
       "{files}",
-      testFiles.map((file) => quoteCapturePath(osPlatform, file)).join(" ")
+      testFiles.map((file) => quoteCapturePath(hostOs, file)).join(" ")
     );
 
     if (!written) {
@@ -344,7 +344,7 @@ const renderRedCapture = (
     ).toString("base64url");
 
     const shellPath =
-      osPlatform === "win32" && /^[A-Za-z]:/u.test(capturePath)
+      hostOs === "win32" && /^[A-Za-z]:/u.test(capturePath)
         ? capturePath.slice(2)
         : capturePath;
 
@@ -352,7 +352,7 @@ const renderRedCapture = (
 
     for (const character of shellPath) {
       if (
-        !(osPlatform === "win32" && character === "\\") &&
+        !(hostOs === "win32" && character === "\\") &&
         CAPTURE_SHELL_META.has(character)
       ) {
         shellMeta = true;
@@ -367,7 +367,7 @@ const renderRedCapture = (
       !shellMeta;
 
     const wrapper = safe
-      ? `node ${quoteCapturePath(osPlatform, capturePath)} ${data}`
+      ? `node ${quoteCapturePath(hostOs, capturePath)} ${data}`
       : `node -e "eval(Buffer.from(process.argv[1],'base64url').toString())" ${
           bootstrap
         } ${data}`;
@@ -388,7 +388,7 @@ const delegationFor = (ctx: HandlerContext, role: DelegationRole) => {
     skillRoot: ctx.deps.skillRoot,
     role,
     platform,
-    osPlatform: osPlatformOf(ctx.deps),
+    hostOs: hostOsOf(ctx.deps),
     diagnostics: diagnosticsOn(ctx.deps.skillRoot),
     utility: entry
       ? { launchAs: launchLine(entry.models, entry.effort) }
@@ -711,7 +711,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
       task,
       worktree,
       redLogDir,
-      osPlatformOf(ctx.deps)
+      hostOsOf(ctx.deps)
     ),
     contracts: present(
       checks(parsed.plan).find((check) => check.criterion === "contract"),
@@ -1174,7 +1174,7 @@ const planLanes = (
   return { lanes, waves: laneWaves(lanes, limit), warnings };
 };
 
-/** Tool-derived paths render with `/` so the brief reads the same on every platform. */
+/** Tool-derived paths render with `/` so the brief reads the same on every OS. */
 const forwardSlash = (value: string) => value.split(path.sep).join("/");
 
 // SECTION: Cycle value and brief record

@@ -1,8 +1,8 @@
 import nodeFs from "node:fs";
 // Executable discovery (spec §6.3): expand each mode's candidates (`*` segments via
-// the fs table, bare names via PATH/PATHEXT), probe executability, cache provider × mode per invocation.
+// the fs table, bare names via PATH/PATHEXT), probe executability, cache platform × mode per invocation.
 
-import type { ModeId, PlatformEnv, ProviderId, ProviderSpec } from "./types.ts";
+import type { ModeId, OsEnv, PlatformId, PlatformSpec } from "./types.ts";
 
 export interface DiscoveryFs {
   /** Directory entry names; [] when missing. */
@@ -17,11 +17,11 @@ type Resolution =
   | { status: "missing"; path: null }
   | { status: "unlaunchable"; path: string };
 
-type DoctorRow = { provider: ProviderId; mode: ModeId } & Resolution;
+type DoctorRow = { platform: PlatformId; mode: ModeId } & Resolution;
 
 const isAbsolute = (file: string) => /^(?:[a-zA-Z]:[/\\]|[/\\])/u.test(file);
 
-const sep = (env: PlatformEnv) => (env.os === "win32" ? "\\" : "/");
+const sep = (env: OsEnv) => (env.os === "win32" ? "\\" : "/");
 
 const globMatch = (pattern: string, name: string) => {
   const source = pattern
@@ -59,7 +59,7 @@ export const expandCandidate = (candidate: string, fs: DiscoveryFs) => {
 };
 
 /** A bare name resolves through PATH (and PATHEXT on Windows when it has no extension). */
-const onPath = (name: string, env: PlatformEnv) => {
+const onPath = (name: string, env: OsEnv) => {
   const exts =
     env.os === "win32" && !/\.[a-z0-9]+$/iu.test(name)
       ? env.pathExt.map((ext) => ext.toLowerCase())
@@ -71,15 +71,15 @@ const onPath = (name: string, env: PlatformEnv) => {
 };
 
 export interface Discovery {
-  resolve: (provider: ProviderId, mode: ModeId) => Resolution;
+  resolve: (platform: PlatformId, mode: ModeId) => Resolution;
   doctor: () => DoctorRow[];
   /** Probes performed so far (each candidate path at most once per invocation). */
   readonly probes: number;
 }
 
 export const createDiscovery = (
-  specs: Readonly<Record<ProviderId, ProviderSpec>>,
-  env: PlatformEnv,
+  specs: Readonly<Record<PlatformId, PlatformSpec>>,
+  env: OsEnv,
   fs: DiscoveryFs
 ) => {
   const cache = new Map<string, Resolution>();
@@ -108,15 +108,15 @@ export const createDiscovery = (
     return state;
   };
 
-  const resolve = (provider: ProviderId, mode: ModeId) => {
-    const key = `${provider}:${mode}`;
+  const resolve = (platform: PlatformId, mode: ModeId) => {
+    const key = `${platform}:${mode}`;
     const hit = cache.get(key);
 
     if (hit) {
       return hit;
     }
 
-    const spec = specs[provider].modes.find((entry) => entry.id === mode);
+    const spec = specs[platform].modes.find((entry) => entry.id === mode);
     let unlaunchable: string | null = null;
     let found: Resolution | null = null;
 
@@ -158,12 +158,12 @@ export const createDiscovery = (
     resolve,
     doctor: () =>
       Object.keys(specs)
-        .filter((key): key is ProviderId => Object.hasOwn(specs, key))
-        .flatMap((provider) =>
-          specs[provider].modes.map((mode) => ({
-            provider,
+        .filter((key): key is PlatformId => Object.hasOwn(specs, key))
+        .flatMap((platform) =>
+          specs[platform].modes.map((mode) => ({
+            platform,
             mode: mode.id,
-            ...resolve(provider, mode.id),
+            ...resolve(platform, mode.id),
           }))
         ),
     get probes() {
@@ -173,10 +173,10 @@ export const createDiscovery = (
 };
 
 export const createNodeDiscovery = (
-  specs: Readonly<Record<ProviderId, ProviderSpec>>,
-  platform: PlatformEnv
+  specs: Readonly<Record<PlatformId, PlatformSpec>>,
+  osEnv: OsEnv
 ) =>
-  createDiscovery(specs, platform, {
+  createDiscovery(specs, osEnv, {
     list(dir) {
       try {
         return nodeFs.readdirSync(dir);
@@ -193,7 +193,7 @@ export const createNodeDiscovery = (
           return false;
         }
 
-        if (platform.os === "win32") {
+        if (osEnv.os === "win32") {
           return true;
         }
 

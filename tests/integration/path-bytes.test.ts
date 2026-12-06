@@ -182,7 +182,7 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
   assert.deepEqual(validatePathLinks(readFile), []);
   const { guide } = MANIFEST.verify;
   const skill = "SKILL.md";
-  const badAnchorSource = "references/providers.md";
+  const badAnchorSource = "references/platforms.md";
   const originalAnchor = "## Native slots";
   assert.ok(readFile(badAnchorSource).includes(originalAnchor));
   const guideText = readFile(guide);
@@ -212,7 +212,7 @@ test("path link validation reports missing, stale and bad-anchor destinations fo
 
   for (const [source, stale, badAnchor] of [
     [guide, staleGuide, "SKILL.md#routing"],
-    [skill, staleSkill, "references/providers.md#native-slots"],
+    [skill, staleSkill, "references/platforms.md#native-slots"],
   ] as const) {
     assert.ok(
       errors.includes(`${source}: undeclared link ${missing}`),
@@ -1349,7 +1349,7 @@ test("report prints the fixture identity, per-verb reading and every pack row on
     header,
     /^Fixture: host claude · level medium · fixed config · /u
   );
-  assert.ok(header.endsWith(" · platform win32 (delegation render)"));
+  assert.ok(header.endsWith(" · os win32 (delegation render)"));
   assert.ok(out.stdout.startsWith(`${header}\n`));
 
   const order = [

@@ -2,24 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { HostUsageFs } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { agy } from "../../../skills/dispatch/scripts/providers/agy.ts";
-import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
-import { codex } from "../../../skills/dispatch/scripts/providers/codex.ts";
-import { copilot } from "../../../skills/dispatch/scripts/providers/copilot.ts";
-import { opencode } from "../../../skills/dispatch/scripts/providers/opencode.ts";
+import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
+import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
+import { codex } from "../../../skills/dispatch/scripts/platforms/codex.ts";
+import { copilot } from "../../../skills/dispatch/scripts/platforms/copilot.ts";
+import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   CONTINUE_PROMPT,
   IDLE_TIMEOUT_MS,
   runDelegate,
-} from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
+} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   Launch,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
   ProcessResult,
-  ProviderSpec,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 
 const defaultFiles = () => ({
   "/r/p.md": "Review it",
@@ -84,7 +84,7 @@ function memUsageFs(
   };
 }
 
-const posix: PlatformEnv = {
+const posix: OsEnv = {
   os: "linux",
   arch: "x64",
   wsl: false,
@@ -187,7 +187,7 @@ const manualClock = () => {
 };
 
 const harness = (
-  platform: PlatformEnv,
+  osEnv: OsEnv,
   files: Record<string, string> = defaultFiles()
 ) => {
   const launches: Launch[] = [];
@@ -230,7 +230,7 @@ const harness = (
     clock,
     fs,
     usageFs: memUsageFs({}),
-    platform,
+    osEnv,
     binary: "claude",
     nonce: () => "N0NCE",
     env: {
@@ -620,7 +620,7 @@ test("wrap-up stop: a stall-resumed Antigravity run is never stopped for wrap-up
   const h = harness(posix);
   let calls = 0;
 
-  const spec: ProviderSpec = {
+  const spec: PlatformSpec = {
     ...agy,
     attemptSession: () => ((calls += 1) === 1 ? "conv-stall-1" : null),
     parse: (out: ProcessResult) =>
@@ -846,7 +846,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
   for (const reachesDeadline of [false, true]) {
     const h = harness(posix);
 
-    const spec: ProviderSpec = {
+    const spec: PlatformSpec = {
       ...claude,
       parse: (out: ProcessResult, r: { resume?: string | null }) =>
         r.resume !== undefined && r.resume !== null && r.resume !== ""
@@ -924,7 +924,7 @@ test("wrap-up fallback failures return timeout with the partial path", async () 
 
   const argvBoom = harness(posix);
 
-  const argvSpec: ProviderSpec = {
+  const argvSpec: PlatformSpec = {
     ...claude,
     parse: () => ({
       status: "fail" as const,

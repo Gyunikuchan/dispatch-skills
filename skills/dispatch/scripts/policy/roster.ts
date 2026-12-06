@@ -12,11 +12,11 @@ export const LEVELS: readonly Level[] = [
   "max",
 ];
 
-interface ProviderAliases {
+interface PlatformAliases {
   readonly [alias: string]: string | undefined;
 }
 
-const PROVIDER_ALIASES: ProviderAliases = {
+const PLATFORM_ALIASES: PlatformAliases = {
   opencode: "opencode",
   agy: "agy",
   antigravity: "agy",
@@ -29,15 +29,15 @@ const PROVIDER_ALIASES: ProviderAliases = {
   "openai-codex": "codex",
 };
 
-const SANDBOX_PROVIDERS: ReadonlySet<string> = new Set([
+const SANDBOX_PLATFORMS: ReadonlySet<string> = new Set([
   "claude",
   "copilot",
   "opencode",
   "codex",
 ]);
 
-export const normalizeProvider = (key: string) =>
-  PROVIDER_ALIASES[key.toLowerCase()] ?? key;
+export const normalizePlatform = (key: string) =>
+  PLATFORM_ALIASES[key.toLowerCase()] ?? key;
 
 // SECTION: Sparse level maps
 
@@ -101,7 +101,7 @@ export const resolveUtility = (utility: Record<string, UtilityEntry>) =>
       typeof entry["context-limit"] === "number"
         ? [
             [
-              normalizeProvider(key),
+              normalizePlatform(key),
               {
                 ...resolveSubagent(entry),
                 contextLimit: entry["context-limit"],
@@ -115,7 +115,7 @@ export const resolveUtility = (utility: Record<string, UtilityEntry>) =>
 // SECTION: Pins
 
 export type Pins =
-  | { kind: "providers"; keys: readonly string[] }
+  | { kind: "platforms"; keys: readonly string[] }
   | { kind: "count"; count: number }
   | { kind: "all" };
 
@@ -159,8 +159,8 @@ export const parsePins: (text: string) => Pins = (text) => {
   }
 
   return {
-    kind: "providers",
-    keys: [...new Set(items.map(normalizeProvider))],
+    kind: "platforms",
+    keys: [...new Set(items.map(normalizePlatform))],
   };
 };
 
@@ -200,9 +200,9 @@ export interface RosterInput {
   pins?: Pins | null;
   overrides?: Overrides;
   orchestrator: Orchestrator | null;
-  /** Unpinned selection keeps only live providers; absent means every provider is live. */
+  /** Unpinned selection keeps only live platforms; absent means every platform is live. */
   liveness?: Readonly<Record<string, boolean>>;
-  /** Unpinned selection drops a sandboxed provider marked false; absent means every provider is supported. */
+  /** Unpinned selection drops a sandboxed platform marked false; absent means every platform is supported. */
   sandboxSupported?: Readonly<Record<string, boolean>>;
 }
 
@@ -214,7 +214,7 @@ export interface Underfill {
   sandboxUnsupported?: string[];
 }
 
-/** `underfill` is present when native-only providers were excluded, sandbox-unsupported providers were dropped or breadth fell short of a numeric configuration. */
+/** `underfill` is present when native-only platforms were excluded, sandbox-unsupported platforms were dropped or breadth fell short of a numeric configuration. */
 export interface Roster {
   rounds: number;
   targets: readonly RosterSlot[];
@@ -226,17 +226,17 @@ type Candidate = Omit<RosterSlot, "slot" | "index" | "reserve">;
 
 const candidates = (input: RosterInput) => {
   const only = input.policy?.only
-    ? new Set(input.policy.only.map(normalizeProvider))
+    ? new Set(input.policy.only.map(normalizePlatform))
     : null;
 
   return Object.entries(input.reasoning).flatMap(([key, delegate]) => {
-    const provider = normalizeProvider(key);
+    const platform = normalizePlatform(key);
 
-    if (only && !only.has(provider)) {
+    if (only && !only.has(platform)) {
       return [];
     }
 
-    const sandbox = SANDBOX_PROVIDERS.has(provider)
+    const sandbox = SANDBOX_PLATFORMS.has(platform)
       ? (delegate.sandbox ?? true)
       : undefined;
 
@@ -244,7 +244,7 @@ const candidates = (input: RosterInput) => {
       const entry = resolveLevel(map, input.level) ?? {};
 
       const candidate: Candidate = {
-        provider,
+        platform,
         native: delegate.nativeSubagentsOnly === true,
       };
 
@@ -274,7 +274,7 @@ const demote = (
     return [...list];
   }
 
-  const own = (item: Candidate) => item.provider === orchestrator.platform;
+  const own = (item: Candidate) => item.platform === orchestrator.platform;
 
   return [...list.filter((item) => !own(item)), ...list.filter(own)];
 };
@@ -291,11 +291,11 @@ const collapse = (
   const seen = new Set<string>();
 
   return list.flatMap((item) => {
-    if (seen.has(item.provider)) {
+    if (seen.has(item.platform)) {
       return [];
     }
 
-    seen.add(item.provider);
+    seen.add(item.platform);
     const next: Candidate = { ...item };
 
     if (overrides.model !== undefined) {
@@ -310,7 +310,7 @@ const collapse = (
   });
 };
 
-/** Positional identity `${provider}[${index}]`, counted per provider across targets then reserves. */
+/** Positional identity `${platform}[${index}]`, counted per platform across targets then reserves. */
 const identify = (
   targets: readonly Candidate[],
   reserves: readonly Candidate[]
@@ -318,9 +318,9 @@ const identify = (
   const counters = new Map<string, number>();
 
   const slot = (reserve: boolean) => (item: Candidate) => {
-    const index = counters.get(item.provider) ?? 0;
-    counters.set(item.provider, index + 1);
-    const id: SlotId = `${item.provider}[${index}]`;
+    const index = counters.get(item.platform) ?? 0;
+    counters.set(item.platform, index + 1);
+    const id: SlotId = `${item.platform}[${index}]`;
 
     return { ...item, slot: id, index, reserve };
   };
@@ -329,7 +329,7 @@ const identify = (
 };
 
 export const nativeFirstRoute = (
-  provider: string,
+  platform: string,
   reasoning: Readonly<Record<string, ReasoningEntry>>,
   orchestrator: Orchestrator | null
 ) => {
@@ -337,14 +337,14 @@ export const nativeFirstRoute = (
     return false;
   }
 
-  const host = normalizeProvider(orchestrator.platform);
+  const host = normalizePlatform(orchestrator.platform);
 
-  if (normalizeProvider(provider) !== host) {
+  if (normalizePlatform(platform) !== host) {
     return false;
   }
 
   const delegate = Object.entries(reasoning).find(
-    ([key]) => normalizeProvider(key) === host
+    ([key]) => normalizePlatform(key) === host
   )?.[1];
 
   if (delegate?.nativeSubagentsOnly === true) {
@@ -377,25 +377,25 @@ const isLive = (
   item: Candidate,
   explicit: boolean,
   liveness: RosterInput["liveness"],
-  hostProvider: string | null
+  hostPlatform: string | null
 ) =>
   explicit ||
   liveness === undefined ||
-  liveness[item.provider] === true ||
+  liveness[item.platform] === true ||
   item.native ||
-  item.provider === hostProvider;
+  item.platform === hostPlatform;
 
 const isBlocked = (
   item: Candidate,
   explicit: boolean,
-  hostProvider: string | null,
+  hostPlatform: string | null,
   sandboxSupported: RosterInput["sandboxSupported"]
 ) =>
   !explicit &&
   !item.native &&
-  item.provider !== hostProvider &&
+  item.platform !== hostPlatform &&
   item.sandbox === true &&
-  sandboxSupported?.[item.provider] === false;
+  sandboxSupported?.[item.platform] === false;
 
 const underfillFor = (
   host: string | null,
@@ -429,7 +429,7 @@ export const resolveRoster = (input: RosterInput) => {
   const orchestrator = input.orchestrator
     ? {
         ...input.orchestrator,
-        platform: normalizeProvider(input.orchestrator.platform),
+        platform: normalizePlatform(input.orchestrator.platform),
       }
     : null;
 
@@ -437,12 +437,12 @@ export const resolveRoster = (input: RosterInput) => {
   const all = candidates(input);
 
   const usable = all.filter(
-    (item) => !item.native || item.provider === orchestrator?.platform
+    (item) => !item.native || item.platform === orchestrator?.platform
   );
 
-  if (pins?.kind === "providers") {
+  if (pins?.kind === "platforms") {
     const unknown = pins.keys.filter(
-      (key) => !usable.some((item) => item.provider === key)
+      (key) => !usable.some((item) => item.platform === key)
     );
 
     if (unknown.length > 0) {
@@ -450,7 +450,7 @@ export const resolveRoster = (input: RosterInput) => {
     }
 
     const pinned = pins.keys.flatMap((key) =>
-      usable.filter((item) => item.provider === key)
+      usable.filter((item) => item.platform === key)
     );
 
     const [targets = []] = identify(collapse(pinned, input.overrides), []);
@@ -459,14 +459,14 @@ export const resolveRoster = (input: RosterInput) => {
   }
 
   const explicit = pins !== null;
-  const hostProvider = orchestrator?.platform ?? null;
+  const hostPlatform = orchestrator?.platform ?? null;
 
   const live = usable.filter((item) =>
-    isLive(item, explicit, input.liveness, hostProvider)
+    isLive(item, explicit, input.liveness, hostPlatform)
   );
 
   const blocked = (item: Candidate) =>
-    isBlocked(item, explicit, hostProvider, input.sandboxSupported);
+    isBlocked(item, explicit, hostPlatform, input.sandboxSupported);
 
   const ordered = collapse(
     demote(
@@ -488,16 +488,16 @@ export const resolveRoster = (input: RosterInput) => {
     ...new Set(
       all
         .filter(
-          (item) => item.native && item.provider !== orchestrator?.platform
+          (item) => item.native && item.platform !== orchestrator?.platform
         )
-        .map((item) => item.provider)
+        .map((item) => item.platform)
     ),
   ];
 
   const short = wanted !== "all" && count < wanted;
 
   const sandboxUnsupported = [
-    ...new Set(live.filter(blocked).map((item) => item.provider)),
+    ...new Set(live.filter(blocked).map((item) => item.platform)),
   ];
 
   const underfill = underfillFor(

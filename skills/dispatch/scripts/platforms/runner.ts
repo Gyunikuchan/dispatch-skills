@@ -36,12 +36,12 @@ import type {
   LifecycleStep,
   LaunchRequest,
   ModeId,
-  PlatformEnv,
+  OsEnv,
+  PlatformSpec,
   Prelaunch,
   PreparePorts,
   ProcessPort,
   ProcessResult,
-  ProviderSpec,
   RunOutcome,
   UsageBaseline,
 } from "./types.ts";
@@ -50,7 +50,7 @@ const hasText = (value: string | null | undefined): value is string =>
   value !== undefined && value !== null && value !== "";
 
 const invocationAttribution = (
-  spec: ProviderSpec,
+  spec: PlatformSpec,
   model: string | null,
   effort: string | null,
   configuredEffort: string | null,
@@ -101,7 +101,7 @@ const recordInvocation = (
 
 /* oxlint-disable eslint/complexity -- attempt loop enumerates every prepare, launch, resume, and coverage branch; refactor deferred. */
 const runAttempts = async (
-  spec: ProviderSpec,
+  spec: PlatformSpec,
   req: DelegateRequest,
   mode: ModeId,
   ports: RunnerPorts,
@@ -123,7 +123,7 @@ const runAttempts = async (
     );
 
     recordInvocation(invocations, req, {
-      provider: spec.id,
+      platform: spec.id,
       ...attribution,
       mode,
       launched: false,
@@ -146,7 +146,7 @@ const runAttempts = async (
 
   const sandbox = req.sandbox && spec.sandbox !== undefined;
 
-  if (sandboxBlocked(spec, req.sandbox, ports.platform)) {
+  if (sandboxBlocked(spec, req.sandbox, ports.osEnv)) {
     return unlaunched(
       failOutcome(
         "sandbox-unsupported",
@@ -204,7 +204,7 @@ const runAttempts = async (
     prompt: guarded,
     briefFile: null,
     schemaText,
-    platform: ports.platform,
+    osEnv: ports.osEnv,
   };
 
   // The initial launch prefers the per-slot stable file; any failure there falls back to `req.briefPath`.
@@ -240,7 +240,7 @@ const runAttempts = async (
       spec.argv({ ...launch, prompt: "" }, mode).argv.join(" ")
     );
 
-    if (!mustSpill(prompt, ports.platform, ports.binary, reserved)) {
+    if (!mustSpill(prompt, ports.osEnv, ports.binary, reserved)) {
       return { ...launch, prompt, briefFile: null };
     }
 
@@ -392,14 +392,14 @@ const runAttempts = async (
     const endMs = ports.clock.now();
     const coverage: CoverageReason[] = [];
     let usage: DiagnosticUsage | undefined;
-    let read: ReturnType<NonNullable<ProviderSpec["sessionUsage"]>> | undefined;
+    let read: ReturnType<NonNullable<PlatformSpec["sessionUsage"]>> | undefined;
 
     // An empty window cannot hold a record, so the read is skipped as unusable.
     if (endMs > open.startMs) {
       try {
         read = spec.sessionUsage?.("", {
           mode,
-          platform: ports.platform,
+          osEnv: ports.osEnv,
           env: ports.env,
           launchStartMs: open.startMs,
           launchEndMs: endMs,
@@ -436,7 +436,7 @@ const runAttempts = async (
 
     notifyObserver(() => {
       req.onInvocation?.({
-        provider: spec.id,
+        platform: spec.id,
         ...invocationAttribution(
           spec,
           track.model,
@@ -738,7 +738,7 @@ const runAttempts = async (
         try {
           stdoutUsage = spec.usage?.(result.stdout, {
             mode,
-            platform: ports.platform,
+            osEnv: ports.osEnv,
             env: ports.env,
             launchStartMs,
             launchEndMs,
@@ -750,7 +750,7 @@ const runAttempts = async (
         }
 
         const stdoutCounters = baseCounters(stdoutUsage);
-        let sessionRead: ReturnType<NonNullable<ProviderSpec["sessionUsage"]>>;
+        let sessionRead: ReturnType<NonNullable<PlatformSpec["sessionUsage"]>>;
 
         if (req.collectUsage === true && spec.sessionUsage) {
           try {
@@ -758,7 +758,7 @@ const runAttempts = async (
               ? { complete: false }
               : spec.sessionUsage(result.stdout, {
                   mode,
-                  platform: ports.platform,
+                  osEnv: ports.osEnv,
                   env: ports.env,
                   launchStartMs,
                   launchEndMs,
@@ -888,7 +888,7 @@ const runAttempts = async (
       }
     } catch {
       usage = undefined;
-      /* A usage parse failure cannot change provider results. */
+      /* A usage parse failure cannot change platform results. */
       baseline = "none";
     }
 
@@ -913,7 +913,7 @@ const runAttempts = async (
     );
 
     recordInvocation(invocations, req, {
-      provider: spec.id,
+      platform: spec.id,
       ...attribution,
       mode,
       launched: true,
@@ -1115,7 +1115,7 @@ const runAttempts = async (
 
 /** Parse, then the runner-owned classes: sandbox inactive, timeout, output cap. Partial output stays at `stdoutPath`. */
 const settle = (
-  spec: ProviderSpec,
+  spec: PlatformSpec,
   req: LaunchRequest,
   result: ProcessResult
 ) => {
@@ -1586,7 +1586,7 @@ const spillPointer = (briefFile: string) =>
   "Your full task brief was written to a file to keep it off the command line. " +
   `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${briefFile.replaceAll("\\", "/")}`;
 
-/** Combine invocation deltas for a provider session, including per-model attribution. */
+/** Combine invocation deltas for a platform session, including per-model attribution. */
 export const sumSessionUsage = (
   rows: readonly (DiagnosticUsage | undefined)[]
 ) => {
@@ -1773,7 +1773,7 @@ export interface RunnerPorts {
   fs: RunnerFs;
   usageFs?: HostUsageFs;
   env: Readonly<Record<string, string | undefined>>;
-  platform: PlatformEnv;
+  osEnv: OsEnv;
   /** Resolved executable for the mode (discovery). */
   binary: string;
   nonce: () => string;
@@ -1799,7 +1799,7 @@ const launchOnce = async (
   ports: RunnerPorts,
   idle: boolean,
   ownedTreeLabel: string | undefined,
-  stepEvent?: ProviderSpec["stepEvent"],
+  stepEvent?: PlatformSpec["stepEvent"],
   steps?: LifecycleStep[],
   wrapUp?: WrapUpPort
 ) => {
@@ -1840,7 +1840,7 @@ const launchOnce = async (
       return;
     }
 
-    if (ports.platform.os === "win32") {
+    if (ports.osEnv.os === "win32") {
       try {
         const killer = ports.process.start(
           {
@@ -1989,11 +1989,7 @@ const launchOnce = async (
       stopTimeout();
       stopIdle();
 
-      if (
-        pid > 1 &&
-        ports.platform.os !== "win32" &&
-        ports.process.settleGroup
-      ) {
+      if (pid > 1 && ports.osEnv.os !== "win32" && ports.process.settleGroup) {
         const since = ports.clock.now();
 
         const confirmed = await ports.process.settleGroup(
@@ -2015,9 +2011,7 @@ const launchOnce = async (
     }
 
     const teardownBudgetMs =
-      ports.platform.os === "win32"
-        ? KILL_ESCALATION_MS
-        : KILL_ESCALATION_MS * 2;
+      ports.osEnv.os === "win32" ? KILL_ESCALATION_MS : KILL_ESCALATION_MS * 2;
 
     const teardownStart = ports.clock.now();
     const teardownDeadline = teardownStart + teardownBudgetMs;
@@ -2027,7 +2021,7 @@ const launchOnce = async (
       : waitWithin(done, teardownBudgetMs);
 
     const settleTaskkill: Promise<ProcessResult | null> =
-      ports.platform.os === "win32" && taskkillDone !== null
+      ports.osEnv.os === "win32" && taskkillDone !== null
         ? waitWithin(taskkillDone, teardownBudgetMs)
         : Promise.resolve(null);
 
@@ -2040,15 +2034,15 @@ const launchOnce = async (
 
     if (!result) {
       lifecycleError = `${ownedTreeLabel} owned process tree ${pid} exit was not confirmed within ${teardownBudgetMs} ms`;
-    } else if (ports.platform.os === "win32" && taskkillStartFailed) {
+    } else if (ports.osEnv.os === "win32" && taskkillStartFailed) {
       lifecycleError = `${ownedTreeLabel} owned process tree ${pid} teardown could not start`;
-    } else if (ports.platform.os === "win32" && !killer) {
+    } else if (ports.osEnv.os === "win32" && !killer) {
       lifecycleError = `${ownedTreeLabel} owned process tree ${pid} taskkill exit was not confirmed within ${teardownBudgetMs} ms`;
-    } else if (ports.platform.os === "win32" && killer?.exit !== 0) {
+    } else if (ports.osEnv.os === "win32" && killer?.exit !== 0) {
       lifecycleError = `${ownedTreeLabel} owned process tree ${pid} taskkill exited with status ${String(killer?.exit)}`;
     }
 
-    if (pid > 1 && ports.platform.os !== "win32" && ports.process.settleGroup) {
+    if (pid > 1 && ports.osEnv.os !== "win32" && ports.process.settleGroup) {
       const remaining = Math.max(0, teardownDeadline - ports.clock.now());
       const confirmed = await ports.process.settleGroup(pid, remaining);
 
@@ -2098,7 +2092,7 @@ const launchOnce = async (
  * signature, yields `sandbox-unsupported` (never a downgrade). `retryWithoutEffort` reruns once without effort.
  */
 export const runDelegate = async (
-  spec: ProviderSpec,
+  spec: PlatformSpec,
   req: DelegateRequest,
   mode: ModeId,
   ports: RunnerPorts
@@ -2121,7 +2115,7 @@ export const runDelegate = async (
     );
 
     recordInvocation(track.invocations, req, {
-      provider: spec.id,
+      platform: spec.id,
       ...attribution,
       mode,
       launched: false,
@@ -2146,12 +2140,12 @@ interface Attempts {
   effort: string | null;
 }
 
-/** True when a sandboxed request cannot run on this platform. */
+/** True when a sandboxed request cannot run on this OS. */
 export const sandboxBlocked = (
-  spec: ProviderSpec,
+  spec: PlatformSpec,
   sandbox: boolean,
-  platform: PlatformEnv
-) => sandbox && spec.sandbox !== undefined && !spec.sandbox.supported(platform);
+  osEnv: OsEnv
+) => sandbox && spec.sandbox !== undefined && !spec.sandbox.supported(osEnv);
 
 /** A copy of the launch request with the given fields replaced. */
 const patchLaunch = (

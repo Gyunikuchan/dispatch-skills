@@ -14,7 +14,7 @@ import type {
   ResponseStage,
   UsageSource,
 } from "../../lib/usage/rows.ts";
-import type { LifecycleStep } from "../../providers/types.ts";
+import type { LifecycleStep } from "../../platforms/types.ts";
 import type { RecoverySelection } from "../review-state.ts";
 import type { FailureClass } from "../types.ts";
 import type {
@@ -88,7 +88,7 @@ export interface PhaseFacts {
 export type DiagnosticEvent = {
   subject: string;
   slot: string;
-  provider?: string;
+  platform?: string;
   model?: string;
   effort?: string;
   attempt: number;
@@ -149,7 +149,7 @@ export interface InvocationFacts {
   dispatchRole?: DispatchRole;
   agentsDropped?: boolean;
   phase: string;
-  provider: string;
+  platform: string;
   model: string;
   effort?: string;
   configuredEffort?: string;
@@ -223,7 +223,7 @@ export interface RoundWorkload {
 
 export type SlotYieldAttempt = Pick<
   InvocationFacts,
-  | "provider"
+  | "platform"
   | "model"
   | "usage"
   | "usageSource"
@@ -234,8 +234,8 @@ export type SlotYieldAttempt = Pick<
 
 /** Per-responder review yield: findings raised and ruled, plus the slot's measured token cost. */
 export interface SlotYieldFacts {
-  kind: "provider" | "native" | "tool";
-  provider: string;
+  kind: "platform" | "native" | "tool";
+  platform: string;
   model: string | null;
   raised: { MUST: number; SHOULD: number; CONSIDER: number };
   accepted: number;
@@ -508,7 +508,7 @@ const files = (dir: string, names: readonly string[], ext: string) =>
 export const COMPONENTS: ReadonlySet<string> = new Set([
   // BEGIN GENERATED: diagnostic components
   "SKILL.md",
-  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","providers","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
+  ...files("references", ["artifact-readability","decision-frame","diagnostics-format","diagnostics","glossary","grounding","platforms","review-coverage","review-fixes","review-rules","self-build","spec-authoring","spec-stage","toolkit","verifier-lanes","worktree-cleanup"], ".md"),
   ...files("references/hosts", ["agy","claude","codex","copilot","opencode","windows"], ".md"),
   "references/pricing.json",
   ...files("references/readme", ["concepts","configuration","design","implement","plan","review","troubleshooting","verify"], ".md"),
@@ -518,8 +518,8 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   ...files("scripts/lib", ["canonical-markdown","cli","config","fs-ext","integrity","node-fs-ext","opencode-db","platform","pricing","quota-store","session-paths","session"], ".ts"),
   ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
   "scripts/package.json",
+  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","probe","process-policy","response","runner","session-usage","types"], ".ts"),
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
-  ...files("scripts/providers", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","probe","process-policy","response","runner","session-usage","types"], ".ts"),
   ...files("scripts/toolkit", ["artifacts","brief","caller-sync","check","cli","confirmations","contracts","coverage","delegate","delegation","deliver","diagnostics-capture","diagnostics","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","status","template-blocks","types","verifier-lanes","walkthrough","writers"], ".ts"),
   ...files("scripts/toolkit/domain", ["blocker","citations","context","criterion-id","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-render","diagnostics-types","diagnostics","document-lint","fix-review-lite","markdown-structure","plan-graph","plan-lint","plan-parse","plan","prompt","report","sanitize","severity","spec","stable-value","types"], ".ts"),
   ...files("scripts/toolkit/fanout", ["native","state","voice","wave"], ".ts"),
@@ -606,7 +606,7 @@ export interface InvocationRowValues {
   run: number;
   id: string;
   phase: string;
-  provider: string;
+  platform: string;
   model: string;
   effort: string | null;
   durationMs: CountValue;
@@ -717,7 +717,7 @@ export interface ReviewRoundRowValues {
 
 /** One row of the responder-yield table. */
 export interface ReviewYieldRowValues {
-  provider: string;
+  platform: string;
   model: string;
   raised: { MUST: number; SHOULD: number; CONSIDER: number };
   fixInduced: number;

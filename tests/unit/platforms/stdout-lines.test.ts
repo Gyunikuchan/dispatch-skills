@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { stdoutLines } from "../../../skills/dispatch/scripts/providers/node-process.ts";
+import { stdoutLines } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 
 test("stdout lines span chunks, normalize CRLF and flush final carry", () => {
   const lines: string[] = [];

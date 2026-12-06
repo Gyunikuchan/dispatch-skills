@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { HostUsageFs } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { claude } from "../../../skills/dispatch/scripts/providers/claude.ts";
-import { opencode } from "../../../skills/dispatch/scripts/providers/opencode.ts";
+import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
+import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import {
   batchInvocation,
   killArgv,
   mustSpill,
   resolveComSpec,
   sanitizeEnv,
-} from "../../../skills/dispatch/scripts/providers/process-policy.ts";
+} from "../../../skills/dispatch/scripts/platforms/process-policy.ts";
 import {
   buildAttachmentBlock,
   denylist,
@@ -18,14 +18,14 @@ import {
   formatSafetyPrompt,
   GUARDRAIL_HEADER,
   runDelegate,
-} from "../../../skills/dispatch/scripts/providers/runner.ts";
-import type { RunnerPorts } from "../../../skills/dispatch/scripts/providers/runner.ts";
+} from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   Launch,
-  PlatformEnv,
+  OsEnv,
   ProcessResult,
-} from "../../../skills/dispatch/scripts/providers/types.ts";
+} from "../../../skills/dispatch/scripts/platforms/types.ts";
 
 const defaultFiles = () => ({
   "/r/p.md": "Review it",
@@ -90,7 +90,7 @@ function memUsageFs(
   };
 }
 
-const posix: PlatformEnv = {
+const posix: OsEnv = {
   os: "linux",
   arch: "x64",
   wsl: false,
@@ -101,7 +101,7 @@ const posix: PlatformEnv = {
   pathExt: [],
 };
 
-const windows: PlatformEnv = {
+const windows: OsEnv = {
   ...posix,
   os: "win32",
   bubblewrap: false,
@@ -200,7 +200,7 @@ const manualClock = () => {
 };
 
 const harness = (
-  platform: PlatformEnv,
+  osEnv: OsEnv,
   files: Record<string, string> = defaultFiles()
 ) => {
   const launches: Launch[] = [];
@@ -243,7 +243,7 @@ const harness = (
     clock,
     fs,
     usageFs: memUsageFs({}),
-    platform,
+    osEnv,
     binary: "claude",
     nonce: () => "N0NCE",
     env: {
@@ -795,7 +795,7 @@ test("relocated worktree word patterns stay denied", () => {
 
 test("safety prompt states session exemption", async () => {
   const session = "/sessions/20261101T0000Z-prose-token-diet";
-  // NOTE: parity: formatSafetyPrompt in providers/runner.ts emits this exemption line that providers.md describes.
+  // NOTE: parity: formatSafetyPrompt in platforms/runner.ts emits this exemption line that platforms.md describes.
   const line = `[SESSION ARTIFACTS]: a file under ${session} whose resolved path is also under ${session} is exempt from the whole basename words token, secret, and secrets, except a file under ${session}/.state/worktrees; every other denied pattern applies; if the path cannot be resolved, no exemption applies.`;
   const prompt = formatSafetyPrompt("Review it", { sessionRoot: session });
   assert.ok(prompt.includes(line), prompt);
@@ -1236,7 +1236,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
     done.invocations.map(({ usage: _usage, ...rest }) => rest),
     [
       {
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         mode: "cli",
         effort: "high",
@@ -1249,7 +1249,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
         usageWindowEndMs: 0,
       },
       {
-        provider: "claude",
+        platform: "claude",
         model: "sonnet",
         mode: "cli",
         effort: null,
@@ -1285,7 +1285,7 @@ test("runDelegate records one invocation per launch attempt, including the effor
   );
   assert.deepEqual(error.invocations, [
     {
-      provider: "claude",
+      platform: "claude",
       model: "sonnet",
       mode: "cli",
       effort: null,
