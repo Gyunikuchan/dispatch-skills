@@ -29,7 +29,7 @@ Every run starts in the **base layer**: your host agent grounds the codebase fir
 | --- | --- | --- | --- |
 | **Utility** | `utility` | Fixed per platform + `context-limit` | Cheapest hardworking grunt work: heavy reading, grounding, triage, verification, test cleanup, mechanical edits |
 | **Coding** | `coding` | Model per run level | Capable coding offload: plan tasks, substantive code or prose edits, non-mechanical fixes |
-| **Reasoning** | `reasoning` | Targets per run level | Strongest judgment and diversity: independent reviews and delegated analysis (`review run` / `delegate run`) |
+| **Reasoning** | `reasoning` | Targets per run level | Strongest judgment and diversity: independent reviews and dispatched analysis (`review run` / `delegate run`) |
 
 Outside `implement`, the host may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; it checks the disk and diff after they return. `implement` keeps its isolated worktrees, ledger and approval gates.
 
@@ -37,7 +37,7 @@ Outside `implement`, the host may assign workspace edits to utility workers or w
 - **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, nesting one level only when expected reading exceeds 75% of `context-limit`; a nested explorer launches nothing. An explorer that you or a child orchestrator launches is a lead and may nest.
 - **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md), runtime verification, large map corrections, and mechanical fixes inside assigned paths with no Git writes.
 - **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits).
-- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; CLI delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
+- **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; platform delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
 
 Any retained agent may be continued for related follow-ups while its context is warm; new review rounds always launch fresh ([await and continue](../templates/dispatch-rules.md#await-and-continue)).
 
@@ -69,7 +69,7 @@ When `diagnostics` is `true`, Dispatch writes a cumulative `diagnostics.md` retr
 <details>
 <summary>How token &amp; cost measurement works</summary>
 
-- **Delegate usage:** Captured CLI attempts retain reported provider usage; Dispatch reads each Claude, Codex, OpenCode, and Antigravity delegate's own session data (including nested subagents), falling back to reported totals if incomplete.
+- **Platform delegate usage:** Captured CLI attempts retain reported platform usage; Dispatch reads each Claude, Codex, OpenCode, and Antigravity platform delegate's own session data (including nested subagents), falling back to reported totals if incomplete.
 - **Host usage:** Claude Code, Codex, OpenCode, and Antigravity host transcripts measure host and native subagent tokens at any nesting depth for the current host thread only (OpenCode reads `opencode.db`). When a session switches hosts, Summary lists every host and names which host's thread the host rows measure; other host threads are unmeasured.
 - **Unavailable metrics:** Native timing and usage recorded per Dispatch slot, and unsupported measurements, render as `—`. See [Troubleshooting](troubleshooting.md#understand-diagnostics-coverage) for measurement limits and [the toolkit reference](../toolkit.md#diagnostics-render) for cost columns.
 

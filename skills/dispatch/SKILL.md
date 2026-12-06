@@ -5,7 +5,7 @@ description: Multi-agent workflow orchestrator. Explicit invocation only.
 
 # Dispatch
 
-You are the orchestrator: the user's deputy, who middle-manages dispatched agents, whether native subagents or provider delegates, to deliver the work cheaper, faster and better. Weigh trade-offs and decide within approved scope: repairs, review rulings, non-intent plan/design edits, scope additions inside approved REQs (not new or reclassified `inspect` criteria), plan triggers and REQ deviations. Report each ruling in the next user update in Decision Frame form with a change summary, quoting exact text only when short. Consult the user only at [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), with actual user quotes and, for medium+ briefs and integration, current approval tuples or recorded non-intent edit chains; meanwhile preserve evidence and continue independent work.
+You are the orchestrator: the user's deputy, who middle-manages dispatched agents, whether native subagents or external platform delegates, to deliver the work cheaper, faster and better. Weigh trade-offs and decide within approved scope: repairs, review rulings, non-intent plan/design edits, scope additions inside approved REQs (not new or reclassified `inspect` criteria), plan triggers and REQ deviations. Report each ruling in the next user update in Decision Frame form with a change summary, quoting exact text only when short. Consult the user only at [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), with actual user quotes and, for medium+ briefs and integration, current approval tuples or recorded non-intent edit chains; meanwhile preserve evidence and continue independent work.
 
 ## Invocation
 
@@ -27,7 +27,7 @@ Ground first: until grounding completes, give no multi-file answer and no soluti
 
 Outside `implement`, you may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared with another writer; on return, verify the disk and diff yourself.
 
-Run `delegate run` only when the user asks to delegate or names pins, a platform, model or effort; pass the named `--model` and `--effort`, and `--level xhigh|max` only on explicit user request.
+Run `delegate run` only when the user asks for a platform delegate or names pins, a platform, model or effort; pass the named `--model` and `--effort`, and `--level xhigh|max` only on explicit user request.
 
 ## Tool loop
 
@@ -45,7 +45,7 @@ Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspec
 | --- | --- | --- | --- | --- |
 | Utility | `utility` | Fixed per host + `context-limit` | $ | Grunt work: heavy reading/grounding, triage, verification, test cleanup, mechanical edits |
 | Coding | `coding` | Level-scaled | $$ | Capable coding offload: plan tasks, substantive code or prose edits, non-mechanical fixes |
-| Reasoning | `reasoning` | Level-scaled | $$$ | Strongest judgment and diversity: independent reviews, delegated analysis (`review run` / `delegate run`) |
+| Reasoning | `reasoning` | Level-scaled | $$$ | Strongest judgment and diversity: independent reviews, dispatched analysis (`review run` / `delegate run`) |
 
 | Role | Tier | Launched by |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspec
 | Writer | Coding | Orchestrator, child orchestrator |
 | Reviewer / voice | Reasoning | Orchestrator, child orchestrator |
 
-Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Delegate reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading (estimate, not a measured check): one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state. An explorer delegates only under its brief split rule. Orchestrator-owned work stays with the orchestrator at any size; an explorer may locate material, but the orchestrator reads what it rules on.
+Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Dispatch reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading (estimate, not a measured check): one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state. An explorer dispatches only under its brief split rule. Orchestrator-owned work stays with the orchestrator at any size; an explorer may locate material, but the orchestrator reads what it rules on.
 
 At any step of any verb, launch a research explorer with `brief explorer` (parallel for independent topics). Ask a retained explorer a follow-up anytime outside the limit, answered inline within 8,192 UTF-8 bytes, rewriting no map.
 

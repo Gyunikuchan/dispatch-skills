@@ -4,22 +4,22 @@
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
-**Turn your coding agent into an end-to-end orchestrator across native subagents and multi-platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer the questions you delegate and review designs, plans, and code, and native writers build tested changes in isolated worktrees—landing verified code as one local commit, ready to inspect.
+**Turn your coding agent into an end-to-end orchestrator across native subagents and external platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer dispatched questions and review designs, plans, and code, and native writers build tested changes in isolated worktrees—landing verified code as one local commit, ready to inspect.
 
 ## Why dispatch-skills?
 
-Single-agent workflows ask one model to make assumptions, burn its context window reading files, write the code, and grade its own work. Dispatch separates those roles across native subagents and cross-platform CLI delegates:
+Single-agent workflows ask one model to make assumptions, burn its context window reading files, write the code, and grade its own work. Dispatch separates those roles across native subagents and external platform delegates:
 
 | Benefit | How Dispatch delivers it |
 | --- | --- |
-| **🧭 Host agent as your deputy** | Your current agent orchestrates the workflow—routing tasks to native subagents and cross-platform CLI delegates while keeping your main context clean. |
+| **🧭 Host agent as your deputy** | Your current agent orchestrates the workflow—routing tasks to native subagents and external platform delegates while keeping your main context clean. |
 | **⚡ Specialized native subagents** | Fast explorers and utility workers map the codebase and prune redundant tests; scoped writers and verifiers build and prove changes in parallel. |
 | **🎲 Cross-platform perspectives** | Independent reviewers on other platforms run first and your host platform runs last, catching shared blind spots across model families. |
 | **💡 Catch design & plan flaws early** | Designs and plans are reviewed and fixed before a single line is written, surfacing missing edge cases or migrations upfront. |
 | **⚖️ Evidence, not votes** | Reviewers must cite `file:L<line>` or plan sections; your host agent checks every claim against real code and rejects unsupported noise. |
 | **🔴 Test-first & runtime-verified** | Writers capture failing tests (RED) before code (GREEN), runtime verification proves behavior, and test cleanup removes redundant assertions. |
 | **🌿 Isolated worktrees, clean delivery** | Parallel tasks run in isolated internal worktrees and land the verified result as one local commit on your branch—never pushing or opening PRs behind your back. |
-| **🛡️ Structural least privilege** | External CLI delegates run headless with ambient credentials stripped, inside an optional OS sandbox where the provider supports one; review, analysis, and research briefs forbid edits, and verified changes land only after your approval. |
+| **🛡️ Structural least privilege** | External platform delegates run headless with ambient credentials stripped, inside an optional OS sandbox where the platform supports one; review, analysis, and research briefs forbid edits, and verified changes land only after your approval. |
 | **🎚️ Proportional to risk & budget** | Scale model tiers and review depth (`low`–`max`) to the task, mix subscriptions you already own (Claude Code, Antigravity, Copilot, OpenCode, Codex), and track optional token/cost diagnostics. |
 
 ## How it works
@@ -30,7 +30,7 @@ A bare `/dispatch <request>` runs the **base layer**: your host agent grounds th
 | --- | --- | --- |
 | **Utility** | `utility` | Cheap, diligent grunt work: exploration, research, verification, test cleanup and low-risk mechanical edits |
 | **Coding** | `coding` | Substantive code and prose edits, with a model scaled to the run level |
-| **Reasoning** | `reasoning` | Independent reasoning for reviews and the questions you delegate, scaled to the run level |
+| **Reasoning** | `reasoning` | Independent reasoning for reviews and `delegate run` queries, scaled to the run level |
 
 Outside `implement`, the base layer gives utility workers and writers separate file paths, no Git write commands, and checks their changes on disk after they return.
 
@@ -65,14 +65,14 @@ flowchart TD
 Only the argument is required. Without a verb, the base layer handles the request.
 
 - **Level** (`low`, `medium`, `high`, `xhigh`, `max`): sets model tiers and review depth. Omit it and Dispatch proposes one.
-- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured reasoning providers or how many targets answer.
+- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured reasoning platforms or how many targets answer.
 
 ```text
 # Base layer: ground first, then answer with parallel subagents
 /dispatch: Trace discount stacking in src/domain/pricing.ts
 
-# Delegate a question to one provider with a chosen model and effort
-/dispatch (codex): Delegate to gpt-6.1-terra at max effort: does the cache invalidation flow have a race?
+# Dispatch a question to one platform with a chosen model and effort
+/dispatch (codex): Ask gpt-6.1-terra at max effort: does the cache invalidation flow have a race?
 
 # Write and review a plan
 /dispatch high (claude,agy) plan: Add webhook idempotency
@@ -89,7 +89,7 @@ Only the argument is required. Without a verb, the base layer handles the reques
 /dispatch design: Migrate the billing state machine
 ```
 
-For the delegation example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned provider, or a single configured reasoning provider; `(all)` with no model asks every configured reasoning provider at the session level.
+For the `delegate run` example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned platform, or a single configured reasoning platform; `(all)` with no model asks every configured reasoning platform at the session level.
 
 > [!NOTE]
 > Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
@@ -106,13 +106,13 @@ npx skills add Gyunikuchan/dispatch-skills -s '*'
 npx skills add Gyunikuchan/dispatch-skills#<branch-or-tag> -s '*'
 ```
 
-Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.jsonc`) beside it, keep only the providers you use, and verify your setup (`<platform>` is `claude`, `agy`, `copilot`, `opencode`, or `codex`):
+Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.jsonc`) beside it, keep only the platforms you use, and verify your setup (`<platform>` is `claude`, `agy`, `copilot`, `opencode`, or `codex`):
 
 ```bash
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call returns the session path, an `instructions` pointer to the host brief and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check provider CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
+One `session init` call returns the session path, an `instructions` pointer to the host brief and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check platform CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
 
 > [!NOTE]
 >

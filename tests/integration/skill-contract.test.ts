@@ -217,6 +217,7 @@ const ARCHIVAL_ADR = /^docs\/decisions\/00(?:0\d|1\d|2[0-2])-/u;
 test("markdown links resolve to files and headings and carry no machine-local paths", () => {
   for (const file of [
     "README.md",
+    "AGENTS.md",
     ...markdown("skills"),
     ...markdown("docs").filter((doc) => !ARCHIVAL_ADR.test(doc)),
   ]) {

@@ -1,12 +1,12 @@
 # Dispatch
 
-Orchestrate multi-model research, planning, review, verification, and implementation from your current agent environment. Your **host agent** acts as your deputy: it routes exploration and routine cleanup to native explorers and utility workers, the questions you delegate and reviews to independent multi-platform reasoning delegates, and implementation and runtime verification to host-platform writers and verifiers—checking all claims against the real code before acting.
+Orchestrate multi-model research, planning, review, verification, and implementation from your current agent environment. Your **host agent** acts as your deputy: it routes exploration and routine cleanup to native explorers and utility workers, dispatched questions and reviews to independent platform delegates, and implementation and runtime verification to host-platform writers and verifiers—checking all claims against the real code before acting.
 
 ## Contents
 
 - [Before you start](#before-you-start)
 - [Command pattern and verbs](#command-pattern-and-verbs)
-- [Delegate a question](#delegate-a-question)
+- [Dispatch a question](#dispatch-a-question)
 - [Common workflows](#common-workflows)
 - [What to expect in a run](#what-to-expect-in-a-run)
 - [Configure routing](#configure-routing)
@@ -15,10 +15,10 @@ Orchestrate multi-model research, planning, review, verification, and implementa
 
 ## Before you start
 
-Dispatch requires Node.js `^22.23.5 || >=24.11`, Git 2.38 or later, at least one authenticated provider CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
+Dispatch requires Node.js `^22.23.5 || >=24.11`, Git 2.38 or later, at least one authenticated platform CLI (`claude`, `agy`, `copilot`, `opencode`, or `codex`), and an active configuration file:
 
 1. **Create your config:** Copy `config.sample.jsonc` beside this README to `config.local.jsonc` or `config.jsonc` (the sample is not loaded automatically; if both exist, `config.local.jsonc` wins without merging).
-2. **Pick your models:** Keep only the providers you use and replace example model names with ones available to you. Each of the three tiers has its own setting (see the model hints in `config.sample.jsonc`):
+2. **Pick your models:** Keep only the platforms you use and replace example model names with ones available to you. Each of the three tiers has its own setting (see the model hints in `config.sample.jsonc`):
    - `utility` (Utility tier): required per platform in use. Use a fast, cheap model with at least `medium` effort so exploration, verification, test cleanup and low-risk mechanical edits stay thorough.
    - `coding` (Coding tier): required per platform in use (`doctor` blocks without it). Scale from fast coding models at `low` to your strongest at `max` for substantive code and prose edits.
    - `reasoning` (Reasoning tier): required for `delegate run` and reviews. Prefer strong reasoning models at `medium`+.
@@ -30,7 +30,7 @@ node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatc
 
 One `session init` call returns the session `path`, the `instructions` (a pointer to the host brief, `<session>/.state/briefs/host.md`, which `session init` and `session reactivate` rewrite) and a `doctor` report: skill integrity, ledger and configuration status, coding models for every level (`codingByLevel`), the `utility` entry and a `reasoning` summary. Your host agent makes the same call at the start of every run.
 
-If the reply shows `doctor.ok: false`, the session path is still valid. Fix the named `doctor.reason` with [Run a configuration check](references/readme/troubleshooting.md#run-a-configuration-check), then rerun `session init`. To check provider CLIs live, run `node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --probe`.
+If the reply shows `doctor.ok: false`, the session path is still valid. Fix the named `doctor.reason` with [Run a configuration check](references/readme/troubleshooting.md#run-a-configuration-check), then rerun `session init`. To check platform CLIs live, run `node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --probe`.
 
 See [Configure Dispatch](references/readme/configuration.md) for levels, pins, and sandbox options.
 
@@ -43,12 +43,12 @@ See [Configure Dispatch](references/readme/configuration.md) for levels, pins, a
 | Part | Options | Notes |
 | --- | --- | --- |
 | **Level** | `low`, `medium`, `high`, `xhigh`, `max` | Sets model tier and review depth. If omitted, Dispatch proposes `low`–`high` (`xhigh`/`max` are opt-in). |
-| **Pins** | `(claude,agy)`, `(3)`, `(all)` | Optional per-run filter for providers or target count. |
+| **Pins** | `(claude,agy)`, `(3)`, `(all)` | Optional per-run filter for platforms or target count. |
 | **Verb** | `design`, `plan`, `implement`, `verify`, `review` | Optional; without a verb, the base layer handles the request. Start at any stage—for example, `implement` an existing plan. |
 
 | Verb | When to use it | Output |
 | --- | --- | --- |
-| None (base layer) | Questions, research, small edits, or a question you delegate | Grounded answer or verified edits from parallel subagents |
+| None (base layer) | Questions, research, small edits, or a question you dispatch | Grounded answer or verified edits from parallel subagents |
 | [`design`](references/readme/design.md) | Multi-increment or cross-boundary work | Spec + reviewed strategy & ordered increments |
 | [`plan`](references/readme/plan.md) | One coherent unit of change | Spec + reviewed tactical plan with task criteria |
 | [`implement`](references/readme/implement.md) | Deliver a requirement or approved plan/design | Verified code changes, code review, walkthrough |
@@ -59,29 +59,29 @@ Not sure between `plan` and `design`? Dispatch grounds the scope and recommends 
 
 Without a verb, `/dispatch <request>` runs the **base layer**. Your host agent grounds the codebase first, then launches parallel fresh subagents for independent topics and checks their claims at the source. It may assign edits to utility workers or writers with separate file paths and no Git write commands, then checks the changes on disk. It writes no spec, plan or worktree unless you name a verb.
 
-## Delegate a question
+## Dispatch a question
 
-Ask for delegation in your own words, or name pins, a platform, a model or an effort. Your host agent then runs `delegate run`, which sends the question to configured reasoning delegates and checks each answer against the code.
+Ask to dispatch a question in your own words, or name pins, a platform, a model or an effort. Your host agent then runs `delegate run`, which sends the question to configured reasoning voices and checks each answer against the code.
 
 ```text
-/dispatch (codex): Delegate to gpt-6.1-terra at max effort: could concurrent refreshes issue two valid tokens?
+/dispatch (codex): Ask gpt-6.1-terra at max effort: could concurrent refreshes issue two valid tokens?
 /dispatch (all): Get a second opinion on the retry policy in src/net/client.ts
 ```
 
 For the first line, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max`.
 
-- **Model:** a model ID belongs to one provider, so `--model` needs one pinned provider (or a `reasoning` table with one provider). Otherwise `delegate run` refuses with `invalid-input`.
-- **Effort:** `--effort` applies to every selected provider.
-- **Providers:** a pinned provider must be in `reasoning`. Dispatch never sends a question to an unconfigured provider.
+- **Model:** a model ID belongs to one platform, so `--model` needs one pinned platform (or a `reasoning` table with one platform). Otherwise `delegate run` refuses with `invalid-input`.
+- **Effort:** `--effort` applies to every selected platform.
+- **Platforms:** a pinned platform must be in `reasoning`. Dispatch never sends a question to an unconfigured platform.
 - **Level:** `delegate run` uses the level you name, else the session level, else `medium`. `xhigh` and `max` run only when you ask for them.
 - **Resume:** a rerun with the same question, host, level, pins, model and effort resumes an unfinished set; a finished set or any change starts a new set.
 
 ## Common workflows
 
 ```text
-# 1. Ground and answer a question, or delegate it to every configured reasoning delegate
+# 1. Ground and answer a question, or dispatch it to every configured reasoning voice
 /dispatch: Trace how expired sessions are removed
-/dispatch high (all): Delegate: could concurrent refreshes issue two valid tokens?
+/dispatch high (all): Ask every reasoning voice: could concurrent refreshes issue two valid tokens?
 
 # 2. Plan, optionally re-review, and implement one change
 /dispatch plan: Add idempotency keys to webhook delivery
@@ -144,10 +144,10 @@ flowchart TD
 
 | Setting | Controls |
 | --- | --- |
-| `reasoning` | Reasoning tier: provider targets and models for `delegate run` and reviews |
+| `reasoning` | Reasoning tier: platform targets and models for `delegate run` and reviews |
 | `coding` | Coding tier: native writer models per platform and level (required for your host) |
 | `utility` | Utility tier: native explorer and utility worker models per platform (`context-limit` required) |
-| `phases` | Optional review target counts, round limits, and provider filters |
+| `phases` | Optional review target counts, round limits, and platform filters |
 | `write-concurrency` | Max active task writers and lane verifiers in one wave (default `5`) |
 | `diagnostics` | Optional `diagnostics.md` retrospective with time, token, and cost tables |
 | `pricing` | Optional USD rate overrides for `diagnostics.md` cost estimates |
@@ -156,7 +156,7 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 
 ## Safety, workspaces, and handoff
 
-- **Read-write CLI delegates:** Run headless with read and write access and ambient credentials stripped, inside an OS sandbox where the provider supports one (`sandbox: false` disables it; Antigravity has none). Review, analysis, and research briefs tell the delegate to edit no files. A review voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with checkout edits checked by the round diff). See [sandboxing](references/readme/configuration.md#sandboxing-and-provider-details) for per-provider access.
+- **Read-write platform delegates:** Run headless with read and write access and ambient credentials stripped, inside an OS sandbox where the platform supports one (`sandbox: false` disables it; Antigravity has none). Review, analysis, and research briefs tell the platform delegate to edit no files. A review voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with checkout edits checked by the round diff). See [sandboxing](references/readme/configuration.md#sandboxing-and-platform-details) for per-platform access.
 - **Isolated worktrees & merge-back delivery:** Dispatch commits inside internal worktrees, then lands the verified result as **one local commit** on your current branch (no push or PR; see [design delivery](references/readme/implement.md#design-delivery) for increments).
 - **Session persistence:** Artifacts and state live under `.scratch/dispatch-skills/<folder>/`. Reusing the same chat resumes the session; see [Workspaces and results](references/readme/concepts.md).
 - **Mid-run changes:** Completed work is preserved and your host agent re-evaluates affected checks; removing existing code requires your approval. See [When requirements change](references/readme/implement.md#when-requirements-change).
@@ -166,12 +166,12 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 | Problem | What to check |
 | --- | --- |
 | `session init` returns `doctor.ok: false` | Fix the named `doctor.reason` ([doctor reasons](references/readme/troubleshooting.md#run-a-configuration-check)), then rerun `session init` |
-| No delegates available | Check `reasoning` in the `doctor` report, `reasoning` config, provider CLI auth, and level |
-| `delegate run` refuses `--model` or a pin | Pin exactly one provider for a model override; pin only providers in `reasoning` |
+| No platform delegates available | Check `reasoning` in the `doctor` report, `reasoning` config, platform CLI auth, and level |
+| `delegate run` refuses `--model` or a pin | Pin exactly one platform for a model override; pin only platforms in `reasoning` |
 | Unexpected model or review breadth | Check active config (`config.local.jsonc` vs `config.jsonc`), level, and pins |
 | Doctor blocks or implementation cannot start | Add `coding` and `utility` for your host platform; complete plan prerequisites |
 | Code review finds no changes | Without a range, it reviews uncommitted changes; pass `base..head` for commits |
 | Verification fails | Inspect the reported log path and follow the decision prompt |
-| Provider or sandbox fails | Follow the `doctor` diagnostic, then verify CLI install and auth |
+| Platform or sandbox fails | Follow the `doctor` diagnostic, then verify CLI install and auth |
 
 For step-by-step recovery, see [Troubleshooting](references/readme/troubleshooting.md).

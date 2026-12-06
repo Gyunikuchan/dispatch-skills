@@ -4,7 +4,7 @@ Dispatch reads its configuration from the folder containing the skill. The sampl
 
 ## Set up a configuration
 
-Copy `config.sample.jsonc` to `config.local.jsonc` or `config.jsonc`, then remove providers you do not use and replace the example model names with identifiers accepted by their CLIs.
+Copy `config.sample.jsonc` to `config.local.jsonc` or `config.jsonc`, then remove platforms you do not use and replace the example model names with identifiers accepted by their CLIs.
 
 If both files exist, `config.local.jsonc` is used on its own; settings are not merged. Keep machine-specific settings in the local file.
 
@@ -12,10 +12,10 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | --- | --- | --- |
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
 | `write-concurrency` | Optional | Maximum number of active task writers and lane verifiers in one wave; defaults to `5` |
-| `reasoning` | `delegate run` and reviews | Reasoning tier: provider targets and their model choices per level |
+| `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
 | `coding` | Required per platform in use | Coding tier: native writer models per level for each host platform |
 | `utility` | Required per platform in use | Utility tier: one native entry per platform for explorers and utility workers, with `context-limit` (tokens) |
-| `phases` | Optional | Review target counts, rounds, and provider filters |
+| `phases` | Optional | Review target counts, rounds, and platform filters |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
@@ -37,9 +37,9 @@ For example, a host agent running on Codex can use one configured reasoning targ
 }
 ```
 
-Replace the provider and model names with choices available in your environment. Start small and add more when you need additional perspectives:
+Replace the platform and model names with choices available in your environment. Start small and add more when you need additional perspectives:
 
-- **`reasoning`:** Prioritize strong reasoning/review models (and diverse families across providers) at `medium`+; use faster, cheaper models at `low`.
+- **`reasoning`:** Prioritize strong reasoning/review models (and diverse families across platforms) at `medium`+; use faster, cheaper models at `low`.
 - **`coding`:** Pick reliable coding models; scale from fast/mid-tier (`low`–`medium`) to your strongest coding model (`high`–`max`).
 - **`utility`:** Pick a fast, cheap model with at least `medium` effort so exploration and routine tasks (such as test cleanup) stay thorough.
 
@@ -59,11 +59,11 @@ Pins affect one invocation:
 
 | Pin            | Effect                                    |
 | -------------- | ----------------------------------------- |
-| `(claude,agy)` | Use eligible targets from those providers |
+| `(claude,agy)` | Use eligible targets from those platforms |
 | `(3)`          | Select three eligible targets             |
 | `(all)`        | Select every eligible configured target   |
 
-Each entry in a provider's `targets` list is a separate voice. A model array inside one target is a fallback list for that voice, not extra reviewers.
+Each entry in a platform's `targets` list is a separate voice. A model array inside one target is a fallback list for that voice, not extra reviewers.
 
 ## Set review breadth
 
@@ -89,33 +89,33 @@ One `session init` call prints the session `path`, the `instructions` (a read po
 | `level` | Session level (`medium` until a level is recorded) |
 | `coding`, `codingByLevel` | Host coding-tier launch at the session level and at every level |
 | `utility` | Host `utility` entry with `contextLimit` and `launchAs` |
-| `reasoning` | Each pinnable reasoning provider: configured levels, target count and sandbox |
+| `reasoning` | Each pinnable reasoning platform: configured levels, target count and sandbox |
 
-When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check coding models at one level, or with `--probe` to check providers live. Every tool returns JSON with `ok`, `summary` and a result `path`; read the result file even when the exit code is zero.
+When `doctor.ok` is false, the session path is still valid; fix the named `reason` with [Run a configuration check](troubleshooting.md#run-a-configuration-check), then rerun `session init`. Run `doctor run --session <returned-session-path> --host <platform>` with `--level <level>` to check coding models at one level, or with `--probe` to check platforms live. Every tool returns JSON with `ok`, `summary` and a result `path`; read the result file even when the exit code is zero.
 
-If doctor blocks with `config-invalid`, check that `coding` and `utility` include the host platform. A reasoning delegate is not a substitute for a native writer. A review or delegate voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
+If doctor blocks with `config-invalid`, check that `coding` and `utility` include the host platform. A platform delegate is not a substitute for a native writer. A review or `delegate run` voice on the host platform always runs as a native subagent; a native failure takes a reserve, then `failed`.
 
-### Check providers live
+### Check platforms live
 
-Add `--probe` to the doctor command to check CLI launch and supported runtime capabilities for configured `reasoning` providers, including the host when configured. OpenCode checks standalone configuration, agent discovery, and bubblewrap on Linux when available. Authentication for Claude, Codex, Copilot, and Antigravity is `unprobeable`. Dispatch keeps probe subprocess output in memory. Provider CLIs can still write their own caches.
+Add `--probe` to the doctor command to check CLI launch and supported runtime capabilities for configured `reasoning` platforms, including the host when configured. OpenCode checks standalone configuration, agent discovery, and bubblewrap on Linux when available. Authentication for Claude, Codex, Copilot, and Antigravity is `unprobeable`. Dispatch keeps probe subprocess output in memory. Platform CLIs can still write their own caches.
 
-Whenever `probeSummary.failed` is above 0, read each failed provider's `failureCategory` and `remediation` in the result file, whatever the `reason`: a higher-ranked problem can hide `probe-failed`.
+Whenever `probeSummary.failed` is above 0, read each failed platform's `failureCategory` and `remediation` in the result file, whatever the `reason`: a higher-ranked problem can hide `probe-failed`.
 
 | Failure category | Action |
 | --- | --- |
-| `not-found` | Install the provider CLI and make its launcher discoverable. |
+| `not-found` | Install the platform CLI and make its launcher discoverable. |
 | `timeout` | Check whether the CLI starts promptly, then retry the probe. |
 | `unsupported-version` | Upgrade OpenCode to a release with standalone mode. |
 | `sandbox-unavailable` | Check bubblewrap and OpenCode state directories. |
-| `sandbox-unsupported` | Set `sandbox: false` for this provider to opt out of OS isolation, or use a platform that supports its sandbox. |
-| `config-error` | Check the provider configuration and available agents. |
-| `probe-error` | Check that the installed provider CLI starts successfully. |
+| `sandbox-unsupported` | Set `sandbox: false` for this platform to opt out of OS isolation, or use a platform that supports its sandbox. |
+| `config-error` | Check the platform configuration and available agents. |
+| `probe-error` | Check that the installed platform CLI starts successfully. |
 
-## Sandboxing and provider details
+## Sandboxing and platform details
 
-CLI delegates run headless with read and write access and no approval prompt. `sandbox` (default `true`) is their optional OS containment where a provider supports one. Review, analysis, and research briefs tell the delegate to edit no files; the work, not the provider, sets that limit. Dispatch requests OS sandboxing by default where a provider and execution mode support it. An unpinned roster drops only a non-host provider whose sandbox cannot run on the host, and Doctor lists it in `sandboxRemoved`. If a run reports `sandbox-unsupported`, use the diagnostic to identify the affected provider and mode, or set `sandbox:false` for that provider.
+Platform delegates run headless with read and write access and no approval prompt. `sandbox` (default `true`) is their optional OS containment where a platform supports one. Review, analysis, and research briefs tell the platform delegate to edit no files; the work, not the platform, sets that limit. Dispatch requests OS sandboxing by default where a platform and execution mode support it. An unpinned roster drops only a non-host platform whose sandbox cannot run on the host, and Doctor lists it in `sandboxRemoved`. If a run reports `sandbox-unsupported`, use the diagnostic to identify the affected platform and mode, or set `sandbox:false` for that platform.
 
-| Provider | `sandbox: true` | `sandbox: false` |
+| Platform | `sandbox: true` | `sandbox: false` |
 | --- | --- | --- |
 | Claude | Writes inside the OS sandbox (working directory, temp; network allowlist); WebFetch and WebSearch off. Native Windows stays `sandbox-unsupported`. | Unrestricted writes, shell, web fetch and search; no OS containment (all OSes). |
 | Codex | `workspace-write`: workspace writes, no network. | `danger-full-access`: unrestricted. |
@@ -123,9 +123,9 @@ CLI delegates run headless with read and write access and no approval prompt. `s
 | OpenCode | Writes inside bubblewrap with the working directory writable; the network is shared with the host. | Unrestricted writes and shell, no OS containment. |
 | Antigravity | No sandbox mode: writes with no OS containment either way. | Same. |
 
-With `sandbox: false`, Claude, Copilot and OpenCode delegates have no OS containment, and Antigravity has none with either setting. Delegates can edit their checkout, so review the diff after any delegate run that was allowed to write. Claude delegates need Claude Code 2.1.259 or later. If Claude Code's own sandbox blocks CLI providers, `review run` and `delegate run` refuse with `host-sandboxed`; recovery steps are in the host file, for example [Claude Code](../hosts/claude.md#sandbox-recovery).
+With `sandbox: false`, Claude, Copilot and OpenCode platform delegates have no OS containment, and Antigravity has none with either setting. Platform delegates can edit their checkout, so review the diff after any `delegate run` that was allowed to write. Claude platform delegates need Claude Code 2.1.259 or later. If Claude Code's own sandbox blocks platform CLIs, `review run` and `delegate run` refuse with `host-sandboxed`; recovery steps are in the host file, for example [Claude Code](../hosts/claude.md#sandbox-recovery).
 
-For Node.js requirements and supported provider CLIs, see the [repository README](../../../../README.md).
+For Node.js requirements and supported platform CLIs, see the [repository README](../../../../README.md).
 
 ## Optional settings
 
@@ -183,19 +183,19 @@ Dispatch matches each model id in this order:
 2. If the qualified id has no exact entry, look up `route/*`.
 3. For a generic lookup, strip the route if present and remove any version suffix (`[1m]`, `@<date>`, `-v<n>:<n>` or `-YYYYMMDD`). Take the longest generic key that ends the id at its start or after `.`, `/` or `:`.
 
-Usage sources that supply a bare model id use the generic lookup. OpenCode session data can supply the provider and model together. The report labels configured model fallbacks separately from reported models.
+Usage sources that supply a bare model id use the generic lookup. OpenCode session data can supply the model provider and model together. The report labels configured model fallbacks separately from reported models.
 
 An id with no match is unpriced. For example, `bedrock.claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1:0` and `claude-opus-5-5@20261001` use the `claude-opus-5-5` rate, and `lmstudio/qwen3.8-27b-ridge` uses its exact entry above. Other qualified `lmstudio` models use `lmstudio/*`. Add a qualified entry when the observed route has partner-specific rates.
 
 Dispatch ignores a malformed entry (unknown key, missing `input` or `output`, negative or non-numeric rate, tiers out of order or with different keys, or invalid/non-ascending `periods`). `doctor run` lists each one in `config.warnings`; the configuration stays valid and no launch is blocked. For the cost columns, tier ranges and cost reasons, see [`diagnostics render`](../toolkit.md#diagnostics-render).
 
-## Provider-specific settings
+## Platform-specific settings
 
 <details>
-<summary>Advanced provider settings</summary>
+<summary>Advanced platform settings</summary>
 
-- `nativeSubagentsOnly: true` skips a provider CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped.
-- OpenCode reads its selected native configuration, including `OPENCODE_CONFIG_DIR`; Dispatch does not copy inline settings into another provider's configuration.
+- `nativeSubagentsOnly: true` skips a platform CLI and uses that platform's native subagents when it matches the host declared with `--host`. On other platforms, those targets are skipped.
+- OpenCode reads its selected native configuration, including `OPENCODE_CONFIG_DIR`; Dispatch does not copy inline settings into another platform's configuration.
 - Doctor reports configured writer models without launching writers; it does not establish native capacity.
 
 </details>

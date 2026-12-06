@@ -2,19 +2,23 @@
 
 | Term | Meaning | Banned synonym |
 | --- | --- | --- |
+| dispatch | Catch-all verb (lowercase; `Dispatch` capitalized for the product) for sending or offloading work to any agent, whether a native subagent or an external platform delegate. | delegate reading, delegate work, delegated default |
 | base layer | Orchestrator rules that apply to every run, with or without a verb: ground first, parallel fresh subagents, scoped writes outside `implement`. |  |
-| orchestrator | Host agent that acts as the user's deputy: middle-manages native subagents and delegates, verifies claims and keeps decisions. | master agent |
+| orchestrator | Host agent that acts as the user's deputy: middle-manages native subagents and platform delegates, verifies claims and keeps decisions. | master agent |
 | child orchestrator | Subagent launched by the orchestrator on every host, inheriting its model and effort, to drive one design increment session. |  |
-| subagent | Native worker launched by the host agent with bounded permissions. | slave agent, sub-agent |
+| subagent | Native agent launched by the host agent with bounded permissions. | slave agent, sub-agent |
 | utility tier | Cheapest capability tier (`utility`, fixed per host with `context-limit`) for heavy reading, grounding, triage, verification, test cleanup and mechanical edits. | lowest subagent |
 | coding tier | Level-scaled capability tier (`coding`) for plan tasks, substantive code or prose edits and non-mechanical fixes. | write subagent |
-| reasoning tier | Level-scaled capability tier (`reasoning`) for independent reviews and delegated analysis (`review run` / `delegate run`). | read delegate |
+| reasoning tier | Level-scaled capability tier (`reasoning`) for independent reviews and dispatched analysis (`review run` / `delegate run`). | read delegate |
 | explorer | Utility-tier worker for research, triage and distillation, writing only its assigned map (including nested partial maps launched by a lead explorer when reading exceeds the split threshold) or returning an inline cited reply. | read-only delegate |
 | utility worker | Utility-tier native worker executing assigned write-mode tasks (including test cleanup, runtime verification, large map corrections and deterministic mechanical fixes) within assigned paths, with no Git writes and no toolkit except `lint run` on an assigned map. |  |
 | writer | Coding-tier native worker with explicit task paths in a private worktree, or assigned paths in the base layer. |  |
-| delegate | Provider-launched agent invoked through `review run` or `delegate run` from `reasoning`; CLI delegates run with read and write access, native voices write only `replyPath`, and review or analysis briefs carry the no-edit line. |  |
+| platform delegate | External platform agent invoked through `review run` or `delegate run` from `reasoning` (transport-agnostic: CLI today, ACP or other transports later); runs headless with read and write access, and review or analysis briefs carry the no-edit line. | CLI delegate, provider delegate, external delegate |
+| delegate run | Toolkit action (`delegate run`) that dispatches an ad-hoc prompt to configured `reasoning` voices and collects answers in `answers.json`. |  |
 | reviewer | Reasoning-tier agent evaluating a design, plan or code target against governing intent and quality criteria, reading directly and writing only `replyPath`. |  |
-| voice | One configured target slot in a `review run` or `delegate run` roster, running either as a CLI delegate or as a same-platform native subagent. |  |
+| voice | One configured target slot in a `review run` or `delegate run` roster, running either as a platform delegate or as a same-platform native subagent. | reasoning delegate, external voice |
+| platform | Agent harness (`claude`, `agy`, `copilot`, `opencode`, `codex`) that hosts sessions or runs platform delegates. | provider CLI, provider controls |
+| model provider | Upstream model provider inside a multi-provider platform (e.g., OpenCode `provider/model`). | harness provider |
 | tool | Deterministic CLI operation invoked by the orchestrator. |  |
 | ledger | Append-only record of approvals, edits, evidence, writers and integration. |  |
 | result file | Full output artifact named by a tool's compact stdout path. |  |

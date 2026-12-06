@@ -1,7 +1,7 @@
 {
   "name": "dispatch-skills",
   "version": "0.8.7",
-  "description": "Dispatch turns the host agent into an end-to-end orchestrator across native subagents and cross-platform CLI delegates—catching flawed assumptions early and verifying delivery with minimal routine human coordination.",
+  "description": "Dispatch turns the host agent into an end-to-end orchestrator across native subagents and external platform delegates—catching flawed assumptions early and verifying delivery with minimal routine human coordination.",
   "keywords": [
     "agent-skills",
     "ai",
@@ -48,7 +48,8 @@
     "lint": "vp lint",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
-    "test": "vp check && node scripts/maintain.ts --check && node scripts/generate-hashes.ts --check && node scripts/check-terms.ts && node scripts/validate-configs.ts && node scripts/path-bytes.ts && node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts --test-concurrency=8 \"tests/{unit,integration,tooling}/**/*.test.ts\"",
+    "check:terms": "node scripts/check-terms.ts",
+    "test": "vp check && node scripts/maintain.ts --check && node scripts/generate-hashes.ts --check && npm run check:terms && node scripts/validate-configs.ts && node scripts/path-bytes.ts && node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts --test-concurrency=8 \"tests/{unit,integration,tooling}/**/*.test.ts\"",
     "validate:configs": "node scripts/validate-configs.ts",
     "commitlint": "commitlint --from=HEAD~1",
     "test:e2e": "node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts --test-concurrency=4 \"tests/e2e/**/*.test.ts\"",
