@@ -33,6 +33,8 @@ const twoTasks = planSource
     '- [SC2] Other works\n  - Changes: src/file.ts\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check\n\n## Verification Plan'
   );
 
+const SPECIAL = "src/fïle.ts";
+
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
 const rows = (r: Repo, phase: string) =>
@@ -40,14 +42,24 @@ const rows = (r: Repo, phase: string) =>
     (record) => record.kind === "integrate" && record.data["phase"] === phase
   );
 
-const candidate = async (r: Repo, task = "T1", content = "writer\n") => {
+const candidate = async (
+  r: Repo,
+  task = "T1",
+  content = "writer\n",
+  written?: Record<string, string>
+) => {
   const made = await r.run(["worktree", "create", task]);
 
   assert.equal(made.exit, 0);
 
   const { path: wtPath } = narrow(made.value, objectWith({ path: isString }));
 
-  fs.writeFileSync(path.join(r.session, wtPath, "src/file.ts"), content);
+  // NOTE: `written` replaces the default src/file.ts write for a plan that declares other paths.
+  for (const [file, text] of Object.entries(
+    written ?? { "src/file.ts": content }
+  )) {
+    fs.writeFileSync(path.join(r.session, wtPath, file), text);
+  }
 
   // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
   const submitted = await r.run(
@@ -81,6 +93,23 @@ const integrateStep = async (
     undefined,
     { handler: integrate }
   );
+
+const helperPlan = planSource.replace(
+  "  - Changes: src/file.ts\n",
+  "  - Changes: src/file.ts\n  - Tests: tests/old.test.ts, scripts/old-helper.mjs\n"
+);
+
+const helperFiles = {
+  "tests/old.test.ts": "old\n",
+  "tests/deep/other.spec.ts": "other\n",
+  "scripts/old-helper.mjs": "helper\n",
+  "src/keep.ts": "keep\n",
+};
+
+const restore = (r: Repo) => {
+  r.git(["checkout", "HEAD", "--", "."], r.integration);
+  r.git(["clean", "-fdq"], r.integration);
+};
 
 const crash = (point: string) => (at: string) => {
   if (at === point) {
@@ -483,6 +512,229 @@ describe("toolkit integrate step", () => {
       const abortInvalid = await r.run(["worktree", "abort", "T1"]);
 
       assert.equal(abortInvalid.output.reason, "invalid-input");
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("commits a helper cleanup only for deleted test paths", async () => {
+    const r = await toolkitRepo(helperPlan, helperFiles);
+
+    try {
+      await r.run(["worktree", "create", "T1"]);
+
+      const run = async () =>
+        await r.run([
+          "worktree",
+          "commit",
+          "--helper-cleanup",
+          "--reason",
+          "drop stale helpers",
+        ]);
+
+      const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+      const empty = await run();
+
+      assert.equal(empty.output.reason, "no-changes");
+
+      // Each attempt writes and removes paths in the integration checkout, then expects the scope refusal.
+      const attempts: [string, Record<string, string>, string[]][] = [
+        ["a modified test path", { "tests/old.test.ts": "edited\n" }, []],
+        ["an added test path", { "tests/new.test.ts": "new\n" }, []],
+        ["a deleted non-test path", {}, ["src/keep.ts"]],
+        [
+          "a deleted test path beside a deleted non-test path",
+          {},
+          ["tests/old.test.ts", "src/keep.ts"],
+        ],
+      ];
+
+      for (const [label, writes, removes] of attempts) {
+        for (const [file, text] of Object.entries(writes)) {
+          fs.writeFileSync(path.join(r.integration, file), text);
+        }
+
+        for (const file of removes) {
+          fs.rmSync(path.join(r.integration, file));
+        }
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each attempt runs against the one integration checkout
+        const refused = await run();
+
+        assert.equal(
+          refused.output.reason,
+          "helper-cleanup-out-of-scope",
+          label
+        );
+        assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head, label);
+        assert.equal(rows(r, "helper-cleanup").length, 0, label);
+        restore(r);
+      }
+
+      fs.rmSync(path.join(r.integration, "tests/old.test.ts"));
+      fs.rmSync(path.join(r.integration, "tests/deep/other.spec.ts"));
+      fs.rmSync(path.join(r.integration, "scripts/old-helper.mjs"));
+
+      const done = await run();
+
+      assert.equal(done.exit, 0, JSON.stringify(done.output));
+
+      const commit = r.git(["rev-parse", "HEAD"], r.integration);
+
+      assert.notEqual(commit, head);
+      assert.equal(
+        r.git(["log", "-1", "--format=%s"], r.integration),
+        "fix(dispatch): drop stale helpers"
+      );
+      assert.deepEqual(
+        rows(r, "helper-cleanup").map((row) => row.data),
+        [{ phase: "helper-cleanup", commit, reason: "drop stale helpers" }]
+      );
+      assert.equal(rows(r, "fix").length, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("refuses a helper cleanup without a readable bound plan", async () => {
+    const r = await toolkitRepo(helperPlan, helperFiles);
+
+    try {
+      await r.run(["worktree", "create", "T1"]);
+      fs.rmSync(path.join(r.integration, "tests/old.test.ts"));
+      fs.rmSync(path.join(r.root, "work.plan.md"));
+
+      const refused = await r.run([
+        "worktree",
+        "commit",
+        "--helper-cleanup",
+        "--reason",
+        "drop",
+      ]);
+
+      assert.equal(refused.exit, 1);
+      assert.equal(refused.output.reason, "invalid-input");
+      assert.equal(rows(r, "helper-cleanup").length, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("splits a CRLF commit message when it recovers a fix record", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await r.run(["worktree", "create", "T1"]);
+      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "fixed\n");
+
+      const crashed = await r.run(
+        ["worktree", "commit", "--reason", "fix"],
+        crash("commit:after-commit")
+      );
+
+      assert.equal(crashed.exit, 2);
+
+      // NOTE: Git keeps the carriage returns only under --cleanup=verbatim.
+      const message = path.join(r.root, "crlf-message.txt");
+
+      fs.writeFileSync(
+        message,
+        r
+          .git(["log", "-1", "--format=%B"], r.integration)
+          .replaceAll("\n", "\r\n")
+      );
+      r.git(
+        ["commit", "--amend", "--cleanup=verbatim", "-F", message],
+        r.integration
+      );
+
+      const head = r.git(["rev-parse", "HEAD"], r.integration);
+      const recovered = await r.run(["worktree", "commit", "--reason", "fix"]);
+
+      assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
+      assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+      assert.equal(rows(r, "fix").length, 1);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("clips a plain-fix header to 100 characters and recovers it from the clipped header", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await r.run(["worktree", "create", "T1"]);
+      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "fixed\n");
+
+      const reason = "x".repeat(150);
+
+      const crashed = await r.run(
+        ["worktree", "commit", "--reason", reason],
+        crash("commit:after-commit")
+      );
+
+      assert.equal(crashed.exit, 2);
+
+      const header = r.git(["log", "-1", "--format=%s"], r.integration);
+
+      assert.equal(header.length, 100);
+      assert.equal(header, `fix(dispatch): ${reason.slice(0, 85)}`);
+
+      const head = r.git(["rev-parse", "HEAD"], r.integration);
+      const recovered = await r.run(["worktree", "commit", "--reason", reason]);
+
+      assert.equal(recovered.exit, 0, JSON.stringify(recovered.output));
+      assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+      assert.deepEqual(
+        rows(r, "fix").map((row) => row.data["reason"]),
+        [reason]
+      );
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  // NOTE: no RED exists for the -z unmerged-path read, which both callers only test for emptiness; this regression case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
+  it("reports and resolves a conflict on a path that Git quotes without -z", async () => {
+    const r = await toolkitRepo(planSource.replaceAll("src/file.ts", SPECIAL), {
+      [SPECIAL]: "base\n",
+    });
+
+    try {
+      await r.level();
+      await candidate(r, "T1", "writer\n", { [SPECIAL]: "writer\n" });
+      fs.writeFileSync(path.join(r.integration, SPECIAL), "integration\n");
+
+      const prepared = await r.run([
+        "worktree",
+        "commit",
+        "--reason",
+        "prepare conflict",
+      ]);
+
+      assert.equal(prepared.exit, 0);
+
+      const conflict = await integrateStep(r, "T1");
+
+      assert.equal(conflict.output.reason, "conflict");
+      assert.deepEqual(
+        narrow(conflict.value, objectWith({ paths: arrayOf(isString) })).paths,
+        [SPECIAL]
+      );
+
+      const unresolved = await r.run(["worktree", "continue", "T1"]);
+
+      assert.equal(unresolved.output.reason, "unresolved-conflict");
+
+      fs.writeFileSync(path.join(r.integration, SPECIAL), "resolved\n");
+
+      r.git(["add", SPECIAL], r.integration);
+
+      const resolved = await r.run(["worktree", "continue", "T1"]);
+
+      assert.equal(resolved.exit, 0, JSON.stringify(resolved.output));
+      assert.equal(rows(r, "done").length, 1);
     } finally {
       r.cleanup();
     }

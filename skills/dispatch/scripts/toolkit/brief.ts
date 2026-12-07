@@ -1,12 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import {
-  isRecord,
-  loadConfig,
-  resolveWriteConcurrency,
-  validateConfig,
-} from "../lib/config.ts";
+import { isRecord, resolveWriteConcurrency } from "../lib/config.ts";
 import { hostOsOf, launchLine, summaryLaunch } from "../lib/platform.ts";
 import type { LaunchRole } from "../lib/usage/dispatch-role.ts";
 import {
@@ -31,7 +26,11 @@ import type { QualityConsumer } from "./domain/prompt.ts";
 import { cleanupRequiredPaths } from "./evidence.ts";
 import { git } from "./git.ts";
 import { readJsonPayload } from "./input.ts";
-import { verificationCycles } from "./integration-state.ts";
+import {
+  integrationRecord,
+  isRecheckClosed,
+  verificationCycles,
+} from "./integration-state.ts";
 import {
   appendCleanupCheckpoint,
   appendRecord,
@@ -54,7 +53,7 @@ import {
 } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import { uncoveredReqs } from "./records.ts";
-import { fillSlots, resolveHostUtility } from "./template-blocks.ts";
+import { fillSlots, readHostConfig, utilityEntry } from "./template-blocks.ts";
 import type { Level } from "./types.ts";
 import {
   laneFocus,
@@ -127,48 +126,49 @@ export const briefSummary = (
 
 /** Writer launch values from `coding` at the ledger level; null when the host or config does not resolve. */
 const writerLaunchValues = (
-  skillRoot: string,
+  config: ReturnType<typeof readHostConfig>["config"],
   host: string | undefined,
   level: Level
 ) => {
-  try {
-    if (host === undefined || host === "") {
-      return { model: null, effort: null, launchAs: null };
-    }
-
-    const normalized = normalizePlatform(host);
-    const { config } = loadConfig(skillRoot);
-
-    if (validateConfig(config).length) {
-      return { model: null, effort: null, launchAs: null };
-    }
-
-    const section = config["coding"];
-    const codingTable = isCodingTable(section) ? section : undefined;
-
-    const key =
-      codingTable === undefined
-        ? undefined
-        : Object.keys(codingTable).find(
-            (candidate) => normalizePlatform(candidate) === normalized
-          );
-
-    const entry =
-      key !== undefined && codingTable !== undefined
-        ? resolveLevel(codingTable[key], level)
-        : undefined;
-
-    return launchValues(entry ? resolveSubagent(entry) : undefined);
-  } catch {
-    return { model: null, effort: null, launchAs: null };
+  if (config === null || host === undefined || host === "") {
+    return launchValues(undefined);
   }
+
+  const normalized = normalizePlatform(host);
+  const section = config["coding"];
+  const codingTable = isCodingTable(section) ? section : undefined;
+
+  const key =
+    codingTable === undefined
+      ? undefined
+      : Object.keys(codingTable).find(
+          (candidate) => normalizePlatform(candidate) === normalized
+        );
+
+  const entry =
+    key !== undefined && codingTable !== undefined
+      ? resolveLevel(codingTable[key], level)
+      : undefined;
+
+  return launchValues(entry ? resolveSubagent(entry) : undefined);
 };
 
-/** Explorer and test-cleanup launch values from the `utility` entry; null when the host or config does not resolve. */
-export const utilityLaunchValues = (
-  skillRoot: string,
-  host: string | undefined
-) => launchValues(resolveHostUtility(skillRoot, host));
+/** The host config, utility entry and launch values of one worker render; an invalid config refuses here, so call it before the render's first write or launch. */
+export const resolveHost = (ctx: HandlerContext) => {
+  const host = ctx.deps.orchestrator?.platform;
+  const { config, warnings } = readHostConfig(ctx.deps.skillRoot, host);
+  const utility = utilityEntry(config, host);
+
+  return { host, config, warnings, utility, launch: launchValues(utility) };
+};
+
+type Resolved = ReturnType<typeof resolveHost>;
+
+/** `; N warning(s)` for a render summary; the warning texts follow through `summaryWithItems`. */
+export const warningCount = (warnings: readonly string[]) =>
+  warnings.length > 0
+    ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+    : "";
 
 const taskParts = (
   source: string,
@@ -379,22 +379,22 @@ const renderRedCapture = (
   return lines.join("\n");
 };
 
-/** The role's dispatch rules for the host platform; an undetected host or unusable config never refuses the render. */
-const dispatchRulesFor = (ctx: HandlerContext, role: DispatchRulesRole) => {
-  const platform = ctx.deps.orchestrator?.platform ?? null;
-  const entry = resolveHostUtility(ctx.deps.skillRoot, platform ?? undefined);
-
-  return renderDispatchRules({
+/** The role's dispatch rules for the host platform; `resolved` carries the config that the render already validated, and a missing utility entry renders the unconfigured line. */
+const dispatchRulesFor = (
+  ctx: HandlerContext,
+  role: DispatchRulesRole,
+  { utility }: Resolved
+) =>
+  renderDispatchRules({
     skillRoot: ctx.deps.skillRoot,
     role,
-    platform,
+    platform: ctx.deps.orchestrator?.platform ?? null,
     hostOs: hostOsOf(ctx.deps),
     diagnostics: diagnosticsOn(ctx.deps.skillRoot),
-    utility: entry
-      ? { launchAs: launchLine(entry.models, entry.effort) }
+    utility: utility
+      ? { launchAs: launchLine(utility.models, utility.effort) }
       : null,
   });
-};
 
 export const assertFilled = (label: string, text: string) => {
   if (/\{\{\w+\}\}/u.test(text)) {
@@ -448,14 +448,15 @@ const publishUtilityBrief = (
   role: LaunchRole,
   text: string,
   details: Record<string, string | number | null>,
-  warnings: readonly string[] = [],
+  resolved: Resolved,
+  more: readonly string[] = [],
   summaryTail = ""
 ) => {
+  const { host, launch } = resolved;
+  const warnings = [...resolved.warnings, ...more];
   const file = nextBriefPath(directory, kind);
   fs.writeFileSync(file, text);
   ctx.deps.launch?.(role, file);
-  const host = ctx.deps.orchestrator?.platform;
-  const launch = utilityLaunchValues(ctx.deps.skillRoot, host);
   const bytes = Buffer.byteLength(text);
 
   const value = {
@@ -466,17 +467,13 @@ const publishUtilityBrief = (
     ...(warnings.length > 0 && { warnings }),
   };
 
-  const counted = warnings.length
-    ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
-    : "";
-
   return {
     ok: true,
     exit: 0,
     value,
     summary: capSummary(
       summaryWithItems(
-        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${summaryTail}${counted}`,
+        `${briefSummary(`${kind} brief`, host, launch, file, bytes)}${summaryTail}${warningCount(warnings)}`,
         warnings
       )
     ),
@@ -656,6 +653,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
   const { bind, snapshot, launch, source, parsed, selected, level, postFold } =
     gated;
 
+  // An invalid config refuses here, before the first brief write or launch.
+  const resolved = resolveHost(ctx);
   const { section, criteria } = taskParts(source, selected);
 
   const worktree = path.resolve(
@@ -733,10 +732,12 @@ export const renderBrief = async (ctx: HandlerContext) => {
   ctx.deps.launch?.("writer", file);
 
   const writerValues = writerLaunchValues(
-    ctx.deps.skillRoot,
-    ctx.deps.orchestrator?.platform,
+    resolved.config,
+    resolved.host,
     level
   );
+
+  const { warnings } = resolved;
 
   const value = {
     path: file,
@@ -744,18 +745,24 @@ export const renderBrief = async (ctx: HandlerContext) => {
     launch: launch.launch,
     bytes: Buffer.byteLength(text),
     ...writerValues,
+    ...(warnings.length > 0 && { warnings }),
   };
 
   return {
     ok: true,
     exit: 0,
     value,
-    summary: briefSummary(
-      `${task} launch ${launch.launch}`,
-      ctx.deps.orchestrator?.platform,
-      writerValues,
-      file,
-      value.bytes
+    summary: capSummary(
+      summaryWithItems(
+        `${briefSummary(
+          `${task} launch ${launch.launch}`,
+          resolved.host,
+          writerValues,
+          file,
+          value.bytes
+        )}${warningCount(warnings)}`,
+        warnings
+      )
     ),
     postFold,
   };
@@ -824,10 +831,8 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
 
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
-  const entry = resolveHostUtility(
-    ctx.deps.skillRoot,
-    ctx.deps.orchestrator?.platform
-  );
+  const resolved = resolveHost(ctx);
+  const entry = resolved.utility;
 
   const contextLimit = entry ? entry.contextLimit : null;
 
@@ -852,7 +857,7 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     questions: values.questions,
     limit,
     splitAt,
-    dispatchRules: dispatchRulesFor(ctx, "explorer"),
+    dispatchRules: dispatchRulesFor(ctx, "explorer", resolved),
     quality: briefQuality(ctx.deps.skillRoot, "explorer"),
     ...(values.outputPath !== undefined && values.outputPath !== ""
       ? {
@@ -874,10 +879,15 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
   assertFilled("explorer", text);
   const directory = prepareBriefDirectory(ctx.session);
 
-  return publishUtilityBrief(ctx, directory, "explorer", "explorer", text, {
-    kind,
-    contextLimit,
-  });
+  return publishUtilityBrief(
+    ctx,
+    directory,
+    "explorer",
+    "explorer",
+    text,
+    { kind, contextLimit },
+    resolved
+  );
 };
 
 /** Warns for each given test-cleanup value that names another commit or checkout than the recorded opening, which the action uses. */
@@ -980,6 +990,8 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     };
   }
 
+  // The doc-only skip above launches nothing and reads no config; a brief that launches resolves it first.
+  const resolved = resolveHost(ctx);
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
   const slots = {
@@ -1008,6 +1020,7 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     "utility",
     text,
     {},
+    resolved,
     warnings,
     `; ${required.length} path(s) need cleanup`
   );
@@ -1044,6 +1057,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     ORCHESTRATOR_OPTIONAL_VALUES
   );
 
+  const resolved = resolveHost(ctx);
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
 
   const text = fillSlots(
@@ -1055,7 +1069,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     {
       ...values,
       incrementFacts: values.incrementFacts ?? "none",
-      dispatchRules: dispatchRulesFor(ctx, "child-orchestrator"),
+      dispatchRules: dispatchRulesFor(ctx, "child-orchestrator", resolved),
     }
   );
 
@@ -1065,12 +1079,22 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   fs.writeFileSync(file, text);
   ctx.deps.launch?.("child-orchestrator", file);
   const bytes = Buffer.byteLength(text);
+  const { warnings } = resolved;
 
   return {
     ok: true,
     exit: 0,
-    value: { briefPath: file, bytes },
-    summary: `orchestrator brief written to ${file} (${bytes} bytes)`,
+    value: {
+      briefPath: file,
+      bytes,
+      ...(warnings.length > 0 && { warnings }),
+    },
+    summary: capSummary(
+      summaryWithItems(
+        `orchestrator brief written to ${file} (${bytes} bytes)${warningCount(warnings)}`,
+        warnings
+      )
+    ),
   };
 };
 
@@ -1194,17 +1218,26 @@ const parseCycle = (value: string) => {
   return cycle;
 };
 
-/** Warns when `cycle` is neither the next cycle nor the step 9 re-check of the latest one (its `<cycle>:V0` record opens the re-check). */
+/** Warns when `cycle` is neither the next cycle nor the latest one while a `verification-recheck` after its latest verification stays open (step 9); a closing verification makes a repeat of the cycle warn again. */
 const cycleWarnings = (fold: Fold, cycle: number) => {
   const latestCycle = verificationCycles(fold).findLast(
     (entry) => entry.record
   );
 
   const highest = latestCycle?.cycle ?? 0;
-  const open = latestCycle?.record?.data["open"];
+  const opening = integrationRecord(fold)?.seq ?? 0;
 
   const isRecheck =
-    cycle === highest && Array.isArray(open) && open.includes(`${cycle}:V0`);
+    latestCycle?.record !== undefined &&
+    cycle === highest &&
+    fold.records.some(
+      (row) =>
+        row.kind === "integrate" &&
+        row.data["phase"] === "verification-recheck" &&
+        Number(row.data["cycle"]) === cycle &&
+        row.seq > (latestCycle.record?.seq ?? 0) &&
+        !isRecheckClosed(fold, opening, row)
+    );
 
   return cycle === highest + 1 || isRecheck
     ? []
@@ -1246,6 +1279,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const assignment =
     assignmentFile === undefined ? undefined : loadAssignment(assignmentFile);
 
+  // An invalid config refuses here, before the lane directories, briefs and launches.
+  const resolved = resolveHost(ctx);
   const limit = resolveWriteConcurrency(ctx.deps.skillRoot);
   const { lanes, waves, warnings: planWarnings } = planLanes(assignment, limit);
 
@@ -1293,9 +1328,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       cycleDir: forwardSlash(slot.cycleDir),
       cycleRel: slot.cycleRel,
       idBase: slot.idBase,
-      checkEvidenceDir: forwardSlash(
-        path.join(ctx.session, ".state", "evidence")
-      ),
+      // Session-relative like `evidence` and `claims.json` paths; the check run stores its evidence here.
+      checkEvidenceDir: ".state/evidence",
       quality,
     });
 
@@ -1332,6 +1366,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     "utility",
     firstText,
     { evidenceDir },
+    resolved,
     warnings,
     lanes.length > 0
       ? `; ${lanes.length} lane briefs in ${waves.length} wave${waves.length === 1 ? "" : "s"}`

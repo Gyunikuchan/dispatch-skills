@@ -25,7 +25,6 @@ Review the completed implementation adversarially: challenge the requirement, th
 - Behaviour the diff adds that no REQ asks for at a consumer boundary (public API or CLI surface, outputs, persisted data, side effects, dependencies) is an `intent` finding; internal helpers and refactors are not.
 - Code review does not establish that verification commands ran or final gates passed. Execution evidence and final verification remain separate workflow gates.
 - With a plan, its `## Key Decisions & Context` entries are settled, like the spec's DECs. Do not propose an alternative to a settled decision as a fix; report a contradiction with one only as `intent`, and cite the decision in `defect`.
-- An attached "Approved technical-design context" section: the increment's acceptance criteria.
 
 Judge quality using the quality criteria below. Anchor reuse findings on the new symbol and cite the existing equivalent as `path:L<line>` in `defect`. Reuse searches do not count toward the target. Anchor a code `spec` finding on the changed code line and cite `§ Spec: <heading>` in `defect`.
 

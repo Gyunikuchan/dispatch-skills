@@ -26,6 +26,7 @@ import {
   DELIVER,
   captureIntegrationReview,
   planSource,
+  setupTestSkill,
   toolkitRepo,
 } from "./helpers/toolkit-repo.ts";
 
@@ -710,6 +711,9 @@ const isClassified = objectWith({
 const openedWith = async (...files: string[]) => {
   const r = await toolkitRepo(pinnedPlan);
 
+  // NOTE: the shipped skill root has no config in CI and a brief render then warns about it; these cases render on a configured copy.
+  r.deps.skillRoot = setupTestSkill(r.deps, r.session);
+
   await r.level();
 
   const made = await r.run(["worktree", "create", "T1"]);
@@ -761,6 +765,50 @@ const briefFiles = (r: Repo) => {
   return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
 };
 
+test("--helper-cleanup refuses beside --test-cleanup or --review-fix before any write", async () => {
+  const r = await toolkitRepo();
+
+  try {
+    const before = fs.readFileSync(
+      path.join(r.session, "ledger.jsonl"),
+      "utf-8"
+    );
+
+    const payload = cleanupFile(r, removal);
+
+    for (const flags of [
+      ["--test-cleanup", payload],
+      ["--test-cleanup-json", JSON.stringify(removal)],
+      ["--review-fix", payload],
+      ["--review-fix-json", "{}"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one ledger
+      const done = await r.run([
+        "worktree",
+        "commit",
+        "--reason",
+        "drop helpers",
+        "--helper-cleanup",
+        ...flags,
+      ]);
+
+      assert.equal(done.exit, 1, flags.join(" "));
+      assert.equal(done.output.reason, "invalid-input", flags.join(" "));
+      assert.match(
+        done.output.summary,
+        /--helper-cleanup is mutually exclusive/u
+      );
+    }
+
+    assert.equal(
+      fs.readFileSync(path.join(r.session, "ledger.jsonl"), "utf-8"),
+      before
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
 describe("brief test-cleanup classification", () => {
   test("brief test-cleanup skips a doc-only diff with the proving checkpoint and renders no brief", async () => {
     const r = await openedWith("docs/notes.md", "README.txt");
@@ -801,6 +849,35 @@ describe("brief test-cleanup classification", () => {
 
       assert.equal(replay.exit, 0, JSON.stringify(replay));
       assert.equal(skipNotes(r).length, 1);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("brief test-cleanup skips a doc-only diff without reading a broken config, and a code diff refuses it before any brief", async () => {
+    const r = await openedWith("docs/notes.md");
+
+    try {
+      const skill = setupTestSkill(r.deps, r.session, "broken-skill");
+
+      fs.writeFileSync(path.join(skill, "config.jsonc"), "{");
+      r.deps.skillRoot = skill;
+
+      const skipped = await classify(r);
+
+      assert.equal(skipped.exit, 0, JSON.stringify(skipped));
+      assert.equal(narrow(defined(skipped.value), isClassified).skipped, true);
+
+      fs.mkdirSync(path.join(r.integration, "src"), { recursive: true });
+      fs.writeFileSync(path.join(r.integration, "src/code.ts"), "code\n");
+      r.git(["add", "."], r.integration);
+      r.git(["commit", "-m", "code"], r.integration);
+
+      const refused = await classify(r);
+
+      assert.equal(refused.exit, 2, JSON.stringify(refused));
+      assert.equal(refused.output.reason, "config-invalid");
+      assert.deepEqual(briefFiles(r), []);
     } finally {
       r.cleanup();
     }

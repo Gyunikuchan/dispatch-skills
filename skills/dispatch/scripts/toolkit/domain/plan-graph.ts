@@ -639,7 +639,7 @@ export const outsideIncrementWarnings = (
         ]
   );
 
-interface DesignBinding {
+export interface DesignBinding {
   path: string;
   revision: string;
   increment: string;
@@ -647,33 +647,44 @@ interface DesignBinding {
   paths?: readonly string[];
 }
 
+const traceDefect = (message: string, line: number | null = null) =>
+  lint("design-traceability", line, message);
+
 const approvedTraceDefects = (
   plan: ParsedPlan,
   binding: DesignBinding,
   value: (name: string) => string | undefined
 ) => {
-  const defects: string[] = [];
+  const defects: LintDefect[] = [];
   const parent = plan.box?.["Parent"]?.replaceAll("`", "").trim();
 
   if (parent !== `${binding.path} · ${binding.increment}`) {
-    defects.push(`Parent must equal ${binding.path} · ${binding.increment}.`);
+    defects.push(
+      traceDefect(`Parent must equal ${binding.path} · ${binding.increment}.`)
+    );
   }
 
   if (value("Approved revision") !== binding.revision) {
-    defects.push(`Approved revision must equal ${binding.revision}.`);
+    defects.push(
+      traceDefect(`Approved revision must equal ${binding.revision}.`)
+    );
   }
 
   const inherited = value("Increment ID and inherited contract") ?? "";
 
   if (!new RegExp(`^${binding.increment}(?:\\s|$)`, "u").test(inherited)) {
     defects.push(
-      `Increment ID and inherited contract must name ${binding.increment}.`
+      traceDefect(
+        `Increment ID and inherited contract must name ${binding.increment}.`
+      )
     );
   }
 
   for (const [key, expected] of Object.entries(binding.contract)) {
     if (!inherited.includes(expected)) {
-      defects.push(`Inherited contract must cover ${key}: ${expected}.`);
+      defects.push(
+        traceDefect(`Inherited contract must cover ${key}: ${expected}.`)
+      );
     }
   }
 
@@ -681,7 +692,9 @@ const approvedTraceDefects = (
     const entry = value(key);
 
     if (entry === undefined || entry === "") {
-      defects.push(`Technical-Design Traceability requires ${key}.`);
+      defects.push(
+        traceDefect(`Technical-Design Traceability requires ${key}.`)
+      );
     }
   }
 
@@ -692,12 +705,14 @@ const approvedTraceDefects = (
 export const validateDesignTraceability = (
   plan: ParsedPlan,
   binding: DesignBinding
-) => {
+): LintDefect[] => {
   const trace = plan.traceability;
 
   if (!trace) {
     return [
-      "Technical-Design Traceability is required for a design-bound plan.",
+      traceDefect(
+        "Technical-Design Traceability is required for a design-bound plan."
+      ),
     ];
   }
 
@@ -707,7 +722,7 @@ export const validateDesignTraceability = (
       ?.replaceAll("`", "")
       .trim();
 
-  const defects: string[] = [];
+  const defects: LintDefect[] = [];
 
   for (const change of plan.changes ?? []) {
     if (
@@ -715,7 +730,10 @@ export const validateDesignTraceability = (
       !binding.paths.some((owned) => incrementPathMatches(change.path, owned))
     ) {
       defects.push(
-        `Plan path ${change.path} is outside increment ${binding.increment} scope.`
+        traceDefect(
+          `Plan path ${change.path} is outside increment ${binding.increment} scope.`,
+          change.line
+        )
       );
     }
   }
@@ -731,7 +749,9 @@ export const validateDesignTraceability = (
   })) {
     if (value(key) !== expected) {
       defects.push(
-        `Technical-Design Traceability ${key} must equal ${expected}.`
+        traceDefect(
+          `Technical-Design Traceability ${key} must equal ${expected}.`
+        )
       );
     }
   }
@@ -739,7 +759,9 @@ export const validateDesignTraceability = (
   for (const [key, expected] of Object.entries(binding.contract)) {
     if (value(key) !== expected) {
       defects.push(
-        `Technical-Design Traceability must inherit ${key}: ${expected}.`
+        traceDefect(
+          `Technical-Design Traceability must inherit ${key}: ${expected}.`
+        )
       );
     }
   }

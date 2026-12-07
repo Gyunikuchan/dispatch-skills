@@ -7,6 +7,7 @@ import path from "node:path";
 
 import { hasErrorCode, isRecord } from "./config.ts";
 import { sha256 } from "./integrity.ts";
+import { renameRetrying } from "./node-fs-ext.ts";
 
 const waitForClaim = (
   root: string,
@@ -223,7 +224,7 @@ const writeManifest = (dir: string, manifest: Manifest) => {
   });
 
   try {
-    fs.renameSync(temp, target);
+    renameRetrying(temp, target);
   } finally {
     fs.rmSync(temp, { force: true });
   }
@@ -276,9 +277,13 @@ const matchingSession = (
 
 // SECTION: Lifecycle
 
-/** Replaces the recorded orchestrator host; callers pass a validated canonical PlatformKey. */
+/** Replaces the recorded orchestrator host; callers pass a validated canonical PlatformKey. Skips the write when the host is unchanged. */
 export const recordHost = (sessionDir: string, host: string) => {
-  writeManifest(sessionDir, { ...readManifest(sessionDir), host });
+  const manifest = readManifest(sessionDir);
+
+  if (manifest.host !== host) {
+    writeManifest(sessionDir, { ...manifest, host });
+  }
 };
 
 interface InitOptions {

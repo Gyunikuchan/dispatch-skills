@@ -1,5 +1,6 @@
 import { isRecord } from "../lib/config.ts";
 import type { HandlerContext } from "./cli.ts";
+import { isTestPath } from "./domain/plan-lint.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import {
   cleanupEvidence,
@@ -113,6 +114,43 @@ const readTestCleanup = (ctx: HandlerContext) => {
   return { removed, deleted, merged };
 };
 
+// Every `fix(dispatch)` commit and its recovery compare use this header: whitespace collapses and the reason clips to 100 characters in all.
+const fixHeader = (why: string) =>
+  `fix(dispatch): ${why
+    .replaceAll(/\s+/gu, " ")
+    .slice(0, 85)
+    .replace(/[\uD800-\uDBFF]$/u, "")
+    .trimEnd()}`;
+
+// NOTE: -z keeps a path with a quote, tab or non-ASCII letter as one raw entry instead of Git's quoted form.
+const unmergedPaths = async (ctx: HandlerContext, cwd: string) =>
+  await gitPaths(ctx.deps, cwd, [
+    "diff",
+    "--name-only",
+    "--diff-filter=U",
+    "-z",
+  ]);
+
+const hasUnmerged = async (ctx: HandlerContext, cwd: string) => {
+  const paths = await unmergedPaths(ctx, cwd);
+
+  return paths.length > 0;
+};
+
+const readBoundPlan = (ctx: HandlerContext) => {
+  try {
+    return loadPlan(ctx.session, ctx.manifest);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `--helper-cleanup needs a readable bound plan: ${text.slice(0, 200)}`
+    );
+  }
+};
+
 const task = (ctx: HandlerContext) => {
   if (ctx.args.length !== 1) {
     throw new ToolError(1, "invalid-input", "One task ID is required");
@@ -208,12 +246,7 @@ const conflicts = async (
   cwd: string,
   id: string
 ) => {
-  const paths = await gitPaths(ctx.deps, cwd, [
-    "diff",
-    "--name-only",
-    "--diff-filter=U",
-    "-z",
-  ]);
+  const paths = await unmergedPaths(ctx, cwd);
 
   // NOTE: the started seq and paths digest keep relaunch and rerun conflicts from hitting key-conflict.
   const attempt = present(
@@ -328,13 +361,7 @@ export const integrate = async (ctx: HandlerContext) => {
       const picked = await git(ctx.deps, cwd, ["cherry-pick", "-x", hash]);
 
       if (picked.exit) {
-        const paths = await gitOk(ctx.deps, cwd, [
-          "diff",
-          "--name-only",
-          "--diff-filter=U",
-        ]);
-
-        if (paths) {
+        if (await hasUnmerged(ctx, cwd)) {
           return await conflicts(ctx, tx, cwd, id);
         }
 
@@ -387,9 +414,7 @@ export const continueIntegration = async (ctx: HandlerContext) => {
           refuse("wrong-task");
         }
 
-        if (
-          await gitOk(ctx.deps, cwd, ["diff", "--name-only", "--diff-filter=U"])
-        ) {
+        if (await hasUnmerged(ctx, cwd)) {
           refuse("unresolved-conflict");
         }
 
@@ -443,6 +468,16 @@ export const commit = async (ctx: HandlerContext) => {
     );
   }
 
+  const helperCleanup = ctx.values["helper-cleanup"] === true;
+
+  if (helperCleanup && (hasReviewFix || hasTestCleanup)) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "--helper-cleanup is mutually exclusive with --review-fix and --test-cleanup"
+    );
+  }
+
   let reviewFix = readReviewFix(ctx);
   const cleanup = readTestCleanup(ctx);
 
@@ -471,8 +506,68 @@ export const commit = async (ctx: HandlerContext) => {
         ? ""
         : await gitOk(ctx.deps, cwd, ["log", "-1", "--format=%B"]);
 
-      const lines = message.split("\n");
+      const lines = message.split(/\r?\n/u);
       const cleanupTrailers = lines.filter((line) => line.startsWith(TRAILER));
+
+      if (helperCleanup) {
+        // SECTION: helper cleanup commit; a crash after the commit leaves a clean tree, so a rerun refuses no-changes and no record exists (a late fix then reads as unaddressed)
+        const plan = readBoundPlan(ctx);
+
+        if (!dirty) {
+          refuse("no-changes");
+        }
+
+        const removed = new Set(
+          await gitPaths(ctx.deps, cwd, [
+            "diff",
+            "--name-only",
+            "--diff-filter=D",
+            "--no-renames",
+            "-z",
+            "HEAD",
+            "--",
+          ])
+        );
+
+        const declared = plan.criteria.flatMap((c) => c.tests);
+
+        const outside = changedPathsNow.filter(
+          (file) =>
+            !removed.has(file) ||
+            !(matchesDeclared(file, declared) || isTestPath(file))
+        );
+
+        if (outside.length) {
+          const shown = outside.slice(0, 5).join(", ");
+
+          const more =
+            outside.length > 5 ? ` and ${outside.length - 5} more` : "";
+
+          refuse(
+            "helper-cleanup-out-of-scope",
+            `Only deleted test paths qualify; found ${shown}${more}`
+          );
+        }
+
+        await gitOk(ctx.deps, cwd, ["add", "-A"]);
+        await gitOk(ctx.deps, cwd, [
+          "commit",
+          "-m",
+          fixHeader(why),
+          "-m",
+          `Dispatch-Fix: ${ctx.manifest.safeSessionId}`,
+        ]);
+        await ctx.deps.hook?.("commit:after-commit");
+        hash = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+
+        await tx.append({
+          kind: "integrate",
+          by: "tool",
+          data: { phase: "helper-cleanup", commit: hash, reason: why },
+        });
+
+        return result({ commit: hash, reason: why });
+      }
 
       if (cleanup) {
         // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer
@@ -484,11 +579,7 @@ export const commit = async (ctx: HandlerContext) => {
           refuse("test-cleanup-recorded");
         }
 
-        const header = `fix(dispatch): ${why
-          .replaceAll(/\s+/gu, " ")
-          .slice(0, 85)
-          .replace(/[\uD800-\uDBFF]$/u, "")
-          .trimEnd()}`;
+        const header = fixHeader(why);
 
         const canonical = stableValue(cleanup);
 
@@ -654,7 +745,7 @@ export const commit = async (ctx: HandlerContext) => {
         await gitOk(ctx.deps, cwd, [
           "commit",
           "-m",
-          `fix(dispatch): ${why}`,
+          fixHeader(why),
           "-m",
           `Dispatch-Fix: ${ctx.manifest.safeSessionId}`,
           ...identity,
@@ -675,7 +766,7 @@ export const commit = async (ctx: HandlerContext) => {
         }
 
         if (
-          lines[0] !== `fix(dispatch): ${why}` ||
+          lines[0] !== fixHeader(why) ||
           !lines.includes(`Dispatch-Fix: ${ctx.manifest.safeSessionId}`) ||
           tx.fold.records.some(
             (r) =>

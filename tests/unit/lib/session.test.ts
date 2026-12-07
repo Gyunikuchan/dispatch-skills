@@ -11,6 +11,7 @@ import {
   initSession,
   readManifest,
   reactivateSession,
+  recordHost,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 
 const now = new Date("2026-09-29T17:54:00.000Z");
@@ -198,4 +199,71 @@ test("session reactivate validates repository and rejects external locations", (
     () => reactivateSession(external, root),
     /outside the workspace session root/u
   );
+});
+
+// SECTION: Manifest writes
+
+const sessionDir = () => {
+  const { root } = repo();
+
+  return initSession({
+    repositoryRoot: root,
+    sessionId: "w1",
+    sessionTitle: "demo",
+    now,
+  }).path;
+};
+
+test(
+  "manifest write survives a transient Windows rename refusal",
+  { skip: process.platform === "win32" ? false : "Windows-only retry path" },
+  (t) => {
+    const dir = sessionDir();
+    const rename = fs.renameSync;
+    let refusals = 0;
+
+    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to).endsWith("manifest.json") && refusals < 2) {
+        refusals += 1;
+
+        throw Object.assign(new Error("manifest held open"), { code: "EPERM" });
+      }
+
+      rename(from, to);
+    }) as typeof fs.renameSync);
+
+    recordHost(dir, "claude");
+
+    assert.equal(refusals, 2);
+    assert.equal(readManifest(dir).host, "claude");
+    assert.deepEqual(
+      fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+  }
+);
+
+test("recording the host already on the manifest writes nothing", (t) => {
+  const dir = sessionDir();
+  recordHost(dir, "claude");
+
+  const before = fs.readFileSync(path.join(dir, "manifest.json"), "utf-8");
+  const rename = t.mock.method(fs, "renameSync");
+
+  recordHost(dir, "claude");
+
+  assert.equal(rename.mock.callCount(), 0);
+  assert.equal(
+    fs.readFileSync(path.join(dir, "manifest.json"), "utf-8"),
+    before
+  );
+});
+
+test("recording a different host replaces the manifest host", () => {
+  const dir = sessionDir();
+  recordHost(dir, "claude");
+  recordHost(dir, "codex");
+
+  assert.equal(readManifest(dir).host, "codex");
 });

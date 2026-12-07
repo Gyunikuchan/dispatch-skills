@@ -12,7 +12,6 @@ import type { ConfirmationRound, RejectionRequest } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import type { CoverageApplies } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
-import { lintCitations } from "./domain/citations.ts";
 import { parseIncrementGraph } from "./domain/design.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parsePlan } from "./domain/plan.ts";
@@ -55,13 +54,14 @@ import {
   withLedger,
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
-import { repositoryReader } from "./lint.ts";
+import { lintArtifact, repositoryReader } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import { clipBytes, refuse, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
 import {
   changedHeadings,
   confirmationPrompt,
+  designContextSection,
   reviewPrompt,
 } from "./prompts.ts";
 import type { Settled } from "./prompts.ts";
@@ -1001,24 +1001,28 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     return value;
   };
 
-  const assertCitations = (source: string | undefined) => {
-    if ((kind !== "plan" && kind !== "design") || source === undefined) {
+  // The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
+  const assertLint = () => {
+    if (kind !== "plan" && kind !== "design") {
       return;
     }
 
-    const defects = lintCitations(
-      source,
-      kind,
-      repositoryReader(manifest.repositoryRoot)
-    );
+    const fold = foldLedger(session);
+    const bind = latest(fold, "bind");
 
-    if (defects.length) {
-      throw new ToolError(4, "lint-errors", JSON.stringify(defects));
+    const { errors } = lintArtifact(artifact, {
+      repositoryRoot: manifest.repositoryRoot,
+      fold,
+      ...(bind && { bind }),
+    });
+
+    if (errors.length) {
+      throw new ToolError(4, "lint-errors", JSON.stringify(errors));
     }
   };
 
   const supersede = async (captured: Capture) => {
-    assertCitations(captured.source);
+    assertLint();
 
     const staffed =
       replacement().targets.some((slot) => !slot.reserve) ||
@@ -1079,7 +1083,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   if (!round) {
     if (!hadPending) {
-      assertCitations(current.source);
+      assertLint();
     }
 
     round = await start(1, current);
@@ -1164,13 +1168,13 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       kind,
       round: n,
       rounds: units,
-      planPath: bind
-        ? path.relative(
-            manifest.repositoryRoot,
-            // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-            path.resolve(manifest.repositoryRoot, String(bind.data["plan"]))
-          )
-        : "",
+      planPath:
+        kind === "code" && typeof bind?.data["plan"] === "string"
+          ? path.relative(
+              manifest.repositoryRoot,
+              path.resolve(manifest.repositoryRoot, bind.data["plan"])
+            )
+          : "",
       ruling: (id, seq) => {
         const row = rows.findLast(
           (candidate) =>
@@ -1241,6 +1245,24 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       round.startSeq
     );
 
+    // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
+    const read = repositoryReader(manifest.repositoryRoot);
+
+    const boundPlan = bind?.data["plan"];
+
+    let planSource: string | null = null;
+
+    if (kind === "plan") {
+      planSource = current.source ?? null;
+    } else if (typeof boundPlan === "string") {
+      planSource = read(boundPlan);
+    }
+
+    const designContext =
+      kind === "design"
+        ? ""
+        : designContextSection(planSource, read, bind?.data["design"]);
+
     const prompt = (slot: RosterSlot) => {
       const live = present(round, "the review round");
 
@@ -1277,6 +1299,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
           contextMapPath: live.contextMapPath,
         }),
         ...(planPath !== undefined && { planPath }),
+        designContext,
         settled: [...settled, ...decisions],
         ...interRound,
         requests: requestsBySlot.get(slot.slot) ?? [],
@@ -1824,16 +1847,28 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const relativeDir = path.relative(session, dir).split(path.sep).join("/");
 
   const findingsFile = `${relativeDir}/findings.md`;
-  const rulingsFile = `${relativeDir}/rulings.json`;
+
+  const rulings = rulingsTemplate(
+    review,
+    n,
+    pending.findings,
+    pending.stepBack
+  );
+
+  // A round with nothing to rule writes no rulings file.
+  const rulingsFile = rulings.length
+    ? `${relativeDir}/rulings.json`
+    : undefined;
 
   nodeLinkFs.writeAtomic(
     path.join(session, findingsFile),
     renderFindingsFile(pending.findings)
   );
-  atomic(
-    path.join(session, rulingsFile),
-    rulingsTemplate(review, n, pending.findings, pending.stepBack)
-  );
+
+  if (rulingsFile !== undefined) {
+    atomic(path.join(session, rulingsFile), rulings);
+  }
+
   renameRetrying(pendingFile, reviewFindingsFile(dir));
 
   const counts = (severity: string) =>
@@ -1889,7 +1924,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     ? `, repository check unavailable: ${pending.repositoryCheck.reason}`
     : "";
 
-  const countsAndFiles = ` round ${n}/${round.cap}: ${counts("MUST")} MUST, ${counts("SHOULD")} SHOULD, ${counts("CONSIDER")} CONSIDER, ${recurrences} recurrences, ${renderBudget(budget)}, ${pending.failed.length} failed slots${unresolved.length ? `, ${unresolved.length} unresolved loci` : ""}${fixInduced ? `, ${fixInduced} fix-induced` : ""}; findings ${findingsFile}; rulings ${rulingsFile}`;
+  const countsAndFiles = ` round ${n}/${round.cap}: ${counts("MUST")} MUST, ${counts("SHOULD")} SHOULD, ${counts("CONSIDER")} CONSIDER, ${recurrences} recurrences, ${renderBudget(budget)}, ${pending.failed.length} failed slots${unresolved.length ? `, ${unresolved.length} unresolved loci` : ""}${fixInduced ? `, ${fixInduced} fix-induced` : ""}; findings ${findingsFile}${rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`}`;
 
   // Leave room for the cap's ellipsis if the notices push the summary over budget.
   const summaryReview =
@@ -1924,7 +1959,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       round: n,
       budget,
       findingsFile,
-      rulingsFile,
+      ...(rulingsFile !== undefined && { rulingsFile }),
       ...warningValue,
       ...(ignoredFailureReports.length && { ignoredFailureReports }),
       ...(pending.repositoryChanges && {

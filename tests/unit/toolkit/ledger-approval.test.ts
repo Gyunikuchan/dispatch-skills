@@ -594,13 +594,15 @@ test("integrate verification records validate outcomes and cycle identity", asyn
         f.deps
       );
 
-    fs.mkdirSync(path.join(f.session, "verification"));
+    fs.mkdirSync(path.join(f.session, "verification/1"), {
+      recursive: true,
+    });
     fs.writeFileSync(
-      path.join(f.session, "verification/report.txt"),
+      path.join(f.session, "verification/1/report.txt"),
       "# Report\n"
     );
     fs.writeFileSync(
-      path.join(f.session, "verification/claims.json"),
+      path.join(f.session, "verification/1/claims.json"),
       JSON.stringify({
         rows: [
           {
@@ -610,7 +612,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
             grade: "observed",
             action: "ran the flow",
             observed: "it worked",
-            evidence: ["verification/report.txt"],
+            evidence: ["verification/1/report.txt"],
           },
         ],
       })
@@ -623,8 +625,8 @@ test("integrate verification records validate outcomes and cycle identity", asyn
       head: "a".repeat(40),
       reason: "exercised",
       open: [],
-      report: "verification/report.txt",
-      claims: ["verification/claims.json"],
+      report: "verification/1/report.txt",
+      claims: ["verification/1/claims.json"],
     };
 
     await add("integrate", valid);
@@ -677,6 +679,24 @@ test("integrate verification records validate outcomes and cycle identity", asyn
         reason: "invalid-record",
       }
     );
+
+    // The subject needs a positive cycle and a positive issue number without a leading zero.
+    for (const subject of [
+      "verification:1:V0",
+      "verification:0:V1",
+      "verification:01:V1",
+      "verification:1:V01",
+      "verification:1:V1:extra",
+      "verification:1",
+      "verification:x:V1",
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(
+        add("ruling", { subject, ruling: "accepted", rationale: "valid" }),
+        { reason: "invalid-record", message: /data\.subject/u },
+        subject
+      );
+    }
   } finally {
     f.cleanup();
   }

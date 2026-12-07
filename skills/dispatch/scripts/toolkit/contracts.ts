@@ -55,7 +55,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "worktree commit": {
     arguments:
-      "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json> | --test-cleanup <json-file|-> | --test-cleanup-json <json>]",
+      "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json> | --test-cleanup <json-file|-> | --test-cleanup-json <json> | --helper-cleanup]",
   },
   "worktree abort": {
     arguments: "worktree abort <task> --session <session> --reason <reason>",

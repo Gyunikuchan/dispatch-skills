@@ -82,8 +82,11 @@ const base = {
 
 const binary = Buffer.from([0, 255, 254, 10, 32, 32, 13, 10, 32, 32]);
 
-const prepared = async (files: Record<string, string> = base) => {
-  const r = await toolkitRepo(planSource, files);
+const prepared = async (
+  files: Record<string, string> = base,
+  source = planSource
+) => {
+  const r = await toolkitRepo(source, files);
 
   await r.level();
 
@@ -2658,20 +2661,16 @@ describe("deliver coverage gate", () => {
         failed: [slotA],
       });
 
-      writeSessionFile(r.session, "verification/report.txt", "# Report");
       await appendRecord(
         r.session,
         {
           kind: "integrate",
           by: "orchestrator",
           data: {
-            phase: "verification",
+            phase: "verification-recheck",
             cycle: 2,
-            outcome: "partial",
             head: r.git(["rev-parse", "HEAD"], r.integration),
             reason: "re-check",
-            open: ["2:V0"],
-            report: "verification/report.txt",
           },
         },
         r.deps
@@ -2799,7 +2798,7 @@ const verificationDriver = (r: Repo) => {
     );
   };
 
-  const ruling = async (subject = "verification:2:V1") => {
+  const ruling = async (subject = "verification:2:V1", value = "accepted") => {
     const key = `ruling-${n}`;
 
     n += 1;
@@ -2810,20 +2809,22 @@ const verificationDriver = (r: Repo) => {
         kind: "ruling",
         by: "orchestrator",
         key,
-        data: { subject, ruling: "accepted", rationale: "valid" },
+        data: { subject, ruling: value, rationale: "valid" },
       },
       r.deps
     );
   };
 
-  const refuse = async () => {
+  const refuse = async (reason = "verification-required") => {
     const before = caller(r);
 
     const result = await r.run(DELIVER, undefined, false);
 
-    assert.equal(result.output.reason, "verification-required");
+    assert.equal(result.output.reason, reason);
     assert.deepEqual(caller(r), before);
     assert.equal(rows(r, "deliver-started").length, 0);
+
+    return result;
   };
 
   const deliver = async () => {
@@ -2847,7 +2848,7 @@ it("deliver verification gate follows latest outcome and later rulings", async (
     await proof(2, "partial", []);
     await ruling();
     await refuse();
-    await proof(3, "partial", ["3:V0"]);
+    await proof(3, "partial", ["3:V1"]);
     await refuse();
     await proof(3, "partial", []);
     await deliver();
@@ -2943,6 +2944,9 @@ const lateFixesOf = async (r: Repo) => {
 
 // A commit through the toolkit, as a verifier or a repair makes it.
 const commitFile = async (r: Repo, name: string) => {
+  fs.mkdirSync(path.dirname(path.join(r.integration, name)), {
+    recursive: true,
+  });
   fs.writeFileSync(
     path.join(r.integration, name),
     `${name}
@@ -2956,11 +2960,11 @@ const commitFile = async (r: Repo, name: string) => {
   return r.git(["rev-parse", "HEAD"], r.integration);
 };
 
-it("late fix after proof is counted and delivery still succeeds", async () => {
+it("late fix after proof is counted, then refused at delivery until it is addressed", async () => {
   const { r } = await prepared();
 
   try {
-    const { proof, deliver } = verificationDriver(r);
+    const { proof, ruling, refuse, deliver } = verificationDriver(r);
 
     // A verifier test commit lands before the record that names it as head.
     await commitFile(r, "verifier.test.txt");
@@ -2984,6 +2988,174 @@ it("late fix after proof is counted and delivery still succeeds", async () => {
       decision: "re-check or record late-fix:<commit> unaffected",
       fixes: [{ commit: repair, state: "unaddressed" }],
     });
+
+    // The plan declares no doc, so this text file is a required path and the refusal names it.
+    const refusal = await refuse();
+
+    assert.ok(refusal.output.summary.includes(repair), refusal.output.summary);
+    assert.ok(
+      refusal.output.summary.includes("repair.txt"),
+      refusal.output.summary
+    );
+
+    await ruling(`late-fix:${repair}`, "unaffected");
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("a late fix that a covering verification record re-checked delivers", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, refuse, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+
+    const repair = await commitFile(r, "src/file.ts");
+
+    await refuse();
+    await proof(2, "proved", [], undefined, { covers: [repair] });
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+// A review criterion owns the guide, so a declared doc edit needs no re-check.
+const guidePlan = planSource
+  .replace(
+    "| T1 | File | Works | none | SC1 |",
+    "| T1 | File | Works | none | SC1 |\n| T2 | Guide | Documented | none | SC2 |"
+  )
+  .replace(
+    "## Success Criteria",
+    "### T2 — Guide\n#### [NEW] docs/guide.md\n- Purpose: documents the behavior.\n\n## Success Criteria"
+  )
+  .replace(
+    "  - Evidence: check\n\n## Verification Plan",
+    "  - Evidence: check\n- [SC2] Guide documents it\n  - Changes: docs/guide.md\n  - Evidence: review\n  - Review: artifact: docs/guide.md; scenario: read it; pass: it is accurate\n\n## Verification Plan"
+  );
+
+it("a late fix that changes only a declared doc delivers, while an undeclared doc needs a re-check", async () => {
+  const { r } = await prepared(base, guidePlan);
+
+  try {
+    const { proof, ruling, refuse, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+    await commitFile(r, "docs/guide.md");
+    const afterGuide = await lateFixesOf(r);
+
+    assert.equal(afterGuide.unaddressed, 1);
+
+    const stray = await commitFile(r, "docs/stray.md");
+    const refusal = await refuse();
+
+    assert.ok(refusal.output.summary.includes(stray), refusal.output.summary);
+    assert.ok(
+      !refusal.output.summary.includes("docs/guide.md"),
+      refusal.output.summary
+    );
+
+    await ruling(`late-fix:${stray}`, "unaffected");
+    // The declared doc commit still reads unaddressed, yet it needs no re-check.
+    const afterRuling = await lateFixesOf(r);
+
+    assert.equal(afterRuling.unaddressed, 1);
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("an open verification-recheck blocks delivery until a verification record closes it", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, refuse, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+    await appendRecord(
+      r.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        key: "recheck-2",
+        data: {
+          phase: "verification-recheck",
+          cycle: 2,
+          head: r.git(["rev-parse", "HEAD"], r.integration),
+          reason: "re-check the repair",
+        },
+      },
+      r.deps
+    );
+    await refuse();
+    await proof(2, "proved", []);
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+// SECTION: focus gate
+const riskPlan = (risk: string) =>
+  planSource.replace(
+    "# Work\n",
+    [
+      "# Work",
+      "",
+      `> **Parent:** \`work.spec.md\` · sha256:${"a".repeat(64)}`,
+      "> **Decide:** none",
+      `> **Risk:** ${risk} — gate fixture`,
+      "> **Scope:** src/file.ts",
+      "",
+    ].join("\n")
+  );
+
+const focusRecord = async (r: Repo, key: string, count: number) =>
+  await appendRecord(
+    r.session,
+    {
+      kind: "focus",
+      by: "orchestrator",
+      key,
+      data: {
+        bullets: Array.from({ length: count }, (_, index) => ({
+          text: `Review point ${index + 1}`,
+          evidence: "src/file.ts",
+        })),
+      },
+    },
+    r.deps
+  );
+
+it("deliver refuses focus-required for a med-risk plan before the caller write until three focus bullets exist", async () => {
+  const { r } = await prepared(base, riskPlan("med"));
+
+  try {
+    const { proof, refuse, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
+    await refuse("focus-required");
+    await focusRecord(r, "focus-short", 2);
+    await refuse("focus-required");
+    await focusRecord(r, "focus-enough", 3);
+    await deliver();
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("deliver needs no focus record for a low-risk plan", async () => {
+  const { r } = await prepared(base, riskPlan("low"));
+
+  try {
+    const { proof, deliver } = verificationDriver(r);
+
+    await proof(1, "proved", []);
     await deliver();
   } finally {
     r.cleanup();

@@ -24,6 +24,7 @@ import {
   DELIVER,
   captureIntegrationReview,
   planSource,
+  ruleFixesUnaffected,
   toolkitRepo,
 } from "./helpers/toolkit-repo.ts";
 
@@ -678,6 +679,7 @@ describe("caller sync into integration", () => {
         }
 
         await checked(r);
+        await ruleFixesUnaffected(r);
 
         if (mode === "conflicting") {
           await noteSyncReview(r, r.session, integrationHead(r));
@@ -1333,6 +1335,7 @@ describe("delivery after a sync", () => {
       );
       await repairInIntegration(r, { "keep.txt": "repaired\n" });
       await checked(r);
+      await ruleFixesUnaffected(r);
 
       const owed = await deliver(r);
 
@@ -1366,6 +1369,7 @@ describe("delivery after a sync", () => {
       await noteSyncReview(r, r.session, merged);
       await repairInIntegration(r, { "keep.txt": "repaired\n" });
       await checked(r);
+      await ruleFixesUnaffected(r);
 
       const skeleton = syncReviewSkeleton(await deliver(r));
 
@@ -1429,40 +1433,63 @@ describe("delivery after a sync", () => {
     }
   });
 
-  it("blocks landing after a sync while a partial verification record has an open item", async () => {
+  it("blocks landing after a sync while a verification re-check is open", async () => {
     const r = await prepared();
 
     try {
       callerCommit(r, { "other.txt": "changed\n" });
       refused(await deliver(r), "checks-required");
+      await repairInIntegration(r, { "keep.txt": "repaired\n" });
       await checked(r);
-
-      fs.mkdirSync(path.join(r.session, "verification"), { recursive: true });
-      fs.writeFileSync(
-        path.join(r.session, "verification/report.txt"),
-        "# Report"
-      );
+      await ruleFixesUnaffected(r);
       await appendRecord(
         r.session,
         {
           kind: "integrate",
           by: "orchestrator",
           data: {
-            phase: "verification",
+            phase: "verification-recheck",
             cycle: 2,
-            outcome: "partial",
             head: integrationHead(r),
             reason: "repair changed proved behaviour",
-            open: ["2:V0"],
-            report: "verification/report.txt",
           },
         },
         r.deps
       );
 
+      await noteSyncReview(r, r.session, firstMerge(r));
+
       const caller = callerState(r);
 
       refused(await deliver(r), "verification-required");
+      assert.deepEqual(callerState(r), caller);
+      assert.equal(rows(r, "delivered").length, 0);
+      assert.deepEqual(await resumeOf(r), {
+        next: "continue",
+        reason: "verification-pending",
+        action: "brief verifier",
+      });
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("refuses verification-required for an unaddressed sync repair before any caller write", async () => {
+    const r = await prepared();
+
+    try {
+      callerCommit(r, { "other.txt": "changed\n" });
+      refused(await deliver(r), "checks-required");
+      await repairInIntegration(r, { "keep.txt": "repaired\n" });
+      await checked(r);
+
+      await noteSyncReview(r, r.session, firstMerge(r));
+
+      const caller = callerState(r);
+      const owed = await deliver(r);
+
+      refused(owed, "verification-required");
+      assert.match(owed.output.summary, /keep\.txt/u);
       assert.deepEqual(callerState(r), caller);
       assert.equal(rows(r, "delivered").length, 0);
     } finally {

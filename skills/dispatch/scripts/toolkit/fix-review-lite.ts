@@ -10,7 +10,8 @@ import {
   assertFilled,
   briefSummary,
   nextBriefPath,
-  utilityLaunchValues,
+  resolveHost,
+  warningCount,
 } from "./brief.ts";
 import type { HandlerContext } from "./cli.ts";
 import { reviewId } from "./confirmations.ts";
@@ -42,7 +43,7 @@ import {
   reviewFindingsFile,
   reviewRoundNumber,
 } from "./review-state.ts";
-import { fillSlots, resolveHostUtility } from "./template-blocks.ts";
+import { fillSlots } from "./template-blocks.ts";
 
 interface Round {
   number: number;
@@ -611,6 +612,9 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
   const listing = await listFiles(ctx.deps, root);
   const scope = packetScope(root, ctx.session);
 
+  // An invalid config refuses before the first write, so no brief directory, governed text, diff or launch exists.
+  const { host, utility: entry, launch, warnings } = resolveHost(ctx);
+
   const directory = path.join(ctx.session, ".state", "briefs");
   fs.mkdirSync(directory, { recursive: true });
   const briefFile = nextBriefPath(directory, "fix-review-lite");
@@ -743,10 +747,6 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
     fs.writeFileSync(briefFile, text);
     ctx.deps.launch?.("utility", briefFile);
 
-    const host = ctx.deps.orchestrator?.platform;
-    const entry = resolveHostUtility(ctx.deps.skillRoot, host);
-    const launch = utilityLaunchValues(ctx.deps.skillRoot, host);
-
     const value = {
       briefPath: briefFile,
       bytes: Buffer.byteLength(text),
@@ -760,6 +760,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       withheld: withheld.length,
       contextLimit: entry ? entry.contextLimit : null,
       ...launch,
+      ...(warnings.length > 0 && { warnings }),
     };
 
     const summary = `fix-review-lite brief ${review} round ${round.number}: ${questions.length} accepted, ${kept.length} citations, ${unresolved.length} unresolved, ${withheld.length} withheld`;
@@ -769,7 +770,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       exit: 0,
       value,
       summary: briefSummary(summary, host, launch, briefFile, value.bytes, {
-        tail: `; skeleton ${JSON.stringify(noteSkeleton)}`,
+        tail: `; skeleton ${JSON.stringify(noteSkeleton)}${warningCount(warnings)}`,
         shortPath: `.state/briefs/${path.basename(briefFile)}`,
       }),
       postFold: fold,

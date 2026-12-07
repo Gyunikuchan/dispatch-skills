@@ -5,9 +5,12 @@ import {
   asParsedDesign,
   designScopeGrew,
   governedDesignText,
+  incrementRequirements,
   parseDesign,
+  parseIncrementGraph,
   validateApproachRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
+import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import {
   validateSpecTraceability,
   validateDesignTraceability,
@@ -147,7 +150,7 @@ test("design increments parse behaviour bullets and warn on missing or file-coun
   );
 });
 
-test("design presentation findings warn without blocking", () => {
+test("design notices warn without blocking while structural findings block", () => {
   // Optional grounding leads parse; filler leads warn.
   assert.deepEqual(designResult.warnings, []);
   assert.equal(design.details["I01"]?.["Grounding leads"], undefined);
@@ -164,7 +167,7 @@ test("design presentation findings warn without blocking", () => {
   assert.equal(result.design.details["I01"]?.["Grounding leads"], lead);
   assert.deepEqual(codes(withLead.replace(lead, "n/a")), ["filler-note"]);
 
-  // Presentation findings are warnings.
+  // Summary-box and Approach findings block.
   const presented = parseDesign(
     DESIGN.replace("> **Increments:** 2", "> **Increments:** 3").replace(
       "REQ-1 strategy",
@@ -172,22 +175,28 @@ test("design presentation findings warn without blocking", () => {
     )
   );
 
-  assert.ok(presented.ok, JSON.stringify(presented));
-  assert.deepEqual(presented.warnings.map((item) => item.code).toSorted(), [
-    "missing-requirement-ref",
-    "summary-label",
-  ]);
+  assert.equal(presented.ok, false, JSON.stringify(presented));
+  assert.ok(hasDefects(presented));
 
-  // At a Glance is required first and long paragraphs warn.
+  assert.deepEqual(
+    presented.defects.map((item) => [item.code, item.severity]),
+    [
+      ["missing-requirement-ref", "defect"],
+      ["summary-label", "defect"],
+    ]
+  );
+
+  // At a Glance is required: its absence blocks while order and long paragraphs warn.
   const glance = "## At a Glance\n- Stage the importer.\n\n";
   const missing = parseDesign(DESIGN.replace(glance, ""));
-  assert.ok(missing.ok);
+  assert.equal(missing.ok, false);
+  assert.ok(hasDefects(missing));
   assert.ok(
-    missing.warnings.some(
+    missing.defects.some(
       (item) =>
         item.code === "missing-section" &&
         item.message.includes("## At a Glance") &&
-        item.severity === "warning"
+        item.severity === "defect"
     )
   );
 
@@ -511,14 +520,27 @@ test("design traceability rejects stale revision and wrong increment", () => {
   });
 
   assert.deepEqual(validateDesignTraceability(plan, binding), []);
-  assert.ok(
-    validateDesignTraceability(plan, { ...binding, increment: "I02" }).length
+
+  const stale = [
+    { ...binding, increment: "I02" },
+    { ...binding, revision: `sha256:${"b".repeat(64)}` },
+  ].flatMap((other) => validateDesignTraceability(plan, other));
+
+  assert.ok(stale.length);
+
+  assert.deepEqual(
+    stale.map((item) => [item.code, item.severity]),
+    stale.map(() => ["design-traceability", "defect"])
   );
-  assert.ok(
-    validateDesignTraceability(plan, {
-      ...binding,
-      revision: `sha256:${"b".repeat(64)}`,
-    }).length
+});
+
+test("design traceability without a section is one blocking defect", () => {
+  assert.deepEqual(
+    validateDesignTraceability(makePlan({}), binding).map((item) => [
+      item.code,
+      item.severity,
+    ]),
+    [["design-traceability", "defect"]]
   );
 });
 
@@ -547,14 +569,18 @@ test("traceability scope admits directory and glob forms while rejecting escapes
       validateDesignTraceability(plan(defined(allowed)), scoped),
       []
     );
-    assert.match(
-      validateDesignTraceability(plan(defined(denied)), scoped).join(";"),
-      /outside increment/u
-    );
-    assert.match(
-      validateDesignTraceability(plan("src/../caller.ts"), scoped).join(";"),
-      /outside increment/u
-    );
+
+    for (const outside of [defined(denied), "src/../caller.ts"]) {
+      const [defect, ...rest] = validateDesignTraceability(
+        plan(outside),
+        scoped
+      );
+
+      assert.deepEqual(rest, []);
+      assert.equal(defined(defect).code, "design-traceability");
+      assert.equal(defined(defect).line, 1);
+      assert.match(defined(defect).message, /outside increment/u);
+    }
   }
 });
 
@@ -580,7 +606,9 @@ test("template traceability binds Parent path, revision, increment, contract and
     { ...binding, contract: { Outcome: "Other behavior" } },
     { ...binding, paths: ["src/b.ts"] },
   ]) {
-    assert.ok(validateDesignTraceability(plan, other).length);
+    const found = validateDesignTraceability(plan, other);
+    assert.ok(found.length);
+    assert.ok(found.every((item) => item.code === "design-traceability"));
   }
 });
 
@@ -638,7 +666,117 @@ test("requirement references reject unknown requirements and report unsatisfied 
 
   assert.deepEqual(
     defects.map((item) => [item.code, item.severity]),
-    [["unknown-requirement", "warning"]]
+    [
+      ["unknown-requirement", "defect"],
+      ["unsatisfied-requirement", "defect"],
+      ["unsatisfied-requirement", "defect"],
+    ]
   );
   assert.match(defined(defects[0]).message, /REQ-9/u);
+  assert.match(defined(defects[1]).message, /REQ-2/u);
+  assert.match(defined(defects[2]).message, /REQ-3/u);
+
+  assert.deepEqual(
+    validateApproachRequirements(
+      { ...design, approachRequirements: requirements },
+      requirements
+    ),
+    []
+  );
+});
+
+const approachDesign = (approach: string) =>
+  DESIGN.replace(/## Approach[\s\S]*?(?=## Alternatives)/u, `${approach}\n\n`);
+
+const APPROACH = [
+  "## Approach",
+  "- REQ-1 → Lint gate (`domain/design.ts`) in `I01`.",
+  "- REQ-2 → Review lifecycle in `I01`.",
+  "- REQ-3 → Throughput in `I02`.",
+  "- REQ-4 → Automation for",
+  "  both `I02`, `I01`.",
+  "- REQ-5 → Docs in `I01`–`I02`.",
+].join("\n");
+
+const scopeOf = (approach: string, id: string) => {
+  const parsed = parseDesign(approachDesign(approach));
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+
+  return incrementRequirements(parsed.design, id);
+};
+
+test("increment requirements follow single IDs and ranges of Approach bullets", () => {
+  assert.deepEqual(scopeOf(APPROACH, "I01"), [
+    "REQ-1",
+    "REQ-2",
+    "REQ-4",
+    "REQ-5",
+  ]);
+  assert.deepEqual(scopeOf(APPROACH, "I02"), ["REQ-3", "REQ-4", "REQ-5"]);
+  assert.deepEqual(
+    scopeOf("## Approach\n- REQ-13 → Docs in `I01`–`I04`.", "I02"),
+    ["REQ-13"]
+  );
+});
+
+test("increment requirements read only the REQ ids before the arrow", () => {
+  assert.deepEqual(
+    scopeOf("## Approach\n- REQ-4 → Uses REQ-11 helpers in `I01`.", "I01"),
+    ["REQ-4"]
+  );
+});
+
+test("increment requirements fall back to the Scope line when no bullet names the increment", () => {
+  const source = approachDesign(
+    "## Approach\n- REQ-1 → Lint in `I01`."
+  ).replace("- Scope: src/I02.ts", "- Scope: `REQ-7`, applicable `REQ-9` docs");
+
+  const parsed = parseDesign(source);
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepEqual(incrementRequirements(parsed.design, "I02"), [
+    "REQ-7",
+    "REQ-9",
+  ]);
+  assert.deepEqual(incrementRequirements(parsed.design, "I01"), ["REQ-1"]);
+  assert.deepEqual(incrementRequirements(parsed.design, "I03"), []);
+});
+
+test("graph Paths split on top-level commas so brace groups stay whole", () => {
+  const rows = [
+    "| ID | Priority | Summary | Prerequisites | Paths |",
+    "| I01 | 1 | First | none | `skills/{a.ts,lib/{b.ts,c.ts}}`, `docs/{x,y}.md`, tests/** |",
+  ].join("\n");
+
+  const { increments } = parseIncrementGraph(
+    structuralLines(`## Increment Dependency Graph\n${rows}\n`)
+  );
+
+  assert.deepEqual(increments[0]?.paths, [
+    "skills/{a.ts,lib/{b.ts,c.ts}}",
+    "docs/{x,y}.md",
+    "tests/**",
+  ]);
+});
+
+test("a design omitting a governing requirement from Approach is unsatisfied", () => {
+  const parsed = parseDesign(approachDesign(APPROACH));
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+
+  const found = validateApproachRequirements(parsed.design, [
+    ...requirements,
+    "REQ-4",
+    "REQ-5",
+    "REQ-6",
+  ]);
+
+  assert.deepEqual(
+    found.map((item) => [item.code, item.severity, item.message]),
+    [
+      [
+        "unsatisfied-requirement",
+        "defect",
+        "Requirement REQ-6 is not cited by ## Approach.",
+      ],
+    ]
+  );
 });

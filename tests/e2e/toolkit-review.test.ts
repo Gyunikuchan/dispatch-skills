@@ -1449,11 +1449,11 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
           assert.deepEqual(finding.recurrence, {
             of: defined(first.findings[0], "finding").id,
           });
-          assert.equal(
+          assert.deepEqual(
             defined(second.escalations, "escalations").filter((row) =>
               row.key.startsWith("recurrence:")
-            ).length,
-            1
+            ),
+            []
           );
           fs.mkdirSync(path.join(f.session, ".state/briefs"), {
             recursive: true,

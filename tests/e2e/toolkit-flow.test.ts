@@ -1352,7 +1352,7 @@ test("standalone verification summary renders through the CLI without a bound pl
       fs.writeFileSync(path.join(session, relative), body);
     };
 
-    put("verification/report.txt", "# Report\n");
+    put("verification/1/report.txt", "# Report\n");
     put("verification/1/login.png", "png");
     put(
       "verification/1/claims.json",
@@ -1382,7 +1382,7 @@ test("standalone verification summary renders through the CLI without a bound pl
           head: "a".repeat(40),
           reason: "named revision",
           open: [],
-          report: "verification/report.txt",
+          report: "verification/1/report.txt",
           claims: ["verification/1/claims.json"],
           target: "other",
         },
@@ -1416,6 +1416,12 @@ test("standalone verification summary renders through the CLI without a bound pl
       ),
       summary
     );
+    assert.ok(
+      summary.includes(
+        "- **Report:** [verification/1/report.txt](verification/1/report.txt)"
+      ),
+      summary
+    );
     assert.ok(fs.existsSync(path.join(session, "verification/1/login.png")));
   } finally {
     f.cleanup();
@@ -1444,7 +1450,7 @@ test("verification append through the CLI stores the owed not proved rows from t
       fs.writeFileSync(path.join(session, relative), body);
     };
 
-    put("verification/report.txt", "# Report\n");
+    put("verification/1/report.txt", "# Report\n");
     put(
       "verification/1/assignment.json",
       JSON.stringify({
@@ -1480,7 +1486,7 @@ test("verification append through the CLI stores the owed not proved rows from t
         head: "a".repeat(40),
         reason: "named revision",
         open: [],
-        report: "verification/report.txt",
+        report: "verification/1/report.txt",
         claims: ["verification/1/claims.json"],
         target: "other",
       },

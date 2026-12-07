@@ -190,6 +190,19 @@ test("templates: skeletons parse under layered lint", async (t) => {
       assert.ok(
         !parsed.design.governedText.includes("## Review Findings & Resolutions")
       );
+
+      // Structural damage to the skeleton blocks; presentation notices alone do not.
+      const damaged = parseDesign(
+        source.replace("## Final Integration", "## Finale")
+      );
+
+      assert.equal(damaged.ok, false);
+      assert.ok("defects" in damaged);
+
+      assert.deepEqual(
+        damaged.defects.map(({ code, severity }) => [code, severity]),
+        [["missing-section", "defect"]]
+      );
     }
   );
 

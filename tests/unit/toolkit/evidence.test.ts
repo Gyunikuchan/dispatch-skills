@@ -10,6 +10,7 @@ import {
   cleanupEvidence,
   matchesDeclared,
   cleanupRequiredPaths,
+  requiredLateFixPaths,
   affectedCriteria,
 } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
@@ -967,6 +968,59 @@ describe("cleanup path classification", () => {
       ),
       [String.raw`docs\spec\page.md`, String.raw`tests\notes.md`]
     );
+  });
+});
+
+describe("late fix required paths", () => {
+  const plan = {
+    criteria: [
+      {
+        id: "SC1",
+        changes: ["src/one.ts", "docs/pinned.md"],
+        tests: ["tests/one.test.ts"],
+        evidence: "check" as const,
+      },
+      {
+        id: "SC2",
+        changes: ["docs/manual.md"],
+        tests: [],
+        evidence: "review" as const,
+      },
+    ],
+  };
+
+  test("an empty commit needs no re-check", () => {
+    assert.deepEqual(requiredLateFixPaths([], plan), []);
+  });
+
+  test("declared code, test and pinned doc paths are required", () => {
+    assert.deepEqual(
+      requiredLateFixPaths(
+        ["src/one.ts", "tests/one.test.ts", "docs/pinned.md"],
+        plan
+      ),
+      ["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]
+    );
+  });
+
+  test("a declared doc that only a review criterion owns is exempt", () => {
+    assert.deepEqual(requiredLateFixPaths(["docs/manual.md"], plan), []);
+  });
+
+  test("an undeclared doc is required, so behaviour-bearing markdown never slips through", () => {
+    assert.deepEqual(
+      requiredLateFixPaths(
+        ["docs/manual.md", "docs/undeclared.md", "skills/new/SKILL.md"],
+        plan
+      ),
+      ["docs/undeclared.md", "skills/new/SKILL.md"]
+    );
+  });
+
+  test("an undeclared code path is required once", () => {
+    assert.deepEqual(requiredLateFixPaths(["src/other.ts"], plan), [
+      "src/other.ts",
+    ]);
   });
 });
 

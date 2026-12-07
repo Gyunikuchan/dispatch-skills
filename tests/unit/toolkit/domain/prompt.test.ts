@@ -28,10 +28,12 @@ import type {
 import { REVIEW_TAGS_BY_KIND } from "../../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import {
   confirmationPrompt,
+  designContextSection,
   reviewPrompt,
 } from "../../../../skills/dispatch/scripts/toolkit/prompts.ts";
 import { REVIEW_PROMPT_INPUTS } from "../../../fixtures/review-prompt-inputs.ts";
 import { defined } from "../../../helpers/guards.ts";
+import { designSource } from "../../../helpers/review-fixture.ts";
 import {
   flag,
   listOf,
@@ -2192,5 +2194,95 @@ test("reviewPrompt throws when rendered families diverge from REVIEW_TAGS_BY_KIN
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// SECTION: Design context and reply wording
+
+const PINNED_PLAN = [
+  "# Increment plan",
+  "",
+  "> **Parent:** `strategy.design.md` · I01",
+  "> **Decide:** none",
+  "> **Risk:** low — isolated",
+  "",
+  "## Task Map",
+  "",
+].join("\n");
+
+const readDesign =
+  (name: string) =>
+  (relativePath: string): string | null =>
+    relativePath === name ? designSource() : null;
+
+test("design context lists the pinned increment's contract and is empty without a readable pinned increment", () => {
+  const section = designContextSection(
+    PINNED_PLAN,
+    readDesign("strategy.design.md"),
+    undefined
+  );
+
+  assert.match(section, /### Approved technical-design context/u);
+  assert.match(section, /Increment I01 of `strategy\.design\.md`/u);
+  assert.match(section, /- Outcome: Captured work is recoverable\./u);
+  assert.match(section, /- Rollback boundary: Revert the commit/u);
+
+  // The ledger-bound design wins over the path the plan pins.
+  const bound = designContextSection(
+    PINNED_PLAN,
+    readDesign("bound.design.md"),
+    "bound.design.md"
+  );
+
+  assert.match(bound, /of `bound\.design\.md`/u);
+
+  for (const [label, source, reader] of [
+    ["no plan source", null, readDesign("strategy.design.md")],
+    ["no Parent pin", "# Plan\n", readDesign("strategy.design.md")],
+    [
+      "a spec pin",
+      PINNED_PLAN.replace(
+        "`strategy.design.md` · I01",
+        `\`mission.spec.md\` · sha256:${"a".repeat(64)}`
+      ),
+      readDesign("strategy.design.md"),
+    ],
+    ["an unreadable design", PINNED_PLAN, readDesign("other.design.md")],
+    [
+      "an increment the design lacks",
+      PINNED_PLAN.replace("I01", "I02"),
+      readDesign("strategy.design.md"),
+    ],
+  ] as const) {
+    assert.equal(designContextSection(source, reader, undefined), "", label);
+  }
+});
+
+test("review prompts append the design context last and drop the JSON fallback sentence for every kind", () => {
+  for (const kind of reviewKinds) {
+    const context = { ...reviewContext(kind), round: 1 };
+    const plain = reviewPrompt(kind, context);
+
+    const attached = reviewPrompt(kind, {
+      ...context,
+      designContext: "\n\n### Approved technical-design context\nBody.\n",
+    });
+
+    assert.ok(
+      attached.startsWith(plain),
+      `${kind}: context follows the prompt`
+    );
+    assert.ok(attached.endsWith("Body.\n"), `${kind}: context is last`);
+    assert.doesNotMatch(plain, /Approved technical-design context/u, kind);
+    assert.doesNotMatch(plain, /If JSON cannot carry a finding/u, kind);
+    assert.match(
+      plain,
+      /When all requirements, invariants, and boundaries hold, return `CLEAN`/u,
+      kind
+    );
+
+    if (kind !== "code") {
+      assert.ok(plain.includes(PREREGISTER_BLOCK), `${kind}: pre-registration`);
+    }
   }
 });

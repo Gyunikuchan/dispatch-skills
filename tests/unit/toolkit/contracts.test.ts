@@ -225,7 +225,7 @@ describe("contracts and help call table", () => {
     const writer = schemas.find((schema) => schema.kind === "writer");
     const integrate = schemas.find((schema) => schema.kind === "integrate");
     assert.ok(writer?.phased === true && writer.phases.length === 3);
-    assert.ok(integrate?.phased === true && integrate.phases.length === 17);
+    assert.ok(integrate?.phased === true && integrate.phases.length === 19);
 
     assert.deepEqual(
       integrate.phases.find((phase) => phase.phase === "verification-brief")
@@ -465,6 +465,19 @@ describe("contracts and help call table", () => {
     assert.throws(
       () => parseCommand(["session", "bogus"]),
       /session requires init, reactivate, or quota-reprobe/u
+    );
+  });
+
+  test("worktree commit is the only owner of the cleanup flags, including --helper-cleanup", () => {
+    for (const flag of ["helper-cleanup", "test-cleanup", "review-fix"]) {
+      assert.deepEqual(ACTION_FLAGS.get(flag), ["worktree commit"], flag);
+    }
+
+    assert.equal(
+      ACTION_CONTRACTS["worktree commit"]?.arguments.endsWith(
+        " | --helper-cleanup]"
+      ),
+      true
     );
   });
 

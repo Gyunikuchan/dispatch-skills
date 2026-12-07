@@ -20,7 +20,7 @@ import {
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
-test("review recurrence requires accepted earlier ruling and changed target", async () => {
+test("review recurrence marks a finding without opening an escalation", async () => {
   for (const variant of ["accepted", "unchanged", "rejected", "late"]) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const f = await fixture();
@@ -76,17 +76,10 @@ test("review recurrence requires accepted earlier ruling and changed target", as
       assert.equal(
         foldLedger(f.session).records.filter((row) => row.kind === "escalation")
           .length,
-        variant === "accepted" ? 1 : 0
+        0
       );
 
       if (variant === "accepted") {
-        const escalation = defined(foldLedger(f.session).records.at(-1));
-        assert.equal(escalation.by, "tool");
-        assert.equal(
-          escalation.data["id"],
-          "recurrence:plan-work.plan:R2-F001:g1"
-        );
-        assert.equal(escalation.data["state"], "open");
         assert.match(result.output.summary, /1 recurrences/u);
       }
     } finally {
@@ -95,7 +88,7 @@ test("review recurrence requires accepted earlier ruling and changed target", as
   }
 });
 
-test("review recurrence recovers durable boundaries and resolves superseded escalation", async () => {
+test("review recurrence recovers durable boundaries without recurrence escalations", async () => {
   for (const [point, move] of [
     ["review:after-pending", false],
     ["review:after-append", true],
@@ -161,22 +154,12 @@ test("review recurrence recovers durable boundaries and resolves superseded esca
         assert.equal(callResult4.exit, 0);
       }
 
-      const escalations = foldLedger(f.session).records.filter(
-        (row) => row.kind === "escalation"
+      assert.deepEqual(
+        foldLedger(f.session).records.filter(
+          (row) => row.kind === "escalation"
+        ),
+        []
       );
-
-      const latest = new Map(
-        escalations.map((row) => [row.data["id"], row.data["state"]])
-      );
-
-      if (move) {
-        assert.deepEqual([...latest.values()], ["resolved"]);
-      } else {
-        assert.equal(
-          [...latest.values()].filter((state) => state === "open").length,
-          1
-        );
-      }
     } finally {
       f.cleanup();
     }

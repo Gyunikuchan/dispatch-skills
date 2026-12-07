@@ -1,6 +1,9 @@
 import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-lint.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion } from "./domain/types.ts";
+import { gitPaths } from "./git.ts";
+import type { GitDeps } from "./git.ts";
+import { lateFixes } from "./integration-state.ts";
 import type { Fold } from "./ledger.ts";
 import { stringList, stringMap, textValue } from "./narrow.ts";
 import type { Check } from "./plan-view.ts";
@@ -129,6 +132,62 @@ export const affectedCriteria = (
         : []
     ),
   };
+};
+
+/** Changed paths of a late fix that need a re-check: the cleanup-required paths plus every path no criterion declares, so undeclared markdown never counts as an exempt doc. */
+export const requiredLateFixPaths = (
+  files: readonly string[],
+  plan: {
+    criteria: readonly Pick<
+      PlanCriterion,
+      "id" | "changes" | "tests" | "evidence"
+    >[];
+  }
+) => {
+  const required = new Set([
+    ...cleanupRequiredPaths(files, plan.criteria),
+    ...affectedCriteria(files, plan.criteria).unmatched,
+  ]);
+
+  return files.filter((file) => required.has(file));
+};
+
+/** The unaddressed late-fix commits whose changed paths include a required path, each with those paths. */
+export const unaddressedRequiredFixes = async (
+  deps: GitDeps,
+  cwd: string,
+  fold: Fold,
+  plan: Parameters<typeof requiredLateFixPaths>[1]
+) => {
+  const pending = lateFixes(fold).fixes.filter(
+    (fix) => fix.state === "unaddressed"
+  );
+
+  const changed = await Promise.all(
+    pending.map(
+      async ({ commit }) =>
+        await gitPaths(
+          deps,
+          cwd,
+          [
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "--no-renames",
+            "-z",
+            commit,
+          ],
+          { GIT_OPTIONAL_LOCKS: "0" }
+        )
+    )
+  );
+
+  return pending.flatMap(({ commit }, index) => {
+    const paths = requiredLateFixPaths(changed[index] ?? [], plan);
+
+    return paths.length ? [{ commit, paths }] : [];
+  });
 };
 
 /** Cleanup evidence rule: latest clean passing evidence per criterion, with no declared-own or undeclared path changes since that tree. */

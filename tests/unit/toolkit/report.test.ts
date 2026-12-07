@@ -2673,7 +2673,13 @@ const addFix = async (f: Fixture, commit: string, reason: string) =>
 const fixLines = (proof: string) =>
   proof.split("\n").filter((entry) => entry.startsWith("- Fix "));
 
-const LATE = { before: "1", rechecked: "2", unaffected: "3", open: "4" };
+const LATE = {
+  before: "1",
+  rechecked: "2",
+  unaffected: "3",
+  open: "4",
+  repair: "5",
+};
 
 const lateCommit = (name: keyof typeof LATE) => LATE[name].repeat(40);
 
@@ -2705,6 +2711,82 @@ test("report render late fix lines show re-checked, unaffected and unaddressed s
       `- Fix \`${lateCommit("open")}\`: repair c — unaddressed`,
     ]);
     assert.ok(!proof.includes(lateCommit("before")), proof);
+  });
+});
+
+test("report render proof links the per-cycle report and each lane report", async () => {
+  await withProof(async (f) => {
+    putSession(f, "verification/1/report.txt", "# Cycle 1\n");
+    putSession(f, "verification/2/report.txt", "# Cycle 2\n");
+
+    for (const lane of [1, 2]) {
+      putSession(f, `verification/2/lane-${lane}/claims.json`, {
+        rows: [inspectedRow(`B${lane}`, "REQ-1")],
+      });
+    }
+
+    await addVerification(
+      f,
+      1,
+      { rows: [inspectedRow("A1", "REQ-1")] },
+      { report: "verification/1/report.txt" }
+    );
+    await addVerification(f, 2, undefined, {
+      report: "verification/2/report.txt",
+      claims: [1, 2].map((lane) => `verification/2/lane-${lane}/claims.json`),
+    });
+
+    const proof = await renderedProof(f);
+
+    for (const entry of [
+      "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
+      "  - [verification/1/report.txt](verification/1/report.txt)",
+      "  - [verification/2/lane-1/report.txt](verification/2/lane-1/report.txt)",
+      "  - [verification/2/lane-2/report.txt](verification/2/lane-2/report.txt)",
+    ]) {
+      assert.ok(proof.includes(entry), `${entry}\n${proof}`);
+    }
+  });
+});
+
+test("report render proof names an open re-check until a ruling on every late fix closes it", async () => {
+  await withProof(async (f) => {
+    await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
+    await addFix(f, lateCommit("repair"), "repair");
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification-recheck",
+          cycle: 2,
+          head: HEAD,
+          reason: "repair touched proved behaviour",
+        },
+      },
+      f.deps
+    );
+
+    const open = await renderedProof(f);
+
+    assert.ok(
+      open.includes(
+        `- **Re-check open:**\n  - cycle 2 at \`${HEAD}\`: repair touched proved behaviour`
+      ),
+      open
+    );
+
+    await addRuling(
+      f,
+      `late-fix:${lateCommit("repair")}`,
+      "unaffected",
+      "docs only"
+    );
+
+    const closed = await renderedProof(f);
+
+    assert.ok(!closed.includes("Re-check open"), closed);
   });
 });
 

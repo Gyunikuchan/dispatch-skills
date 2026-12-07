@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { RejectionRequest } from "./confirmations.ts";
+import { detailField, parseDesign } from "./domain/design.ts";
 import {
   EXECUTION_STATUS_TITLE,
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
+import { parentPin } from "./domain/plan.ts";
 import {
   assembleTemplate,
   extractTemplate,
@@ -23,6 +25,7 @@ import type {
 import { REVIEW_TAGS_BY_KIND } from "./domain/report.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
+import { clipBytes } from "./output.ts";
 import type { ReviewTarget } from "./review-state.ts";
 
 export { settledSection, type Settled } from "./domain/prompt.ts";
@@ -82,6 +85,51 @@ export const changedHeadings = (before: string, after: string) => {
   );
 };
 
+const DESIGN_CONTEXT_FIELDS = [
+  "Outcome",
+  "Observable behavior",
+  "Validation",
+  "Rollback boundary",
+] as const;
+
+/** The design increment a plan pins, as a prompt section; empty when the plan pins no increment of a readable design. */
+export const designContextSection = (
+  planSource: string | null,
+  read: (relativePath: string) => string | null,
+  boundDesign: unknown
+) => {
+  const pin = planSource === null ? null : parentPin(planSource);
+
+  if (pin === null || !("increment" in pin)) {
+    return "";
+  }
+
+  const designPath =
+    typeof boundDesign === "string" && boundDesign !== ""
+      ? boundDesign
+      : pin.path;
+
+  const source = read(designPath);
+  const design = source === null ? null : parseDesign(source);
+
+  const details =
+    design?.ok === true ? design.design.details[pin.increment] : undefined;
+
+  if (details === undefined) {
+    return "";
+  }
+
+  const rows = DESIGN_CONTEXT_FIELDS.flatMap((field) => {
+    const value = detailField(details, field).trim();
+
+    return value === "" ? [] : [`- ${field}: ${clipBytes(value, 600)}`];
+  });
+
+  return rows.length
+    ? `\n\n### Approved technical-design context\nIncrement ${pin.increment} of \`${designPath}\`; its outcome and acceptance bind this review like the spec.\n${rows.join("\n")}\n`
+    : "";
+};
+
 export const reviewPrompt = (
   kind: ReviewKind,
   context: {
@@ -89,6 +137,7 @@ export const reviewPrompt = (
     spec: { path: string; hash: string };
     artifact: string;
     planPath?: string;
+    designContext?: string;
     taskSummary?: string;
     scope: string;
     turnTarget: number;
@@ -204,7 +253,8 @@ export const reviewPrompt = (
     fillTemplate(template.template, template.variables, values) +
     settled +
     interRound +
-    confirmation
+    confirmation +
+    (context.designContext ?? "")
   );
 };
 

@@ -263,17 +263,6 @@ export const finalizeRound = (input: {
 
     if (changed && ruling?.data["ruling"] === "accepted") {
       finding.recurrence = { of: previous.value.id };
-
-      const id = `recurrence:${input.review}:${finding.id}:g${
-        input.generation
-      }`;
-
-      escalations.push({
-        kind: "escalation",
-        by: "tool",
-        key: id,
-        data: { id, state: "open", summary: finding.defect },
-      });
     } else {
       finding.unresolved = { of: previous.value.id };
     }

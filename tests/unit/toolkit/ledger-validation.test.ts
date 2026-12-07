@@ -1299,7 +1299,7 @@ test("malformed data errors include the kind allowed field withFields within 102
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,removed,deleted,merged,trees), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;
@@ -1484,7 +1484,7 @@ test("only accepted review rulings can declare unique normalized correction path
 
     for (const data of [
       { ...ruling, ruling: "rejected" },
-      { ...ruling, subject: "verification:cycle:V1" },
+      { ...ruling, subject: "verification:1:V1" },
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const { exit, output } = await append({ ...data, paths });
@@ -1565,7 +1565,7 @@ test("a fix choice on any other ruling is refused unless it is empty", () => {
     { ruling: "rejected" },
     { ruling: "duplicate" },
     { ruling: "deferred" },
-    { subject: "verification:cycle:V1" },
+    { subject: "verification:1:V1" },
     { subject: "plan:T1" },
   ]) {
     assert.doesNotThrow(() => validateRecord(fixChoice(data)));

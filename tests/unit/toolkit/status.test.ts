@@ -3377,7 +3377,7 @@ test("status show cycle metrics: a pending brief cycle warns after a proved cycl
   });
 });
 
-test("status show cycle metrics: a running re-check after a V0 record adds no warning", async () => {
+test("status show cycle metrics: a brief after a partial proof adds no warning", async () => {
   const { detailed } = await lateFixStatus([
     { verify: 1 },
     { verify: 2, data: { outcome: "partial", open: ["2:V0"] } },
@@ -3420,6 +3420,8 @@ interface GitScript {
   head: string;
   trees: Record<string, string>;
   chain: string[][];
+  /** Changed paths per commit for `git diff-tree`; a commit without an entry changed `src/file.ts`. */
+  changed?: Record<string, string[]>;
 }
 
 const out = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
@@ -3456,6 +3458,16 @@ const syncGit = (script: GitScript) => {
 
     if (command === "rev-list") {
       return out(`${script.chain.map((row) => row.join(" ")).join("\n")}\n`);
+    }
+
+    if (command === "diff-tree") {
+      const commit = args.at(-1) ?? "";
+
+      return out(
+        (script.changed?.[commit] ?? ["src/file.ts"])
+          .map((file) => `${file}\0`)
+          .join("")
+      );
     }
 
     return out();
@@ -3710,6 +3722,21 @@ const syncFixture = async (plan = PLAN) => {
     );
   };
 
+  // Opens a re-check of the current head, which the next verification closes.
+  const recheck = async () => {
+    await append(
+      "integrate",
+      unique("recheck"),
+      {
+        phase: "verification-recheck",
+        cycle: cycle + 1,
+        head: script.head,
+        reason: "re-check after the repair",
+      },
+      "orchestrator"
+    );
+  };
+
   const note = async (merge: string) => {
     await append(
       "note",
@@ -3750,6 +3777,7 @@ const syncFixture = async (plan = PLAN) => {
     repair,
     evidence,
     verification,
+    recheck,
     note,
     ruling,
     resume,
@@ -3817,6 +3845,155 @@ test("resume after a sync with a repair commit waits for the open verification, 
       reason: "delivery-pending",
       action: "worktree deliver",
     });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+const SETTLED_DELIVERY = {
+  reason: "delivery-pending",
+  action: "worktree deliver",
+};
+
+test("resume with a settled review and no sync returns delivery-pending only once checks and proof hold", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "review-settled",
+      action: "re-check",
+    });
+
+    await s.verification();
+    assert.deepEqual(await s.resume(), {
+      reason: "review-settled",
+      action: "re-check",
+    });
+
+    await s.evidence();
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume with a settled review and proof but no focus record still returns delivery-pending", async () => {
+  const s = await syncFixture(
+    PLAN.replace("# Work", "# Work\n\n> **Risk:** high \u2014 gates\n")
+  );
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume routes an open verification-recheck to verification-pending until a proof at the expected head closes it", async () => {
+  for (const synced of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its fixture and cleanup
+    const s = await syncFixture();
+
+    try {
+      s.completeRound();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+      await s.verification();
+
+      if (synced) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+        await s.sync(SYNC.caller, SYNC.merge);
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+      await s.evidence();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+      await s.recheck();
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+      assert.deepEqual(await s.resume(), {
+        reason: "verification-pending",
+        action: "brief verifier",
+      });
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+      await s.verification();
+
+      if (synced) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+        await s.note(SYNC.merge);
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep the order under test
+      assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+    } finally {
+      s.f.cleanup();
+    }
+  }
+});
+
+test("resume names each unaddressed late fix that changes a required path and returns delivery-pending once a ruling addresses it", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.sync(SYNC.caller, SYNC.merge);
+    await s.repair(SYNC.repair);
+    await s.evidence();
+    await s.note(SYNC.merge);
+
+    const view = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      {
+        reason: view["reason"],
+        action: view["action"],
+        evidence: view["evidence"],
+      },
+      { reason: "review-settled", action: "re-check", evidence: SYNC.repair }
+    );
+
+    await s.append(
+      "ruling",
+      "late-fix-ruling",
+      {
+        subject: `late-fix:${SYNC.repair}`,
+        ruling: "unaffected",
+        rationale: "The repair touches no proven behaviour",
+      },
+      "orchestrator"
+    );
+
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume counts a late fix that changes only an undeclared doc as a required re-check", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.verification();
+    await s.sync(SYNC.caller, SYNC.merge);
+    s.script.changed = { [SYNC.repair]: ["docs/stray.md"] };
+    await s.repair(SYNC.repair);
+    await s.evidence();
+    await s.note(SYNC.merge);
+
+    const view = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      { reason: view["reason"], evidence: view["evidence"] },
+      { reason: "review-settled", evidence: SYNC.repair }
+    );
   } finally {
     s.f.cleanup();
   }

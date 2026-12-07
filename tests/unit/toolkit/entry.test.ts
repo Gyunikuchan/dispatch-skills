@@ -579,6 +579,62 @@ test("session init writes the host brief", async () => {
   await checkHostBriefOnInit("linux");
 });
 
+const idOriginCheck = withFields({
+  path: text,
+  sessionIdSource: optional(text),
+  warning: optional(text),
+});
+
+test("session init reports where the session id came from", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+
+  const session = async (args: string[], env: Record<string, string> = {}) => {
+    f.lines.length = 0;
+    f.deps.env = env;
+
+    assert.equal(
+      await entryMain(["session", ...args, "--host", "claude"], {
+        ...f.deps,
+        cwd: () => f.root,
+      }),
+      0
+    );
+
+    return parseJson(defined(f.lines[0]), idOriginCheck);
+  };
+
+  const init = ["init", "--objective", "origin"];
+
+  try {
+    const flagged = await session([...init, "--session-id", "chosen"]);
+
+    assert.equal(flagged.sessionIdSource, "env");
+    assert.equal(flagged.warning, undefined);
+
+    const hosted = await session(init, { DISPATCH_CHAT_ID: "chat-1" });
+
+    assert.equal(hosted.sessionIdSource, "env");
+    assert.equal(hosted.warning, undefined);
+
+    const generated = await session(init);
+
+    assert.equal(generated.sessionIdSource, "generated");
+    assert.match(defined(generated.warning), /--session-id/u);
+
+    const reactivated = await session([
+      "reactivate",
+      "--session-dir",
+      generated.path,
+    ]);
+
+    assert.equal(reactivated.sessionIdSource, undefined);
+    assert.equal(reactivated.warning, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
 const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
   const windows = hostOs === "win32";
   const h = hostBriefFixture(hostOs);

@@ -93,6 +93,9 @@ const writeHostBrief = (session: string, text: string) => {
   return file;
 };
 
+const GENERATED_ID_WARNING =
+  "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
+
 // SECTION: help — prints call table from contracts or one toolkit.md section as raw text; reads no session, config or ledger.
 const printHelp = (heading: string, deps: EntryDeps) => {
   const fail = (summary: string, reason: string, exit: number) => {
@@ -184,6 +187,8 @@ type SessionReply =
       path: string | null;
       reused?: boolean;
       instructions?: string;
+      sessionIdSource?: "env" | "generated";
+      warning?: string;
       doctor?: object;
       reason?: string;
       help?: string;
@@ -318,14 +323,16 @@ export const main = async (
         );
       }
 
+      const suppliedId =
+        command.action === "init"
+          ? (flag("session-id") ?? platformSessionId((name) => deps.env[name]))
+          : null;
+
       const session =
         command.action === "init"
           ? initSession({
               repositoryRoot: repo,
-              sessionId:
-                flag("session-id") ??
-                platformSessionId((name) => deps.env[name]) ??
-                crypto.randomUUID(),
+              sessionId: suppliedId ?? crypto.randomUUID(),
               sessionTitle: required("objective"),
               now: new Date(deps.clock()),
             })
@@ -353,6 +360,12 @@ export const main = async (
         reused: session.reused,
         instructions,
         doctor,
+        ...(command.action === "init" && {
+          sessionIdSource: suppliedId === null ? "generated" : "env",
+          ...(suppliedId === null && {
+            warning: GENERATED_ID_WARNING,
+          }),
+        }),
       });
 
       return 0;

@@ -34,5 +34,5 @@ End with one fenced `json` block and nothing after:
 {"removed": ["SC1"], "deleted": 0, "merged": 0}
 ```
 
-- `removed`: criterion IDs whose Check runs no test after edits, excluding tests replaced by a cheaper test (`[]` if none).
+- `removed`: criterion IDs whose Check runs no test, original or replacement, after edits (`[]` if none).
 - `deleted`/`merged`: non-negative integer counts.

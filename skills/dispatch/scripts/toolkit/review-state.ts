@@ -138,6 +138,12 @@ export const sameReviewCapture = (
   JSON.stringify(round.target) === JSON.stringify(capture.target) &&
   JSON.stringify(round.artifacts) === JSON.stringify(capture.artifacts);
 
+// A ruling matters to a round only when it settles a fix or a rejection, or corrects a rating; a deferral or duplicate leaves every reply valid.
+const shapesRound = (row: LedgerRecord) =>
+  row.data["ruling"] === "accepted" ||
+  row.data["ruling"] === "rejected" ||
+  typeof row.data["impact"] === "string";
+
 export const reviewRulingSnapshot = (
   review: string,
   prior: FindingsValue[],
@@ -152,7 +158,7 @@ export const reviewRulingSnapshot = (
         const history = rows.filter((row) => matches(row, finding.id));
 
         return effectiveSeverity(finding, history) === "MUST"
-          ? [[finding.id, history.at(-1)?.seq ?? 0]]
+          ? [[finding.id, history.findLast(shapesRound)?.seq ?? 0]]
           : [];
       })
     )

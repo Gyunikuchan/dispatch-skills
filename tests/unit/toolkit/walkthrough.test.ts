@@ -976,6 +976,8 @@ const proof = (overrides: Partial<ProofView> = {}): ProofView => ({
   cycle: 2,
   head: HEAD,
   reason: "exercised",
+  reports: [],
+  rechecks: [],
   artifacts: [],
   rows: [],
   limits: [],
@@ -1147,6 +1149,74 @@ test("cycle metrics: proof section renders one line per cycle after the header a
     rendered
   );
   assert.ok(!proofSection(proof()).includes("- **Cycles:**"));
+});
+
+test("proof section links every cycle and lane report besides the proof report", () => {
+  const rendered = proofSection(
+    proof({
+      report: "verification/2/report.txt",
+      reports: [
+        "verification/1/report.txt",
+        "verification/2/lane-1/report.txt",
+        "verification/2/lane-2/report.txt",
+      ],
+    })
+  );
+
+  assert.ok(
+    rendered.includes(
+      [
+        "- **Report:** [verification/2/report.txt](verification/2/report.txt)",
+        "- **Reports:**",
+        "  - [verification/1/report.txt](verification/1/report.txt)",
+        "  - [verification/2/lane-1/report.txt](verification/2/lane-1/report.txt)",
+        "  - [verification/2/lane-2/report.txt](verification/2/lane-2/report.txt)",
+      ].join("\n")
+    ),
+    rendered
+  );
+  assert.ok(!proofSection(proof()).includes("- **Reports:**"));
+});
+
+test("proof section lists each open re-check with its cycle, head and reason", () => {
+  const rendered = proofSection(
+    proof({
+      rechecks: [
+        { cycle: 3, head: HEAD, reason: "repair changed *behaviour*" },
+      ],
+    })
+  );
+
+  assert.ok(
+    rendered.includes(
+      [
+        "- **Re-check open:**",
+        `  - cycle 3 at \`${HEAD}\`: repair changed \\*behaviour\\*`,
+      ].join("\n")
+    ),
+    rendered
+  );
+  assert.ok(!proofSection(proof()).includes("Re-check open"));
+});
+
+test("proof section details a tested row by its check output when it has no action or observation", () => {
+  const rows = proofRows(
+    bareRow({
+      grade: "tested",
+      evidence: [".state/evidence/unit.txt", ".state/evidence/e2e.txt"],
+    }),
+    claimRow({
+      id: "A2",
+      grade: "tested",
+      evidence: [".state/evidence/unit.txt"],
+    })
+  );
+
+  assert.match(rows[0] ?? "", /\| tested \| ran unit\.txt, e2e\.txt \| 2 \|/u);
+  assert.match(
+    rows[1] ?? "",
+    /\| tested \| submit form → dashboard shown \| 2 \|/u
+  );
 });
 
 test("proof section renders each late fix state and escapes its reason and rationale", () => {

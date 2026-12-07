@@ -4,7 +4,6 @@ Review the implementation plan adversarially: challenge the requirement, its pre
 - Governing targets: every spec REQ and DEC for a standalone plan; inherited acceptance criteria and applicable REQs for an increment plan, using the approved design's increment mapping to check remaining coverage.
 - Use the quality criteria below to judge those targets. Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.
 - The plan summary, success criteria and task graph.
-- Attached "Approved technical-design context": the governed increment contract and acceptance criteria.
 
 ### Inspection
 Inspect by reading and searching files, running read-only commands in the foreground. A reviewer may run a host read tool that creates or updates only its own cache or index, unless a stricter host rule forbids it.
@@ -85,8 +84,8 @@ author's choice stands. Simplicity findings name the cost removed: concepts, fil
 Report one finding per defective predicate; list every failing state of it in `defect`.
 
 ### Reply
-Reply with one JSON object of all findings, last in the reply, on its own line or in a final fenced block. If JSON cannot carry a finding, write it as plain
-text. When all requirements, invariants, and boundaries hold, return `CLEAN` — a clean review on sound work is the expected high-signal outcome:
+Reply with one JSON object of all findings, last in the reply, on its own line or in a final fenced block.
+When all requirements, invariants, and boundaries hold, return `CLEAN` — a clean review on sound work is the expected high-signal outcome:
 ```json
 {"status":"CLEAN","findings":[]}
 ```

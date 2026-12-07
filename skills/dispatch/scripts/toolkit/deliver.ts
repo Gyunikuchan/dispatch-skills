@@ -13,6 +13,7 @@ import {
   cleanupBinding,
   criterionStatuses,
   inspectionSubjects,
+  unaddressedRequiredFixes,
 } from "./evidence.ts";
 import { admission } from "./findings.ts";
 import {
@@ -46,6 +47,7 @@ import { present, textValue } from "./narrow.ts";
 import { ToolError, capSummary, result, refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import type { LedgerRecord } from "./records.ts";
+import { focusRefusal } from "./report.ts";
 import { INTEGRATION_REVIEW } from "./review-state.ts";
 import {
   terminalWorktrees,
@@ -494,6 +496,27 @@ const deliverOnce = async (
 
     if (!currentRuntimeVerification(tx.fold, opened.seq)) {
       refuse("verification-required");
+    }
+
+    // Both gates refuse before any caller-branch write, so a late fix or a missing focus never lands unproven.
+    const plan = loadPlan(ctx.session, ctx.manifest);
+    const unproven = await unaddressedRequiredFixes(deps, cwd, tx.fold, plan);
+
+    if (unproven.length) {
+      refuse(
+        "verification-required",
+        `Late fixes touch required paths with no re-check: ${unproven
+          .map(({ commit, paths }) => `${commit} (${paths.join(", ")})`)
+          .join(
+            "; "
+          )}; record a verification with covers <commit>, or a late-fix:<commit> unaffected ruling, then rerun worktree deliver`
+      );
+    }
+
+    const focus = focusRefusal(tx.fold, plan);
+
+    if (focus) {
+      throw focus;
     }
 
     const applies = applicableReviewIds(ctx.manifest, tx.fold).get(

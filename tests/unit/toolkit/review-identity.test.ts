@@ -7,10 +7,7 @@ import { test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  rejectionRequest,
-  reviewId,
-} from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
+import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -21,11 +18,7 @@ import {
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  evaluateReviewClosed,
-  isReviewClosed,
-  reviewIdentity,
-} from "../../../skills/dispatch/scripts/toolkit/review-identity.ts";
+import { reviewIdentity } from "../../../skills/dispatch/scripts/toolkit/review-identity.ts";
 import { defined } from "../../helpers/guards.ts";
 import { refusal } from "./helpers/json.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -1596,15 +1589,13 @@ test("confirmation-only round preserves substantive review identity and rejects 
   }
 });
 
-// SECTION: Closed-review recurrence escalations on resume
+// SECTION: Open escalations on resume
 
-const closedPlanReview = reviewId("plan", "old.plan.md");
-const closureHead = "a".repeat(40);
-const closureBase = "b".repeat(40);
+const escalationHead = "a".repeat(40);
+const escalationBase = "b".repeat(40);
 
 const seedCleanIntegrationRound = async (
-  f: ReturnType<typeof sessionFixture>,
-  findings: object[] = []
+  f: ReturnType<typeof sessionFixture>
 ) => {
   f.artifact("work.spec.md", "# Work\n");
   f.artifact("work.plan.md", source);
@@ -1626,90 +1617,49 @@ const seedCleanIntegrationRound = async (
 
   seedIdentityRounds(
     f,
-    closureBase,
+    escalationBase,
     artifacts,
     {
       path: path.resolve(f.root, "work.spec.md"),
       hash: defined(artifacts.spec),
     },
-    [{ n: 1, scope: "Full review", head: closureHead, startSeq: 1, findings }]
-  );
-};
-
-const seedClosedPlanReview = (
-  f: ReturnType<typeof sessionFixture>,
-  findings: object[]
-) => {
-  const dir = path.join(
-    f.session,
-    ".state/reviews",
-    closedPlanReview,
-    "round-1"
-  );
-
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, "round.json"),
-    JSON.stringify({
-      round: 1,
-      cap: 3,
-      generation: 1,
-      startSeq: 1,
-      target: "d".repeat(64),
-      spec: {
-        path: path.resolve(f.root, "work.spec.md"),
-        hash: "e".repeat(64),
+    [
+      {
+        n: 1,
+        scope: "Full review",
+        head: escalationHead,
+        startSeq: 1,
+        findings: [],
       },
-      scope: "Full review",
-      roster: identityRoster,
-    })
-  );
-  fs.writeFileSync(
-    path.join(dir, "findings.json"),
-    JSON.stringify({ review: closedPlanReview, round: 1, findings, failed: [] })
+    ]
   );
 };
 
 const recordEscalation = async (
   f: ReturnType<typeof sessionFixture>,
   id: string,
-  state: "open" | "resolved",
-  summary: string
+  state: "open" | "resolved"
 ) =>
   await appendRecord(
     f.session,
     {
       kind: "escalation",
-      by: "tool",
+      // A ceiling resolution is the user's close or defer of a plan or design review.
+      ...(id.startsWith("ceiling:") && state === "resolved"
+        ? { by: "user", quote: "close it" }
+        : { by: "tool" }),
       key: `${id}:${state}`,
-      data: { id, state, summary },
-    },
-    f.deps
-  );
-
-const recordCeilingClose = async (
-  f: ReturnType<typeof sessionFixture>,
-  review: string
-) => {
-  const id = `ceiling:${review}:3`;
-
-  await recordEscalation(f, id, "open", "ceiling 3 reached");
-  await appendRecord(
-    f.session,
-    {
-      kind: "escalation",
-      by: "user",
-      quote: "close it",
-      key: `${id}:resolved`,
       data: {
         id,
-        state: "resolved",
-        summary: "close: accepted residual plan risk",
+        state,
+        summary:
+          id.startsWith("ceiling:") && state === "resolved"
+            ? "close: accepted"
+            : id,
       },
     },
     f.deps
   );
-};
 
 const resumeIdentity = async (f: ReturnType<typeof sessionFixture>) =>
   await reviewIdentity(
@@ -1722,29 +1672,17 @@ const resumeIdentity = async (f: ReturnType<typeof sessionFixture>) =>
     },
     foldLedger(f.session),
     f.root,
-    closureHead,
-    [closureBase]
+    escalationHead,
+    [escalationBase]
   );
 
-test("closed plan review recurrence escalations do not block code review resume after a clean pass", async () => {
+test("stored recurrence escalations never block code review resume", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, [
-      {
-        id: "F1",
-        severity: "SHOULD",
-        sources: ["reviewer"],
-        locus: "work.plan.md:L1",
-      },
-    ]);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "unruled SHOULD"
-    );
+    await recordEscalation(f, "recurrence:code-integration:F1:g1", "open");
+    await recordEscalation(f, "recurrence:plan-old.plan:F2:g1", "open");
 
     const identity = await resumeIdentity(f);
 
@@ -1754,415 +1692,36 @@ test("closed plan review recurrence escalations do not block code review resume 
   }
 });
 
-test("closed plan review recurrence escalations do not block code review resume after a ceiling close", async () => {
-  const f = sessionFixture({ memory: true });
+test("open ceiling, rejection and missing-red escalations block code review resume until resolved", async () => {
+  for (const id of [
+    "ceiling:plan-old.plan:3",
+    "rejection:code-integration:F1",
+    "missing-red:code-integration:T1:SC1:R1:g1",
+  ]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = sessionFixture({ memory: true });
 
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, [
-      {
-        id: "F1",
-        severity: "MUST",
-        sources: ["reviewer"],
-        locus: "work.plan.md:L1",
-      },
-    ]);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "unruled MUST"
-    );
-    await recordCeilingClose(f, closedPlanReview);
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await seedCleanIntegrationRound(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await recordEscalation(f, "recurrence:code-integration:F1:g1", "open");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await recordEscalation(f, id, "open");
 
-    const identity = await resumeIdentity(f);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(resumeIdentity(f), { reason: "review-required" });
 
-    assert.equal(identity.round, 1);
-  } finally {
-    f.cleanup();
-  }
-});
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await recordEscalation(f, id, "resolved");
 
-test("closed plan review recurrence escalations recorded after a ceiling close still block resume", async () => {
-  const f = sessionFixture({ memory: true });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const identity = await resumeIdentity(f);
 
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, [
-      {
-        id: "F1",
-        severity: "MUST",
-        sources: ["reviewer"],
-        locus: "work.plan.md:L1",
-      },
-    ]);
-    await recordCeilingClose(f, closedPlanReview);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "recurred after close"
-    );
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("closed plan review with a pending MUST rejection keeps recurrence escalations blocking resume", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, [
-      {
-        id: "F1",
-        severity: "MUST",
-        sources: ["reviewer"],
-        locus: "work.plan.md:L1",
-      },
-    ]);
-    await appendRecord(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "reject-plan-f1",
-        data: {
-          subject: `review:${closedPlanReview}:F1`,
-          ruling: "rejected",
-          rationale: "Plan finding is out of scope",
-        },
-      },
-      f.deps
-    );
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "pending rejection"
-    );
-    await recordCeilingClose(f, closedPlanReview);
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-const seedActiveRecurrence = async (
-  f: ReturnType<typeof sessionFixture>,
-  adjudicated: boolean
-) => {
-  await seedCleanIntegrationRound(f, [
-    {
-      id: "F1",
-      severity: "SHOULD",
-      sources: ["reviewer"],
-      locus: "src/file.ts:L1",
-    },
-  ]);
-  seedClosedPlanReview(f, [
-    {
-      id: "F2",
-      severity: "SHOULD",
-      sources: ["reviewer"],
-      locus: "work.plan.md:L1",
-    },
-  ]);
-  await recordEscalation(
-    f,
-    `recurrence:${closedPlanReview}:F2:g1`,
-    "open",
-    "closed plan recurrence"
-  );
-  await recordEscalation(
-    f,
-    "recurrence:code-integration:F1:g1",
-    "open",
-    "active review recurrence"
-  );
-
-  if (adjudicated) {
-    await appendRecord(
-      f.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key: "accept-active-f1",
-        data: {
-          subject: "review:code-integration:F1",
-          ruling: "accepted",
-          fix: "proposed",
-          rationale: "Accept the SHOULD fix",
-        },
-      },
-      f.deps
-    );
-  }
-};
-
-test("active review recurrence escalations keep blocking resume beside a closed plan review", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedActiveRecurrence(f, false);
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("adjudicated active review recurrence escalations keep blocking resume beside a closed plan review", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedActiveRecurrence(f, true);
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("open ceiling escalations keep blocking resume even when the closed plan review passed clean", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, [
-      {
-        id: "F1",
-        severity: "SHOULD",
-        sources: ["reviewer"],
-        locus: "work.plan.md:L1",
-      },
-    ]);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "unruled SHOULD"
-    );
-    await recordEscalation(
-      f,
-      `ceiling:${closedPlanReview}:3`,
-      "open",
-      "ceiling 3 reached"
-    );
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("recurrence escalations of a review without recorded rounds keep blocking resume", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedCleanIntegrationRound(f);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "no rounds on disk"
-    );
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-const malformClosedPlanFindings = (f: ReturnType<typeof sessionFixture>) => {
-  fs.writeFileSync(
-    path.join(
-      f.session,
-      ".state/reviews",
-      closedPlanReview,
-      "round-1",
-      "findings.json"
-    ),
-    JSON.stringify({
-      review: closedPlanReview,
-      round: 1,
-      findings: "malformed",
-      failed: [],
-    })
-  );
-};
-
-test("closed plan review with malformed findings evidence keeps recurrence escalations blocking resume", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, []);
-    malformClosedPlanFindings(f);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "unruled SHOULD"
-    );
-
-    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("closed plan review with malformed findings evidence still closes recurrence escalations after a ceiling close", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, []);
-    malformClosedPlanFindings(f);
-    await recordEscalation(
-      f,
-      `recurrence:${closedPlanReview}:F1:g1`,
-      "open",
-      "unruled SHOULD"
-    );
-    await recordCeilingClose(f, closedPlanReview);
-
-    const identity = await resumeIdentity(f);
-
-    assert.equal(identity.round, 1);
-  } finally {
-    f.cleanup();
-  }
-});
-
-// SECTION: Closed-review recurrence predicate
-
-const closure = (
-  overrides: Partial<Parameters<typeof evaluateReviewClosed>[0]> = {}
-) => ({
-  reviewId: "plan-old",
-  activeReviewId: "code-integration",
-  pendingMustRejections: 0,
-  cleanPass: false,
-  latestRecurrenceSeq: 4,
-  latestCeiling: undefined,
-  ...overrides,
-});
-
-test("closed review recurrence predicate never closes the active review", () => {
-  assert.equal(
-    evaluateReviewClosed(
-      closure({ reviewId: "code-integration", cleanPass: true })
-    ),
-    false
-  );
-});
-
-test("closed review recurrence predicate closes a clean pass with no pending MUST rejection", () => {
-  assert.equal(evaluateReviewClosed(closure({ cleanPass: true })), true);
-});
-
-test("closed review recurrence predicate keeps a pending MUST rejection blocking after a clean pass", () => {
-  assert.equal(
-    evaluateReviewClosed(
-      closure({ cleanPass: true, pendingMustRejections: 1 })
-    ),
-    false
-  );
-});
-
-test("closed review recurrence predicate keeps a review without clean pass or ceiling close blocking", () => {
-  assert.equal(evaluateReviewClosed(closure()), false);
-});
-
-test("closed review recurrence predicate closes a ceiling close recorded after the latest recurrence", () => {
-  const latestCeiling = {
-    seq: 5,
-    state: "resolved",
-    summary: "close: accepted residual risk",
-  };
-
-  assert.equal(evaluateReviewClosed(closure({ latestCeiling })), true);
-});
-
-test("closed review recurrence predicate closes a ceiling defer recorded after the latest recurrence", () => {
-  const latestCeiling = {
-    seq: 5,
-    state: "resolved",
-    summary: "defer: revisit next release",
-  };
-
-  assert.equal(evaluateReviewClosed(closure({ latestCeiling })), true);
-});
-
-test("closed review recurrence predicate ignores a ceiling close recorded before the latest recurrence", () => {
-  const latestCeiling = {
-    seq: 3,
-    state: "resolved",
-    summary: "close: accepted residual risk",
-  };
-
-  assert.equal(evaluateReviewClosed(closure({ latestCeiling })), false);
-});
-
-test("closed review recurrence predicate ignores open ceilings and re-author grants", () => {
-  const open = { seq: 5, state: "open", summary: "ceiling 3 reached" };
-
-  const granted = {
-    seq: 5,
-    state: "resolved",
-    summary: "re-author: split the plan",
-  };
-
-  assert.equal(evaluateReviewClosed(closure({ latestCeiling: open })), false);
-  assert.equal(
-    evaluateReviewClosed(closure({ latestCeiling: granted })),
-    false
-  );
-});
-
-test("closed review recurrence predicate keeps a pending MUST rejection blocking after a ceiling close", () => {
-  const latestCeiling = {
-    seq: 5,
-    state: "resolved",
-    summary: "close: accepted residual risk",
-  };
-
-  assert.equal(
-    evaluateReviewClosed(closure({ pendingMustRejections: 1, latestCeiling })),
-    false
-  );
-});
-
-test("closed review recurrence predicate reads the recorded plan review from disk", async () => {
-  const f = sessionFixture({ memory: true });
-
-  try {
-    await seedCleanIntegrationRound(f);
-    seedClosedPlanReview(f, [
-      {
-        id: "F1",
-        severity: "SHOULD",
-        sources: ["reviewer"],
-        locus: "work.plan.md:L1",
-      },
-    ]);
-
-    const fold = foldLedger(f.session);
-
-    assert.equal(
-      isReviewClosed(f.session, fold, closedPlanReview, "code-integration"),
-      true
-    );
-    assert.equal(
-      isReviewClosed(f.session, fold, closedPlanReview, closedPlanReview),
-      false
-    );
-  } finally {
-    f.cleanup();
+      assert.equal(identity.round, 1, id);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 

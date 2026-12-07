@@ -7,7 +7,12 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../helpers/guards.ts";
-import { CLEAN, CONTEXT_MAP, fixture } from "../../helpers/review-fixture.ts";
+import {
+  CLEAN,
+  CONTEXT_MAP,
+  designSource,
+  fixture,
+} from "../../helpers/review-fixture.ts";
 import {
   anything,
   listOf,
@@ -27,7 +32,10 @@ test("plan and design review rounds update the bound findings section", async ()
   try {
     const design = f.artifact(
       "strategy.design.md",
-      "# Strategy\n## Boundaries\nA boundary.\n## Review Findings & Resolutions\nDriver notes.\n"
+      `${designSource(
+        "A boundary.",
+        "Strategy"
+      )}## Review Findings & Resolutions\nDriver notes.\n`
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
@@ -222,7 +230,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
 
     const design = f.artifact(
       "strategy.design.md",
-      "# Strategy\n## Boundaries\nA boundary.\n"
+      designSource("A boundary.", "Strategy")
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
@@ -559,7 +567,7 @@ test("design-stage review binds its spec and preserves an in-place revision with
   try {
     const design = f.artifact(
       "strategy.design.md",
-      "# Strategy\n## Approach\nOne boundary.\n"
+      designSource("One boundary.", "Strategy")
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
@@ -619,7 +627,7 @@ test("review native-pending summary lists distinct summaryLaunch items within 10
 
     const design = f.artifact(
       "seven.design.md",
-      "# Strategy\n## Boundaries\nA boundary.\n"
+      designSource("A boundary.", "Strategy")
     );
 
     f.artifact("seven.design.context.md", CONTEXT_MAP);

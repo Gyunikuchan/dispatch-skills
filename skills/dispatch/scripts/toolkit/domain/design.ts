@@ -31,10 +31,23 @@ import type {
   ParsedDesign,
 } from "./types.ts";
 
+// NOTE: only these presentation notices stay warnings; every other design code blocks, so a new code fails closed.
+const NOTICE_CODES: ReadonlySet<LintDefect["code"]> = new Set([
+  "increment-behaviour",
+  "section-order",
+  "leftover-placeholder",
+  "long-paragraph",
+  "filler-note",
+  "execution-status",
+]);
+
+const severityOf = (code: LintDefect["code"]) =>
+  NOTICE_CODES.has(code) ? "warning" : "defect";
+
 const lint = (code: LintDefect["code"], line: number | null, message: string) =>
   ({
     code,
-    severity: "warning",
+    severity: severityOf(code),
     line,
     message,
   }) satisfies LintDefect;
@@ -103,6 +116,30 @@ const sectionBody = (lines: readonly StructuralLine[], heading: string) => {
 
 // SECTION: Graph
 
+/** Splits on commas outside `{}` so a brace group such as `a/{b,c}` stays one pattern. */
+const splitTopLevel = (value: string) => {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value.charAt(index);
+
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth = Math.max(0, depth - 1);
+    } else if (char === "," && depth === 0) {
+      parts.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+
+  parts.push(value.slice(start));
+
+  return parts;
+};
+
 /** `| I<nn> | <priority> | <summary> | <prerequisites> | <paths> |` rows of the graph section only. */
 export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   const defects: LintDefect[] = [];
@@ -150,7 +187,7 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
 
     const paths = columns
       .slice(4)
-      .flatMap((column) => column.split(","))
+      .flatMap((column) => splitTopLevel(column))
       .map((item) => item.replaceAll("`", "").trim())
       .filter(Boolean);
 
@@ -507,7 +544,7 @@ export const asParsedDesign = (design: unknown) => {
 export const governedDesignText = (source: string) =>
   withoutSections(source, [EXECUTION_STATUS_HEADING, RESOLUTION_HEADING]);
 
-const detailField = (
+export const detailField = (
   details: Record<string, string> | undefined,
   field: string
 ) =>
@@ -605,7 +642,7 @@ const detailFields = (
   return fields;
 };
 
-/** Parses and lints a design; warnings preserve the parsed design. */
+/** Parses and lints a design; any defect-severity diagnostic fails the parse and withholds the design. */
 export const parseDesign = (
   source: string,
   options: { placeholders?: PlaceholderVocabulary } = {}
@@ -735,10 +772,18 @@ export const parseDesign = (
     defects
   );
 
-  const warnings: LintDefect[] = defects.map((item) => ({
+  // NOTE: helpers stamp their own table severity; classify by code so the partition stays total.
+  const classified = defects.map((item) => ({
     ...item,
-    severity: "warning",
+    severity: severityOf(item.code),
   }));
+
+  const blocking = classified.filter((item) => item.severity === "defect");
+  const warnings = classified.filter((item) => item.severity === "warning");
+
+  if (blocking.length) {
+    return { ok: false as const, defects: blocking, warnings };
+  }
 
   const designIncrements = graph.increments.map((increment) => ({
     ...increment,
@@ -746,7 +791,7 @@ export const parseDesign = (
   }));
 
   return {
-    ok: true,
+    ok: true as const,
     warnings,
     design: {
       approachRequirements,
@@ -765,16 +810,100 @@ export const validateApproachRequirements = (
   reqIds: readonly string[]
 ) => {
   const known = new Set(reqIds);
+  const cited = new Set(design.approachRequirements);
 
-  return [...new Set(design.approachRequirements)].flatMap((id) =>
-    known.has(id)
-      ? []
-      : [
-          lint(
-            "unknown-requirement",
-            null,
-            `Approach cites unknown requirement ${id}.`
-          ),
-        ]
+  return [
+    ...[...cited].flatMap((id) =>
+      known.has(id)
+        ? []
+        : [
+            lint(
+              "unknown-requirement",
+              null,
+              `Approach cites unknown requirement ${id}.`
+            ),
+          ]
+    ),
+    ...[...known].flatMap((id) =>
+      cited.has(id)
+        ? []
+        : [
+            lint(
+              "unsatisfied-requirement",
+              null,
+              `Requirement ${id} is not cited by ## Approach.`
+            ),
+          ]
+    ),
+  ];
+};
+
+// SECTION: Increment scope
+
+const REQUIREMENT_REF = /\bREQ-[1-9]\d*\b/gu;
+
+// Approach bullets read `REQ-<n> → <strategy> in `I01`` or `... in `I01`–`I04``; the arrow splits owned REQs from the increment refs.
+const approachBullets = (governedText: string) => {
+  const bullets: string[] = [];
+
+  for (const { text } of sectionBody(
+    structuralLines(governedText),
+    "## Approach"
+  ) ?? []) {
+    if (/^ {0,3}[-*+]\s+/u.test(text)) {
+      bullets.push(text.replace(/^ {0,3}[-*+]\s+/u, ""));
+    } else if (bullets.length && text.trim() !== "") {
+      bullets[bullets.length - 1] += ` ${text.trim()}`;
+    }
+  }
+
+  return bullets;
+};
+
+const namesIncrement = (refs: string, id: string) => {
+  const target = Number(id.slice(1));
+
+  for (const match of refs
+    .replaceAll("`", "")
+    .matchAll(/\bI(?<cap1>\d{2})(?:\s*[–—-]\s*I(?<cap2>\d{2}))?\b/gu)) {
+    const from = Number(match[1]);
+    const to = match[2] === undefined ? from : Number(match[2]);
+
+    if (from <= target && target <= to) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+/** REQs scoped to one increment: bullets whose increment refs (single `I01` or range `I01`–`I04`) include it, else the increment's `Scope` REQ refs. */
+export const incrementRequirements = (
+  design: Pick<ParsedDesign, "details" | "governedText">,
+  id: string
+) => {
+  const scoped = new Set<string>();
+
+  for (const bullet of approachBullets(design.governedText)) {
+    const [owned = "", ...rest] = bullet.split("→");
+    const refs = rest.length ? rest.join("→") : owned;
+
+    if (namesIncrement(refs, id)) {
+      for (const req of owned.match(REQUIREMENT_REF) ?? []) {
+        scoped.add(req);
+      }
+    }
+  }
+
+  if (!scoped.size) {
+    for (const req of detailField(design.details[id], "Scope").match(
+      REQUIREMENT_REF
+    ) ?? []) {
+      scoped.add(req);
+    }
+  }
+
+  return [...scoped].toSorted(
+    (a, b) => Number(a.slice(4)) - Number(b.slice(4))
   );
 };

@@ -111,6 +111,7 @@ const exclusiveFlags = [
   "test-cleanup-json",
   "task",
   "test-cleanup",
+  "helper-cleanup",
   "commit",
   "pins",
   "native-failed",
@@ -128,6 +129,7 @@ const booleanFlags = new Set([
   "probe",
   "resume",
   "fix-review-lite",
+  "helper-cleanup",
 ]);
 
 const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
@@ -169,12 +171,16 @@ const checkExclusiveFlags = (
 
     const message = `--${flag} is only for ${label}`;
 
-    if (flag === "test-cleanup") {
-      throw new Error(message);
-    }
-
     throw new ToolError(1, "invalid-input", message);
   }
+};
+
+// NOTE: a bound plan or design lints against its governing spec, so an omitted requirement fails the plain lint like the edit path.
+const lintBound = (session: string, file: string, repositoryRoot: string) => {
+  const fold = foldLedger(session);
+  const bind = latest(fold, "bind");
+
+  return lintArtifact(file, { repositoryRoot, fold, ...(bind && { bind }) });
 };
 
 const parseNativeFailure = (entry: string | boolean) => {
@@ -927,9 +933,7 @@ const handlers: HandlerTable = {
       checked = editFields
         ? await appendLintEdit(session, artifactPath, editFields, deps)
         : {
-            value: lintArtifact(artifactPath, {
-              repositoryRoot: manifest.repositoryRoot,
-            }),
+            value: lintBound(session, artifactPath, manifest.repositoryRoot),
           };
     } catch (error) {
       throw withBrief ? inStep(error, "edit") : error;

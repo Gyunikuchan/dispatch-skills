@@ -41,6 +41,10 @@ export interface ProofView {
   dirty?: boolean;
   spec?: { path: string; hash?: string };
   report?: string;
+  /** The other cycle and lane reports of the selected records. */
+  reports: string[];
+  /** Re-checks that no verification or ruling has closed yet. */
+  rechecks: { cycle: number; head: string; reason: string }[];
   artifacts: string[];
   rows: ClaimRow[];
   limits: LimitEntry[];
@@ -264,10 +268,15 @@ const evidenceLink = (entry: string) =>
   );
 
 const claimDetail = (row: ClaimRow) => {
-  if (row.grade === "observed") {
-    return [row.action, row.observed]
+  if (row.grade === "observed" || row.grade === "tested") {
+    const detail = [row.action, row.observed]
       .filter((part) => part !== undefined && part !== "")
       .join(" → ");
+
+    // A tested row proves by the check output it cites, so the detail names that output.
+    return detail === "" && row.grade === "tested"
+      ? `ran ${row.evidence.map((entry) => entry.split("/").at(-1)).join(", ")}`
+      : detail;
   }
 
   if (row.grade === "not proved") {
@@ -350,6 +359,17 @@ const proofSection = (proof: ProofView) => [
   ...(proof.report === undefined
     ? []
     : [`- **Report:** ${link(proof.report, proof.report)}`]),
+  ...bulletList(
+    "Reports",
+    proof.reports.map((report) => link(report, report))
+  ),
+  ...bulletList(
+    "Re-check open",
+    proof.rechecks.map(
+      ({ cycle, head, reason }) =>
+        `cycle ${cycle} at ${proofCode(head)}: ${plain(reason)}`
+    )
+  ),
   ...(proof.cycles.length
     ? [
         "- **Cycles:**",

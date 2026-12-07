@@ -11,8 +11,10 @@ import { defined } from "../../helpers/guards.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
+  designSource,
   fixture,
   report,
+  taskPlan,
 } from "../../helpers/review-fixture.ts";
 import {
   anything,
@@ -97,7 +99,7 @@ test("review rounds capture dedupe clusters scope caps and design prompts", asyn
 
     const design = f.artifact(
       "strategy.design.md",
-      "# Strategy\n## Boundaries\nA boundary.\n"
+      designSource("A boundary.", "Strategy")
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
@@ -315,6 +317,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
 - Purpose: Keep captured work recoverable.
 ## Success Criteria
 - [SC1] Works
+  - Satisfies: REQ-1
   - Changes: src/first.ts
   - Check: \`node check\`
   - Evidence: check
@@ -376,7 +379,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
     assert.match(prompt, /selected diff and tests/u);
     assert.equal(
       summary,
-      "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: Keep captured work recoverable.\n\n- [SC1] Works\n  - Changes: src/first.ts\n  - Check: `node check`\n  - Evidence: check"
+      "Keep captured work recoverable.\n\n### T1 — First\n#### [NEW] src/first.ts\n- Purpose: Keep captured work recoverable.\n\n- [SC1] Works\n  - Satisfies: REQ-1\n  - Changes: src/first.ts\n  - Check: `node check`\n  - Evidence: check"
     );
     assert.doesNotMatch(summary, /sha256:/u);
     const resultPath = narrow(result.value, withFields({ path: text })).path;
@@ -462,6 +465,7 @@ test("review voices receive prompts rotated by roster position", async () => {
 - Purpose: Keep captured work recoverable.
 ## Success Criteria
 - [SC1] Works
+  - Satisfies: REQ-1
   - Changes: src/first.ts
   - Check: \`node check\`
   - Evidence: check
@@ -1175,4 +1179,209 @@ test("findings file: long review IDs and trailing notices retain both paths in t
   } finally {
     f.cleanup();
   }
+});
+
+// SECTION: Bookkeeping that must not depend on unrelated state
+
+test("review round resumes a finalizing round after a deferred ruling but not after an accepted one", async () => {
+  for (const [ruling, resumes] of [
+    ["deferred", true],
+    ["duplicate", true],
+    ["accepted", false],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve({
+          outcome: {
+            status: "ok",
+            text: report("§ Work", "Writes overlap", "MUST"),
+            resume: null,
+            sessionId: null,
+          },
+          invocations: [],
+        });
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await f.call();
+      assert.equal(first.exit, 0, JSON.stringify(first.output));
+      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+      f.deps.hook = (point) => {
+        if (point === "review:after-pending") {
+          throw new Error("interrupt");
+        }
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.call();
+      delete f.deps.hook;
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.add("ruling", {
+        subject: "review:plan-work.plan:R1-F001",
+        ruling,
+        ...(ruling === "accepted" && { fix: "proposed" }),
+        rationale: "Recorded",
+      });
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await f.call();
+
+      if (resumes) {
+        assert.equal(
+          second.exit,
+          0,
+          `${ruling}: ${JSON.stringify(second.output)}`
+        );
+      } else {
+        assert.equal(second.output.reason, "target-moved", ruling);
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("code review without a bound plan names no literal undefined plan path", async () => {
+  const f = await fixture();
+
+  try {
+    f.artifact("strategy.design.md", designSource());
+    f.artifact("strategy.design.context.md", CONTEXT_MAP);
+    await f.add("bind", {
+      spec: "mission.spec.md",
+      design: "strategy.design.md",
+    });
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) => {
+      const [, command] = argv;
+
+      const stdout =
+        {
+          diff: "src.ts\0",
+          "write-tree": "tree-id",
+          "commit-tree": "snapshot-id",
+        }[command ?? ""] ?? "";
+
+      return Promise.resolve({
+        exit: 0,
+        stdout,
+        stderr: "",
+      });
+    };
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () =>
+      Promise.resolve({
+        outcome: {
+          status: "ok",
+          text: report("src.ts:L1", "missing-red: SC1 has no failing test"),
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      });
+
+    const result = await f.call("code", "worktree");
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    const review = defined(
+      fs
+        .readdirSync(path.join(f.session, ".state/reviews"))
+        .find((name) => name.startsWith("code-worktree-"))
+    );
+
+    const { units } = readJson(
+      path.join(f.session, ".state/reviews", review, "round-1/findings.json"),
+      withFields({ units: listOf(withFields({ unit: text })) })
+    );
+
+    assert.ok(units.length > 0);
+    assert.ok(
+      units.every(({ unit }) => unit !== "undefined"),
+      JSON.stringify(units)
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+const designContextOf = async (pinned: boolean, bindDesign: boolean) => {
+  const f = await fixture();
+
+  try {
+    f.artifact("strategy.design.md", designSource());
+
+    const body = taskPlan([["T1", "First", "Keep work recoverable."]]);
+
+    fs.writeFileSync(
+      f.plan,
+      pinned
+        ? body.replace(
+            "# Work\n",
+            "# Work\n\n> **Parent:** `strategy.design.md` · I01\n> **Decide:** none\n> **Risk:** low — fixture\n"
+          )
+        : body
+    );
+    await f.add("bind", {
+      spec: "mission.spec.md",
+      plan: "work.plan.md",
+      ...(bindDesign && { design: "strategy.design.md" }),
+    });
+    await f.add("writer", {
+      phase: "launched",
+      task: "T1",
+      path: ".state/worktrees/T1-1",
+      base: {
+        commit: "a".repeat(40),
+        taskSection: `sha256:${"b".repeat(64)}`,
+        seq: 1,
+      },
+    });
+    await f.add("writer", {
+      phase: "finished",
+      task: "T1",
+      launch: 1,
+      candidate: "c".repeat(40),
+    });
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = () =>
+      Promise.resolve({ exit: 0, stdout: "src/t1.ts\0", stderr: "" });
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = (platform, request, mode) => {
+      f.launches.push({ platform, request, mode });
+
+      return Promise.resolve({
+        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        invocations: [],
+      });
+    };
+
+    const result = await f.call("code", "T1");
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    return fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8");
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("review prompts attach the pinned design increment and omit it when the plan pins none", async () => {
+  const bound = await designContextOf(true, true);
+  assert.match(bound, /### Approved technical-design context/u);
+  assert.match(bound, /Increment I01 of `strategy\.design\.md`/u);
+  assert.match(bound, /- Outcome: Captured work is recoverable\./u);
+
+  // The plan's own pin locates the design when the ledger binds none.
+  assert.match(
+    await designContextOf(true, false),
+    /Approved technical-design context/u
+  );
+  assert.doesNotMatch(
+    await designContextOf(false, true),
+    /Approved technical-design context/u
+  );
 });

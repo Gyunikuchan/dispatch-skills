@@ -20,6 +20,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defined } from "../../helpers/guards.ts";
 import { memoryNodeFs } from "../../helpers/memory-node-fs.ts";
+import { planSource } from "../../helpers/review-fixture.ts";
 import {
   anything,
   flag,
@@ -208,7 +209,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
 
       const target = f.artifact(
         scenario === "delegate" ? "question.md" : "work.plan.md",
-        "# Work\n## Work\n日本語\n"
+        planSource("日本語")
       );
 
       if (scenario === "delegate") {
@@ -217,7 +218,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
 
       f.artifact(
         "mission.spec.md",
-        "# Mission\n## Intent & Problem\nPreserve results.\n"
+        "# Mission\n## Intent & Problem\nPreserve results.\n## Requirements\n### REQ-1 — Works\n- Acceptance: results are preserved.\n"
       );
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await appendRecord(

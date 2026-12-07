@@ -410,6 +410,8 @@ const integrations: PhaseRules = {
     cycle: positive,
     briefs: listOf(text, "an array of brief paths"),
   },
+  "verification-recheck": { cycle: positive, head: git, reason: text },
+  "helper-cleanup": { commit: git, reason: text },
   "test-cleanup": {
     from: git,
     fromTree: git,
@@ -749,18 +751,14 @@ const refuseGradeGaps = (
     }
   };
 
-  if (grade === "observed") {
-    need(isText(action), "action", blank);
-    need(isText(observed), "observed", blank);
+  if (grade === "observed" || grade === "tested") {
+    if (grade === "observed") {
+      need(isText(action), "action", blank);
+      need(isText(observed), "observed", blank);
+    }
+
+    // A `tested` row cites the check output it ran; a citation alone proves nothing.
     need(evidence?.length !== 0, "evidence", "at least one entry");
-  } else if (grade === "tested") {
-    need(
-      evidence === undefined ||
-        source === undefined ||
-        evidence.length + source.length > 0,
-      "evidence",
-      "at least one evidence or source entry"
-    );
   } else if (grade === "inspected") {
     need(source?.length !== 0, "source", "at least one entry");
   } else if (grade === "not proved") {
@@ -811,7 +809,13 @@ const refuseStrayFields = (
   }
 };
 
-/** One row of a claims or corrections file; each missing or invalid field goes to `gaps` once, and a row with any gap returns undefined. `seen` maps each row id to the file of its first use. */
+/** The lane directory of a claims file, `verification/<cycle>/lane-<n>`; every other path belongs to the single-brief group (empty string). */
+const laneGroup = (file: string) =>
+  /^(?:.*\/)?verification\/[^/]+\/lane-[^/]+(?=\/)/u.exec(
+    file.replaceAll("\\", "/")
+  )?.[0] ?? "";
+
+/** One row of a claims or corrections file; each missing or invalid field goes to `gaps` once, and a row with any gap returns undefined. `seen` maps each row id to the file of its latest use; a row id may repeat across the sequential files of one lane group but never within a file or across groups. */
 const parseRow = (
   file: string,
   index: number,
@@ -860,7 +864,10 @@ const parseRow = (
 
   const first = id === undefined ? undefined : seen.get(id);
 
-  if (first !== undefined) {
+  if (
+    first !== undefined &&
+    (first === file || laneGroup(first) !== laneGroup(file))
+  ) {
     refuse("id", `an id not used by another row; first used in ${first}`);
   } else if (id !== undefined) {
     seen.set(id, file);
@@ -1175,6 +1182,20 @@ export const assembleTable = (
         carriedRows.delete(row.id);
       }
 
+      const held = rows.get(row.id);
+
+      // NOTE: a lane continuation may re-report a held pass as `tested`; only the stronger grade stands, and every other re-report replaces so a regression stays visible.
+      if (
+        held?.cycle === cycle &&
+        held.grade === "observed" &&
+        row.grade === "tested"
+      ) {
+        warnings.push(
+          `row ${row.id} keeps its observed grade over a later tested report`
+        );
+        continue;
+      }
+
       rows.set(row.id, row);
     }
 
@@ -1200,6 +1221,11 @@ export const assembleTable = (
   return { table: { rows: [...rows.values()], limits, concerns }, warnings };
 };
 
+// A stored `tested` row without evidence cannot prove: only an appended row refuses that shape.
+const isPassing = (row: ClaimRow) =>
+  row.grade === "observed" ||
+  (row.grade === "tested" && row.evidence.length > 0);
+
 /** The one total function from open issues, named files and rows to the outcome. */
 export const deriveOutcome = (
   open: readonly string[],
@@ -1214,9 +1240,7 @@ export const deriveOutcome = (
     return "no-op";
   }
 
-  return rows.length > 0 && rows.every((row) => row.grade === "observed")
-    ? "proved"
-    : "partial";
+  return rows.length > 0 && rows.every(isPassing) ? "proved" : "partial";
 };
 
 const storedRow = (item: Json): ClaimRow[] => {
@@ -1368,6 +1392,10 @@ export const ceilingOptions = (review: string) =>
     ? [...CEILING_GRANTS, ...CEILING_CLOSINGS]
     : CEILING_GRANTS;
 
+/** The subject of a ruling on a verification issue: a positive cycle and a positive issue number, no leading zero. */
+export const VERIFICATION_SUBJECT =
+  /^verification:(?<cycle>[1-9]\d*):V[1-9]\d*$/u;
+
 /** Rulings without a reviewed finding: the subject grammar and the one outcome that a ruling of that subject carries. */
 const ORCHESTRATOR_RULINGS = [
   {
@@ -1513,10 +1541,14 @@ export function validateRecord(
 
       const acceptedReview = review && value.data["ruling"] === "accepted";
 
-      if (
-        review ||
-        (typeof subject === "string" && subject.startsWith("verification:"))
-      ) {
+      const verification =
+        typeof subject === "string" && subject.startsWith("verification:");
+
+      if (verification && !VERIFICATION_SUBJECT.test(subject)) {
+        invalid("data.subject", "verification:<cycle>:V<n>");
+      }
+
+      if (review || verification) {
         choice(
           "accepted",
           "rejected",

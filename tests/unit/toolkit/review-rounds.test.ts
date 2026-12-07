@@ -16,8 +16,11 @@ import {
   CLEAN,
   CONTEXT_MAP,
   dropProposedFix,
+  designSource,
   fixture,
+  planSource,
   report,
+  taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import {
@@ -2482,10 +2485,7 @@ test("review run stores finding units for every round", async () => {
   const f = await fixture();
 
   try {
-    fs.writeFileSync(
-      f.plan,
-      "# Work\n## Work\n### T1 — Task\nOriginal.\n## Review Findings & Resolutions\n"
-    );
+    fs.writeFileSync(f.plan, taskPlan([["T1", "Task", "Original."]]));
     const clean = false;
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
@@ -2514,7 +2514,7 @@ test("review run stores finding units for every round", async () => {
     });
     fs.writeFileSync(
       f.plan,
-      "# Work\n## Work\n### T1 — Task\nOriginal and expanded.\n## Review Findings & Resolutions\n"
+      taskPlan([["T1", "Task", "Original and expanded."]])
     );
     const callResult40 = await f.call();
 
@@ -2534,7 +2534,7 @@ test("review run stores finding units for every round", async () => {
   try {
     const design = designFixture.artifact(
       "strategy.design.md",
-      "# Strategy\n## Architecture\n### AD-4 — Boundary\nDesign.\n"
+      designSource("### AD-4 — Boundary\nDesign.", "Strategy")
     );
 
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -2639,7 +2639,10 @@ test("hot units are named with streak and byte delta within the bound", async ()
   try {
     fs.writeFileSync(
       f.plan,
-      "# Work\n## Work\n### T1 — Task\nOriginal.\n### T2 — Other\nOriginal.\n## Review Findings & Resolutions\n"
+      taskPlan([
+        ["T1", "Task", "Original."],
+        ["T2", "Other", "Original."],
+      ])
     );
     f.deps.delegate = oneReviewerDelegate(
       replyOf(
@@ -2653,7 +2656,10 @@ test("hot units are named with streak and byte delta within the bound", async ()
     await acceptAll(f, ["R1-F001", "R1-F002"]);
     fs.writeFileSync(
       f.plan,
-      "# Work\n## Work\n### T1 — Task\nOriginal and expanded.\n### T2 — Other\nOriginal and expanded too.\n## Review Findings & Resolutions\n"
+      taskPlan([
+        ["T1", "Task", "Original and expanded."],
+        ["T2", "Other", "Original and expanded too."],
+      ])
     );
     const second = await f.call();
     assert.equal(second.exit, 0);
@@ -2736,7 +2742,7 @@ test("hot units are named with streak and byte delta within the bound", async ()
 
       fs.writeFileSync(
         f.plan,
-        `# Work\n## Work\n${titles.map((title) => `### ${title}\nOriginal.\n`).join("")}## Review Findings & Resolutions\n`
+        planSource(titles.map((title) => `### ${title}\nOriginal.\n`).join(""))
       );
       f.deps.delegate = oneReviewerDelegate(
         replyOf(
@@ -2759,7 +2765,11 @@ test("hot units are named with streak and byte delta within the bound", async ()
       );
       fs.writeFileSync(
         f.plan,
-        `# Work\n## Work\n${titles.map((title) => `### ${title}\nOriginal and expanded.\n`).join("")}## Review Findings & Resolutions\n`
+        planSource(
+          titles
+            .map((title) => `### ${title}\nOriginal and expanded.\n`)
+            .join("")
+        )
       );
       const second = await f.call();
       assert.equal(second.exit, 0);
@@ -2789,7 +2799,7 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
 
     fs.writeFileSync(
       f.plan,
-      `# Work\n## Work\n${titles.map((title) => `### ${title}\nOriginal.\n`).join("")}## Review Findings & Resolutions\n`
+      planSource(titles.map((title) => `### ${title}\nOriginal.\n`).join(""))
     );
     f.deps.delegate = oneReviewerDelegate(
       replyOf(
@@ -2808,7 +2818,9 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
     );
     fs.writeFileSync(
       f.plan,
-      `# Work\n## Work\n${titles.map((title) => `### ${title}\nOriginal and expanded.\n`).join("")}## Review Findings & Resolutions\n`
+      planSource(
+        titles.map((title) => `### ${title}\nOriginal and expanded.\n`).join("")
+      )
     );
     const second = await f.call();
     assert.equal(second.exit, 0);
@@ -2836,10 +2848,7 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
     const f = await fixture();
 
     try {
-      fs.writeFileSync(
-        f.plan,
-        "# Work\n## Work\n### T1 — Task\nOriginal.\n## Review Findings & Resolutions\n"
-      );
+      fs.writeFileSync(f.plan, taskPlan([["T1", "Task", "Original."]]));
       f.deps.delegate = oneReviewerDelegate(
         replyOf(["§ T1 — Task", "A defect", "SHOULD"])
       );
@@ -2849,7 +2858,7 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
       await acceptAll(f, ["R1-F001"]);
       fs.writeFileSync(
         f.plan,
-        "# Work\n## Work\n### T1 — Task\nOriginal and expanded.\n## Review Findings & Resolutions\n"
+        taskPlan([["T1", "Task", "Original and expanded."]])
       );
 
       const paths = Array.from(
@@ -2896,7 +2905,10 @@ test("hot-unit summary truncation, pointers and absence stay within the bound", 
     try {
       fs.writeFileSync(
         f.plan,
-        "# Work\n## Work\n### T1 — Task\nOriginal.\n### T2 — Other\nOriginal.\n## Review Findings & Resolutions\n"
+        taskPlan([
+          ["T1", "Task", "Original."],
+          ["T2", "Other", "Original."],
+        ])
       );
       f.deps.delegate = oneReviewerDelegate(
         replyOf(["§ T1 — Task", "A defect", "SHOULD"])
@@ -3079,8 +3091,7 @@ test("stale findings: current saved findings and another review's old findings d
 
 // SECTION: Step-back
 
-const planOf = (body: string) =>
-  `# Work\n## Work\n### T1 — Task\n${body}\n## Review Findings & Resolutions\n`;
+const planOf = (body: string) => taskPlan([["T1", "Task", body]]);
 
 const DEFECTS = [
   "Retries never stop",
@@ -3516,7 +3527,7 @@ test("dead-CLI breaker holds in a later review", async () => {
 
     const design = f.artifact(
       "strategy.design.md",
-      "# Strategy\n## Boundaries\nA boundary.\n"
+      designSource("A boundary.", "Strategy")
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
@@ -3811,5 +3822,121 @@ test("timed-out cascade with another failure class resets the breaker", async ()
   } finally {
     restoreStore();
     f.cleanup();
+  }
+});
+
+// SECTION: Lint gate on new and superseded rounds
+
+test("review run refuses lint errors on a new plan or design round before any snapshot or launch", async () => {
+  const f = await fixture();
+
+  try {
+    fs.writeFileSync(f.plan, "# Work\n## Work\nNo task map.\n");
+
+    const plan = await f.call("plan", f.plan);
+    assert.equal(plan.exit, 4);
+    assert.equal(plan.output.reason, "lint-errors");
+    assert.match(plan.output.summary, /task-map/u);
+    assert.equal(f.launches.length, 0);
+    // NOTE: the empty round directory predates the gate; snapshots and the round record must be absent.
+    assert.deepEqual(treeSnapshot(f.directory), { "round-1": "" });
+
+    const design = f.artifact(
+      "strategy.design.md",
+      "# Strategy\n## Boundaries\nA boundary.\n"
+    );
+
+    const designRefused = await f.call("design", design);
+    assert.equal(designRefused.exit, 4);
+    assert.equal(designRefused.output.reason, "lint-errors");
+    assert.match(designRefused.output.summary, /missing-section/u);
+    assert.equal(f.launches.length, 0);
+
+    assert.deepEqual(
+      treeSnapshot(
+        path.join(f.session, ".state/reviews/design-strategy.design")
+      ),
+      { "round-1": "" }
+    );
+
+    fs.writeFileSync(f.plan, planSource());
+    const clean = await f.call("plan", f.plan);
+    assert.equal(clean.exit, 0, JSON.stringify(clean.output));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run refuses lint errors on a superseded plan round and keeps the round generation", async () => {
+  const f = await fixture();
+
+  try {
+    // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
+    f.deps.delegate = async (platform, request, mode) => {
+      await Promise.resolve();
+      f.launches.push({ platform, request, mode });
+      fs.writeFileSync(f.plan, "# Work\n## Work\nNo task map.\n");
+
+      return {
+        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        invocations: [],
+      };
+    };
+
+    const superseded = await f.call("plan", f.plan);
+    assert.equal(superseded.exit, 4);
+    assert.equal(superseded.output.reason, "lint-errors");
+    assert.match(superseded.output.summary, /task-map/u);
+
+    assert.equal(
+      narrow(f.read(1, "round.json"), withFields({ generation: numeric }))
+        .generation,
+      1
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: Rulings file
+
+test("review run writes and advertises a rulings file only for a round with findings", async () => {
+  const clean = await fixture();
+
+  try {
+    script(clean, () => CLEAN);
+    const result = await clean.call();
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    assert.equal(
+      fs.existsSync(path.join(clean.directory, "round-1", "rulings.json")),
+      false
+    );
+    assert.equal(
+      fs.existsSync(path.join(clean.directory, "round-1", "findings.md")),
+      true
+    );
+    assert.doesNotMatch(result.output.summary, /rulings/u);
+    assert.equal(
+      Object.hasOwn(narrow(result.value, jsonObject), "rulingsFile"),
+      false
+    );
+  } finally {
+    clean.cleanup();
+  }
+
+  const found = await fixture();
+
+  try {
+    const result = await found.call();
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+    assert.match(result.output.summary, /; rulings .*round-1\/rulings\.json/u);
+
+    assert.equal(
+      fs.existsSync(path.join(found.directory, "round-1", "rulings.json")),
+      true
+    );
+  } finally {
+    found.cleanup();
   }
 });

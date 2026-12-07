@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
@@ -38,6 +39,7 @@ const PLAN = [
   "",
   "## Success Criteria",
   "- [SC1] File works",
+  "  - Satisfies: REQ-1",
   "  - Changes: src/file.ts",
   "  - Check: `node --test tests/file.test.ts`",
   "  - Evidence: check",
@@ -50,6 +52,55 @@ const PLAN = [
 
 const SPEC =
   "# Spec\n## Requirements\n### REQ-1 — Works\n- Acceptance: works\n";
+
+// A structurally valid design that no `bind` record names.
+const DESIGN = [
+  "# Change a file design",
+  "",
+  `> **Parent:** \`s.spec.md\` · sha256:${"a".repeat(64)}`,
+  "> **Decide:** none",
+  "> **Risk:** med — gates",
+  "> **Increments:** 1",
+  "",
+  "## At a Glance",
+  "- The file changes.",
+  "",
+  "## Approach",
+  "- REQ-1 → The file works in `I01`.",
+  "",
+  "## Alternatives & Decisions",
+  "- Chosen.",
+  "",
+  "## Risks, Security & Operations",
+  "- Risks.",
+  "",
+  "## Architecture & Boundaries",
+  "- How.",
+  "",
+  "## Increment Dependency Graph",
+  "| ID | Priority | Summary | Prerequisites | Paths |",
+  "| --- | --- | --- | --- | --- |",
+  "| I01 | 1 | Step | none | `src/file.ts` |",
+  "",
+  "## Increment Details",
+  "### I01",
+  "- I01 behaviour is enforced.",
+  "<details>",
+  "",
+  "- Outcome: The file works",
+  "- Scope: none",
+  "- Non-scope: other modules",
+  "- Observable behavior: the file changes",
+  "- Affected contracts: file output",
+  "- Validation: node --test",
+  "- Rollback boundary: Revert the landed commit",
+  "- Parallel safety: unsafe beside others",
+  "</details>",
+  "",
+  "## Final Integration",
+  "- Run everything.",
+  "",
+].join("\n");
 
 const FIELDS = {
   class: "non-intent",
@@ -143,7 +194,31 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
   const approvalGate = (plan: string) =>
     gate(foldLedger(f.session), { spec, plan });
 
-  return { f, add, edits, run, write, approve, approvalGate };
+  // The round directory that a plan review of the bound plan writes; only a round with findings.json is complete.
+  const review = (target: string, round = 1, complete = true) => {
+    const directory = path.join(
+      f.session,
+      ".state",
+      "reviews",
+      "plan-p.plan",
+      `round-${round}`
+    );
+
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, "round.json"),
+      JSON.stringify({ round, target, spec: { path: "s.spec.md", hash: spec } })
+    );
+
+    if (complete) {
+      fs.writeFileSync(
+        path.join(directory, "findings.json"),
+        JSON.stringify({ findings: [] })
+      );
+    }
+  };
+
+  return { f, add, edits, run, write, approve, approvalGate, review };
 };
 
 test("lint edits record the explicit baseline and derive the next edit", async (t) => {
@@ -402,10 +477,7 @@ test("lint edit refusals leave the ledger without edits", async (t) => {
   );
   f.artifact(PLAN_NAME, PLAN);
 
-  const design = f.artifact(
-    "d.design.md",
-    "# Design\n## Increment Dependency Graph\n"
-  );
+  const design = f.artifact("d.design.md", DESIGN);
 
   const runResult4 = await run(fields, design);
 
@@ -559,4 +631,101 @@ test("lint edit refuses an explicit before that differs from the chain head", as
   assert.equal(retry.value?.edit?.deduped, true);
   assert.equal(edits().length, 2);
   assert.deepEqual(approvalGate(current), { allowed: true });
+});
+
+test("lint edit derives before from the latest completed review round", async (t) => {
+  // the first edit starts from the reviewed target of the latest completed round
+  {
+    const { edits, run, write, review } = await fixture(t);
+    review(artifactHash("plan", PLAN), 1);
+    const latest = write("Latest reviewed text");
+    review(latest, 2);
+    review(
+      artifactHash("plan", PLAN.replace("Change a file", "Unfinished")),
+      3,
+      false
+    );
+    const after = write("Edit after review");
+    const derived = await run(FIELDS);
+    assert.equal(derived.exit, 0, derived.summary);
+    assert.equal(defined(edits()[0]).data["before"], latest);
+    assert.equal(defined(edits()[0]).data["after"], after);
+  }
+
+  // the chain head wins over the reviewed target once an edit exists
+  {
+    const { edits, run, write, review } = await fixture(t);
+    review(artifactHash("plan", PLAN));
+    const afterFirst = write("First change");
+    const first = await run(FIELDS);
+    assert.equal(first.exit, 0, first.summary);
+    review(
+      artifactHash("plan", PLAN.replace("Change a file", "Another review")),
+      2
+    );
+    const current = write("Second change");
+    const second = await run(FIELDS);
+    assert.equal(second.exit, 0, second.summary);
+    assert.equal(defined(edits()[1]).data["before"], afterFirst);
+    assert.equal(defined(edits()[1]).data["after"], current);
+  }
+
+  // an explicit before that equals the chain head passes after the head moved past the snapshot
+  {
+    const { edits, run, write, review } = await fixture(t);
+    review(artifactHash("plan", PLAN));
+    const afterFirst = write("First change");
+    const first = await run(FIELDS);
+    assert.equal(first.exit, 0, first.summary);
+    write("Second change");
+    const explicit = await run({ ...FIELDS, before: afterFirst });
+    assert.equal(explicit.exit, 0, explicit.summary);
+    assert.equal(defined(edits()[1]).data["before"], afterFirst);
+  }
+
+  // an explicit before that equals the reviewed target passes when no edit exists
+  {
+    const { edits, run, write, review } = await fixture(t);
+    const reviewed = artifactHash("plan", PLAN);
+    review(reviewed);
+    write("First change");
+    const explicit = await run({ ...FIELDS, before: reviewed });
+    assert.equal(explicit.exit, 0, explicit.summary);
+    assert.equal(defined(edits()[0]).data["before"], reviewed);
+  }
+});
+
+test("lint edit refuses an explicit before that differs from the reviewed target and a first edit with no baseline", async (t) => {
+  // with no head, an explicit before that differs from the snapshot names both hashes
+  {
+    const { edits, run, write, review } = await fixture(t);
+    const reviewed = artifactHash("plan", PLAN);
+    review(reviewed);
+    write("First change");
+
+    const other = artifactHash(
+      "plan",
+      PLAN.replace("Change a file", "Elsewhere")
+    );
+
+    const refused = await run({ ...FIELDS, before: other });
+    assert.equal(refused.exit, 1, refused.summary);
+    assert.equal(refused.reason, "invalid-input");
+    assert.ok(refused.summary.includes(other), refused.summary);
+    assert.ok(refused.summary.includes(reviewed), refused.summary);
+    assert.deepEqual(edits(), []);
+  }
+
+  // no head, no completed round and no explicit before names the missing review round
+  {
+    const { edits, run, write, review } = await fixture(t);
+    review(artifactHash("plan", PLAN), 1, false);
+    write("First change");
+    const refused = await run(FIELDS);
+    assert.equal(refused.exit, 1, refused.summary);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /plan-p.plan/u);
+    assert.match(refused.summary, /review round/u);
+    assert.deepEqual(edits(), []);
+  }
 });

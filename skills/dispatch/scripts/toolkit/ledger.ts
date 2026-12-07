@@ -13,7 +13,7 @@ import {
   repositoryFile,
 } from "./artifacts.ts";
 import type { ArtifactKind } from "./artifacts.ts";
-import { pendingRejectionWarnings } from "./confirmations.ts";
+import { pendingRejectionWarnings, reviewId } from "./confirmations.ts";
 import { safeRelativePath } from "./domain/context.ts";
 import { parsePlan } from "./domain/plan.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
@@ -48,10 +48,13 @@ import type {
   RecordInput,
 } from "./records.ts";
 import {
+  readStoredJson,
   reviewDirectory,
   reviewFindingsFile,
   reviewRoot,
   reviewRoundDirectory,
+  reviewRoundEntries,
+  reviewRoundFile,
 } from "./review-state.ts";
 import { parseLanes } from "./verifier-lanes.ts";
 import type { Lane } from "./verifier-lanes.ts";
@@ -1081,16 +1084,18 @@ const prepareVerification = (
   }
 
   // SECTION: carry and merge
-  // The carry reads the records that the current-proof predicate reads: integration target, after the opening, not no-op.
-  const carries = data["target"] !== "other" && (named || open.length > 0);
+  // The carry reads the latest prior record of the same target and spec that is not no-op; an integration record also lies after the opening, like the current-proof predicate reads it.
+  const carries = named || open.length > 0;
+  const other = data["target"] === "other";
   const openingSeq = integrationRecord(fold)?.seq ?? 0;
 
   const source = carries
     ? fold.records.findLast(
         (row) =>
-          row.seq > openingSeq &&
           isVerification(row) &&
-          row.data["target"] !== "other" &&
+          (row.data["target"] === "other") === other &&
+          (other || row.seq > openingSeq) &&
+          row.data["spec"] === data["spec"] &&
           row.data["outcome"] !== "no-op"
       )
     : undefined;
@@ -1985,6 +1990,41 @@ export const hasCleanupCheckpoint = async (
   }
 };
 
+/** The artifact hash that the latest completed round of a review snapshotted as its target; a round is complete once its `findings.json` exists. */
+const reviewedTarget = (session: string, review: string) => {
+  const directory = reviewDirectory(session, review);
+  let names: string[] = [];
+
+  try {
+    names = fs.readdirSync(directory);
+  } catch {
+    void 0;
+    /* A review that never ran has no directory and no round. */
+  }
+
+  for (const { name, number } of reviewRoundEntries(names).toReversed()) {
+    const round = reviewRoundDirectory(directory, number);
+
+    try {
+      if (fs.existsSync(reviewFindingsFile(round))) {
+        const stored = readStoredJson<{ target?: unknown }>(
+          reviewRoundFile(round)
+        );
+
+        if (typeof stored?.target === "string") {
+          return { target: stored.target, round: `${review}/${name}` };
+        }
+      }
+    } catch {
+      void 0;
+      /* An unreadable round snapshots nothing; the next older round decides. */
+    }
+  }
+
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the early-exit and valued branches.
+  return undefined;
+};
+
 export const appendLintEdit = async (
   session: string,
   artifactPath: string,
@@ -2000,7 +2040,13 @@ export const appendLintEdit = async (
   // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, binding match, and prior record.
   await withLedger(session, "lint run", deps, async (tx) => {
     const { repositoryRoot } = readManifest(session);
-    const value = lintArtifact(artifactPath, { repositoryRoot });
+    const bind = latest(tx.fold, "bind");
+
+    const value = lintArtifact(artifactPath, {
+      repositoryRoot,
+      fold: tx.fold,
+      ...(bind && { bind }),
+    });
 
     if (value.errors.length) {
       return { value };
@@ -2128,7 +2174,25 @@ export const appendLintEdit = async (
       );
     }
 
-    const before = head ?? explicitBefore;
+    // Without a chain head, the first edit starts from what the latest completed review round saw.
+    const review = reviewId(artifact, boundPath);
+
+    const snapshot =
+      head === undefined ? reviewedTarget(session, review) : undefined;
+
+    if (
+      explicitBefore !== undefined &&
+      snapshot !== undefined &&
+      explicitBefore !== snapshot.target
+    ) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `before ${explicitBefore} differs from the reviewed target ${snapshot.target} of ${snapshot.round}; omit before to derive it`
+      );
+    }
+
+    const before = head ?? snapshot?.target ?? explicitBefore;
 
     if (before === undefined) {
       throw new ToolError(
@@ -2136,7 +2200,7 @@ export const appendLintEdit = async (
         "invalid-input",
         `--edit requires before for the first ${
           artifact
-        } edit at the bound path; pass the value.hash of the last lint run before the edit`
+        } edit at the bound path: no completed review round exists for ${review}; pass the value.hash of the last lint run before the edit`
       );
     }
 

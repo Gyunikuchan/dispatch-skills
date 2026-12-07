@@ -5,7 +5,12 @@ import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { defined } from "../../helpers/guards.ts";
-import { CONTEXT_MAP, fixture } from "../../helpers/review-fixture.ts";
+import {
+  CONTEXT_MAP,
+  designSource,
+  fixture,
+  planSource,
+} from "../../helpers/review-fixture.ts";
 import { narrow, numeric, withFields, text } from "./helpers/json.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
@@ -14,10 +19,7 @@ test("plan and design review launch without a sibling context map", async () => 
   const f = await fixture();
 
   try {
-    const orphan = f.artifact(
-      "orphan.plan.md",
-      "# Orphan\n## Work\nNo grounding.\n"
-    );
+    const orphan = f.artifact("orphan.plan.md", planSource("No grounding."));
 
     const plan = await f.call("plan", orphan);
     assert.equal(plan.exit, 0, JSON.stringify(plan));
@@ -32,7 +34,7 @@ test("plan and design review launch without a sibling context map", async () => 
 
     const design = f.artifact(
       "orphan.design.md",
-      "# Design\n## Boundaries\nSingle writer.\n"
+      designSource("Single writer.", "Design")
     );
 
     const designReview = await f.call("design", design);
@@ -77,7 +79,7 @@ test("plan and design review refuse without a user confirm of the current spec a
 
     const design = f.artifact(
       "work.design.md",
-      "# Design\n## Boundaries\nSingle writer.\n"
+      designSource("Single writer.", "Design")
     );
 
     const refusedDesign = await f.call("design", design, "medium");
@@ -135,7 +137,10 @@ test("plan and design reviewers read governed text without findings history", as
 
     const design = f.artifact(
       "strategy.design.md",
-      "# Strategy\n## Approach\nOne boundary.\n## Execution Status\nNext Action: act.\n## Review Findings & Resolutions\nDriver notes.\n"
+      `${designSource(
+        "One boundary.",
+        "Strategy"
+      )}## Execution Status\nNext Action: act.\n## Review Findings & Resolutions\nDriver notes.\n`
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);

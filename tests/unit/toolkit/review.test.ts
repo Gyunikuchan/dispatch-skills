@@ -14,8 +14,10 @@ import {
 import { defined } from "../../helpers/guards.ts";
 import {
   CLEAN,
+  designSource,
   dropProposedFix,
   fixture,
+  planSource,
   report,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
@@ -4080,7 +4082,7 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
   const f1 = await fixture();
 
   try {
-    fs.writeFileSync(f1.plan, "# Work\n## Work\nSee `src/missing.ts:1`.\n");
+    fs.writeFileSync(f1.plan, planSource("See `src/missing.ts:1`."));
     const refusedPlan = await f1.call("plan", f1.plan);
     assert.equal(refusedPlan.exit, 4);
     assert.equal(refusedPlan.output.reason, "lint-errors");
@@ -4093,7 +4095,7 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
 
     const design = f1.artifact(
       "strategy.design.md",
-      "# Strategy\n## Approach\nSee `src/missing.ts:1`.\n"
+      designSource("See `src/missing.ts:1`.", "Strategy")
     );
 
     const refusedDesign = await f1.call("design", design);
@@ -4114,10 +4116,10 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
       path.join(f2.root, "src", "real.ts"),
       "export const x = 1;\n"
     );
-    fs.writeFileSync(f2.plan, "# Work\n## Work\nSee `src/real.ts:1`.\n");
+    fs.writeFileSync(f2.plan, planSource("See `src/real.ts:1`."));
     f2.deps.hook = (point) => {
       if (point === "review:after-pending") {
-        fs.writeFileSync(f2.plan, "# Work\n## Work\nSee `src/missing.ts:1`.\n");
+        fs.writeFileSync(f2.plan, planSource("See `src/missing.ts:1`."));
       }
     };
 
@@ -4157,11 +4159,11 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
       path.join(f3.root, "src", "real.ts"),
       "export const x = 1;\n"
     );
-    fs.writeFileSync(f3.plan, "# Work\n## Work\nSee `src/real.ts:1`.\n");
+    fs.writeFileSync(f3.plan, planSource("See `src/real.ts:1`."));
     f3.deps.delegate = async (platform, request, mode) => {
       await Promise.resolve();
       f3.launches.push({ platform, request, mode });
-      fs.writeFileSync(f3.plan, "# Work\n## Work\nSee `src/missing.ts:1`.\n");
+      fs.writeFileSync(f3.plan, planSource("See `src/missing.ts:1`."));
 
       return {
         outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
@@ -4189,7 +4191,7 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
     fs.mkdirSync(path.join(f4.root, "src"), { recursive: true });
     const realFile = path.join(f4.root, "src", "real.ts");
     fs.writeFileSync(realFile, "export const x = 1;\n");
-    fs.writeFileSync(f4.plan, "# Work\n## Work\nSee `src/real.ts:1`.\n");
+    fs.writeFileSync(f4.plan, planSource("See `src/real.ts:1`."));
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     f4.deps.orchestrator = {
       platform: "claude",

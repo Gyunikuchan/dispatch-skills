@@ -1,6 +1,7 @@
 import type { ParsedPlan } from "./domain/types.ts";
 import type { Fold } from "./ledger.ts";
 import { stringList, textValue } from "./narrow.ts";
+import { VERIFICATION_SUBJECT } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 
 export const integrationRecord = (fold: Fold) =>
@@ -199,9 +200,8 @@ const concernsOtherTargetOnly = (
   ruling: LedgerRecord,
   verifications: LedgerRecord[]
 ) => {
-  const cycle = /^verification:(?<cycle>\d+):V\d+$/u.exec(
-    textValue(ruling.data["subject"])
-  )?.groups?.["cycle"];
+  const cycle = VERIFICATION_SUBJECT.exec(textValue(ruling.data["subject"]))
+    ?.groups?.["cycle"];
 
   const ofCycle = verifications.filter(
     (row) => cycle !== undefined && row.data["cycle"] === Number(cycle)
@@ -241,7 +241,15 @@ export const currentRuntimeVerification = (fold: Fold, openingSeq: number) => {
       !concernsOtherTargetOnly(row, verifications)
   );
 
-  return invalidated ? undefined : proof;
+  // A re-check after the proof asks for a newer proof until `isRecheckClosed` holds.
+  const rechecking = fold.records.some(
+    (row) =>
+      row.seq > Math.max(proof.seq, openingSeq) &&
+      integratePhase(row, "verification-recheck") &&
+      !isRecheckClosed(fold, openingSeq, row)
+  );
+
+  return invalidated || rechecking ? undefined : proof;
 };
 
 // SECTION: Late fixes
@@ -419,16 +427,92 @@ export const lateFixes = (fold: Fold): LateFixes => {
   };
 };
 
+// SECTION: Re-check closure
+/** The record field that holds the commit a phase moved the integration head to. */
+const HEAD_FIELDS = new Map([
+  ["fix", "commit"],
+  ["done", "commit"],
+  ["helper-cleanup", "commit"],
+  ["synced", "merge"],
+  ["test-cleanup", "to"],
+]);
+
+/** The commit that the records after the re-check advanced the head to, oldest first. */
+const advancedHeads = (fold: Fold, recheck: LedgerRecord) =>
+  fold.records.flatMap((row) => {
+    const field =
+      row.seq > recheck.seq && row.kind === "integrate"
+        ? HEAD_FIELDS.get(textValue(row.data["phase"]))
+        : undefined;
+
+    return field === undefined ? [] : [textValue(row.data[field])];
+  });
+
+/** The commit that a closing verification must name: the latest head that a record after the re-check advanced, else the re-check head. */
+export const expectedHead = (fold: Fold, recheck: LedgerRecord): string =>
+  advancedHeads(fold, recheck).at(-1) ?? textValue(recheck.data["head"]);
+
+const prefixFold = (fold: Fold, seq: number): Fold => ({
+  ...fold,
+  records: fold.records.filter((row) => row.seq <= seq),
+});
+
+/** A re-check is closed by a later integration verification at the expected head that proves with empty `open` and covers every fix still unaddressed before it, among those owed at the re-check or made after it, or by unaffected rulings after it for every fix that was unaddressed at the re-check when no record advanced the head since. An empty set of unaddressed fixes closes nothing through rulings. */
+export const isRecheckClosed = (
+  fold: Fold,
+  openingSeq: number,
+  recheck: LedgerRecord
+): boolean => {
+  const head = expectedHead(fold, recheck);
+
+  const owed = new Set(
+    lateFixes(prefixFold(fold, recheck.seq))
+      .fixes.filter((fix) => fix.state === "unaddressed")
+      .map((fix) => fix.commit)
+  );
+
+  const closing = fold.records.find(
+    (row) =>
+      row.seq > Math.max(recheck.seq, openingSeq) &&
+      isVerification(row) &&
+      isIntegrationTarget(row) &&
+      row.data["outcome"] !== "no-op" &&
+      emptyOpen(row) &&
+      row.data["head"] === head &&
+      lateFixes(prefixFold(fold, row.seq - 1))
+        .fixes.filter((fix) => fix.state === "unaddressed")
+        .every((fix) => coversOf(row).includes(fix.commit))
+  );
+
+  if (closing) {
+    return true;
+  }
+
+  return (
+    owed.size > 0 &&
+    head === textValue(recheck.data["head"]) &&
+    [...owed].every((commit) =>
+      fold.records.some(
+        (row) =>
+          row.seq > recheck.seq &&
+          row.kind === "ruling" &&
+          row.data["subject"] === `${LATE_FIX_PREFIX}${commit}` &&
+          row.data["ruling"] === "unaffected"
+      )
+    )
+  );
+};
+
 // SECTION: Verification cycles
 export interface VerificationCycle {
   cycle: number;
   /** The latest verification record of the cycle, any target. */
   record?: LedgerRecord;
-  /** The cycle's latest `<cycle>:V0` record before `record` (the step 9 launch boundary). */
+  /** The cycle's latest `verification-recheck` record before `record` (the step 9 launch boundary). */
   boundary?: LedgerRecord;
   /** Briefs listed by every brief record of the cycle. */
   briefs: number;
-  /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or the latest record opens the `<cycle>:V0` re-check (step 9). */
+  /** `pending` without `record`: a brief cycle with no verification record; with `record`: a verifier runs after the latest record, or an unclosed `verification-recheck` of the cycle follows the latest record (step 9). */
   span:
     | { ms: number }
     | "no verifier launched"
@@ -452,6 +536,8 @@ const listLength = (value: unknown) =>
 export const verificationCycles = (fold: Fold): VerificationCycle[] => {
   const verifications = phaseRows(fold, "verification");
   const briefRows = phaseRows(fold, "verification-brief");
+  const rechecks = phaseRows(fold, "verification-recheck");
+  const openingSeq = integrationRecord(fold)?.seq ?? 0;
 
   const cycles = [
     ...new Set(
@@ -475,16 +561,12 @@ export const verificationCycles = (fold: Fold): VerificationCycle[] => {
       return { cycle, briefs, span: "pending", verifiers: 0 };
     }
 
-    const opensRecheck = (row: LedgerRecord) =>
-      Array.isArray(row.data["open"]) &&
-      row.data["open"].includes(`${cycle}:V0`);
+    const boundary = ofCycle(rechecks).findLast((row) => row.seq < record.seq);
 
-    const boundary = ofCycle(verifications).findLast(
-      (row) => row.seq < record.seq && opensRecheck(row)
+    // An unclosed re-check after the latest record is itself the launch boundary: the run after it has no brief yet.
+    const reopens = ofCycle(rechecks).some(
+      (row) => row.seq > record.seq && !isRecheckClosed(fold, openingSeq, row)
     );
-
-    // A latest record that opens the re-check is itself the launch boundary: the run after it has no brief yet.
-    const reopens = opensRecheck(record);
 
     const start = reopens
       ? undefined

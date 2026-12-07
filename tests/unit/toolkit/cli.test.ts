@@ -27,6 +27,7 @@ import {
   reviewFixIdentity,
 } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import { defined } from "../../helpers/guards.ts";
+import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
 import {
   jsonObject,
   narrow,
@@ -332,6 +333,38 @@ describe("toolkit CLI contract", () => {
         "--review-fix-json",
         /--review-fix-json is only for worktree commit/u
       );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("--test-cleanup and --helper-cleanup are refused outside worktree commit with invalid-input", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      for (const [args, message] of [
+        [
+          ["--test-cleanup", "{}"],
+          /--test-cleanup is only for worktree commit/u,
+        ],
+        [
+          ["--test-cleanup-json", "{}"],
+          /--test-cleanup-json is only for worktree commit/u,
+        ],
+        [["--helper-cleanup"], /--helper-cleanup is only for worktree commit/u],
+      ] as const) {
+        f.lines.length = 0;
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        const exit = await main(
+          ["status", "show", ...args, "--session", f.session],
+          f.deps
+        );
+
+        assert.equal(exit, 1, args.join(" "));
+        assert.equal(f.output().reason, "invalid-input", args.join(" "));
+        assert.match(f.output().summary, message);
+      }
     } finally {
       f.cleanup();
     }
@@ -893,6 +926,48 @@ test("lint run summary lists first defects with remaining count", async () => {
     assert.match(
       f.output().summary,
       /^plan: 4 errors, 2 warnings; sha256:[0-9a-f]{64}; first 5: L- proposed-changes: .*; L4 task-map: .*; L- verification-plan: .*; L5 success-criteria: .*; L- missing-section: .*; \+1 more in result$/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("lint run on a bound plan checks the governing spec's requirements", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.artifact(
+      "mission.spec.md",
+      "# Mission\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n### REQ-2 — Survives\n- Acceptance: work survives restarts.\n"
+    );
+
+    const plan = f.artifact("work.plan.md", planSource());
+    f.artifact("work.plan.context.md", CONTEXT_MAP);
+
+    const lint = async () => {
+      f.lines.length = 0;
+
+      return await main(["lint", "run", plan, "--session", f.session], f.deps);
+    };
+
+    assert.equal(await lint(), 0, "an unbound plan has no governing spec");
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "mission.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
+    );
+
+    assert.equal(await lint(), 4);
+    assert.equal(f.output().reason, "lint-errors");
+    assert.match(
+      f.output().summary,
+      /unsatisfied-requirement: Requirement REQ-2 is not cited by a criterion/u
     );
   } finally {
     f.cleanup();

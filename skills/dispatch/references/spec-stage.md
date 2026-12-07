@@ -14,7 +14,7 @@ Confirm new-spec intent under [Resolve and author](#resolve-and-author) before p
 
 ## Run level
 
-Preserve an explicit level. Otherwise, after the plan or design is authored and linted, propose a level with a reason and present it for user confirmation in the Plan or design approval Decision Frame. Record the selected level as an orchestrator `level` ledger entry before the first review so `review run` uses it. For design, set the level before design review and carry it to increment plans.
+Preserve an explicit level. Otherwise, after the plan or design is authored and linted, propose a level with a reason and record it as an orchestrator `level` ledger entry before the first review so `review run` uses it. The user confirms or overrides it once, in the Plan or design approval Decision Frame after review. For design, set the level before design review and carry it to increment plans.
 
 Re-assess the level after grounding. When grounding, review or implementation finds more complexity, raise the level up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`. See the [level rubric](readme/configuration.md#understand-levels-and-pins).
 

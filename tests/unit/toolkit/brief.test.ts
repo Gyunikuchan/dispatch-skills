@@ -19,6 +19,7 @@ import {
   latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../helpers/guards.ts";
+import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import {
   anything,
   listOf,
@@ -1881,6 +1882,7 @@ test("brief results name the host model and effort", async () => {
       effort: anything,
       launchAs: nullable(text),
       subagentModels: optional(anything),
+      warnings: optional(listOf(text)),
     });
 
     const writerValue = async (host: PlatformId, level: string) => {
@@ -1994,6 +1996,7 @@ test("brief results name the host model and effort", async () => {
       effort: anything,
       launchAs: nullable(text),
       subagentModels: optional(anything),
+      warnings: optional(listOf(text)),
     });
 
     const explorerValue = async (host: PlatformId) => {
@@ -2164,17 +2167,258 @@ test("brief results name the host model and effort", async () => {
     assert.equal(cleanMissing.model, null);
     assert.equal(cleanMissing.effort, null);
     assert.equal(cleanMissing.launchAs, null);
-    // Missing or invalid config never refuses a render; launch values are null.
+    // A missing config never refuses a render: launch values are null and the result warns.
     fs.unlinkSync(configPath);
     const nullWriter = await writerValue("codex", "low");
     assert.equal(nullWriter.model, null);
     assert.equal(nullWriter.effort, null);
+    assert.match(
+      nullWriter.warnings?.[0] ?? "",
+      /^Config file not found: tried /u
+    );
+    assert.match(nullWriter.summary, /; 1 warning/u);
     const nullExplorer = await explorerValue("codex");
     assert.equal(nullExplorer.model, null);
-    fs.writeFileSync(configPath, "{");
-    const invalidWriter = await writerValue("codex", "low");
-    assert.equal(invalidWriter.model, null);
-    assert.equal(invalidWriter.effort, null);
+    assert.match(
+      nullExplorer.warnings?.[0] ?? "",
+      /^Config file not found: tried /u
+    );
+    assert.match(nullExplorer.summary, /; 1 warning/u);
+  } finally {
+    f.deps.skillRoot = skillRoot;
+    f.deps.orchestrator = orchestrator;
+    f.cleanup();
+  }
+});
+
+// SECTION: worker renders and the config
+
+/** A skill root holding every template a worker render reads and a `config.jsonc` with the given text (none when null). */
+const workerSkill = (f: Fixture, name: string, config: string | null) => {
+  const source = path.resolve("skills/dispatch");
+  const skill = path.join(f.root, name);
+  const templates = path.join(skill, "references", "templates");
+
+  fs.mkdirSync(templates, { recursive: true });
+
+  for (const template of [
+    "writer-brief.md",
+    "explorer-brief.md",
+    "test-cleanup-brief.md",
+    "verifier-brief.md",
+    "increment-orchestrator-brief.md",
+    "quality-bar.md",
+    "context-map.md",
+  ]) {
+    fs.copyFileSync(
+      path.join(source, "references", "templates", template),
+      path.join(templates, template)
+    );
+  }
+
+  fs.copyFileSync(
+    path.join(source, "references", "spec-stage.md"),
+    path.join(skill, "references", "spec-stage.md")
+  );
+  copyDispatchRulesSources(skill, source);
+
+  if (config !== null) {
+    fs.writeFileSync(path.join(skill, "config.jsonc"), config);
+  }
+
+  return skill;
+};
+
+const VALID_WORKER_CONFIG = JSON.stringify({
+  reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+  coding: { codex: { low: { model: "codex-low" } } },
+  utility: { codex: { model: "codex-exp", "context-limit": 300_000 } },
+});
+
+/** The session tree without the values files that `renderWorkers` writes and the result envelopes that each CLI call stores, so a refused render must leave the rest as it was. */
+const stored = (session: string) =>
+  Object.fromEntries(
+    Object.entries(treeSnapshot(session) ?? {}).filter(
+      ([key]) =>
+        !key.endsWith("-values.json") &&
+        !key.startsWith(path.join(".state", "results"))
+    )
+  );
+
+/** Renders each worker brief on the host `codex` and returns every exit code and result in order. */
+const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const values = (name: string, body: unknown) => {
+    const file = path.join(f.session, `${name}-values.json`);
+    fs.writeFileSync(file, JSON.stringify(body));
+
+    return file;
+  };
+
+  const calls: [string, string[]][] = [
+    ["writer", ["brief", "render", "T1"]],
+    [
+      "explorer",
+      [
+        "brief",
+        "explorer",
+        values("explorer", { objective: "Map.", questions: "- Q?" }),
+      ],
+    ],
+    ["test-cleanup", ["brief", "test-cleanup"]],
+    [
+      "verifier",
+      [
+        "brief",
+        "verifier",
+        values("verifier", {
+          checkoutPath: "checkout",
+          base: "base",
+          specPath: "spec.md",
+          cycle: "1",
+          focus: "Cycle 1. Re-check the proof. No test edits.",
+        }),
+      ],
+    ],
+    [
+      "orchestrator",
+      ["brief", "orchestrator", values("orchestrator", ORCHESTRATOR_VALUES)],
+    ],
+  ];
+
+  const results: {
+    label: string;
+    exit: number;
+    out: ReturnType<typeof f.output>;
+  }[] = [];
+
+  for (const [label, args] of calls) {
+    f.lines.length = 0;
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session and one output line each
+    const exit = await main(
+      [...args, "--session", f.session, "--host", "codex"],
+      f.deps
+    );
+
+    results.push({ label, exit, out: f.output() });
+  }
+
+  return results;
+};
+
+test("worker renders refuse an existing invalid config before any brief, directory or launch", async () => {
+  const f = await fixture(false, PLAN);
+  await f.openIntegration();
+  const { skillRoot, orchestrator } = f.deps;
+  const launched: string[] = [];
+
+  try {
+    await f.approve();
+    await f.launch();
+    f.deps.orchestrator = { platform: "codex", model: null };
+
+    f.deps.launch = (role, file) => {
+      launched.push(`${role} ${file}`);
+    };
+
+    for (const config of ["{", "[]", '{"unknown":true}', "{}"]) {
+      f.deps.skillRoot = workerSkill(f, "invalid-skill", config);
+
+      const before = stored(f.session);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each config renders against the one session
+      const results = await renderWorkers(f);
+
+      for (const { label, exit, out } of results) {
+        assert.equal(exit, 2, `${label} with ${config}`);
+        assert.equal(out.reason, "config-invalid", `${label} with ${config}`);
+      }
+
+      assert.deepEqual(launched, [], config);
+      assert.deepEqual(stored(f.session), before, config);
+    }
+
+    f.deps.skillRoot = workerSkill(f, "invalid-skill", '{"unknown":true}');
+    const [writer] = await renderWorkers(f);
+
+    assert.match(
+      defined(writer).out.summary,
+      /Unrecognized top-level key "unknown"/u
+    );
+  } finally {
+    f.deps.skillRoot = skillRoot;
+    f.deps.orchestrator = orchestrator;
+    delete f.deps.launch;
+    f.cleanup();
+  }
+});
+
+test("worker renders warn about a missing config, render null launch values and still launch", async () => {
+  const f = await fixture(false, PLAN);
+  await f.openIntegration();
+  const { skillRoot, orchestrator } = f.deps;
+  const launched: string[] = [];
+
+  try {
+    await f.approve();
+    await f.launch();
+    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.skillRoot = workerSkill(f, "bare-skill", null);
+
+    f.deps.launch = (role, file) => {
+      launched.push(`${role} ${file}`);
+    };
+
+    const results = await renderWorkers(f);
+
+    assert.equal(launched.length, results.length);
+
+    for (const { label, exit, out } of results) {
+      assert.equal(exit, 0, `${label}: ${out.summary}`);
+      assert.match(out.summary, /; 1 warning/u, label);
+
+      const value = readJson(
+        defined(out.path),
+        withFields({
+          warnings: listOf(text),
+          model: optional(nullable(anything)),
+        })
+      );
+
+      assert.equal(value.warnings.length, 1, label);
+      assert.match(
+        defined(value.warnings[0]),
+        /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u,
+        label
+      );
+
+      if ("model" in value) {
+        assert.equal(value.model, null, label);
+      }
+    }
+  } finally {
+    f.deps.skillRoot = skillRoot;
+    f.deps.orchestrator = orchestrator;
+    delete f.deps.launch;
+    f.cleanup();
+  }
+});
+
+test("worker renders with a valid config add no warning", async () => {
+  const f = await fixture(false, PLAN);
+  await f.openIntegration();
+  const { skillRoot, orchestrator } = f.deps;
+
+  try {
+    await f.approve();
+    await f.launch();
+    f.deps.orchestrator = { platform: "codex", model: null };
+    f.deps.skillRoot = workerSkill(f, "valid-skill", VALID_WORKER_CONFIG);
+
+    for (const { label, exit, out } of await renderWorkers(f)) {
+      assert.equal(exit, 0, `${label}: ${out.summary}`);
+      assert.doesNotMatch(out.summary, /warning/u, label);
+    }
   } finally {
     f.deps.skillRoot = skillRoot;
     f.deps.orchestrator = orchestrator;
@@ -2364,9 +2608,7 @@ test("verifier brief names the claims file and the check-evidence directory and 
       "utf-8"
     );
 
-    assert.ok(
-      brief.includes(slash(path.join(f.session, ".state", "evidence")))
-    );
+    assert.ok(brief.includes("cite their evidence in `.state/evidence`"));
 
     assert.ok(
       brief.includes(
@@ -2538,6 +2780,11 @@ const verifierValueCheck = withFields({
 
 /** Runs `brief verifier` on the given values and returns the exit code, the one output line and, on success, the stored value. */
 const runVerifierValues = async (f: Fixture, payload: unknown) => {
+  // The shipped skill root holds no config in CI, so a render there warns about it; these cases render on a configured copy.
+  if (f.deps.skillRoot === path.resolve("skills/dispatch")) {
+    f.deps.skillRoot = workerSkill(f, "configured-skill", VALID_WORKER_CONFIG);
+  }
+
   const values = path.join(f.session, "values.json");
 
   fs.writeFileSync(values, JSON.stringify(payload));
@@ -2953,11 +3200,17 @@ test("brief record: the cycle value renders the cycle directory, the claims path
     assert.ok(brief.includes("`3:V<k>`"));
     assert.ok(brief.includes('"evidence":["verification/3/a.json"]'));
 
-    for (const stale of ["/<n>/", "## Cycle <n>", "<n>:V<k>", "focus cycle"]) {
+    for (const stale of [
+      "/<n>/",
+      "## Cycle",
+      "<n>:V<k>",
+      "focus cycle",
+      "Continue issue and concern numbering",
+    ]) {
       assert.equal(brief.includes(stale), false, stale);
     }
 
-    for (const kept of ["V<n>", "C<n>", "issues: <n>", "concerns: <n>"]) {
+    for (const kept of ["V<k>", "C<k>", "issues: <n>", "concerns: <n>"]) {
       assert.ok(brief.includes(kept), kept);
     }
 
@@ -3147,7 +3400,8 @@ test("brief record: a cycle other than the next warns once and still writes the 
   }
 });
 
-test("brief record: a re-check keeps its cycle without a warning after a launch boundary record", async () => {
+// NOTE: closure by a later verification or ruling is `isRecheckClosed`'s own matrix in the integration-state tests; the brief only reads it.
+test("brief record: a cycle keeps its number while a verification-recheck is open", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3156,20 +3410,39 @@ test("brief record: a re-check keeps its cycle without a warning after a launch 
 
     await seedVerification(f, 2, {
       outcome: "partial",
-      open: ["2:V0"],
+      open: ["2:V1"],
       report: "verification/report.txt",
     });
+
+    // A record without a re-check gives the cycle no second run.
+    const reused = await runVerifierBrief(f, { cycle: "2" });
+    assert.deepEqual(defined(reused.value).warnings, [
+      "cycle 2 is not the next cycle 3",
+    ]);
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        key: "recheck:2",
+        data: {
+          phase: "verification-recheck",
+          cycle: 2,
+          head: "a".repeat(40),
+          reason: "late fix",
+        },
+      },
+      f.deps
+    );
 
     const recheck = await runVerifierBrief(f, { cycle: "2" });
     assert.equal(recheck.exit, 0);
     assert.equal("warnings" in defined(recheck.value), false);
 
-    await seedVerification(f, 2, { open: [] });
-
-    const reused = await runVerifierBrief(f, { cycle: "2" });
-
-    assert.deepEqual(defined(reused.value).warnings, [
-      "cycle 2 is not the next cycle 3",
+    const other = await runVerifierBrief(f, { cycle: "1" });
+    assert.deepEqual(defined(other.value).warnings, [
+      "cycle 1 is not the next cycle 3",
     ]);
   } finally {
     f.cleanup();
@@ -3343,7 +3616,7 @@ test("verifier lanes: no lanes, an empty list and one lane render one brief as b
   }
 });
 
-test("verifier brief names report.txt", async () => {
+test("verifier brief names its cycle's report.txt, the session-relative check evidence and a graded evidence rule", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3353,8 +3626,12 @@ test("verifier brief names report.txt", async () => {
     const root = slash(f.session);
 
     const one = briefText(defined(single.lanes).briefPath);
-    assert.ok(one.includes(`${root}/verification/report.txt`));
+    assert.ok(one.includes(`${root}/verification/1/report.txt`));
+    assert.equal(one.includes(`${root}/verification/report.txt`), false);
     assert.doesNotMatch(one, /report\.md/u);
+    assert.ok(one.includes("cite their evidence in `.state/evidence`"));
+    assert.equal(one.includes(`${root}/.state/evidence`), false);
+    assert.match(one, /`tested`: .*Requires a written `evidence` artifact/u);
   } finally {
     f.cleanup();
   }
@@ -3440,8 +3717,7 @@ test("verifier lanes: three lanes render three briefs in their own directories w
         `Store artifacts in \`${laneDir}/\`.`,
         `evidence under \`${laneDir}\` and, only with`,
         `"evidence":["verification/3/lane-${number}/a.json"]`,
-        `\`<k>\` counts from ${number}01 within the cycle`,
-        `numbering from ${number}01 in the cycle`,
+        `\`<k>\` counting from ${number}01 within the cycle`,
       ]) {
         assert.ok(brief.includes(named), `${number}: ${named}`);
       }
@@ -3716,19 +3992,48 @@ test("verifier lanes: an omitted write-concurrency splits six plain lanes into w
   }
 });
 
-test("verifier lanes: a missing or invalid config splits six plain lanes into waves of five", async () => {
-  for (const config of [null, '{"unknown":true}']) {
-    const f = sessionFixture({ memory: true });
+test("verifier lanes: a missing config splits six plain lanes into waves of five and warns", async () => {
+  const f = sessionFixture({ memory: true });
 
-    try {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, out, lanes } = await runLanes(f, plainLanes(6), {}, config);
+  try {
+    const { exit, out, lanes } = await runLanes(f, plainLanes(6), {}, null);
 
-      assert.equal(exit, 0, out.summary);
-      assert.deepEqual(defined(lanes).waves, [[1, 2, 3, 4, 5], [6]]);
-    } finally {
-      f.cleanup();
-    }
+    assert.equal(exit, 0, out.summary);
+    assert.deepEqual(defined(lanes).waves, [[1, 2, 3, 4, 5], [6]]);
+    assert.ok(
+      defined(lanes).warnings?.some((warning) =>
+        warning.startsWith("Config file not found: tried ")
+      ) === true
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier lanes: an invalid config refuses before any lane directory or brief exists", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { exit, out } = await runLanes(
+      f,
+      plainLanes(6),
+      {},
+      '{"unknown":true}'
+    );
+
+    assert.equal(exit, 2, out.summary);
+    assert.equal(out.reason, "config-invalid");
+    assert.deepEqual(
+      fs.readdirSync(path.join(f.session, "verification", "3")),
+      ["assignment.json"]
+    );
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state", "briefs")),
+      false
+    );
+    assert.equal(foldLedger(f.session).records.length, 0);
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -3994,7 +4299,10 @@ test("brief orchestrator embeds the diagnostics and Windows sections by config a
     const enabled = orchestratorSkillRoot(
       f,
       "skill-enabled",
-      '{ "diagnostics": true }'
+      JSON.stringify({
+        reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+        diagnostics: true,
+      })
     );
 
     const read = async (skillRoot: string, hostOs: NodeJS.Platform) => {

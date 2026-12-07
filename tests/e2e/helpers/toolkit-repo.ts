@@ -28,9 +28,11 @@ import {
   isBoolean,
   isString,
   maybe,
+  defined,
   narrow,
   nullable,
   objectWith,
+  text,
 } from "./json.ts";
 
 const envelopeGuard = objectWith({
@@ -73,6 +75,7 @@ export const planSource = [
   "",
   "## Success Criteria",
   "- [SC1] File works",
+  "  - Satisfies: REQ-1",
   "  - Changes: src/file.ts",
   '  - Check: `node -e "process.exit(0)"`',
   "  - Evidence: check",
@@ -527,6 +530,35 @@ export const toolkitRepo = async (
   };
 };
 
+// The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact.
+export const ruleFixesUnaffected = async (
+  r: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "session" | "deps">
+) => {
+  const fixes = foldLedger(r.session).records.filter(
+    (record) => record.kind === "integrate" && record.data["phase"] === "fix"
+  );
+
+  for (const { data } of fixes) {
+    const commit = text(defined(data["commit"]));
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+    await appendRecord(
+      r.session,
+      {
+        kind: "ruling",
+        by: "orchestrator",
+        key: `late-fix-ruling:${commit}`,
+        data: {
+          subject: `late-fix:${commit}`,
+          ruling: "unaffected",
+          rationale: "The repair leaves proved behaviour intact",
+        },
+      },
+      r.deps
+    );
+  }
+};
+
 export const captureIntegrationReview = (
   r: Awaited<ReturnType<typeof toolkitRepo>>,
   round = 1,
@@ -577,11 +609,16 @@ export const captureIntegrationReview = (
   return dir;
 };
 
+// NOTE: a hosted brief render refuses an invalid config, so the default config holds one reasoning target.
+const VALID_SKILL_CONFIG: JsonObject = {
+  reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
+};
+
 export const setupTestSkill = (
   deps: CliDeps,
   session: string,
   name = "skill",
-  config: JsonObject = {}
+  config: JsonObject = VALID_SKILL_CONFIG
 ) => {
   const skill = path.join(session, name);
   fs.mkdirSync(path.join(skill, "references"), { recursive: true });

@@ -750,7 +750,11 @@ test("implement guide bounds active task writers by doctor run writeConcurrency"
 test("implement and verify guides keep the check-run calls and the approval gate", () => {
   const implementGuide = read(`${root}references/verbs/implement.md`);
 
-  for (const term of ["check run --task", "check run --affected", "V0"]) {
+  for (const term of [
+    "check run --task",
+    "check run --affected",
+    "verification-recheck",
+  ]) {
     assert.ok(implementGuide.includes(term), term);
   }
 
@@ -771,8 +775,9 @@ test("implement and verify guides keep the check-run calls and the approval gate
   }
 
   const verifyManual = read(`${root}references/readme/verify.md`);
-  assert.match(verifyManual, /verification\/report\.txt/u);
+  assert.match(verifyManual, /verification\/<cycle>\/report\.txt/u);
   assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.txt/u);
+  assert.doesNotMatch(verifyManual, /verification\/report\.txt/u);
 });
 
 test("verification record guidance names the claims path, record fields, grades and states", () => {
@@ -789,7 +794,7 @@ test("verification record guidance names the claims path, record fields, grades 
 
   const brief = section(read(`${root}references/toolkit.md`), "brief verifier");
 
-  assert.match(brief, /<session>\/\.state\/evidence/u);
+  assert.match(brief, /session-relative `\.state\/evidence`/u);
   assert.match(brief, /claims\.json/u);
 
   for (const file of [
@@ -839,8 +844,11 @@ test("re-check, code-review target and child-routing steps name their required f
     `${root}references/templates/increment-orchestrator-brief.md`
   );
 
-  // The re-check opening record is refused without `report`.
-  assert.ok(guideStep(implement, 9).includes('`open: ["<cycle>:V0"]`'));
+  // The re-check opens with a `verification-recheck` record that needs no report file.
+  assert.match(
+    guideStep(implement, 9),
+    /`integrate` `verification-recheck`[^.]*`cycle`[^.]*`head`[^.]*`reason`/u
+  );
 
   // The code review starts on the one target `review run` resolves first.
   assert.match(
@@ -851,7 +859,7 @@ test("re-check, code-review target and child-routing steps name their required f
   // One claims file per verification record keeps a continuation's rows out of the first record.
   assert.ok(guideStep(verify, 5).includes("`A<cycle>.<k>`"));
 
-  // A `tested` row takes `evidence` or `source`; `source` is an array of citations.
+  // Row `source` is an array of citations; a `tested` row also needs written `evidence`.
   assert.match(verifier, /"source":\["<path>:<n>-<m>"\]/u);
   assert.ok(verifier.includes("A{{cycle}}.<k>"));
   assert.ok(verifier.includes("`added`"));
@@ -1315,6 +1323,125 @@ test("implement test-cleanup step names the brief, its skipped result and the cl
   assert.match(step7, /skipped: true/u);
   assert.match(step7, /ledger append - --cleanup zero/u);
   assert.match(step7, /worktree commit/u);
+
+  // A rewrite commit result carries `commit`; the zero checkpoint takes it as `head`.
+  assert.match(step7, /`commit`/u);
+  assert.doesNotMatch(step7, /\{head,report\}/u);
+});
+
+test("implement test-cleanup step routes helper removals by what the removal edits", () => {
+  const step7 = guideStep(referenceDoc("verbs/implement"), 7);
+
+  // Whole-file test deletions checkpoint outside the late-fix window.
+  assert.match(
+    step7,
+    /whole test files?[^.]*`worktree commit --helper-cleanup`/u
+  );
+
+  // Any other helper removal is a fix commit that a late-fix rule addresses.
+  assert.match(step7, /plain `worktree commit`[^.]*`covers`/u);
+  assert.match(step7, /`late-fix:<commit>` `unaffected`/u);
+});
+
+test("manuals state the pre-delivery late-fix, focus and re-check gates and the rewritten contracts", () => {
+  const toolkit = referenceDoc("toolkit");
+  const deliver = section(toolkit, "worktree deliver");
+  const readmeVerify = read(`${root}references/readme/verify.md`);
+
+  // Delivery reads late fixes and focus before it writes the caller branch.
+  assert.match(deliver, /`verification-required`[^.]*late fix/u);
+  assert.match(
+    deliver,
+    /`focus-required`[\s\S]*before the call writes the caller branch/u
+  );
+
+  for (const [file, text] of [
+    ["toolkit.md", toolkit],
+    ["readme/verify.md", readmeVerify],
+  ] as const) {
+    assert.doesNotMatch(text, /No gate reads `covers`/u, file);
+    assert.doesNotMatch(
+      text,
+      /`late-fix:<commit>`[^\n]*no gate reads it/u,
+      file
+    );
+    assert.doesNotMatch(text, /changes no route/u, file);
+    assert.doesNotMatch(
+      text,
+      /Delivery is not refused for an unaddressed fix/u,
+      file
+    );
+  }
+
+  assert.match(readmeVerify, /refuses[^.]*unaddressed late fix/u);
+
+  // Round starts, `before` fallback and phases follow the integrated contracts.
+  assert.match(section(toolkit, "review run"), /refuse any lint error/u);
+  assert.match(section(toolkit, "edit"), /latest completed round/u);
+  assert.match(
+    section(toolkit, "integrate"),
+    /verification-recheck \{cycle,head,reason\}/u
+  );
+  assert.match(
+    section(toolkit, "integrate"),
+    /helper-cleanup \{commit,reason\}/u
+  );
+  assert.match(section(toolkit, "worktree commit"), /`--helper-cleanup`/u);
+  assert.match(
+    section(toolkit, "integrate"),
+    /`tested` needs a written `evidence`/u
+  );
+});
+
+test("no reference, manual or ADR keeps the retired re-check, shared report or evidence wording", () => {
+  const files = [
+    ...markdown("skills"),
+    "docs/decisions/0018-verification-stage-order-and-naming.md",
+    "docs/decisions/0024-software-factory-contracts.md",
+  ];
+
+  for (const file of files) {
+    const text = read(file);
+
+    assert.doesNotMatch(text, /<cycle>:V0|<h>:V0|:V0 record/u, file);
+    assert.doesNotMatch(text, /verification\/report\.txt/u, file);
+  }
+});
+
+test("session init stdout and SKILL.md resume wording name sessionIdSource", () => {
+  const init = section(referenceDoc("toolkit"), "session init");
+
+  assert.match(
+    init,
+    /reused:<boolean>, sessionIdSource, instructions, doctor\}/u
+  );
+  assert.match(init, /`generated`[^.]*warn/u);
+
+  const skill = read(`${root}SKILL.md`);
+
+  assert.match(skill, /sessionIdSource/u);
+});
+
+test("child orchestrator model targeting is stated once per host file", () => {
+  const agy = read(`${root}references/hosts/agy.md`);
+
+  assert.match(agy, /map only `Model`/u);
+  assert.doesNotMatch(agy, /at its effort/u);
+
+  for (const [file, pattern] of [
+    ["platforms.md", /host file/u],
+    ["readme/concepts.md", /host/u],
+  ] as const) {
+    const text = read(`${root}references/${file}`);
+
+    assert.doesNotMatch(text, /inherits? the parent's model and effort/u, file);
+    assert.match(text, pattern, file);
+  }
+
+  assert.doesNotMatch(
+    read(`${root}references/glossary.md`),
+    /inheriting its model and effort/u
+  );
 });
 
 test("check run documents the reuse evidence files and fields", () => {
@@ -1531,7 +1658,7 @@ test("toolkit session and doctor sections name the fields, files and reasons the
   const init = section(toolkit, "session init");
 
   for (const term of [
-    "reused:<boolean>, instructions, doctor}",
+    "reused:<boolean>, sessionIdSource, instructions, doctor}",
     "`<session>/.state/briefs/host.md`",
     "`Session <action> complete; doctor <reason>`",
     '`doctor: {ok:false, reason:"fault", error, level:"medium", coding:{}, utility:{}}`',

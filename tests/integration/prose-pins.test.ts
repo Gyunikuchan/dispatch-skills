@@ -603,7 +603,7 @@ test("no test literal repeats a sentence of a shipped doc without a reason note"
 const DUPLICATE_BASELINE = {
   "skills/dispatch/references/decision-frame.md + skills/dispatch/references/review-rules.md": 3,
   "skills/dispatch/references/diagnostics-format.md + skills/dispatch/references/toolkit.md": 4,
-  "skills/dispatch/references/platforms.md + skills/dispatch/references/toolkit.md": 4,
+  "skills/dispatch/references/platforms.md + skills/dispatch/references/toolkit.md": 1,
   "skills/dispatch/references/review-coverage.md + skills/dispatch/references/toolkit.md": 12,
   "skills/dispatch/references/review-rules.md + skills/dispatch/references/toolkit.md": 11,
   "skills/dispatch/references/review-rules.md + skills/dispatch/references/verbs/implement.md": 1,

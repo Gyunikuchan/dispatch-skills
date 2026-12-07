@@ -12,7 +12,11 @@ import {
   narrow,
   objectWith,
 } from "./helpers/json.ts";
-import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import {
+  planSource,
+  ruleFixesUnaffected,
+  toolkitRepo,
+} from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
@@ -729,6 +733,7 @@ describe("worktree deliver landing recovery", () => {
       const repaired = await r.run(["worktree", "commit", "--reason", "fix"]);
 
       assert.equal(repaired.exit, 0, JSON.stringify(repaired));
+      await ruleFixesUnaffected(r);
 
       const next = r.git(["rev-parse", "HEAD"], w);
 
@@ -782,6 +787,7 @@ describe("worktree deliver landing recovery", () => {
       const repaired = await r.run(["worktree", "commit", "--reason", "fix"]);
 
       assert.equal(repaired.exit, 0, JSON.stringify(repaired));
+      await ruleFixesUnaffected(r);
 
       const result = await land(r);
 

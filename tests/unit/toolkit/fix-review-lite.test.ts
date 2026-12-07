@@ -14,7 +14,9 @@ import {
 import { clipBytes } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
+  designSource,
   fixture,
+  planSource,
   report as findingsReport,
 } from "../../helpers/review-fixture.ts";
 import {
@@ -159,7 +161,7 @@ test("fix-review-lite renders an accepted design fix and returns the design roun
   try {
     const design = f.artifact(
       "work.design.md",
-      "# Design\n## Boundaries\nSingle writer.\n"
+      designSource("Single writer.", "Design")
     );
 
     const callResult2 = await f.call("design", design);
@@ -274,6 +276,69 @@ test("fix-review-lite brief: launch values come from the utility entry of the ho
   }
 });
 
+test("fix-review-lite brief: an existing invalid config refuses and leaves no brief, diff, governed text or launch", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const launched: string[] = [];
+
+    f.deps.launch = (_role, file) => {
+      launched.push(file);
+    };
+
+    for (const config of ["{", "[]", '{"unknown":true}']) {
+      fs.writeFileSync(path.join(f.deps.skillRoot, "config.jsonc"), config);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each config renders against the one session
+      const { exit, output, text } = await brief(f);
+
+      assert.equal(exit, 2, config);
+      assert.equal(output.reason, "config-invalid", config);
+      assert.equal(text, "", config);
+      assert.deepEqual(briefFiles(f), [], config);
+      assert.deepEqual(launched, [], config);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite brief: a missing config renders null launch values and a warning that names the tried files", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    fs.rmSync(path.join(f.deps.skillRoot, "config.jsonc"));
+
+    const { exit, output, value } = await brief(f);
+
+    assert.equal(exit, 0, output.summary);
+    assert.equal(defined(value)["model"], null);
+    assert.equal(defined(value)["contextLimit"], null);
+
+    const warnings = narrow(defined(value)["warnings"], listOf(textCheck));
+
+    assert.equal(warnings.length, 1);
+    assert.match(
+      defined(warnings[0]),
+      /^Config file not found: tried .*config\.local\.jsonc.*config\.jsonc\. Copy config\.sample\.jsonc to /u
+    );
+    assert.match(output.summary, /; 1 warning/u);
+    assert.ok(Buffer.byteLength(output.summary) <= 1024);
+    assert.ok(
+      output.summary.includes("; skeleton {"),
+      "the note skeleton stays whole"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("fix-review-lite selection resolves the reviewed round across artifacts", async () => {
   // fix-review-lite selection: picks the latest round of this artifact when a same-basename artifact has a later round
   {
@@ -282,7 +347,7 @@ test("fix-review-lite selection resolves the reviewed round across artifacts", a
     try {
       await reviewed(f);
       const other = path.join(f.root, "other", "work.plan.md");
-      put(f, "other/work.plan.md", "# Other\n## Work\nAnother body.\n");
+      put(f, "other/work.plan.md", planSource("Another body."));
       assert.equal(
         await main(
           [
@@ -322,7 +387,7 @@ test("fix-review-lite selection resolves the reviewed round across artifacts", a
 
     try {
       const outside = path.join(outsideDir, "work.plan.md");
-      fs.writeFileSync(outside, "# Outside\n## Work\nOutside body.\n");
+      fs.writeFileSync(outside, planSource("Outside body."));
       assert.equal(
         await main(
           [
@@ -1978,7 +2043,7 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 
       const artifact = f.artifact(
         `${basename}.md`,
-        "# Work\n## Work\nOriginal body.\n"
+        planSource("Original body.")
       );
 
       const review = `plan-${basename}`;

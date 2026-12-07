@@ -32,6 +32,7 @@ import {
   currentBase,
   integrationRecord,
   isIntegrationTarget,
+  isRecheckClosed,
   landedDelivery,
   lateFixes,
   openingBases,
@@ -46,7 +47,13 @@ import {
   withLedger,
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
-import { present, stringList, stringMap, textValue } from "./narrow.ts";
+import {
+  present,
+  stringList,
+  stringMap,
+  strings,
+  textValue,
+} from "./narrow.ts";
 import { ToolError, writePrivateOutput } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
 import { storedTable, validateReviewFix } from "./records.ts";
@@ -221,6 +228,13 @@ const testCleanupView = ({ data }: LedgerRecord) => ({
   deleted: countValue(data["deleted"]),
   merged: countValue(data["merged"]),
 });
+
+/** `med` or `high` from the plan's `Risk` field; any other value reads as `low`. */
+const riskOf = (plan: ParsedPlan) => {
+  const token = plan.box["Risk"]?.trim().split(/\s+/u, 1)[0];
+
+  return token === "med" || token === "high" ? token : "low";
+};
 
 /** Captures only the plan, ledger and Git facts needed to decide completion. */
 // oxlint-disable-next-line eslint/complexity -- capture branches per bind state, integration presence, and fix-record kind.
@@ -420,8 +434,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     )
   );
 
-  const riskToken = plan.box["Risk"]?.trim().split(/\s+/u, 1)[0];
-  const risk = riskToken === "med" || riskToken === "high" ? riskToken : "low";
+  const risk = riskOf(plan);
 
   const planStem =
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty stems and titles fall through to the walkthrough default.
@@ -549,11 +562,35 @@ const focusBulletsOf = (record: LedgerRecord | undefined) => {
   return bullets;
 };
 
+/** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
+export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
+  const bullets: unknown = latest(fold, "focus")?.data["bullets"];
+
+  return riskOf(plan) !== "low" &&
+    (!Array.isArray(bullets) || bullets.length < 3)
+    ? new ToolError(
+        4,
+        "focus-required",
+        "At least three review focus bullets are required for med- or high-risk plans"
+      )
+    : undefined;
+};
+
 // SECTION: proof view
 type ProofKind = "integration" | "other";
 
 const verificationRecord = (record: LedgerRecord) =>
   record.kind === "integrate" && record.data["phase"] === "verification";
+
+/** The `verification-recheck` records of the opening that no verification or ruling has closed. */
+export const openRechecks = (fold: Fold, openingSeq: number) =>
+  fold.records.filter(
+    (record) =>
+      record.seq > openingSeq &&
+      record.kind === "integrate" &&
+      record.data["phase"] === "verification-recheck" &&
+      !isRecheckClosed(fold, openingSeq, record)
+  );
 
 const concernKey = (concern: { cycle: number; id: string }) =>
   `concern:${concern.cycle}:${concern.id}`;
@@ -659,6 +696,16 @@ export const pendingBriefWarnings = (
     .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
 };
 
+const LANE_DIR = /^(?:.*\/)?verification\/[^/]+\/lane-[^/]+(?=\/)/u;
+
+/** The per-lane `report.txt` paths of the claims files, one per lane directory. */
+const laneReports = (record: LedgerRecord) =>
+  strings(record.data, "claims").flatMap((file) => {
+    const lane = LANE_DIR.exec(file.replaceAll("\\", "/"))?.[0];
+
+    return lane === undefined ? [] : [`${lane}/report.txt`];
+  });
+
 /** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
 export const proofView = (
   fold: Fold,
@@ -688,6 +735,22 @@ export const proofView = (
 
   const late = lateFixes(fold);
 
+  // Every cycle and lane report of the view, in record order, besides the one the proof names.
+  const reports = [
+    ...new Set(
+      records.flatMap((record) =>
+        record.data["outcome"] === "no-op"
+          ? []
+          : [
+              ...(typeof record.data["report"] === "string"
+                ? [record.data["report"]]
+                : []),
+              ...laneReports(record),
+            ]
+      )
+    ),
+  ].filter((entry) => entry !== report);
+
   const rulings = fold.records.filter((record) => record.kind === "ruling");
 
   return {
@@ -703,6 +766,15 @@ export const proofView = (
       },
     }),
     ...(typeof report === "string" && { report }),
+    reports,
+    rechecks:
+      kind === "integration"
+        ? openRechecks(fold, openingSeq).map(({ data }) => ({
+            cycle: Number(data["cycle"]),
+            head: textValue(data["head"]),
+            reason: textValue(data["reason"]),
+          }))
+        : [],
     artifacts: Array.isArray(artifacts) ? stringList(artifacts) : [],
     rows: table.rows,
     limits: table.limits,
@@ -1271,22 +1343,7 @@ const refusal = (snapshot: Snapshot) => {
     );
   }
 
-  const { risk } = snapshot;
-  const focus = latest(snapshot.fold, "focus");
-  const bullets: unknown = focus?.data["bullets"];
-
-  if (
-    (risk === "med" || risk === "high") &&
-    (!Array.isArray(bullets) || bullets.length < 3)
-  ) {
-    return new ToolError(
-      4,
-      "focus-required",
-      "At least three review focus bullets are required for med- or high-risk plans"
-    );
-  }
-
-  return null;
+  return focusRefusal(snapshot.fold, snapshot.plan) ?? null;
 };
 
 export const reportComplete = async (ctx: HandlerContext) => {

@@ -23,6 +23,7 @@ import {
   inspectionSubjects,
   skipsCheckEvidence,
   strictEvidence,
+  unaddressedRequiredFixes,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { parsePinsFlag } from "./fanout.ts";
@@ -67,7 +68,12 @@ import { isLevel, present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, taskCriteria } from "./plan-view.ts";
 import type { LedgerRecord } from "./records.ts";
-import { completionNote, pendingBriefWarnings, proofView } from "./report.ts";
+import {
+  completionNote,
+  openRechecks,
+  pendingBriefWarnings,
+  proofView,
+} from "./report.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import { reviewIdentity } from "./review-identity.ts";
 import {
@@ -1605,40 +1611,54 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       return result("findings-pending", { evidence: pending.pointer });
     }
 
-    // After a completed review, a synced opening needs current checks, its lite review notes and a delivery.
+    // After a completed review, every gate must hold before delivery: current checks and inspections, a closed re-check, proof, no unaddressed required late fix and, after a sync, its lite review notes. An unsynced opening keeps `review-settled` for a gap in checks. Only `worktree deliver` enforces `focus-required` (REQ-3).
     const settledStep = async () => {
-      if (!synced) {
-        return result("review-settled");
-      }
-
       const { criterionStatuses: rows } = await derived.loadCriteria();
-
-      if (!rows.length) {
-        return result("state-unreadable");
-      }
 
       const missing = rows
         .filter((row) => row.state === "missing")
         .map((row) => row.criterion);
 
-      const inspections = inspectionSubjects(
-        derived.plan ? checks(derived.plan) : [],
-        missing
-      );
+      if (synced) {
+        if (!rows.length) {
+          return result("state-unreadable");
+        }
 
-      // Any other missing row, review criteria included, keeps routing to checks first.
-      if (missing.length > inspections.length) {
-        return result("checks-pending");
-      }
+        const inspections = inspectionSubjects(
+          derived.plan ? checks(derived.plan) : [],
+          missing
+        );
 
-      if (inspections.length) {
-        return result("inspection-pending", {
-          evidence: inspections.join(", "),
-        });
+        // Any other missing row, review criteria included, keeps routing to checks first.
+        if (missing.length > inspections.length) {
+          return result("checks-pending");
+        }
+
+        if (inspections.length) {
+          return result("inspection-pending", {
+            evidence: inspections.join(", "),
+          });
+        }
+      } else if (!rows.length || missing.length) {
+        return result("review-settled");
       }
 
       if (!currentRuntimeVerification(fold, opened.seq)) {
-        return result("review-settled");
+        return result(
+          openRechecks(fold, opened.seq).length
+            ? "verification-pending"
+            : "review-settled"
+        );
+      }
+
+      const unproven = derived.plan
+        ? await unaddressedRequiredFixes(deps, cwd, fold, derived.plan)
+        : [];
+
+      if (unproven.length) {
+        return result("review-settled", {
+          evidence: unproven.map(({ commit }) => commit).join(", "),
+        });
       }
 
       return result(

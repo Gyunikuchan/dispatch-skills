@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, test } from "node:test";
 
+import {
+  appendRecord,
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { storedTable } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   laneFocus,
   laneWarnings,
@@ -9,6 +17,7 @@ import {
   sharedResource,
 } from "../../../skills/dispatch/scripts/toolkit/verifier-lanes.ts";
 import type { Lane } from "../../../skills/dispatch/scripts/toolkit/verifier-lanes.ts";
+import { sessionFixture } from "./helpers/session.ts";
 
 const lane = (overrides: Partial<Lane> = {}): Lane => ({
   claims: [],
@@ -230,5 +239,166 @@ describe("verifier lanes: laneFocus", () => {
     );
     assert.equal(focus.includes("stop that claim"), false);
     assert.equal(focus.includes("`"), false);
+  });
+});
+
+// SECTION: lane continuations in the claim table
+const HEAD = "a".repeat(40);
+const CLAIM_IDS = ["A1", "A2", "A3"];
+
+const put = (
+  f: ReturnType<typeof sessionFixture>,
+  relative: string,
+  body: unknown
+) => {
+  const file = path.join(f.session, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    typeof body === "string" ? body : JSON.stringify(body)
+  );
+};
+
+const observed = (id: string) => ({
+  id,
+  req: "REQ-1",
+  claim: `claim ${id}`,
+  grade: "observed",
+  action: "ran it",
+  observed: "it passed",
+  evidence: ["verification/shot.png"],
+});
+
+const inspected = (id: string) => ({
+  id,
+  req: "REQ-1",
+  claim: `claim ${id}`,
+  grade: "inspected",
+  source: ["docs/a.md:1"],
+});
+
+const record = (cycle: number, claims: string[]) => ({
+  kind: "integrate",
+  by: "orchestrator",
+  data: {
+    phase: "verification",
+    cycle,
+    head: HEAD,
+    reason: "verified",
+    open: [],
+    report: `verification/${cycle}/report.txt`,
+    claims,
+  },
+});
+
+const withLaneCycle = async (
+  body: (f: ReturnType<typeof sessionFixture>) => Promise<void>
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    put(f, "verification/shot.png", "x");
+    put(f, "verification/1/report.txt", "# Report");
+    put(f, "verification/2/report.txt", "# Report");
+    put(f, "verification/1/claims.json", { rows: CLAIM_IDS.map(observed) });
+    await appendRecord(
+      f.session,
+      record(1, ["verification/1/claims.json"]),
+      f.deps
+    );
+    put(f, "verification/2/assignment.json", {
+      claims: CLAIM_IDS.map((id) => ({
+        id,
+        req: "REQ-1",
+        claim: `claim ${id}`,
+      })),
+      lanes: [
+        { claims: ["A1", "A3"], resources: [] },
+        { claims: ["A2"], resources: [] },
+      ],
+    });
+    await body(f);
+  } finally {
+    f.cleanup();
+  }
+};
+
+const gradesOf = (f: ReturnType<typeof sessionFixture>) =>
+  storedTable(foldLedger(f.session).records.at(-1)?.data ?? {}).rows.map(
+    ({ id, grade, cycle }) => `${id}:${grade}:${cycle}`
+  );
+
+describe("verifier lanes: continuation merge in the claim table", () => {
+  test("a returning lane that re-reports one row keeps its omitted passes and a silent lane is demoted", async () => {
+    await withLaneCycle(async (f) => {
+      // Lane 1 returns two files: the second re-reports A1 only. Lane 2 started and returned nothing.
+      put(f, "verification/2/lane-1/first.json", {
+        rows: [observed("A1"), observed("A3")],
+      });
+      put(f, "verification/2/lane-1/second.json", { rows: [inspected("A1")] });
+      put(f, "verification/2/lane-2/report.txt", "# Lane report");
+
+      const result = await appendRecords(
+        f.session,
+        record(2, [
+          "verification/2/lane-1/first.json",
+          "verification/2/lane-1/second.json",
+        ]),
+        f.deps
+      );
+
+      assert.deepEqual(gradesOf(f), [
+        "A1:inspected:2",
+        "A2:not proved:2",
+        "A3:observed:2",
+      ]);
+      assert.deepEqual(result.warnings, [
+        "assembled not proved rows A2; stored in the record",
+      ]);
+    });
+  });
+
+  test("a continuation file that omits a row of an earlier cycle keeps that row while its lane returns", async () => {
+    await withLaneCycle(async (f) => {
+      put(f, "verification/2/lane-1/continued.json", {
+        rows: [observed("A1")],
+      });
+      put(f, "verification/2/lane-2/claims.json", { rows: [observed("A2")] });
+
+      const result = await appendRecords(
+        f.session,
+        record(2, [
+          "verification/2/lane-1/continued.json",
+          "verification/2/lane-2/claims.json",
+        ]),
+        f.deps
+      );
+
+      assert.equal(result.warnings, undefined);
+      assert.deepEqual(gradesOf(f), [
+        "A1:observed:2",
+        "A2:observed:2",
+        "A3:observed:1",
+      ]);
+    });
+  });
+
+  test("a row id repeated by two lanes is refused", async () => {
+    await withLaneCycle(async (f) => {
+      put(f, "verification/2/lane-1/claims.json", { rows: [observed("A1")] });
+      put(f, "verification/2/lane-2/claims.json", { rows: [observed("A1")] });
+
+      await assert.rejects(
+        appendRecord(
+          f.session,
+          record(2, [
+            "verification/2/lane-1/claims.json",
+            "verification/2/lane-2/claims.json",
+          ]),
+          f.deps
+        ),
+        { reason: "invalid-record", message: /id A1/u }
+      );
+    });
   });
 });

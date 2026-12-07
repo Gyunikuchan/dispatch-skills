@@ -11,7 +11,7 @@ You are the orchestrator: the user's deputy, who middle-manages dispatched agent
 
 Parse `[level] [(pins)] [verb:] argument`; without a verb, apply only the base layer. An empty code-review argument means `worktree`; `.plan.md`/`.design.md` infer review kind.
 
-Recommend `plan` or `design` after intent refinement under [spec stage](references/spec-stage.md). Keep `review`, `verify` and `implement` on their requested verb.
+Recommend `plan` or `design` after intent refinement under [spec stage](references/spec-stage.md). An explicit `review`, `verify` or `implement` verb stays.
 
 Read the requested verb's guide: [design](references/verbs/design.md), [plan](references/verbs/plan.md), [implement](references/verbs/implement.md), [review](references/verbs/review.md), [verify](references/verbs/verify.md).
 
@@ -19,7 +19,7 @@ Report the set level under [run level](references/spec-stage.md#run-level); re-a
 
 Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, read the host brief named by returned `instructions` and take `utility`, `coding` and `reasoning` from its `doctor`; see [session commands](references/toolkit.md#session-commands). On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-After an interruption or to resume, when the user gives several retained session directories without selecting one, ask which to use before any session command; reactivate an explicit selection, which wins over a remembered directory. Else reactivate a remembered directory; `session init` with only the same host identity reuses its session; with neither, ask for the retained directory. On an ambiguous init fault, ask the user to select a candidate under the canonical repository's `.scratch/dispatch-skills` and reactivate it; ask for a directory the list omits. A bound plan alone cannot identify a session. Then inspect [status show](references/toolkit.md#status-show) and retained worktrees, and resume work.
+To resume after an interruption, when the user names several retained session directories without selecting one, ask which before any session command; reactivate an explicit selection, which wins over a remembered directory. Else reactivate a remembered directory; `session init` reuses its session only for `sessionIdSource: env` (`generated` starts a new one); with neither, ask for the retained directory. On an ambiguous init fault, ask the user to select a candidate under the canonical repository's `.scratch/dispatch-skills`, or name a directory the list omits, and reactivate it. A bound plan alone cannot identify a session. Then inspect [status show](references/toolkit.md#status-show) and retained worktrees.
 
 ## Base orchestrator layer
 

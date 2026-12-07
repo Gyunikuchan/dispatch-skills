@@ -12,6 +12,7 @@ import {
   structuralLines,
   taskExecutionSummary,
   taskMapRows,
+  validateDesignTraceability,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { jsonValue, parseJson } from "../helpers/json.ts";
@@ -420,6 +421,67 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
   assert.equal(plan.changes[2]?.command, "npm run docs");
   assert.deepEqual(plan.verification.automated, ["npm run lint"]);
   assert.deepEqual(plan.traceability, { "Approved revision": "none" });
+});
+
+test("design traceability returns structured blocking defects with the offending change line", () => {
+  const result = parsePlan(PLAN);
+  assert.ok(result.ok, JSON.stringify(result));
+
+  const found = validateDesignTraceability(result.plan, {
+    path: "docs/x.design.md",
+    revision: `sha256:${"b".repeat(64)}`,
+    increment: "I01",
+    contract: { Outcome: "Fetch stops retrying" },
+    paths: ["src/fetch.ts"],
+  });
+
+  assert.ok(found.length > 1);
+
+  assert.ok(
+    found.every(
+      (item) =>
+        item.code === "design-traceability" && item.severity === "defect"
+    )
+  );
+
+  const outside = found.filter((item) =>
+    /outside increment/u.test(item.message)
+  );
+
+  const testsLine =
+    PLAN.split("\n").indexOf("#### [NEW] tests/fetch.test.ts") + 1;
+
+  assert.deepEqual(
+    outside.map((item) => [item.line, item.message]),
+    [
+      [
+        testsLine,
+        "Plan path tests/fetch.test.ts is outside increment I01 scope.",
+      ],
+      [
+        PLAN.split("\n").indexOf("#### [GENERATED] docs/api.md") + 1,
+        "Plan path docs/api.md is outside increment I01 scope.",
+      ],
+    ]
+  );
+});
+
+test("traceability lint codes block while plan summary-box codes stay warnings", () => {
+  for (const code of [
+    "design-traceability",
+    "governing-missing",
+    "scoped-requirement-missing",
+  ] as const) {
+    assert.equal(lint(code, null, "finding").severity, "defect", code);
+  }
+
+  for (const code of [
+    "missing-section",
+    "missing-summary-box",
+    "summary-label",
+  ] as const) {
+    assert.equal(lint(code, null, "finding").severity, "warning", code);
+  }
 });
 
 test("implement-plan-lint: missing criterion fields, unknown markers, and GENERATED without Command fail", () => {

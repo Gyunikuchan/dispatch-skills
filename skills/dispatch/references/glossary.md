@@ -5,7 +5,7 @@
 | dispatch | Catch-all verb (lowercase; `Dispatch` capitalized for the product) for sending or offloading work to any agent, whether a native subagent or an external platform delegate. | delegate reading, delegate work, delegated default |
 | base layer | Orchestrator rules that apply to every run, with or without a verb: ground first, parallel fresh subagents, scoped writes outside `implement`. |  |
 | orchestrator | Host agent that acts as the user's deputy: middle-manages native subagents and platform delegates, verifies claims and keeps decisions. | master agent |
-| child orchestrator | Subagent launched by the orchestrator on every host, inheriting its model and effort, to drive one design increment session. |  |
+| child orchestrator | Subagent launched by the orchestrator on every host to drive one design increment session; its model targeting follows the host file. |  |
 | subagent | Native agent launched by the host agent with bounded permissions. | slave agent, sub-agent |
 | utility tier | Cheapest capability tier (`utility`, fixed per host with `context-limit`) for heavy reading, grounding, triage, verification, test cleanup and mechanical edits. | lowest subagent |
 | coding tier | Level-scaled capability tier (`coding`) for plan tasks, substantive code or prose edits and non-mechanical fixes. | write subagent |

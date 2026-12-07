@@ -97,6 +97,130 @@ export const treeSnapshot = (directory: string) => {
   return entries;
 };
 
+/** A plan that lints clean against the fixture spec; `work` fills the `## Work` section tests edit. */
+export const planSource = (work = "Original body.") =>
+  [
+    "# Work",
+    "",
+    "## Task Map",
+    "| ID | Title | Outcome | Prerequisites | Criteria |",
+    "| --- | --- | --- | --- | --- |",
+    "| T1 | Work | Captured work is recoverable. | none | SC1 |",
+    "",
+    "## Proposed Changes",
+    "### T1 — Work",
+    "#### [NEW] src/work.ts",
+    "- Purpose: keeps captured work recoverable.",
+    "",
+    "## Work",
+    work,
+    "",
+    "## Success Criteria",
+    "- [SC1] Work is recoverable",
+    "  - Satisfies: REQ-1",
+    "  - Changes: src/work.ts",
+    "  - Check: `node --test tests/work.test.ts`",
+    "  - Evidence: check",
+    "",
+    "## Verification Plan",
+    "### Automated Tests",
+    "- `npm run lint`",
+    "",
+    "## Review Findings & Resolutions",
+    "Driver log.",
+    "",
+  ].join("\n");
+
+/** A plan that lints clean against the fixture spec, one `### T<n> — <title>` task per `[id, title, constraint]` entry. */
+export const taskPlan = (
+  tasks: readonly (readonly [id: string, title: string, constraint: string])[]
+) =>
+  [
+    "# Work",
+    "",
+    "## Task Map",
+    "| ID | Title | Outcome | Prerequisites | Criteria |",
+    "| --- | --- | --- | --- | --- |",
+    ...tasks.map(
+      ([id, title], index) =>
+        `| ${id} | ${title} | ${title} is recoverable. | none | SC${index + 1} |`
+    ),
+    "",
+    "## Proposed Changes",
+    ...tasks.flatMap(([id, title, constraint]) => [
+      `### ${id} — ${title}`,
+      `- Constraints: ${constraint}`,
+      `#### [NEW] src/${id.toLowerCase()}.ts`,
+      "- Purpose: keeps work recoverable.",
+      "",
+    ]),
+    "## Success Criteria",
+    ...tasks.flatMap(([id, title], index) => [
+      `- [SC${index + 1}] ${title} works`,
+      "  - Satisfies: REQ-1",
+      `  - Changes: src/${id.toLowerCase()}.ts`,
+      "  - Check: `node --test tests/work.test.ts`",
+      "  - Evidence: check",
+    ]),
+    "",
+    "## Verification Plan",
+    "### Automated Tests",
+    "- `npm run lint`",
+    "",
+    "## Review Findings & Resolutions",
+    "",
+  ].join("\n");
+
+/** A design that lints clean against the fixture spec; `body` fills `## Architecture & Boundaries`. */
+export const designSource = (body = "Single writer.", title = "Gate design") =>
+  [
+    `# ${title}`,
+    "",
+    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
+    "> **Decide:** none",
+    "> **Risk:** low — fixture",
+    "> **Increments:** 1",
+    "",
+    "## At a Glance",
+    "- Captured work stays recoverable.",
+    "",
+    "## Approach",
+    "- REQ-1 → Keep captured work recoverable in `I01`.",
+    "",
+    "## Alternatives & Decisions",
+    "- Chosen.",
+    "",
+    "## Risks, Security & Operations",
+    "- Risks.",
+    "",
+    "## Architecture & Boundaries",
+    body,
+    "",
+    "## Increment Dependency Graph",
+    "| ID | Priority | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- | --- |",
+    "| I01 | 1 | Step | none | `src/work.ts` |",
+    "",
+    "## Increment Details",
+    "### I01",
+    "- I01 keeps work recoverable.",
+    "<details>",
+    "",
+    "- Outcome: Captured work is recoverable.",
+    "- Scope: `REQ-1`",
+    "- Non-scope: none",
+    "- Observable behavior: work survives restarts",
+    "- Affected contracts: none",
+    "- Validation: node --test",
+    "- Rollback boundary: Revert the commit",
+    "- Parallel safety: safe",
+    "</details>",
+    "",
+    "## Final Integration",
+    "- Run everything.",
+    "",
+  ].join("\n");
+
 export const CONTEXT_MAP =
   "# Context map: work\n\n> **Commit:** abc123\n>\n> **Tool:** text\n\n## Map\n- Work — `work.plan.md:1`\n";
 
@@ -282,13 +406,10 @@ export const fixture = async (bound = true, confirmed = true) => {
 
   const spec = f.artifact(
     "mission.spec.md",
-    "# Mission\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n"
+    "# Mission\n## Intent & Problem\nKeep captured work recoverable.\n## Requirements\n### REQ-1 — Works\n- Acceptance: captured work is recoverable.\n"
   );
 
-  const plan = f.artifact(
-    "work.plan.md",
-    "# Work\n## Work\nOriginal body.\n## Review Findings & Resolutions\nDriver log.\n"
-  );
+  const plan = f.artifact("work.plan.md", planSource());
 
   f.artifact("work.plan.context.md", CONTEXT_MAP);
   let key = 0;

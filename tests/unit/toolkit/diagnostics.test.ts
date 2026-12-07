@@ -5178,6 +5178,14 @@ const cycleRecord = (
     ...extra,
   });
 
+const cycleRecheck = (seq: number, minutes: number, cycle: number) =>
+  stageRecord(seq, "integrate", minutes, {
+    phase: "verification-recheck",
+    cycle,
+    head: "a".repeat(40),
+    reason: "re-check after a fix",
+  });
+
 const foldOf = (records: Fold["records"]): Fold => ({
   records,
   lastSeq: records.length,
@@ -5205,11 +5213,7 @@ test("verification stage attributes host and subagent rows to each cycle interva
       stageRecord(2, "approval", 2, {}),
       cycleBrief(3, 10, 1),
       cycleRecord(4, 16, 1),
-      cycleRecord(5, 30, 2, {
-        outcome: "partial",
-        open: ["2:V0"],
-        claims: [],
-      }),
+      cycleRecheck(5, 30, 2),
       cycleBrief(6, 31, 2),
       cycleRecord(7, 35, 2),
     ];
@@ -5263,11 +5267,7 @@ test("verification stage reads a reused cycle that opens its re-check as pending
       stageRecord(2, "approval", 2, {}),
       cycleBrief(3, 10, 1),
       cycleRecord(4, 16, 1, { outcome: "partial", open: ["1:V1"] }),
-      cycleRecord(5, 30, 1, {
-        outcome: "partial",
-        open: ["1:V0"],
-        claims: [],
-      }),
+      cycleRecheck(5, 30, 1),
     ];
 
     const deps = claudeHostDeps(f, {
@@ -5451,7 +5451,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
       );
       fs.writeFileSync(
         path.join(skill, "config.jsonc"),
-        JSON.stringify({ diagnostics: enabled })
+        JSON.stringify({ ...HOSTED_CONFIG, diagnostics: enabled })
       );
       f.deps.skillRoot = skill;
 
@@ -5921,6 +5921,11 @@ const orchestratorValues = {
   incrementFacts: ["Scope: brief actions"],
 };
 
+// NOTE: a worker render on a detected host refuses an invalid config, so a hosted fixture config carries the required reasoning table.
+const HOSTED_CONFIG = {
+  reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+};
+
 const skillWithConfig = (
   root: string,
   sourceRoot: string,
@@ -5935,7 +5940,10 @@ const skillWithConfig = (
       recursive: true,
     }
   );
-  writeJson(path.join(skill, "config.jsonc"), { diagnostics: enabled });
+  writeJson(path.join(skill, "config.jsonc"), {
+    ...HOSTED_CONFIG,
+    diagnostics: enabled,
+  });
 
   return skill;
 };

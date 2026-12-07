@@ -4,10 +4,13 @@ import { test } from "node:test";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
 import {
   currentRuntimeVerification,
+  expectedHead,
+  isRecheckClosed,
   lateFixes,
   verificationCycles,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { defined } from "../../helpers/guards.ts";
 
 // SECTION: in-memory ledger builders
 type Row = [kind: string, data: JsonObject, key?: string];
@@ -55,6 +58,22 @@ const zeroNote = (openingSeq: number, commit: string): Row => [
   { text: "{}" },
   `test-cleanup:zero:${openingSeq}:${commit}`,
 ];
+
+const D = "d".repeat(40);
+const E = "e".repeat(40);
+
+const recheck = (cycle: number, head: string, reason = "re-check"): Row => [
+  "integrate",
+  { phase: "verification-recheck", cycle, head, reason },
+];
+
+const helperCleanup = (commit: string): Row => [
+  "integrate",
+  { phase: "helper-cleanup", commit, reason: "removed a test helper" },
+];
+
+const proofAt = (cycle: number, head: string, extra: JsonObject = {}): Row =>
+  verification("proved", cycle, { head, ...extra });
 
 const states = (fold: Fold) =>
   lateFixes(fold).fixes.map(({ commit, state }) => [commit, state]);
@@ -226,11 +245,11 @@ test("late fix fold reads a fix re-checked with the cycle of the earliest coveri
 
 test("late fix fold lets a re-check beat an unaffected ruling in either record order", () => {
   const ruled = ruling(`late-fix:${A}`, "unaffected");
-  const recheck = verification("partial", 2, { covers: [A] });
+  const rechecked = verification("partial", 2, { covers: [A] });
 
   for (const order of [
-    [ruled, recheck],
-    [recheck, ruled],
+    [ruled, rechecked],
+    [rechecked, ruled],
   ]) {
     assert.deepEqual(
       lateFixes(
@@ -452,6 +471,14 @@ const claimed = (outcome: string, cycle: number, extra: JsonObject = {}): Row =>
     ...extra,
   });
 
+const recheckRow = (fold: Fold) =>
+  defined(
+    fold.records.findLast(
+      (row) =>
+        row.kind === "integrate" && row.data["phase"] === "verification-recheck"
+    )
+  );
+
 const spans = (fold: Fold) =>
   verificationCycles(fold).map(({ cycle, span, briefs, verifiers }) => ({
     cycle,
@@ -488,7 +515,7 @@ test("cycle fold gives the step 9 re-check cycle only the run after its launch b
       timed(
         ["10:00:00", brief(1)],
         ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
-        ["11:00:00", verification("partial", 2, { open: ["2:V0"] })],
+        ["11:00:00", recheck(2, A)],
         ["11:01:00", brief(2)],
         ["11:04:00", claimed("proved", 2)]
       )
@@ -504,7 +531,7 @@ test("cycle fold measures a reused cycle from the brief after its launch boundar
   const fold = timed(
     ["10:00:00", brief(1)],
     ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
-    ["10:30:00", verification("partial", 1, { open: ["1:V0"] })],
+    ["10:30:00", recheck(1, A)],
     ["10:31:00", brief(1)],
     ["10:35:00", claimed("proved", 1)]
   );
@@ -569,14 +596,11 @@ test("cycle fold reads pending for a brief without a record, for an interrupted 
   assert.equal(unrecorded?.record, undefined);
 
   const interrupted = verificationCycles(
-    timed(
-      ["10:00:00", verification("partial", 2, { open: ["2:V0"] })],
-      ["10:01:00", brief(2)]
-    )
+    timed(["10:00:00", recheck(2, A)], ["10:01:00", brief(2)])
   );
 
   assert.equal(interrupted[0]?.span, "pending");
-  assert.equal(interrupted[0]?.record?.seq, 1);
+  assert.equal(interrupted[0]?.record, undefined);
 
   assert.equal(
     verificationCycles(
@@ -586,35 +610,45 @@ test("cycle fold reads pending for a brief without a record, for an interrupted 
   );
 });
 
-test("cycle fold reads pending, with no start, when the latest record opens the re-check of a reused cycle", () => {
+test("cycle fold reads pending, with no start, while an unclosed re-check follows the latest record of a reused cycle", () => {
   const [entry] = verificationCycles(
     timed(
       ["10:00:00", brief(1)],
       ["10:06:00", claimed("partial", 1, { open: ["1:V1"] })],
-      ["10:30:00", verification("partial", 1, { open: ["1:V0"] })]
+      ["10:30:00", recheck(1, A)]
     )
   );
 
   assert.equal(entry?.span, "pending");
   assert.equal(entry?.start, undefined);
-  assert.equal(entry?.record?.seq, 3);
-  assert.equal(entry?.verifiers, 0);
+  assert.equal(entry?.record?.seq, 2);
   assert.equal(entry?.briefs, 1);
 });
 
-test("cycle fold reads pending for a next-cycle record that opens its re-check before any brief", () => {
+test("cycle fold keeps the span of a record whose later re-check closed through rulings", () => {
+  const fold = timed(
+    ["10:00:00", opened()],
+    ["10:01:00", brief(1)],
+    ["10:06:00", claimed("proved", 1, { head: A })],
+    ["10:10:00", fix(B)],
+    ["10:20:00", recheck(1, B)],
+    ["10:21:00", ruling(`late-fix:${B}`, "unaffected")]
+  );
+
+  assert.equal(isRecheckClosed(fold, 1, recheckRow(fold)), true);
+  assert.deepEqual(verificationCycles(fold)[0]?.span, { ms: 300_000 });
+});
+
+test("cycle fold lists no entry for a re-check of a cycle that has no brief or record", () => {
   assert.deepEqual(
     spans(
       timed(
         ["10:00:00", brief(1)],
         ["10:06:00", claimed("proved", 1)],
-        ["11:00:00", verification("partial", 2, { open: ["2:V0"] })]
+        ["11:00:00", recheck(2, A)]
       )
     ),
-    [
-      { cycle: 1, span: { ms: 360_000 }, briefs: 1, verifiers: 1 },
-      { cycle: 2, span: "pending", briefs: 0, verifiers: 0 },
-    ]
+    [{ cycle: 1, span: { ms: 360_000 }, briefs: 1, verifiers: 1 }]
   );
 });
 
@@ -665,4 +699,346 @@ test("cycle fold leaves the proof gate unchanged by brief records", () => {
 
   assert.equal(currentRuntimeVerification(before, 1), undefined);
   assert.equal(currentRuntimeVerification(beforeMore, 1), undefined);
+});
+
+// SECTION: re-check closure
+const closed = (fold: Fold) => isRecheckClosed(fold, 1, recheckRow(fold));
+
+test("re-check closes through a later integration verification at the expected head that covers every unaddressed fix", () => {
+  assert.equal(
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        recheck(2, B),
+        proofAt(2, B, { covers: [B] })
+      )
+    ),
+    true
+  );
+
+  // a fresh verification at the head closes a re-check with no fix to cover
+  assert.equal(
+    closed(ledger(opened(), proofAt(1, A), recheck(2, A), proofAt(2, A))),
+    true
+  );
+
+  // a fix made after the re-check joins the commits that the closing record covers
+  const later = (covers: string[], head: string) =>
+    ledger(
+      opened(),
+      proofAt(1, A),
+      fix(B),
+      recheck(2, B),
+      fix(C),
+      proofAt(2, head, { covers })
+    );
+
+  assert.equal(closed(later([B, C], C)), true);
+  assert.equal(closed(later([B, C], B)), false);
+  assert.equal(closed(later([C], C)), false);
+});
+
+test("re-check closing verification covers only the fixes still unaddressed before it", () => {
+  const withClosing = (covers: string[]) =>
+    ledger(
+      opened(),
+      proofAt(1, A),
+      fix(B),
+      recheck(2, B),
+      ruling(`late-fix:${B}`, "unaffected"),
+      fix(C),
+      proofAt(2, C, { covers })
+    );
+
+  assert.equal(closed(withClosing([C])), true, "B is ruled unaffected");
+  assert.equal(closed(withClosing([])), false, "C is not covered");
+});
+
+test("re-check stays open for a verification that misses a fix, the head, a pass or the integration target", () => {
+  const withClosing = (row: Row) =>
+    ledger(opened(), proofAt(1, A), fix(B), recheck(2, B), row);
+
+  assert.equal(closed(withClosing(proofAt(2, B))), false, "covers nothing");
+  assert.equal(closed(withClosing(proofAt(2, C, { covers: [B] }))), false);
+  assert.equal(
+    closed(
+      withClosing(
+        verification("partial", 2, { head: B, covers: [B], open: ["2:V1"] })
+      )
+    ),
+    false
+  );
+  assert.equal(
+    closed(withClosing(verification("no-op", 2, { head: B, covers: [B] }))),
+    false
+  );
+  assert.equal(
+    closed(withClosing(proofAt(2, B, { covers: [B], target: "other" }))),
+    false
+  );
+
+  // a record before the re-check closes nothing
+  assert.equal(
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        proofAt(2, B, { covers: [B] }),
+        recheck(3, B)
+      )
+    ),
+    false
+  );
+});
+
+test("re-check closes through unaffected rulings only for a non-empty set with no later commit", () => {
+  const withRulings = (...rows: Row[]) =>
+    ledger(opened(), proofAt(1, A), fix(B), fix(C), recheck(3, C), ...rows);
+
+  assert.equal(
+    closed(
+      withRulings(
+        ruling(`late-fix:${B}`, "unaffected"),
+        ruling(`late-fix:${C}`, "unaffected")
+      )
+    ),
+    true
+  );
+
+  // one fix without a ruling keeps the re-check open
+  assert.equal(
+    closed(withRulings(ruling(`late-fix:${B}`, "unaffected"))),
+    false
+  );
+
+  // a ruling with another value rules nothing
+  assert.equal(
+    closed(
+      withRulings(
+        ruling(`late-fix:${B}`, "unaffected"),
+        ruling(`late-fix:${C}`, "other")
+      )
+    ),
+    false
+  );
+
+  // a later commit moves the expected head past the checked tree
+  assert.equal(
+    closed(
+      withRulings(
+        ruling(`late-fix:${B}`, "unaffected"),
+        ruling(`late-fix:${C}`, "unaffected"),
+        fix(D)
+      )
+    ),
+    false
+  );
+});
+
+test("re-check never closes vacuously: no unaddressed fix, one ruled before it or one covered earlier", () => {
+  assert.equal(closed(ledger(opened(), proofAt(1, A), recheck(2, A))), false);
+
+  assert.equal(
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        recheck(2, A),
+        ruling(`late-fix:${B}`, "unaffected")
+      )
+    ),
+    false
+  );
+
+  assert.equal(
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        ruling(`late-fix:${B}`, "unaffected"),
+        recheck(2, B)
+      )
+    ),
+    false
+  );
+
+  assert.equal(
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        proofAt(2, B, { covers: [B] }),
+        recheck(3, B)
+      )
+    ),
+    false
+  );
+});
+
+test("expected head is the latest commit that any later record advanced, else the re-check head", () => {
+  const head = (...rows: Row[]) => {
+    const fold = ledger(opened(), proofAt(1, A), recheck(2, B), ...rows);
+
+    return expectedHead(fold, recheckRow(fold));
+  };
+
+  assert.equal(head(), B);
+  assert.equal(head(fix(C)), C);
+  assert.equal(
+    head(["integrate", { phase: "done", task: "T1", commit: C }]),
+    C
+  );
+  assert.equal(
+    head([
+      "integrate",
+      { phase: "synced", from: A, to: C, head: B, merge: D, resolved: [] },
+    ]),
+    D
+  );
+  assert.equal(
+    head([
+      "integrate",
+      {
+        phase: "test-cleanup",
+        from: B,
+        fromTree: B,
+        to: E,
+        removed: [],
+        deleted: 0,
+        merged: 0,
+        trees: {},
+      },
+    ]),
+    E
+  );
+  assert.equal(head(helperCleanup(D)), D);
+  assert.equal(head(fix(C), helperCleanup(D)), D);
+  assert.equal(head(ruling(`late-fix:${C}`, "unaffected")), B);
+
+  // a record before the re-check does not move the head
+  const fold = ledger(opened(), proofAt(1, A), fix(C), recheck(3, B));
+  assert.equal(expectedHead(fold, recheckRow(fold)), B);
+});
+
+// SECTION: current proof and re-check
+test("current proof is blocked while a re-check follows it and returns once a covering verification or rulings close it", () => {
+  assert.equal(
+    currentRuntimeVerification(ledger(opened(), proofAt(1, A)), 1)?.data[
+      "cycle"
+    ],
+    1
+  );
+
+  assert.equal(
+    currentRuntimeVerification(
+      ledger(opened(), proofAt(1, A), fix(B), recheck(2, B)),
+      1
+    ),
+    undefined
+  );
+
+  // a no-op record closes nothing
+  assert.equal(
+    currentRuntimeVerification(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        recheck(2, B),
+        verification("no-op", 2, { head: B })
+      ),
+      1
+    ),
+    undefined
+  );
+
+  assert.equal(
+    currentRuntimeVerification(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        recheck(2, B),
+        proofAt(2, B, { covers: [B] })
+      ),
+      1
+    )?.data["cycle"],
+    2
+  );
+
+  assert.equal(
+    currentRuntimeVerification(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(B),
+        recheck(2, B),
+        ruling(`late-fix:${B}`, "unaffected")
+      ),
+      1
+    )?.data["cycle"],
+    1
+  );
+});
+
+test("current proof ignores a re-check before the latest proof and one before the opening", () => {
+  assert.equal(
+    currentRuntimeVerification(
+      ledger(opened(), recheck(1, A), proofAt(1, A)),
+      1
+    )?.data["cycle"],
+    1
+  );
+
+  assert.equal(
+    currentRuntimeVerification(
+      ledger(recheck(1, A), opened(), proofAt(1, A)),
+      2
+    )?.data["cycle"],
+    1
+  );
+});
+
+const withRuling = (subject: string) =>
+  ledger(
+    opened(),
+    proofAt(1, A),
+    verification("proved", 2, { head: A, target: "other" }),
+    ruling(subject, "accepted")
+  );
+
+test("current proof reads a ruling on another tree through the verification subject grammar", () => {
+  assert.equal(
+    currentRuntimeVerification(withRuling("verification:2:V1"), 1)?.data[
+      "cycle"
+    ],
+    1
+  );
+  assert.equal(
+    currentRuntimeVerification(withRuling("verification:1:V1"), 1),
+    undefined
+  );
+  assert.equal(
+    currentRuntimeVerification(withRuling("verification:2:V0"), 1),
+    undefined
+  );
+});
+
+test("late fix fold reads neither a re-check nor a helper cleanup as a fix or a proof window", () => {
+  assert.deepEqual(
+    states(
+      ledger(opened(), proofAt(1, A), helperCleanup(B), recheck(2, B), fix(C))
+    ),
+    [[C, "unaddressed"]]
+  );
+
+  assert.deepEqual(
+    states(ledger(opened(), recheck(1, A), fix(B), proofAt(1, B))),
+    []
+  );
 });

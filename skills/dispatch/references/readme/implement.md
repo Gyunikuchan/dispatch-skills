@@ -11,6 +11,7 @@ An objective first settles the spec, and you confirm its exact contents before p
 3. **Verify, clean up & review:** After all tasks integrate, Dispatch runs all-criteria checks and runtime verification. Next, **test cleanup** runs (cleanup starts without a full check run unless the verifier commit changed an undeclared path—otherwise checking only automated criteria whose declared paths changed), followed by final plan-declared checks together with code review. Accepted safe findings are fixed and re-checked within configured rounds.
 4. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
    - Delivery requires Git 2.38 or later, an empty index and no overlapping edited, untracked, or ignored files (other changes stay; a refusal preserves your work). A conflict is resolved in the integration worktree, not in your checkout.
+   - Before it writes your branch, delivery checks that proof is current. It refuses `verification-required` while a targeted re-check is open or a late fix to a required path has neither a covering verification nor a recorded `unaffected` ruling, and `focus-required` when a medium- or high-risk plan lacks three review focus bullets. A refusal leaves your branch and checkout untouched. See [Troubleshooting](troubleshooting.md).
    - To undo, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
    - The verified source remains at `refs/dispatch/<id>/delivered-source` (`git restore --source=refs/dispatch/<id>/delivered-source -- <path>`). An already-delivered run returns the recorded result; further changes need a new run. See [delivery and recovery](../toolkit.md#worktree-deliver).
 
@@ -45,6 +46,8 @@ Describe the change you want, or pass the path to a settled plan or approved des
 ```
 
 Implementation follows the artifact's prerequisites and recorded decisions. Independent tasks may run concurrently when `write-concurrency` is above one. The writer records observed RED failures before production edits and runs one focused post-GREEN self-clean check on its own production diff before checks and reporting; no separate refactor stage is required. If the host platform has no configured writer, see [Configure Dispatch](configuration.md).
+
+Session ids: `session init` prints `sessionIdSource`. `env` means your host or `--session-id` supplied the id, so a later `init` in the same chat reuses the session. `generated` means Dispatch had no id and drew a random one; the result carries a warning, and you reactivate that session by its folder instead.
 
 ## When requirements change
 

@@ -284,6 +284,7 @@ describe("status show --resume across implementation phases", () => {
 
       for (const [name, body] of [
         ["report.txt", "# Report"],
+        ["check.txt", "ok"],
         [
           "claims-1.json",
           JSON.stringify({
@@ -307,6 +308,7 @@ describe("status show --resume across implementation phases", () => {
                 req: "REQ-2",
                 claim: "other works",
                 grade: "tested",
+                evidence: ["verification/check.txt"],
                 source: ["src/other.ts"],
               },
             ],
