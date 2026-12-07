@@ -745,7 +745,8 @@ test("measure counts each section per call before and once per run after", () =>
   );
 
   const after = measure(read, "after", manifest).p;
-  assert.equal(after.distinct, reads + table);
+  // The call table is no mandatory read: `SKILL.md` carries the action index.
+  assert.equal(after.distinct, reads);
   assert.equal(after.workload, after.distinct);
   assert.equal(
     after.editableWorkload,
@@ -1450,7 +1451,8 @@ test("report enforces the 75% actor-pack ceilings", async () => {
     ["test-cleanup brief", 7824],
     ["verifier brief", 7890],
     // The host brief replaces the SKILL.md launch rules and the host-file reads (Claude on win32, diagnostics off).
-    ["host brief", 5063],
+    // I02 resets 5,063 -> 4,884 (measured), as in `PACK_CEILINGS`.
+    ["host brief", 4884],
     // Each explorer ceiling sits below its base figure (nested pre-spec map 8,892, scope map 10,077, research 4,057).
     ["explorer brief (pre-spec map)", 8744],
     ["explorer brief (scope map)", 9569],
@@ -1694,36 +1696,37 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
 // NOTE: The host-reference prose move lowers every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
 // NOTE: The quality-bar principle clauses raise design, review, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the deltas (design +346 B, review, plan and implement +431 B each, beyond the 200 B reset allowance); verify and editable figures keep their values.
+// NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 69_100,
-    workload: 69_100,
-    editableDistinct: 54_100,
-    editableWorkload: 54_100,
+    distinct: 60_200,
+    workload: 60_200,
+    editableDistinct: 45_200,
+    editableWorkload: 45_200,
   },
   review: {
-    distinct: 47_500,
-    workload: 47_500,
-    editableDistinct: 34_400,
-    editableWorkload: 34_400,
+    distinct: 38_600,
+    workload: 38_600,
+    editableDistinct: 25_600,
+    editableWorkload: 25_600,
   },
   verify: {
-    distinct: 31_500,
-    workload: 31_500,
-    editableDistinct: 29_900,
-    editableWorkload: 29_900,
+    distinct: 23_300,
+    workload: 23_300,
+    editableDistinct: 21_700,
+    editableWorkload: 21_700,
   },
   plan: {
-    distinct: 77_500,
-    workload: 77_500,
-    editableDistinct: 57_600,
-    editableWorkload: 57_600,
+    distinct: 68_600,
+    workload: 68_600,
+    editableDistinct: 48_800,
+    editableWorkload: 48_800,
   },
   implement: {
-    distinct: 80_800,
-    workload: 80_800,
-    editableDistinct: 62_200,
-    editableWorkload: 62_200,
+    distinct: 73_600,
+    workload: 73_600,
+    editableDistinct: 55_000,
+    editableWorkload: 55_000,
   },
 };
 

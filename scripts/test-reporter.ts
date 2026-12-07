@@ -23,6 +23,7 @@ interface Data {
   message?: unknown;
   stack?: unknown;
   failureType?: unknown;
+  code?: unknown;
   tests?: unknown;
   topLevel?: unknown;
   passed?: unknown;
@@ -73,6 +74,23 @@ const asLineColumn = (value: unknown) => {
   return text;
 };
 
+// NOTE: file-level and cancelled failures carry no message or stack; type, cause and code are all that attribute them.
+const describeBareFailure = (error: Data, data: Data) => {
+  const kind = error.failureType ?? data.failureType;
+  const code = error.code ?? data.code;
+  let text = isString(kind) ? kind : "unknown failure";
+
+  if (isString(code) || isNumber(code)) {
+    text += ` (${code})`;
+  }
+
+  if (isString(error.cause)) {
+    text += `: ${error.cause}`;
+  }
+
+  return `Failure: ${text}`;
+};
+
 export const formatFailure = (
   data: Data,
   projectRoot = process.cwd(),
@@ -109,6 +127,8 @@ export const formatFailure = (
       lines.push(`  ${error.stack}`);
     } else if (isString(error.message)) {
       lines.push(`  Error: ${error.message}`);
+    } else {
+      lines.push(`  ${describeBareFailure(error, data)}`);
     }
   }
 

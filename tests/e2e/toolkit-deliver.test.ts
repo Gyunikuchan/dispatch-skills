@@ -103,6 +103,59 @@ const prepared = async (
   return { r, writer };
 };
 
+/** Points the repo at a test skill with diagnostics on or off. */
+const useSkill = (r: Repo, diagnostics: boolean) => {
+  r.deps.skillRoot = setupTestSkill(r.deps, r.session, "retro-skill", {
+    diagnostics,
+    reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
+  });
+};
+
+const assertNoDiagnosticsRules = (result: Awaited<ReturnType<Repo["run"]>>) => {
+  assert.equal(result.exit, 0, JSON.stringify(result.output));
+  assert.ok(
+    !("diagnosticsRules" in narrow(result.value, objectWith({}))),
+    JSON.stringify(result.value)
+  );
+  assert.doesNotMatch(result.output.summary, /diagnosticsRules/u);
+};
+
+/** A fresh delivery, its recorded-landing retry and a no-op delivery return no diagnostics rules; the host and child-orchestrator briefs carry them. */
+const checkDeliverCarriesNoRules = async (diagnostics: boolean) => {
+  const { r: fresh } = await prepared();
+
+  try {
+    useSkill(fresh, diagnostics);
+    await change(fresh);
+    assertNoDiagnosticsRules(await fresh.run(DELIVER));
+    assertNoDiagnosticsRules(await fresh.run(DELIVER));
+  } finally {
+    fresh.cleanup();
+  }
+
+  // A same-tree integration records a no-op delivery.
+  const noop = await toolkitRepo();
+
+  try {
+    useSkill(noop, diagnostics);
+    await noop.level();
+    const checked = await noop.run(["check", "run"]);
+
+    assert.equal(checked.exit, 0);
+    noop.git(
+      ["commit", "--allow-empty", "-m", "internal empty"],
+      noop.integration
+    );
+
+    const delivered = await noop.run(DELIVER);
+
+    assert.equal(narrow(delivered.value, deliverGuard).noop, true);
+    assertNoDiagnosticsRules(delivered);
+  } finally {
+    noop.cleanup();
+  }
+};
+
 // Integration fix touching add, edit, delete, mode, binary bytes and both directory/file swaps.
 const change = async (r: Repo) => {
   const w = r.integration;
@@ -902,6 +955,14 @@ describe("toolkit delivery and cleanup", () => {
     } finally {
       r.cleanup();
     }
+  });
+
+  it("worktree deliver carries no diagnostics rules with diagnostics enabled", async () => {
+    await checkDeliverCarriesNoRules(true);
+  });
+
+  it("worktree deliver carries no diagnostics rules with diagnostics disabled", async () => {
+    await checkDeliverCarriesNoRules(false);
   });
 
   it("delivery refuses overlapping caller state and keeps the caller unchanged", async () => {

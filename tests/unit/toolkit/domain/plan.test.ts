@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { writerPlanContext } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
 import {
   governedPlanText,
   isTestPath,
@@ -292,10 +293,11 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
   );
   assert.ok(!JSON.stringify(second).includes("Preserve retry ordering"));
   assert.ok(
-    plan.sharedContext.includes(
+    writerPlanContext(plan, "T1").includes(
       "| T2 | Check the companion | Check the companion. | T1 | SC2 |"
     )
   );
+  assert.ok(!plan.sharedContext.includes("| T2 |"));
   assert.match(plan.governedText, /Notes: optional context only/u);
 });
 
@@ -2052,7 +2054,7 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
   assert.deepEqual(task.prerequisites, []);
   assert.deepEqual(task.criteria, ["SC1", "SC2"]);
   assert.ok(
-    result.plan.sharedContext.includes(
+    writerPlanContext(result.plan, "T1").includes(
       "| T1 | Cap \\| fetch retries | Stop `fetch\\|retry` after three attempts | none | SC1, SC2 |"
     )
   );
@@ -2069,19 +2071,20 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
   );
   const overlapPlanSource = overlapPlan();
   const overlapPlanObj = parsed(overlapPlanSource);
+  const readerContext = writerPlanContext(overlapPlanObj, "T2");
   assert.ok(
-    overlapPlanObj.sharedContext.includes(
+    readerContext.includes(
       "| ID | Title | Outcome | Prerequisites | Criteria |"
     )
   );
   assert.ok(
-    overlapPlanObj.sharedContext.includes(
+    readerContext.includes(
       "| T2 | Read through the contract | The reader decodes records with the shared withFields. | T1 | SC2 |"
     )
   );
-  assert.ok(!overlapPlanObj.sharedContext.includes("## Proposed Changes"));
+  assert.ok(!readerContext.includes("## Proposed Changes"));
   assert.ok(
-    !overlapPlanObj.sharedContext.includes("Preserve unknown fields."),
+    !readerContext.includes("Preserve unknown fields."),
     "task constraints stay outside the shared map"
   );
 
@@ -2094,7 +2097,11 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
     governedPlanText(edited),
     governedPlanText(overlapPlanSource)
   );
-  assert.notEqual(parsed(edited).sharedContext, overlapPlanObj.sharedContext);
+  assert.notEqual(
+    writerPlanContext(parsed(edited), "T2"),
+    readerContext,
+    "an authored row edit reaches the writer context"
+  );
   assert.equal(
     governedPlanText(overlapPlanSource),
     governedPlanText(
@@ -2103,6 +2110,159 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
         "### Review r\n- Resolved."
       )
     )
+  );
+});
+
+// SECTION: writer slice of the shared plan context
+
+const SLICE_SECTIONS = [
+  "## At a Glance\n- **What:** glance-mark\n",
+  "## Background\n- background-mark\n",
+  // The fenced `## ` line is no heading, so it stays inside the section.
+  "## Key Interfaces & Data\n```text\n## fenced-mark\n```\n- interface-mark `a\\|b`  \n- tail-mark\n",
+  "## Key Decisions & Context\n- decision-mark\n",
+  "## Constraints\n- constraint-mark\n",
+  "## Open Questions & Assumptions\n- open-mark\n",
+  "## Out of Scope\n- out-of-scope-mark\n",
+].join("\n");
+
+const T4_ROW =
+  "| T4 | Round trip | Reader and writer round-trip. | T3, T2 | SC5 |";
+
+/** T1 is the root, T2 and T3 follow T1, and T4 follows T3 and T2 (listed in reverse). */
+const slicePlan = () =>
+  overlapPlan()
+    .replace("## Task Map", `${SLICE_SECTIONS}\n## Task Map`)
+    .replace(/(?<row>\| T3 \| [^\n]*\|)\n/u, `$<row>\n${T4_ROW}\n`)
+    .replace(
+      "  - Integration: spans reader and writer tasks.\n",
+      "  - Integration: spans reader and writer tasks.\n- [SC5] Round trip is pinned\n  - Satisfies: REQ-1\n  - Changes: tests/roundtrip.test.ts\n  - Check: `node --test tests/roundtrip.test.ts`\n  - Evidence: check\n"
+    )
+    .replace(
+      "## Success Criteria",
+      "### T4 — Round trip\n\n#### [NEW] tests/roundtrip.test.ts\n- Purpose: pins the round trip.\n\n## Success Criteria"
+    );
+
+const mapRows = (context: string) =>
+  context.split("\n").filter((line) => /^\| T\d /u.test(line));
+
+test("writer plan context: shared sections, then the task, prerequisite and dependent rows, and nothing else", () => {
+  const source = slicePlan();
+  const plan = parsed(source);
+
+  const context = writerPlanContext(plan, "T2");
+
+  for (const kept of [
+    "glance-mark",
+    "interface-mark",
+    "fenced-mark",
+    "constraint-mark",
+  ]) {
+    assert.ok(context.includes(kept), kept);
+  }
+
+  for (const omitted of [
+    "background-mark",
+    "decision-mark",
+    "open-mark",
+    "out-of-scope-mark",
+    "## Proposed Changes",
+    "Preserve unknown fields.",
+    "# Shared contract with consumers",
+    "TL;DR",
+  ]) {
+    assert.ok(!context.includes(omitted), omitted);
+  }
+
+  // The sections keep their authored order, and the map follows them.
+  const order = [
+    "## At a Glance",
+    "## Key Interfaces & Data",
+    "## Constraints",
+    "## Task Map",
+  ].map((heading) => context.indexOf(heading));
+
+  assert.deepEqual(
+    order,
+    order.toSorted((a, b) => a - b)
+  );
+  assert.ok(order.every((index) => index >= 0));
+  assert.ok(
+    context.includes(
+      "| ID | Title | Outcome | Prerequisites | Criteria |\n| --- | --- | --- | --- | --- |\n"
+    )
+  );
+});
+
+test("writer plan context: each task selects direct prerequisites and dependents only, in authored row order", () => {
+  const plan = parsed(slicePlan());
+
+  const ids = (task: string) =>
+    mapRows(writerPlanContext(plan, task)).map((row) =>
+      defined(row.split(" | ")[0]).replace("| ", "")
+    );
+
+  assert.deepEqual(ids("T1"), ["T1", "T2", "T3"], "T4 is no direct dependent");
+  assert.deepEqual(ids("T2"), ["T1", "T2", "T4"]);
+  assert.deepEqual(ids("T3"), ["T1", "T3", "T4"]);
+  assert.deepEqual(
+    ids("T4"),
+    ["T2", "T3", "T4"],
+    "authored order, not prerequisite order"
+  );
+});
+
+test("writer plan context: authored section and row bytes survive and the governed hash input is unchanged", () => {
+  const source = slicePlan();
+  const plan = parsed(source);
+  const context = writerPlanContext(plan, "T3");
+
+  // Each section appears verbatim in the source, trailing blank lines aside.
+  for (const section of [
+    "## At a Glance\n- **What:** glance-mark",
+    "## Key Interfaces & Data\n```text\n## fenced-mark\n```\n- interface-mark `a\\|b`  \n- tail-mark",
+    "## Constraints\n- constraint-mark",
+  ]) {
+    assert.ok(source.includes(section), `source holds ${section}`);
+    assert.ok(context.includes(section), `context holds ${section}`);
+  }
+
+  for (const row of source
+    .split("\n")
+    .filter((line) => /^\| T[134] /u.test(line))) {
+    assert.ok(context.includes(row), row);
+  }
+
+  assert.equal(
+    writerPlanContext(plan, "T3"),
+    writerPlanContext(
+      parsed(
+        source.replace(
+          "*No reviews conducted yet.*",
+          "### Review r\n- Resolved."
+        )
+      ),
+      "T3"
+    ),
+    "review findings leave the slice alone"
+  );
+
+  assert.equal(plan.governedText, governedPlanText(source));
+});
+
+test("writer plan context: a plan without a shared section omits it and a CRLF source reads like LF", () => {
+  const source = slicePlan().replace(
+    /## Constraints\n- constraint-mark\n\n/u,
+    ""
+  );
+
+  const context = writerPlanContext(parsed(source), "T1");
+  assert.ok(!context.includes("## Constraints"));
+  assert.ok(context.includes("## At a Glance"));
+
+  assert.equal(
+    writerPlanContext(parsed(slicePlan().replaceAll("\n", "\r\n")), "T2"),
+    writerPlanContext(parsed(slicePlan()), "T2")
   );
 });
 
@@ -2416,6 +2576,17 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   }
 
   assert.ok(!result.plan.sharedContext.includes("#### [MODIFY]"));
+
+  for (const omitted of [
+    "# Add retry budget",
+    "Parent:",
+    "## Background",
+    "## Key Decisions & Context",
+    "## Task Map",
+  ]) {
+    assert.ok(!result.plan.sharedContext.includes(omitted), omitted);
+  }
+
   assert.ok(
     parsePlan(
       source

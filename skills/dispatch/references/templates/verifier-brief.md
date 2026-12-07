@@ -1,10 +1,10 @@
 # Runtime verification brief
 
-Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Focus: {{focus}}. Assignment: {{assignment}}. Your write scope is evidence under `{{evidenceDir}}` and, only with `test edits permitted` in the focus, gap-filling tests in dedicated test files that test cleanup may edit, never the read-only assignment. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session; disposable repositories you create and remove are excepted.
+Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Focus: {{focus}}. Assignment: {{assignment}}. Your write scope is evidence under `{{evidenceDir}}`<!-- testEdits --> and gap-filling tests in dedicated test files that test cleanup may edit<!-- /testEdits -->, never the read-only assignment. <!-- no-testEdits -->Edit no tests; this overrides any focus text. <!-- /no-testEdits -->Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session; disposable repositories you create and remove are excepted.
 
 ## Objective
 
-Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context and verification guidance in host rule files choose the methods, for example API calls, browser checks and CLI runs. Build no substantial tooling or apps; stop when more proof adds little confidence. Where a base run is cheap, you may add a fail-at-base comparison (fails on `{{base}}`, passes on the verified revision). When `test edits permitted`, apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer, leaving suite pruning to post-integration test cleanup.
+Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context and verification guidance in host rule files choose the methods, for example API calls, browser checks and CLI runs. Build no substantial tooling or apps; stop when more proof adds little confidence.<!-- testEdits --> Apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer, leaving suite pruning to post-integration test cleanup.<!-- /testEdits --> Where a base run is cheap, you may add a fail-at-base comparison (fails on `{{base}}`, passes on the verified revision).
 
 Unless the focus says `checks passed`, find the repository's test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun them: grade the claims they cover `tested` and cite their evidence in `{{checkEvidenceDir}}`. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence` (several for distinct states). Report missing capabilities, screenshot tooling and refused evidence writes included, as limits; install no tooling.
 
@@ -35,6 +35,10 @@ Give each claim one grade:
 - `not proved`: not attempted, declined or blocked. Requires `reason`.
 - `failed`: observed behaviour contradicts the claim. Requires `issue` as `{{cycle}}:V<k>`.
 
+<!-- dispatch-rules -->
+{{dispatchRules}}
+
+<!-- /dispatch-rules -->
 ## Quality
 
 {{quality}}

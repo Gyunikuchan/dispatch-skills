@@ -72,7 +72,7 @@
 
 - **compatibility** — Check breaking changes, Hyrum's law, semver, expand/contract migrations, rollback, version skew with graceful degradation, affected callers, persisted schemas and serialized formats, and portability across OS, shell, path, and encoding.
 
-<!-- for: code,plan,design,writer -->
+<!-- for: code,plan,design -->
 
 - **operability** — Check deployment and runtime operation, observability through logs, metrics, and traces, actionable diagnostics, configuration, and a kill switch.
 

@@ -13,7 +13,7 @@ export const CALL_TABLE_INTRO: readonly string[] = [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
   "Stdout is `{ok, summary, path, reason?}` (`hint` <=240 B on `ok: true`); `summary` <=1024 B; `path` is session JSON or null on usage/write failure. Items: counts, `first <k>:` (<=5), `+<n> more in result`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or `native-pending`.",
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
-  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields.",
+  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer` and `help integrate` list every phase.",
 ];
 
 export interface ActionContracts {
@@ -153,6 +153,11 @@ const formatFields = (
   optional: readonly string[]
 ) => [...required, ...optional.map((field) => `${field}?`)].join(", ");
 
+/** The phases an agent appends with `ledger append`; every other phase is tool-only, so the call table omits it while `help writer` and `help integrate` list all. */
+const AGENT_APPENDED_PHASES = new Map([
+  ["integrate", ["verification", "verification-recheck"]],
+]);
+
 /** Renders the bounded `### call table` help section from canonical action, record, and session contracts. */
 export const renderCallTable = () => {
   const rows: string[] = [
@@ -166,7 +171,11 @@ export const renderCallTable = () => {
 
   for (const schema of recordSchemas()) {
     if (schema.phased) {
-      for (const phase of schema.phases) {
+      const appended = AGENT_APPENDED_PHASES.get(schema.kind);
+
+      for (const phase of schema.phases.filter(
+        ({ phase: name }) => appended?.includes(name) === true
+      )) {
         rows.push(
           `| record | ${schema.kind} (${phase.phase}) | ${formatFields(phase.required, phase.optional)} |`
         );

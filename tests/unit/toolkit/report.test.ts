@@ -22,6 +22,7 @@ import { fakeGit } from "./helpers/fake-git.ts";
 import {
   anything,
   flag,
+  jsonObject,
   listOf,
   nullable,
   numeric,
@@ -771,6 +772,40 @@ test("json write: report complete keeps its gate result and puts the JSON warnin
     t.mock.restoreAll();
     f.cleanup();
   }
+});
+
+/** `report complete` returns no diagnostics rules; the host and child-orchestrator briefs carry them. */
+const checkCompleteCarriesNoRules = async (diagnostics: boolean) => {
+  const f = await fixture(1);
+
+  try {
+    if (diagnostics) {
+      enableDiagnostics(f);
+    } else {
+      fs.writeFileSync(
+        path.join(f.skillRoot, "config.local.jsonc"),
+        '{"diagnostics": false}\n'
+      );
+    }
+
+    await completeFixture(f);
+    const completed = await invoke(f, "report", "complete");
+    const value = readJson(defined(completed.output.path), jsonObject);
+
+    assert.equal(completed.exit, 0, completed.output.summary);
+    assert.ok(!("diagnosticsRules" in value), JSON.stringify(value));
+    assert.doesNotMatch(completed.output.summary, /diagnosticsRules/u);
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("report complete carries no diagnostics rules with diagnostics enabled", async () => {
+  await checkCompleteCarriesNoRules(true);
+});
+
+test("report complete carries no diagnostics rules with diagnostics disabled", async () => {
+  await checkCompleteCarriesNoRules(false);
 });
 
 test("json write: diagnostics disabled leaves an existing diagnostics.json untouched", async () => {

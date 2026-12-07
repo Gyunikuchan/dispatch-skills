@@ -175,57 +175,44 @@ describe("verifier lanes: laneWarnings", () => {
   });
 });
 
-const SCOPE = (n: number, phrase: string) =>
-  `Lane ${n} of 3: grade only the claims of entry ${n} of lanes in the assignment; ${phrase}.`;
+const SCOPE = (n: number) =>
+  `Lane ${n} of 3: grade only the claims of entry ${n} of lanes in the assignment.`;
 
 const STOP = (n: number) =>
   `Before a claim binds or changes a mutable resource that entry ${n} does not list in resources, stop that claim, grade it not proved and report a concern.`;
 
 describe("verifier lanes: laneFocus", () => {
-  test("removes the call's test-edit phrases with one separator and keeps the rest", () => {
-    assert.equal(
-      laneFocus(
-        "Cycle 7, checks passed, test edits permitted.",
-        2,
-        3,
-        editLane
-      ),
-      `Cycle 7, checks passed. ${SCOPE(2, "test edits permitted")} ${STOP(2)}`
-    );
+  test("keeps the call focus verbatim and appends the lane scope and resource rule", () => {
+    for (const focus of [
+      "Cycle 7, checks passed, test edits permitted.",
+      "Cycle 1. Re-check the proof. No test edits.",
+      "Test edits permitted; checks passed.",
+    ]) {
+      assert.equal(
+        laneFocus(focus, 2, 3, lane()),
+        `${focus} ${SCOPE(2)} ${STOP(2)}`
+      );
+    }
+  });
 
+  test("a focus without closing punctuation gains a full stop before the lane scope", () => {
     assert.equal(
-      laneFocus("Cycle 1. Re-check the proof. No test edits.", 1, 3, lane()),
-      `Cycle 1. Re-check the proof. ${SCOPE(1, "no test edits")} ${STOP(1)}`
-    );
-
-    assert.equal(
-      laneFocus("Test edits permitted; checks passed", 1, 3, lane()),
-      `checks passed. ${SCOPE(1, "no test edits")} ${STOP(1)}`
+      laneFocus("Cycle 7, checks passed", 1, 3, lane()),
+      `Cycle 7, checks passed. ${SCOPE(1)} ${STOP(1)}`
     );
   });
 
-  test("a phrase-only focus leaves just the lane sentences", () => {
+  test("the lane's testEdits flag leaves the focus alone; the brief slot carries the test scope", () => {
+    for (const focus of ["Cycle 3.", "No test edits; test edits permitted"]) {
+      assert.equal(
+        laneFocus(focus, 1, 3, editLane),
+        laneFocus(focus, 1, 3, lane())
+      );
+    }
+
     assert.equal(
-      laneFocus("No test edits.", 3, 3, lane()),
-      `${SCOPE(3, "no test edits")} ${STOP(3)}`
-    );
-  });
-
-  test("a test-edit lane needs a permitting call focus", () => {
-    assert.ok(
-      laneFocus("Cycle 3.", 1, 3, editLane).includes("; no test edits.")
-    );
-
-    assert.ok(
-      laneFocus("No test edits; test edits permitted", 1, 3, editLane).includes(
-        "; no test edits."
-      )
-    );
-
-    assert.ok(
-      laneFocus("test edits permitted", 1, 3, lane()).includes(
-        "; no test edits."
-      )
+      laneFocus("Cycle 3.", 1, 3, editLane).includes("test edits"),
+      false
     );
   });
 
@@ -235,7 +222,7 @@ describe("verifier lanes: laneFocus", () => {
     assert.equal(
       focus,
       // NOTE: parity: verifier-lanes.ts emits this unknown-resource rule that verifier-lanes.md states.
-      `Cycle 3. ${SCOPE(2, "no test edits")} This lane runs alone and owns every resource while it runs; name each mutable resource that a claim binds or changes in a concern.`
+      `Cycle 3. ${SCOPE(2)} This lane runs alone and owns every resource while it runs; name each mutable resource that a claim binds or changes in a concern.`
     );
     assert.equal(focus.includes("stop that claim"), false);
     assert.equal(focus.includes("`"), false);

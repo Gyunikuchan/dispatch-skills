@@ -485,12 +485,32 @@ const sessionReplyCheck = withFields({
   summary: text,
   path: text,
   reused: flag,
+  hostRules: text,
   instructions: text,
   doctor: jsonObject,
 });
 
 const hostBriefFile = (session: string) =>
   path.join(session, ".state", "briefs", "host.md");
+
+const recoveryInstructions = (session: string) =>
+  `Follow hostRules. ${hostBriefFile(session)} keeps a copy for recovery after compaction.`;
+
+/** The printed rules and the recovery copy hold one text, and the diagnostics rules reach both only when diagnostics are enabled. */
+const assertHostRulesCopy = (
+  rules: string,
+  file: string,
+  diagnostics: boolean
+) => {
+  assert.equal(
+    fs.readFileSync(file, "utf-8"),
+    `# Host brief
+
+${rules}`
+  );
+  assert.equal(/retro\.json/u.test(rules), diagnostics);
+  assert.equal(/diagnostics/iu.test(rules), diagnostics);
+};
 
 /** A session fixture whose skill root holds the config and dispatch-rules sources a host brief renders from. */
 const hostBriefFixture = (hostOs: NodeJS.Platform) => {
@@ -550,25 +570,26 @@ const checkHostBriefOnInit = async (hostOs: NodeJS.Platform) => {
     const created = await h.reply([...init, "--host", "claude"]);
     const file = hostBriefFile(created.path);
 
-    assert.equal(created.instructions, `Read ${file}.`);
+    assert.equal(created.instructions, recoveryInstructions(created.path));
 
-    const brief = fs.readFileSync(file, "utf-8");
+    const rules = created.hostRules;
 
-    assert.ok(brief.includes("## Launch"), "template launch rules");
-    assert.ok(brief.includes("## Claude Code"), "host file section");
-    assert.equal(brief.includes("PowerShell 5.1"), windows, hostOs);
-    assert.doesNotMatch(brief, /## Diagnostics/u);
+    assert.ok(rules.includes("## Launch"), "template launch rules");
+    assert.ok(rules.includes("## Claude Code"), "host file section");
+    assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
+    assertHostRulesCopy(rules, file, false);
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
 
-    // A retried init reuses the session and rewrites the brief, now with diagnostics.
+    // A retried init reuses the session and rewrites the brief, now with the diagnostics rules.
     fs.writeFileSync(file, "stale");
     h.setDiagnostics(true);
     const again = await h.reply([...init, "--host", "claude"]);
 
     assert.equal(again.reused, true);
     assert.equal(again.path, created.path);
-    assert.equal(again.instructions, `Read ${file}.`);
-    assert.match(fs.readFileSync(file, "utf-8"), /## Diagnostics/u);
+    assert.equal(again.instructions, recoveryInstructions(created.path));
+    assert.ok(again.hostRules.startsWith(rules), "diagnostics rules follow");
+    assertHostRulesCopy(again.hostRules, file, true);
   } finally {
     h.f.cleanup();
   }
@@ -657,18 +678,19 @@ const checkHostBriefOnReactivate = async (hostOs: NodeJS.Platform) => {
 
     const active = await h.reply([...reactivate, "--host", "codex"]);
 
-    assert.equal(active.instructions, `Read ${file}.`);
+    assert.equal(active.instructions, recoveryInstructions(active.path));
 
-    const brief = fs.readFileSync(file, "utf-8");
+    const rules = active.hostRules;
 
-    assert.ok(brief.includes("## Codex"), "host file section");
-    assert.equal(brief.includes("PowerShell 5.1"), windows, hostOs);
-    assert.match(brief, /## Diagnostics/u);
+    assert.ok(rules.includes("## Codex"), "host file section");
+    assert.equal(rules.includes("PowerShell 5.1"), windows, hostOs);
+    assertHostRulesCopy(rules, file, true);
 
     fs.writeFileSync(file, "stale");
-    await h.reply([...reactivate, "--host", "codex"]);
+    const rewritten = await h.reply([...reactivate, "--host", "codex"]);
 
-    assert.equal(fs.readFileSync(file, "utf-8"), brief);
+    assert.equal(rewritten.hostRules, rules);
+    assertHostRulesCopy(rules, file, true);
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ["host.md"]);
   } finally {
     h.f.cleanup();
@@ -696,6 +718,7 @@ test("session commands fail closed when the host brief cannot render or write", 
     assert.equal(failedInit.ok, false);
     assert.match(failedInit.summary, /codex\.md/u);
     assert.ok(!("instructions" in failedInit));
+    assert.ok(!("hostRules" in failedInit));
 
     const folder = fs
       .readdirSync(sessions)
@@ -725,6 +748,27 @@ test("session commands fail closed when the host brief cannot render or write", 
     fs.writeFileSync(codexFile, codexSource);
     assert.equal(readManifest(session).host, "codex");
 
+    // With diagnostics on, a missing `diagnostics.md` is a render fault too; with them off the file is never read.
+    const diagnosticsFile = path.join(h.skill, "references", "diagnostics.md");
+    const diagnosticsSource = fs.readFileSync(diagnosticsFile, "utf-8");
+
+    fs.rmSync(diagnosticsFile);
+    h.setDiagnostics(true);
+
+    const failedDiagnostics = await h.run(
+      ["reactivate", "--session-dir", session, "--host", "codex"],
+      2
+    );
+
+    assert.equal(failedDiagnostics.ok, false);
+    assert.match(failedDiagnostics.summary, /diagnostics\.md/u);
+    assert.ok(!("instructions" in failedDiagnostics));
+    assert.ok(!("hostRules" in failedDiagnostics));
+
+    h.setDiagnostics(false);
+    await h.reply(["reactivate", "--session-dir", session, "--host", "codex"]);
+    fs.writeFileSync(diagnosticsFile, diagnosticsSource);
+
     // A write fault after `recordHost` names the brief, returns no instructions and leaves no temp file; a reactivate retry rewrites it.
     const briefFile = hostBriefFile(session);
     fs.rmSync(path.dirname(briefFile), { recursive: true });
@@ -751,6 +795,7 @@ test("session commands fail closed when the host brief cannot render or write", 
       assert.equal(failedWrite.ok, false);
       assert.ok(failedWrite.summary.includes(briefFile), failedWrite.summary);
       assert.ok(!("instructions" in failedWrite));
+      assert.ok(!("hostRules" in failedWrite));
       assert.equal(readManifest(session).host, "claude");
       assert.deepEqual(fs.readdirSync(path.dirname(briefFile)), []);
     } finally {
@@ -765,14 +810,15 @@ test("session commands fail closed when the host brief cannot render or write", 
       "claude",
     ]);
 
-    assert.equal(rewritten.instructions, `Read ${briefFile}.`);
-    assert.ok(fs.readFileSync(briefFile, "utf-8").includes("## Claude Code"));
+    assert.equal(rewritten.instructions, recoveryInstructions(session));
+    assert.ok(rewritten.hostRules.includes("## Claude Code"));
+    assertHostRulesCopy(rewritten.hostRules, briefFile, false);
   } finally {
     h.f.cleanup();
   }
 });
 
-test("session commands embed the host doctor and point instructions at the host brief", async () => {
+test("session commands embed the host doctor and print host rules and name the host brief as a recovery copy", async () => {
   const f = sessionFixture();
 
   try {
@@ -824,7 +870,7 @@ test("session commands embed the host doctor and point instructions at the host 
     assert.equal(created.ok, true);
     assert.equal(created.reused, false);
     assert.equal(created.summary, "Session init complete");
-    assert.equal(created.instructions, `Read ${hostBriefFile(created.path)}.`);
+    assert.equal(created.instructions, recoveryInstructions(created.path));
     assert.deepEqual(Object.keys(created.doctor), [
       "ok",
       "host",
@@ -857,7 +903,7 @@ test("session commands embed the host doctor and point instructions at the host 
 
     assert.equal(active.path, created.path);
     assert.equal(active.summary, "Session reactivate complete");
-    assert.equal(active.instructions, `Read ${hostBriefFile(active.path)}.`);
+    assert.equal(active.instructions, recoveryInstructions(active.path));
   } finally {
     f.cleanup();
   }
@@ -969,10 +1015,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
         coding: {},
         utility: {},
       });
-      assert.equal(
-        fallback.instructions,
-        `Read ${hostBriefFile(created.path)}.`
-      );
+      assert.equal(fallback.instructions, recoveryInstructions(created.path));
     } finally {
       failing.mock.restore();
     }

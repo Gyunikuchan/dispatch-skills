@@ -79,7 +79,7 @@ From the Dispatch skill folder, run:
 node scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call prints the session `path`, the `instructions` (a read pointer to the host brief, `<session>/.state/briefs/host.md`, which holds your host's launch, OS and diagnostics rules) and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
+One `session init` call prints the session `path`, the `hostRules` (your host's launch, continuation, reply and write-boundary rules, plus its OS rules), the `instructions` (follow `hostRules`; `<session>/.state/briefs/host.md` keeps a copy for recovery after compaction) and an embedded `doctor` report. Your host agent makes the same call at the start of every run and reads its `utility`, `coding` and `reasoning` entries from that report.
 
 | `doctor` field | What it shows |
 | --- | --- |
@@ -134,7 +134,7 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 - **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry per platform in use (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
 
 - `"write-concurrency"` bounds active task writers and lane verifiers in one wave. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
-- Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. At each verb handoff with observations, the host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
+- Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` and child orchestrator briefs at session start and applies them at its final handoff; with diagnostics off, none load. The host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 
 ## Override rates for cost estimates
 

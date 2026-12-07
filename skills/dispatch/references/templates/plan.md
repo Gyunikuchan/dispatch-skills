@@ -158,7 +158,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Task Map titles must match the task headings. Put task-specific Constraints and Overlap under the matching task. Put mandatory file constraints and exceptions under Invariants:; these labels and their continuation bullets enter owned writer briefs. Other notes remain in full-plan context.
 
-- Shared range: At a Glance, Background, optional Key Interfaces & Data, decisions, shared Constraints and Task Map precede task detail. Writers use the embedded Shared plan context, Task scope, Criteria, Contract commands and RED capture commands from their [writer brief](writer-brief.md), reading the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside these sections. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
+- Shared range: At a Glance, Background, optional Key Interfaces & Data, decisions, shared Constraints and Task Map precede task detail. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria, Contract commands and RED capture commands. Background, Key Decisions & Context, Open Questions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
 
 - Visual placement: put common orientation in the shared range, data shapes in Key Interfaces & Data, and task-local views after behaviour bullets. A task diagram's text summary is a `Text summary:` line and not a bullet. A depicted unchanged component is context, not a writer-owned path. A plan may include diagrams with or without a parent design; judge each visual with the [visual-aid bar](quality-bar.md#visual-aid-bar).
 
@@ -174,7 +174,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Optional: Pre-existing `yes` identifies a baseline red failure; RED exception (red only) records a no-failing-state rationale; Review is required for inspect and review; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
 
-- Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Put task behaviour bullets before `<details>` and file entries inside it. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries and which decisions the plan binds. Record shared-resource dependencies (ports, caches, outputs) as prerequisites with a rationale.
+- Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries, which decisions the plan binds and shared-resource prerequisites.
 
 - Evidence class: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling; `review` only for human judgement, which the user records with `manual-complete`.
 
@@ -189,8 +189,8 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Affected checks: criterion RED/Check selectors give fast feedback; list other fast affected-file checks under Automated Tests (lint rejects an exact repeat). Writers run affected checks per the [writer brief](writer-brief.md).
 
-- Automated Tests: list fast commands. Each one that no criterion lists is a contract command: writers run it before they submit, and `check run` records it against the integrated tree. Put broad or slow gates in a criterion Check.
+- Automated Tests: list fast commands. Each one that no criterion lists is a contract command: writers run it before they submit, and `check run` records it against the integrated tree.
 
-- `[GENERATED]`: name the Command and Inputs needed to reproduce the output; a task producing an Input must be a (transitive) prerequisite. Run the generator before verification. Own each pinned output per the [quality bar](quality-bar.md#plan) `Pins:` bullet; an unowned output forces a mid-run plan edit.
+- `[GENERATED]`: name the Command and Inputs needed to reproduce the output; a task producing an Input must be a (transitive) prerequisite. Run the generator before verification. Own each pinned output per the [quality bar](quality-bar.md#plan) `Pins:` bullet.
 
 - Satisfies: name the governing spec REQ IDs on every criterion; missing or unknown references are warnings.

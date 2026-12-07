@@ -436,36 +436,37 @@ export const SKILL_LINKS = {
 // NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): design 69,652 -> 68,891 (-761 B, ceiling 69,100; editable 54,978 -> 54,217, -761 B, ceiling 54,500), review 47,599 -> 46,848 (-751 B, ceiling 47,100; editable 34,976 -> 34,225, -751 B, ceiling 34,500), verify 32,056 -> 31,303 (-753 B, ceiling 31,600; editable 30,465 -> 29,712, -753 B, ceiling 30,000), plan 77,701 -> 76,940 (-761 B, ceiling 77,200; editable 58,283 -> 57,522, -761 B, ceiling 57,800), implement 81,013 -> 80,256 (-757 B, ceiling 80,500; editable 62,829 -> 62,072, -757 B, ceiling 62,300).
 // NOTE: Host-reference prose move lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): the host files take the host and OS rules, and the inline-reply, handshake and read-only prose leaves `SKILL.md`, `providers.md`, `grounding.md`, `toolkit.md` and `explorer-brief.md`. Measured workload/editable change: design 68,891 -> 68,548 (-343 B) / 54,217 -> 53,874 (-343 B, ceiling 68,800 and 54,100), review 46,848 -> 46,780 (-68 B) / 34,225 -> 34,157 (ceiling 47,000 and 34,400), verify 31,303 -> 31,235 (-68 B) / 29,712 -> 29,644 (ceiling 31,500 and 29,900), plan 76,940 -> 76,807 (-133 B) / 57,522 -> 57,389 (ceiling 77,100 and 57,600), implement 80,256 -> 80,151 (-105 B) / 62,072 -> 61,967 (ceiling 80,400 and 62,200).
 // NOTE: The quality-bar principle clauses (new-requirement reshape clause in `maintainability`, +346 B, on design; the same clause plus the gate 3 Oracle points net of the Prune trim, +85 B, on review, plan and implement) exceed the 200 B allowance over the prior reading on four verbs, so distinct and workload rise to measured + 200 B rounded up to 100 B: design 68,548 -> 68,894 (+346 B, ceiling 69,100), review 46,780 -> 47,211 (+431 B, ceiling 47,500), plan 76,807 -> 77,238 (+431 B, ceiling 77,500), implement 80,151 -> 80,582 (+431 B, ceiling 80,800). Verify and every editable figure are unchanged.
+// NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 69_100,
-    workload: 69_100,
-    editableDistinct: 54_100,
-    editableWorkload: 54_100,
+    distinct: 60_200,
+    workload: 60_200,
+    editableDistinct: 45_200,
+    editableWorkload: 45_200,
   },
   review: {
-    distinct: 47_500,
-    workload: 47_500,
-    editableDistinct: 34_400,
-    editableWorkload: 34_400,
+    distinct: 38_600,
+    workload: 38_600,
+    editableDistinct: 25_600,
+    editableWorkload: 25_600,
   },
   verify: {
-    distinct: 31_500,
-    workload: 31_500,
-    editableDistinct: 29_900,
-    editableWorkload: 29_900,
+    distinct: 23_300,
+    workload: 23_300,
+    editableDistinct: 21_700,
+    editableWorkload: 21_700,
   },
   plan: {
-    distinct: 77_500,
-    workload: 77_500,
-    editableDistinct: 57_600,
-    editableWorkload: 57_600,
+    distinct: 68_600,
+    workload: 68_600,
+    editableDistinct: 48_800,
+    editableWorkload: 48_800,
   },
   implement: {
-    distinct: 80_800,
-    workload: 80_800,
-    editableDistinct: 62_200,
-    editableWorkload: 62_200,
+    distinct: 73_600,
+    workload: 73_600,
+    editableDistinct: 55_000,
+    editableWorkload: 55_000,
   },
 };
 
@@ -954,18 +955,13 @@ export function measure(
       }
     }
 
-    const preload = model === "preload";
-    const after = model === "after";
-    const callTable = ["call table"];
+    // NOTE: the `after` model reads no toolkit section up front: `SKILL.md` carries the action index and `help <heading>` loads a section on demand, so the call table is no mandatory read.
+    let sections: Iterable<string> = headings;
 
-    let sections: Iterable<string>;
-
-    if (preload) {
-      sections = [...callTable, ...headings];
-    } else if (after) {
-      sections = callTable;
-    } else {
-      sections = headings;
+    if (model === "preload") {
+      sections = ["call table", ...headings];
+    } else if (model === "after") {
+      sections = [];
     }
 
     for (const heading of sections) {
@@ -1199,7 +1195,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
     portable: Math.floor(portable * 0.75),
   })),
   // New row: the host brief that `session init` writes replaces the `SKILL.md` Launch and continue rules and the host-file reads; its largest render is the Claude host on win32 with diagnostics off.
-  { label: "host brief", portable: 5063 },
+  // NOTE: I02 resets 5,063 -> 4,884 (measured). The 5,063 pin was 178 B loose at 02f6a9cb (measured 4,885); the host brief now ends without a newline (-1 B) because `host.md` holds the printed `hostRules` text under its title.
+  { label: "host brief", portable: 4884 },
   // Base 8,892 (nested map) before the shared delegation blocks; the lead rule replaces the solo and nesting variants.
   { label: "explorer brief (pre-spec map)", portable: 8744 },
   // Base 10,077.

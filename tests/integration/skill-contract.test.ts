@@ -768,8 +768,7 @@ test("implement and verify guides keep the check-run calls and the approval gate
     "declined check",
     "not proved",
     "verification:<cycle>:V<n>",
-    "test edits permitted",
-    "no test edits",
+    "testEdits",
   ]) {
     assert.ok(verifyGuide.includes(term), term);
   }
@@ -978,10 +977,16 @@ test("call table lists every tool action, record kind and session command with i
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inferred type widens phased to boolean; values match the declared union.
     ...(recordSchemas() as RecordSchema[]).flatMap((schema) =>
       schema.phased
-        ? schema.phases.map((phase) => [
-            "record",
-            `${schema.kind} (${phase.phase})`,
-          ])
+        ? schema.phases
+            .map(({ phase }) => `${schema.kind} (${phase})`)
+            // NOTE: gate: the call table lists only the phases an agent appends with `ledger append`.
+            .filter((heading) =>
+              [
+                "integrate (verification)",
+                "integrate (verification-recheck)",
+              ].includes(heading)
+            )
+            .map((heading) => ["record", heading])
         : [["record", schema.kind]]
     ),
     ...Object.keys(SESSION_CONTRACTS).map((action) => [
@@ -1413,13 +1418,100 @@ test("session init stdout and SKILL.md resume wording name sessionIdSource", () 
 
   assert.match(
     init,
-    /reused:<boolean>, sessionIdSource, instructions, doctor\}/u
+    /reused:<boolean>, sessionIdSource, hostRules, instructions, doctor\}/u
   );
   assert.match(init, /`generated`[^.]*warn/u);
 
   const skill = read(`${root}SKILL.md`);
 
   assert.match(skill, /sessionIdSource/u);
+});
+
+/** The backticked spans of the sentence that opens with `lead:` and ends at the next full stop followed by a space. */
+const indexSpans = (skill: string, lead: string) => {
+  const start = skill.indexOf(`${lead}: `);
+  const sentence = skill.slice(start, skill.indexOf(". ", start));
+
+  return [...sentence.matchAll(/`(?<span>[^`]+)`/gu)].map((match) =>
+    defined(match.groups?.["span"])
+  );
+};
+
+test("SKILL.md action index names every contract action and session action", () => {
+  const skill = read(`${root}SKILL.md`);
+
+  // `tool a|b` stands for `tool a` and `tool b`.
+  const named = indexSpans(skill, "Actions").flatMap((span) => {
+    const space = span.indexOf(" ");
+
+    return span
+      .slice(space + 1)
+      .split("|")
+      .map((verb) => `${span.slice(0, space)} ${verb}`);
+  });
+
+  assert.deepEqual(
+    named.toSorted(byDefaultOrder),
+    [
+      ...Object.keys(ACTION_CONTRACTS),
+      ...Object.keys(SESSION_CONTRACTS).map((action) => `session ${action}`),
+    ].toSorted(byDefaultOrder)
+  );
+});
+
+test("SKILL.md action index names every non-phased record kind and each agent-appended phase", () => {
+  const skill = read(`${root}SKILL.md`);
+
+  const expected = renderCallTable()
+    .split("\n")
+    .flatMap((line) => {
+      const cell = /^\| record \| (?<name>[^|]+?) \|/u.exec(line)?.groups?.[
+        "name"
+      ];
+
+      return cell === undefined ? [] : cell.replace(")", "").split(" (");
+    });
+
+  assert.ok(expected.includes("verification-recheck"));
+  assert.deepEqual(
+    [...new Set(indexSpans(skill, "Records"))].toSorted(byDefaultOrder),
+    [...new Set(expected)].toSorted(byDefaultOrder)
+  );
+  assert.ok(!skill.includes("`writer`"), "tool-only writer phases stay out");
+});
+
+test("SKILL.md action index keeps help on demand and after a refusal and never requires the call table", () => {
+  const skill = read(`${root}SKILL.md`);
+
+  assert.match(skill, /`help <action\|kind>`[^.]*uncertain/u);
+  // NOTE: gate: SKILL.md must keep help on refusal once the call-table read is gone.
+  assert.match(skill, /after each `ok:false` result with a `help` field/u);
+  assert.match(skill, /`help call table` lists all/u);
+  assert.doesNotMatch(skill, /help call table` once per run/u);
+});
+
+test("SKILL.md resume wording keeps the ask-which-first and explicit-selection-wins rules and names hostRules", () => {
+  const skill = read(`${root}SKILL.md`);
+
+  assert.match(
+    skill,
+    // NOTE: gate: SKILL.md keeps the resume rules that every run needs before any session command.
+    /several retained sessions without selecting one, ask which first/u
+  );
+  assert.match(
+    skill,
+    // NOTE: gate: SKILL.md keeps the resume rules that every run needs before any session command.
+    /an explicit selection wins over a remembered directory/u
+  );
+  assert.match(skill, /`sessionIdSource` decides reuse/u);
+  assert.match(skill, /follow its `hostRules`/u);
+  assert.doesNotMatch(skill, /read the host brief/u);
+
+  const sessions = headingBody(referenceDoc("toolkit"), "Session commands");
+
+  // The moved detail: ambiguous-init candidates, remembered directories and a bound plan.
+  assert.match(sessions, /name a directory the list omits/u);
+  assert.match(sessions, /bound plan alone cannot identify a session/iu);
 });
 
 test("child orchestrator model targeting is stated once per host file", () => {
@@ -1658,7 +1750,7 @@ test("toolkit session and doctor sections name the fields, files and reasons the
   const init = section(toolkit, "session init");
 
   for (const term of [
-    "reused:<boolean>, sessionIdSource, instructions, doctor}",
+    "reused:<boolean>, sessionIdSource, hostRules, instructions, doctor}",
     "`<session>/.state/briefs/host.md`",
     "`Session <action> complete; doctor <reason>`",
     '`doctor: {ok:false, reason:"fault", error, level:"medium", coding:{}, utility:{}}`',
@@ -1668,7 +1760,7 @@ test("toolkit session and doctor sections name the fields, files and reasons the
 
   assert.match(
     section(toolkit, "session reactivate"),
-    /reused:true, instructions, doctor\}/u
+    /reused:true, hostRules, instructions, doctor\}/u
   );
 
   const doctor = section(toolkit, "doctor run");

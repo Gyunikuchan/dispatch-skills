@@ -10,7 +10,7 @@ Dispatch defines two explorer kinds: the map explorer (outputs a linted map file
 
 Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` without `--level` after a config or level change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`.
 
-Launch one map explorer per grounding phase. The brief sets no search direction; its Coverage checklist is the completeness contract. You may launch research explorers alongside the map explorer under routing. Follow [native slot rules](platforms.md#native-slots) and [launch](templates/dispatch-rules.md#launch).
+Launch one map explorer per grounding phase. You may launch research explorers alongside the map explorer under routing. Follow [native slot rules](platforms.md#native-slots) and [launch](templates/dispatch-rules.md#launch).
 
 ## Scope round
 

@@ -2,6 +2,7 @@ import type { CliDeps } from "./cli.ts";
 import {
   changedPaths,
   git,
+  gitFault,
   gitOk,
   gitPaths,
   isAncestor,
@@ -10,7 +11,7 @@ import {
 import { pendingSync } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger.ts";
 import { present, stringList, textValue } from "./narrow.ts";
-import { ToolError, capSummary, refuse } from "./output.ts";
+import { capSummary, refuse } from "./output.ts";
 
 // `git merge-tree --write-tree` needs this Git.
 const MINIMUM_GIT: [number, number] = [2, 38];
@@ -38,14 +39,11 @@ const observe = async (deps: CliDeps, cwd: string) => {
 };
 
 const requireSupportedGit = async (deps: CliDeps, cwd: string) => {
-  const out = await git(deps, cwd, ["--version"]);
+  const args = ["--version"];
+  const out = await git(deps, cwd, args);
 
   if (out.exit) {
-    throw new ToolError(
-      2,
-      "fault",
-      out.stderr || out.stdout || `Git exited ${out.exit}`
-    );
+    throw gitFault(args, cwd, out);
   }
 
   const found = /(?<major>\d+)\.(?<minor>\d+)/u.exec(out.stdout)?.groups;
@@ -104,19 +102,11 @@ const resolvedPaths = async (
     )
     .flatMap((row) => stringList(row.data["paths"]));
 
-  const automatic = await git(
-    deps,
-    cwd,
-    ["merge-tree", "--write-tree", started.head, started.to],
-    READ
-  );
+  const mergeArgs = ["merge-tree", "--write-tree", started.head, started.to];
+  const automatic = await git(deps, cwd, mergeArgs, READ);
 
   if (automatic.exit > 1) {
-    throw new ToolError(
-      2,
-      "fault",
-      automatic.stderr || automatic.stdout || `Git exited ${automatic.exit}`
-    );
+    throw gitFault(mergeArgs, cwd, automatic);
   }
 
   const differing = await gitPaths(

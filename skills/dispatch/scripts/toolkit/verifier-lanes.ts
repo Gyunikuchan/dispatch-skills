@@ -166,51 +166,21 @@ export const laneWarnings = (
   ];
 };
 
-const PERMIT = "test edits permitted";
-const FORBID = "no test edits";
-
-/** Whether the call focus lets a lane edit tests. */
-const permitsTestEdits = (focus: string) => {
-  const lower = focus.toLowerCase();
-
-  return lower.includes(PERMIT) && !lower.includes(FORBID);
-};
-
-/** The call focus without its test-edit phrases (each with one adjacent separator) and without blank sentences. */
-const stripTestEditPhrases = (focus: string) => {
-  const stripped = focus
-    .replaceAll(
-      /(?:, |; )(?:test edits permitted|no test edits)|(?:test edits permitted|no test edits)(?:, |; )?/giu,
-      ""
-    )
-    .replaceAll(/(?<=^|\s)[.!?]+(?=\s|$)/gu, "")
-    .replaceAll(/ {2,}/gu, " ")
-    .trim();
-
-  return stripped === "" || /[.!?]$/u.test(stripped)
-    ? stripped
-    : `${stripped}.`;
-};
-
-/** The focus of lane `number`: the call focus without test-edit phrases, then the lane scope and resource rule. */
+/** The focus of lane `number`: the call focus verbatim (closed with a full stop), then the lane scope and resource rule. The brief's `testEdits` slot, not the focus text, grants test scope. */
 export const laneFocus = (
   focus: string,
   number: number,
   count: number,
   lane: Lane
 ) => {
-  const phrase = lane.testEdits && permitsTestEdits(focus) ? PERMIT : FORBID;
-
   const rule =
     lane.resources === "unknown"
       ? "This lane runs alone and owns every resource while it runs; name each mutable resource that a claim binds or changes in a concern."
       : `Before a claim binds or changes a mutable resource that entry ${number} does not list in resources, stop that claim, grade it not proved and report a concern.`;
 
   return [
-    stripTestEditPhrases(focus),
-    `Lane ${number} of ${count}: grade only the claims of entry ${number} of lanes in the assignment; ${phrase}.`,
+    /[.!?]$/u.test(focus) ? focus : `${focus}.`,
+    `Lane ${number} of ${count}: grade only the claims of entry ${number} of lanes in the assignment.`,
     rule,
-  ]
-    .filter((part) => part !== "")
-    .join(" ");
+  ].join(" ");
 };

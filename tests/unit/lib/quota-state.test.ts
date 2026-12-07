@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 
-import { renameRetrying } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import {
+  nodeLinkFs,
+  renameRetrying,
+} from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   publishDeadCli,
   publishQuotaFailure,
@@ -1022,6 +1025,184 @@ test("v2 quota, empty-output and dead-CLI stores isolate from sibling legacy v1 
       fs.readFileSync(path.join(v1DeadDir, "1.json"), "utf-8"),
       v1Dead1
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: reprobe under Windows transient contention
+
+const asOs = (osId: NodeJS.Platform) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: osId });
+
+  return () => {
+    if (original) {
+      Object.defineProperty(process, "platform", original);
+    }
+  };
+};
+
+const withCode = (code: string) =>
+  Object.assign(new Error(`${code}: injected`), { code });
+
+const storedGeneration = (f: ReturnType<typeof setup>) =>
+  defined(f.capture().generations[0]).generation;
+
+const TRANSIENT_CODES = ["EPERM", "EACCES", "EBUSY"];
+let codeUnderTest = "EPERM";
+
+test("a racing reset that completed satisfies a refused reprobe", ({
+  mock,
+}) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    for (const code of TRANSIENT_CODES) {
+      const old = storedGeneration(f);
+      const racing = crypto.randomUUID();
+
+      const replace = mock.method(nodeLinkFs, "writeAtomic", (file: string) => {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({ schemaVersion: 2, key, generation: racing })
+        );
+        throw withCode(code);
+      });
+
+      const result = reprobeQuota(f.options, key);
+      assert.equal(result.generation, racing, code);
+      assert.notEqual(result.generation, old, code);
+      assert.equal(storedGeneration(f), racing, code);
+      replace.mock.restore();
+    }
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("a refused fallback read retries the replace once", ({ mock }) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    const marker = path.join(f.quotaDir(), "generation.json");
+    const { openSync } = fs;
+    let replaces = 0;
+
+    mock.method(nodeLinkFs, "writeAtomic", (file: string, text: string) => {
+      replaces += 1;
+
+      if (replaces === 1) {
+        throw withCode(codeUnderTest);
+      }
+
+      fs.writeFileSync(file, text);
+    });
+
+    mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
+      if (replaces === 1 && args[0] === marker) {
+        throw withCode(codeUnderTest);
+      }
+
+      return openSync(...args);
+    });
+
+    for (const code of TRANSIENT_CODES) {
+      codeUnderTest = code;
+      replaces = 0;
+      const old = storedGeneration(f);
+      const result = reprobeQuota(f.options, key);
+      assert.equal(replaces, 2, code);
+      assert.notEqual(result.generation, old, code);
+      assert.equal(storedGeneration(f), result.generation, code);
+    }
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("exhausted replaces keep the prior generation with a warning", ({
+  mock,
+}) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    const old = storedGeneration(f);
+    publishQuotaFailure(f.options, key, old, now);
+
+    for (const code of TRANSIENT_CODES) {
+      const replace = mock.method(nodeLinkFs, "writeAtomic", () => {
+        throw withCode(code);
+      });
+
+      const result = reprobeQuota(f.options, key);
+      assert.equal(replace.mock.callCount(), 2, code);
+      assert.equal(result.generation, old, code);
+      assert.match(String(result.warning), /\S/u, code);
+      assert.equal(storedGeneration(f), old, code);
+      assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
+      replace.mock.restore();
+    }
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("a refused reprobe with no prior generation warns without inventing one", ({
+  mock,
+}) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    mock.method(nodeLinkFs, "writeAtomic", () => {
+      throw withCode("EPERM");
+    });
+
+    const result = reprobeQuota(f.options, key);
+    assert.match(String(result.warning), /\S/u);
+    assert.equal(
+      fs.existsSync(path.join(f.quotaDir(), "generation.json")),
+      false
+    );
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("a non-transient replace error and a transient code off Windows still throw", ({
+  mock,
+}) => {
+  const f = setup();
+
+  try {
+    storedGeneration(f);
+
+    for (const [osId, code] of [
+      ["win32", "EIO"],
+      ["linux", "EPERM"],
+    ] as const) {
+      const restoreOs = asOs(osId);
+
+      const replace = mock.method(nodeLinkFs, "writeAtomic", () => {
+        throw withCode(code);
+      });
+
+      try {
+        assert.throws(() => reprobeQuota(f.options, key), { code });
+        assert.equal(replace.mock.callCount(), 1);
+      } finally {
+        replace.mock.restore();
+        restoreOs();
+      }
+    }
   } finally {
     f.cleanup();
   }

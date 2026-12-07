@@ -6,7 +6,7 @@ Read the governing spec whole: `{{specPath}}` (governed hash {{specHash}}). Thes
 
 ## Task instructions
 {{design}}
-Governing plan: `{{planPath}}` (governed hash {{planHash}}). Use the plan sections embedded below. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside them.
+Governing plan: `{{planPath}}` (governed hash {{planHash}}). Use the plan slice embedded below: shared sections and the Task Map rows of this task, its prerequisites and its dependents. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside the slice; writer-binding decisions sit in `Constraints:` or `Invariants:`, not in Key Decisions.
 
 For agent-consumed documents, read authoring references named in Shared plan context or Task scope (resolved from repo/worktree or plan base); report NEEDS_CONTEXT if missing or unreadable.
 

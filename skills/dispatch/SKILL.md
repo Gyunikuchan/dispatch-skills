@@ -17,9 +17,9 @@ Read the requested verb's guide: [design](references/verbs/design.md), [plan](re
 
 Report the set level under [run level](references/spec-stage.md#run-level); re-assess it after grounding.
 
-Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, read the host brief named by returned `instructions` and take `utility`, `coding` and `reasoning` from its `doctor`; see [session commands](references/toolkit.md#session-commands). On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
+Start every run with one `node <skills-dir>/dispatch/scripts/dispatch.ts session init --objective "<objective>" --host <platform>` call, or `session reactivate --session-dir <session> --host <platform>` to resume. Keep its session path, follow its `hostRules` and take `utility`, `coding` and `reasoning` from its `doctor`; see [session commands](references/toolkit.md#session-commands). On `doctor.ok: false` outside self-build or recovery, stop and report a blocker.
 
-To resume after an interruption, when the user names several retained session directories without selecting one, ask which before any session command; reactivate an explicit selection, which wins over a remembered directory. Else reactivate a remembered directory; `session init` reuses its session only for `sessionIdSource: env` (`generated` starts a new one); with neither, ask for the retained directory. On an ambiguous init fault, ask the user to select a candidate under the canonical repository's `.scratch/dispatch-skills`, or name a directory the list omits, and reactivate it. A bound plan alone cannot identify a session. Then inspect [status show](references/toolkit.md#status-show) and retained worktrees.
+To resume, when the user names several retained sessions without selecting one, ask which first; an explicit selection wins over a remembered directory. Select under [session commands](references/toolkit.md#session-commands) (`sessionIdSource` decides reuse), then inspect [status show](references/toolkit.md#status-show) and retained worktrees.
 
 ## Base orchestrator layer
 
@@ -33,7 +33,7 @@ Run `delegate run` only when the user asks for a platform delegate or names pins
 
 Invoke tools with `node <skills-dir>/dispatch/scripts/dispatch.ts <tool> <action> ... --session <session>`. Inspect `ok` and read the result `path`; the [toolkit contract](references/toolkit.md) owns exit and result semantics.
 
-Run `node <skills-dir>/dispatch/scripts/dispatch.ts help call table` once per run. Run `help <heading>` on demand when uncertain about an action, record kind or session command, and after each `ok:false` result that has a `help` field. Follow [native-slot replies](references/toolkit.md#native-slot-replies). At each step read only its linked quality-bar sections, and run its `help <heading>` pointers when needed.
+Actions: `session init|reactivate|quota-reprobe`, `doctor run`, `status show`, `ledger append|query`, `lint run`, `review run`, `delegate run`, `brief render|explorer|orchestrator|verifier|test-cleanup|fix-review-lite`, `worktree create|land|continue|commit|abort|abandon|deliver|close|cleanup`, `check run`, `report render|complete`, `diagnostics render`. Records: `bind`, `approval`, `confirm`, `level`, `waiver`, `manual-complete`, `escalation`, `ruling`, `note`, `edit`, `evidence`, `focus`, `integrate` (`verification`, `verification-recheck`). Run `help <action|kind>` for arguments or fields when uncertain and after each `ok:false` result with a `help` field; `help call table` lists all. Follow [native-slot replies](references/toolkit.md#native-slot-replies). At each step read only its linked quality-bar sections and `help <heading>` pointers.
 
 Handle `native-pending` under [native slots](references/platforms.md#native-slots). [Platforms](references/platforms.md) own platform controls.
 
@@ -61,7 +61,7 @@ At any step of any verb, launch a research explorer with `brief explorer` (paral
 
 ## Launch and continue
 
-The host brief owns the launch, continuation, reply and write-boundary rules; follow it for every launch.
+Follow `hostRules` for every launch, continuation, reply and write boundary.
 
 ## Invariants and recovery
 

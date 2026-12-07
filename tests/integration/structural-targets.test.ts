@@ -20,6 +20,26 @@ import { defined } from "../helpers/guards.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
+const skillRoot = path.join(root, "skills/dispatch");
+
+// The largest render of the role's dispatch-rules section over every host, with diagnostics off; the skill-root prefix of its links is stripped so the figure ignores the checkout path.
+const dispatchRulesBytes = (role: DispatchRulesRole) =>
+  Math.max(
+    ...(["agy", "claude", "codex", "copilot", "opencode"] as const).map(
+      (platform: PlatformKey) =>
+        Buffer.byteLength(
+          renderDispatchRules({
+            skillRoot,
+            role,
+            platform,
+            hostOs: "win32",
+            diagnostics: false,
+            utility: { launchAs: "launch: model m, effort e" },
+          }).replaceAll(skillRoot, "")
+        )
+    )
+  );
+
 test("toolkit stays within the structural size budgets", () => {
   const files = fs
     .readdirSync(path.join(root, "skills/dispatch/scripts"), {
@@ -100,7 +120,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: Host brief (new behaviour): the tree measures 70013 before this change and the change nets -8 lines, reaching 70005: `renderHostBrief` and `writeHostBrief` in `dispatch.ts` replace the `instructions` composition (+45), and `hostInstructions`, `joinFiles` and the `doctor run` `instructions` field go (-53). The budget falls to the measured value.
   // NOTE: Terminal resume status, derived verification outcome and claim-row gap collection (new behaviour): the tree measures 69996 before this change and the change nets +108 lines, reaching 70104: the `complete` resume status after `report complete` +41, the derived `outcome` and ledger refusal next actions +66, the explicit `outcome` comparison on a keyed retry +5, minus 4 from the settled H2 re-raise filter and the H8 refusal-class grouping in the diagnostics heuristics. Owned files were searched for dead or duplicated lines; the offsets are included in those nets.
   // NOTE: Gates and correctness (I01, new behaviour): the tree measures 70094 at 73cabf6f and the integrated tasks add 944 net lines, reaching 71038: T1 +426 (fail-closed design lint: structural defects as `defect`, the spec and design traceability, governing and scoped-requirement checks bound to the ledger fold in `lint.ts` +272 and `domain/design.ts` +129, brace-aware graph Paths), T5 +18 (atomic session manifest write, the unchanged-host skip in `recordHost` and `sessionIdSource` with its warning), T3 +178 (the `verification-recheck` and `helper-cleanup` phases, `isRecheckClosed`, `expectedHead` and the lane layout state in `integration-state.ts`, the evidence-backed `tested` grade and `verification:` ruling keys in `records.ts` and `ledger.ts`), T2 -42 (the `recurrence:` escalation and its delivery gate go, -133 in `findings.ts` and `review-identity.ts`; the lint gate before `review run` and the bookkeeping fixes add 91), T4 +179 (the pre-delivery late-fix and focus gates in `deliver.ts` with the required-path late-fix rule in `evidence.ts`, and the re-check routing and rendering in `status.ts`, `report.ts` and `walkthrough.ts`), T6 +185 (`worktree commit --helper-cleanup`, the `-z` and CRLF-safe Git parsing and the header clip in `integrate.ts` +91, the session-relative evidence path and per-lane verifier reports in `brief.ts`, and `readHostConfig` with the `config-invalid` refusal in `template-blocks.ts` +54) and T7 0 (docs only). Budget 71054 keeps 16 lines of headroom. T6 copies the candidate-seen config read of `readDiagnosticsConfig` (`diagnostics-capture.ts`) into `template-blocks.ts`; a later change can share it.
-  const driverLocBudget = 71_054;
+  // NOTE: I02 cold start (new behaviour): the tree measures 71117 against the 71048 of the I01 landed checkpoint and the change adds 69 net lines, reaching 71117: T1 +18 (`renderHostRules` and the `hostRules` reply field with the host.md copy in `dispatch.ts` +9, the agent-appended phase filter of the call table in `contracts.ts` +9), T2 +51 (the writer plan slice `writerPlanContext` in `plan-parse.ts` +33, the verifier `testEdits` flag with its validation, slot ceiling, selector blocks and the `verifier` dispatch-rules role in `brief.ts` +38 and `dispatch-rules.ts` 0, the read-only quality slice in `prompt.ts` +10, less 30 in `verifier-lanes.ts` where the focus phrase parsing goes) and T6 0 net (the diagnostics gate for `hostRules` and host.md adds 4 lines, 2 in `dispatch.ts` and 2 in `brief.ts`, inside the T1 and T2 figures; T6 also removes the T1 hand-off lines in `deliver.ts`, `report.ts` and `dispatch-rules.ts`, so no hand-off delta remains). Owned files were searched for duplicated or dead lines first; none remain. Budget 71133 keeps 16 lines of headroom.
+  // NOTE: REQ-14 Windows contention and Git fault attribution (new behaviour): the tree measures 71117 at the I02 cold start checkpoint above and the change adds 143 net lines, reaching 71260: T7 +75 (the transient EPERM, EACCES and EBUSY wait and retry in the ledger lock `read` and `create` in `lock.ts` +43, the guarded fallback read and prior-generation keep in `reprobeQuota` in `lib/quota-store.ts` +32) and T8 +68 (`gitFault`, its subcommand, cwd and exit or signal text and the idempotent read retry in `git.ts` +76, the child `signal` capture in `cli.ts` +5, less 10 in `caller-sync.ts` and 3 in `deliver.ts` where the inline fault texts give way to `gitFault`); T9 adds no driver line (`scripts/test-reporter.ts` lives outside `skills/dispatch/scripts`). Budget 71276 keeps 16 lines of headroom.
+  const driverLocBudget = 71_276;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
@@ -120,6 +142,12 @@ test("toolkit stays within the structural size budgets", () => {
   assert.ok(
     bytes <= 7197,
     `SKILL.md bytes ${bytes} exceeds 7197 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason recorded beside it and reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+  );
+  const hostRulesBytes = dispatchRulesBytes("host");
+  // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. It measures 4858 B at its largest (every host on win32, diagnostics off, links stripped of the skill root); the budget adds 142 B, inside the 256 B allowance, for host-file growth. Diagnostics-on text (+1879 B) loads only when enabled.
+  assert.ok(
+    hostRulesBytes <= 5000,
+    `hostRules ${hostRulesBytes} bytes exceed the 5000 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
   );
 });
 
@@ -372,8 +400,6 @@ test("verb steps stay within the per-step byte budgets, counting help pointers b
 });
 
 test("rendered packs stay within the per-actor byte budgets", () => {
-  const skillRoot = path.join(root, "skills/dispatch");
-
   const templateBytes = (name: string) =>
     fs.statSync(path.join(skillRoot, "references/templates", name)).size;
 
@@ -389,24 +415,6 @@ test("rendered packs stay within the per-actor byte budgets", () => {
 
   const qualityBytes = (consumer: QualityConsumer) =>
     Buffer.byteLength(qualityCriteria(bar, consumer, 0, specStage));
-
-  // The largest render of the role's dispatch-rules section over every host, with diagnostics off; the skill-root prefix of its links is stripped so the figure ignores the checkout path.
-  const dispatchRulesBytes = (role: DispatchRulesRole) =>
-    Math.max(
-      ...(["agy", "claude", "codex", "copilot", "opencode"] as const).map(
-        (platform: PlatformKey) =>
-          Buffer.byteLength(
-            renderDispatchRules({
-              skillRoot,
-              role,
-              platform,
-              hostOs: "win32",
-              diagnostics: false,
-              utility: { launchAs: "launch: model m, effort e" },
-            }).replaceAll(skillRoot, "")
-          )
-      )
-    );
 
   const promptBytes = (kind: ReviewKind) =>
     Buffer.byteLength(
@@ -450,9 +458,10 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   // NOTE: 11757 reflects writer-brief.md compression + post-GREEN self-clean (3048 -> 3138 B, +90 B) and quality-bar updates (-299 B net shared after "partial failures and updates" restoration, +1174 B code, +256 B net testing excluding Prune).
   // NOTE: The reshape clause and the gate 3 Oracle points raise the measured writer pack 11530 -> 12002 B (+472 B; ceiling +380 B over 11622).
   // NOTE: 11955 (-3624 B from 15579) drops the rendered delegation section: writer briefs no longer carry launch or nested-subagent rules.
+  // NOTE: I02 raises 11955 -> 11965 B (+10 B net): the plan slice, no-gold-plating and format wording move the template 2999 -> 3178 B (+179 B), and the writer quality slice drops the review-time `operability` bullet, 8956 -> 8787 B (-169 B).
   assert.ok(
-    writer <= 11_955,
-    `writer brief pack ${writer} exceeds 11955 budget`
+    writer <= 11_965,
+    `writer brief pack ${writer} exceeds 11965 budget`
   );
   const explorerBrief = templateBytes("explorer-brief.md");
   // NOTE: 6047 (-1930 B from 7977) is the measured size after the explorer trim and the move of the nesting, no-launch-tool and launch rules into the delegation section.
@@ -486,7 +495,8 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   // NOTE: The lane slots (`{{cycleRel}}`, `{{idBase}}`) and the `the focus` rewrite move the template 5048 -> 5069 B (+21 B), inside the 5072 pin.
   // NOTE: The neutral `report.txt` path (+1 B) and the parenthesized issue fields (-3 B) move the template 5069 -> 5067 B (-2 B), 5 B under the 5072 pin.
   // NOTE: The `source` array in the claims example, the `source` is an array clause and the new-row `A{{cycle}}.<k>` id clause move the template 5067 -> 5144 B (+77 B); the pin resets to 5149, 5 B headroom.
-  assert.ok(verifierBrief <= 5149, "verifier brief exceeds 5149 bytes");
+  // NOTE: I02 resets 5149 -> 5268 B (+154 B over the 5114 B measure at the I01 checkpoint): the `testEdits`, `no-testEdits` and `dispatch-rules` selector blocks hold both test-scope sentences (the no-test-edits sentence states that it overrides focus text) and the shell-rules slot. The pin equals the measured template.
+  assert.ok(verifierBrief <= 5268, "verifier brief exceeds 5268 bytes");
   // NOTE: 2329 (-2891 B from 5220) keeps only the host rules, precedence, report-conflicts, evidence, correctness and testing rules for the verifier; the pack pin 7398 is the 5067 B template plus that slice, with 2 B of headroom.
   // NOTE: 5220 (-373 B from 5593) drops the document layers `Altitude` bullet, which the verifier does not judge; every other consumer's quality text is byte-identical. The pack pin 10292 rises 245 B over 10047 (template +619 B, quality -373 B, 1 B of earlier headroom) because the cuts do not fund the new assignment and concern rules.
   const verifierQuality = qualityBytes("verifier");
@@ -496,8 +506,13 @@ test("rendered packs stay within the per-actor byte budgets", () => {
   );
   // NOTE: The pack pin resets 7398 -> 7478, the 5149 B template pin plus the 2329 B quality slice (measured 7473, 5 B headroom), after the `source` array and row-id clauses of the verifier brief.
   // NOTE: The gate 3 Oracle points (the only verifier-visible addition) raise verifier quality 2329 -> 2455 B (+126 B) and the measured verifier pack 7473 -> 7599 B (+126 B; ceiling 7478 -> 7599).
-  const verifier = verifierBrief + verifierQuality;
-  assert.ok(verifier <= 7599, `verifier pack ${verifier} exceeds 7599 budget`);
+  // NOTE: I02 verifier quality stays 2455 B for `testEdits: true` (the full slice); `testEdits: false` renders 1360 B, so the ceiling bounds the larger render.
+  // NOTE: I02 adds the verifier dispatch-rules reading (137 B at its largest, the Windows PowerShell encoding block, win32 only) and resets the pack 7599 -> 7860 B: the 5268 B template (+154 B) and the 137 B rules block over the unchanged 2455 B quality slice (measured 7860).
+
+  const verifier =
+    verifierBrief + verifierQuality + dispatchRulesBytes("verifier");
+
+  assert.ok(verifier <= 7860, `verifier pack ${verifier} exceeds 7860 budget`);
   const cleanupBrief = templateBytes("test-cleanup-brief.md");
   // NOTE: 2426 and 10390 reflect test-cleanup-brief.md compression (2711 -> 2426 B, -285 B; net +183 B over 2243 B baseline) with cited-proof, keep-on-doubt, no-production-mutation, defect-concern, and Prune-aligned rules paired with cleanup quality (7964 B).
   assert.ok(

@@ -166,10 +166,10 @@ test("host files add child orchestrator rules for the host role only", () => {
   }
 });
 
-test("Windows rules render for win32 and the roles that pipe toolkit stdin", () => {
+test("Windows rules render for win32 and the roles that pipe toolkit stdin or run its commands", () => {
   const stdin = /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u;
 
-  for (const role of ["host", "child-orchestrator"] as const) {
+  for (const role of ["host", "child-orchestrator", "verifier"] as const) {
     assert.match(render(role, { hostOs: "win32" }), stdin, role);
     assert.doesNotMatch(render(role, { hostOs: "linux" }), stdin, role);
     assert.doesNotMatch(render(role, { hostOs: "darwin" }), stdin, role);
@@ -187,16 +187,32 @@ test("sandbox recovery renders for the host and child orchestrator only", () => 
   assert.doesNotMatch(render("host", { platform: "codex" }), recovery);
 });
 
+test("the verifier role renders nothing outside the Windows block", () => {
+  // NOTE: anchor: no dispatch-rules template block and no host-file block names the verifier role; only the `hosts/windows.md` encoding block does.
+  assert.equal(render("verifier", { hostOs: "linux" }), "");
+  assert.equal(render("verifier", { hostOs: "darwin", platform: null }), "");
+
+  const windows = render("verifier", { hostOs: "win32" });
+
+  assert.match(windows, /^## Windows\n\nIn Windows PowerShell 5\.1/u);
+  assert.doesNotMatch(windows, /## Launch|## Claude Code/u);
+});
+
 test("diagnostics rules render only for the host and child orchestrator when on", () => {
   for (const role of ["host", "child-orchestrator"] as const) {
     assert.match(render(role, { diagnostics: true }), /retro\.json/u, role);
     assert.doesNotMatch(render(role, { diagnostics: false }), /retro\.json/u);
   }
 
-  assert.doesNotMatch(
-    render("explorer", { diagnostics: true }),
-    /retro\.json/u
-  );
+  for (const role of ["explorer", "verifier"] as const) {
+    for (const hostOs of ["win32", "linux"] as const) {
+      assert.doesNotMatch(
+        render(role, { diagnostics: true, hostOs }),
+        /retro\.json|diagnostics/iu,
+        role
+      );
+    }
+  }
 });
 
 test("rendered links are absolute angle-bracket targets on every OS", () => {
@@ -217,7 +233,7 @@ test("rendered links are absolute angle-bracket targets on every OS", () => {
 
   for (const role of ROLES) {
     assert.doesNotMatch(
-      render(role, { diagnostics: true }),
+      render(role, { hostOs: "win32", diagnostics: true }),
       /\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:)(?![#<])[^)]+\)/u,
       role
     );

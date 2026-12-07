@@ -1,10 +1,10 @@
 # Runtime verification brief
 
-Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Focus: The first module serves the fixture state.. Assignment: none. Your write scope is evidence under `<session>/verification` and, only with `test edits permitted` in the focus, gap-filling tests in dedicated test files that test cleanup may edit, never the read-only assignment. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session; disposable repositories you create and remove are excepted.
+Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Focus: The first module serves the fixture state.. Assignment: none. Your write scope is evidence under `<session>/verification`, never the read-only assignment. Edit no tests; this overrides any focus text. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session; disposable repositories you create and remove are excepted.
 
 ## Objective
 
-Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context and verification guidance in host rule files choose the methods, for example API calls, browser checks and CLI runs. Build no substantial tooling or apps; stop when more proof adds little confidence. Where a base run is cheap, you may add a fail-at-base comparison (fails on `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, passes on the verified revision). When `test edits permitted`, apply the embedded testing bar to add missed high-signal tests at the cheapest observing layer, leaving suite pruning to post-integration test cleanup.
+Make a best-effort proof that delivered behaviour works at runtime, proportionate to risk and token cost. Host context and verification guidance in host rule files choose the methods, for example API calls, browser checks and CLI runs. Build no substantial tooling or apps; stop when more proof adds little confidence. Where a base run is cheap, you may add a fail-at-base comparison (fails on `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, passes on the verified revision).
 
 Unless the focus says `checks passed`, find the repository's test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun them: grade the claims they cover `tested` and cite their evidence in `.state/evidence`. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence` (several for distinct states). Report missing capabilities, screenshot tooling and refused evidence writes included, as limits; install no tooling.
 
@@ -35,6 +35,10 @@ Give each claim one grade:
 - `not proved`: not attempted, declined or blocked. Requires `reason`.
 - `failed`: observed behaviour contradicts the claim. Requires `issue` as `1:V<k>`.
 
+## Windows
+
+In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before piping non-ASCII stdin (`-`), or pass a file.
+
 ## Quality
 
 - Host rule files: before judging or editing, find every file that sets conventions for in-scope paths (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`, linked style guides, in-scope nested copies; nearest wins); read applicable rules, skipping linter/formatter/type-checker-enforced checks.
@@ -42,12 +46,6 @@ Give each claim one grade:
 - Report host-rule/brief conflicts under concerns or limits.
 - Evidence: For external formats, limit claims to the sample inspected against the population and state its uncertainty. For absence claims, check the search method's exclusions (ignored paths, file types, generated output, dynamic dispatch) and cite direct evidence the host supports (index query, reference lookup, or exhaustive listing); else mark it unverified.
 - **correctness** — State system-wide invariants that hold within and across increments; check domain-valid formulas/algorithms, pre/postconditions, invariants, type-valid but domain-invalid states, valid transitions/reachable states, off-by-one errors, units/signs/scales, runtime behavior, and type validity.
-
-- **testing** — Proof tests drive TDD and fail RED for the right reason. A durable regression-spec test changes only with intended behaviour, fails only on a real regression, and meets four gates:
-  1. Contract: observable unit interface behaviour (returns, errors, persisted state, payloads, required/prohibited effects, invariants) for any consumer, internal included, traced to a REQ, DEC, doc or past defect.
-  2. Defect: named plausible regression—severe (contract breakage, state corruption, data loss, security-boundary violation, broken protocol transition) or non-obvious (past defect or review-missed surprise).
-  3. Oracle: requirement-derived and discriminating—exact for deterministic output, else a property, invariant, relation or tolerance; fails on broken behaviour, passes behaviour-preserving refactors; pair each never-happens assertion with a case where it happens, and assert the error type callers branch on, not its wording.
-  4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or state transitions.
 
 ## Report
 

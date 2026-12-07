@@ -6,7 +6,7 @@ Read the governing spec whole: `<repo>/fixture.spec.md` (governed hash sha256:11
 
 ## Task instructions
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
-Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:80dccfe6ab844766fb9a8d960f2866c0e2ccc50602cbb6f8a2844b7567263274). Use the plan sections embedded below. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside them.
+Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:80dccfe6ab844766fb9a8d960f2866c0e2ccc50602cbb6f8a2844b7567263274). Use the plan slice embedded below: shared sections and the Task Map rows of this task, its prerequisites and its dependents. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside the slice; writer-binding decisions sit in `Constraints:` or `Invariants:`, not in Key Decisions.
 
 For agent-consumed documents, read authoring references named in Shared plan context or Task scope (resolved from repo/worktree or plan base); report NEEDS_CONTEXT if missing or unreadable.
 
@@ -18,17 +18,12 @@ For agent-consumed documents, read authoring references named in Shared plan con
 
 ## Shared plan context
 
-# Fixture work
-
-Shared fixture context.
-
 ## Task Map
 
 | ID | Title | Outcome | Prerequisites | Criteria |
 | --- | --- | --- | --- | --- |
 | T1 | First | First works | none | SC1 |
 | T2 | Second | Second works | T1 | SC2 |
-
 
 ## Task scope
 
@@ -79,7 +74,6 @@ Report changed files, commands/results, observed RED failures and concerns only 
 - **security** — Map trust boundaries and least privilege; apply OWASP/CWE: check injection, traversal, escaping, authz/IDOR, isolation, input validation, object ownership, and sensitive data in logs/errors.
 - **performance** — Check hot-path Big-O, N+1 work, unpaginated reads, missing indexes (index new filter or sort columns), backpressure, bounded queues, concurrency/memory, closed handles and resource closure, and event-loop blocking. Judge scale against the expected load in governing spec, host docs, or deploy config, and name the assumed load.
 - **compatibility** — Check breaking changes, Hyrum's law, semver, expand/contract migrations, rollback, version skew with graceful degradation, affected callers, persisted schemas and serialized formats, and portability across OS, shell, path, and encoding.
-- **operability** — Check deployment and runtime operation, observability through logs, metrics, and traces, actionable diagnostics, configuration, and a kill switch.
 - **usability** — Check WCAG accessibility, POLA (least astonishment), accessible UI, CLI/API ergonomics, and actionable errors.
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
 

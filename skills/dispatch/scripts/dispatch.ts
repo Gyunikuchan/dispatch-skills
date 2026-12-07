@@ -55,30 +55,35 @@ const sessionDoctor = (session: string, host: PlatformKey, deps: EntryDeps) => {
 };
 
 /** The host's dispatch rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
-export const renderHostBrief = (
+const renderHostRules = (
   host: PlatformKey,
   deps: Pick<CliDeps, "skillRoot" | "hostOs">
 ) =>
-  `# Host brief
+  renderDispatchRules({
+    skillRoot: deps.skillRoot,
+    role: "host",
+    platform: host,
+    hostOs: hostOsOf(deps),
+    diagnostics: diagnosticsOn(deps.skillRoot),
+    utility: null,
+  });
 
-${renderDispatchRules({
-  skillRoot: deps.skillRoot,
-  role: "host",
-  platform: host,
-  hostOs: hostOsOf(deps),
-  diagnostics: diagnosticsOn(deps.skillRoot),
-  utility: null,
-})}
-`;
+const hostBriefText = (rules: string) => `# Host brief\n\n${rules}`;
 
-/** Rewrites `<session>/.state/briefs/host.md` through a unique temp file, so concurrent reactivates never share one; returns the path. */
-const writeHostBrief = (session: string, text: string) => {
+/** The `host.md` text of a host: the printed `hostRules` under a title. */
+export const renderHostBrief = (
+  host: PlatformKey,
+  deps: Pick<CliDeps, "skillRoot" | "hostOs">
+) => hostBriefText(renderHostRules(host, deps));
+
+/** Rewrites `<session>/.state/briefs/host.md` with the rules through a unique temp file, so concurrent reactivates never share one; returns the path. */
+const writeHostBrief = (session: string, rules: string) => {
   const file = path.join(session, ".state", "briefs", "host.md");
   const temp = `${file}.${crypto.randomUUID()}.tmp`;
 
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(temp, text);
+    fs.writeFileSync(temp, hostBriefText(rules));
     renameRetrying(temp, file);
   } catch (error) {
     throw new ToolError(
@@ -186,6 +191,7 @@ type SessionReply =
       summary: string;
       path: string | null;
       reused?: boolean;
+      hostRules?: string;
       instructions?: string;
       sessionIdSource?: "env" | "generated";
       warning?: string;
@@ -344,10 +350,12 @@ export const main = async (
               reused: true,
             };
 
-      // NOTE: the brief renders before `recordHost`, so a render fault records no host and a retried init reuses the session.
-      const brief = renderHostBrief(host, deps);
+      // NOTE: the rules render before `recordHost`, so a render fault records no host and a retried init reuses the session.
+      const hostRules = renderHostRules(host, deps);
       recordHost(session.path, host);
-      const instructions = `Read ${writeHostBrief(session.path, brief)}.`;
+
+      const copyPath = writeHostBrief(session.path, hostRules);
+
       const doctor = sessionDoctor(session.path, host, deps);
       const complete = `Session ${command.action} complete`;
 
@@ -358,7 +366,8 @@ export const main = async (
         ),
         path: session.path,
         reused: session.reused,
-        instructions,
+        hostRules,
+        instructions: `Follow hostRules. ${copyPath} keeps a copy for recovery after compaction.`,
         doctor,
         ...(command.action === "init" && {
           sessionIdSource: suppliedId === null ? "generated" : "env",

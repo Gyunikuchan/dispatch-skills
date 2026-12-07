@@ -73,7 +73,7 @@ const SHARED_FAMILY_AUDIENCE = [
   ["security", "code,writer"],
   ["performance", "code,plan,design,writer"],
   ["compatibility", "code,plan,design,writer"],
-  ["operability", "code,plan,design,writer"],
+  ["operability", "code,plan,design"],
   ["usability", "code,plan,design,writer"],
 ] as const;
 
@@ -1258,7 +1258,12 @@ const bareFamilies = (criteria: string) =>
 
 const REAL_BAR_FAMILIES = {
   code: [...familyOrder.shared, "spec", "testing"],
-  writer: [...familyOrder.shared, "spec", "testing"],
+  // NOTE: the writer slice drops the review-time `operability` axis; intent, performance and usability stay.
+  writer: [
+    ...familyOrder.shared.filter((family) => family !== "operability"),
+    "spec",
+    "testing",
+  ],
   plan: [
     ...familyOrder.shared,
     "spec",
@@ -1288,6 +1293,76 @@ test("REQUIRED_RULES_BY_CONSUMER: every consumer slice of the real bar holds exa
       consumer
     );
   }
+});
+
+test("verifier quality without test edits renders the shared slice only and requires correctness alone", () => {
+  const bar = read(templates, "quality-bar.md");
+  const noEdits = { testEdits: false };
+
+  const withTesting = qualityCriteria(bar, "verifier", 0, specStage);
+
+  const withoutTesting = qualityCriteria(
+    bar,
+    "verifier",
+    0,
+    specStage,
+    noEdits
+  );
+
+  assert.deepEqual(bareFamilies(withTesting), ["correctness", "testing"]);
+  assert.deepEqual(bareFamilies(withoutTesting), ["correctness"]);
+
+  assert.deepEqual(
+    qualityCriteria(bar, "verifier", 0, specStage, { testEdits: true }),
+    withTesting
+  );
+
+  // NOTE: gate: the TDD-authoring rules (RED order, durable-test gates, test naming) leave a verifier that may not edit tests.
+  for (const rule of ["**testing**", "4. Unique kill:"]) {
+    assert.ok(withTesting.includes(rule), `verifier with testing has ${rule}`);
+    assert.ok(!withoutTesting.includes(rule), `no ${rule}`);
+  }
+
+  assert.ok(withoutTesting.includes("Host rule files"));
+  assert.ok(withoutTesting.includes("**correctness**"));
+  assert.ok(withTesting.startsWith(withoutTesting), "testing follows shared");
+
+  for (const consumer of qualityConsumers.filter(
+    (name) => name !== "verifier"
+  )) {
+    assert.equal(
+      qualityCriteria(bar, consumer, 0, specStage, noEdits),
+      qualityCriteria(bar, consumer, 0, specStage),
+      `${consumer} ignores the verifier flag`
+    );
+  }
+});
+
+test("verifier quality without test edits still throws when the shared slice leaks or drops a family", () => {
+  const bar = compliantBar();
+  const noEdits = { testEdits: false };
+
+  const leaked = bar.replace(
+    "<!-- for: code,plan,design,writer -->\n- **intent**",
+    "<!-- for: code,plan,design,writer,verifier -->\n- **intent**"
+  );
+
+  assert.notEqual(leaked, bar);
+  assert.throws(
+    () => qualityCriteria(leaked, "verifier", 0, specStage, noEdits),
+    /Quality families mismatch for consumer "verifier": expected correctness, got intent, correctness/u
+  );
+
+  const dropped = bar.replace(
+    "<!-- for: code,plan,design,writer,cleanup,verifier -->\n- **correctness**",
+    "<!-- for: code,plan,design,writer,cleanup -->\n- **correctness**"
+  );
+
+  assert.notEqual(dropped, bar);
+  assert.throws(
+    () => qualityCriteria(dropped, "verifier", 0, specStage, noEdits),
+    /Quality families mismatch for consumer "verifier"/u
+  );
 });
 
 test("REQUIRED_RULES_BY_CONSUMER: a tag edit that drops, leaks or doubles a required family throws for the consumer", () => {

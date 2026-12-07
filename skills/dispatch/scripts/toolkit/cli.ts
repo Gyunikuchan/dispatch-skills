@@ -465,8 +465,13 @@ export const nodeDeps = (): CliDeps => {
           stderr += chunk;
         });
         child.on("error", reject);
-        child.on("close", (exit) => {
-          resolve({ exit: exit ?? 1, stdout, stderr });
+        child.on("close", (exit, signal) => {
+          resolve({
+            exit: exit ?? 1,
+            stdout,
+            stderr,
+            ...(signal && { signal }),
+          });
         });
         child.stdin.on("error", (error) => {
           if (nodeErrorCode(error) !== "EPIPE") {

@@ -5,7 +5,7 @@ import type { PlatformKey } from "../lib/platform.ts";
 import { ToolError } from "./output.ts";
 import { fillSlots } from "./template-blocks.ts";
 
-const ROLES = ["host", "child-orchestrator", "explorer"] as const;
+const ROLES = ["host", "child-orchestrator", "explorer", "verifier"] as const;
 
 export type DispatchRulesRole = (typeof ROLES)[number];
 

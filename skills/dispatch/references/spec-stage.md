@@ -6,11 +6,11 @@ Use for design, plan, implement and every review kind. The [spec template](templ
 
 ## Resolve and author
 
-Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-author): ground, critique, author, and confirm. Confirmed specs proceed to the [scope round](grounding.md#scope-round) for standalone plans and designs.
+Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-author). Confirmed specs proceed to the [scope round](grounding.md#scope-round) for standalone plans and designs.
 
 ## Approval
 
-Confirm new-spec intent under [Resolve and author](#resolve-and-author) before planning. At medium and above, implementation needs the user [approval tuple](decision-frame.md#user-gate-boundaries). Design approval precedes increment planning and is recorded with the first plan's tuple. At design approval the user may approve all increments, recorded as one user-quoted `note` in the design session. With it, the orchestrator appends each plan's approval tuple with that quote and no new user decision; without it, the user supplies each plan's tuple. At low, show governing artifacts in the report. For standalone review gating, see [review](verbs/review.md). See [approval records](toolkit.md#approval).
+Confirm new-spec intent under [Resolve and author](#resolve-and-author) before planning. At medium and above, implementation needs the [approval tuple](decision-frame.md#user-gate-boundaries). Design approval precedes increment planning and is recorded with the first plan's tuple. At design approval the user may approve all increments, recorded as one user-quoted `note` in the design session. With it, the orchestrator appends each plan's tuple with that quote and no new user decision; without it, the user supplies each. At low, show governing artifacts in the report. For standalone review gating, see [review](verbs/review.md). See [approval records](toolkit.md#approval).
 
 ## Run level
 

@@ -201,6 +201,11 @@ const sampleField = (
   return `${field}-value`;
 };
 
+const AGENT_APPENDED = [
+  "integrate (verification)",
+  "integrate (verification-recheck)",
+];
+
 describe("contracts and help call table", () => {
   test("the ruling record schema and call table list fix as an optional field", () => {
     const ruling = recordSchemas().find((schema) => schema.kind === "ruling");
@@ -394,6 +399,26 @@ describe("contracts and help call table", () => {
     }
   });
 
+  test("the call table lists only the phases an agent appends with ledger append", () => {
+    const phased = renderCallTable()
+      .split(/\r?\n/u)
+      .filter((line) => /^\| record \| \w+ \(/u.test(line))
+      .map((line) => line.split("|")[2]?.trim());
+
+    assert.deepEqual(phased, AGENT_APPENDED);
+    assert.doesNotMatch(renderCallTable(), /\| record \| writer/u);
+
+    // Every phase outside the table is one a tool appends; `help writer` and `help integrate` still list them.
+    const phases = new Set(
+      recordSchemas().flatMap((schema) =>
+        schema.phased ? schema.phases.map((phase) => phase.phase) : []
+      )
+    );
+
+    assert.ok(phases.has("launched"));
+    assert.ok(phases.has("delivered"));
+  });
+
   test("the verification schema lists the input fields and no stored-only field", () => {
     const verification = recordSchemas()
       .flatMap((schema) => (schema.phased ? schema.phases : []))
@@ -561,7 +586,9 @@ describe("contracts and help call table", () => {
 
     for (const schema of recordSchemas()) {
       if (schema.phased) {
-        for (const phaseSchema of schema.phases) {
+        for (const phaseSchema of schema.phases.filter((phase) =>
+          AGENT_APPENDED.includes(`${schema.kind} (${phase.phase})`)
+        )) {
           const heading = `${schema.kind} (${phaseSchema.phase})`;
           assert.ok(
             rowSet.has(`record:${heading}`),

@@ -11,7 +11,7 @@ Stdout is `{ok, summary, path, reason?}` (`hint` <=240 B on `ok: true`); `summar
 
 `node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.
 
-`\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields.
+`\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer` and `help integrate` list every phase.
 
 | Type | Heading | Arguments |
 | --- | --- | --- |
@@ -51,28 +51,8 @@ Stdout is `{ok, summary, path, reason?}` (`hint` <=240 B on `ok: true`); `summar
 | record | note | text |
 | record | edit | artifact, before, after, class, affects, rationale, diffRef |
 | record | evidence | criterion, commandDigest, tree, clean, before, after, exit, path, artifacts? |
-| record | writer (launched) | task, path, base |
-| record | writer (finished) | task, launch, candidate |
-| record | writer (abandoned) | task, launch, reason |
-| record | integrate (opened) | path, branch, base, dest |
 | record | integrate (verification) | cycle, head, reason, open, outcome?, report?, artifacts?, dirty?, target?, spec?, claims?, corrections?, covers? |
-| record | integrate (verification-brief) | cycle, briefs |
 | record | integrate (verification-recheck) | cycle, head, reason |
-| record | integrate (helper-cleanup) | commit, reason |
-| record | integrate (test-cleanup) | from, fromTree, to, removed, deleted, merged, trees |
-| record | integrate (started) | task, candidate |
-| record | integrate (conflict) | task, paths |
-| record | integrate (done) | task, commit |
-| record | integrate (abandoned) | task, candidate, reason |
-| record | integrate (fix) | commit, reason, reviewFix? |
-| record | integrate (sync-started) | from, to, head |
-| record | integrate (sync-conflict) | to, paths |
-| record | integrate (synced) | from, to, head, merge, resolved? |
-| record | integrate (deliver-started) | dest, from, source |
-| record | integrate (delivered) | dest, from, source, noop? |
-| record | integrate (withdrawn) | dest, from, source |
-| record | integrate (committed) | commit, source, differing? |
-| record | integrate (closed) | reason |
 | record | focus | bullets, visual? |
 | record | confirm | spec |
 | session | session init | `session init --objective "<objective>" --host <platform> [--session-id <id>]` |
@@ -256,7 +236,7 @@ Arguments: <!-- GENERATED: action:check-run -->`check run --session <session> [-
 
 ### brief verifier
 
-Arguments: <!-- GENERATED: action:brief-verifier -->`brief verifier [<values.json|->] [--json <json>] --session <session> --host <platform>`<!-- END GENERATED: action:brief-verifier -->; values (from file, stdin `-`, or `--json`) are `cycle` (digits, no leading zero), `checkoutPath`, `base`, `specPath` and `focus`, plus optional `assignmentPath`: the session-relative assignment file. Add `checks passed` only when `check run` passed on the verified tree with `executed + reused > 0`; omit it when no bound integration is targeted or no command ran, so the verifier runs and reports the repository baseline. No plan binding is required.
+Arguments: <!-- GENERATED: action:brief-verifier -->`brief verifier [<values.json|->] [--json <json>] --session <session> --host <platform>`<!-- END GENERATED: action:brief-verifier -->; values (from file, stdin `-`, or `--json`) are `cycle` (digits, no leading zero), `checkoutPath`, `base`, `specPath` and `focus`, plus optional `assignmentPath`: the session-relative assignment file, and `testEdits`: a JSON boolean (default `false`; a string or other non-boolean refuses `invalid-input`). `testEdits: true` lets the verifier add tests and adds the testing bar; `false` renders a no-test-edits rule that no focus text overrides. For lanes the call value is a ceiling. Add `checks passed` only when `check run` passed on the verified tree with `executed + reused > 0`; omit it when no bound integration is targeted or no command ran, so the verifier runs and reports the repository baseline. No plan binding is required.
 Result path: `briefPath`, `bytes`, `evidenceDir` (`<session>/verification/`), utility launch values and, when not empty, `warnings` (an unparsable assignment, an assignment that omits a spec REQ, an unreadable `specPath`, a wrong `cycle`); the summary counts them. The brief names the check-evidence directory as session-relative `.state/evidence` (the form `ledger append` accepts), the claims file `<evidenceDir>/<cycle>/claims.json` and the report `<evidenceDir>/<cycle>/report.txt`. Refusals: missing, blank, unknown or malformed values; an `assignmentPath` that is not an existing file in the session (`assignmentPath must name an existing file in the session`); invalid input writes no brief, directory or record. Lanes: [verifier lanes](verifier-lanes.md).
 
 ### ledger append
@@ -284,7 +264,7 @@ Refusals: positional arguments, invalid configuration or missing/unknown `--host
 Arguments: <!-- GENERATED: action:status-show -->`status show --session <session> [--resume]`<!-- END GENERATED: action:status-show -->.
 Result path: ledger summary, artifact hashes, worktrees, writers, integration state, `reviews` (the `review run` `budget` per review with a round, recomputed from the latest ledger after rulings and ceiling resolutions), `openRepositoryChanges` (`[{review, round, reportSeq, repositoryChanges?, repositoryCheck?, rerunPending?}]`: every persisted change report the rules below leave open, with the `reportSeq` that a closing or rerun decision names) and `testCleanup` (`{from, trees, removed, deleted, merged}` of the latest test-cleanup record, `null` when none; an empty `removed` still reports), `lateFixes` (with an integration opening: `{afterProof, unaddressed, decision?, fixes: [{commit, state}]}`; `afterProof` counts fix commits after the current proof and is `null` without one; `decision` names the pending choice while `unaddressed` is above zero) `verificationWarnings` (`{integration, other}`: the warnings of the latest record of each target kind, with the late-fix warnings) and `rejectionWarnings` (one entry per unconfirmed MUST rejection, pending or escalated, naming its state; absent when none; an `approval` append returns the same warnings).
 With `--resume`, the result contains `next`, `reason`, `action` (`<verb>[ <subject>]`; absent for `complete`), and optional `round`, `evidence`, `cleanup`, `lateFixes` (`{afterProof, unaddressed, decision?}`, only when a late fix exists) and diagnostics `resumeRef`; an absent ledger folds empty and returns `plan-pending` (`action: "plan"`). The result fits within 2,048 UTF-8 bytes. Read pointers relative to the session.
-An open `verification-recheck` routes to `verification-pending` (`brief verifier`). Unaddressed late fixes that touch a required path (see [worktree deliver](#worktree-deliver)) route to `review-settled` (`re-check`) and name the commits. `delivery-pending` holds only when checks, inspections, sync review, current proof, no open re-check and no unaddressed required late fix hold; `worktree deliver` still refuses `focus-required` (see [worktree deliver](#worktree-deliver)). `cleanup` is `checkpoint` for validated cleanup of the current integration opening through an ancestor of clean HEAD, or `unbound` when no such proof is available. `report complete` appends a tool `note` keyed `report-complete:<seq>`; while a delivery is landed and that note for the latest non-`note` record exists, the result is `next: "done"`, `reason: "complete"` with no `action`, and a later non-`note` record returns it to `delivered`. Follow [interruption recovery](verbs/implement.md#interruption-recovery) for action routing.
+An open `verification-recheck` routes to `verification-pending` (`brief verifier`). Unaddressed late fixes that touch a required path (see [worktree deliver](#worktree-deliver)) route to `review-settled` (`re-check`) and name the commits. `delivery-pending` holds only when checks, inspections, sync review, current proof (which excludes an open `verification-recheck`) and no unaddressed required late fix hold; `worktree deliver` still refuses `focus-required` (see [worktree deliver](#worktree-deliver)). `cleanup` is `checkpoint` for validated cleanup of the current integration opening through an ancestor of clean HEAD, or `unbound` when no such proof is available. `report complete` appends a tool `note` keyed `report-complete:<seq>`; while a delivery is landed and that note for the latest non-`note` record exists, the result is `next: "done"`, `reason: "complete"` with no `action`, and a later non-`note` record returns it to `delivered`. Follow [interruption recovery](verbs/implement.md#interruption-recovery) for action routing.
 Refusals: positional arguments, invalid state or Git/filesystem fault. In the compact view, unreadable retained state returns `state-unreadable` (`next: "inspect"`, `action: "status show"`). A report stays open with `rerunPending: true` until round `<round>+1` finalizes or a `repository-changes` note exists. Close a report with a `note` record keyed `repository-changes:<review>:<round>:<reportSeq>`; record a user rerun decision with key `repository-rerun:<review>:<round>:<reportSeq>`, then run `review run`. The [repository-change rule](review-coverage.md#repository-changes-from-native-voices) decides when each key applies and who may record it.
 
 ### lint run
@@ -400,17 +380,19 @@ These commands use --session-dir rather than --session and run before tool calls
 ### session init
 
 <!-- GENERATED: session:init -->
-`session init --objective "<objective>" --host <platform> [--session-id <id>]`<!-- END GENERATED: session:init --> creates/reuses retained workspace session state in the current Git repository. It uses the `--session-id` flag or the platform session identity when available and a generated fallback otherwise. Stdout: {ok:true, summary, path:<sessionDir>, reused:<boolean>, sessionIdSource, instructions, doctor}; `reused` is true when an existing folder is returned and false when init creates one.
+`session init --objective "<objective>" --host <platform> [--session-id <id>]`<!-- END GENERATED: session:init --> creates/reuses retained workspace session state in the current Git repository. It uses the `--session-id` flag or the platform session identity when available and a generated fallback otherwise. Stdout: {ok:true, summary, path:<sessionDir>, reused:<boolean>, sessionIdSource, hostRules, instructions, doctor}; `reused` is true when an existing folder is returned and false when init creates one.
 `sessionIdSource` is `env` for the flag or platform identity, which a later `session init` finds again, and `generated` for the random fallback, which the result flags with a warning: reactivate that session by directory. Summary is at most 1024 UTF-8 bytes. `--host` is required: pass your current platform (`claude`, `agy`, `copilot`, `opencode`, `codex` or an alias); a missing or unknown value fails with reason `usage` and leaves the manifest unchanged. Init records it as `host` in manifest.json; the toolkit takes the orchestrator only from that record. Read manifest.json for session identity.
-`doctor` is the host-scoped [doctor run](#doctor-run) report without a liveness probe; read `utility`, `coding` and `reasoning` from it. Every `session init` and `session reactivate` rewrites `<session>/.state/briefs/host.md` (the host-role [dispatch rules](templates/dispatch-rules.md), plus the host, Windows and diagnostics rules that apply) and returns `instructions` naming only that file; read it. A render or write fault returns `ok:false` with no `instructions`; rerun `session reactivate`.
+`doctor` is the host-scoped [doctor run](#doctor-run) report without a liveness probe; read `utility`, `coding` and `reasoning` from it. Every `session init` and `session reactivate` prints `hostRules` (the host-role [dispatch rules](templates/dispatch-rules.md), plus the host and Windows rules that apply, and the [diagnostics rules](diagnostics.md) when diagnostics are enabled) and follows them. `<session>/.state/briefs/host.md` holds `# Host brief` and the same text as a reference copy to reread after compaction; `instructions` says to follow `hostRules` and names that copy. A render or write fault returns `ok:false` with no `instructions` and no `hostRules`; rerun `session reactivate`.
 A doctor fault never fails the command: `ok`, `path` and `reused` still return with `doctor.ok: false`, `summary` reads `Session <action> complete; doctor <reason>`, and an unexpected doctor throw returns `doctor: {ok:false, reason:"fault", error, level:"medium", coding:{}, utility:{}}`. Failures return {ok:false, summary, path:null, reason:'usage'|'fault', help?} with exit 1 or 2; `help` names the section to read.
 
-When multiple retained folders match the identity and repository, init returns exit 2 with `reason: "fault"`, `help: "session reactivate"`, `candidates`, `candidateCount` and `omitted`. The `candidates` array contains at most five folder names in ordinal order and occupies at most 1,024 UTF-8 bytes when serialized. `candidateCount` gives the full count and `omitted` gives the number outside the array. Init leaves retained sessions intact. Select a folder under the canonical repository's `.scratch/dispatch-skills` and pass its directory to `session reactivate`.
+When multiple retained folders match the identity and repository, init returns exit 2 with `reason: "fault"`, `help: "session reactivate"`, `candidates`, `candidateCount` and `omitted`. The `candidates` array contains at most five folder names in ordinal order and occupies at most 1,024 UTF-8 bytes when serialized. `candidateCount` gives the full count and `omitted` gives the number outside the array. Init leaves retained sessions intact. Select a folder under the canonical repository's `.scratch/dispatch-skills`, or name a directory the list omits, and pass it to `session reactivate`.
+
+Resume selection. After the [SKILL.md](../SKILL.md) resume rules, reactivate the user's selection, else a remembered directory. Without either, `session init` reuses its session only for `sessionIdSource: env`; `generated` starts a new one, so ask the user for the retained directory. A bound plan alone cannot identify a session.
 
 ### session reactivate
 
 <!-- GENERATED: session:reactivate -->
-`session reactivate --session-dir <session> --host <platform>`<!-- END GENERATED: session:reactivate --> reactivates the same session idempotently and records the host as `init` does. Use it to declare a host on a session without one. Stdout: {ok:true, summary, path:<sessionDir>, reused:true, instructions, doctor} with the same byte cap, `instructions`, `doctor` and fault handling.
+`session reactivate --session-dir <session> --host <platform>`<!-- END GENERATED: session:reactivate --> reactivates the same session idempotently and records the host as `init` does. Use it to declare a host on a session without one. Stdout: {ok:true, summary, path:<sessionDir>, reused:true, hostRules, instructions, doctor} with the same byte cap, `hostRules`, `instructions`, `doctor` and fault handling.
 
 ### session quota-reprobe
 

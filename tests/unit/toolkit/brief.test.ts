@@ -35,7 +35,18 @@ import type { JsonObject } from "./helpers/json.ts";
 import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
+## At a Glance
 Shared gated context 日本語.
+## Background
+Private background detail.
+## Key Interfaces & Data
+Shared interface detail.
+## Constraints
+Shared constraint detail.
+## Open Questions & Assumptions
+Private open question.
+## Out of Scope
+Private out-of-scope detail.
 ## Task Map
 | ID | Title | Outcome | Prerequisites | Criteria |
 | --- | --- | --- | --- | --- |
@@ -600,7 +611,10 @@ describe("writer brief", () => {
         "work.plan.md",
         defined(f.hashes.plan),
         "Shared gated context 日本語.",
+        "Shared interface detail.",
+        "Shared constraint detail.",
         "## Task Map",
+        "| T2 | Second | Second works | T1 | SC2 |",
         "### T1",
         "Preserve the first invariant",
         "First implementation detail",
@@ -618,6 +632,10 @@ describe("writer brief", () => {
         "### T2",
         "Private second detail",
         "node second-check",
+        "Private background detail.",
+        "Private open question.",
+        "Private out-of-scope detail.",
+        "# Scoped work",
       ]) {
         assert.ok(!brief.includes(forbidden), forbidden);
       }
@@ -641,6 +659,67 @@ describe("writer brief", () => {
       assert.ok(brief.includes("## Observed RED failures"));
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(result.value.bytes, Buffer.byteLength(brief));
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("the shared plan context holds the shared sections and the Task Map rows of the task, its prerequisites and its dependents", async () => {
+    const source = PLAN.replace(
+      "| T2 | Second | Second works | T1 | SC2 |",
+      "| T2 | Second | Second works | T1 | SC2 |\n| T3 | Third | Third works | none | SC3 |\n| T4 | Fourth | Fourth works | T2 | SC4 |"
+    )
+      .replace(
+        "## Success Criteria",
+        "### T3 — Third\n#### [NEW] src/third.ts\n- Purpose: Private third detail.\n### T4 — Fourth\n#### [NEW] src/fourth.ts\n- Purpose: Private fourth detail.\n## Success Criteria"
+      )
+      .replace(
+        "## Verification Plan",
+        "- [SC3] Third works\n  - Changes: src/third.ts\n  - Check: `node third-check`\n  - Evidence: check\n- [SC4] Fourth works\n  - Changes: src/fourth.ts\n  - Check: `node fourth-check`\n  - Evidence: check\n## Verification Plan"
+      );
+
+    const f = await fixture(false, source);
+
+    try {
+      await f.approve();
+      await f.launch("T2");
+      // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
+      const result = await f.call(undefined, "T2");
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      const brief = fs.readFileSync(
+        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+        result.value.path,
+        "utf-8"
+      );
+
+      const shared = defined(
+        defined(brief.split("## Shared plan context\n\n")[1]).split(
+          "\n\n## Task scope"
+        )[0]
+      );
+
+      assert.equal(
+        shared,
+        [
+          "## At a Glance\nShared gated context 日本語.",
+          "## Key Interfaces & Data\nShared interface detail.",
+          "## Constraints\nShared constraint detail.",
+          [
+            "## Task Map",
+            "",
+            "| ID | Title | Outcome | Prerequisites | Criteria |",
+            "| --- | --- | --- | --- | --- |",
+            "| T1 | First | First works | none | SC1 |",
+            "| T2 | Second | Second works | T1 | SC2 |",
+            "| T4 | Fourth | Fourth works | T2 | SC4 |",
+          ].join("\n"),
+        ].join("\n\n")
+      );
+
+      for (const omitted of ["| T3 |", "Private background detail."]) {
+        assert.ok(!brief.includes(omitted), omitted);
+      }
     } finally {
       f.cleanup();
     }
@@ -2805,10 +2884,18 @@ const runVerifierValues = async (f: Fixture, payload: unknown) => {
   };
 };
 
-const runVerifierBrief = async (
-  f: Fixture,
-  extra: Record<string, string> = {}
-) =>
+/** The verifier values a case overrides; `testEdits` stays `unknown` so a case can pass a non-boolean. */
+interface VerifierExtra {
+  assignmentPath?: string;
+  base?: string;
+  checkoutPath?: string;
+  cycle?: string;
+  focus?: string;
+  specPath?: string;
+  testEdits?: unknown;
+}
+
+const runVerifierBrief = async (f: Fixture, extra: VerifierExtra = {}) =>
   await runVerifierValues(f, {
     checkoutPath: "checkout",
     base: "base",
@@ -3214,6 +3301,7 @@ test("brief record: the cycle value renders the cycle directory, the claims path
       assert.ok(brief.includes(kept), kept);
     }
 
+    // NOTE: the ceiling rose from 5149 to 5268: the `testEdits` blocks (no-test-edits sentence) and the `dispatch-rules` block are new behaviour with no duplicate to cut.
     assert.ok(
       fs.statSync(
         path.join(
@@ -3222,7 +3310,7 @@ test("brief record: the cycle value renders the cycle directory, the claims path
           "templates",
           "verifier-brief.md"
         )
-      ).size <= 5149
+      ).size <= 5268
     );
   } finally {
     f.cleanup();
@@ -3497,17 +3585,16 @@ const laneSkill = (f: Fixture, config: unknown) => {
 
   fs.mkdirSync(templates, { recursive: true });
 
-  for (const name of ["verifier-brief.md", "quality-bar.md"]) {
-    fs.copyFileSync(
-      path.join(source, "references", "templates", name),
-      path.join(templates, name)
-    );
-  }
+  fs.copyFileSync(
+    path.join(source, "references", "templates", "verifier-brief.md"),
+    path.join(templates, "verifier-brief.md")
+  );
 
   fs.copyFileSync(
     path.join(source, "references", "spec-stage.md"),
     path.join(skill, "references", "spec-stage.md")
   );
+  copyDispatchRulesSources(skill, source);
 
   const configFile = path.join(skill, "config.jsonc");
 
@@ -3527,7 +3614,7 @@ const laneSkill = (f: Fixture, config: unknown) => {
 const runLanes = async (
   f: Fixture,
   lanes: unknown,
-  extra: Record<string, string> = {},
+  extra: VerifierExtra = {},
   config: unknown = LANE_CONFIG
 ) => {
   laneSkill(f, config);
@@ -3546,6 +3633,7 @@ const runLanes = async (
   const run = await runVerifierBrief(f, {
     cycle: "3",
     focus: "Cycle 7, checks passed, test edits permitted.",
+    testEdits: true,
     assignmentPath: LANE_ASSIGNMENT,
     ...extra,
   });
@@ -3566,6 +3654,16 @@ const focusOf = (brief: string) =>
     brief.indexOf("Focus: ") + "Focus: ".length,
     brief.indexOf(". Assignment: ")
   );
+
+const EDIT_SCOPE =
+  // NOTE: parity: verifier-brief.md states this test write scope, and the brief keeps it only for a slot whose `testEdits` is true.
+  "gap-filling tests in dedicated test files that test cleanup may edit";
+
+const NO_EDITS =
+  // NOTE: parity: verifier-brief.md states this rule, and the brief keeps it only for a slot without `testEdits`.
+  "Edit no tests; this overrides any focus text.";
+
+const TESTING_BAR = "Apply the embedded testing bar";
 
 const STOP_RULE = (number: number) =>
   `Before a claim binds or changes a mutable resource that entry ${number} does not list in resources, stop that claim, grade it not proved and report a concern.`;
@@ -3715,7 +3813,7 @@ test("verifier lanes: three lanes render three briefs in their own directories w
         `${laneDir}/report.txt`,
         `${laneDir}/claims.json`,
         `Store artifacts in \`${laneDir}/\`.`,
-        `evidence under \`${laneDir}\` and, only with`,
+        `evidence under \`${laneDir}\``,
         `"evidence":["verification/3/lane-${number}/a.json"]`,
         `\`<k>\` counting from ${number}01 within the cycle`,
       ]) {
@@ -3741,17 +3839,24 @@ test("verifier lanes: three lanes render three briefs in their own directories w
       const focus = focusOf(brief);
       assert.equal(brief.split(focus).length, 2, "focus appears once");
       assert.equal(focus.includes("`"), false);
-      assert.ok(focus.startsWith("Cycle 7, checks passed. Lane "), focus);
-      const phrase = number === 2 ? "test edits permitted" : "no test edits";
+      assert.ok(
+        focus.startsWith("Cycle 7, checks passed, test edits permitted. Lane "),
+        focus
+      );
 
       assert.ok(
         focus.includes(
-          `Lane ${number} of 3: grade only the claims of entry ${number} of lanes in the assignment; ${phrase}.`
+          `Lane ${number} of 3: grade only the claims of entry ${number} of lanes in the assignment. `
         ),
         focus
       );
       assert.ok(focus.endsWith(STOP_RULE(number)), focus);
-      assert.equal(focus.includes("test edits permitted"), number === 2, focus);
+
+      // Only lane 2 sets `testEdits`, so only its brief carries the test scope.
+      assert.equal(brief.includes(EDIT_SCOPE), number === 2, `${number}`);
+      assert.equal(brief.includes(NO_EDITS), number !== 2, `${number}`);
+      assert.equal(brief.includes(TESTING_BAR), number === 2, `${number}`);
+      assert.equal(brief.includes("**testing**"), number === 2, `${number}`);
     }
 
     assert.deepEqual(
@@ -3768,7 +3873,47 @@ test("verifier lanes: three lanes render three briefs in their own directories w
   }
 });
 
-test("verifier lanes: test edits need a permitting call focus and an unknown lane runs alone with its own focus rule", async () => {
+test("verifier lanes: a lane gets test scope only when the call and the lane both set testEdits", async () => {
+  const lanes = [
+    { claims: ["A1"], resources: [], testEdits: true },
+    { claims: ["A2"], resources: [] },
+    { claims: ["A3"], resources: [], testEdits: false },
+  ];
+
+  // The call value is a ceiling, and the focus text never grants test scope.
+  for (const [call, expected] of [
+    [true, [true, false, false]],
+    [false, [false, false, false]],
+    [undefined, [false, false, false]],
+  ] as const) {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, lanes: value } = await runLanes(f, lanes, {
+        testEdits: call,
+      });
+
+      assert.equal(exit, 0);
+
+      const scopes = defined(defined(value).lanes).map((entry) => {
+        const brief = briefText(entry.briefPath);
+        const edits = brief.includes(EDIT_SCOPE);
+        assert.equal(brief.includes(NO_EDITS), !edits);
+        assert.equal(brief.includes(TESTING_BAR), edits);
+        assert.equal(brief.includes("**testing**"), edits);
+
+        return edits;
+      });
+
+      assert.deepEqual(scopes, expected, `call testEdits ${String(call)}`);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("verifier lanes: an unknown lane runs alone with its own focus rule", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3790,7 +3935,10 @@ test("verifier lanes: test edits need a permitting call focus and an unknown lan
       focusOf(briefText(entry.briefPath))
     );
 
-    assert.ok(defined(first).includes("; no test edits."), first);
+    assert.ok(
+      defined(first).startsWith("Cycle 3, checks passed. Lane 1 of 3"),
+      first
+    );
     assert.ok(defined(second).endsWith(UNKNOWN_RULE), second);
     assert.equal(defined(second).includes("stop that claim"), false);
   } finally {
@@ -4445,6 +4593,106 @@ test("brief value refusals name the accepted form", async () => {
     assert.equal(absentFocus.exit, 1);
     assert.match(absentFocus.out.summary, /^Missing value focus/u);
     assert.match(absentFocus.out.summary, /focus is one string/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief verifier refuses a non-boolean testEdits before any write", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    for (const testEdits of ["true", "false", "", 1, 0, null, ["true"]]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const { exit, out } = await runVerifierBrief(f, { testEdits });
+
+      assert.equal(exit, 1, JSON.stringify(testEdits));
+      assert.equal(out.reason, "invalid-input");
+      assert.match(out.summary, /^Malformed value testEdits/u);
+      assert.match(out.summary, /boolean/u);
+      assertNothingWritten(f);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief verifier carries test scope only for testEdits true, whatever the focus text says", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("spec.md", assignmentSpec(1));
+
+    let cycle = 0;
+
+    const render = async (
+      extra: VerifierExtra,
+      focus: string
+    ): Promise<string> => {
+      cycle += 1;
+
+      const run = await runVerifierBrief(f, {
+        specPath: spec,
+        cycle: String(cycle),
+        focus,
+        ...extra,
+      });
+
+      assert.equal(run.exit, 0, run.out.summary);
+
+      return briefText(defined(run.value).briefPath);
+    };
+
+    for (const focus of [
+      "Re-check the proof. No test edits.",
+      "Re-check the proof. Test edits permitted.",
+      "Re-check the proof.",
+    ]) {
+      for (const extra of [{}, { testEdits: false }]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const brief = await render(extra, focus);
+        const label = `${focus} ${JSON.stringify(extra)}`;
+
+        assert.ok(brief.includes(NO_EDITS), label);
+        assert.equal(brief.includes(EDIT_SCOPE), false, label);
+        assert.equal(brief.includes(TESTING_BAR), false, label);
+        assert.equal(brief.includes("**testing**"), false, label);
+        assert.ok(brief.includes("**correctness**"), label);
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const allowed = await render({ testEdits: true }, focus);
+      assert.ok(allowed.includes(EDIT_SCOPE), focus);
+      assert.ok(allowed.includes(TESTING_BAR), focus);
+      assert.ok(allowed.includes("**testing**"), focus);
+      assert.equal(allowed.includes(NO_EDITS), false, focus);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief verifier embeds the Windows shell block by injected OS", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("spec.md", assignmentSpec(1));
+
+    const read = async (hostOs: NodeJS.Platform, cycle: string) => {
+      f.deps.hostOs = hostOs;
+      const run = await runVerifierBrief(f, { specPath: spec, cycle });
+      assert.equal(run.exit, 0, run.out.summary);
+
+      return briefText(defined(run.value).briefPath);
+    };
+
+    const windows = await read("win32", "1");
+    const linux = await read("linux", "2");
+
+    assert.match(windows, /\$OutputEncoding = \[Text\.Encoding\]::UTF8/u);
+    assert.doesNotMatch(linux, /OutputEncoding/u);
+    assert.doesNotMatch(windows, /\{\{|retro\.json/u);
+    assert.doesNotMatch(linux, /\{\{/u);
   } finally {
     f.cleanup();
   }

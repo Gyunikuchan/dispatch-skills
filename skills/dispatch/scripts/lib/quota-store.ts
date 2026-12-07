@@ -33,6 +33,12 @@ interface QuotaState {
 
 const WARNING = "Quota state unavailable; use the normal platform cascade.";
 
+const REPROBE_WARNING =
+  "Quota reprobe not applied; kept the prior generation after repeated file-sharing refusals.";
+
+// NOTE: the codes renameRetrying treats as transient (private to lib/node-fs-ext.ts); the fallback read refuses the same way.
+const TRANSIENT_REPLACE = new Set(["EPERM", "EACCES", "EBUSY"]);
+
 const samePath = (a: string, b: string) =>
   process.platform === "win32"
     ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
@@ -343,7 +349,10 @@ export const publishQuotaFailure = (
 };
 
 /** Reset one exact key; concurrent replacements retain the last complete generation. */
-export const reprobeQuota = (options: QuotaStoreOptions, key: QuotaKey) => {
+export const reprobeQuota = (
+  options: QuotaStoreOptions,
+  key: QuotaKey
+): QuotaGeneration & { warning?: string } => {
   const dir = directory(options, key);
   const file = path.join(dir, "generation.json");
 
@@ -363,31 +372,54 @@ export const reprobeQuota = (options: QuotaStoreOptions, key: QuotaKey) => {
     generation: crypto.randomUUID(),
   };
 
-  try {
-    nodeLinkFs.writeAtomic(file, JSON.stringify(generation));
-  } catch (error) {
-    // NOTE: Windows can refuse an overlapping rename; a completed concurrent reset satisfies this reprobe.
-    if (
-      process.platform === "win32" &&
-      ["EPERM", "EACCES"].includes(String(nodeErrorCode(error)))
-    ) {
-      const current = readRecord(file, 8192);
+  /* oxlint-disable anti-slop/no-known-value-widening -- previous is parsed JSON of the same generation schema; the unknown shape guard is intentional. */
+  const prior = validGeneration(previous, key) ? previous : null;
 
-      /* oxlint-disable anti-slop/no-known-value-widening -- previous is parsed JSON of the same generation schema; the unknown shape guard is intentional. */
-      if (
-        validGeneration(current, key) &&
-        (!validGeneration(previous, key) ||
-          current.generation !== previous.generation)
-      ) {
-        return current;
-      }
-      /* oxlint-enable anti-slop/no-known-value-widening */
+  // NOTE: Windows can refuse an overlapping rename; a completed concurrent reset satisfies this reprobe.
+  const concurrent = () => {
+    let current: JsonValue | null;
+
+    try {
+      current = readRecord(file, 8192);
+    } catch {
+      return null;
     }
 
-    throw error;
-  }
+    return validGeneration(current, key) &&
+      (prior === null || current.generation !== prior.generation)
+      ? current
+      : null;
+  };
+  /* oxlint-enable anti-slop/no-known-value-widening */
 
-  return generation;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      nodeLinkFs.writeAtomic(file, JSON.stringify(generation));
+
+      return generation;
+    } catch (error) {
+      if (
+        process.platform !== "win32" ||
+        !TRANSIENT_REPLACE.has(String(nodeErrorCode(error)))
+      ) {
+        throw error;
+      }
+
+      const won = concurrent();
+
+      if (won !== null) {
+        return won;
+      }
+
+      if (attempt >= 1) {
+        // The prior generation stays on disk; a missing marker is recreated fresh on the next read, so nothing old revives.
+        return {
+          ...(prior ?? generation),
+          warning: REPROBE_WARNING,
+        };
+      }
+    }
+  }
 };
 
 // SECTION: Empty-output breaker

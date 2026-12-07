@@ -178,3 +178,67 @@ test("a file that selects no tests is reported and fails", async () => {
     "✖ Selected no tests: tests/unit/core/empty.test.ts\n",
   ]);
 });
+
+test("a failure with no message or stack prints its failure type, cause text and code", async () => {
+  const { out, code } = await report([
+    {
+      type: "test:fail",
+      data: {
+        name: "file-level",
+        file: file("tests/unit/core/a.test.ts"),
+        nesting: 0,
+        details: {
+          duration_ms: 1,
+          error: {
+            failureType: "cancelledByParent",
+            cause: "test did not finish before its parent and was cancelled",
+            code: "ERR_TEST_FAILURE",
+          },
+        },
+      },
+    },
+  ]);
+
+  assert.equal(code, 1);
+  assert.match(
+    out,
+    /✖ file-level\n {2}Location: tests\/unit\/core\/a\.test\.ts\n {2}Failure: cancelledByParent \(ERR_TEST_FAILURE\): test did not finish before its parent and was cancelled\n/u
+  );
+});
+
+test("a failure with only a failure type and a numeric code prints both", async () => {
+  const { out } = await report([
+    {
+      type: "test:fail",
+      data: {
+        name: "bare",
+        nesting: 0,
+        details: { error: { failureType: "testCodeFailure", code: 1 } },
+      },
+    },
+  ]);
+
+  assert.match(out, /✖ bare\n {2}Failure: testCodeFailure \(1\)\n/u);
+});
+
+test("a failure with a message keeps its message and omits the fallback line", async () => {
+  const { out } = await report([
+    {
+      type: "test:fail",
+      data: {
+        name: "msg",
+        nesting: 0,
+        details: {
+          error: {
+            message: "boom",
+            failureType: "testCodeFailure",
+            code: "ERR_TEST_FAILURE",
+          },
+        },
+      },
+    },
+  ]);
+
+  assert.match(out, /✖ msg\n {2}Error: boom\n/u);
+  assert.doesNotMatch(out, /Failure:/u);
+});

@@ -549,7 +549,11 @@ describe("toolkit session flow", () => {
 
       fs.writeFileSync(
         path.join(f.root, "work.plan.md"),
-        planSource.replace("# Work", "# Work\nClarified.")
+        // NOTE: the writer brief carries a plan slice, so the clarification sits in the task scope, not the plan summary.
+        planSource.replace(
+          "implements behavior.",
+          "implements behavior. Clarified."
+        )
       );
 
       const after = currentHashes(

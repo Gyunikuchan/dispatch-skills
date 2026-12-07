@@ -452,6 +452,10 @@ test("templates: every kept template exists and none are extra", () => {
 const EXPLORER_MARKER =
   /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope)\s*-->\s*$/u;
 
+// Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules; each marker may sit inside a line.
+const VERIFIER_MARKER =
+  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules)\s*-->/gu;
+
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
 
@@ -510,6 +514,10 @@ test("templates: kept templates hold only audience, selector and role comment ma
       text = stripped;
     }
 
+    if (name === "verifier-brief.md") {
+      text = text.replaceAll(VERIFIER_MARKER, "");
+    }
+
     if (name === "dispatch-rules.md") {
       text = text
         .split("\n")
@@ -526,6 +534,7 @@ const DISPATCH_RULES_ROLES = new Set([
   "child-orchestrator",
   "writer",
   "explorer",
+  "verifier",
 ]);
 
 /** Problems in one file's role blocks: unpaired or nested markers, unknown roles, and text outside a block. */

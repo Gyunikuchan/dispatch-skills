@@ -340,7 +340,12 @@ const SHARED_FAMILIES = [
 /** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a tag edit that moves one throws. */
 const REQUIRED_RULES_BY_CONSUMER = {
   code: [...SHARED_FAMILIES, "spec", "testing"],
-  writer: [...SHARED_FAMILIES, "spec", "testing"],
+  // NOTE: a writer owns no runtime surface; review slices hold operability.
+  writer: [
+    ...SHARED_FAMILIES.filter((family) => family !== "operability"),
+    "spec",
+    "testing",
+  ],
   plan: [
     ...SHARED_FAMILIES,
     "spec",
@@ -433,12 +438,13 @@ const rotateLines = (
   return lines.join("\n");
 };
 
-/** Joined bodies of the consumer's selected quality sections. */
+/** Joined bodies of the consumer's selected quality sections; a verifier with `testEdits: false` keeps the shared slice only. */
 export const qualityCriteria = (
   markdown: string,
   consumer: QualityConsumer,
   rotation: number,
-  specStageMarkdown: string
+  specStageMarkdown: string,
+  options: { testEdits?: boolean } = {}
 ) => {
   if (!Object.hasOwn(qualitySections, consumer)) {
     throw new Error(`Unknown quality consumer: ${consumer}`);
@@ -447,7 +453,9 @@ export const qualityCriteria = (
   const { sections } = parseKindBlock(markdown);
   const layers = extractDocumentLayers(specStageMarkdown);
 
-  const rendered = qualitySections[consumer]
+  const readOnly = consumer === "verifier" && options.testEdits === false;
+
+  const rendered = (readOnly ? ["shared"] : qualitySections[consumer])
     .map((section) => {
       const raw = sections.get(section);
 
@@ -491,7 +499,9 @@ export const qualityCriteria = (
     (match) => match[1] ?? ""
   );
 
-  const expected = REQUIRED_RULES_BY_CONSUMER[consumer];
+  const expected: readonly string[] = readOnly
+    ? ["correctness"]
+    : REQUIRED_RULES_BY_CONSUMER[consumer];
 
   if (
     [...families].toSorted().join(",") !== [...expected].toSorted().join(",")

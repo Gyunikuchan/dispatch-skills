@@ -20,6 +20,7 @@ import {
   DEFAULT_RESEARCH_REPLY_LIMIT,
 } from "./domain/context.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
+import { writerPlanContext } from "./domain/plan-parse.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { qualityCriteria } from "./domain/prompt.ts";
 import type { QualityConsumer } from "./domain/prompt.ts";
@@ -420,7 +421,11 @@ export const nextBriefPath = (directory: string, base: string) => {
   return path.join(directory, `${base}-${index}.md`);
 };
 
-const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
+const briefQuality = (
+  skillRoot: string,
+  consumer: QualityConsumer,
+  options?: { testEdits?: boolean }
+) => {
   const bar = fs.readFileSync(
     path.join(skillRoot, "references", "templates", "quality-bar.md"),
     "utf-8"
@@ -431,7 +436,7 @@ const briefQuality = (skillRoot: string, consumer: QualityConsumer) => {
     "utf-8"
   );
 
-  return qualityCriteria(bar, consumer, 0, specStage);
+  return qualityCriteria(bar, consumer, 0, specStage, options);
 };
 
 const prepareBriefDirectory = (session: string) => {
@@ -486,10 +491,21 @@ const valueForm = (key: string) => {
     return "a non-blank string or a non-empty array of non-blank strings is required";
   }
 
+  if (key === "testEdits") {
+    return "a boolean (true or false) is required";
+  }
+
   return key === "focus"
     ? "a non-blank string is required; focus is one string"
     : "a non-blank string is required";
 };
+
+const malformed = (key: string) =>
+  new ToolError(
+    1,
+    "invalid-input",
+    `Malformed value ${key}; ${valueForm(key)}`
+  );
 
 /** Validates a parsed brief values object; an unknown, missing or blank value refuses before anything is written. */
 const validateValues = <
@@ -520,7 +536,7 @@ const validateValues = <
     }
   }
 
-  const out: Record<string, string> = {};
+  const out: Record<string, string | boolean> = {};
 
   for (const key of [...required, ...optional]) {
     const value = parsed[key];
@@ -538,7 +554,14 @@ const validateValues = <
       continue;
     }
 
-    if (
+    if (key === "testEdits") {
+      // NOTE: a string such as "false" is truthy to a careless caller; only a JSON boolean grants or denies test scope.
+      if (typeof value !== "boolean") {
+        throw malformed(key);
+      }
+
+      out[key] = value;
+    } else if (
       (key === "questions" || key === "incrementFacts") &&
       Array.isArray(value)
     ) {
@@ -546,11 +569,7 @@ const validateValues = <
         value.length === 0 ||
         !value.every((q) => typeof q === "string" && q.trim() !== "")
       ) {
-        throw new ToolError(
-          1,
-          "invalid-input",
-          `Malformed value ${key}; ${valueForm(key)}`
-        );
+        throw malformed(key);
       }
 
       // oxlint-disable-next-line typescript/no-base-to-string -- array elements are runtime-validated strings; join renders their text.
@@ -558,11 +577,7 @@ const validateValues = <
     } else if (typeof value === "string" && value.trim()) {
       out[key] = value;
     } else {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `Malformed value ${key}; ${valueForm(key)}`
-      );
+      throw malformed(key);
     }
   }
 
@@ -570,8 +585,9 @@ const validateValues = <
   const isComplete = (
     values: typeof out
   ): values is typeof out &
-    Record<Req, string> &
-    Partial<Record<Opt, string>> => required.every((key) => key in values);
+    Record<Req, string> & {
+      [K in Opt]?: K extends "testEdits" ? boolean : string;
+    } => required.every((key) => key in values);
 
   if (!isComplete(out)) {
     throw new ToolError(1, "invalid-input", "Missing value");
@@ -699,7 +715,7 @@ export const renderBrief = async (ctx: HandlerContext) => {
             textValue(bind.data["design"])
           )}\` (governed hash ${snapshot.hashes.design}).`
         : "",
-    shared: parsed.plan.sharedContext,
+    shared: writerPlanContext(parsed.plan, selected.task.id),
     section,
     criteria,
     quality,
@@ -1106,7 +1122,7 @@ const VERIFIER_VALUES = [
   "focus",
 ] as const;
 
-const VERIFIER_OPTIONAL_VALUES = ["assignmentPath"] as const;
+const VERIFIER_OPTIONAL_VALUES = ["assignmentPath", "testEdits"] as const;
 
 // SECTION: Assignment file warnings
 
@@ -1253,7 +1269,11 @@ const refuseAssignment = (assignmentPath: string): never => {
 };
 
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
-  const { assignmentPath, ...values } = validateValues(
+  const {
+    assignmentPath,
+    testEdits = false,
+    ...values
+  } = validateValues(
     readJsonPayload(ctx, {
       positional: "values",
       inlineFlag: "json",
@@ -1294,6 +1314,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
             cycleRel,
             idBase: "1",
             focus: values.focus,
+            testEdits,
           },
         ]
       : lanes.map((lane, index) => {
@@ -1306,6 +1327,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
             cycleRel: `${cycleRel}/lane-${number}`,
             idBase: `${number}01`,
             focus: laneFocus(values.focus, number, lanes.length, lane),
+            // NOTE: the call value is a ceiling; a lane edits tests only when the call and the lane both allow it.
+            testEdits: testEdits && lane.testEdits,
           };
         });
 
@@ -1314,10 +1337,22 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     "utf-8"
   );
 
-  const quality = briefQuality(ctx.deps.skillRoot, "verifier");
+  const dispatchRules = dispatchRulesFor(ctx, "verifier", resolved);
 
   const texts = briefSlots.map((slot) => {
-    const text = fillSlots("verifier", template, {
+    const withRules = selectBlock(
+      template,
+      "dispatch-rules",
+      dispatchRules !== ""
+    );
+
+    const scoped = selectBlock(
+      selectBlock(withRules, "testEdits", slot.testEdits),
+      "no-testEdits",
+      !slot.testEdits
+    );
+
+    const text = fillSlots("verifier", scoped, {
       ...values,
       focus: slot.focus,
       assignment:
@@ -1330,7 +1365,10 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
       idBase: slot.idBase,
       // Session-relative like `evidence` and `claims.json` paths; the check run stores its evidence here.
       checkEvidenceDir: ".state/evidence",
-      quality,
+      dispatchRules,
+      quality: briefQuality(ctx.deps.skillRoot, "verifier", {
+        testEdits: slot.testEdits,
+      }),
     });
 
     assertFilled("verifier", text);

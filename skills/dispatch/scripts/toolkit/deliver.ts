@@ -18,6 +18,7 @@ import {
 import { admission } from "./findings.ts";
 import {
   git,
+  gitFault,
   gitOk,
   gitRaw,
   gitPaths,
@@ -1957,8 +1958,7 @@ export const cleanup = async (ctx: HandlerContext) => {
           let snapshot = observed[relative].head;
 
           if (writer) {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            const preserved = await git(ctx.deps, root, [
+            const preservedArgs = [
               "rev-parse",
               "--verify",
               "--quiet",
@@ -1967,7 +1967,10 @@ export const cleanup = async (ctx: HandlerContext) => {
                 textValue(writer.record.data["task"]),
                 writer.launch
               ),
-            ]);
+            ];
+
+            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+            const preserved = await git(ctx.deps, root, preservedArgs);
 
             if (writer.finished) {
               snapshot = textValue(writer.finished.data["candidate"]);
@@ -1976,13 +1979,7 @@ export const cleanup = async (ctx: HandlerContext) => {
             } else if (preserved.exit === 1) {
               snapshot = textValue(launchBase(writer.record)["commit"]);
             } else {
-              throw new ToolError(
-                2,
-                "fault",
-                preserved.stderr ||
-                  preserved.stdout ||
-                  `Git exited ${preserved.exit}`
-              );
+              throw gitFault(preservedArgs, root, preserved);
             }
           }
 

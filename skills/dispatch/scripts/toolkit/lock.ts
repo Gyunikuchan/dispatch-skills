@@ -20,7 +20,15 @@ export interface LockDeps {
   isAlive: (pid: number) => boolean;
 }
 
-const read = (file: string) => {
+// NOTE: Windows refuses a read or exclusive create while another process unlinks or briefly holds the file (EPERM/EACCES/EBUSY),
+// so the contender polls again instead of faulting. The codes mirror TRANSIENT_RENAME in lib/node-fs-ext.ts, which keeps its set private.
+const TRANSIENT_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+const transient = (error: unknown) =>
+  process.platform === "win32" &&
+  TRANSIENT_CODES.has(String(nodeErrorCode(error)));
+
+const readExact = (file: string) => {
   try {
     return fs.readFileSync(file, "utf-8");
   } catch (error) {
@@ -29,6 +37,44 @@ const read = (file: string) => {
     }
 
     throw error;
+  }
+};
+
+/** A transient refusal reads as not-yet-readable (`null`) so the wait loop polls again. */
+const read = (file: string) => {
+  try {
+    return readExact(file);
+  } catch (error) {
+    if (transient(error)) {
+      return null;
+    }
+
+    throw error;
+  }
+};
+
+/** Removes `file` when it holds `bytes`; a transient refusal retries within `waitMs` so a lock is never stranded. */
+const release = async (
+  file: string,
+  bytes: string,
+  deps: LockDeps,
+  waitMs: number
+) => {
+  for (let waited = 0; ; waited += 100) {
+    try {
+      if (readExact(file) === bytes) {
+        fs.unlinkSync(file);
+      }
+
+      return;
+    } catch (error) {
+      if (!transient(error) || waited >= waitMs) {
+        throw error;
+      }
+    }
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- retries are sequential by design.
+    await deps.sleep(100);
   }
 };
 
@@ -58,7 +104,7 @@ const create = (file: string, bytes: string) => {
 
     return true;
   } catch (error) {
-    if (nodeErrorCode(error) === "EEXIST") {
+    if (nodeErrorCode(error) === "EEXIST" || transient(error)) {
       return false;
     }
 
@@ -145,9 +191,8 @@ export const withLockFile = async <T>(
             }
           }
         } finally {
-          if (read(slot.file) === ours) {
-            fs.unlinkSync(slot.file);
-          }
+          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+          await release(slot.file, ours, deps, waitMs);
         }
       }
     }
@@ -175,8 +220,6 @@ export const withLockFile = async <T>(
   try {
     return await fn(broken);
   } finally {
-    if (read(lock) === ours) {
-      fs.unlinkSync(lock);
-    }
+    await release(lock, ours, deps, waitMs);
   }
 };

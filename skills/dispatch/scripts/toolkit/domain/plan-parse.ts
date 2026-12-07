@@ -323,30 +323,63 @@ export const parsePlan = (
   };
 };
 
-/** Index of the first line after the Task Map, or of the first later-ordered section when the plan has no Task Map. */
-const sharedContextEnd = (lines: readonly StructuralLine[]) => {
-  const [map] = sectionRanges(lines, TASK_MAP_HEADING);
+// NOTE: Background, Key Decisions & Context, Open Questions and Out of Scope stay out: they hold rationale for planners, not rules for writers.
+const SHARED_CONTEXT_HEADINGS = [
+  "## At a Glance",
+  "## Key Interfaces & Data",
+  "## Constraints",
+];
 
-  if (map) {
-    return map.end;
-  }
+/** Shared writer context: the sections that bind every task, as authored (heading through the last non-blank line). */
+const sharedPlanContext = (text: string) => {
+  const lines = structuralLines(text);
 
-  const later = new Set<string>(
-    PLAN_SECTION_ORDER.slice(PLAN_SECTION_ORDER.indexOf(TASK_MAP_HEADING) + 1)
-  );
-
-  const next = lines.findIndex((entry) => later.has(entry.text.trimEnd()));
-
-  return next === -1 ? lines.length : next;
+  return SHARED_CONTEXT_HEADINGS.flatMap((heading) =>
+    sectionRanges(lines, heading).slice(0, 1)
+  )
+    .toSorted((left, right) => left.start - right.start)
+    .map(({ start, end }) =>
+      lines
+        .slice(start, end)
+        .map((entry) => entry.original)
+        .join("\n")
+        .trimEnd()
+    )
+    .join("\n\n");
 };
 
-/** Shared writer context preserves the authored map bytes used by the governed hash. */
-const sharedPlanContext = (text: string) =>
-  text
-    .split(/\r?\n/u)
-    .slice(0, sharedContextEnd(structuralLines(text)))
-    .join("\n")
-    .replace(/\s+$/u, "\n");
+/** Shared context plus the authored Task Map header and the rows of task `id`, its direct prerequisites and its direct dependents, in authored order. */
+export const writerPlanContext = (plan: ParsedPlan, id: string) => {
+  const lines = structuralLines(plan.governedText);
+  // A parsed plan has exactly one Task Map; `parseTaskMap` refuses any other count.
+  const map = defined(sectionRanges(lines, TASK_MAP_HEADING)[0]);
+
+  const near = new Set([
+    id,
+    ...(plan.tasks.find((task) => task.id === id)?.prerequisites ?? []),
+    ...plan.tasks
+      .filter((task) => task.prerequisites.includes(id))
+      .map((task) => task.id),
+  ]);
+
+  const entries = lines
+    .slice(map.start + 1, map.end)
+    .filter((entry) => entry.text.trim());
+
+  const rows = entries.slice(2).filter((entry) => {
+    const cell = splitTaskMapRow(entry.text)?.[0] ?? "";
+
+    return near.has(cell.replaceAll(/^`|`$/gu, "").trim().toUpperCase());
+  });
+
+  const table = [...entries.slice(0, 2), ...rows].map(
+    (entry) => entry.original
+  );
+
+  return [plan.sharedContext, [TASK_MAP_HEADING, "", ...table].join("\n")]
+    .filter(Boolean)
+    .join("\n\n");
+};
 
 const bullets = (lines: readonly StructuralLine[], heading: string) => {
   const [range] = sectionRanges(lines, heading);
