@@ -12,6 +12,7 @@ import type { Fold, Hashes } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { checks, loadPlan, taskCriteria, taskSection } from "./plan-view.ts";
+import type { LedgerRecord } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
 
 export const HINT_MAX_BYTES = 240;
@@ -29,7 +30,6 @@ const EXCLUDED_ACTIONS = new Set([
   "delegate run",
   "diagnostics render",
   "worktree cleanup",
-  "review run",
 ]);
 
 export const isHintExcludedAction = (action: string) =>
@@ -86,6 +86,67 @@ const hasOpenEscalation = (fold: Fold) => {
 const renderReview = (targetArg: string) =>
   `Run review — help review run — review run ${targetArg} --session <session> --host <platform> [--pins <pins>]`;
 
+// A path that is unsafe or overflows the hint bound renders as its placeholder.
+const boundedHint = (
+  render: (target: string) => string,
+  target: string,
+  placeholder: string
+) => {
+  const candidateHint = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/u.test(target)
+    ? render(target)
+    : undefined;
+
+  return candidateHint !== undefined &&
+    Buffer.byteLength(candidateHint, "utf-8") <= HINT_MAX_BYTES
+    ? candidateHint
+    : formatHint(render(placeholder));
+};
+
+const bindHolds = (bind: LedgerRecord, key: string) => {
+  const value = bind.data?.[key];
+
+  return typeof value === "string" && value !== "";
+};
+
+// Review rows: a completed round names its rulings file or its clean next step.
+const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
+  if (!isRecord(value) || value["skipped"] === true) {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+    return undefined;
+  }
+
+  const { findingsCount, rulingsFile, stepBackDue } = value;
+  const stepBack = stepBackDue === true;
+
+  if (stepBack || Number(findingsCount) > 0) {
+    return typeof rulingsFile === "string"
+      ? boundedHint(
+          (file) =>
+            stepBack
+              ? `Record step-back — help ruling — fill every ruling and the step-back ruling, then ledger append ${file} --session <session>`
+              : `Adjudicate findings — help ruling — fill every ruling, then ledger append ${file} --session <session>`,
+          rulingsFile,
+          "<rulingsFile>"
+        )
+      : // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+        undefined;
+  }
+
+  if (findingsCount !== 0) {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+    return undefined;
+  }
+
+  if (bindHolds(bind, "plan")) {
+    return "Review clean — help status show — status show --resume --session <session>";
+  }
+
+  return bindHolds(bind, "design")
+    ? "Review clean — help approval — present the design for user approval"
+    : // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+      undefined;
+};
+
 /** Derives a bounded one-line advisory next-step hint from the post-write fold and current hashes. */
 // oxlint-disable-next-line eslint/complexity -- hint branches per gate outcome, escalation presence, and bind state.
 export const stepHint = ({
@@ -134,6 +195,11 @@ export const stepHint = ({
     return undefined;
   }
 
+  // Review rows precede the bind-review and task rows; no row means no hint.
+  if (action === "review run") {
+    return reviewRunHint(result.value, bind);
+  }
+
   // Row 7: freshly appended non-deduped plan/design bind after level selection, with no subsequent approval or ruling.
   const last = fold.records.at(-1);
   const deduped = isRecord(result.value) && result.value["deduped"] === true;
@@ -157,14 +223,7 @@ export const stepHint = ({
         record.seq > last.seq
     )
   ) {
-    const candidateHint = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/u.test(boundTarget)
-      ? renderReview(boundTarget)
-      : undefined;
-
-    return candidateHint !== undefined &&
-      Buffer.byteLength(candidateHint, "utf-8") <= HINT_MAX_BYTES
-      ? candidateHint
-      : formatHint(renderReview("<artifact>"));
+    return boundedHint(renderReview, boundTarget, "<artifact>");
   }
 
   // Row 8: full gate (approval + non-intent edit chain).

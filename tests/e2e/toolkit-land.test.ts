@@ -37,11 +37,47 @@ const envelopeShape = objectWith({
 });
 
 const landSummary = objectWith({
-  task: isString,
-  launch: isNumber,
-  steps: objectWith({ submit: isString, integrate: isString, check: isString }),
-  commit: isString,
-  checks: objectWith({ passed: isNumber }),
+  tasks: arrayOf(
+    objectWith({
+      task: isString,
+      launch: isNumber,
+      steps: objectWith({ submit: isString, integrate: isString }),
+      commit: isString,
+      redGaps: isNumber,
+    })
+  ),
+  check: isString,
+});
+
+const summaryOf = (envelope: { summary: string }) => {
+  const { tasks, check } = narrow(parseJson(envelope.summary), landSummary);
+
+  return { tasks, check, only: defined(tasks[0]) };
+};
+
+const redGapShape = objectWith({
+  criterion: isString,
+  testsTouched: isBoolean,
+});
+
+const landValue = objectWith({
+  tasks: arrayOf(
+    objectWith({
+      task: isString,
+      launch: isNumber,
+      steps: objectWith({ submit: isString, integrate: isString }),
+      commit: isString,
+      redGaps: arrayOf(redGapShape),
+    })
+  ),
+  check: nullable(
+    objectWith({
+      executed: isNumber,
+      reused: isNumber,
+      failed: arrayOf(isString),
+      checks: arrayOf(objectWith({ criterion: isString })),
+    })
+  ),
 });
 
 // The shared test helper drops `step` and `help`, so this call reads the raw envelope.
@@ -209,16 +245,12 @@ describe("worktree land", () => {
       assert.equal(one.envelope.step, undefined);
       assert.equal(one.envelope.help, undefined);
 
-      const summary = narrow(parseJson(one.envelope.summary), landSummary);
+      const summary = summaryOf(one.envelope).only;
 
-      assert.deepEqual(summary.steps, {
-        submit: "done",
-        integrate: "done",
-        check: "done",
-      });
+      assert.deepEqual(summary.steps, { submit: "done", integrate: "done" });
       assert.equal(summary.task, "T1");
       assert.equal(summary.launch, 1);
-      assert.equal(summary.checks.passed, 1);
+      assert.equal(summaryOf(one.envelope).check, "1 passed");
       assert.equal(
         summary.commit,
         landed.git(["rev-parse", "HEAD"], landed.integration)
@@ -344,10 +376,10 @@ describe("worktree land", () => {
       const resumed = await call(landed, ["worktree", "land", "T1"]);
 
       assert.equal(resumed.exit, 0, JSON.stringify(resumed));
-      assert.deepEqual(
-        narrow(parseJson(resumed.envelope.summary), landSummary).steps,
-        { submit: "skipped", integrate: "skipped", check: "done" }
-      );
+      assert.deepEqual(summaryOf(resumed.envelope).only.steps, {
+        submit: "skipped",
+        integrate: "skipped",
+      });
       assert.equal(rows(landed, "integrate", "done").length, 1);
     } finally {
       landed.cleanup();
@@ -402,18 +434,18 @@ describe("worktree land", () => {
       const afterSubmit = await call(r, ["worktree", "land", "T1"]);
 
       assert.equal(afterSubmit.exit, 0, JSON.stringify(afterSubmit));
-      assert.deepEqual(
-        narrow(parseJson(afterSubmit.envelope.summary), landSummary).steps,
-        { submit: "skipped", integrate: "done", check: "done" }
-      );
+      assert.deepEqual(summaryOf(afterSubmit.envelope).only.steps, {
+        submit: "skipped",
+        integrate: "done",
+      });
 
       const repeat = await call(r, ["worktree", "land", "T1"]);
 
       assert.equal(repeat.exit, 0);
-      assert.deepEqual(
-        narrow(parseJson(repeat.envelope.summary), landSummary).steps,
-        { submit: "skipped", integrate: "skipped", check: "done" }
-      );
+      assert.deepEqual(summaryOf(repeat.envelope).only.steps, {
+        submit: "skipped",
+        integrate: "skipped",
+      });
       assert.equal(rows(r, "integrate", "done").length, 1);
       assert.equal(ledgerEvidence(r).length, 2);
     } finally {
@@ -449,10 +481,10 @@ describe("worktree land", () => {
       const rerun = await call(landed, ["worktree", "land", "T1"]);
 
       assert.equal(rerun.exit, 0, JSON.stringify(rerun));
-      assert.deepEqual(
-        narrow(parseJson(rerun.envelope.summary), landSummary).steps,
-        { submit: "skipped", integrate: "done", check: "done" }
-      );
+      assert.deepEqual(summaryOf(rerun.envelope).only.steps, {
+        submit: "skipped",
+        integrate: "done",
+      });
       assert.equal(landed.git(["rev-parse", "HEAD"], landed.integration), head);
 
       assert.equal(await landStep(twin, submit), 0);
@@ -492,14 +524,13 @@ describe("worktree land", () => {
 
       assert.equal(rerun.exit, 0, JSON.stringify(rerun));
 
-      const summary = narrow(parseJson(rerun.envelope.summary), landSummary);
+      const summary = summaryOf(rerun.envelope);
 
-      assert.deepEqual(summary.steps, {
+      assert.deepEqual(summary.only.steps, {
         submit: "skipped",
         integrate: "skipped",
-        check: "done",
       });
-      assert.equal(summary.checks.passed, 2);
+      assert.equal(summary.check, "2 passed");
       assert.equal(rows(r, "integrate", "done").length, 1);
       assert.deepEqual(
         ledgerEvidence(r)
@@ -579,14 +610,10 @@ describe("worktree land", () => {
 
       assert.equal(second.exit, 0, JSON.stringify(second));
 
-      const summary = narrow(parseJson(second.envelope.summary), landSummary);
+      const summary = summaryOf(second.envelope).only;
 
       assert.equal(summary.launch, 2);
-      assert.deepEqual(summary.steps, {
-        submit: "done",
-        integrate: "done",
-        check: "done",
-      });
+      assert.deepEqual(summary.steps, { submit: "done", integrate: "done" });
       assert.equal(rows(r, "integrate", "done").length, 2);
     } finally {
       r.cleanup();
@@ -637,5 +664,334 @@ describe("worktree land", () => {
     } finally {
       r.cleanup();
     }
+  });
+});
+
+const independentTasks = twoTasks
+  .replace(
+    "### T2 — Other\n#### [MODIFY] src/file.ts",
+    "### T2 — Other\n#### [NEW] src/other.ts"
+  )
+  .replace(
+    "- [SC2] Other works\n  - Changes: src/file.ts",
+    "- [SC2] Other works\n  - Changes: src/other.ts"
+  );
+
+const secondFails = independentTasks.replace(
+  '- [SC2] Other works\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(0)"`',
+  '- [SC2] Other works\n  - Changes: src/other.ts\n  - Check: `node -e "process.exit(1)"`'
+);
+
+const reviewOnly = planSource.replace(
+  "  - Evidence: check",
+  "  - Evidence: review"
+);
+
+const redProof = planSource
+  .replace(
+    "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.",
+    "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n#### [NEW] src/file.test.ts\n- Purpose: proves behavior."
+  )
+  .replace(
+    '  - Changes: src/file.ts\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check',
+    '  - Changes: src/file.ts, src/file.test.ts\n  - Tests: src/file.test.ts\n  - RED: `node -e "process.exit(1)"`\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: red'
+  );
+
+const writeTo = async (
+  r: Repo,
+  task: string,
+  file: string,
+  content: string
+) => {
+  const made = await r.run(["worktree", "create", task]);
+
+  assert.equal(made.exit, 0, JSON.stringify(made));
+
+  const { path: wtPath } = narrow(
+    defined(made.value),
+    objectWith({ path: isString })
+  );
+
+  fs.mkdirSync(path.dirname(path.join(r.session, wtPath, file)), {
+    recursive: true,
+  });
+  fs.writeFileSync(path.join(r.session, wtPath, file), content);
+};
+
+const criteriaOf = (value: Awaited<ReturnType<typeof call>>["value"]) =>
+  narrow(defined(value), landValue).check?.checks.map((row) => row.criterion);
+
+const briefs = (r: Repo) => path.join(r.session, ".state/briefs");
+
+const gapsOf = async (prepare?: (r: Repo) => void, touched = false) => {
+  const r = await toolkitRepo(redProof);
+
+  try {
+    await r.level();
+    await writeTo(r, "T1", "src/file.ts", "proof\n");
+
+    if (touched) {
+      fs.writeFileSync(
+        path.join(r.session, ".state/worktrees/T1-1/src/file.test.ts"),
+        "test\n"
+      );
+    }
+
+    prepare?.(r);
+
+    const landedOnce = await call(r, ["worktree", "land", "T1"]);
+
+    assert.equal(landedOnce.exit, 0, JSON.stringify(landedOnce));
+    assert.equal(landedOnce.envelope.ok, true);
+
+    return defined(narrow(defined(landedOnce.value), landValue).tasks[0])
+      .redGaps;
+  } finally {
+    r.cleanup();
+  }
+};
+
+describe("worktree land across tasks", () => {
+  it("lands comma-separated tasks in order with one check run over their union", async () => {
+    const r = await toolkitRepo(independentTasks);
+
+    try {
+      await r.level();
+      await writeTo(r, "T1", "src/file.ts", "one\n");
+      await writeTo(r, "T2", "src/other.ts", "two\n");
+
+      const both = await call(r, ["worktree", "land", "T1,T2"]);
+
+      assert.equal(both.exit, 0, JSON.stringify(both));
+      assert.equal(both.envelope.ok, true);
+
+      const value = narrow(defined(both.value), landValue);
+
+      assert.deepEqual(
+        value.tasks.map((row) => [row.task, row.launch, row.steps]),
+        [
+          ["T1", 1, { submit: "done", integrate: "done" }],
+          ["T2", 1, { submit: "done", integrate: "done" }],
+        ]
+      );
+      assert.deepEqual(criteriaOf(both.value), ["SC1", "SC2"]);
+      assert.equal(summaryOf(both.envelope).check, "2 passed");
+      assert.deepEqual(
+        summaryOf(both.envelope).tasks.map((row) => row.task),
+        ["T1", "T2"]
+      );
+      assert.equal(
+        defined(value.tasks[1]).commit,
+        r.git(["rev-parse", "HEAD"], r.integration)
+      );
+      assert.deepEqual(
+        rows(r, "integrate", "done").map((row) => row.data["task"]),
+        ["T1", "T2"]
+      );
+      assert.deepEqual(
+        ledgerEvidence(r).map((row) => row.data["criterion"]),
+        ["SC1", "SC2"]
+      );
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("returns a null check when no task owns an automated criterion", async () => {
+    const r = await toolkitRepo(reviewOnly);
+
+    try {
+      await r.level();
+      await write(r);
+
+      const landedOnce = await call(r, ["worktree", "land", "T1"]);
+
+      assert.equal(landedOnce.exit, 0, JSON.stringify(landedOnce));
+      assert.equal(narrow(defined(landedOnce.value), landValue).check, null);
+      assert.equal(
+        summaryOf(landedOnce.envelope).check,
+        "no automated criteria"
+      );
+      assert.equal(ledgerEvidence(r).length, 0);
+      assert.equal(rows(r, "integrate", "done").length, 1);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("skips checks with --no-check and reuses evidence with --reuse", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await r.level();
+      await write(r);
+
+      const unchecked = await call(r, ["worktree", "land", "T1", "--no-check"]);
+
+      assert.equal(unchecked.exit, 0, JSON.stringify(unchecked));
+      assert.equal(narrow(defined(unchecked.value), landValue).check, null);
+      assert.equal(summaryOf(unchecked.envelope).check, "skipped");
+      assert.equal(ledgerEvidence(r).length, 0);
+      assert.equal(rows(r, "integrate", "done").length, 1);
+
+      const checked = await call(r, ["worktree", "land", "T1"]);
+
+      assert.equal(checked.exit, 0, JSON.stringify(checked));
+      assert.equal(ledgerEvidence(r).length, 1);
+
+      const reused = await call(r, ["worktree", "land", "T1", "--reuse"]);
+
+      assert.equal(reused.exit, 0, JSON.stringify(reused));
+
+      const check = defined(narrow(defined(reused.value), landValue).check);
+
+      assert.equal(check.reused, 1);
+      assert.equal(check.executed, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("refuses --no-check with --reuse before any step", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await r.level();
+      await write(r);
+
+      const before = shape(r);
+
+      const both = await call(r, [
+        "worktree",
+        "land",
+        "T1",
+        "--no-check",
+        "--reuse",
+      ]);
+
+      assert.equal(both.exit, 1);
+      assert.equal(both.envelope.reason, "invalid-input");
+      assert.deepEqual(shape(r), before);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("keeps earlier tasks landed when a later task conflicts and resumes on rerun", async () => {
+    const r = await toolkitRepo(twoTasks);
+
+    try {
+      await r.level();
+      await write(r, "T1", "one\n");
+      await write(r, "T2", "two\n");
+
+      const first = await call(r, ["worktree", "land", "T1,T2"]);
+
+      assert.equal(first.exit, 0, JSON.stringify(first));
+      assert.equal(first.envelope.ok, false);
+      assert.equal(first.envelope.reason, "conflict");
+      assert.equal(first.envelope.step, "integrate");
+      assert.match(first.envelope.summary, /\bT2\b/u);
+      assert.deepEqual(
+        rows(r, "integrate", "done").map((row) => row.data["task"]),
+        ["T1"]
+      );
+      assert.equal(ledgerEvidence(r).length, 0);
+
+      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "resolved\n");
+      r.git(["add", "src/file.ts"], r.integration);
+      assert.equal(await exited(r, ["worktree", "continue", "T2"]), 0);
+
+      const resumed = await call(r, ["worktree", "land", "T1,T2"]);
+
+      assert.equal(resumed.exit, 0, JSON.stringify(resumed));
+      assert.deepEqual(
+        narrow(defined(resumed.value), landValue).tasks.map((row) => row.steps),
+        [
+          { submit: "skipped", integrate: "skipped" },
+          { submit: "skipped", integrate: "skipped" },
+        ]
+      );
+      assert.deepEqual(criteriaOf(resumed.value), ["SC1", "SC2"]);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("names the owning task of each failing criterion after the union check", async () => {
+    const r = await toolkitRepo(secondFails);
+
+    try {
+      await r.level();
+      await writeTo(r, "T1", "src/file.ts", "one\n");
+      await writeTo(r, "T2", "src/other.ts", "two\n");
+
+      const failed = await call(r, ["worktree", "land", "T1,T2"]);
+
+      assert.equal(failed.exit, 0, JSON.stringify(failed));
+      assert.equal(failed.envelope.reason, "checks-failed");
+      assert.equal(failed.envelope.step, "check");
+      assert.match(failed.envelope.summary, /SC2 \(T2\)/u);
+      assert.doesNotMatch(failed.envelope.summary, /SC1 \(/u);
+      assert.equal(rows(r, "integrate", "done").length, 2);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("reports advisory red gaps per task without refusing", async () => {
+    assert.deepEqual(await gapsOf(), [
+      { criterion: "SC1", testsTouched: false },
+    ]);
+    assert.deepEqual(await gapsOf(undefined, true), [
+      { criterion: "SC1", testsTouched: true },
+    ]);
+    assert.deepEqual(
+      await gapsOf((r) => {
+        fs.mkdirSync(briefs(r), { recursive: true });
+        fs.writeFileSync(
+          path.join(briefs(r), "T1-1.report.md"),
+          "## Observed RED failures\nSC1 failed\n"
+        );
+      }),
+      []
+    );
+    assert.deepEqual(
+      await gapsOf((r) => {
+        fs.mkdirSync(path.join(briefs(r), "T1-1.red"), { recursive: true });
+        fs.writeFileSync(
+          path.join(briefs(r), "T1-1.red", "SC1.exit"),
+          JSON.stringify({ status: 1 })
+        );
+      }),
+      []
+    );
+  });
+
+  it("lands with no red gaps when the advisory RED read fails", async () => {
+    // A directory at the exit path makes the read throw EISDIR, not ENOENT.
+    assert.deepEqual(
+      await gapsOf((r) => {
+        fs.mkdirSync(path.join(briefs(r), "T1-1.red", "SC1.exit"), {
+          recursive: true,
+        });
+      }),
+      []
+    );
+  });
+
+  it("keeps each red gap with testsTouched false when only the advisory Git diff fails", async () => {
+    assert.deepEqual(
+      await gapsOf((r) => {
+        const { run } = r.deps;
+
+        // Only the launch-to-candidate diff faults; integrate and submit Git calls pass through.
+        r.deps.run = async (command, options) =>
+          command.includes("--name-only") && command.at(-4) === "-z"
+            ? { exit: 128, stdout: "", stderr: "fatal: bad object" }
+            : await run(command, options);
+      }),
+      [{ criterion: "SC1", testsTouched: false }]
+    );
   });
 });

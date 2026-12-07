@@ -24,6 +24,9 @@ export interface LockDeps {
 // so the contender polls again instead of faulting. The codes mirror TRANSIENT_RENAME in lib/node-fs-ext.ts, which keeps its set private.
 const TRANSIENT_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
+// The session lock bound; release also waits this long, whatever the acquisition `waitMs`.
+const LOCK_WAIT_MS = 10_000;
+
 const transient = (error: unknown) =>
   process.platform === "win32" &&
   TRANSIENT_CODES.has(String(nodeErrorCode(error)));
@@ -53,13 +56,8 @@ const read = (file: string) => {
   }
 };
 
-/** Removes `file` when it holds `bytes`; a transient refusal retries within `waitMs` so a lock is never stranded. */
-const release = async (
-  file: string,
-  bytes: string,
-  deps: LockDeps,
-  waitMs: number
-) => {
+/** Removes `file` when it holds `bytes`; a transient refusal retries within `LOCK_WAIT_MS` so a lock is never stranded. */
+const release = async (file: string, bytes: string, deps: LockDeps) => {
   for (let waited = 0; ; waited += 100) {
     try {
       if (readExact(file) === bytes) {
@@ -68,7 +66,7 @@ const release = async (
 
       return;
     } catch (error) {
-      if (!transient(error) || waited >= waitMs) {
+      if (!transient(error) || waited >= LOCK_WAIT_MS) {
         throw error;
       }
     }
@@ -138,7 +136,7 @@ export const withLock = async <T>(
     path.join(session, ".state", "lock"),
     tool,
     deps,
-    10_000,
+    LOCK_WAIT_MS,
     fn
   );
 
@@ -192,7 +190,7 @@ export const withLockFile = async <T>(
           }
         } finally {
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          await release(slot.file, ours, deps, waitMs);
+          await release(slot.file, ours, deps);
         }
       }
     }
@@ -220,6 +218,6 @@ export const withLockFile = async <T>(
   try {
     return await fn(broken);
   } finally {
-    await release(lock, ours, deps, waitMs);
+    await release(lock, ours, deps);
   }
 };

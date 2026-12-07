@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import {
+  appendRecord,
+  currentHashes,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
@@ -11,6 +19,7 @@ import {
   writerStates,
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { defined } from "../../helpers/guards.ts";
+import { sessionFixture } from "./helpers/session.ts";
 
 const row = (seq: number, kind: string, data: JsonObject) => ({
   seq,
@@ -202,5 +211,185 @@ describe("writer records", () => {
       }),
       []
     );
+  });
+});
+
+const PLAN = [
+  "# Work",
+  "## Task Map",
+  "| ID | Title | Outcome | Prerequisites | Criteria |",
+  "| --- | --- | --- | --- | --- |",
+  "| T1 | File | Works | none | SC1 |",
+  "## Proposed Changes",
+  "### T1 — File",
+  "#### [MODIFY] src/file.ts",
+  "- Purpose: implements behavior.",
+  "## Success Criteria",
+  "- [SC1] File works",
+  "  - Changes: src/file.ts",
+  '  - Check: `node -e "process.exit(0)"`',
+  "  - Evidence: check",
+  "## Verification Plan",
+  "### Automated Tests",
+  '- `node -e "process.exit(0)"`',
+  "",
+].join("\n");
+
+describe("worktree create --brief gates", () => {
+  it("refuses a failing launch-independent gate before any worktree or launch record", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+      f.artifact("work.plan.md", PLAN);
+      await appendRecord(
+        f.session,
+        {
+          kind: "bind",
+          by: "orchestrator",
+          key: "bind",
+          data: { spec: "work.spec.md", plan: "work.plan.md" },
+        },
+        f.deps
+      );
+
+      const attempt = async (task: string) => {
+        f.lines.length = 0;
+
+        const exit = await main(
+          [
+            "worktree",
+            "create",
+            task,
+            "--brief",
+            "--host",
+            "codex",
+            "--session",
+            f.session,
+          ],
+          f.deps
+        );
+
+        return { exit, output: f.output() };
+      };
+
+      const unapproved = await attempt("T1");
+
+      assert.equal(unapproved.exit, 4);
+      assert.equal(unapproved.output.reason, "missing-confirmation");
+
+      await appendRecord(
+        f.session,
+        {
+          kind: "level",
+          by: "orchestrator",
+          key: "level",
+          data: { level: "low" },
+        },
+        f.deps
+      );
+
+      const unknown = await attempt("T9");
+
+      assert.equal(unknown.exit, 1);
+      assert.equal(unknown.output.reason, "invalid-input");
+
+      f.artifact("work.plan.md", "# Work\nNo task map.\n");
+
+      const broken = await attempt("T1");
+
+      assert.equal(broken.exit, 4);
+      assert.equal(broken.output.reason, "lint-errors");
+
+      const writers = foldLedger(f.session).records.filter(
+        (record) => record.kind === "writer"
+      );
+
+      assert.deepEqual(writers, []);
+      assert.equal(
+        fs.existsSync(path.join(f.session, ".state", "worktrees")),
+        false
+      );
+      assert.equal(
+        fs.existsSync(path.join(f.session, ".state", "briefs")),
+        false
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("refuses an invalid host config before any worktree or launch record", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+      f.artifact("work.plan.md", PLAN);
+
+      for (const [kind, by, data] of [
+        [
+          "bind",
+          "orchestrator",
+          { spec: "work.spec.md", plan: "work.plan.md" },
+        ],
+        [
+          "confirm",
+          "user",
+          { spec: currentHashes(f.root, { spec: "work.spec.md" }).spec },
+        ],
+        ["level", "orchestrator", { level: "low" }],
+      ] as const) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends share one session
+        await appendRecord(
+          f.session,
+          {
+            kind,
+            by,
+            key: kind,
+            data,
+            ...(by === "user" && { quote: "Approved" }),
+          },
+          f.deps
+        );
+      }
+
+      const skillRoot = path.join(f.root, "invalid-skill");
+      fs.mkdirSync(skillRoot, { recursive: true });
+      fs.writeFileSync(path.join(skillRoot, "config.jsonc"), "{");
+      f.deps.skillRoot = skillRoot;
+
+      const exit = await main(
+        [
+          "worktree",
+          "create",
+          "T1",
+          "--brief",
+          "--host",
+          "codex",
+          "--session",
+          f.session,
+        ],
+        f.deps
+      );
+
+      assert.equal(exit, 2, JSON.stringify(f.lines));
+      assert.equal(f.output().reason, "config-invalid");
+      assert.deepEqual(
+        foldLedger(f.session).records.filter(
+          (record) => record.kind === "writer"
+        ),
+        []
+      );
+
+      for (const dir of ["worktrees", "briefs"]) {
+        assert.equal(
+          fs.existsSync(path.join(f.session, ".state", dir)),
+          false,
+          dir
+        );
+      }
+    } finally {
+      f.cleanup();
+    }
   });
 });

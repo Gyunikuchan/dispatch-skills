@@ -19,6 +19,7 @@ import {
   fixture,
   planSource,
   report,
+  taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
 import {
@@ -3738,11 +3739,17 @@ const recordCleanupSkip = async (f: ReviewFixture) => {
   });
 };
 
-const writeCleanupReport = (f: ReviewFixture, deleted: number, prefix = "") => {
-  fs.writeFileSync(
-    path.join(f.session, ".state/test-cleanup.json"),
-    prefix + JSON.stringify({ removed: [], deleted, merged: 0 })
-  );
+const recordZeroCleanup = async (f: ReviewFixture) => {
+  await f.add("integrate", {
+    phase: "test-cleanup",
+    from: INTEGRATION_HEAD,
+    fromTree: INTEGRATION_HEAD,
+    to: INTEGRATION_HEAD,
+    removed: [],
+    deleted: 0,
+    merged: 0,
+    trees: {},
+  });
 };
 
 const assertReviewWarning = (
@@ -3775,7 +3782,6 @@ const integrationWarningCases: {
   prepare?: (f: ReviewFixture) => Promise<void>;
   arrange?: (f: ReviewFixture) => Promise<void>;
   warning?: string;
-  dirty?: boolean;
   cleanupCommit?: boolean;
 }[] = [
   {
@@ -3859,34 +3865,16 @@ const integrationWarningCases: {
     warning: NO_TEST_CLEANUP,
   },
   {
-    name: "nonzero cleanup report without a record",
+    name: "zero-count cleanup record",
     arrange: async (f) => {
       await recordReviewVerification(f);
-      writeCleanupReport(f, 1);
-    },
-    warning: NO_TEST_CLEANUP,
-  },
-  {
-    name: "zero-count cleanup report with an uncommitted rewrite",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      writeCleanupReport(f, 0);
-    },
-    warning: NO_TEST_CLEANUP,
-    dirty: true,
-  },
-  {
-    name: "zero-count cleanup report on a clean worktree",
-    arrange: async (f) => {
-      await recordReviewVerification(f);
-      writeCleanupReport(f, 0, "\uFEFF");
+      await recordZeroCleanup(f);
     },
   },
   {
     name: "verification followed by recorded cleanup commit",
     arrange: async (f) => {
       await recordReviewVerification(f);
-      writeCleanupReport(f, 1);
       await f.add("integrate", {
         phase: "test-cleanup",
         from: INTEGRATION_HEAD,
@@ -3921,7 +3909,6 @@ const reviewWarningCases: {
   prepare?: (f: ReviewFixture) => Promise<void>;
   arrange?: (f: ReviewFixture) => Promise<void>;
   warning?: string;
-  dirty?: boolean;
   cleanupCommit?: boolean;
   rerun?: boolean;
 }[] = [
@@ -4055,8 +4042,6 @@ for (const item of reviewWarningCases) {
               item.cleanupCommit === true ? CLEANUP_HEAD : INTEGRATION_HEAD;
           } else if (command === "diff") {
             stdout = "src/file.ts\0";
-          } else if (argv.includes("status") && item.dirty === true) {
-            stdout = " M src/file.ts\0";
           } else {
             stdout = "";
           }
@@ -4210,9 +4195,7 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
       fs.writeFileSync(slot.replyPath, CLEAN);
     }
 
-    const cliWave = await f4.call("plan", f4.plan);
-    assert.equal(cliWave.exit, 4);
-    assert.equal(cliWave.output.reason, "native-pending");
+    // The CLI wave call settles the ready replies and finalizes without relinting.
     const resumed = await f4.call("plan", f4.plan);
     assert.equal(resumed.exit, 0, JSON.stringify(resumed.output));
   } finally {
@@ -4406,5 +4389,42 @@ test("review run --note at the ceiling appends the note and still returns the ce
     assert.equal(openCeilingRows(f).length, 1);
   } finally {
     f.cleanup();
+  }
+});
+
+test("turn target scales with the changed paths but stays within 12 and 32", async () => {
+  for (const [paths, expected] of [
+    [1, 12],
+    [4, 14],
+    [20, 32],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      fs.writeFileSync(
+        f.plan,
+        taskPlan(
+          Array.from({ length: paths }, (_, index) => [
+            `T${index + 1}`,
+            `Task ${index + 1}`,
+            "Keep it small.",
+          ])
+        )
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await f.call("plan", f.plan);
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      assert.equal(
+        narrow(f.read(1, "round.json"), withFields({ turnTarget: numeric }))
+          .turnTarget,
+        expected,
+        `${paths} paths`
+      );
+    } finally {
+      f.cleanup();
+    }
   }
 });

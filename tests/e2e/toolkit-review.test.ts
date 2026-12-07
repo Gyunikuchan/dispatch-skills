@@ -430,6 +430,199 @@ test("native-first round runs native beside the cli wave", async () => {
   }
 });
 
+// A native-first voice beside one CLI voice: the CLI answers CLEAN and each native reply is written by the test.
+const nativeBesideCli = async () => {
+  const f = await toolkitRepo();
+
+  f.deps.skillRoot = setupTestSkill(f.deps, f.session, "mixed-skill", {
+    reasoning: {
+      claude: { targets: [{ low: { model: "native-model" } }] },
+      agy: { targets: [{ low: { model: "cli-model" } }] },
+    },
+    phases: { "code-review": { targets: { low: 2 }, rounds: { low: 1 } } },
+  });
+  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.liveness = { claude: true, agy: true };
+  f.deps.delegate = async () => {
+    await Promise.resolve();
+
+    return {
+      outcome: {
+        status: "ok",
+        text: JSON.stringify(CLEAN),
+        resume: null,
+        sessionId: null,
+      },
+      invocations: [],
+    };
+  };
+
+  fs.writeFileSync(path.join(f.root, "src/file.ts"), "mixed change\n");
+
+  const gitCalls: string[][] = [];
+
+  const countingRun: typeof f.deps.run = async (command, options) => {
+    gitCalls.push(command);
+
+    return await f.deps.run(command, options);
+  };
+
+  // Each review snapshot commits one tree, so its count equals the captures of the call.
+  const run = async () => {
+    gitCalls.length = 0;
+
+    const result = await f.run(
+      [
+        "review",
+        "run",
+        "worktree",
+        "--kind",
+        "code",
+        "--spec",
+        "work.spec.md",
+        "--level",
+        "low",
+      ],
+      undefined,
+      true,
+      countingRun
+    );
+
+    return {
+      ...result,
+      captures: gitCalls.filter((command) => command.includes("commit-tree"))
+        .length,
+    };
+  };
+
+  return { f, run };
+};
+
+const hintOf = (output: unknown) =>
+  isRecord(output) ? output["hint"] : undefined;
+
+test("a native reply that is ready after the cli wave settles and finalizes in the same call", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+    assert.equal(launched.output.reason, "native-pending");
+
+    for (const slot of pendingRun(launched).pending) {
+      fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
+    }
+
+    const waved = await run();
+
+    assert.equal(waved.exit, 0, JSON.stringify(waved.output));
+    assert.equal(waved.output.reason, "complete");
+    assert.equal(
+      hintOf(waved.output),
+      "Review clean — help status show — status show --resume --session <session>"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a partial native reply after the cli wave stays pending and unchanged until it is complete", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    const [slot] = pendingRun(launched).pending;
+    const { replyPath } = defined(slot, "pending slot");
+    const partial = '{"status":"FIND';
+    fs.writeFileSync(replyPath, partial);
+
+    const waved = await run();
+
+    assert.equal(waved.output.reason, "native-pending");
+    assert.equal(pendingRun(waved).cliWave, "done");
+    assert.equal(fs.readFileSync(replyPath, "utf-8"), partial);
+    assert.deepEqual(
+      fs
+        .readdirSync(path.dirname(replyPath))
+        .filter((name) => name.includes(".invalid-")),
+      []
+    );
+    assert.equal(hintOf(waved.output), undefined);
+
+    fs.writeFileSync(replyPath, JSON.stringify(CLEAN));
+
+    const done = await run();
+
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a call whose fan-out did no work reuses its capture and a call after fan-out work captures fresh", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    // Launch, then CLI wave: each does fan-out work, so capture before, after and none at finalization.
+    const launched = await run();
+    assert.equal(launched.output.reason, "native-pending");
+    assert.equal(launched.captures, 2);
+
+    const waved = await run();
+    assert.equal(waved.output.reason, "native-pending");
+    assert.equal(waved.captures, 2);
+
+    // Replay with no reply: nothing launches, runs or settles, so one capture serves both comparisons.
+    const replayed = await run();
+    assert.equal(replayed.output.reason, "native-pending");
+    assert.equal(replayed.captures, 1);
+
+    // Consuming a reply is fan-out work: before, after and finalization captures.
+    for (const slot of pendingRun(replayed).pending) {
+      fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
+    }
+
+    const done = await run();
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+    assert.equal(done.captures, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a completed review round carries findingsCount, stepBackDue and the rulings hint", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    for (const slot of pendingRun(launched).pending) {
+      fs.writeFileSync(slot.replyPath, JSON.stringify(MUST_FINDING));
+    }
+
+    const done = await run();
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+
+    const value = narrow(
+      done.value ?? null,
+      objectWith({
+        findingsCount: isNumber,
+        stepBackDue: isBoolean,
+        rulingsFile: isString,
+      })
+    );
+
+    assert.equal(value.stepBackDue, false);
+    assert.ok(value.findingsCount > 0);
+    assert.equal(
+      hintOf(done.output),
+      `Adjudicate findings — help ruling — fill every ruling, then ledger append ${value.rulingsFile} --session <session>`
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("pending MUST rejection keeps captured Git confirmation identity across native retry and target movement", async () => {
   const f = await toolkitRepo();
 
@@ -8295,18 +8488,13 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
     const head = () => f.git(["rev-parse", "HEAD"], f.integration);
 
     const checkpoint = async () => {
-      f.deps.readStdin = () =>
-        JSON.stringify({
-          head: head(),
-          report: { removed: [], deleted: 0, merged: 0 },
-        });
-
       const receipt = await f.run([
-        "ledger",
-        "append",
-        "-",
-        "--cleanup",
-        "zero",
+        "worktree",
+        "commit",
+        "--reason",
+        "no test cleanup needed",
+        "--test-cleanup-json",
+        JSON.stringify({ removed: [], deleted: 0, merged: 0 }),
       ]);
 
       assert.equal(receipt.exit, 0, JSON.stringify(receipt.output));
@@ -8571,9 +8759,25 @@ test("implementation review recovery reuses saved work", async () => {
       action: "re-check",
       cleanup: "checkpoint",
     });
-    fs.writeFileSync(
-      path.join(f.session, ".state/test-cleanup.json"),
-      '{"removed":[],"deleted":0,"merged":0}'
+    const stray = "f".repeat(40);
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: {
+          phase: "test-cleanup",
+          from: stray,
+          fromTree: stray,
+          to: stray,
+          removed: [],
+          deleted: 0,
+          merged: 0,
+          trees: {},
+        },
+      },
+      f.deps
     );
 
     await appendRecord(

@@ -437,6 +437,80 @@ test("delegate run follows native-first launch wave consume order with a cli slo
   }
 });
 
+test("delegate run keeps an unusable native reply pending in place after the cli wave", async () => {
+  const f = fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          claude: { targets: [{ medium: { model: "target" } }] },
+          agy: { targets: [{ medium: { model: "answer" } }] },
+        },
+      })
+    );
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.liveness = { claude: true, agy: true };
+    f.script("agy", "answer", "Cli answer");
+    const pins = ["--pins", "(claude,agy)"];
+    const launched = await f.call(...pins);
+    assert.equal(launched.output.reason, "native-pending");
+
+    const replyPath = defined(launched.value.native?.[0]?.replyPath);
+
+    // An unusable reply stays pending in place; the wave never quarantines it.
+    const unusable = "```sh\ninvalid\n```";
+    fs.writeFileSync(replyPath, unusable);
+    const held = await f.call(...pins);
+    assert.equal(held.output.reason, "native-pending");
+    assert.equal(held.value.cliWave, "done");
+    assert.equal(fs.readFileSync(replyPath, "utf-8"), unusable);
+    assert.equal(fs.existsSync(`${replyPath}.invalid-1`), false);
+
+    fs.writeFileSync(replyPath, "Native answer");
+    const done = await f.call(...pins);
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+    assert.equal(done.value.answers?.length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("delegate run settles a ready native reply in the same call as the cli wave", async () => {
+  const f = fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          claude: { targets: [{ medium: { model: "target" } }] },
+          agy: { targets: [{ medium: { model: "answer" } }] },
+        },
+      })
+    );
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.deps.liveness = { claude: true, agy: true };
+    f.script("agy", "answer", "Cli answer");
+    const pins = ["--pins", "(claude,agy)"];
+    const launched = await f.call(...pins);
+    assert.equal(launched.output.reason, "native-pending");
+
+    fs.writeFileSync(
+      defined(launched.value.native?.[0]?.replyPath),
+      "Native answer"
+    );
+
+    const waved = await f.call(...pins);
+    assert.equal(waved.exit, 0, JSON.stringify(waved.output));
+    assert.equal(waved.output.reason, "complete");
+    assert.equal(waved.value.answers?.length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("delegate run attributes reserve and cross-platform native answers to their actual responder", async () => {
   for (const native of [false, true]) {
     const f = fixture();

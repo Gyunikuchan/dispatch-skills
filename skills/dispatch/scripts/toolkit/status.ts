@@ -1611,7 +1611,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       return result("findings-pending", { evidence: pending.pointer });
     }
 
-    // After a completed review, every gate must hold before delivery: current checks and inspections, a closed re-check, proof, no unaddressed required late fix and, after a sync, its lite review notes. An unsynced opening keeps `review-settled` for a gap in checks. Only `worktree deliver` enforces `focus-required` (REQ-3).
+    // After a completed review, every gate must hold before delivery: current checks and inspections, a closed re-check, proof, no unaddressed required late fix and, after a sync, its lite review notes. An unsynced opening keeps `review-settled` for a gap in checks. `worktree deliver` and `report complete` refuse `focus-required`; status does not check focus (REQ-3).
     const settledStep = async () => {
       const { criterionStatuses: rows } = await derived.loadCriteria();
 

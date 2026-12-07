@@ -7,7 +7,14 @@ import {
   matchesDeclared,
   strictEvidence,
 } from "./evidence.ts";
-import { git, gitOk, gitPaths, changedPaths, pathsDigest } from "./git.ts";
+import {
+  git,
+  gitOk,
+  gitPaths,
+  gitRaw,
+  changedPaths,
+  pathsDigest,
+} from "./git.ts";
 import { readJsonPayload, readRequiredReason } from "./input.ts";
 import { pendingIntegration, pendingSync } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
@@ -107,10 +114,6 @@ const readTestCleanup = (ctx: HandlerContext) => {
     throw invalidCleanup();
   }
 
-  if (!removed.length && !deleted && !merged) {
-    refuse("test-cleanup-empty");
-  }
-
   return { removed, deleted, merged };
 };
 
@@ -199,16 +202,15 @@ const pickedCommit = async (ctx: HandlerContext, cwd: string, hash: string) => {
       commit,
     ]);
 
-    const value = await ctx.deps.run(["git", "patch-id", "--stable"], {
+    const value = await gitRaw(
+      ctx.deps,
       cwd,
-      stdin: `${patch}\n`,
-    });
+      ["patch-id", "--stable"],
+      undefined,
+      `${patch}\n`
+    );
 
-    if (value.exit) {
-      throw new ToolError(2, "fault", value.stderr);
-    }
-
-    return value.stdout.split(/\s/u)[0];
+    return value.split(/\s/u)[0];
   };
 
   const expected = await patchId(hash);
@@ -570,7 +572,7 @@ export const commit = async (ctx: HandlerContext) => {
       }
 
       if (cleanup) {
-        // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer
+        // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer, or with zero counts and no trailer records the head as is
         if (
           tx.fold.records.some(
             (r) => r.kind === "integrate" && r.data["phase"] === "test-cleanup"
@@ -583,7 +585,14 @@ export const commit = async (ctx: HandlerContext) => {
 
         const canonical = stableValue(cleanup);
 
-        if (!dirty) {
+        const commitFree =
+          !dirty &&
+          cleanupTrailers.length === 0 &&
+          !cleanup.removed.length &&
+          !cleanup.deleted &&
+          !cleanup.merged;
+
+        if (!dirty && !commitFree) {
           const encoded = cleanupTrailers
             .map((line) => line.slice(TRAILER.length))
             .join("");
@@ -598,9 +607,10 @@ export const commit = async (ctx: HandlerContext) => {
           }
         }
 
-        const from = dirty
-          ? hash
-          : await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD^"]);
+        const from =
+          dirty || commitFree
+            ? hash
+            : await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD^"]);
 
         const fromTree = await gitOk(ctx.deps, cwd, [
           "rev-parse",

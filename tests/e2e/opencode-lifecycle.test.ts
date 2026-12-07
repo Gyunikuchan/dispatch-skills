@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
@@ -42,6 +43,50 @@ type Scenario =
 
 const pause = (ms: number) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+// A cold Windows start (cmd shim, then node, then the fixture's own spawn) can take several hundred ms, so a budget below this races the fixture's PID file.
+const FIXTURE_TIMEOUT_MS = 1500;
+
+// Slack that teardown may add after a fixture's own timeout.
+const TEARDOWN_SLACK_MS = 2100;
+
+const PID_FILE_WAIT_MS = 5000;
+
+// The fixture writes its PID file after a process spawn, so the file can trail the call that started it; an empty file is a write in progress.
+const readChildPid = async (
+  pidPath: string,
+  deadline = Date.now() + PID_FILE_WAIT_MS
+): Promise<number> => {
+  const text = fs.existsSync(pidPath) ? fs.readFileSync(pidPath, "utf-8") : "";
+
+  if (text === "") {
+    assert.ok(Date.now() < deadline, `fixture never wrote ${pidPath}`);
+
+    await delay(25);
+
+    return await readChildPid(pidPath, deadline);
+  }
+
+  const pid = Number(text);
+
+  assert.ok(
+    Number.isSafeInteger(pid) && pid > 0,
+    "fixture wrote an invalid descendant PID"
+  );
+
+  return pid;
+};
+
+// Awaits every task so none outlives its fixture teardown, then rethrows the first failure.
+const settleAll = async (tasks: Promise<void>[]) => {
+  const outcomes = await Promise.allSettled(tasks);
+
+  for (const outcome of outcomes) {
+    if (outcome.status === "rejected") {
+      throw outcome.reason;
+    }
+  }
 };
 
 const ownedProcessAlive = (pid: number) => {
@@ -177,7 +222,7 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     cwd: worktree,
     timeoutMs:
       scenario === "timeout" || scenario === "exit-with-descendant"
-        ? 400
+        ? FIXTURE_TIMEOUT_MS
         : 2500,
     outputCapBytes: scenario === "cap" ? 64 : 1024,
     attachments: [],
@@ -193,12 +238,7 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     }
 
     if (fs.existsSync(childPidPath)) {
-      const pid = Number(fs.readFileSync(childPidPath, "utf-8"));
-
-      assert.ok(
-        Number.isSafeInteger(pid) && pid > 0,
-        "fixture wrote an invalid descendant PID"
-      );
+      const pid = await readChildPid(childPidPath);
 
       try {
         process.kill(pid, "SIGKILL");
@@ -302,9 +342,8 @@ const withServiceSentinel = async (run: () => Promise<void>) => {
     }
   );
 
-  await once(service, "spawn");
-
   try {
+    await once(service, "spawn");
     await run();
 
     assert.equal(service.exitCode, null);
@@ -368,7 +407,7 @@ test("OpenCode inspection timeout settles its owned descendant and rejects unsup
         hanging.binary,
         hanging.request,
         process.env,
-        400
+        FIXTURE_TIMEOUT_MS
       );
 
       try {
@@ -382,9 +421,11 @@ test("OpenCode inspection timeout settles its owned descendant and rejects unsup
         );
       }
 
-      assert.ok(Date.now() - startedAt < 2500);
+      assert.ok(
+        Date.now() - startedAt < FIXTURE_TIMEOUT_MS + TEARDOWN_SLACK_MS
+      );
 
-      const childPid = Number(fs.readFileSync(hanging.childPidPath, "utf-8"));
+      const childPid = await readChildPid(hanging.childPidPath);
 
       await assertOwnedProcessExited(childPid);
       fs.rmSync(hanging.worktree, { recursive: true });
@@ -427,7 +468,7 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
       "exit-with-descendant",
     ] as const;
 
-    await Promise.all(
+    await settleAll(
       scenarios.map(async (scenario) => {
         const fixture = makeFixture(scenario);
 
@@ -489,13 +530,11 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
 
           if (scenario === "exit-with-descendant") {
             assert.ok(
-              Date.now() - startedAt < 3000,
+              Date.now() - startedAt < FIXTURE_TIMEOUT_MS + 2600,
               "private CLI descendant teardown exceeded its bound"
             );
 
-            const childPid = Number(
-              fs.readFileSync(fixture.childPidPath, "utf-8")
-            );
+            const childPid = await readChildPid(fixture.childPidPath);
 
             assert.equal(
               result.outcome.status,
@@ -528,9 +567,7 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
           }
 
           if (scenario === "timeout" || scenario === "cap") {
-            const childPid = Number(
-              fs.readFileSync(fixture.childPidPath, "utf-8")
-            );
+            const childPid = await readChildPid(fixture.childPidPath);
 
             await assertOwnedProcessExited(childPid);
           }
@@ -574,7 +611,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
       }
     }
 
-    await Promise.all(
+    await settleAll(
       cases.map(async ({ family, scenario }) => {
         const fixture = makeFixture(scenario);
 
@@ -616,7 +653,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
             }
           }
 
-          const pid = Number(fs.readFileSync(fixture.childPidPath, "utf-8"));
+          const pid = await readChildPid(fixture.childPidPath);
 
           const alive = ownedProcessAlive(pid);
 
@@ -660,13 +697,13 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
           hanging.binary,
           hanging.request,
           process.env,
-          400,
+          FIXTURE_TIMEOUT_MS,
           steps
         )("config"),
         /opencode-lifecycle-timeout/u
       );
       assert.ok(
-        Date.now() - startedAt < 2500,
+        Date.now() - startedAt < FIXTURE_TIMEOUT_MS + TEARDOWN_SLACK_MS,
         "collection must not extend the introspection bound"
       );
       assert.deepEqual(
@@ -685,12 +722,10 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
       );
       assert.ok(
         defined(steps[0], "step").budgetMs > 0 &&
-          defined(steps[0], "step").budgetMs <= 400,
+          defined(steps[0], "step").budgetMs <= FIXTURE_TIMEOUT_MS,
         "budget is the remaining request deadline, not a storage ceiling"
       );
-      await assertOwnedProcessExited(
-        Number(fs.readFileSync(hanging.childPidPath, "utf-8"))
-      );
+      await assertOwnedProcessExited(await readChildPid(hanging.childPidPath));
       fs.rmSync(hanging.worktree, { recursive: true });
     } finally {
       await hanging.cleanup();
@@ -740,7 +775,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
       await unsupported.cleanup();
     }
 
-    await Promise.all(
+    await settleAll(
       [true, false].map(async (collect) => {
         const fixture = makeFixture("exit-with-descendant");
 
@@ -805,9 +840,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             );
           }
 
-          const childPid = Number(
-            fs.readFileSync(fixture.childPidPath, "utf-8")
-          );
+          const childPid = await readChildPid(fixture.childPidPath);
 
           if (process.platform === "win32") {
             assert.equal(ownedProcessAlive(childPid), true);

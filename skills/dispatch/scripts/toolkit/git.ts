@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
+import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/integrity.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { ToolError } from "./output.ts";
@@ -21,12 +23,19 @@ export interface GitDeps {
   ) => Promise<GitResult>;
   /** Defaults to the running OS; tests set it to reach the Windows retry. */
   hostOs?: NodeJS.Platform;
+  /** Waits between retries; defaults to a timer so callers without it compile unchanged, tests inject it. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 // SECTION: Fault text and retry
 // NOTE: under suite load on Windows, git.exe sometimes exits -1 (4294967295) with no output; the same read then succeeds.
 const SILENT_EXITS = new Set([-1, 4_294_967_295]);
-const MAX_RETRIES = 2;
+
+// NOTE: a spawn can also fail with a transient code while another process holds git.exe or its files.
+const TRANSIENT_SPAWN_CODES = new Set(["EPERM", "EAGAIN", "EBUSY"]);
+
+// One wait per retry; the sum stays within 250 ms.
+const RETRY_BACKOFF_MS = [50, 100] as const;
 
 const IDEMPOTENT_READS = new Set([
   "rev-parse",
@@ -36,6 +45,9 @@ const IDEMPOTENT_READS = new Set([
   "merge-base",
   "show",
   "log",
+  "rev-list",
+  "diff-tree",
+  "patch-id",
   "for-each-ref",
   "status",
 ]);
@@ -89,6 +101,21 @@ ${where}`
   );
 };
 
+const spawnFault = (args: string[], cwd: string, error: unknown) => {
+  const code = nodeErrorCode(error);
+  const reason = error instanceof Error ? error.message : String(error);
+  const message = `${reason}; Git did not start (${code ?? "no code"}): git ${subcommandOf(args)} in ${cwd}`;
+
+  // NOTE: keep the original Error (its Node `code`) and add no `exit`; callers such as worktree cleanup map `exit` to `GIT_EXIT_<n>`, which a spawn failure must not claim.
+  if (error instanceof Error) {
+    error.message = message;
+
+    return error;
+  }
+
+  return new Error(message);
+};
+
 export const git = async (
   deps: GitDeps,
   cwd: string,
@@ -96,21 +123,40 @@ export const git = async (
   env?: NodeJS.ProcessEnv,
   stdin?: string
 ) => {
-  const attempt = async (retries: number): Promise<GitResult> => {
-    const result = await deps.run(["git", ...args], {
-      cwd,
-      ...(env && { env }),
-      ...(stdin !== undefined && { stdin }),
-    });
+  const maxRetries =
+    hostOsOf(deps) === "win32" && isIdempotentRead(args, env)
+      ? RETRY_BACKOFF_MS.length
+      : 0;
 
-    return retries > 0 && isSilentExit(result)
-      ? await attempt(retries - 1)
-      : result;
-  };
+  const wait = deps.sleep ?? delay;
 
-  const mayRetry = hostOsOf(deps) === "win32" && isIdempotentRead(args, env);
+  for (let retried = 0; ; retried += 1) {
+    const canRetry = retried < maxRetries;
+    let result: GitResult | undefined;
 
-  return await attempt(mayRetry ? MAX_RETRIES : 0);
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each retry follows the previous failure.
+      result = await deps.run(["git", ...args], {
+        cwd,
+        ...(env && { env }),
+        ...(stdin !== undefined && { stdin }),
+      });
+    } catch (error) {
+      if (
+        !canRetry ||
+        !TRANSIENT_SPAWN_CODES.has(String(nodeErrorCode(error)))
+      ) {
+        throw spawnFault(args, cwd, error);
+      }
+    }
+
+    if (result && !(canRetry && isSilentExit(result))) {
+      return result;
+    }
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- bounded backoff between sequential retries.
+    await wait(RETRY_BACKOFF_MS[retried] ?? 0);
+  }
 };
 
 export const gitRaw = async (

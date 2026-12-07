@@ -1033,12 +1033,28 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
       defined(latest(foldLedger(f.session), "note")).key,
       `test-cleanup:skip:${opening.seq}:${second}`
     );
-    const report = { removed: [], deleted: 0, merged: 0 };
-    await checkpoint("zero", { head, report: { ...report, merged: 1 } }, 1);
-    await checkpoint("zero", { head, report });
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        data: {
+          phase: "test-cleanup",
+          from: head,
+          fromTree: tree,
+          to: head,
+          removed: [],
+          deleted: 0,
+          merged: 0,
+          trees: {},
+        },
+      },
+      f.deps
+    );
     assert.equal(await status(), "checkpoint");
-    fs.appendFileSync(path.join(f.session, ".state/test-cleanup.json"), " ");
+    dirty = true;
     assert.equal(await status(), "unbound");
+    dirty = false;
     await open("opened-next");
     assert.equal(await status(), "unbound");
     head = base;

@@ -546,6 +546,7 @@ const parseFinding = (
     sources: [source],
     scope: category === "adjacent" ? "adjacent" : "in",
     ...(!(originalTag === undefined) && { originalTag }),
+    ...(known && { sourceTag: normalizedTag }),
     ...(origin !== undefined && { origin }),
   };
 
@@ -573,6 +574,31 @@ const addAlternateFixes = (
 
   if (alternates.size > 0) {
     survivor.alternateFixes = [...alternates];
+  }
+};
+
+/** The reviewer's own tag: `originalTag` for an unknown tag, else the known tag before `spec` folds into `intent`. */
+const tagOf = (
+  finding: Pick<DraftFinding, "originalTag" | "sourceTag" | "category">
+) => finding.originalTag ?? finding.sourceTag ?? finding.category;
+
+/** Adds each tag that differs from the survivor's own tag, in source order and without repeats; the field stays absent when none. */
+const addAlternateTags = (
+  survivor: Pick<
+    DraftFinding,
+    "originalTag" | "sourceTag" | "category" | "alternateTags"
+  >,
+  tags: readonly string[]
+) => {
+  const own = tagOf(survivor);
+
+  const alternates = new Set([
+    ...(survivor.alternateTags ?? []),
+    ...tags.filter((tag) => tag !== own),
+  ]);
+
+  if (alternates.size > 0) {
+    survivor.alternateTags = [...alternates];
   }
 };
 
@@ -726,6 +752,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
       }
 
       addAlternateFixes(kept, [draft.proposedFix]);
+      addAlternateTags(kept, [tagOf(draft)]);
 
       continue;
     }
@@ -751,7 +778,15 @@ export const parseReport = (input: ReportInput): ReportResult => {
 // SECTION: Matching
 
 const MATCH_LINE_WINDOW = 5;
+const MERGE_LINE_WINDOW = 15;
 const MATCH_JACCARD = 0.3;
+
+// NOTE: reviewers split one defect across neighbouring tags; every other category, `intent` and `uncategorized` included, is its own group.
+const CATEGORY_GROUPS: readonly (readonly string[])[] = [
+  ["correctness", "reliability", "compatibility"],
+  ["maintainability", "standards", "operability"],
+  ["architecture", "decomposition"],
+];
 
 const STOPWORDS: ReadonlySet<string> = new Set([
   "the",
@@ -844,22 +879,29 @@ interface MatchKey {
   locus: string;
   category: string;
   text: string;
+  alternateTags?: readonly string[] | undefined;
 }
 
 /** Defect identity for merges and recurrence; proposed fixes never decide it. */
 export const identityKey = (
-  finding: Pick<Finding, "locus" | "category" | "defect">
+  finding: Pick<Finding, "locus" | "category" | "defect" | "alternateTags">
 ) => ({
   locus: finding.locus,
   category: finding.category,
   text: finding.defect,
+  alternateTags: finding.alternateTags,
 });
 
 const codeLocation = (locus: string) =>
   /^(?<cap1>.+?):L(?<cap2>\d+)/u.exec(locus.trim());
 
-/** Code loci: same path (case-folded when `caseInsensitive`) within ±MATCH_LINE_WINDOW lines; section loci: same heading; unresolved loci: never. */
-const sameLocation = (a: string, b: string, caseInsensitive: boolean) => {
+/** Code loci: same path (case-folded when `caseInsensitive`) within ±`window` lines; section loci: same heading; unresolved loci: never. */
+const sameLocation = (
+  a: string,
+  b: string,
+  caseInsensitive: boolean,
+  window: number
+) => {
   if (isUnresolvedLocus(a) || isUnresolvedLocus(b)) {
     return false;
   }
@@ -875,7 +917,7 @@ const sameLocation = (a: string, b: string, caseInsensitive: boolean) => {
 
     return (
       fold(left[1] ?? "") === fold(right[1] ?? "") &&
-      Math.abs(Number(left[2]) - Number(right[2])) <= MATCH_LINE_WINDOW
+      Math.abs(Number(left[2]) - Number(right[2])) <= window
     );
   }
 
@@ -886,14 +928,25 @@ const sameLocation = (a: string, b: string, caseInsensitive: boolean) => {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 };
 
-/** Location + category with loose text similarity (spec §7.5). */
+/** Recurrence: location + category with loose text similarity (spec §7.5); a category merged into either side's `alternateTags` also matches. */
 export const matchFinding = (
   a: MatchKey,
   b: MatchKey,
   caseInsensitive = false
 ) =>
-  a.category === b.category &&
-  sameLocation(a.locus, b.locus, caseInsensitive) &&
+  (a.category === b.category ||
+    a.alternateTags?.includes(b.category) === true ||
+    b.alternateTags?.includes(a.category) === true) &&
+  sameLocation(a.locus, b.locus, caseInsensitive, MATCH_LINE_WINDOW) &&
+  similarity(a.text, b.text) >= MATCH_JACCARD;
+
+/** Within one round: neighbouring categories of one group, a wider line window, the same text bar. */
+const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
+  (a.category === b.category ||
+    CATEGORY_GROUPS.some(
+      (group) => group.includes(a.category) && group.includes(b.category)
+    )) &&
+  sameLocation(a.locus, b.locus, false, MERGE_LINE_WINDOW) &&
   similarity(a.text, b.text) >= MATCH_JACCARD;
 
 // SECTION: Collect and dedup
@@ -901,16 +954,18 @@ export const matchFinding = (
 const findingId = (round: number, ordinal: number) =>
   `R${round}-F${String(ordinal).padStart(3, "0")}`;
 
+type DraftedFinding = Finding & Pick<DraftFinding, "sourceTag">;
+
 /**
  * Assigns round ids in report order and dedups across sources: a duplicate keeps its own id with `dupOf`
- * naming the first, and the first cites every source that reported it.
+ * naming the first, and the first cites every source, alternate fix and alternate tag that reported it.
  */
 export const collectFindings = (
   round: number,
   drafts: readonly DraftFinding[],
   firstOrdinal = 1
 ) => {
-  const out: Finding[] = [];
+  const out: DraftedFinding[] = [];
 
   for (const [index, draft] of drafts.entries()) {
     const id = findingId(round, firstOrdinal + index);
@@ -921,7 +976,7 @@ export const collectFindings = (
 
     const first = out.find(
       (prior) =>
-        prior.dupOf === undefined && matchFinding(identityKey(prior), key)
+        prior.dupOf === undefined && matchCrossReviewer(identityKey(prior), key)
     );
 
     if (first) {
@@ -931,11 +986,12 @@ export const collectFindings = (
         draft.proposedFix,
         ...(draft.alternateFixes ?? []),
       ]);
+      addAlternateTags(first, [tagOf(draft), ...(draft.alternateTags ?? [])]);
       out.push({ ...draft, id, origin, dupOf: first.id });
     } else {
       out.push({ ...draft, id, origin });
     }
   }
 
-  return out;
+  return out.map(({ sourceTag: _sourceTag, ...finding }) => finding);
 };

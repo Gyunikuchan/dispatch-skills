@@ -36,10 +36,14 @@ export interface Finding {
   origin?: FindingOrigin;
   /** Other distinct proposed fixes from merged duplicates, in source order; absent when none. */
   alternateFixes?: readonly string[];
+  /** Tags of merged duplicates (`originalTag`, else the known tag before `spec` folds into `intent`), distinct, in source order, never the survivor's own; absent when none. */
+  alternateTags?: readonly string[];
 }
 
-/** A parsed finding before the round assigns its id. */
-export type DraftFinding = Omit<Finding, "id" | "dupOf">;
+/** A parsed finding before the round assigns its id; `sourceTag` is the known tag as reported and never persisted. */
+export type DraftFinding = Omit<Finding, "id" | "dupOf"> & {
+  sourceTag?: string;
+};
 
 /** Why a round after round 1 ran; precedence order, highest first. */
 export const ROUND_CAUSES = [

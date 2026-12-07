@@ -12,7 +12,7 @@ import {
 } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
 import { withPostFold } from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
+import type { Fold, LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
@@ -260,57 +260,235 @@ export const abandonedRef = (sid: string, task: string, launch: number) =>
 export const deliveredSourceRef = (session: string) =>
   `refs/dispatch/${session}/delivered-source`;
 
-export const create = async (ctx: HandlerContext) => {
-  const { id, section, prerequisites } = taskId(ctx);
+/** The brief a writer launch renders; `worktree create --brief --relaunch` relaunches only a launch that already has one. */
+export const writerBriefFile = (
+  session: string,
+  task: string,
+  launch: number
+) => path.join(session, ".state", "briefs", `${task}-${launch}.md`);
 
-  return await withPostFold(
+const isRegisteredWorktree = async (ctx: HandlerContext, cwd: string) => {
+  const listed = await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
+    "worktree",
+    "list",
+    "--porcelain",
+  ]);
+
+  return listed
+    .split(/\r?\n/u)
+    .filter((l) => l.startsWith("worktree "))
+    .some((l) => path.resolve(l.slice(9)) === cwd);
+};
+
+interface CreateInput {
+  tx: LedgerTransaction;
+  ctx: HandlerContext;
+  id: string;
+  section: string;
+  rows: Launch[];
+  previous: Launch | undefined;
+  withBrief: boolean;
+}
+
+// NOTE: a launch whose brief never rendered was not handed to a writer, so a briefed relaunch renders it instead of superseding it.
+const relaunchable = (input: CreateInput, previous: Launch) =>
+  !input.withBrief ||
+  fs
+    .statSync(writerBriefFile(input.ctx.session, input.id, previous.launch), {
+      throwIfNoEntry: false,
+    })
+    ?.isFile() === true;
+
+const relaunch = async (input: CreateInput, previous: Launch) => {
+  const { tx, ctx, id, section, rows } = input;
+  const worktreePath = textValue(previous.record.data["path"]);
+  const cwd = path.resolve(ctx.session, worktreePath);
+
+  if (!fs.existsSync(cwd)) {
+    refuse("missing-worktree");
+  }
+
+  if (
+    (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
+    launchBase(previous.record)["commit"]
+  ) {
+    refuse("submit-pending");
+  }
+
+  await tx.append({
+    kind: "writer",
+    by: "tool",
+    data: {
+      phase: "launched",
+      task: id,
+      path: worktreePath,
+      base: {
+        ...launchBase(previous.record),
+        taskSection: section,
+        seq: tx.fold.lastSeq,
+      },
+    },
+  });
+
+  return {
+    value: {
+      task: id,
+      launch: rows.length + 1,
+      path: worktreePath,
+      relaunch: true,
+    },
+  };
+};
+
+const reopen = async (input: CreateInput, previous: Launch) => {
+  const { ctx, id, withBrief } = input;
+  const worktreePath = textValue(previous.record.data["path"]);
+  const cwd = path.resolve(ctx.session, worktreePath);
+
+  if (fs.existsSync(cwd)) {
+    // A rerun after a render failure finds its own untouched worktree; any other directory may hold a writer's work.
+    if (
+      !withBrief ||
+      !(await isRegisteredWorktree(ctx, cwd)) ||
+      (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
+        launchBase(previous.record)["commit"]
+    ) {
+      refuse("writer-open");
+    }
+
+    return { value: { task: id, launch: previous.launch, path: worktreePath } };
+  }
+
+  if (withBrief) {
+    refuse(
+      "stale-worktree",
+      `restore with worktree create ${id}, then rerun with --brief`
+    );
+  }
+
+  await gitOk(ctx.deps, ctx.manifest.repositoryRoot, ["worktree", "prune"]);
+
+  await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
+    "worktree",
+    "add",
+    "--detach",
+    cwd,
+    textValue(launchBase(previous.record)["commit"]),
+  ]);
+
+  return {
+    value: {
+      task: id,
+      launch: previous.launch,
+      path: worktreePath,
+      restored: true,
+    },
+  };
+};
+
+const launchFresh = async (
+  input: CreateInput,
+  prerequisites: readonly string[],
+  integrationPath: string
+) => {
+  const { tx, ctx, id, section, rows } = input;
+  const n = rows.length + 1;
+  const relative = `${SESSION_WORKTREES}/${id}-${n}`;
+  const cwd = path.resolve(ctx.session, relative);
+
+  let base: string;
+
+  if (
+    (await isRegisteredWorktree(ctx, cwd)) &&
+    !tx.fold.records.some(
+      (r) => r.kind === "writer" && r.data["path"] === relative
+    )
+  ) {
+    base = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+
+    for (const r of tx.fold.records) {
+      if (r.kind !== "integrate" || r.data["phase"] !== "done") {
+        continue;
+      }
+
+      const prerequisite = textValue(r.data["task"]);
+
+      if (!prerequisites.includes(prerequisite)) {
+        continue;
+      }
+
+      const commit = textValue(r.data["commit"]);
+
+      if (
+        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+        (await gitOk(ctx.deps, cwd, ["merge-base", commit, base])) !== commit
+      ) {
+        refuse(
+          "stale-worktree",
+          `Unlaunched worktree ${relative} predates prerequisite ${
+            prerequisite
+          }. Preserve any untracked or ignored files it holds, remove it, then rerun worktree create ${
+            id
+          }.`
+        );
+      }
+    }
+  } else {
+    base = await gitOk(ctx.deps, integrationPath, ["rev-parse", "HEAD"]);
+
+    await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
+      "worktree",
+      "add",
+      "--detach",
+      cwd,
+      base,
+    ]);
+
+    await ctx.deps.hook?.("create:after-add");
+  }
+
+  await tx.append({
+    kind: "writer",
+    by: "tool",
+    data: {
+      phase: "launched",
+      task: id,
+      path: relative,
+      base: { commit: base, taskSection: section, seq: tx.fold.lastSeq },
+    },
+  });
+
+  return { value: { task: id, launch: n, path: relative } };
+};
+
+/** `preflight` runs inside the create transaction before any worktree or record, so a refused `--brief` gate leaves nothing behind. */
+export const create = async (
+  ctx: HandlerContext,
+  preflight?: (fold: Fold, task: string) => void
+) => {
+  const { id, section, prerequisites } = taskId(ctx);
+  const withBrief = ctx.values["brief"] === true;
+
+  const { value, postFold } = await withPostFold(
     ctx.session,
     "worktree create",
     ctx.deps,
     async (tx) => {
+      if (withBrief) {
+        preflight?.(tx.fold, id);
+      }
+
       const rows = launches(tx.fold, id);
       const previous = rows.at(-1);
+      const input = { tx, ctx, id, section, rows, previous, withBrief };
+      const wantsRelaunch = ctx.values["relaunch"] === true;
 
-      if (ctx.values["relaunch"] === true) {
-        if (!open(previous)) {
-          refuse("no-open-launch");
-        }
+      if (wantsRelaunch && !open(previous)) {
+        refuse("no-open-launch");
+      }
 
-        const worktreePath = textValue(previous.record.data["path"]);
-        const cwd = path.resolve(ctx.session, worktreePath);
-
-        if (!fs.existsSync(cwd)) {
-          refuse("missing-worktree");
-        }
-
-        if (
-          (await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])) !==
-          launchBase(previous.record)["commit"]
-        ) {
-          refuse("submit-pending");
-        }
-
-        await tx.append({
-          kind: "writer",
-          by: "tool",
-          data: {
-            phase: "launched",
-            task: id,
-            path: worktreePath,
-            base: {
-              ...launchBase(previous.record),
-              taskSection: section,
-              seq: tx.fold.lastSeq,
-            },
-          },
-        });
-
-        return result({
-          task: id,
-          launch: rows.length + 1,
-          path: worktreePath,
-          relaunch: true,
-        });
+      if (wantsRelaunch && open(previous) && relaunchable(input, previous)) {
+        return await relaunch(input, previous);
       }
 
       if (!open(previous)) {
@@ -340,113 +518,13 @@ export const create = async (ctx: HandlerContext) => {
         refuse("candidate-pending");
       }
 
-      if (open(previous)) {
-        const worktreePath = textValue(previous.record.data["path"]);
-        const cwd = path.resolve(ctx.session, worktreePath);
-
-        if (fs.existsSync(cwd)) {
-          refuse("writer-open");
-        }
-
-        await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
-          "worktree",
-          "prune",
-        ]);
-        await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
-          "worktree",
-          "add",
-          "--detach",
-          cwd,
-          textValue(launchBase(previous.record)["commit"]),
-        ]);
-
-        return result({
-          task: id,
-          launch: previous.launch,
-          path: worktreePath,
-          restored: true,
-        });
-      }
-
-      const n = rows.length + 1;
-      const relative = `${SESSION_WORKTREES}/${id}-${n}`;
-      const cwd = path.resolve(ctx.session, relative);
-
-      const listed = await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
-        "worktree",
-        "list",
-        "--porcelain",
-      ]);
-
-      const registered = listed
-        .split(/\r?\n/u)
-        .filter((l) => l.startsWith("worktree "))
-        .some((l) => path.resolve(l.slice(9)) === cwd);
-
-      let base: string;
-
-      if (
-        registered &&
-        !tx.fold.records.some(
-          (r) => r.kind === "writer" && r.data["path"] === relative
-        )
-      ) {
-        base = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
-
-        for (const r of tx.fold.records) {
-          if (r.kind !== "integrate" || r.data["phase"] !== "done") {
-            continue;
-          }
-
-          const prerequisite = textValue(r.data["task"]);
-
-          if (!prerequisites.includes(prerequisite)) {
-            continue;
-          }
-
-          const commit = textValue(r.data["commit"]);
-
-          if (
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            (await gitOk(ctx.deps, cwd, ["merge-base", commit, base])) !==
-            commit
-          ) {
-            refuse(
-              "stale-worktree",
-              `Unlaunched worktree ${relative} predates prerequisite ${
-                prerequisite
-              }. Preserve any untracked or ignored files it holds, remove it, then rerun worktree create ${
-                id
-              }.`
-            );
-          }
-        }
-      } else {
-        base = await gitOk(ctx.deps, integration.path, ["rev-parse", "HEAD"]);
-        await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
-          "worktree",
-          "add",
-          "--detach",
-          cwd,
-          base,
-        ]);
-        await ctx.deps.hook?.("create:after-add");
-      }
-
-      await tx.append({
-        kind: "writer",
-        by: "tool",
-        data: {
-          phase: "launched",
-          task: id,
-          path: relative,
-          base: { commit: base, taskSection: section, seq: tx.fold.lastSeq },
-        },
-      });
-
-      return result({ task: id, launch: n, path: relative });
+      return open(previous)
+        ? await reopen(input, previous)
+        : await launchFresh(input, prerequisites, integration.path);
     }
   );
+
+  return result(value, postFold);
 };
 
 export const submit = async (ctx: HandlerContext) => {

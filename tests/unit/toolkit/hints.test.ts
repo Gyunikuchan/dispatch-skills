@@ -129,6 +129,170 @@ const openedIntegrate = (seq: number) =>
     "tool"
   );
 
+describe("stepHint review run rows", () => {
+  const ROUND_DIRECTORY = ".state/reviews/plan-work.plan/round-1";
+  const RULINGS_FILE = `${ROUND_DIRECTORY}/rulings.json`;
+  const confirm = rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
+  const planBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+
+  const designBind = rec(1, "bind", {
+    spec: "s.spec.md",
+    design: "d.design.md",
+  });
+
+  const reviewHint = (
+    bind: LedgerRecord,
+    value: JsonObject,
+    current: Hashes = baseHashes,
+    ...more: LedgerRecord[]
+  ) =>
+    stepHint({
+      fold: makeFold(bind, confirm, ...more),
+      current,
+      action: "review run",
+      result: okResult({
+        review: "plan-work.plan",
+        round: 1,
+        findingsCount: 0,
+        stepBackDue: false,
+        ...value,
+      }),
+    });
+
+  test("a step-back or findings round names the rulings file and the step-back row wins", () => {
+    assert.equal(
+      reviewHint(planBind, {
+        findingsCount: 2,
+        stepBackDue: true,
+        rulingsFile: RULINGS_FILE,
+      }),
+      `Record step-back — help ruling — fill every ruling and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+    );
+    assert.equal(
+      reviewHint(planBind, {
+        findingsCount: 0,
+        stepBackDue: true,
+        rulingsFile: RULINGS_FILE,
+      }),
+      `Record step-back — help ruling — fill every ruling and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+    );
+    assert.equal(
+      reviewHint(designBind, {
+        findingsCount: 3,
+        rulingsFile: RULINGS_FILE,
+      }),
+      `Adjudicate findings — help ruling — fill every ruling, then ledger append ${RULINGS_FILE} --session <session>`
+    );
+  });
+
+  test("a clean round points a plan bind to status and a design-only bind to user approval", () => {
+    assert.equal(
+      reviewHint(planBind, {}),
+      "Review clean — help status show — status show --resume --session <session>"
+    );
+
+    // Before integration, with the plan's automated checks and a done task present, the review row still wins over the generic task rows.
+    const approved = rec(
+      3,
+      "approval",
+      { spec: SPEC_HASH, plan: PLAN_HASH },
+      "user",
+      "Approved"
+    );
+
+    const done = rec(
+      5,
+      "integrate",
+      { phase: "done", task: "T1", commit: COMMIT_B },
+      "tool"
+    );
+
+    assert.equal(
+      reviewHint(planBind, {}, baseHashes, approved, openedIntegrate(4), done),
+      "Review clean — help status show — status show --resume --session <session>"
+    );
+
+    assert.equal(
+      reviewHint(designBind, {}, designHashes),
+      "Review clean — help approval — present the design for user approval"
+    );
+  });
+
+  test("a clean round with neither plan nor design bound gets no hint", () => {
+    assert.equal(
+      reviewHint(rec(1, "bind", { spec: "s.spec.md" }), {}),
+      undefined
+    );
+    assert.equal(
+      reviewHint(rec(1, "bind", { spec: "s.spec.md", plan: "" }), {}),
+      undefined
+    );
+  });
+
+  test("skipped, failed and native-pending review results get no hint", () => {
+    const value = {
+      findingsCount: 2,
+      stepBackDue: true,
+      rulingsFile: RULINGS_FILE,
+    };
+
+    assert.equal(reviewHint(planBind, { ...value, skipped: true }), undefined);
+
+    for (const result of [
+      { ok: false, reason: "review-failed", value },
+      { ok: true, reason: "native-pending", value },
+    ]) {
+      assert.equal(
+        stepHint({
+          fold: makeFold(planBind, confirm),
+          current: baseHashes,
+          action: "review run",
+          result,
+        }),
+        undefined,
+        result.reason
+      );
+    }
+  });
+
+  test("an open escalation or an unapproved level suppresses the review row", () => {
+    const value = { findingsCount: 1, rulingsFile: RULINGS_FILE };
+
+    assert.equal(
+      reviewHint(
+        planBind,
+        value,
+        baseHashes,
+        rec(3, "escalation", { id: "E1", state: "open", summary: "Decide" })
+      ),
+      undefined
+    );
+    assert.equal(
+      reviewHint(
+        planBind,
+        value,
+        baseHashes,
+        rec(3, "level", { level: "xhigh" }, "orchestrator")
+      ),
+      undefined
+    );
+  });
+
+  test("a rulings path that overflows the hint bound or holds unsafe characters falls back to the placeholder", () => {
+    const expected =
+      "Adjudicate findings — help ruling — fill every ruling, then ledger append <rulingsFile> --session <session>";
+
+    for (const rulingsFile of [
+      `.state/reviews/${"x".repeat(240)}/round-1/rulings.json`,
+      ".state/reviews/plan work/round-1/rulings.json",
+    ]) {
+      const hint = reviewHint(planBind, { findingsCount: 1, rulingsFile });
+      assert.equal(hint, expected);
+      assert.ok(Buffer.byteLength(hint ?? "", "utf-8") <= HINT_MAX_BYTES);
+    }
+  });
+});
+
 describe("stepHint state machine and router hint envelope", () => {
   test("rows 1-6 omit hints on failure, native-pending, excluded actions, open escalations, level gate, missing bind, and unconfirmed spec", () => {
     const validBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
@@ -189,7 +353,6 @@ describe("stepHint state machine and router hint envelope", () => {
       "delegate run",
       "diagnostics render",
       "worktree cleanup",
-      "review run",
     ]) {
       assert.equal(
         stepHint({
@@ -2556,7 +2719,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Successful review run via router (no handler-supplied reason -> router sets complete) omits hint
-      assert.equal(isHintExcludedAction("review run"), true);
+      assert.equal(isHintExcludedAction("review run"), false);
       assert.equal(isHintExcludedAction("status show"), false);
       f.lines.length = 0;
       assert.equal(

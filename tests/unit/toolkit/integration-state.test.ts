@@ -53,12 +53,6 @@ const ruling = (subject: string, value: string): Row => [
   { subject, ruling: value, rationale: `why ${value}` },
 ];
 
-const zeroNote = (openingSeq: number, commit: string): Row => [
-  "note",
-  { text: "{}" },
-  `test-cleanup:zero:${openingSeq}:${commit}`,
-];
-
 const D = "d".repeat(40);
 const E = "e".repeat(40);
 
@@ -315,75 +309,24 @@ test("late fix fold reads a covers list of another tree without an opening and o
 });
 
 // SECTION: zero-count cleanup
-test("late fix fold excludes a rewrite commit that the zero cleanup note follows directly", () => {
-  assert.deepEqual(
-    states(
-      ledger(
-        opened(),
-        verification("proved", 1),
-        fix(A),
-        zeroNote(1, A),
-        fix(B)
-      )
-    ),
-    [[B, "unaddressed"]]
-  );
-});
-
-test("late fix fold keeps a fix late when an integration verification record lies before the zero note", () => {
-  assert.deepEqual(
-    states(
-      ledger(
-        opened(),
-        verification("proved", 1),
-        fix(A),
-        verification("partial", 2),
-        zeroNote(1, A)
-      )
-    ),
-    [[A, "unaddressed"]]
-  );
-});
-
-test("late fix fold keeps a fix late when the zero note names another opening or another commit", () => {
-  assert.deepEqual(
-    states(
-      ledger(
-        opened(),
-        verification("proved", 1),
-        fix(A),
-        zeroNote(9, A),
-        zeroNote(1, B)
-      )
-    ),
-    [[A, "unaddressed"]]
-  );
-});
-
-test("late fix fold never reads a test-cleanup record as a fix", () => {
+test("late fix fold never reads a zero-count test-cleanup record as a fix", () => {
   assert.deepEqual(
     lateFixes(
       ledger(opened(), verification("proved", 1), [
         "integrate",
-        { phase: "test-cleanup", from: A, to: B },
+        {
+          phase: "test-cleanup",
+          from: A,
+          fromTree: A,
+          to: B,
+          removed: [],
+          deleted: 0,
+          merged: 0,
+          trees: {},
+        },
       ])
     ).fixes,
     []
-  );
-});
-
-test("late fix fold warns that a covers entry for an excluded rewrite matches no late fix", () => {
-  assert.deepEqual(
-    lateFixes(
-      ledger(
-        opened(),
-        verification("proved", 1),
-        fix(A),
-        zeroNote(1, A),
-        verification("partial", 2, { covers: [A] })
-      )
-    ).warnings.integration,
-    [`covers ${A} in cycle 2 matches no late fix`]
   );
 });
 

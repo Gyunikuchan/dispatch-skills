@@ -239,6 +239,99 @@ test("review recurrence matches on defect text across a reworded proposed fix", 
   }
 });
 
+const taggedReply = (tag: string) => ({
+  outcome: {
+    status: "ok" as const,
+    text: JSON.stringify({
+      status: "FINDINGS",
+      findings: [
+        {
+          impact: "degrades",
+          trigger: "realistic",
+          tag,
+          locus: "§ Work",
+          defect: "Writes are lost",
+          proposedFix: "Serialize all writes with a queue",
+        },
+      ],
+    }),
+    resume: null,
+    sessionId: null,
+  },
+  invocations: [],
+});
+
+test("review recurrence matches a finding re-raised in a category merged into its round-1 primary", async () => {
+  const f = await fixture();
+
+  try {
+    const tags = ["reliability", "correctness"];
+    let launched = 0;
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () => {
+      launched += 1;
+
+      return Promise.resolve(taggedReply(tags[launched - 1] ?? "correctness"));
+    };
+
+    const first = await f.call();
+
+    assert.equal(first.exit, 0);
+
+    const [primary, ...others] = narrow(
+      f.read(1, "findings.json"),
+      withFields({ findings: listOf(jsonObject) })
+    ).findings;
+
+    assert.equal(others.length, 0);
+    assert.ok(primary);
+
+    const alternateTags = narrow(
+      primary["alternateTags"],
+      listOf((value): value is string => typeof value === "string")
+    );
+
+    assert.equal(alternateTags.length, 1);
+    assert.deepEqual(
+      new Set([primary["category"], ...alternateTags]),
+      new Set(tags)
+    );
+    assert.ok(
+      fs
+        .readFileSync(path.join(f.directory, "round-1", "findings.md"), "utf-8")
+        .includes(`(alternate tags: ${alternateTags.join(", ")})`)
+    );
+
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      rationale: "Resolution",
+      fix: "proposed",
+    });
+    fs.appendFileSync(f.plan, "\n## Fixed\nChanged.\n");
+
+    const reraised = alternateTags[0] ?? "";
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () => Promise.resolve(taggedReply(reraised));
+
+    const second = await f.call();
+
+    assert.equal(second.exit, 0);
+
+    const [finding] = narrow(
+      f.read(2, "findings.json"),
+      withFields({ findings: listOf(jsonObject) })
+    ).findings;
+
+    assert.equal(finding?.["category"], reraised);
+    assert.deepEqual(finding?.["recurrence"], { of: "R1-F001" });
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("review recurrence refuses changed bound spec before recovering pending findings", async () => {
   const f = await fixture();
 

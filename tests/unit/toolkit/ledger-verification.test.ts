@@ -13,7 +13,6 @@ import {
   lateFixes,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import {
-  appendCleanupCheckpoint,
   appendRecord,
   appendRecords,
   foldLedger,
@@ -2361,43 +2360,6 @@ test("late-fix ruling warns for an unknown commit or a value other than unaffect
       `late-fix ruling rejected on late-fix:${FIX_A} is not unaffected`,
     ]);
     assert.equal(proof(), before);
-  });
-});
-
-test("covers moves a late-fix ruling to unmatched when the zero cleanup note excludes its rewrite fix", async () => {
-  await withFixture(async (f) => {
-    await appendOpened(f);
-    put(f, ".state/worktrees/integration/.keep");
-    await appendCycle(f, 1, "proved");
-    await appendFix(f, FIX_A);
-    await appendRuling(f, `late-fix:${FIX_A}`, "unaffected");
-
-    const run = async (argv: string[]) => {
-      await Promise.resolve();
-      let stdout = `${FIX_A}\n`;
-
-      if (argv.includes("--porcelain")) {
-        stdout = "";
-      } else if (argv.includes("HEAD^{tree}")) {
-        stdout = `${"3".repeat(40)}\n`;
-      }
-
-      return { exit: 0, stdout, stderr: "" };
-    };
-
-    const { result } = await appendCleanupCheckpoint(
-      f.session,
-      "zero",
-      { head: FIX_A, report: { removed: [], deleted: 0, merged: 0 } },
-      { ...f.deps, run }
-    );
-
-    const expected = `late-fix subject late-fix:${FIX_A} matches no late fix`;
-
-    assert.deepEqual(result.warnings, [expected]);
-    assert.deepEqual(lateFixes(foldLedger(f.session)).warnings.integration, [
-      expected,
-    ]);
   });
 });
 

@@ -8,6 +8,7 @@ import {
   isEntry,
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
+import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   publishDeadCli,
   readDeadCliBreaker,
@@ -267,6 +268,52 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
 
     assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
   } finally {
+    f.cleanup();
+  }
+});
+
+test("quota-reprobe prints the warning when the reprobe persisted no generation", async (t) => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+
+  try {
+    // The transient-refusal fallback is Windows-only; a refused replace exhausts it with no prior generation.
+    Object.defineProperty(process, "platform", { value: "win32" });
+
+    t.mock.method(nodeLinkFs, "writeAtomic", () => {
+      throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+    });
+
+    const exit = await entryMain(
+      [
+        "session",
+        "quota-reprobe",
+        "--session-dir",
+        f.session,
+        "--platform",
+        "codex",
+        "--mode",
+        "cli",
+      ],
+      deps
+    );
+
+    assert.equal(exit, 0);
+    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
+      v: 1,
+      action: "quota-reprobe",
+      key: { platform: "codex", model: null, mode: "cli" },
+      appliesTo: "future-waves",
+      warning:
+        "Quota reprobe not applied; kept the prior generation after repeated file-sharing refusals.",
+    });
+  } finally {
+    if (original) {
+      Object.defineProperty(process, "platform", original);
+    }
+
     f.cleanup();
   }
 });

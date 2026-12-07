@@ -2216,6 +2216,164 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
   }
 });
 
+// A native-first slot beside a CLI slot: the CLI wave call runs while the native voice answers.
+const waveFixture = () => {
+  const f = sessionFixture({ memory: true });
+  f.deps.orchestrator = { platform: "claude", model: null };
+  f.script("agy", "good", "cli answer");
+  const events: DiagnosticEvent[] = [];
+
+  f.deps.diagnostics = (event) => {
+    events.push(event);
+  };
+
+  const dir = path.join(f.session, "wave-ready-replies");
+
+  const input = {
+    dir,
+    slots: [slot("claude"), slot("agy")],
+    prompt: "question",
+    validate,
+    quota,
+    sessionRoot: f.session,
+    nativeFirstPlatforms: ["claude"],
+  } satisfies FanOutInput;
+
+  // The subject is the per-fixture session directory.
+  const nativeEvents = () =>
+    events.flatMap(({ subject: _subject, ...event }) =>
+      event.kind === "native" ||
+      (event.kind === "validation" && event.surface === "native")
+        ? [JSON.stringify(event)]
+        : []
+    );
+
+  return { f, input, events, nativeEvents };
+};
+
+const settleWave = async (readyBeforeWave: boolean) => {
+  const { f, input, events, nativeEvents } = waveFixture();
+
+  try {
+    const launched = await fanOut(input, f.deps);
+
+    const pending = nativeOf(
+      launched.find((outcome) => outcome.slot === "claude[0]")
+    );
+
+    assert.ok(pending.state === "native");
+
+    if (readyBeforeWave) {
+      fs.writeFileSync(pending.replyPath, "native answer");
+    }
+
+    events.length = 0;
+    const waved = await fanOut(input, f.deps);
+
+    if (!readyBeforeWave) {
+      assert.equal(
+        waved.find((outcome) => outcome.slot === "claude[0]")?.state,
+        "native"
+      );
+      fs.writeFileSync(pending.replyPath, "native answer");
+      events.length = 0;
+    }
+
+    const consumed = readyBeforeWave ? waved : await fanOut(input, f.deps);
+
+    return {
+      outcome: consumed.find((outcome) => outcome.slot === "claude[0]"),
+      events: nativeEvents(),
+      saved: readJson(
+        path.join(input.dir, "slots", "claude[0].json"),
+        anything
+      ),
+    };
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("the cli wave call settles a ready valid native reply with the events of the consume call", async () => {
+  const sameCall = await settleWave(true);
+  const nextCall = await settleWave(false);
+
+  assert.equal(sameCall.outcome?.state, "done");
+  assert.deepEqual(sameCall.outcome, nextCall.outcome);
+  assert.deepEqual(sameCall.saved, nextCall.saved);
+  assert.equal(sameCall.events.length, 2);
+  assert.deepEqual(sameCall.events, nextCall.events);
+});
+
+test("the cli wave call leaves a missing, blank or blocked native reply pending and untouched", async () => {
+  for (const [name, content] of [
+    ["missing", undefined],
+    ["blank", "  \n"],
+    ["blocked", "BLOCKED: cannot write the reply"],
+  ] as const) {
+    const { f, input, events, nativeEvents } = waveFixture();
+
+    try {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const launched = await fanOut(input, f.deps);
+
+      const pending = nativeOf(
+        launched.find((outcome) => outcome.slot === "claude[0]")
+      );
+
+      assert.ok(pending.state === "native");
+      const slotFile = path.join(input.dir, "slots", "claude[0].json");
+      const savedBefore = fs.readFileSync(slotFile, "utf-8");
+
+      if (content !== undefined) {
+        fs.writeFileSync(pending.replyPath, content);
+      }
+
+      events.length = 0;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const waved = await fanOut(input, f.deps);
+
+      assert.equal(
+        waved.find((outcome) => outcome.slot === "claude[0]")?.state,
+        "native",
+        name
+      );
+      assert.equal(
+        waved.find((outcome) => outcome.slot === "agy[0]")?.state,
+        "done",
+        name
+      );
+      assert.equal(cliWaveState(input.dir), "done", name);
+      assert.equal(fs.readFileSync(slotFile, "utf-8"), savedBefore, name);
+      assert.deepEqual(nativeEvents(), [], name);
+
+      assert.equal(
+        fs.existsSync(pending.replyPath),
+        content !== undefined,
+        name
+      );
+
+      if (content !== undefined) {
+        assert.equal(
+          fs.readFileSync(pending.replyPath, "utf-8"),
+          content,
+          name
+        );
+      }
+
+      assert.deepEqual(
+        fs
+          .readdirSync(path.dirname(pending.replyPath))
+          .filter((entry) => entry.includes(".invalid-")),
+        [],
+        name
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("cli-only roster reports no wave state", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -6374,10 +6532,10 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       `the marker keeps the reported evidence: ${JSON.stringify(marked.blocked)}`
     );
-    // A partial native reply present during the deferred wave call stays unread.
+    // An unfinished native reply (blank here) present during the deferred wave call stays unread.
     const pending = first.find((outcome) => outcome.slot === "claude[0]");
     assert.ok(pending?.state === "native");
-    fs.writeFileSync(pending.replyPath, "partial answer");
+    fs.writeFileSync(pending.replyPath, "  \n");
     f.launches.length = 0;
 
     const second = await fanOutComplete(
@@ -6416,7 +6574,7 @@ test("deferred ignores wait for reconciled orphans before reaching the callback"
     );
     assert.equal(
       fs.readFileSync(pending.replyPath, "utf-8"),
-      "partial answer",
+      "  \n",
       "the partial reply stays unread"
     );
     assert.ok(

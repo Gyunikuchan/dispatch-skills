@@ -69,11 +69,12 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "worktree cleanup": { arguments: "worktree cleanup --session <session>" },
   "worktree create": {
-    arguments: "worktree create <task> --session <session> [--relaunch]",
+    arguments:
+      "worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]",
   },
   "worktree land": {
     arguments:
-      "worktree land <task> --session <session> [--ack-stale <rationale>]",
+      "worktree land <task>[,<task>...] --session <session> [--no-check | --reuse] [--ack-stale <rationale>]",
   },
   "worktree abandon": {
     arguments: "worktree abandon <task> --session <session> --reason <reason>",
@@ -88,7 +89,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "ledger append": {
     arguments:
-      "ledger append <record.json|-> --session <session> | ledger append - --cleanup <skip|zero> --session <session>",
+      "ledger append <record.json|-> --session <session> | ledger append - --cleanup skip --session <session>",
   },
   "ledger query": {
     arguments:

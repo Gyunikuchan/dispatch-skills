@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { parseJson } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -722,6 +723,38 @@ test("findings file: alternate fixes render after the proposed fix only when pre
   assert.equal(
     rendered.filter((item) => item.startsWith("- Alternate fixes:")).length,
     1
+  );
+});
+
+test("findings file: alternate tags survive findings.json and render beside the category only when present", () => {
+  const merged = {
+    ...ratedFinding,
+    alternateTags: ["correctness", "spec"],
+  };
+
+  const saved = narrow(
+    parseJson(JSON.stringify([merged, ratedFinding])),
+    (value): value is Finding[] => Array.isArray(value)
+  );
+
+  assert.deepEqual(saved[0]?.alternateTags, ["correctness", "spec"]);
+  assert.ok(!("alternateTags" in (saved[1] ?? {})));
+
+  const rendered = renderFindingsFile(saved).split("\n");
+
+  assert.equal(
+    rendered.filter((item) => item.includes("alternate tags")).length,
+    1
+  );
+  assert.ok(
+    rendered.includes(
+      "- Rating: blocks/realistic; category reliability (alternate tags: correctness, spec); scope in; origin fix-induced"
+    )
+  );
+  assert.ok(
+    rendered.includes(
+      "- Rating: blocks/realistic; category reliability; scope in; origin fix-induced"
+    )
   );
 });
 

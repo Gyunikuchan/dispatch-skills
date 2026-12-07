@@ -1327,6 +1327,231 @@ test("cross-reviewer defect identity: dissimilar defects that share one fix stay
   );
 });
 
+const WRITES_LOST = "Writes are lost when two saves overlap";
+
+const mergedPairs = (findings: ReturnType<typeof collectFindings>) =>
+  findings.map((item) => item.dupOf ?? null);
+
+test("cross-reviewer dedup: co-located findings in one category group merge within 15 lines and keep every source, fix and tag", () => {
+  const findings = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({
+        tag: "correctness",
+        locus: "src/store.ts:L10",
+        defect: WRITES_LOST,
+        proposedFix: "Serialize writes",
+      }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({
+        tag: "reliability",
+        locus: "src/store.ts:L25",
+        defect: WRITES_LOST,
+        proposedFix: "Use an atomic rename",
+      }),
+    ]),
+    ...draftsFrom("agy[0]", [
+      finding({
+        tag: "compatibility",
+        locus: "src/store.ts:L20",
+        defect: WRITES_LOST,
+        proposedFix: "Use an atomic rename",
+      }),
+    ]),
+  ]);
+
+  assert.deepEqual(mergedPairs(findings), [null, "R1-F001", "R1-F001"]);
+  assert.deepEqual(findings[0]?.sources, ["codex[0]", "claude[0]", "agy[0]"]);
+  assert.deepEqual(findings[0]?.alternateFixes, ["Use an atomic rename"]);
+  assert.deepEqual(findings[0]?.alternateTags, [
+    "reliability",
+    "compatibility",
+  ]);
+  assert.ok(!("alternateTags" in (findings[1] ?? {})));
+});
+
+test("cross-reviewer dedup: the maintainability and architecture groups merge their own members only", () => {
+  const code = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ tag: "maintainability", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({ tag: "standards", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("agy[0]", [
+      finding({ tag: "operability", defect: WRITES_LOST }),
+    ]),
+  ]);
+
+  assert.deepEqual(mergedPairs(code), [null, "R1-F001", "R1-F001"]);
+  assert.deepEqual(code[0]?.alternateTags, ["standards", "operability"]);
+
+  const design = collectFindings(1, [
+    ...parsedFindings(
+      "design",
+      report([planFinding("architecture", "Approach", WRITES_LOST)])
+    ),
+    ...parsedFindings(
+      "design",
+      report([planFinding("decomposition", "Approach", WRITES_LOST)])
+    ),
+    ...parsedFindings(
+      "design",
+      report([planFinding("correctness", "Approach", WRITES_LOST)])
+    ),
+  ]);
+
+  assert.deepEqual(mergedPairs(design), [null, "R1-F001", null]);
+  assert.deepEqual(design[0]?.alternateTags, ["decomposition"]);
+});
+
+const apartPairs = (items: [string, string][]) =>
+  mergedPairs(
+    collectFindings(
+      1,
+      items.flatMap(([tag, locus], index) =>
+        draftsFrom(index === 0 ? "codex[0]" : "claude[0]", [
+          finding({ tag, locus, defect: WRITES_LOST }),
+        ])
+      )
+    )
+  );
+
+test("cross-reviewer dedup: findings in different groups, beyond 15 lines, or with an uncategorized tag stay apart", () => {
+  assert.deepEqual(
+    apartPairs([
+      ["correctness", "src/store.ts:L10"],
+      ["maintainability", "src/store.ts:L10"],
+    ]),
+    [null, null]
+  );
+  assert.deepEqual(
+    apartPairs([
+      ["correctness", "src/store.ts:L10"],
+      ["reliability", "src/store.ts:L26"],
+    ]),
+    [null, null]
+  );
+  assert.deepEqual(
+    apartPairs([
+      ["correctness", "src/store.ts:L10"],
+      ["reliability", "src/other.ts:L10"],
+    ]),
+    [null, null]
+  );
+  assert.deepEqual(
+    apartPairs([
+      ["correctness", "src/store.ts:L10"],
+      ["custom-tag", "src/store.ts:L10"],
+    ]),
+    [null, null]
+  );
+  assert.deepEqual(
+    apartPairs([
+      ["intent", "src/store.ts:L10"],
+      ["correctness", "src/store.ts:L10"],
+    ]),
+    [null, null]
+  );
+});
+
+test("cross-reviewer dedup: an unresolved locus never merges", () => {
+  const findings = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ tag: "correctness", locus: "everywhere", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({ tag: "reliability", locus: "everywhere", defect: WRITES_LOST }),
+    ]),
+  ]);
+
+  assert.deepEqual(mergedPairs(findings), [null, null]);
+});
+
+test("cross-reviewer dedup: uncategorized duplicates keep their original tag and spec folds into intent with its source tag", () => {
+  const uncategorized = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ tag: "custom-tag", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({ tag: "vendor-tag", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("agy[0]", [
+      finding({ tag: "custom-tag", defect: WRITES_LOST }),
+    ]),
+  ]);
+
+  assert.deepEqual(mergedPairs(uncategorized), [null, "R1-F001", "R1-F001"]);
+  assert.deepEqual(uncategorized[0]?.alternateTags, ["vendor-tag"]);
+
+  const fromSpec = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ tag: "intent", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("claude[0]", [finding({ tag: "spec", defect: WRITES_LOST })]),
+  ]);
+
+  assert.deepEqual(mergedPairs(fromSpec), [null, "R1-F001"]);
+  assert.deepEqual(fromSpec[0]?.alternateTags, ["spec"]);
+
+  const intoSpec = collectFindings(1, [
+    ...draftsFrom("codex[0]", [finding({ tag: "spec", defect: WRITES_LOST })]),
+    ...draftsFrom("claude[0]", [
+      finding({ tag: "intent", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("agy[0]", [finding({ tag: "spec", defect: WRITES_LOST })]),
+  ]);
+
+  assert.deepEqual(intoSpec[0]?.alternateTags, ["intent"]);
+});
+
+test("same-reply defect identity: an intent and a spec finding of one defect merge and keep the spec tag", () => {
+  const drafts = draftsFrom("codex[0]", [
+    finding({ tag: "intent", defect: WRITES_LOST }),
+    finding({ tag: "spec", defect: WRITES_LOST }),
+  ]);
+
+  assert.equal(drafts.length, 1);
+  assert.deepEqual(drafts[0]?.alternateTags, ["spec"]);
+});
+
+test("cross-reviewer dedup: collected findings carry no draft-only source tag and no alternateTags when nothing merged", () => {
+  const [single] = collectFindings(
+    1,
+    draftsFrom("codex[0]", [finding({ tag: "spec" })])
+  );
+
+  assert.ok(!("sourceTag" in (single ?? {})));
+  assert.ok(!("alternateTags" in (single ?? {})));
+});
+
+test("recurrence matching keeps a 5-line window and exact category unless alternateTags lists the other category", () => {
+  const key = {
+    locus: "src/store.ts:L10",
+    category: "correctness",
+    text: WRITES_LOST,
+  };
+
+  const reliability = { ...key, category: "reliability" };
+
+  assert.equal(matchFinding(key, { ...key, locus: "src/store.ts:L15" }), true);
+  assert.equal(matchFinding(key, { ...key, locus: "src/store.ts:L16" }), false);
+  assert.equal(matchFinding(key, reliability), false);
+
+  const merged = { ...key, alternateTags: ["reliability"] };
+
+  assert.equal(matchFinding(merged, reliability), true);
+  assert.equal(matchFinding(reliability, merged), true);
+  assert.equal(
+    matchFinding(merged, { ...reliability, category: "maintainability" }),
+    false
+  );
+  assert.equal(
+    matchFinding(merged, { ...reliability, locus: "src/store.ts:L16" }),
+    false
+  );
+});
+
 test("review-sanitization: report text is sanitized before relay", () => {
   const result = parseReport({
     kind: "code",

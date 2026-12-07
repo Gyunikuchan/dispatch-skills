@@ -17,7 +17,7 @@ import {
 import { throwRejected } from "./fanout/state.ts";
 import { gitPaths, headTree, testedTree } from "./git.ts";
 import { ensureIntegration } from "./integration.ts";
-import { appendRecord, withLedger, foldLedger } from "./ledger.ts";
+import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -417,10 +417,9 @@ const runCriterion = async (
   };
 };
 
-/** Writes the evidence files, fires the hook, and appends the ledger record for one finished criterion. */
-const commitCriterion = async (
-  env: RunEnv,
-  state: RunState,
+/** Writes one finished criterion's evidence files and fires its hook; the ledger record waits for the caller's append. */
+const writeEvidence = async (
+  env: Pick<RunEnv, "session" | "deps" | "directory" | "runId">,
   run: CriterionRun,
   wave: readonly string[] | null
 ) => {
@@ -442,15 +441,37 @@ const commitCriterion = async (
   await deps.hook?.("check:after-evidence");
   const evidence = { ...ledgerData, path: toRelPath(session, file) };
 
-  await appendRecord(
-    session,
-    {
+  return {
+    run,
+    logPath,
+    evidence,
+    record: {
       kind: "evidence",
       by: "tool",
       key: `evidence:${evidenceHex}`,
       data: evidence,
     },
-    deps,
+  };
+};
+
+/** Writes each criterion's evidence files in plan order, then appends all their records in one ledger transaction; a sequential criterion passes alone. */
+export const commitCriteria = async (
+  env: Pick<RunEnv, "session" | "deps" | "directory" | "runId">,
+  state: RunState,
+  runs: readonly CriterionRun[],
+  wave: readonly string[] | null
+) => {
+  const written = [];
+
+  for (const run of runs) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- evidence files and hooks follow plan order.
+    written.push(await writeEvidence(env, run, wave));
+  }
+
+  await appendRecords(
+    env.session,
+    written.map(({ record }) => record),
+    env.deps,
     {
       onCommit: (fold) => {
         state.postFold = fold;
@@ -458,9 +479,11 @@ const commitCriterion = async (
     }
   );
 
-  state.executed += run.executed;
-  state.reused += run.reused;
-  state.records.push({ ...evidence, logPath });
+  for (const { run, evidence, logPath } of written) {
+    state.executed += run.executed;
+    state.reused += run.reused;
+    state.records.push({ ...evidence, logPath });
+  }
 };
 
 /** Splits the selected criteria, in plan order, into contiguous waves; a one-criterion wave runs sequentially. Only declared `Parallel: yes` criteria whose commands no other selected criterion repeats join a wave, so a shared command keeps its sequential dedup. */
@@ -576,6 +599,8 @@ interface AffectedRun {
   base: string | null;
   paths: string[];
   reason?: string;
+  /** Set when a clean checkout at the base tree holds current passing evidence for every automated criterion. */
+  unchanged?: true;
 }
 
 /** The tested tree of the last all-criteria run, or null when it is not a safe base. */
@@ -658,9 +683,28 @@ const affectedRun = async (
 
   const { unmatched, ids } = affectedCriteria(paths, plan.criteria);
 
-  return unmatched.length > 0
-    ? everyCheck(`no criterion declares ${unmatched.join(", ")}`, tree, paths)
-    : { mode: paths.length > 0 ? "subset" : "none", ids, base: tree, paths };
+  if (unmatched.length > 0) {
+    return everyCheck(
+      `no criterion declares ${unmatched.join(", ")}`,
+      tree,
+      paths
+    );
+  }
+
+  if (paths.length > 0) {
+    return { mode: "subset", ids, base: tree, paths };
+  }
+
+  // The tested tree equals the base tree here; only a HEAD at that tree makes the checkout clean.
+  const clean = current === (await headTree(ctx.deps, integration.path));
+
+  return {
+    mode: "none",
+    ids,
+    base: tree,
+    paths,
+    ...(clean && { unchanged: true }),
+  };
 };
 
 /** The `check run` summary line; a segment appears only when it has members, so a passing run reads as counts alone. */
@@ -683,6 +727,78 @@ export const checkRunSummary = (parts: {
   );
 
   return `${parts.checks} checks (${parts.executed} commands)${segments.join("")}${parts.tail}`;
+};
+
+/** The `check run` result for the records a run appended; an unchanged `--affected` run passes none. */
+const checkRunResult = (
+  state: RunState,
+  rerun: readonly string[],
+  affected: AffectedRun | null
+) => {
+  const { records, executed, reused, postFold } = state;
+
+  const failed = records.flatMap((r) => (r.exit === 0 ? [] : [r.criterion]));
+
+  const mutated = records.flatMap((r) =>
+    r.before === r.after ? [] : [r.criterion]
+  );
+
+  const dirty = records.flatMap((r) => (r.clean ? [] : [r.criterion]));
+
+  let reason: "checks-failed" | "mutated" | "dirty" | undefined;
+
+  if (failed.length > 0) {
+    reason = "checks-failed";
+  } else if (mutated.length > 0) {
+    reason = "mutated";
+  } else if (dirty.length > 0) {
+    reason = "dirty";
+  } else {
+    reason = undefined;
+  }
+
+  const reusedSuffix = reused > 0 ? `; reused ${reused}` : "";
+
+  const rerunSuffix = rerun.length
+    ? `; wave rerun one by one (tree changed) ${rerun.join(",")}`
+    : "";
+
+  const affectedSuffix = affected
+    ? `; affected ${affected.mode} (${affected.paths.length} paths)${affected.reason === undefined ? "" : `: ${affected.reason}`}${affected.unchanged ? "; unchanged, skipped" : ""}`
+    : "";
+
+  return {
+    ok: reason === undefined,
+    exit: 0,
+    ...(reason && { reason }),
+    summary: checkRunSummary({
+      checks: records.length,
+      executed,
+      failed,
+      mutated,
+      dirty,
+      tail: `${reusedSuffix}${rerunSuffix}${affectedSuffix}`,
+    }),
+    value: {
+      checks: records,
+      executed,
+      reused,
+      failed,
+      mutated,
+      dirty,
+      ...(rerun.length > 0 && { rerun }),
+      ...(affected && {
+        affected: {
+          mode: affected.mode,
+          base: affected.base,
+          paths: affected.paths,
+          ...(affected.reason !== undefined && { reason: affected.reason }),
+        },
+      }),
+      ...(affected?.unchanged && { skipped: true, reason: "unchanged" }),
+    },
+    ...(postFold && { postFold }),
+  };
 };
 
 // oxlint-disable-next-line eslint/complexity -- check-run branches per task/criteria args, reuse/fresh flags, and review presence.
@@ -763,6 +879,14 @@ export const checkRun = async (ctx: HandlerContext) => {
       ? await affectedRun(ctx, plan, all, removed)
       : null;
 
+  if (affected?.unchanged) {
+    return checkRunResult(
+      { records: [], executed: 0, reused: 0 },
+      [],
+      affected
+    );
+  }
+
   const ids =
     named ??
     (affected
@@ -841,87 +965,36 @@ export const checkRun = async (ctx: HandlerContext) => {
   const withinRun = new Map<string, ResolvedCommand>();
   const rerun: string[] = [];
 
-  const sequential = async (check: Check) => {
-    const run = await runCriterion(env, check, withinRun, (write) => {
-      write();
-    });
-
-    await commitCriterion(env, state, run, null);
-  };
-
   for (const wave of wavesOf(selected)) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- waves run in plan order.
     const runs = wave.length > 1 ? await runWave(env, wave) : null;
-    const waveIds = runs && wave.map((check) => check.criterion);
 
-    if (wave.length > 1 && !runs) {
+    if (runs) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- waves commit in plan order.
+      await commitCriteria(
+        env,
+        state,
+        runs,
+        wave.map((check) => check.criterion)
+      );
+      continue;
+    }
+
+    if (wave.length > 1) {
       rerun.push(...wave.map((check) => check.criterion));
     }
 
-    for (const [index, member] of wave.entries()) {
-      const run = runs?.[index];
+    // A mutated wave reruns its criteria one by one.
+    for (const check of wave) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- criteria run and commit in plan order.
+      const run = await runCriterion(env, check, withinRun, (write) => {
+        write();
+      });
 
-      // oxlint-disable-next-line eslint/no-await-in-loop -- criteria commit in plan order; a mutated wave reruns them one by one.
-      await (run
-        ? commitCriterion(env, state, run, waveIds)
-        : sequential(member));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- criteria run and commit in plan order.
+      await commitCriteria(env, state, [run], null);
     }
   }
 
-  const { records, executed, reused, postFold } = state;
-
-  const failed = records.flatMap((r) => (r.exit === 0 ? [] : [r.criterion]));
-
-  const mutated = records.flatMap((r) =>
-    r.before === r.after ? [] : [r.criterion]
-  );
-
-  const dirty = records.flatMap((r) => (r.clean ? [] : [r.criterion]));
-
-  let reason: "checks-failed" | "mutated" | "dirty" | undefined;
-
-  if (failed.length > 0) {
-    reason = "checks-failed";
-  } else if (mutated.length > 0) {
-    reason = "mutated";
-  } else if (dirty.length > 0) {
-    reason = "dirty";
-  } else {
-    reason = undefined;
-  }
-
-  const reusedSuffix = reused > 0 ? `; reused ${reused}` : "";
-
-  const rerunSuffix = rerun.length
-    ? `; wave rerun one by one (tree changed) ${rerun.join(",")}`
-    : "";
-
-  const affectedSuffix = affected
-    ? `; affected ${affected.mode} (${affected.paths.length} paths)${affected.reason === undefined ? "" : `: ${affected.reason}`}`
-    : "";
-
-  return {
-    ok: reason === undefined,
-    exit: 0,
-    ...(reason && { reason }),
-    summary: checkRunSummary({
-      checks: records.length,
-      executed,
-      failed,
-      mutated,
-      dirty,
-      tail: `${reusedSuffix}${rerunSuffix}${affectedSuffix}`,
-    }),
-    value: {
-      checks: records,
-      executed,
-      reused,
-      failed,
-      mutated,
-      dirty,
-      ...(rerun.length > 0 && { rerun }),
-      ...(affected && { affected }),
-    },
-    ...(postFold && { postFold }),
-  };
+  return checkRunResult(state, rerun, affected);
 };

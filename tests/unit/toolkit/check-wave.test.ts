@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import {
   checkRunSummary,
+  commitCriteria,
   settleBounded,
 } from "../../../skills/dispatch/scripts/toolkit/check.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
 
 const flush = async () => {
   await setImmediate();
@@ -141,4 +146,128 @@ test("check summary lists the members of a non-empty segment", () => {
     }),
     "3 checks (4 commands); failed SC1,SC2; dirty SC3"
   );
+});
+
+type Run = Parameters<typeof commitCriteria>[2][number];
+
+const TREE = "b".repeat(40);
+
+const criterionRun = (criterion: string, executed: number): Run => ({
+  ledgerData: {
+    criterion,
+    commandDigest: `sha256:${"a".repeat(64)}`,
+    tree: TREE,
+    clean: true,
+    before: TREE,
+    after: TREE,
+    exit: 0,
+  },
+  commandEntries: [],
+  combinedLog: `${criterion}\n`,
+  executed,
+  reused: 1,
+});
+
+const rawRows = (session: string) =>
+  fs
+    .readFileSync(path.join(session, "ledger.jsonl"), "utf-8")
+    .split(/\r?\n/u)
+    .filter(Boolean)
+    .map((line): unknown => JSON.parse(line));
+
+test("committing a wave fires one hook per criterion before a single batched append and keeps plan order", async () => {
+  const f = sessionFixture({ memory: true });
+  const restore = useMemoryAtomicWrite();
+
+  try {
+    const directory = path.join(f.session, ".state/evidence");
+    fs.mkdirSync(directory, { recursive: true });
+
+    const hooks: { point: string; evidenceRows: number }[] = [];
+
+    const deps = {
+      ...f.deps,
+      hook: (point: string) => {
+        hooks.push({
+          point,
+          evidenceRows: foldLedger(f.session).records.length,
+        });
+      },
+    };
+
+    const state: Parameters<typeof commitCriteria>[1] = {
+      records: [],
+      executed: 0,
+      reused: 0,
+    };
+
+    await commitCriteria(
+      { session: f.session, deps, directory, runId: "run-1" },
+      state,
+      [criterionRun("SC1", 2), criterionRun("SC2", 3), criterionRun("SC3", 0)],
+      ["SC1", "SC2", "SC3"]
+    );
+
+    assert.deepEqual(hooks, [
+      { point: "check:after-evidence", evidenceRows: 0 },
+      { point: "check:after-evidence", evidenceRows: 0 },
+      { point: "check:after-evidence", evidenceRows: 0 },
+    ]);
+    assert.deepEqual(
+      foldLedger(f.session).records.map((row) => [
+        row.seq,
+        row.data["criterion"],
+      ]),
+      [
+        [1, "SC1"],
+        [2, "SC2"],
+        [3, "SC3"],
+      ]
+    );
+    assert.deepEqual(
+      rawRows(f.session).map((row) =>
+        typeof row === "object" && row !== null && "batchEndSeq" in row
+          ? row.batchEndSeq
+          : undefined
+      ),
+      [3, 3, 3]
+    );
+    assert.deepEqual(
+      state.records.map((row) => row.criterion),
+      ["SC1", "SC2", "SC3"]
+    );
+    assert.equal(state.executed, 5);
+    assert.equal(state.reused, 3);
+  } finally {
+    restore();
+    f.cleanup();
+  }
+});
+
+test("committing one criterion appends its record alone without a batch marker", async () => {
+  const f = sessionFixture({ memory: true });
+  const restore = useMemoryAtomicWrite();
+
+  try {
+    const directory = path.join(f.session, ".state/evidence");
+    fs.mkdirSync(directory, { recursive: true });
+
+    await commitCriteria(
+      { session: f.session, deps: f.deps, directory, runId: "run-2" },
+      { records: [], executed: 0, reused: 0 },
+      [criterionRun("SC1", 1)],
+      null
+    );
+
+    const [row, ...others] = rawRows(f.session);
+
+    assert.equal(others.length, 0);
+    assert.equal(
+      typeof row === "object" && row !== null && "batchEndSeq" in row,
+      false
+    );
+  } finally {
+    restore();
+    f.cleanup();
+  }
 });

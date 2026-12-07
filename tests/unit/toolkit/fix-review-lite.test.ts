@@ -1128,7 +1128,10 @@ test("input diff: a Git failure comes back as a result and never throws", async 
     {
       name: "a spawn failure reports its message",
       result: new Error("spawn git ENOENT"),
-      expected: { ok: false, reason: "spawn git ENOENT" },
+      expected: {
+        ok: false,
+        reason: `spawn git ENOENT; Git did not start (no code): git diff in ${f.root}`,
+      },
     },
   ];
 

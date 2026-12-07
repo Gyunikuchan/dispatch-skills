@@ -79,6 +79,22 @@ const evidenceJson = (session: string, evidencePath: string) => {
   return parsed;
 };
 
+const isCriterion = objectWith({ criterion: isString });
+
+// Raw rows keep the batch marker that the folded ledger drops.
+const rawLedger = (session: string) =>
+  fs
+    .readFileSync(path.join(session, "ledger.jsonl"), "utf-8")
+    .split(/\r?\n/u)
+    .filter(Boolean)
+    .map((line) => {
+      const row = parseJson(line);
+
+      assert.ok(isRecord(row));
+
+      return row;
+    });
+
 // Each command waits for the other's marker, so a sequential run times out and fails.
 const rendezvous = () => {
   const dir = fs
@@ -1507,6 +1523,54 @@ describe("toolkit check", () => {
       }
     });
 
+    test("a wave appends its evidence records in one ledger batch after every criterion wrote its files", async () => {
+      const f = await toolkitRepo(
+        wavePlan([
+          { id: "SC1", command: echo("a"), parallel: "yes" },
+          { id: "SC2", command: echo("b"), parallel: "yes" },
+          { id: "SC3", command: echo("c") },
+        ])
+      );
+
+      try {
+        const evidenceSeen: number[] = [];
+
+        const run = await f.run(["check", "run"], (point) => {
+          if (point === "check:after-evidence") {
+            evidenceSeen.push(
+              foldLedger(f.session).records.filter(
+                (row) => row.kind === "evidence"
+              ).length
+            );
+          }
+        });
+
+        assert.equal(run.exit, 0, JSON.stringify(run));
+        assert.equal(run.output.ok, true, JSON.stringify(run));
+
+        // One hook per criterion; the wave's two records reach the ledger only after both hooks ran.
+        assert.deepEqual(evidenceSeen, [0, 0, 2, 3]);
+
+        const rows = rawLedger(f.session).filter(
+          (row) => row["kind"] === "evidence"
+        );
+
+        const [first, second, ...alone] = rows;
+
+        assert.deepEqual(
+          rows.map(
+            (row) => narrow(defined(row["data"], "data"), isCriterion).criterion
+          ),
+          ["SC1", "SC2", "SC3", "contract"]
+        );
+        assert.equal(first?.["batchEndSeq"], second?.["seq"]);
+        assert.equal(second?.["batchEndSeq"], second?.["seq"]);
+        assert.ok(alone.every((row) => !("batchEndSeq" in row)));
+      } finally {
+        f.cleanup();
+      }
+    });
+
     const waveRows = async (f: Awaited<ReturnType<typeof toolkitRepo>>) => {
       const run = await f.run(["check", "run"]);
 
@@ -1849,6 +1913,57 @@ describe("toolkit check --affected", () => {
       );
       assert.equal(evidenceCount(f), before);
       assert.match(run.output.summary, /affected none \(0 paths\)/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("skips an unchanged clean tree whose criteria all hold current passing evidence, running nothing and appending nothing", async () => {
+    const f = await toolkitRepo(affectedPlan);
+
+    try {
+      await f.run(["check", "run"]);
+
+      const rowsBefore = foldLedger(f.session).records.length;
+      const run = await f.run(["check", "run", "--affected"]);
+      const head = f.git(["rev-parse", "HEAD^{tree}"], f.integration);
+
+      assert.equal(run.exit, 0, JSON.stringify(run));
+      assert.equal(run.output.ok, true);
+      assert.deepEqual(run.value, {
+        checks: [],
+        executed: 0,
+        reused: 0,
+        failed: [],
+        mutated: [],
+        dirty: [],
+        affected: { mode: "none", base: head, paths: [] },
+        skipped: true,
+        reason: "unchanged",
+      });
+      assert.match(run.output.summary, /; unchanged, skipped$/u);
+      assert.equal(foldLedger(f.session).records.length, rowsBefore);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("runs normally when the checkout is dirty although its tree equals the last run's tree", async () => {
+    const f = await toolkitRepo(affectedPlan);
+
+    try {
+      await f.run(["check", "run"]);
+      commitIn(f, "docs/extra.md");
+      fs.rmSync(path.join(f.integration, "docs/extra.md"));
+
+      const { run, affected } = await affectedRun(f);
+
+      assert.equal(affected.mode, "none");
+      assert.equal(
+        isRecord(run.value) ? run.value["skipped"] : undefined,
+        undefined
+      );
+      assert.doesNotMatch(run.output.summary, /unchanged, skipped/u);
     } finally {
       f.cleanup();
     }

@@ -757,7 +757,7 @@ describe("unified payload input reader and handlers", () => {
           )
       );
 
-      // Preserves test-cleanup-empty refusal (exit 4) and invalid-record from validateReviewFix.
+      // Zero counts parse and reach the recorded-cleanup gate (exit 4); invalid-record comes from validateReviewFix.
       await assert.rejects(
         async () =>
           await commit(
@@ -769,7 +769,7 @@ describe("unified payload input reader and handlers", () => {
         (error: unknown) =>
           error instanceof ToolError &&
           error.exit === 4 &&
-          error.reason === "test-cleanup-empty"
+          error.reason === "test-cleanup-recorded"
       );
       await assert.rejects(
         async () =>

@@ -1,5 +1,5 @@
 // Quiet reporter for `node --test`.
-// Silences passing output, expands the first failure, and lists the slowest files.
+// Silences passing output, expands every failure, and lists the slowest files.
 // A per-file budget overrun outside tests/e2e/ warns but never fails a passing run (spec §15.2): it fails only alongside a test failure.
 
 import path from "node:path";
@@ -91,11 +91,7 @@ const describeBareFailure = (error: Data, data: Data) => {
   return `Failure: ${text}`;
 };
 
-export const formatFailure = (
-  data: Data,
-  projectRoot = process.cwd(),
-  expand = true
-) => {
+export const formatFailure = (data: Data, projectRoot = process.cwd()) => {
   const name = isString(data.name) ? data.name : "unnamed test";
 
   let location = isString(data.file) ? rel(data.file, projectRoot) : "";
@@ -117,19 +113,17 @@ export const formatFailure = (
     lines.push(`  Location: ${location}`);
   }
 
-  if (expand) {
-    const error = record(record(data.details).error ?? data.error);
-    const cause = record(error.cause);
+  const error = record(record(data.details).error ?? data.error);
+  const cause = record(error.cause);
 
-    if (isString(cause.message)) {
-      lines.push(`  ${asLineColumn(cause.stack) ?? cause.message}`);
-    } else if (isString(error.stack)) {
-      lines.push(`  ${error.stack}`);
-    } else if (isString(error.message)) {
-      lines.push(`  Error: ${error.message}`);
-    } else {
-      lines.push(`  ${describeBareFailure(error, data)}`);
-    }
+  if (isString(cause.message)) {
+    lines.push(`  ${asLineColumn(cause.stack) ?? cause.message}`);
+  } else if (isString(error.stack)) {
+    lines.push(`  ${error.stack}`);
+  } else if (isString(error.message)) {
+    lines.push(`  Error: ${error.message}`);
+  } else {
+    lines.push(`  ${describeBareFailure(error, data)}`);
   }
 
   return `${lines.join("\n")}\n`;
@@ -319,8 +313,8 @@ const quietReporter = async function* quietReporter(
   if (failures.length) {
     yield "\n--- Test Failures ---\n\n";
 
-    for (const [index, failure] of failures.entries()) {
-      yield `${formatFailure(failure, root, index === 0)}\n`;
+    for (const failure of failures) {
+      yield `${formatFailure(failure, root)}\n`;
     }
 
     yield `✖ ${state.failed || failures.length} of ${state.total} test(s) failed (${state.passed} passed, ${formatDuration(state.durationMs)}${fileCount})\n`;

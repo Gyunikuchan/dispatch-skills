@@ -506,15 +506,33 @@ describe("contracts and help call table", () => {
     );
   });
 
-  test("worktree land is the only owner of --ack-stale", () => {
-    assert.equal(
-      ACTION_CONTRACTS["worktree land"]?.arguments,
-      "worktree land <task> --session <session> [--ack-stale <rationale>]"
-    );
+  test("worktree land is the only owner of --ack-stale, --no-check and its task list", () => {
+    const grammar =
+      // NOTE: parity: the call table renders the contract grammar into toolkit.md.
+      "worktree land <task>[,<task>...] --session <session> [--no-check | --reuse] [--ack-stale <rationale>]";
+
+    assert.equal(ACTION_CONTRACTS["worktree land"]?.arguments, grammar);
     assert.deepEqual(ACTION_FLAGS.get("ack-stale"), ["worktree land"]);
+    assert.deepEqual(ACTION_FLAGS.get("no-check"), ["worktree land"]);
+    assert.equal(ACTION_FLAGS.get("reuse")?.includes("worktree land"), true);
     assert.ok(
       renderCallTable().includes(
-        "| action | worktree land | `worktree land <task> --session <session> [--ack-stale <rationale>]` |"
+        `| action | worktree land | \`${grammar.replaceAll("|", "\\|")}\` |`
+      )
+    );
+  });
+
+  test("worktree create is the only owner of --brief and names --host for it", () => {
+    const grammar =
+      // NOTE: parity: the call table renders the contract grammar into toolkit.md.
+      "worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]";
+
+    assert.equal(ACTION_CONTRACTS["worktree create"]?.arguments, grammar);
+    assert.deepEqual(ACTION_FLAGS.get("brief"), ["worktree create"]);
+    assert.equal(ACTION_FLAGS.get("host")?.includes("worktree create"), true);
+    assert.ok(
+      renderCallTable().includes(
+        `| action | worktree create | \`${grammar}\` |`
       )
     );
   });

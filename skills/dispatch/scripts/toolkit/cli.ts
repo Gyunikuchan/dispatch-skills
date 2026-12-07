@@ -37,6 +37,7 @@ import type {
 import { normalizePlatform } from "../policy/roster.ts";
 import {
   briefSummary,
+  createWorktree,
   renderBrief,
   renderExplorerBrief,
   renderOrchestratorBrief,
@@ -92,12 +93,14 @@ import { reviewDirectory } from "./review-state.ts";
 import type { RecoverySelection } from "./review-state.ts";
 import { inStep, reviewRun } from "./review.ts";
 import { resumeStatus, statusReport } from "./status.ts";
-import { create, abandon } from "./writers.ts";
+import { abandon } from "./writers.ts";
 
 const earlyExclusiveFlags = ["probe", "resume-ref", "resume", "cleanup"];
 
 const exclusiveFlags = [
   "affected",
+  "brief",
+  "no-check",
   "reuse",
   "fresh",
   "edit",
@@ -123,6 +126,8 @@ const exclusiveFlags = [
 
 const booleanFlags = new Set([
   "affected",
+  "brief",
+  "no-check",
   "relaunch",
   "reuse",
   "fresh",
@@ -616,7 +621,7 @@ const handlers: HandlerTable = {
   "worktree deliver": deliver,
   "worktree close": close,
   "worktree cleanup": cleanup,
-  "worktree create": create,
+  "worktree create": createWorktree,
   "worktree land": land,
   "worktree abandon": abandon,
   "check run": checkRun,
@@ -1113,16 +1118,20 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
     session = path.resolve(parsed.values["session"]);
     manifest = readManifest(session);
 
-    const hostSensitive = present(
-      ACTION_FLAGS.get("host"),
-      "actions for --host"
-    ).includes(fullAction);
+    // NOTE: plain `worktree create` names --host only for its --brief render, so the flag is optional there.
+    const hostSensitive =
+      present(ACTION_FLAGS.get("host"), "actions for --host").includes(
+        fullAction
+      ) &&
+      (fullAction !== "worktree create" || parsed.values["brief"] === true);
 
     const hostRaw = parsed.values["host"];
 
     if (hostSensitive) {
       if (typeof hostRaw !== "string") {
-        throw new TypeError("Missing --host");
+        throw fullAction === "worktree create"
+          ? new ToolError(1, "invalid-input", "--brief needs --host <platform>")
+          : new TypeError("Missing --host");
       }
 
       const normalized = normalizePlatform(hostRaw);
@@ -1135,7 +1144,7 @@ export const main = async (argv: string[], deps: CliDeps = nodeDeps()) => {
       manifest = { ...manifest, host: normalized };
     } else if (hostRaw !== undefined) {
       throw new Error(
-        "--host is only for doctor run, review run, delegate run, brief render, brief explorer, brief orchestrator, brief test-cleanup, brief verifier and brief fix-review-lite"
+        "--host is only for doctor run, review run, delegate run, brief render, brief explorer, brief orchestrator, brief test-cleanup, brief verifier, brief fix-review-lite and worktree create --brief"
       );
     }
   } catch (error) {

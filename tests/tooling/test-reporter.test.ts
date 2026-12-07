@@ -75,18 +75,42 @@ const failEvent = (name: string): ReporterEvent => ({
   },
 });
 
-test("failures expand the first and list the rest by location", async () => {
+test("every failure prints its full block", async () => {
   const { out, code } = await report([failEvent("first"), failEvent("second")]);
   assert.equal(code, 1);
   assert.match(
     out,
-    /✖ first\n {2}Location: tests\/unit\/core\/a\.test\.ts:3:1\n {2}first broke/u
+    /✖ first\n {2}Location: tests\/unit\/core\/a\.test\.ts:3:1\n {2}first broke\n {2}at x/u
   );
   assert.match(
     out,
-    /✖ second\n {2}Location: tests\/unit\/core\/a\.test\.ts:3:1\n\n/u
+    /✖ second\n {2}Location: tests\/unit\/core\/a\.test\.ts:3:1\n {2}second broke\n {2}at x/u
   );
-  assert.doesNotMatch(out, /second broke/u);
+});
+
+test("a later bare failure still prints its failure type, cause text and code", async () => {
+  const { out } = await report([
+    failEvent("first"),
+    {
+      type: "test:fail",
+      data: {
+        name: "later",
+        nesting: 0,
+        details: {
+          error: {
+            failureType: "cancelledByParent",
+            cause: "cancelled",
+            code: "ERR_TEST_FAILURE",
+          },
+        },
+      },
+    },
+  ]);
+
+  assert.match(
+    out,
+    /✖ later\n {2}Failure: cancelledByParent \(ERR_TEST_FAILURE\): cancelled\n/u
+  );
 });
 
 test("a non-e2e file over the per-file budget warns without failing a passing run", async () => {

@@ -352,7 +352,10 @@ export const publishQuotaFailure = (
 export const reprobeQuota = (
   options: QuotaStoreOptions,
   key: QuotaKey
-): QuotaGeneration & { warning?: string } => {
+): Omit<QuotaGeneration, "generation"> & {
+  generation: string | null;
+  warning?: string;
+} => {
   const dir = directory(options, key);
   const file = path.join(dir, "generation.json");
 
@@ -373,7 +376,9 @@ export const reprobeQuota = (
   };
 
   /* oxlint-disable anti-slop/no-known-value-widening -- previous is parsed JSON of the same generation schema; the unknown shape guard is intentional. */
-  const prior = validGeneration(previous, key) ? previous : null;
+  const prior: QuotaGeneration | null = validGeneration(previous, key)
+    ? previous
+    : null;
 
   // NOTE: Windows can refuse an overlapping rename; a completed concurrent reset satisfies this reprobe.
   const concurrent = () => {
@@ -413,10 +418,10 @@ export const reprobeQuota = (
 
       if (attempt >= 1) {
         // The prior generation stays on disk; a missing marker is recreated fresh on the next read, so nothing old revives.
-        return {
-          ...(prior ?? generation),
-          warning: REPROBE_WARNING,
-        };
+        // An unpersisted generation ID is never returned.
+        return prior === null
+          ? { ...generation, generation: null, warning: REPROBE_WARNING }
+          : { ...prior, warning: REPROBE_WARNING };
       }
     }
   }

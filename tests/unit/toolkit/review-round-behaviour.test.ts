@@ -761,7 +761,7 @@ test("review native-pending and resumed final results report and retain underfil
     );
     assert.match(
       done.output.summary,
-      /failed slots; .*underfill 2\/2 targets, host codex, excluded native-only: copilot, repository check unavailable: Unit tests must not spawn processes; first 1: R1-F\d{3} SHOULD/u
+      /failed slots; .*underfill 2\/2 targets, host codex, excluded native-only: copilot, repository check unavailable: Unit tests must not spawn processes; Git did not start \(no code\): git rev-parse in [^;]+; first 1: R1-F\d{3} SHOULD/u
     );
   } finally {
     f.cleanup();

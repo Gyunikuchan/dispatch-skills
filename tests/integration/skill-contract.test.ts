@@ -538,7 +538,6 @@ test("native slots and test cleanup docs name the prompt path, reason codes and 
     "test-cleanup-evidence-required",
     "test-cleanup-paths-unchanged",
     "test-cleanup-recorded",
-    "test-cleanup-empty",
     "test-cleanup-removed",
     "--review-fix",
     "reviewFix",
@@ -1320,17 +1319,17 @@ test("verify and toolkit docs name the cycle fields and integrate warnings the t
   }
 });
 
-test("implement test-cleanup step names the brief, its skipped result and the cleanup ledger call", () => {
+test("implement test-cleanup step names the brief, its skipped result and the single commit call that records zero counts", () => {
   const step7 = guideStep(referenceDoc("verbs/implement"), 7);
 
   assert.notEqual(step7, "", "implement step 7 exists");
   assert.match(step7, /`brief test-cleanup`/u);
   assert.match(step7, /skipped: true/u);
-  assert.match(step7, /ledger append - --cleanup zero/u);
   assert.match(step7, /worktree commit/u);
+  assert.match(step7, /--test-cleanup-json/u);
 
-  // A rewrite commit result carries `commit`; the zero checkpoint takes it as `head`.
-  assert.match(step7, /`commit`/u);
+  // The retired zero-count ledger call and its `{head,report}` checkpoint stay gone.
+  assert.doesNotMatch(step7, /--cleanup zero/u);
   assert.doesNotMatch(step7, /\{head,report\}/u);
 });
 
@@ -1658,6 +1657,8 @@ test("implement landing step names the land calls and the step reads table names
   const implement = referenceDoc("verbs/implement");
   const step = guideStep(implement, 5);
 
+  assert.match(step, /`worktree land T1,T2`/u);
+  assert.match(step, /`--no-check`/u);
   assert.match(step, /`worktree continue`/u);
   assert.match(step, /`check run --task <task>`/u);
   assert.ok(

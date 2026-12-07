@@ -317,7 +317,7 @@ export const renderFindingsFile = (findings: readonly Finding[]) => {
     .map((finding) =>
       [
         `### ${line(finding.id)} ${line(finding.severity)}`,
-        `- Rating: ${field(finding.impact)}/${field(finding.trigger)}; category ${field(finding.category)}; scope ${field(finding.scope)}; origin ${field(finding.origin)}`,
+        `- Rating: ${field(finding.impact)}/${field(finding.trigger)}; category ${field(finding.category)}${(finding.alternateTags ?? []).length > 0 ? ` (alternate tags: ${field(finding.alternateTags?.join(", "))})` : ""}; scope ${field(finding.scope)}; origin ${field(finding.origin)}`,
         `- Locus: ${field(finding.locus)}`,
         `- Defect: ${field(finding.defect)}`,
         `- Proposed fix: ${field(finding.proposedFix)}`,

@@ -228,7 +228,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-coverage.md#repository-changes-from-native-voices":
         conditional("repository change"),
       [`${TOOLKIT}#worktree-create`]: unconditional,
-      [`${TOOLKIT}#brief-render`]: unconditional,
       [`${TOOLKIT}#worktree-land`]: unconditional,
       [`${TOOLKIT}#check-run`]: unconditional,
       [`${TOOLKIT}#brief-verifier`]: unconditional,
@@ -270,7 +269,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       call("lint run", 1),
       call("check run", 4),
       call("worktree create", 2),
-      call("brief render", 2),
       call("worktree land", 2),
       call("brief verifier", 1),
       call("brief test-cleanup", 1),
@@ -437,36 +435,37 @@ export const SKILL_LINKS = {
 // NOTE: Host-reference prose move lowers every ceiling to measured + 200 B rounded up to 100 B (zero raises): the host files take the host and OS rules, and the inline-reply, handshake and read-only prose leaves `SKILL.md`, `providers.md`, `grounding.md`, `toolkit.md` and `explorer-brief.md`. Measured workload/editable change: design 68,891 -> 68,548 (-343 B) / 54,217 -> 53,874 (-343 B, ceiling 68,800 and 54,100), review 46,848 -> 46,780 (-68 B) / 34,225 -> 34,157 (ceiling 47,000 and 34,400), verify 31,303 -> 31,235 (-68 B) / 29,712 -> 29,644 (ceiling 31,500 and 29,900), plan 76,940 -> 76,807 (-133 B) / 57,522 -> 57,389 (ceiling 77,100 and 57,600), implement 80,256 -> 80,151 (-105 B) / 62,072 -> 61,967 (ceiling 80,400 and 62,200).
 // NOTE: The quality-bar principle clauses (new-requirement reshape clause in `maintainability`, +346 B, on design; the same clause plus the gate 3 Oracle points net of the Prune trim, +85 B, on review, plan and implement) exceed the 200 B allowance over the prior reading on four verbs, so distinct and workload rise to measured + 200 B rounded up to 100 B: design 68,548 -> 68,894 (+346 B, ceiling 69,100), review 46,780 -> 47,211 (+431 B, ceiling 47,500), plan 76,807 -> 77,238 (+431 B, ceiling 77,500), implement 80,151 -> 80,582 (+431 B, ceiling 80,800). Verify and every editable figure are unchanged.
 // NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
+// NOTE: I03 (T8 prose) resets every ceiling to measured + 200 B rounded up to 100 B: the Git-fault, review-settlement, task-setup, landing and zero-count cleanup text in `toolkit.md` and the `verbs/implement.md` steps 3, 5, 6 and 7 add 77 B to every verb reading and 100 B more to implement, and `verbs/implement.md` no longer links `toolkit.md#brief-render` because `worktree create --brief` renders the brief. Measured workload/editable: design 60,008/45,055 (59,931/44,978), review 38,452/25,419 (38,375/25,342), verify 23,106/21,511 (23,029/21,434), plan 68,441/48,659 (68,364/48,582), implement 73,535/54,968 (73,358/54,791).
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 60_200,
-    workload: 60_200,
-    editableDistinct: 45_200,
-    editableWorkload: 45_200,
+    distinct: 60_300,
+    workload: 60_300,
+    editableDistinct: 45_300,
+    editableWorkload: 45_300,
   },
   review: {
-    distinct: 38_600,
-    workload: 38_600,
-    editableDistinct: 25_600,
-    editableWorkload: 25_600,
+    distinct: 38_700,
+    workload: 38_700,
+    editableDistinct: 25_700,
+    editableWorkload: 25_700,
   },
   verify: {
-    distinct: 23_300,
-    workload: 23_300,
-    editableDistinct: 21_700,
-    editableWorkload: 21_700,
+    distinct: 23_400,
+    workload: 23_400,
+    editableDistinct: 21_800,
+    editableWorkload: 21_800,
   },
   plan: {
-    distinct: 68_600,
-    workload: 68_600,
-    editableDistinct: 48_800,
-    editableWorkload: 48_800,
+    distinct: 68_700,
+    workload: 68_700,
+    editableDistinct: 48_900,
+    editableWorkload: 48_900,
   },
   implement: {
-    distinct: 73_600,
-    workload: 73_600,
-    editableDistinct: 55_000,
-    editableWorkload: 55_000,
+    distinct: 73_800,
+    workload: 73_800,
+    editableDistinct: 55_200,
+    editableWorkload: 55_200,
   },
 };
 
@@ -1350,31 +1349,27 @@ const append = (kind: string): SequenceCall => ({
   kind,
 });
 
-const TASK_HEAD = [
-  step("worktree create"),
-  step("brief render"),
-  step("worktree land"),
-];
+const TASK_HEAD = [step("worktree create", "--brief"), step("worktree land")];
 
 export const CALL_SEQUENCES: readonly CallSequence[] = [
   {
     family: "task path",
     path: "normal",
     calls: TASK_HEAD,
-    sources: ["skills/dispatch/references/verbs/implement.md:17-19"],
+    sources: ["skills/dispatch/references/verbs/implement.md:9-11"],
   },
   {
     family: "task path",
     path: "integrate conflict",
     calls: [...TASK_HEAD, step("worktree continue"), step("worktree land")],
-    sources: ["skills/dispatch/references/verbs/implement.md:50"],
+    sources: ["skills/dispatch/references/verbs/implement.md:61"],
   },
   {
     // The repair itself is writer or orchestrator work, so only the check rerun adds a toolkit call.
     family: "task path",
     path: "check failure",
     calls: [...TASK_HEAD, step("check run", "--task")],
-    sources: ["skills/dispatch/references/verbs/implement.md:19"],
+    sources: ["skills/dispatch/references/verbs/implement.md:12"],
   },
   {
     family: "review round",

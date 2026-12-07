@@ -10,6 +10,10 @@ Design and plan reviews assess intent first: missing requirements, contradicted 
 
 In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#review-provenance-and-applicability). Disputed or intent-dependent findings can still be escalated to you.
 
+### Fewer calls and merged findings
+
+When a review mixes native subagent and platform delegate reviewers, the call that runs the platform delegates also settles every native reply that is already complete and valid, so the round ends there instead of costing a third call. A reply that is missing or invalid keeps the round waiting for one more call. Findings that two reviewers raise at the same place, within 15 lines and in related categories (for example `correctness` and `reliability`), merge into one finding. It keeps every reviewer, proposed fix and tag, and `findings.md` lists the extra tags as `alternate tags`. The finished call also names the next step: rule the findings and append the rulings file, record the step-back, or move on when the round is clean.
+
 ### Proposed fixes and fix choices
 
 Each finding states the defect, and the reviewer's remedy appears as a **Proposed fix**. It is a proposal: your host may remove the defect another way. When your host accepts a finding, it records its fix choice with the ruling: `proposed` when the fix meets the [fix bar](../templates/quality-bar.md#shared), otherwise `alternative` with a reason. Dispatch refuses an accepted ruling without a fix choice and checks only that the choice is present. `diagnostics.md` counts the choices per review under Review health.

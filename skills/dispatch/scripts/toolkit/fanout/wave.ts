@@ -26,6 +26,7 @@ import type {
   FanoutState,
   NativeFailure,
   SlotOutcome,
+  Validation,
   slotFiles,
 } from "./state.ts";
 import type { cliVoice } from "./voice.ts";
@@ -114,6 +115,60 @@ export const runNativeWave = async (
     patchState,
     finishCliWave,
   } = ports;
+
+  // One accept path for the CLI-wave pass and the consume branch keeps their
+  // diagnostics identical. The responder records the launched voice, not the
+  // current roster: a config change between launch and consumption must not
+  // attribute the answer to a model or effort that never launched.
+  const settleAccepted = (
+    slot: RosterSlot,
+    native: Extract<SlotOutcome, { state: "native" }>,
+    checked: Extract<Validation, { ok: true }>,
+    text: string,
+    replay?: true
+  ) => {
+    emitNativeValidation(slot, native, checked);
+    emit(attemptOf(slot, native), {
+      kind: "native",
+      state: "completed",
+      ...(replay && { replay }),
+    });
+
+    return saveDoneFromNative(slot, native, checked.text ?? text);
+  };
+
+  // A reply that is present, not BLOCKED and valid settles; any other file
+  // stays untouched and the slot stays pending for the consume branch, which
+  // quarantines or falls back. Native-first slots off their route and reported
+  // attempts keep their fallback path.
+  const settleReadyReply = (
+    slot: RosterSlot,
+    native: Extract<SlotOutcome, { state: "native" }>
+  ): SlotOutcome => {
+    if (
+      native.cliFallback === true ||
+      !routeForNative(native).routeOk ||
+      nativeFailures.some((report) => report.attempt === native.attempt)
+    ) {
+      return native;
+    }
+
+    let text: string;
+
+    try {
+      text = fs.readFileSync(native.replyPath, "utf-8");
+    } catch {
+      return native;
+    }
+
+    if (parseBlockedReply(text).isBlocked) {
+      return native;
+    }
+
+    const checked = input.validate(text, slot.slot);
+
+    return checked.ok ? settleAccepted(slot, native, checked, text) : native;
+  };
 
   // Native wave: launch, CLI wave, consume.
   const isFirst = (slot: RosterSlot) =>
@@ -729,13 +784,21 @@ export const runNativeWave = async (
     }
 
     throwRejected(await Promise.allSettled(waveTasks));
-    // Reads no other reply file. Sets cliWaveDone after all settle.
+    // finishCliWave reads no reply file and sets cliWaveDone after all settle; the settle pass below reads only valid ready native replies.
     finishCliWave();
     // Reports that matched nothing are ignored; others were consumed above.
     notifyUnmatchedReports(matchedReportAttempts);
 
+    // Native voices run beside the CLI wave, so their replies may already be
+    // on disk: settle the valid ones now to save the consume call.
     return settled(
-      targets.map((slot) => outcomes.get(slot.slot) ?? readSaved(slot.slot))
+      targets.map((slot) => {
+        const outcome = outcomes.get(slot.slot) ?? readSaved(slot.slot);
+
+        return outcome?.state === "native"
+          ? settleReadyReply(slot, outcome)
+          : outcome;
+      })
     );
   }
 
@@ -882,21 +945,16 @@ export const runNativeWave = async (
           }
 
           const checked = input.validate(text, slot.slot);
-          emitNativeValidation(slot, nativeSaved, checked);
 
           if (checked.ok) {
-            emit(attemptOf(slot, nativeSaved), {
-              kind: "native",
-              state: "completed",
-              replay: true,
-            });
             outcomes.set(
               slot.slot,
-              saveDoneFromNative(slot, nativeSaved, checked.text ?? text)
+              settleAccepted(slot, nativeSaved, checked, text, true)
             );
             continue;
           }
 
+          emitNativeValidation(slot, nativeSaved, checked);
           emit(attemptOf(slot, nativeSaved), {
             kind: "native",
             state: "invalid",
@@ -1038,21 +1096,16 @@ export const runNativeWave = async (
           }
 
           const checked = input.validate(text, slot.slot);
-          emitNativeValidation(slot, nativeSaved, checked);
 
           if (checked.ok) {
-            emit(attemptOf(slot, nativeSaved), {
-              kind: "native",
-              state: "completed",
-              replay: true,
-            });
             outcomes.set(
               slot.slot,
-              saveDoneFromNative(slot, nativeSaved, checked.text ?? text)
+              settleAccepted(slot, nativeSaved, checked, text, true)
             );
             continue;
           }
 
+          emitNativeValidation(slot, nativeSaved, checked);
           emit(attemptOf(slot, nativeSaved), {
             kind: "native",
             state: "invalid",
@@ -1085,23 +1138,16 @@ export const runNativeWave = async (
           }
 
           const checked = input.validate(text, slot.slot);
-          emitNativeValidation(slot, nativeSaved, checked);
 
           if (checked.ok) {
-            emit(attemptOf(slot, nativeSaved), {
-              kind: "native",
-              state: "completed",
-            });
-            // The responder records the launched voice, not the current
-            // roster: a config change between launch and consumption must not
-            // attribute the answer to a model or effort that never launched.
             outcomes.set(
               slot.slot,
-              saveDoneFromNative(slot, nativeSaved, checked.text ?? text)
+              settleAccepted(slot, nativeSaved, checked, text)
             );
             continue;
           }
 
+          emitNativeValidation(slot, nativeSaved, checked);
           // Invalid reply falls back.
           emit(attemptOf(slot, nativeSaved), {
             kind: "native",

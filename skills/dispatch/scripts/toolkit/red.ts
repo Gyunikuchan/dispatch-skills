@@ -1,4 +1,22 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import type { ParsedPlan } from "./domain/types.ts";
+import { readStoredJson } from "./review-state.ts";
+
+/** The task criteria that need an observed RED failure: red evidence, a RED command and no recorded exception. */
+const redCriteria = (plan: ParsedPlan, task: string) => {
+  const owned = plan.tasks.find((candidate) => candidate.id === task);
+
+  return plan.criteria.filter(
+    (c) =>
+      owned?.criteria.includes(c.id) === true &&
+      c.evidence === "red" &&
+      c.red !== null &&
+      c.red !== "" &&
+      (c.redException === null || c.redException === "")
+  );
+};
 
 export const redGaps = (input: {
   plan: ParsedPlan;
@@ -7,10 +25,6 @@ export const redGaps = (input: {
   report?: string | undefined;
   redExits?: ReadonlyMap<string, number | null>;
 }) => {
-  const task = input.plan.tasks.find(
-    (candidate) => candidate.id === input.task
-  );
-
   const lines = (input.report ?? "").split(/\r?\n/u);
   const start = lines.indexOf("## Observed RED failures");
 
@@ -22,15 +36,7 @@ export const redGaps = (input: {
           .join("\n")
           .split(/^#{1,2} /mu)[0] ?? "");
 
-  return input.plan.criteria
-    .filter(
-      (c) =>
-        task?.criteria.includes(c.id) === true &&
-        c.evidence === "red" &&
-        c.red !== null &&
-        c.red !== "" &&
-        (c.redException === null || c.redException === "")
-    )
+  return redCriteria(input.plan, input.task)
     .filter((c) => {
       const status = input.redExits?.get(c.id);
 
@@ -47,4 +53,52 @@ export const redGaps = (input: {
       line: c.line,
       testsTouched: c.tests.some((file) => input.changed.includes(file)),
     }));
+};
+
+/** Reads one launch's writer report and RED wrapper exits from `.state/briefs`, then returns its RED gaps. */
+export const launchRedGaps = (input: {
+  session: string;
+  plan: ParsedPlan;
+  task: string;
+  launch: number | undefined;
+  changed: readonly string[];
+}) => {
+  const briefs = path.join(input.session, ".state/briefs");
+  const stem = `${input.task}-${input.launch}`;
+  const reportFile = path.join(briefs, `${stem}.report.md`);
+  const redExits = new Map<string, number | null>();
+
+  for (const criterion of redCriteria(input.plan, input.task)) {
+    let wrapper: { status?: unknown } | null;
+
+    try {
+      wrapper = readStoredJson<{ status?: unknown }>(
+        path.join(briefs, `${stem}.red`, `${criterion.id}.exit`)
+      );
+    } catch (error) {
+      // A torn wrapper file counts as no observed failure.
+      if (error instanceof SyntaxError) {
+        continue;
+      }
+
+      throw error;
+    }
+
+    if (
+      wrapper &&
+      (typeof wrapper.status === "number" || wrapper.status === null)
+    ) {
+      redExits.set(criterion.id, wrapper.status);
+    }
+  }
+
+  return redGaps({
+    plan: input.plan,
+    task: input.task,
+    changed: input.changed,
+    report: fs.existsSync(reportFile)
+      ? fs.readFileSync(reportFile, "utf-8")
+      : undefined,
+    redExits,
+  });
 };

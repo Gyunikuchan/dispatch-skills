@@ -6,7 +6,10 @@ import { describe, test } from "node:test";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/config.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
-import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  foldLedger,
+  hasCleanupCheckpoint,
+} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
@@ -248,7 +251,7 @@ test("test cleanup commit records removed criteria and counts once", async () =>
   }
 });
 
-test("test cleanup commit refuses missing evidence, unchanged test paths and empty cleanup", async () => {
+test("test cleanup commit refuses missing evidence and unchanged test paths", async () => {
   const r = await integrated(false);
 
   try {
@@ -326,10 +329,166 @@ test("test cleanup commit refuses missing evidence, unchanged test paths and emp
 
     assert.equal(unchanged.output.reason, "test-cleanup-paths-unchanged");
 
-    const empty = await commit(r, { removed: [], deleted: 0, merged: 0 });
-
-    assert.equal(empty.output.reason, "test-cleanup-empty");
     assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(cleanups(r).length, 0);
+  } finally {
+    r.cleanup();
+  }
+});
+
+const zeroCounts = { removed: [], deleted: 0, merged: 0 };
+
+const hasCheckpoint = async (r: Repo) =>
+  await hasCleanupCheckpoint(
+    r.session,
+    foldLedger(r.session),
+    r.deps,
+    r.integration,
+    r.git(["rev-parse", "HEAD"], r.integration)
+  );
+
+test("zero-count test cleanup on a dirty tree commits the rewrite and records an empty cleanup", async () => {
+  const r = await integrated();
+
+  try {
+    const before = r.git(["rev-parse", "HEAD"], r.integration);
+
+    fs.writeFileSync(path.join(r.integration, target), "rewritten\n");
+    assert.equal(await hasCheckpoint(r), false);
+
+    const done = await commit(r, zeroCounts);
+
+    assert.equal(done.output.ok, true, JSON.stringify(done));
+
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+    const beforeTree = r.git(["rev-parse", `${before}^{tree}`], r.integration);
+
+    assert.notEqual(head, before);
+    assert.match(
+      r.git(["log", "-1", "--format=%B"], r.integration),
+      /Dispatch-Test-Cleanup-Data: /u
+    );
+    assert.deepEqual(
+      cleanups(r).map((row) => row.data),
+      [
+        {
+          phase: "test-cleanup",
+          from: before,
+          fromTree: beforeTree,
+          to: head,
+          ...zeroCounts,
+          trees: {},
+        },
+      ]
+    );
+    assert.equal(await hasCheckpoint(r), true);
+
+    const repeated = await commit(r, zeroCounts);
+
+    assert.equal(repeated.output.reason, "test-cleanup-recorded");
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("zero-count test cleanup on a clean tree records the head without a commit", async () => {
+  const r = await integrated();
+
+  try {
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+    const tree = r.git(["rev-parse", `${head}^{tree}`], r.integration);
+
+    assert.equal(await hasCheckpoint(r), false);
+
+    const done = await commit(r, zeroCounts);
+
+    assert.equal(done.output.ok, true, JSON.stringify(done));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.deepEqual(
+      cleanups(r).map((row) => row.data),
+      [
+        {
+          phase: "test-cleanup",
+          from: head,
+          fromTree: tree,
+          to: head,
+          ...zeroCounts,
+          trees: {},
+        },
+      ]
+    );
+    assert.equal(await hasCheckpoint(r), true);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("test cleanup with non-zero counts refuses no-changes on a clean tree without a cleanup trailer", async () => {
+  const r = await integrated();
+
+  try {
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+    const refused = await commit(r, removal);
+
+    assert.equal(refused.output.reason, "no-changes");
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(cleanups(r).length, 0);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("an interrupted zero-count test cleanup commit records on retry without a second commit", async () => {
+  const r = await integrated();
+
+  try {
+    const before = r.git(["rev-parse", "HEAD"], r.integration);
+
+    fs.writeFileSync(path.join(r.integration, target), "rewritten\n");
+
+    const crashed = await commit(r, zeroCounts, (point) => {
+      if (point === "commit:after-commit") {
+        throw new Error("crash");
+      }
+    });
+
+    assert.equal(crashed.exit, 2);
+    assert.equal(cleanups(r).length, 0);
+
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+    assert.notEqual(head, before);
+
+    const retried = await commit(r, zeroCounts);
+
+    assert.equal(retried.output.ok, true, JSON.stringify(retried));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(
+      defined(cleanups(r)[0], "cleanup record").data["from"],
+      before
+    );
+    assert.equal(await hasCheckpoint(r), true);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("ledger append refuses the retired zero cleanup mode", async () => {
+  const r = await integrated();
+
+  try {
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+    const refused = await r.run(
+      ["ledger", "append", "-", "--cleanup", "zero"],
+      undefined,
+      true,
+      undefined,
+      { readStdin: () => JSON.stringify({ head, report: zeroCounts }) }
+    );
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.output.reason, "invalid-input");
     assert.equal(cleanups(r).length, 0);
   } finally {
     r.cleanup();

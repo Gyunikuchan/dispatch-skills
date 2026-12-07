@@ -64,7 +64,7 @@ import {
   sharedResource,
 } from "./verifier-lanes.ts";
 import type { Lane } from "./verifier-lanes.ts";
-import { launches } from "./writers.ts";
+import { create, launches, writerBriefFile } from "./writers.ts";
 
 interface LaunchValues {
   model: string[] | null;
@@ -596,6 +596,50 @@ const validateValues = <
   return out;
 };
 
+/** The launch-independent gates of `brief render`; `worktree create --brief` runs them before it creates anything. */
+export const writerBriefGates = (
+  fold: Fold,
+  ctx: HandlerContext,
+  task: string
+) => {
+  const bind = latest(fold, "bind");
+  const snapshot = currentSnapshot(ctx.manifest.repositoryRoot, bind);
+  const decision = gate(fold, snapshot.hashes);
+
+  if (!decision.allowed) {
+    throw new ToolError(4, decision.reason, decision.reason);
+  }
+
+  const source = snapshot.bytes.plan;
+
+  if (
+    !bind ||
+    source === null ||
+    source === undefined ||
+    (snapshot.bytes.spec ?? null) === null
+  ) {
+    throw new ToolError(
+      4,
+      "lint-errors",
+      "Bound spec and plan must be readable"
+    );
+  }
+
+  const parsed = parsePlan(source);
+
+  if (!parsed.ok) {
+    throw new ToolError(4, "lint-errors", JSON.stringify(parsed.defects));
+  }
+
+  const selected = selectTaskBrief(parsed.plan, task);
+
+  if (!selected) {
+    throw new ToolError(1, "invalid-input", `Unknown task ${task}`);
+  }
+
+  return { bind, snapshot, source, parsed, selected };
+};
+
 export const renderBrief = async (ctx: HandlerContext) => {
   const [task] = ctx.args;
 
@@ -608,40 +652,11 @@ export const renderBrief = async (ctx: HandlerContext) => {
     "brief render",
     ctx.deps,
     async (tx) => {
-      const bind = latest(tx.fold, "bind");
-      const snapshot = currentSnapshot(ctx.manifest.repositoryRoot, bind);
-      const decision = gate(tx.fold, snapshot.hashes);
-
-      if (!decision.allowed) {
-        throw new ToolError(4, decision.reason, decision.reason);
-      }
-
-      const source = snapshot.bytes.plan;
-
-      if (
-        !bind ||
-        source === null ||
-        source === undefined ||
-        (snapshot.bytes.spec ?? null) === null
-      ) {
-        throw new ToolError(
-          4,
-          "lint-errors",
-          "Bound spec and plan must be readable"
-        );
-      }
-
-      const parsed = parsePlan(source);
-
-      if (!parsed.ok) {
-        throw new ToolError(4, "lint-errors", JSON.stringify(parsed.defects));
-      }
-
-      const selected = selectTaskBrief(parsed.plan, task);
-
-      if (!selected) {
-        throw new ToolError(1, "invalid-input", `Unknown task ${task}`);
-      }
+      const { bind, snapshot, source, parsed, selected } = writerBriefGates(
+        tx.fold,
+        ctx,
+        task
+      );
 
       const launch = launches(tx.fold, task).at(-1);
 
@@ -742,8 +757,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
     slots
   );
 
-  const directory = prepareBriefDirectory(ctx.session);
-  const file = path.join(directory, `${task}-${launch.launch}.md`);
+  prepareBriefDirectory(ctx.session);
+  const file = writerBriefFile(ctx.session, task, launch.launch);
   fs.writeFileSync(file, text);
   ctx.deps.launch?.("writer", file);
 
@@ -781,6 +796,34 @@ export const renderBrief = async (ctx: HandlerContext) => {
       )
     ),
     postFold,
+  };
+};
+
+/** `worktree create`, plus the writer brief when `--brief` is set; the brief gates and host config run before any worktree or record. */
+export const createWorktree = async (ctx: HandlerContext) => {
+  const created = await create(ctx, (fold, task) => {
+    writerBriefGates(fold, ctx, task);
+    // An invalid host config refuses here, before the worktree or launch record exists.
+    resolveHost(ctx);
+  });
+
+  if (ctx.values["brief"] !== true) {
+    return created;
+  }
+
+  const rendered = await renderBrief({
+    ...ctx,
+    args: [textValue(ctx.args[0])],
+  });
+
+  const value = isRecord(created.value) ? created.value : {};
+
+  return {
+    ...rendered,
+    value: { ...value, briefPath: rendered.value.path, brief: rendered.value },
+    summary: capSummary(
+      `${rendered.summary}; worktree ${textValue(value["path"])}`
+    ),
   };
 };
 

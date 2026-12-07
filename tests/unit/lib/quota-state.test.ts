@@ -833,7 +833,9 @@ test("dead-CLI store reprobe is a no-op without a store, skips a corrupt sibling
   }
 });
 
-test("v2 quota, empty-output and dead-CLI stores isolate from sibling legacy v1 provider directories", () => {
+test("v2 quota, empty-output and dead-CLI stores isolate from sibling legacy v1 provider directories", ({
+  mock,
+}) => {
   const f = setup();
 
   try {
@@ -952,7 +954,19 @@ test("v2 quota, empty-output and dead-CLI stores isolate from sibling legacy v1 
       true
     );
     assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
+    // The injected replace keeps the oracle independent of real rename timing under Windows file sharing.
+
+    const replace = mock.method(
+      nodeLinkFs,
+      "writeAtomic",
+      (file: string, text: string) => {
+        fs.writeFileSync(file, text);
+      }
+    );
+
     const reprobed = reprobeQuota(f.options, key);
+    assert.equal(replace.mock.callCount(), 1);
+    replace.mock.restore();
     assert.equal(reprobed.schemaVersion, 2);
     assert.notEqual(reprobed.generation, v2Gen.generation);
     assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, false);
@@ -1167,6 +1181,7 @@ test("a refused reprobe with no prior generation warns without inventing one", (
 
     const result = reprobeQuota(f.options, key);
     assert.match(String(result.warning), /\S/u);
+    assert.equal(result.generation, null);
     assert.equal(
       fs.existsSync(path.join(f.quotaDir(), "generation.json")),
       false

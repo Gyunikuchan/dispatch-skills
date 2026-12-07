@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
+import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { nodeLinkFs, renameRetrying } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
@@ -42,7 +41,7 @@ import {
 } from "./findings.ts";
 import type { Finalized, FindingsValue, RoundCauseScope } from "./findings.ts";
 import { inputDiff, reviewerPacket } from "./fix-review-lite.ts";
-import { git, gitPaths } from "./git.ts";
+import { gitPaths } from "./git.ts";
 import {
   currentRuntimeVerification,
   integrationRecord,
@@ -67,7 +66,7 @@ import {
 import type { Settled } from "./prompts.ts";
 import { ceilingOptions } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
-import { redGaps } from "./red.ts";
+import { launchRedGaps } from "./red.ts";
 import {
   captureReviewTarget,
   reviewerInputPath,
@@ -145,57 +144,33 @@ const designPaths = (source: string) =>
     (increment) => increment.paths
   );
 
-const turnTarget = (paths: string[]) => 6 + 2 * new Set(paths).size;
+// Bounded so a small round never starves its reviewers and a large diff never blows up the turn budget.
+const turnTarget = (paths: string[]) =>
+  Math.min(32, Math.max(12, 6 + 2 * new Set(paths).size));
 
-const cleanupComplete = async (
-  ctx: HandlerContext,
-  records: Fold["records"],
-  cwd: string
-) => {
-  if (
-    records.some(
-      (row) =>
-        (row.kind === "integrate" && row.data["phase"] === "test-cleanup") ||
-        (row.kind === "note" && row.key === "test-cleanup:skip")
-    )
-  ) {
-    return true;
-  }
-
+// Launching a voice, saving a CLI outcome or settling a reply rewrites a file under the fan-out directory; an unreadable listing returns a unique symbol, so it never matches and counts as work.
+const fanoutFingerprint = (dir: string) => {
   try {
-    const report: unknown = JSON.parse(
-      stripBom(
-        fs.readFileSync(
-          path.join(ctx.session, ".state/test-cleanup.json"),
-          "utf-8"
-        )
-      )
-    );
+    return fs
+      .readdirSync(dir, { recursive: true })
+      .map((name) => {
+        const stat = fs.statSync(path.join(dir, String(name)));
 
-    if (
-      !isRecord(report) ||
-      !Array.isArray(report["removed"]) ||
-      report["removed"].length ||
-      report["deleted"] !== 0 ||
-      report["merged"] !== 0
-    ) {
-      return false;
-    }
-
-    const status = await git(ctx.deps, cwd, [
-      "--no-optional-locks",
-      "status",
-      "--porcelain",
-      "-z",
-      "--untracked-files=all",
-    ]);
-
-    return status.exit === 0 && !status.stdout;
+        return `${String(name)}:${stat.size}:${stat.mtimeMs}`;
+      })
+      .toSorted()
+      .join("\n");
   } catch {
-    // Unreadable evidence still permits review.
-    return false;
+    return Symbol("unreadable");
   }
 };
+
+const cleanupComplete = (records: Fold["records"]) =>
+  records.some(
+    (row) =>
+      (row.kind === "integrate" && row.data["phase"] === "test-cleanup") ||
+      (row.kind === "note" && row.key === "test-cleanup:skip")
+  );
 
 const reviewWarning = async (
   ctx: HandlerContext,
@@ -234,7 +209,7 @@ const reviewWarning = async (
   }
 
   if (
-    !(await cleanupComplete(ctx, fold.records, cwd)) &&
+    !cleanupComplete(fold.records) &&
     !(await hasCleanupCheckpoint(ctx.session, fold, ctx.deps, cwd, head))
   ) {
     warnings.push("no test cleanup recorded before integration review");
@@ -1375,6 +1350,10 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       // The runner falls back to `${logPath}.spill.md`.
     }
 
+    // A call that launches no voice, runs no CLI and consumes no reply reuses
+    // the pre-fan-out capture: nothing ran that could move the target.
+    const fingerprintBefore = fanoutFingerprint(fanoutDir);
+
     const replies = await fanOutComplete(
       {
         dir: fanoutDir,
@@ -1397,7 +1376,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     );
 
     observeRecovery?.(replies);
-    const captured = await capture();
+
+    const captured =
+      fanoutFingerprint(fanoutDir) === fingerprintBefore
+        ? current
+        : await capture();
 
     if (
       !sameReviewCapture(round, captured) ||
@@ -1635,65 +1618,12 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
               entry.finished.seq < (integrated?.seq ?? 0))
         );
 
-        const reportFile = path.join(
+        for (const gap of launchRedGaps({
           session,
-          ".state/briefs",
-          `${task}-${launch?.launch}.report.md`
-        );
-
-        const report = fs.existsSync(reportFile)
-          ? fs.readFileSync(reportFile, "utf-8")
-          : undefined;
-
-        const taskCriteria = plan.tasks.find(
-          (candidate) => candidate.id === task
-        )?.criteria;
-
-        const redCriteria = plan.criteria.filter(
-          (criterion) =>
-            taskCriteria?.includes(criterion.id) === true &&
-            criterion.evidence === "red" &&
-            criterion.red !== null &&
-            criterion.red !== "" &&
-            (criterion.redException === null || criterion.redException === "")
-        );
-
-        const redExits = new Map<string, number | null>();
-
-        for (const criterion of redCriteria) {
-          let wrapper: { status?: unknown } | null;
-
-          try {
-            wrapper = readStoredJson(
-              path.join(
-                session,
-                ".state/briefs",
-                `${task}-${launch?.launch}.red`,
-                `${criterion.id}.exit`
-              )
-            );
-          } catch (error) {
-            if (error instanceof SyntaxError) {
-              continue;
-            }
-
-            throw error;
-          }
-
-          if (
-            wrapper &&
-            (typeof wrapper.status === "number" || wrapper.status === null)
-          ) {
-            redExits.set(criterion.id, wrapper.status);
-          }
-        }
-
-        for (const gap of redGaps({
           plan,
           task,
+          launch: launch?.launch,
           changed: captured.changed,
-          report,
-          redExits,
         })) {
           const defect = `missing-red: ${task} ${gap.criterion}`;
 
@@ -1959,6 +1889,8 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       round: n,
       budget,
       findingsFile,
+      findingsCount: pending.findings.length,
+      stepBackDue: pending.stepBack !== undefined,
       ...(rulingsFile !== undefined && { rulingsFile }),
       ...warningValue,
       ...(ignoredFailureReports.length && { ignoredFailureReports }),

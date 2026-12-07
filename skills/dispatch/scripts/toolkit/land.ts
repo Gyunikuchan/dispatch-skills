@@ -1,12 +1,17 @@
 import { isRecord } from "../lib/config.ts";
 import { checkRun } from "./check.ts";
 import type { HandlerContext } from "./cli.ts";
+import type { ParsedPlan } from "./domain/types.ts";
+import { cleanupBinding, skipsCheckEvidence } from "./evidence.ts";
+import { gitPaths } from "./git.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import type { HandlerResult } from "./output.ts";
-import { completion, launches, submit, taskId } from "./writers.ts";
+import { checks, loadPlan, taskCriteria } from "./plan-view.ts";
+import { launchRedGaps } from "./red.ts";
+import { completion, launches, launchBase, submit } from "./writers.ts";
 
 const checkRows = (value: unknown) => {
   const rows: unknown = isRecord(value) ? value["checks"] : undefined;
@@ -14,10 +19,11 @@ const checkRows = (value: unknown) => {
   return Array.isArray(rows) ? rows.filter(isRecord) : [];
 };
 
-/** Composes a non-ok primitive result: reason first, then counts, then the paths to read; the full value stays in the result file. */
+/** Composes a non-ok primitive result: reason first, then counts, then the paths to read; the full value stays in the result file. A multi-task call also names the failing task or each failing criterion's owner. */
 export const landFailure = (
   step: "integrate" | "check",
-  outcome: HandlerResult
+  outcome: HandlerResult,
+  named: { task?: string; owners?: ReadonlyMap<string, string> } = {}
 ): HandlerResult => {
   const reason = present(outcome.reason, "the primitive reason");
   const { value } = outcome;
@@ -43,9 +49,13 @@ export const landFailure = (
       }
     }
 
-    items = [...new Set([...failed, ...mutated, ...dirty])].map((criterion) =>
-      `${criterion} ${evidence.get(criterion) ?? ""}`.trim()
-    );
+    items = [...new Set([...failed, ...mutated, ...dirty])].map((criterion) => {
+      const owner = named.owners?.get(criterion);
+
+      return `${criterion} ${owner === undefined ? "" : `(${owner}) `}${
+        evidence.get(criterion) ?? ""
+      }`.trim();
+    });
     counts = `${rows.length} checks, ${failed.length} failed, ${mutated.length} mutated, ${dirty.length} dirty`;
   }
 
@@ -56,36 +66,105 @@ export const landFailure = (
     step,
     value,
     summary: summaryWithItems(
-      `${reason}; ${counts}`,
+      `${reason}; ${named.task === undefined ? "" : `task ${named.task}; `}${counts}`,
       items,
       Buffer.byteLength(stepPrefix(step))
     ),
   };
 };
 
-// The CLI prefixes a step's refusal with its name, so a fault outside a ToolError needs the same step.
+// The CLI prefixes a step's refusal with its name, so a fault outside a ToolError needs the same step; `task` names the task of a multi-task call.
 const runInStep = async <T>(
   step: "submit" | "integrate" | "check",
-  run: () => Promise<T>
+  run: () => Promise<T>,
+  task?: string
 ) => {
   try {
     return await run();
   } catch (error) {
-    throw error instanceof ToolError
-      ? new ToolError(error.exit, error.reason, error.message, step)
-      : new ToolError(
-          2,
-          "fault",
-          error instanceof Error ? error.message : String(error),
-          step
-        );
+    const fault =
+      error instanceof ToolError
+        ? error
+        : new ToolError(
+            2,
+            "fault",
+            error instanceof Error ? error.message : String(error)
+          );
+
+    let { message } = fault;
+
+    if (task !== undefined) {
+      message =
+        message === fault.reason ? `task ${task}` : `${message}; task ${task}`;
+    }
+
+    throw new ToolError(fault.exit, fault.reason, message, step);
   }
 };
 
-/** Runs submit, integrate and `check run --task` in order. Each step reads the ledger first and skips when its durable record exists; the first failure stops the call. */
-export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
-  const { id } = taskId(ctx);
+/** The criteria of a task that `check run --task` would run: tool-evidence criteria its test cleanup did not remove. */
+const automatedCriteria = (
+  ctx: HandlerContext,
+  plan: ParsedPlan,
+  id: string
+) => {
+  const all = checks(plan);
+  const removed = cleanupBinding(foldLedger(ctx.session))?.removed ?? [];
 
+  return taskCriteria(plan, id).filter(
+    (criterion) =>
+      !removed.includes(criterion) &&
+      all.some((c) => c.criterion === criterion && !skipsCheckEvidence(c))
+  );
+};
+
+interface LandedTask {
+  task: string;
+  launch: number;
+  steps: { submit: string; integrate: string };
+  commit: string;
+  redGaps: { criterion: string; testsTouched: boolean }[];
+}
+
+/** Advisory: the RED criteria of the task's landed launch that its writer report and RED exits do not show failing. */
+const redGapsOf = async (
+  ctx: HandlerContext,
+  plan: ParsedPlan,
+  task: string,
+  launch: NonNullable<ReturnType<typeof launches>[number]>
+) => {
+  const input = { session: ctx.session, plan, task, launch: launch.launch };
+  const open = launchRedGaps({ ...input, changed: [] });
+
+  if (open.length === 0) {
+    return [];
+  }
+
+  // NOTE: the changed paths decide `testsTouched`, so the diff runs only when a gap exists; a Git fault keeps each gap with `testsTouched: false`.
+  const changed = await gitPaths(ctx.deps, ctx.manifest.repositoryRoot, [
+    "diff",
+    "--name-only",
+    "--no-renames",
+    "-z",
+    textValue(launchBase(launch.record)["commit"]),
+    textValue(
+      present(launch.finished, "the finished launch").data["candidate"]
+    ),
+    "--",
+  ]).catch(() => []);
+
+  return launchRedGaps({ ...input, changed }).map(
+    ({ criterion, testsTouched }) => ({ criterion, testsTouched })
+  );
+};
+
+/** Runs submit and integrate for one task. Each step reads the ledger first and skips when its durable record exists; `label` names the task in a failure of a multi-task call. */
+const landTask = async (
+  ctx: HandlerContext,
+  plan: ParsedPlan,
+  id: string,
+  label: string | undefined
+): Promise<{ failure: HandlerResult } | { landed: LandedTask }> => {
   const latest = (fold: ReturnType<typeof foldLedger>) =>
     launches(fold, id).at(-1);
 
@@ -94,7 +173,8 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   if (needsSubmit) {
     await runInStep(
       "submit",
-      async () => await submit({ ...ctx, args: [id], values: {} })
+      async () => await submit({ ...ctx, args: [id], values: {} }),
+      label
     );
   }
 
@@ -108,12 +188,14 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
     );
 
     return {
-      ok: false,
-      exit: 0,
-      reason: "integration-abandoned",
-      step: "integrate",
-      value: { task: id, launch: launch.launch, candidate },
-      summary: `integration-abandoned; candidate ${candidate} was abandoned; run worktree create ${id} for a new launch`,
+      failure: {
+        ok: false,
+        exit: 0,
+        reason: "integration-abandoned",
+        step: "integrate",
+        value: { task: id, launch: launch.launch, candidate },
+        summary: `integration-abandoned; candidate ${candidate} was abandoned; run worktree create ${id} for a new launch`,
+      },
     };
   }
 
@@ -125,11 +207,18 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
           ...ctx,
           args: [id],
           values: { "ack-stale": ctx.values["ack-stale"] },
-        })
+        }),
+      label
     );
 
     if (!outcome.ok) {
-      return landFailure("integrate", outcome);
+      return {
+        failure: landFailure(
+          "integrate",
+          outcome,
+          label === undefined ? {} : { task: label }
+        ),
+      };
     }
 
     fold = foldLedger(ctx.session);
@@ -137,32 +226,130 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
 
   const done = present(completion(fold, launch), "the integrate done record");
 
-  const checked = await runInStep(
-    "check",
-    async () => await checkRun({ ...ctx, args: [], values: { task: id } })
-  );
+  // NOTE: red gaps are advisory, so an exit or report read error after the durable integrate record yields none instead of failing land.
+  const redGaps = await redGapsOf(ctx, plan, id, launch).catch(() => []);
 
-  if (!checked.ok) {
-    return landFailure("check", checked);
+  return {
+    landed: {
+      task: id,
+      launch: launch.launch,
+      steps: {
+        submit: needsSubmit ? "done" : "skipped",
+        integrate: ended === undefined ? "done" : "skipped",
+      },
+      commit: textValue(done.data["commit"]),
+      redGaps,
+    },
+  };
+};
+
+const taskList = (ctx: HandlerContext) => {
+  const [list] = ctx.args;
+
+  if (ctx.args.length !== 1 || list === undefined) {
+    throw new ToolError(1, "invalid-input", "One task ID is required");
   }
 
-  const summary = {
-    task: id,
-    launch: launch.launch,
-    steps: {
-      submit: needsSubmit ? "done" : "skipped",
-      integrate: ended === undefined ? "done" : "skipped",
-      check: "done",
-    },
-    commit: textValue(done.data["commit"]),
-    checks: { passed: checked.value.checks.length },
-  };
+  const ids = list
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+  if (ids.length === 0 || new Set(ids).size !== ids.length) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "worktree land takes distinct comma-separated task IDs"
+    );
+  }
+
+  return ids;
+};
+
+/** Lands the tasks in the given order, then runs one `check run` over the union of their automated criteria. The first failure stops the call and keeps the earlier tasks landed, so a rerun resumes. */
+export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
+  const skipChecks = ctx.values["no-check"] === true;
+  const reuse = ctx.values["reuse"] === true;
+
+  if (skipChecks && reuse) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "worktree land accepts --no-check or --reuse, not both"
+    );
+  }
+
+  const ids = taskList(ctx);
+  const plan = loadPlan(ctx.session, ctx.manifest);
+
+  // An unknown task refuses here, before any step runs.
+  for (const id of ids) {
+    taskCriteria(plan, id);
+  }
+
+  const named = ids.length > 1;
+  const landed: LandedTask[] = [];
+
+  for (const id of ids) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- tasks land in the given order; each step reads the ledger the previous one wrote.
+    const step = await landTask(ctx, plan, id, named ? id : undefined);
+
+    if ("failure" in step) {
+      return step.failure;
+    }
+
+    landed.push(step.landed);
+  }
+
+  const owners = new Map<string, string>();
+
+  for (const id of ids) {
+    for (const criterion of automatedCriteria(ctx, plan, id)) {
+      owners.set(
+        criterion,
+        [owners.get(criterion), id].filter(Boolean).join(",")
+      );
+    }
+  }
+
+  const criteria = [...owners.keys()];
+
+  const checked =
+    skipChecks || criteria.length === 0
+      ? null
+      : await runInStep(
+          "check",
+          async () =>
+            await checkRun({
+              ...ctx,
+              args: [],
+              values: { criteria: criteria.join(","), ...(reuse && { reuse }) },
+            })
+        );
+
+  if (checked && !checked.ok) {
+    return landFailure("check", checked, named ? { owners } : {});
+  }
+
+  let checkLabel = "skipped";
+
+  if (checked) {
+    checkLabel = `${checked.value.checks.length} passed`;
+  } else if (!skipChecks) {
+    checkLabel = "no automated criteria";
+  }
 
   return {
     ok: true,
     exit: 0,
-    summary: JSON.stringify(summary),
-    value: { ...summary, check: checked.value },
-    ...(checked.postFold && { postFold: checked.postFold }),
+    summary: JSON.stringify({
+      tasks: landed.map(({ redGaps, ...row }) => ({
+        ...row,
+        redGaps: redGaps.length,
+      })),
+      check: checkLabel,
+    }),
+    value: { tasks: landed, check: checked?.value ?? null },
+    ...(checked?.postFold && { postFold: checked.postFold }),
   };
 };

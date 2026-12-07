@@ -1592,9 +1592,9 @@ test("report fails naming the pack and removes its fixture when a render fails",
 });
 
 const SEQUENCE_LINES = [
-  "task path, normal: 3 calls — worktree create, brief render, worktree land",
-  "task path, integrate conflict: 5 calls — worktree create, brief render, worktree land, worktree continue, worktree land",
-  "task path, check failure: 4 calls — worktree create, brief render, worktree land, check run --task",
+  "task path, normal: 2 calls — worktree create --brief, worktree land",
+  "task path, integrate conflict: 4 calls — worktree create --brief, worktree land, worktree continue, worktree land",
+  "task path, check failure: 3 calls — worktree create --brief, worktree land, check run --task",
   "review round, no fixes: 2 calls — review run, ledger append (ruling)",
   "review round, plan/design fix batch: 3 calls — review run --note, ledger append (ruling), lint run --edit --fix-review-lite",
   "review round, code fix batch: 4 calls — review run, ledger append (ruling), worktree commit --review-fix, check run",
@@ -1697,36 +1697,37 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The host-reference prose move lowers every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
 // NOTE: The quality-bar principle clauses raise design, review, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the deltas (design +346 B, review, plan and implement +431 B each, beyond the 200 B reset allowance); verify and editable figures keep their values.
 // NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
+// NOTE: I03 (T8 prose) resets every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`: the Git-fault, review-settlement, task-setup, landing and zero-count cleanup text in `toolkit.md` and the `verbs/implement.md` steps 3, 5, 6 and 7 add 77 B to every verb reading and 100 B more to implement, and `verbs/implement.md` no longer links `toolkit.md#brief-render` because `worktree create --brief` renders the brief. Measured workload/editable: design 60,008/45,055 (59,931/44,978), review 38,452/25,419 (38,375/25,342), verify 23,106/21,511 (23,029/21,434), plan 68,441/48,659 (68,364/48,582), implement 73,535/54,968 (73,358/54,791).
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 60_200,
-    workload: 60_200,
-    editableDistinct: 45_200,
-    editableWorkload: 45_200,
+    distinct: 60_300,
+    workload: 60_300,
+    editableDistinct: 45_300,
+    editableWorkload: 45_300,
   },
   review: {
-    distinct: 38_600,
-    workload: 38_600,
-    editableDistinct: 25_600,
-    editableWorkload: 25_600,
+    distinct: 38_700,
+    workload: 38_700,
+    editableDistinct: 25_700,
+    editableWorkload: 25_700,
   },
   verify: {
-    distinct: 23_300,
-    workload: 23_300,
-    editableDistinct: 21_700,
-    editableWorkload: 21_700,
+    distinct: 23_400,
+    workload: 23_400,
+    editableDistinct: 21_800,
+    editableWorkload: 21_800,
   },
   plan: {
-    distinct: 68_600,
-    workload: 68_600,
-    editableDistinct: 48_800,
-    editableWorkload: 48_800,
+    distinct: 68_700,
+    workload: 68_700,
+    editableDistinct: 48_900,
+    editableWorkload: 48_900,
   },
   implement: {
-    distinct: 73_600,
-    workload: 73_600,
-    editableDistinct: 55_000,
-    editableWorkload: 55_000,
+    distinct: 73_800,
+    workload: 73_800,
+    editableDistinct: 55_200,
+    editableWorkload: 55_200,
   },
 };
 

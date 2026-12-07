@@ -354,6 +354,38 @@ for (const code of TRANSIENT_CODES) {
       f.cleanup();
     }
   });
+
+  test(`${code} at release of a waitMs 0 lock retries and removes the lock`, async (t) => {
+    const f = sessionFixture({ memory: true });
+    const restoreOs = pretendOs("win32");
+
+    try {
+      const lock = path.join(f.session, ".state", "lock");
+      fs.mkdirSync(path.dirname(lock));
+      let armed = false;
+      let failures = 2;
+
+      refuseRead(t, lock, code, () => {
+        if (!armed) {
+          return false;
+        }
+
+        failures -= 1;
+
+        return failures >= 0;
+      });
+
+      await withLockFile(lock, "test", f.deps, 0, async () => {
+        await Promise.resolve();
+        armed = true;
+      });
+      assert.equal(fs.existsSync(lock), false);
+      assert.deepEqual(f.sleeps, [100, 100]);
+    } finally {
+      restoreOs();
+      f.cleanup();
+    }
+  });
 }
 
 for (const [osId, code] of [

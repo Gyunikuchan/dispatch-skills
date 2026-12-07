@@ -319,25 +319,13 @@ export const lateFixes = (fold: Fold): LateFixes => {
   const start =
     proofs.find((row) => row.data["outcome"] !== "no-op") ?? proofs.at(0);
 
-  // A zero-count cleanup rewrite is no fix: its checkpoint note follows it with no verification between.
-  const isRewrite = (fix: LedgerRecord) => {
-    const key = `test-cleanup:zero:${opening.seq}:${textValue(fix.data["commit"])}`;
-    const note = rows.find((row) => row.seq > fix.seq && row.key === key);
-
-    return (
-      note !== undefined &&
-      !verifications.some((row) => row.seq > fix.seq && row.seq < note.seq)
-    );
-  };
-
   const fixes = rows
     .filter(
       (row) =>
         start !== undefined &&
         row.seq > start.seq &&
         row.kind === "integrate" &&
-        row.data["phase"] === "fix" &&
-        !isRewrite(row)
+        row.data["phase"] === "fix"
     )
     .map((fix): LateFix => {
       const commit = textValue(fix.data["commit"]);

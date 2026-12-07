@@ -154,6 +154,44 @@ describe("toolkit integrate step", () => {
     }
   });
 
+  it("faults with the subcommand and cwd when patch-id fails while it reconciles a pick", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await candidate(r);
+      await r.approve();
+
+      const crashed = await integrateStep(r, "T1", {
+        hook: crash("integrate:after-pick"),
+      });
+
+      assert.equal(crashed.exit, 2);
+
+      // Without Git's cherry-pick footer the reconcile compares patch IDs instead.
+      r.git(["commit", "--amend", "-m", "pick without footer"], r.integration);
+
+      const base = r.deps.run;
+
+      r.deps.run = async (argv, opts) =>
+        argv[1] === "patch-id"
+          ? { exit: 1, stdout: "", stderr: "patch-id broke" }
+          : await base(argv, opts);
+
+      const failed = await integrateStep(r, "T1");
+
+      assert.equal(failed.exit, 2);
+      assert.equal(failed.output.reason, "fault");
+      assert.match(failed.output.summary, /patch-id broke/u);
+      assert.ok(
+        failed.output.summary.includes(`git patch-id in ${r.integration}`),
+        failed.output.summary
+      );
+      assert.equal(rows(r, "done").length, 0);
+    } finally {
+      r.cleanup();
+    }
+  });
+
   it("retries a recorded start before the pick and blocks another task", async () => {
     const r = await toolkitRepo(twoTasks);
 

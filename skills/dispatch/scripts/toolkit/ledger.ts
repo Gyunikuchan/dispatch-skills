@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { sha256 } from "../lib/integrity.ts";
 import { readManifest } from "../lib/session.ts";
 import {
   artifactHash,
@@ -18,7 +17,6 @@ import { safeRelativePath } from "./domain/context.ts";
 import { parsePlan } from "./domain/plan.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import { atomic } from "./fanout/state.ts";
 import { git, gitOk, gitPaths, headTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationRecord, lateFixes } from "./integration-state.ts";
@@ -1664,20 +1662,8 @@ export const withLedger = async <T>(
     return await fn({ fold, append });
   });
 
-const CLEANUP_REPORT = ".state/test-cleanup.json";
-
 const CLEANUP_KEY =
-  /^test-cleanup:(?<cap1>skip|zero):(?<cap2>\d+):(?<cap3>[a-f0-9]{40}|[a-f0-9]{64})$/u;
-
-const changedTests = ({ data }: LedgerRecord) => {
-  const removed: unknown = data["removed"];
-
-  return (
-    (Array.isArray(removed) && removed.length > 0) ||
-    Boolean(data["deleted"]) ||
-    Boolean(data["merged"])
-  );
-};
+  /^test-cleanup:skip:(?<cap1>\d+):(?<cap2>[a-f0-9]{40}|[a-f0-9]{64})$/u;
 
 export const gitObjectId = <T>(value: T): value is T & string =>
   typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value);
@@ -1704,16 +1690,6 @@ export const containedSessionPath = (session: string, relative: string) => {
 
   return file;
 };
-
-const reportDigest = (bytes: Buffer) => `sha256:${sha256(bytes)}`;
-
-const zeroCleanup = (report: unknown) =>
-  isRecord(report) &&
-  Object.keys(report).toSorted().join(",") === "deleted,merged,removed" &&
-  Array.isArray(report["removed"]) &&
-  report["removed"].length === 0 &&
-  report["deleted"] === 0 &&
-  report["merged"] === 0;
 
 const cleanupPaths = async (
   deps: GitDeps,
@@ -1781,17 +1757,15 @@ export const appendCleanupCheckpoint = async (
   const input = isRecord(value) ? value : null;
 
   if (
-    (mode !== "skip" && mode !== "zero") ||
+    mode !== "skip" ||
     !input ||
-    Object.keys(input).toSorted().join(",") !==
-      (mode === "skip" ? "head" : "head,report") ||
-    !gitObjectId(input["head"]) ||
-    (mode === "zero" && !zeroCleanup(input["report"]))
+    Object.keys(input).join(",") !== "head" ||
+    !gitObjectId(input["head"])
   ) {
     throw new ToolError(
       1,
       "invalid-input",
-      "Cleanup requires skip {head} or zero {head,report} with zero counts; `brief test-cleanup` appends the skip on a doc-only diff, otherwise pipe the cleanup reply's {head,report}"
+      "Cleanup requires --cleanup skip with {head}; `brief test-cleanup` appends the skip on a doc-only diff, and `worktree commit --test-cleanup-json` records zero counts"
     );
   }
 
@@ -1841,10 +1815,12 @@ export const appendCleanupCheckpoint = async (
         );
       }
 
-      const paths =
-        mode === "skip"
-          ? await cleanupPaths(deps, cwd, textValue(opened.data["base"]), head)
-          : undefined;
+      const paths = await cleanupPaths(
+        deps,
+        cwd,
+        textValue(opened.data["base"]),
+        head
+      );
 
       if (
         head !== (await gitOk(deps, cwd, ["rev-parse", "HEAD"])) ||
@@ -1857,30 +1833,16 @@ export const appendCleanupCheckpoint = async (
         );
       }
 
-      let proof: { paths: string[] } | { reportDigest: string };
-
-      if (paths) {
-        proof = { paths };
-      } else {
-        const report = path.join(
-          containedSessionPath(session, ".state"),
-          "test-cleanup.json"
-        );
-
-        atomic(report, { removed: [], deleted: 0, merged: 0 });
-        proof = { reportDigest: reportDigest(fs.readFileSync(report)) };
-      }
-
       const result = await append({
         kind: "note",
         by: "tool",
-        key: `test-cleanup:${mode}:${opened.seq}:${head}`,
+        key: `test-cleanup:skip:${opened.seq}:${head}`,
         data: {
           text: JSON.stringify({
             openingSeq: opened.seq,
             head,
             tree,
-            ...proof,
+            paths,
           }),
         },
       });
@@ -1917,10 +1879,9 @@ export const hasCleanupCheckpoint = async (
         candidate.seq > opened.seq &&
         candidate.by === "tool" &&
         ((candidate.kind === "integrate" &&
-          candidate.data["phase"] === "test-cleanup" &&
-          changedTests(candidate)) ||
+          candidate.data["phase"] === "test-cleanup") ||
           (candidate.kind === "note" &&
-            CLEANUP_KEY.exec(candidate.key)?.[2] === String(opened.seq)))
+            CLEANUP_KEY.exec(candidate.key)?.[1] === String(opened.seq)))
     );
 
     if (!row) {
@@ -1928,7 +1889,7 @@ export const hasCleanupCheckpoint = async (
     }
 
     const checkpoint: unknown =
-      row.kind === "note" ? CLEANUP_KEY.exec(row.key)?.[3] : row.data["to"];
+      row.kind === "note" ? CLEANUP_KEY.exec(row.key)?.[2] : row.data["to"];
 
     if (
       !gitObjectId(checkpoint) ||
@@ -1966,24 +1927,13 @@ export const hasCleanupCheckpoint = async (
       return false;
     }
 
-    if (CLEANUP_KEY.exec(row.key)?.[1] === "skip") {
-      const base: unknown = opened.data["base"];
-
-      return (
-        gitObjectId(base) &&
-        Array.isArray(proof["paths"]) &&
-        JSON.stringify(proof["paths"]) ===
-          JSON.stringify(await cleanupPaths(deps, cwd, base, checkpoint))
-      );
-    }
-
-    const bytes = fs.readFileSync(
-      containedSessionPath(session, CLEANUP_REPORT)
-    );
+    const base: unknown = opened.data["base"];
 
     return (
-      proof["reportDigest"] === reportDigest(bytes) &&
-      zeroCleanup(JSON.parse(bytes.toString("utf-8")))
+      gitObjectId(base) &&
+      Array.isArray(proof["paths"]) &&
+      JSON.stringify(proof["paths"]) ===
+        JSON.stringify(await cleanupPaths(deps, cwd, base, checkpoint))
     );
   } catch {
     return false;

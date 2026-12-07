@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
+import { nodeErrorCode } from "../../../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
   git,
   gitOk,
@@ -19,9 +20,16 @@ const silent: GitResult = { exit: SILENT, stdout: "", stderr: "" };
 const ok = (stdout: string): GitResult => ({ exit: 0, stdout, stderr: "" });
 const CWD = "/work/tree";
 
-/** Replays `results` in order; the last result repeats. */
-const scripted = (hostOs: NodeJS.Platform, results: GitResult[]) => {
+const spawnError = (code: string) =>
+  Object.assign(new Error(`spawn git ${code}`), { code });
+
+/** Replays `results` in order, the last repeating; an `Error` entry rejects the spawn. */
+const scripted = (
+  hostOs: NodeJS.Platform,
+  results: readonly (GitResult | Error)[]
+) => {
   const calls: { argv: string[]; env?: NodeJS.ProcessEnv }[] = [];
+  const sleeps: number[] = [];
 
   const deps: GitDeps = {
     hostOs,
@@ -29,11 +37,22 @@ const scripted = (hostOs: NodeJS.Platform, results: GitResult[]) => {
     run: async (argv, options) => {
       calls.push({ argv, ...(options.env && { env: options.env }) });
 
-      return results[Math.min(calls.length, results.length) - 1] ?? silent;
+      const next =
+        results[Math.min(calls.length, results.length) - 1] ?? silent;
+
+      if (next instanceof Error) {
+        throw next;
+      }
+
+      return next;
+    },
+    // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return from synchronous logic
+    sleep: async (ms) => {
+      sleeps.push(ms);
     },
   };
 
-  return { deps, calls };
+  return { deps, calls, sleeps };
 };
 
 const fault = async (action: Promise<unknown>) => {
@@ -48,6 +67,21 @@ const fault = async (action: Promise<unknown>) => {
   }
 
   return assert.fail("expected a Git fault");
+};
+
+/** A spawn rejection rethrows the original error: no `ToolError`, no `exit`. */
+const spawnFailure = async (action: Promise<unknown>) => {
+  try {
+    await action;
+  } catch (error) {
+    assert.ok(error instanceof Error);
+    assert.ok(!(error instanceof ToolError));
+    assert.ok(!("exit" in error));
+
+    return error;
+  }
+
+  return assert.fail("expected a spawn failure");
 };
 
 describe("silent Git exit on Windows", () => {
@@ -180,5 +214,150 @@ describe("Git fault text", () => {
 
     assert.deepEqual(await git(f.deps, CWD, ["rev-parse", "HEAD"]), ok("x"));
     assert.equal(f.calls.length, 1);
+  });
+});
+
+describe("Git spawn failure", () => {
+  test("a spawn rejection names subcommand, cwd and error code", async () => {
+    const f = scripted("linux", [spawnError("ENOENT")]);
+
+    const { message } = await spawnFailure(
+      gitRaw(f.deps, CWD, ["-C", "x", "status"])
+    );
+
+    assert.equal(f.calls.length, 1);
+    assert.match(message, /ENOENT/u);
+    assert.match(message, /git status in \/work\/tree/u);
+  });
+
+  test("a spawn rejection through git() carries attribution rather than rejecting raw", async () => {
+    const f = scripted("linux", [spawnError("EACCES")]);
+
+    const { message } = await spawnFailure(
+      git(f.deps, CWD, ["merge-base", "a", "b"])
+    );
+
+    assert.match(message, /EACCES/u);
+    assert.match(message, /git merge-base in \/work\/tree/u);
+  });
+
+  test("a spawn rejection keeps its Node code, adds no exit and attributes the message", async () => {
+    const original = spawnError("EACCES");
+    const f = scripted("linux", [original]);
+    const error = await spawnFailure(gitRaw(f.deps, CWD, ["status"]));
+
+    assert.equal(error, original);
+    assert.equal(nodeErrorCode(error), "EACCES");
+    assert.equal(
+      error.message,
+      "spawn git EACCES; Git did not start (EACCES): git status in /work/tree"
+    );
+  });
+
+  test("a rejection that is no Error becomes a plain Error with attribution and no exit", async () => {
+    const deps: GitDeps = {
+      hostOs: "linux",
+      // oxlint-disable-next-line eslint/prefer-promise-reject-errors, typescript/promise-function-async -- the case is a non-Error rejection
+      run: () => Promise.reject("boom"),
+    };
+
+    const error = await spawnFailure(gitRaw(deps, CWD, ["status"]));
+
+    assert.equal(
+      error.message,
+      "boom; Git did not start (no code): git status in /work/tree"
+    );
+  });
+
+  test("a rejection without a code still names the subcommand and cwd", async () => {
+    const f = scripted("linux", [new Error("boom")]);
+
+    const { message } = await spawnFailure(gitRaw(f.deps, CWD, ["status"]));
+
+    assert.match(message, /boom/u);
+    assert.match(message, /git status in \/work\/tree/u);
+  });
+
+  for (const code of ["EPERM", "EAGAIN", "EBUSY"]) {
+    test(`a Windows read retries a spawn ${code} and succeeds`, async () => {
+      const f = scripted("win32", [spawnError(code), ok("abc\n")]);
+
+      assert.equal(await gitOk(f.deps, CWD, ["rev-parse", "HEAD"]), "abc");
+      assert.equal(f.calls.length, 2);
+      assert.equal(f.sleeps.length, 1);
+    });
+  }
+
+  test("a persistent spawn EPERM retries twice within the backoff bound then faults", async () => {
+    const f = scripted("win32", [spawnError("EPERM")]);
+
+    const { message } = await spawnFailure(
+      gitRaw(f.deps, CWD, ["rev-parse", "HEAD"])
+    );
+
+    assert.equal(f.calls.length, 3);
+    assert.equal(f.sleeps.length, 2);
+    assert.ok(f.sleeps.every((ms) => ms > 0));
+    assert.ok(f.sleeps.reduce((a, b) => a + b, 0) <= 250);
+    assert.match(message, /EPERM/u);
+    assert.match(message, /git rev-parse in \/work\/tree/u);
+  });
+
+  test("another spawn code never retries", async () => {
+    const f = scripted("win32", [spawnError("ENOENT")]);
+    await spawnFailure(gitRaw(f.deps, CWD, ["rev-parse", "HEAD"]));
+
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(f.sleeps, []);
+  });
+
+  test("a non-Windows host never retries a spawn EPERM", async () => {
+    const f = scripted("linux", [spawnError("EPERM")]);
+    await spawnFailure(gitRaw(f.deps, CWD, ["rev-parse", "HEAD"]));
+
+    assert.equal(f.calls.length, 1);
+  });
+
+  test("a write never retries a spawn EPERM or a silent exit", async () => {
+    for (const first of [spawnError("EPERM"), silent]) {
+      const f = scripted("win32", [first]);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
+      await (first instanceof Error ? spawnFailure : fault)(
+        gitRaw(f.deps, CWD, ["commit", "-m", "x"])
+      );
+
+      assert.equal(f.calls.length, 1);
+      assert.deepEqual(f.sleeps, []);
+    }
+  });
+});
+
+describe("Git idempotent reads added for contention", () => {
+  for (const args of [
+    ["rev-list", "--count", "HEAD"],
+    ["diff-tree", "--no-commit-id", "-r", "HEAD"],
+    ["patch-id", "--stable"],
+  ]) {
+    test(`${args[0]} retries a silent exit and a spawn EPERM with backoff`, async () => {
+      const silentRead = scripted("win32", [silent, ok("x\n")]);
+
+      assert.equal(await gitOk(silentRead.deps, CWD, args), "x");
+      assert.equal(silentRead.calls.length, 2);
+      assert.equal(silentRead.sleeps.length, 1);
+
+      const spawnRead = scripted("win32", [spawnError("EPERM"), ok("x\n")]);
+
+      assert.equal(await gitOk(spawnRead.deps, CWD, args), "x");
+      assert.equal(spawnRead.calls.length, 2);
+    });
+  }
+
+  test("a silent exit retries with total backoff within the bound", async () => {
+    const f = scripted("win32", [silent]);
+    await fault(gitRaw(f.deps, CWD, ["rev-list", "HEAD"]));
+
+    assert.equal(f.calls.length, 3);
+    assert.equal(f.sleeps.length, 2);
+    assert.ok(f.sleeps.reduce((a, b) => a + b, 0) <= 250);
   });
 });
