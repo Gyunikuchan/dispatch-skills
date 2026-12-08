@@ -80,6 +80,7 @@ const LINT_SEVERITIES = {
   cycle: "warning",
   "generated-inputs": "warning",
   "glance-restates-task-map": "warning",
+  "diagram-missing-summary": "warning",
 } as const;
 
 export type LintDefectCode = keyof typeof LINT_SEVERITIES;
@@ -171,6 +172,85 @@ export const lintSectionOrder = (
     } else {
       latest = { rank, heading };
     }
+  }
+
+  return out;
+};
+
+const OUTER_FENCE = /^ {0,3}(?<cap1>`{3,}|~{3,})(?<cap2>.*)$/u;
+const BARE_FENCE = /^ {0,3}(?<cap1>`+|~+)\s*$/u;
+const MERMAID_INFO = /^mermaid(?:\s|$)/iu;
+const TEXT_SUMMARY = /^Text summary:\s*\S/iu;
+
+/** A closer is bare, uses the opener's character and is at least as long (CommonMark), as in `structuralLines`. */
+const closesFence = (original: string, opener: string) => {
+  const run = BARE_FENCE.exec(original)?.[1];
+
+  return (
+    run !== undefined &&
+    run.startsWith(opener.charAt(0)) &&
+    run.length >= opener.length
+  );
+};
+
+/** Index of the fence line that closes `marker`, or -1. */
+const findCloser = (
+  lines: readonly StructuralLine[],
+  from: number,
+  marker: string
+) =>
+  lines.findIndex(
+    (entry, offset) =>
+      offset >= from && entry.fenced && closesFence(entry.original, marker)
+  );
+
+/** True when the first non-blank line after `closer` is a non-empty `Text summary:`. */
+const hasTextSummary = (lines: readonly StructuralLine[], closer: number) => {
+  if (closer === -1) {
+    return false;
+  }
+
+  const next = lines
+    .slice(closer + 1)
+    .find((entry) => entry.fenced || entry.text.trim() !== "");
+
+  return (
+    next !== undefined && !next.fenced && TEXT_SUMMARY.test(next.text.trim())
+  );
+};
+
+/** Warns on each outer `mermaid` fence lacking a `Text summary:` line next; other outer fences are skipped whole, so nested examples never count. */
+export const lintMermaidSummaries = (lines: readonly StructuralLine[]) => {
+  const out: LintDefect[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const opener = lines[index];
+
+    const fence =
+      opener?.fenced === true ? OUTER_FENCE.exec(opener.original) : null;
+
+    index += 1;
+
+    const [, marker = "", info = ""] = fence ?? [];
+
+    if (opener === undefined || marker === "") {
+      continue;
+    }
+
+    const closer = findCloser(lines, index, marker);
+
+    if (MERMAID_INFO.test(info.trim()) && !hasTextSummary(lines, closer)) {
+      out.push(
+        lint(
+          "diagram-missing-summary",
+          opener.line,
+          'Add a "Text summary: <one sentence>" line directly after this mermaid diagram.'
+        )
+      );
+    }
+
+    index = closer === -1 ? lines.length : closer + 1;
   }
 
   return out;

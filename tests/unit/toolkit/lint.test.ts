@@ -323,18 +323,17 @@ const specOf = (count: number) =>
     "",
   ].join("\n");
 
-const OUTCOME = "`lint run` fails closed on broken artifacts";
+const BEHAVIOUR = "`lint run` fails closed on broken artifacts";
 const ROLLBACK = "Revert the landed commit";
 
 const incrementBlock = (id: string, scope: string) => [
   `### ${id}`,
-  `- ${id} behaviour is enforced.`,
+  `- ${BEHAVIOUR}`,
   "<details>",
+  "<summary>Increment contract</summary>",
   "",
-  `- Outcome: ${OUTCOME}`,
   `- Scope: ${scope}`,
   "- Non-scope: other modules",
-  "- Observable behavior: the gate refuses",
   "- Affected contracts: lint output",
   "- Validation: node --test",
   `- Rollback boundary: ${ROLLBACK}`,
@@ -364,14 +363,14 @@ const designOf = ({ approach, paths = {}, scope = {} }: DesignOptions) =>
     "## Approach",
     ...approach,
     "",
+    "## Architecture & Boundaries",
+    "- How.",
+    "",
     "## Alternatives & Decisions",
     "- Chosen.",
     "",
     "## Risks, Security & Operations",
     "- Risks.",
-    "",
-    "## Architecture & Boundaries",
-    "- How.",
     "",
     "## Increment Dependency Graph",
     "| ID | Priority | Summary | Prerequisites | Paths |",
@@ -415,6 +414,7 @@ interface PlanOptions {
   design: string;
   parent?: string;
   traced?: boolean;
+  inherited?: string;
 }
 
 const planOf = ({
@@ -424,6 +424,7 @@ const planOf = ({
   design,
   parent = "x.design.md",
   traced = true,
+  inherited = `Behaviour: ${BEHAVIOUR}. Rollback boundary: ${ROLLBACK}.`,
 }: PlanOptions) =>
   [
     "# Increment plan",
@@ -438,16 +439,6 @@ const planOf = ({
     "| --- | --- | --- | --- | --- |",
     "| T1 | Change files | The files have the requested behavior. | none | SC1 |",
     "",
-    ...(traced
-      ? [
-          "## Technical-Design Traceability",
-          `- Approved revision: \`${artifactHash("design", design)}\``,
-          `- Increment ID and inherited contract: ${increment} — Outcome: ${OUTCOME}. Rollback boundary: ${ROLLBACK}.`,
-          "- Prerequisite evidence: none",
-          "- Acceptance mapping: src/file.ts → SC1",
-          "",
-        ]
-      : []),
     "## Proposed Changes",
     "### T1 — Change files",
     ...changes.flatMap((file) => [
@@ -466,6 +457,16 @@ const planOf = ({
     "### Automated Tests",
     "- `npm run lint`",
     "",
+    ...(traced
+      ? [
+          "## Technical-Design Traceability",
+          `- Approved revision: \`${artifactHash("design", design)}\``,
+          `- Increment ID and inherited contract: ${increment} — ${inherited}`,
+          "- Prerequisite evidence: none",
+          "- Acceptance mapping: src/file.ts → SC1",
+          "",
+        ]
+      : []),
   ].join("\n");
 
 const traceFixture = (
@@ -638,6 +639,81 @@ describe("governing traceability", () => {
     );
 
     assert.deepEqual(codesOf(missing.errors), ["design-traceability"]);
+  });
+
+  test("a bound increment plan must cover each visible design behaviour bullet and the rollback boundary", (t) => {
+    const f = traceFixture(t);
+    const design = designOf({ approach: APPROACH });
+    f.artifact("x.design.md", design);
+    const bound = { repositoryRoot: f.root, bind: BOUND };
+
+    const lintInheriting = (name: string, inherited: string) =>
+      lintArtifact(
+        f.artifact(name, planOf({ satisfies: SCOPED, design, inherited })),
+        bound
+      );
+
+    assert.deepEqual(
+      lintInheriting("ok.plan.md", `${BEHAVIOUR}; rollback ${ROLLBACK}.`)
+        .errors,
+      []
+    );
+
+    assert.deepEqual(
+      lintInheriting("behaviour.plan.md", `Rollback ${ROLLBACK}.`).errors.map(
+        (item) => [item.code, item.message]
+      ),
+      [
+        [
+          "design-traceability",
+          `Inherited contract must cover Behaviour: ${BEHAVIOUR.replaceAll("`", "")}.`,
+        ],
+      ]
+    );
+
+    assert.deepEqual(
+      lintInheriting("rollback.plan.md", BEHAVIOUR).errors.map(
+        (item) => item.message
+      ),
+      [`Inherited contract must cover Rollback boundary: ${ROLLBACK}.`]
+    );
+  });
+
+  test("an unsummarized mermaid block warns on a spec, design and plan without blocking", (t) => {
+    const f = traceFixture(t);
+    const diagram = "\n```mermaid\nflowchart LR\n  A --> B\n```\n";
+    const design = designOf({ approach: APPROACH });
+
+    const lintDiagram = (file: string, source: string) =>
+      lintArtifact(f.artifact(file, source), {
+        repositoryRoot: f.root,
+        bind: BOUND,
+      });
+
+    const results = [
+      lintDiagram("d.spec.md", `${specOf(1)}${diagram}`),
+      lintDiagram("d.design.md", `${design}${diagram}`),
+      lintDiagram(
+        "d.plan.md",
+        planOf({ satisfies: SCOPED, design }).replace(
+          "## Verification Plan",
+          `${diagram.trim()}\n\n## Verification Plan`
+        )
+      ),
+    ];
+
+    for (const result of results) {
+      assert.deepEqual(
+        result.errors.filter((item) => item.code === "diagram-missing-summary"),
+        []
+      );
+      assert.deepEqual(
+        result.warnings
+          .filter((item) => item.code === "diagram-missing-summary")
+          .map((item) => item.severity),
+        ["warning"]
+      );
+    }
   });
 
   test("an increment no Approach bullet or Scope line assigns a requirement is blocked", (t) => {

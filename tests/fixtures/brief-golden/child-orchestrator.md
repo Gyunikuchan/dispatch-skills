@@ -11,10 +11,9 @@
 - Increment facts:
 - Summary: Step I02
 - Paths: src/i02.ts
-- Outcome: I02 outcome delivered
+- Behaviour: I02 behaviour is implemented.
 - Scope: src/i02.ts
 - Non-scope: other modules
-- Observable behavior: I02 observable
 - Affected contracts: I02 contract
 - Validation: node --test I02
 - Rollback boundary: revert I02

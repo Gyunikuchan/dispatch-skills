@@ -18,6 +18,7 @@ import { REVIEW_TAGS_BY_KIND } from "../../skills/dispatch/scripts/toolkit/domai
 import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import { reviewPrompt } from "../../skills/dispatch/scripts/toolkit/prompts.ts";
 import { renderWalkthrough } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
+import type { WalkthroughView } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import { defined } from "../helpers/guards.ts";
 
 const root = new URL(
@@ -126,9 +127,21 @@ const headings = (text: string) =>
   );
 
 const summaryLabels = (text: string) =>
-  [...text.matchAll(/^- \*\*(?<g1>What|Artifacts|Summary|Counts):\*\*/gmu)].map(
-    (match) => match[1]
-  );
+  [
+    ...text.matchAll(
+      /^- \*\*(?<g1>What|Delivery|Artifacts|Summary|Counts):\*\*/gmu
+    ),
+  ].map((match) => match[1]);
+
+// Counts and placeholders differ between the skeleton and a render; the label text must not.
+const foldLabels = (text: string) =>
+  [
+    ...new Set(
+      [...text.matchAll(/^<summary>(?<label>.+)<\/summary>$/gmu)].map((match) =>
+        defined(match.groups?.["label"]).replace(/\((?:<n>|\d+)\)/u, "(<n>)")
+      )
+    ),
+  ].toSorted();
 
 // NOTE: fences are ````markdown only when the body holds fenced blocks.
 const skeletonOf = (template: string) =>
@@ -180,10 +193,15 @@ test("templates: skeletons parse under layered lint", async (t) => {
       assert.deepEqual(defined(parsed.design.increments[0]).behaviour, [
         "Concrete behavior",
       ]);
-      assert.equal(
-        defined(parsed.design.details["I01"])["Outcome"],
-        "Concrete behavior"
-      );
+      assert.deepEqual(Object.keys(defined(parsed.design.details["I01"])), [
+        "Scope",
+        "Non-scope",
+        "Affected contracts",
+        "Validation",
+        "Rollback boundary",
+        "Parallel safety",
+        "Grounding leads",
+      ]);
       assert.ok(!template.includes("Execution Status"));
       assert.ok(template.includes("### AD-<n> — <title>"));
       assert.ok(
@@ -215,7 +233,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
 
       const skeleton = skeletonOf(template);
 
-      const rendered = renderWalkthrough({
+      const example: WalkthroughView = {
         title: "Example",
         specPath: "example.spec.md",
         specHash: `sha256:${"a".repeat(64)}`,
@@ -262,13 +280,86 @@ test("templates: skeletons parse under layered lint", async (t) => {
         reviewRows: [],
         reviewRounds: [],
         reviewFixes: [],
+      };
+
+      const rendered = renderWalkthrough(example);
+
+      // Every fold and optional section appears once so the skeleton must match the renderer exactly.
+      const full = renderWalkthrough({
+        ...example,
+        delivered: {
+          integrated: 1,
+          total: 1,
+          source: "task/t1",
+          commit: "c".repeat(40),
+          noop: false,
+          branch: "feature",
+          ref: "HEAD",
+        },
+        glance: { what: "The example shows the result.", visuals: "yes" },
+        unplannedPaths: ["src/other.ts"],
+        edits: [
+          {
+            seq: 2,
+            artifact: "example.plan.md",
+            class: "tactical",
+            rationale: "clarify",
+            diffRef: "diffs/1.patch",
+            affects: [],
+          },
+        ],
+        reviewRows: [
+          {
+            review: "code-1",
+            id: "R1-F001",
+            round: 1,
+            severity: "MUST",
+            ruling: "accepted",
+            rationale: "fixed",
+          },
+        ],
+        reviewRounds: [
+          { review: "code-1", round: 1, findings: 1, path: "r1/findings.json" },
+        ],
+        runtimeProof: {
+          outcome: "partial",
+          cycle: 1,
+          head: "d".repeat(40),
+          reason: "exercised",
+          report: "verification/report.txt",
+          reports: [],
+          rechecks: [],
+          artifacts: ["verification/shot.png"],
+          rows: [
+            {
+              id: "A1",
+              req: "REQ-1",
+              claim: "Login works",
+              grade: "observed",
+              cycle: 1,
+              evidence: [],
+              source: [],
+            },
+          ],
+          limits: [],
+          concerns: [],
+          warnings: [],
+          cycles: [],
+          laterNoOps: [],
+          fixes: [],
+        },
       });
 
-      assert.deepEqual(headings(skeleton), headings(rendered));
-      assert.deepEqual(summaryLabels(skeleton), summaryLabels(rendered));
+      assert.deepEqual(headings(skeleton), headings(full));
+      assert.deepEqual(
+        headings(rendered),
+        headings(full).filter((heading) => heading !== "## Visuals")
+      );
+      assert.deepEqual(summaryLabels(skeleton), summaryLabels(full));
+      assert.deepEqual(foldLabels(skeleton), foldLabels(full));
       assert.match(
         rendered,
-        /### T1 — Add a file\n\n- The new file supports the feature\. \(\[plan task\]\(example\.plan\.md#t1--add-a-file\)\)\n\n<details>\n\n- `src\/new\.ts` · created\n\n<\/details>/u
+        /### T1 — Add a file\n\n- The new file supports the feature\. \(\[plan task\]\(example\.plan\.md#t1--add-a-file\)\)\n\n<details>\n<summary>Changed files \(1\)<\/summary>\n\n- `src\/new\.ts` · created\n\n<\/details>/u
       );
       assert.match(
         rendered,
@@ -314,8 +405,8 @@ test("templates: skeletons parse under layered lint", async (t) => {
         "<paths or components>": "src",
         "T<n>": "T1",
         "<Task title>": "Keep output usable",
-        "<Plain-language outcome>": "Keep output usable.",
-        "<Observable behaviour this task implements and how it works.>":
+        "<One-line deliverable>": "Keep output usable.",
+        "<How behaviour changes and works for this task; not the Task Map outcome restated.>":
           "Keep output usable.",
         "<optional task-specific constraints, including why each non-obvious prerequisite is needed>":
           "Keep API.",
@@ -634,7 +725,7 @@ test("templates: plan.md owns task metadata in its map and keeps generated input
   // NOTE: parity: plan-parse.ts and plan-graph.ts parse these skeleton rows and field labels.
   for (const line of [
     "| ID | Title | Outcome | Prerequisites | Criteria |",
-    "| T<n> | <Task title> | <Plain-language outcome> | none | SC<n>[, SC<n>...] |",
+    "| T<n> | <Task title> | <One-line deliverable> | none | SC<n>[, SC<n>...] |",
     "### T<n> — <Task title>",
     "- Constraints: <optional task-specific constraints, including why each non-obvious prerequisite is needed>",
     "- Inputs: <relative-path>[, <relative-path>...]",

@@ -643,6 +643,8 @@ export interface DesignBinding {
   path: string;
   revision: string;
   increment: string;
+  /** Visible increment behaviour bullets the plan's inherited contract must cover. */
+  behaviour?: readonly string[];
   contract: Readonly<Record<string, string>>;
   paths?: readonly string[];
 }
@@ -678,6 +680,14 @@ const approvedTraceDefects = (
         `Increment ID and inherited contract must name ${binding.increment}.`
       )
     );
+  }
+
+  for (const bullet of binding.behaviour ?? []) {
+    if (!inherited.includes(bullet)) {
+      defects.push(
+        traceDefect(`Inherited contract must cover Behaviour: ${bullet}.`)
+      );
+    }
   }
 
   for (const [key, expected] of Object.entries(binding.contract)) {

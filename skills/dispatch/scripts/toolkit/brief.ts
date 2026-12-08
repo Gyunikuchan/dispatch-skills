@@ -1277,6 +1277,9 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const facts = [
     `- Summary: ${row.summary}`,
     `- Paths: ${row.paths.join(", ")}`,
+    ...(row.behaviour.length > 0
+      ? [`- Behaviour: ${row.behaviour.join(" ")}`]
+      : []),
     ...Object.entries(design.details[id] ?? {}).map(
       ([field, value]) => `- ${field}: ${value}`
     ),

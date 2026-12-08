@@ -82,12 +82,7 @@ export const changedHeadings = (before: string, after: string) => {
   );
 };
 
-const DESIGN_CONTEXT_FIELDS = [
-  "Outcome",
-  "Observable behavior",
-  "Validation",
-  "Rollback boundary",
-] as const;
+const DESIGN_CONTEXT_FIELDS = ["Validation", "Rollback boundary"] as const;
 
 /** The design increment a plan pins, as a prompt section; empty when the plan pins no increment of a readable design. */
 export const designContextSection = (
@@ -109,21 +104,28 @@ export const designContextSection = (
   const source = read(designPath);
   const design = source === null ? null : parseDesign(source);
 
-  const details =
-    design?.ok === true ? design.design.details[pin.increment] : undefined;
+  const parsed = design?.ok === true ? design.design : null;
+  const details = parsed?.details[pin.increment];
 
-  if (details === undefined) {
+  if (parsed === null || details === undefined) {
     return "";
   }
 
-  const rows = DESIGN_CONTEXT_FIELDS.flatMap((field) => {
-    const value = detailField(details, field).trim();
+  const behaviour = (
+    parsed.increments.find((row) => row.id === pin.increment)?.behaviour ?? []
+  ).join(" ");
 
-    return value === "" ? [] : [`- ${field}: ${clipBytes(value, 600)}`];
-  });
+  const rows = [
+    ...(behaviour === "" ? [] : [`- Behaviour: ${clipBytes(behaviour, 600)}`]),
+    ...DESIGN_CONTEXT_FIELDS.flatMap((field) => {
+      const value = detailField(details, field).trim();
+
+      return value === "" ? [] : [`- ${field}: ${clipBytes(value, 600)}`];
+    }),
+  ];
 
   return rows.length
-    ? `\n\n### Approved technical-design context\nIncrement ${pin.increment} of \`${designPath}\`; its outcome and acceptance bind this review like the spec.\n${rows.join("\n")}\n`
+    ? `\n\n### Approved technical-design context\nIncrement ${pin.increment} of \`${designPath}\`; its behaviour and acceptance bind this review like the spec.\n${rows.join("\n")}\n`
     : "";
 };
 

@@ -28,17 +28,11 @@ const PLAN = `# Add retry budget
 > **Risk:** low — isolated helper
 > **Scope:** src/fetch.ts
 
-## Key Decisions & Context
-- Cap at three attempts (user)
-
 ## Task Map
 
 | ID | Title | Outcome | Prerequisites | Criteria |
 | --- | --- | --- | --- | --- |
 | T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |
-
-## Technical-Design Traceability
-- Approved revision: none
 
 ## Proposed Changes
 ### T1 — Cap fetch retries
@@ -50,6 +44,9 @@ const PLAN = `# Add retry budget
 #### [GENERATED] docs/api.md
 - Command: \`npm run docs\`
 - Inputs: src/fetch.ts
+
+## Key Decisions & Assumptions
+- Cap at three attempts (user)
 
 ## Success Criteria
 - [SC1] Fetch stops after three attempts
@@ -70,6 +67,9 @@ const PLAN = `# Add retry budget
 - \`npm run lint\`
 ### Manual Verification
 - Observe logs.
+
+## Technical-Design Traceability
+- Approved revision: none
 
 ## Review Findings & Resolutions
 *No reviews conducted yet.*
@@ -255,8 +255,8 @@ test("readable plan syntax: owned briefs carry Outcome, Constraints and every la
       "  - Changes: add a retry counter to fetchWithRetry.\n  - Invariants: Preserve retry ordering.\n    - Exception: zero retries still calls once.\n      Keep the callback.\n  - Invariants: Preserve errors.\n  - Notes: optional context only."
     )
     .replace(
-      "## Success Criteria",
-      "### T2 — Check the companion\n- Constraints: Preserve companion withFields.\n- #### [MODIFY] src/companion.ts\n  - Changes: Check companion output.\n\n## Success Criteria"
+      "## Key Decisions & Assumptions",
+      "### T2 — Check the companion\n- Constraints: Preserve companion withFields.\n- #### [MODIFY] src/companion.ts\n  - Changes: Check companion output.\n\n## Key Decisions & Assumptions"
     )
     .replace(
       "  - Changes: src/fetch.ts\n  - Check: `npm test`",
@@ -463,7 +463,7 @@ test("design traceability returns structured blocking defects with the offending
     path: "docs/x.design.md",
     revision: `sha256:${"b".repeat(64)}`,
     increment: "I01",
-    contract: { Outcome: "Fetch stops retrying" },
+    contract: { "Rollback boundary": "Revert the helper" },
     paths: ["src/fetch.ts"],
   });
 
@@ -1638,8 +1638,8 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
   assert.equal(
     seamWarnings(
       PLAN.replace(
-        "## Key Decisions & Context\n",
-        "## Key Decisions & Context\n- Seams: none\n"
+        "## Key Decisions & Assumptions\n",
+        "## Key Decisions & Assumptions\n- Seams: none\n"
       )
     ).length,
     1
@@ -2015,26 +2015,21 @@ test("plan-section-order: old order fails and new order with absent optional sec
   );
 
   const criteriaFirst = PLAN.replace(criteria, "").replace(
-    "## Proposed Changes",
-    `${criteria}## Proposed Changes`
+    "## Key Decisions & Assumptions",
+    `${criteria}## Key Decisions & Assumptions`
   );
 
   const oldOrder = PLAN.replace(
-    "## Key Decisions & Context\n",
-    "## Background\n- Retries loop today.\n\n## Key Decisions & Context\n"
-  )
-    .replace(
-      "## Technical-Design Traceability\n",
-      "## Background\n- Current behavior.\n\n## Technical-Design Traceability\n"
-    )
-    .replace(
-      "## Review Findings",
-      "## Out of Scope\n- Backoff.\n\n## Review Findings"
-    );
+    "## Proposed Changes\n",
+    "## Background\n- Retries loop today.\n\n## Proposed Changes\n"
+  ).replace(
+    "## Review Findings",
+    "## Out of Scope\n- Backoff.\n\n## Review Findings"
+  );
 
   assert.deepEqual(
     orderDefects(criteriaFirst).map((item) => item.line),
-    [criteriaFirst.split("\n").indexOf("## Proposed Changes") + 1]
+    [criteriaFirst.split("\n").indexOf("## Key Decisions & Assumptions") + 1]
   );
   assert.deepEqual(
     orderDefects(oldOrder).map((item) => item.line),
@@ -2048,20 +2043,17 @@ test("plan-section-order: old order fails and new order with absent optional sec
   );
 
   const full = PLAN.replace(
-    "## Key Decisions & Context\n",
-    "## Background\n- Retries loop today.\n\n## Key Decisions & Context\n"
-  )
-    .replace(
-      "## Task Map\n",
-      "## Open Questions & Assumptions\n- None.\n\n## Out of Scope\n- Backoff.\n\n## Task Map\n"
-    )
-    .replace(
-      "## Review Findings",
-      "## Rollback & Blast Radius\n- Revert the helper.\n\n## Review Findings"
-    );
+    "## Task Map\n",
+    "## Background\n- Retries loop today.\n\n## Task Map\n"
+  ).replace(
+    "## Success Criteria",
+    "## Out of Scope\n- Backoff.\n\n## Rollback & Blast Radius\n- Revert the helper.\n\n## Success Criteria"
+  );
 
   parsed(full);
   parsed(PLAN);
+  assert.deepEqual(orderDefects(full), []);
+  assert.deepEqual(orderDefects(PLAN), []);
 });
 
 test("authored Task Map owns task metadata, hash input, and shared writer context", () => {
@@ -2150,9 +2142,8 @@ const SLICE_SECTIONS = [
   "## Background\n- background-mark\n",
   // The fenced `## ` line is no heading, so it stays inside the section.
   "## Key Interfaces & Data\n```text\n## fenced-mark\n```\n- interface-mark `a\\|b`  \n- tail-mark\n",
-  "## Key Decisions & Context\n- decision-mark\n",
+  "## Key Decisions & Assumptions\n- decision-mark\n- open-mark\n",
   "## Constraints\n- constraint-mark\n",
-  "## Open Questions & Assumptions\n- open-mark\n",
   "## Out of Scope\n- out-of-scope-mark\n",
 ].join("\n");
 
@@ -2562,7 +2553,10 @@ const collapsed = (source: string) =>
       "### T1 — Cap fetch retries",
       "### T1 — Cap fetch retries\n<details>\n<summary>Retry implementation</summary>\n"
     )
-    .replace("## Success Criteria", "</details>\n\n## Success Criteria")
+    .replace(
+      "## Key Decisions & Assumptions",
+      "</details>\n\n## Key Decisions & Assumptions"
+    )
     .replaceAll(
       /(?<g3>- \[SC\d+\][^\n]*\n)/gu,
       "$1  <details>\n  <summary>Checks</summary>\n\n"
@@ -2585,9 +2579,17 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   );
 
   const source = PLAN.replace(
-    "## Key Decisions & Context",
-    "## At a Glance\n- Retry cap.\n\n## Background\n- Context.\n\n## Key Interfaces & Data\n- Contract.\n\n## Key Decisions & Context"
-  ).replace("## Task Map", "## Constraints\n- Keep API.\n\n## Task Map");
+    "## Task Map",
+    "## At a Glance\n- Retry cap.\n\n## Background\n- Context.\n\n## Task Map"
+  )
+    .replace(
+      "## Proposed Changes",
+      "## Key Interfaces & Data\n- Contract.\n\n## Proposed Changes"
+    )
+    .replace(
+      "## Verification Plan",
+      "## Constraints\n- Keep API.\n\n## Verification Plan"
+    );
 
   const result = parsePlan(source);
   assert.ok(result.ok);
@@ -2611,7 +2613,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
     "# Add retry budget",
     "Parent:",
     "## Background",
-    "## Key Decisions & Context",
+    "## Key Decisions & Assumptions",
     "## Task Map",
   ]) {
     assert.ok(!result.plan.sharedContext.includes(omitted), omitted);
@@ -2627,7 +2629,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
 
   // Glance parses What and How it works with indented continuation lines.
   const glanceSource = PLAN.replace(
-    "## Key Decisions & Context",
+    "## Task Map",
     [
       "## At a Glance",
       "- **What:** Fetch stops after three attempts.",
@@ -2635,7 +2637,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
       "- **How it works:** Count attempts before sending.",
       "  Stop after the final retry.",
       "",
-      "## Key Decisions & Context",
+      "## Task Map",
     ].join("\n")
   );
 
@@ -2667,10 +2669,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   ].join("\n");
 
   const visualResult = parsePlan(
-    glanceSource.replace(
-      "\n\n## Key Decisions & Context",
-      `\n${visuals}\n\n## Key Decisions & Context`
-    )
+    glanceSource.replace("\n\n## Task Map", `\n${visuals}\n\n## Task Map`)
   );
 
   assert.ok(visualResult.ok, JSON.stringify(visualResult));
@@ -2678,8 +2677,8 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
 
   const empty = parsePlan(
     PLAN.replace(
-      "## Key Decisions & Context",
-      "## At a Glance\n- **Audience:** maintainers.\n\n## Key Decisions & Context"
+      "## Task Map",
+      "## At a Glance\n- **Audience:** maintainers.\n\n## Task Map"
     )
   );
 
@@ -2758,4 +2757,234 @@ test("plan parser rejects retired Verify: and Evidence: verify with Check: and c
     assert.ok(defect, JSON.stringify(legacyEvidence.defects));
     assert.match(defect.message, /check/u);
   }
+});
+
+// SECTION: Fresh-reader layout
+
+const GLANCE_DIAGRAM = [
+  "```mermaid",
+  "flowchart LR",
+  "  Caller --> Fetch",
+  "```",
+  "",
+  "Text summary: Callers reach fetch, which now stops retrying.",
+];
+
+/** A plan in fresh-reader order: visible behaviour first, worker detail and automated commands folded. */
+const foldedPlan = (glanceDiagram: readonly string[] = GLANCE_DIAGRAM) =>
+  [
+    "# Add retry budget",
+    "",
+    "> **Parent:** `governing.spec.md` · sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "> **Decide:** none",
+    "> **Risk:** low — isolated helper",
+    "> **Scope:** src/",
+    "",
+    "## At a Glance",
+    "- **What:** Fetch stops retrying after three attempts.",
+    "",
+    ...glanceDiagram,
+    "",
+    "## Background",
+    "- Fetch retries forever today.",
+    "",
+    "## Task Map",
+    "",
+    "| ID | Title | Outcome | Prerequisites | Criteria |",
+    "| --- | --- | --- | --- | --- |",
+    "| T1 | Cap fetch retries | Fetch stops retrying so callers fail fast. | none | SC1 |",
+    "| T2 | Document the cap | The docs state the cap. | none | SC2 |",
+    "",
+    "## Key Interfaces & Data",
+    "- `fetchWithRetry(url, { attempts })` returns the final response.",
+    "",
+    "## Proposed Changes",
+    "",
+    "### T1 — Cap fetch retries",
+    "- Fetch stops after three attempts.",
+    "",
+    "<details>",
+    "<summary>Worker spec & file changes</summary>",
+    "",
+    "- Constraints: Keep the public API.",
+    "- Overlap: src/shared.ts — T2 also names the cap there.",
+    "- #### [MODIFY] src/fetch.ts",
+    "  - Changes: add a retry counter.",
+    "- #### [MODIFY] src/shared.ts",
+    "  - Changes: export the cap constant.",
+    "",
+    "</details>",
+    "",
+    "### T2 — Document the cap",
+    "- The docs state the three-attempt cap.",
+    "",
+    "<details>",
+    "<summary>Worker spec & file changes</summary>",
+    "",
+    "- Constraints: Match the shipped cap.",
+    "- #### [MODIFY] src/shared.ts",
+    "  - Changes: document the cap constant.",
+    "",
+    "</details>",
+    "",
+    "## Key Decisions & Assumptions",
+    "- Cap at three attempts (user).",
+    "- Assume callers never retry themselves.",
+    "",
+    "## Success Criteria",
+    "- [SC1] Fetch stops after three attempts",
+    "  <details>",
+    "  <summary>Verification fields</summary>",
+    "",
+    "  - Satisfies: REQ-1",
+    "  - Changes: src/fetch.ts, src/shared.ts",
+    "  - Check: `node --test tests/fetch.test.ts`",
+    "  - Evidence: check",
+    "",
+    "  </details>",
+    "",
+    "- [SC2] The docs state the cap",
+    "  <details>",
+    "  <summary>Verification fields</summary>",
+    "",
+    "  - Satisfies: REQ-1",
+    "  - Changes: src/shared.ts",
+    "  - Check: `node --test tests/docs.test.ts`",
+    "  - Evidence: check",
+    "",
+    "  </details>",
+    "",
+    "## Constraints",
+    "",
+    "<details>",
+    "<summary>Shared worker constraints</summary>",
+    "",
+    "- Keep the retry loop synchronous.",
+    "",
+    "</details>",
+    "",
+    "## Verification Plan",
+    "",
+    "### Manual Verification",
+    "- Observe the retry logs.",
+    "",
+    "<details>",
+    "<summary>Automated test commands & seams</summary>",
+    "",
+    "- Seams: `tests/fetch.test.ts`",
+    "",
+    "### Automated Tests",
+    "- `npm run lint`",
+    "",
+    "</details>",
+    "",
+    "## Technical-Design Traceability",
+    "",
+    "<details>",
+    "<summary>Design traceability</summary>",
+    "",
+    "- Approved revision: none",
+    "",
+    "</details>",
+    "",
+    "## Review Findings & Resolutions",
+    "*No reviews conducted yet.*",
+    "",
+  ].join("\n");
+
+test("plan parser handles reordered sections, folded worker specs, manual verification above seams, and diagram summaries", () => {
+  const result = parsePlan(foldedPlan());
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(
+    result.warnings.map((item) => item.code),
+    []
+  );
+
+  const [first, second] = result.plan.tasks;
+
+  assert.deepEqual(first?.behaviour, ["Fetch stops after three attempts."]);
+  assert.deepEqual(first?.constraints, ["Keep the public API."]);
+  assert.deepEqual(first?.overlaps, [
+    { path: "src/shared.ts", reason: "T2 also names the cap there." },
+  ]);
+  assert.deepEqual(first?.paths, ["src/fetch.ts", "src/shared.ts"]);
+  assert.deepEqual(second?.constraints, ["Match the shipped cap."]);
+  assert.deepEqual(result.plan.warnings, []);
+
+  assert.deepEqual(result.plan.verification, {
+    automated: ["npm run lint"],
+    none: null,
+    manual: ["Observe the retry logs."],
+  });
+  assert.deepEqual(result.plan.seams, ["tests/fetch.test.ts"]);
+
+  assert.deepEqual(result.plan.keyDecisions, [
+    "Cap at three attempts (user).",
+    "Assume callers never retry themselves.",
+  ]);
+
+  assert.deepEqual(result.plan.traceability, { "Approved revision": "none" });
+
+  // Writers still receive the shared sections whole and each task slice verbatim.
+  const context = writerPlanContext(result.plan, "T1");
+
+  for (const kept of [
+    "## At a Glance",
+    "## Key Interfaces & Data",
+    "- Keep the retry loop synchronous.",
+    "| T1 | Cap fetch retries |",
+  ]) {
+    assert.ok(context.includes(kept), kept);
+  }
+
+  assert.ok(!context.includes("Observe the retry logs."));
+
+  // The previous order warns without blocking.
+  const legacy = foldedPlan()
+    .replace(
+      "## Key Decisions & Assumptions",
+      "## Open Questions & Assumptions"
+    )
+    .replace("## Background", "## Constraints\n- Late.\n\n## Background");
+
+  const legacyResult = parsePlan(legacy);
+  assert.ok(legacyResult.ok, JSON.stringify(legacyResult));
+  assert.ok(
+    legacyResult.warnings.some((item) => item.code === "section-order")
+  );
+
+  // Manual steps never absorb folded seams, and seams under Manual Verification are not declarations.
+  const misplaced = foldedPlan().replace(
+    "- Observe the retry logs.\n",
+    "- Observe the retry logs.\n- Seams: `tests/other.test.ts`\n"
+  );
+
+  const misplacedResult = parsePlan(misplaced);
+  assert.ok(misplacedResult.ok, JSON.stringify(misplacedResult));
+  assert.deepEqual(misplacedResult.plan.seams, ["tests/fetch.test.ts"]);
+
+  // Each mermaid block needs an adjacent summary.
+  const unsummarized = foldedPlan(GLANCE_DIAGRAM.slice(0, 4)).replace(
+    "- Fetch stops after three attempts.\n",
+    "- Fetch stops after three attempts.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
+  );
+
+  const lines = unsummarized.split("\n");
+  const unsummarizedResult = parsePlan(unsummarized);
+  assert.ok(unsummarizedResult.ok, JSON.stringify(unsummarizedResult));
+  assert.deepEqual(
+    unsummarizedResult.warnings.map(({ code, severity, line }) => [
+      code,
+      severity,
+      line,
+    ]),
+    [
+      ["diagram-missing-summary", "warning", lines.indexOf("```mermaid") + 1],
+      [
+        "diagram-missing-summary",
+        "warning",
+        lines.lastIndexOf("```mermaid") + 1,
+      ],
+    ]
+  );
 });

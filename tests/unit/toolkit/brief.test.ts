@@ -43,27 +43,29 @@ const PLAN = `# Scoped work
 Shared gated context 日本語.
 ## Background
 Private background detail.
-## Key Interfaces & Data
-Shared interface detail.
-## Constraints
-Shared constraint detail.
-## Open Questions & Assumptions
-Private open question.
-## Out of Scope
-Private out-of-scope detail.
 ## Task Map
 | ID | Title | Outcome | Prerequisites | Criteria |
 | --- | --- | --- | --- | --- |
 | T1 | First | First works | none | SC1 |
 | T2 | Second | Second works | T1 | SC2 |
+## Key Interfaces & Data
+Shared interface detail.
 ## Proposed Changes
 ### T1 — First
+<details>
+<summary>Worker spec & file changes</summary>
+
 - Constraints: Preserve the first invariant.
 #### [NEW] src/first.ts
 - Purpose: First implementation detail.
+</details>
 ### T2 — Second
 #### [NEW] src/second.ts
 - Purpose: Private second detail.
+## Key Decisions & Assumptions
+Private open question.
+## Out of Scope
+Private out-of-scope detail.
 ## Success Criteria
 - [SC1] First works
   - Changes: src/first.ts
@@ -75,6 +77,8 @@ Private out-of-scope detail.
   - Changes: src/second.ts
   - Check: \`node second-check\`
   - Evidence: check
+## Constraints
+Shared constraint detail.
 ## Verification Plan
 ### Automated Tests
 - \`node first-check\`
@@ -674,12 +678,12 @@ describe("writer brief", () => {
       "| T2 | Second | Second works | T1 | SC2 |\n| T3 | Third | Third works | none | SC3 |\n| T4 | Fourth | Fourth works | T2 | SC4 |"
     )
       .replace(
-        "## Success Criteria",
-        "### T3 — Third\n#### [NEW] src/third.ts\n- Purpose: Private third detail.\n### T4 — Fourth\n#### [NEW] src/fourth.ts\n- Purpose: Private fourth detail.\n## Success Criteria"
+        "## Key Decisions & Assumptions",
+        "### T3 — Third\n#### [NEW] src/third.ts\n- Purpose: Private third detail.\n### T4 — Fourth\n#### [NEW] src/fourth.ts\n- Purpose: Private fourth detail.\n## Key Decisions & Assumptions"
       )
       .replace(
-        "## Verification Plan",
-        "- [SC3] Third works\n  - Changes: src/third.ts\n  - Check: `node third-check`\n  - Evidence: check\n- [SC4] Fourth works\n  - Changes: src/fourth.ts\n  - Check: `node fourth-check`\n  - Evidence: check\n## Verification Plan"
+        "## Constraints",
+        "- [SC3] Third works\n  - Changes: src/third.ts\n  - Check: `node third-check`\n  - Evidence: check\n- [SC4] Fourth works\n  - Changes: src/fourth.ts\n  - Check: `node fourth-check`\n  - Evidence: check\n## Constraints"
       );
 
     const f = await fixture(false, source);
@@ -734,14 +738,14 @@ describe("writer brief", () => {
       "none | SC1 |",
       "none | SC1, SC3 |"
     ).replace(
-      "## Verification Plan",
+      "## Constraints",
       `- [SC3] Another check
   - Changes: src/first.ts
   - Tests: src/first.ts
   - Check: \`node second-check\`
   - RED: \`node second-red\`
   - Evidence: red
-## Verification Plan`
+## Constraints`
     );
 
     const f = await fixture(false, source);
@@ -2546,8 +2550,8 @@ test("worker renders with a valid config add no warning", async () => {
 
 test("task markdown and brief render preserve fenced heading blocks and file entries", async () => {
   const fencedHeadingPlan = PLAN.replace(
-    "### T1 — First\n- Constraints: Preserve the first invariant.",
-    "### T1 — First\n- Constraints: Preserve the first invariant.\n```markdown\n## Fenced Heading Two\n### Fenced Heading Three\n```"
+    "- Constraints: Preserve the first invariant.",
+    "- Constraints: Preserve the first invariant.\n```markdown\n## Fenced Heading Two\n### Fenced Heading Three\n```"
   );
 
   const parsed = parsePlan(fencedHeadingPlan);
@@ -2863,14 +2867,14 @@ const assignmentSpec = (count: number) =>
     ]).flat(),
     "## Non-goals",
     "- None.",
-    "## Constraints",
+    "## Open Questions",
     "- None.",
     "## Decisions",
     "### DEC-1 — Choice",
     "- Choice: yes.",
-    "## Discussion Record",
+    "## Constraints",
     "- None.",
-    "## Open Questions",
+    "## Discussion Record",
     "- None.",
     "",
   ].join("\n");
@@ -4615,7 +4619,8 @@ test("brief orchestrator derives every value from the design ledger, the bound d
     for (const fact of [
       "- Summary: Step I02",
       "- Paths: src/i02.ts",
-      "- Outcome: I02 outcome delivered",
+      "- Behaviour: I02 behaviour is implemented.",
+      "- Scope: src/i02.ts",
       "- Parallel safety: Safe",
       "- Note: Keep the parser pure",
     ]) {
@@ -4625,8 +4630,9 @@ test("brief orchestrator derives every value from the design ledger, the bound d
     // Other increments' details and notes, and the increment records that share the note key prefix, stay out.
     assert.doesNotMatch(
       facts,
-      /I03 outcome|Only the third increment|I01 outcome/u
+      /I03 behaviour|Only the third increment|I01 behaviour/u
     );
+    assert.doesNotMatch(facts, /- Outcome:|- Observable behavior:/u);
     assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
     assert.doesNotMatch(brief, /\]\(\.\.\//u);
   } finally {

@@ -29,11 +29,10 @@ const hasDefects = (
 const detail = (id: string) => `### ${id} Step
 - ${id} behaviour is implemented.
 <details>
+<summary>Increment contract</summary>
 
-- Outcome: ${id} outcome delivered
 - Scope: src/${id}.ts
 - Non-scope: other modules
-- Observable behavior: ${id} observable
 - Affected contracts: ${id} contract
 - Validation: node --test ${id}
 - Rollback boundary: revert ${id}
@@ -55,14 +54,14 @@ const DESIGN = `# Importer design
 REQ-1 strategy
 What.
 
+## Architecture & Boundaries
+How.
+
 ## Alternatives & Decisions
 Chosen.
 
 ## Risks, Security & Operations
 Risks.
-
-## Architecture & Boundaries
-How.
 
 ## Increment Dependency Graph
 | ID | Priority | Summary | Prerequisites | Paths |
@@ -98,8 +97,8 @@ const { design } = designResult;
 
 test("design increments parse behaviour bullets and warn on missing or file-count-only behaviour", () => {
   const source = DESIGN.replace(
-    "<details>\n\n- Outcome",
-    "<details>\n\n<summary>Hidden increment details</summary>\n\n- Outcome"
+    "<summary>Increment contract</summary>",
+    "<summary>Hidden increment details</summary>"
   );
 
   const result = parseDesign(source);
@@ -244,7 +243,7 @@ test("design: parses graph and details", () => {
     ]
   );
   assert.deepEqual(design.increments[1]?.paths, ["src/load.ts", "src/db.ts"]);
-  assert.equal(design.details["I02"]?.["Outcome"], "I02 outcome delivered");
+  assert.equal(design.details["I02"]?.["Scope"], "src/I02.ts");
 
   const quoted = parseDesign(
     DESIGN.replace("| src/parse.ts |", "| `src/parse.ts`, `src/util/` |")
@@ -322,12 +321,12 @@ test("design: governed text excludes the resolution section", () => {
 test("design-section-order: old order fails and new order passes", () => {
   const architecture = DESIGN.slice(
     DESIGN.indexOf("## Architecture & Boundaries"),
-    DESIGN.indexOf("## Increment Dependency Graph")
+    DESIGN.indexOf("## Alternatives & Decisions")
   );
 
   const oldOrder = DESIGN.replace(architecture, "").replace(
-    "## Alternatives & Decisions",
-    `${architecture}## Alternatives & Decisions`
+    "## Increment Dependency Graph",
+    `${architecture}## Increment Dependency Graph`
   );
 
   const result = parseDesign(oldOrder);
@@ -339,13 +338,13 @@ test("design-section-order: old order fails and new order passes", () => {
   const lines = oldOrder.split("\n");
   assert.deepEqual(
     defects.map((item) => item.line),
-    ["## Alternatives & Decisions", "## Risks, Security & Operations"].map(
+    ["## Architecture & Boundaries"].map(
       (heading) => lines.indexOf(heading) + 1
     )
   );
   assert.match(
     defects[0]?.message ?? "",
-    /Move "## Alternatives & Decisions" before "## Architecture & Boundaries"/u
+    /Move "## Architecture & Boundaries" before "## Risks, Security & Operations"/u
   );
   assert.ok(parseDesign(DESIGN).ok);
 });
@@ -405,24 +404,24 @@ test("designScopeGrew compares validation case-insensitively", () => {
   const before = {
     ...design,
     details: {
-      I01: { Outcome: "First behavior", validation: "npm test -- a" },
-      I02: { Outcome: "Second behavior" },
+      I01: { Scope: "src/a.ts", validation: "npm test -- a" },
+      I02: { Scope: "src/b.ts" },
     },
   };
 
   const sameCased = {
     ...design,
     details: {
-      I01: { Outcome: "First behavior", Validation: "npm test -- a" },
-      I02: { Outcome: "Second behavior" },
+      I01: { Scope: "src/a.ts", Validation: "npm test -- a" },
+      I02: { Scope: "src/b.ts" },
     },
   };
 
   const changedVal = {
     ...design,
     details: {
-      I01: { Outcome: "First behavior", Validation: "npm test -- a and b" },
-      I02: { Outcome: "Second behavior" },
+      I01: { Scope: "src/a.ts", Validation: "npm test -- a and b" },
+      I02: { Scope: "src/b.ts" },
     },
   };
 
@@ -432,7 +431,7 @@ test("designScopeGrew compares validation case-insensitively", () => {
 
 const layeredDesign = () =>
   DESIGN.replace(
-    /## Approach[\s\S]*?(?=## Alternatives)/u,
+    /## Approach[\s\S]*?(?=## Architecture)/u,
     "## Approach\nREQ-1 importer\n\n"
   );
 
@@ -460,7 +459,7 @@ const binding = {
   path: "importer.design.md",
   revision: hash,
   increment: "I01",
-  contract: { Outcome: "First behavior" },
+  contract: { "Rollback boundary": "Revert the first increment" },
   paths: ["src/a.ts"],
 };
 
@@ -505,7 +504,7 @@ const plan = (file: string) =>
     box: { Parent: `\`${binding.path}\` · I01` },
     traceability: {
       "Approved revision": hash,
-      "Increment ID and inherited contract": "I01 — First behavior",
+      "Increment ID and inherited contract": "I01 — Revert the first increment",
       "Prerequisite evidence": "None",
       "Acceptance mapping": "src/a.ts → first behavior",
     },
@@ -547,7 +546,7 @@ test("template traceability binds Parent path, revision, increment, contract and
     box: { Parent: `\`${binding.path}\` · I01` },
     traceability: {
       "Approved revision": hash,
-      "Increment ID and inherited contract": "I01 — First behavior",
+      "Increment ID and inherited contract": "I01 — Revert the first increment",
       "Prerequisite evidence": "None",
       "Acceptance mapping": "src/a.ts → first behavior",
     },
@@ -560,7 +559,7 @@ test("template traceability binds Parent path, revision, increment, contract and
     { ...binding, path: "other.design.md" },
     { ...binding, revision: `sha256:${"b".repeat(64)}` },
     { ...binding, increment: "I02" },
-    { ...binding, contract: { Outcome: "Other behavior" } },
+    { ...binding, contract: { "Rollback boundary": "Revert everything" } },
     { ...binding, paths: ["src/b.ts"] },
   ]) {
     const found = validateDesignTraceability(plan, other);
@@ -643,7 +642,7 @@ test("requirement references reject unknown requirements and report unsatisfied 
 });
 
 const approachDesign = (approach: string) =>
-  DESIGN.replace(/## Approach[\s\S]*?(?=## Alternatives)/u, `${approach}\n\n`);
+  DESIGN.replace(/## Approach[\s\S]*?(?=## Architecture)/u, `${approach}\n\n`);
 
 const APPROACH = [
   "## Approach",
@@ -735,5 +734,138 @@ test("a design omitting a governing requirement from Approach is unsatisfied", (
         "Requirement REQ-6 is not cited by ## Approach.",
       ],
     ]
+  );
+});
+
+test("design parser validates six-field increment contract, reordered sections, and diagram summaries", () => {
+  assert.ok(parseDesign(DESIGN).ok);
+  assert.deepEqual(designResult.warnings, []);
+
+  assert.deepEqual(Object.keys(defined(design.details["I01"])), [
+    "Scope",
+    "Non-scope",
+    "Affected contracts",
+    "Validation",
+    "Rollback boundary",
+    "Parallel safety",
+  ]);
+
+  // The folded labeled wrapper never leaks into visible behaviour.
+  assert.deepEqual(design.increments[0]?.behaviour, [
+    "I01 behaviour is implemented.",
+  ]);
+
+  for (const field of [
+    "Scope",
+    "Non-scope",
+    "Affected contracts",
+    "Validation",
+    "Rollback boundary",
+    "Parallel safety",
+  ]) {
+    const source = DESIGN.replace(new RegExp(`^- ${field}: .*\n`, "mu"), "");
+    const result = parseDesign(source);
+
+    assert.ok(hasDefects(result), field);
+    assert.deepEqual(
+      result.defects.map((item) => [item.code, item.severity]),
+      [["missing-increment-field", "defect"]],
+      field
+    );
+    assert.match(defined(result.defects[0]).message, new RegExp(field, "u"));
+  }
+
+  const architecture = DESIGN.slice(
+    DESIGN.indexOf("## Architecture & Boundaries"),
+    DESIGN.indexOf("## Alternatives & Decisions")
+  );
+
+  const legacy = DESIGN.replace(architecture, "").replace(
+    "## Increment Dependency Graph",
+    `${architecture}## Increment Dependency Graph`
+  );
+
+  assert.deepEqual(codes(legacy), ["section-order"]);
+
+  const glance =
+    "- Stage the importer.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
+
+  const unsummarized = DESIGN.replace("- Stage the importer.", glance);
+  const result = parseDesign(unsummarized);
+
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.warnings.map(({ code, severity, line }) => [code, severity, line]),
+    [
+      [
+        "diagram-missing-summary",
+        "warning",
+        unsummarized.split("\n").indexOf("```mermaid") + 1,
+      ],
+    ]
+  );
+
+  assert.deepEqual(
+    codes(
+      unsummarized.replace(
+        "  A --> B\n```",
+        "  A --> B\n```\nText summary: A leads to B."
+      )
+    ),
+    []
+  );
+});
+
+test("design traceability checks each visible increment behaviour bullet and the rollback contract", () => {
+  const traced = (inherited: string) =>
+    makePlan({
+      box: { Parent: `\`${binding.path}\` · I01` },
+      traceability: {
+        "Approved revision": hash,
+        "Increment ID and inherited contract": inherited,
+        "Prerequisite evidence": "None",
+        "Acceptance mapping": "src/a.ts → first behavior",
+      },
+      changes: [change("src/a.ts")],
+    });
+
+  const bound = {
+    ...binding,
+    behaviour: ["Files compare by content", "Delivery stays atomic"],
+    contract: { "Rollback boundary": "Revert the commit" },
+  };
+
+  assert.deepEqual(
+    validateDesignTraceability(
+      traced(
+        "I01 — Files compare by content; Delivery stays atomic. Rollback: Revert the commit"
+      ),
+      bound
+    ),
+    []
+  );
+
+  const drifted = validateDesignTraceability(
+    traced("I01 — Files compare by content. Rollback: Revert the commit"),
+    bound
+  );
+
+  assert.deepEqual(
+    drifted.map((item) => [item.code, item.severity, item.message]),
+    [
+      [
+        "design-traceability",
+        "defect",
+        "Inherited contract must cover Behaviour: Delivery stays atomic.",
+      ],
+    ]
+  );
+
+  assert.deepEqual(
+    validateDesignTraceability(
+      traced("I01 — Files compare by content; Delivery stays atomic."),
+      bound
+    ).map((item) => item.message),
+    ["Inherited contract must cover Rollback boundary: Revert the commit."]
   );
 });

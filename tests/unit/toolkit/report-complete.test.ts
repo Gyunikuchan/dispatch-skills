@@ -826,10 +826,7 @@ test("report complete statuses enforces user records and counts unique integrate
     );
     assert.match(
       walkthrough,
-      new RegExp(
-        `What:\\*\\* 2 of 4 tasks integrated; no changes to land; caller commit ${HEAD_A.slice(0, 12)} already holds the content of source ${HEAD_A.slice(0, 12)} in main`,
-        "u"
-      )
+      new RegExp(`Delivery:\\*\\* main · ${HEAD_A.slice(0, 12)}\\n`, "u")
     );
   } finally {
     f.cleanup();

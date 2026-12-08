@@ -1698,12 +1698,13 @@ test("usage line lists every accepted path-bytes form", async () => {
 // NOTE: The quality-bar principle clauses raise design, review, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the deltas (design +346 B, review, plan and implement +431 B each, beyond the 200 B reset allowance); verify and editable figures keep their values.
 // NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
 // NOTE: I03 (T8 prose) resets every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`: the Git-fault, review-settlement, task-setup, landing and zero-count cleanup text in `toolkit.md` and the `verbs/implement.md` steps 3, 5, 6 and 7 add 77 B to every verb reading and 100 B more to implement, and `verbs/implement.md` no longer links `toolkit.md#brief-render` because `worktree create --brief` renders the brief. Measured workload/editable: design 60,008/45,055 (59,931/44,978), review 38,452/25,419 (38,375/25,342), verify 23,106/21,511 (23,029/21,434), plan 68,441/48,659 (68,364/48,582), implement 73,535/54,968 (73,358/54,791).
+// NOTE: Canonical document UX lowers design, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the move of the visual-aid bar to the on-demand `artifact-readability.md` (quality-bar.md -1,396 B). The design figures now equal `BASELINE`; they sat 300 B and 200 B above it.
 const CONSOLIDATED_READING: Record<PathName, Figures> = {
   design: {
-    distinct: 60_300,
-    workload: 60_300,
-    editableDistinct: 45_300,
-    editableWorkload: 45_300,
+    distinct: 58_700,
+    workload: 58_700,
+    editableDistinct: 45_100,
+    editableWorkload: 45_100,
   },
   review: {
     distinct: 38_700,
@@ -1718,14 +1719,14 @@ const CONSOLIDATED_READING: Record<PathName, Figures> = {
     editableWorkload: 21_800,
   },
   plan: {
-    distinct: 68_700,
-    workload: 68_700,
+    distinct: 67_500,
+    workload: 67_500,
     editableDistinct: 48_900,
     editableWorkload: 48_900,
   },
   implement: {
-    distinct: 73_800,
-    workload: 73_800,
+    distinct: 72_500,
+    workload: 72_500,
     editableDistinct: 55_200,
     editableWorkload: 55_200,
   },

@@ -88,31 +88,15 @@
 
 - **spec** — Apply IEEE 29148 quality: requirements are unambiguous (one interpretation), consistent, verifiable, complete, feasible, and singular (one requirement per statement; identify non-singular requirements). Check completeness across behavior, interfaces and data, failure and recovery, quality requirements, assumptions, and dependencies. Flag misplaced architecture or execution detail while retaining imposed design constraints. An open question that could change scope, behavior, or risk blocks approval; never invent intent, and route a gap through the user gate.
 
-- Visuals, summaries, and callouts: flag a visual aid or At a Glance summary when it is stale, contradicts governed or collapsed `<details>` content, or is decorative or duplicates visible prose/tables/visuals; flag `> [!NOTE]` (for information the user must know) or `> [!IMPORTANT]` (only for a decision they must make, consistent with `Decide:`) when misused or wrapping machine fields.
+- Visuals, summaries, and callouts: flag a visual aid or At a Glance summary when it is stale, contradicts governed or collapsed `<details>` content, or is decorative or duplicates a visible view; allow several visuals that each add a distinct view; flag `> [!NOTE]` (for information the user must know) or `> [!IMPORTANT]` (only for a decision they must make, consistent with `Decide:`) when misused or wrapping machine fields.
 
 <!-- for: author -->
 
-- Artifact layout: Give each artifact one outcome summary: At a Glance **What** states it and **How it works** adds one method line (except walkthroughs). State each visible fact once; a summary must add a distinct view, not restate a later visible section. A visible summary may restate collapsed `<details>` detail. Keep task and increment behaviour visible before `<details>` (except walkthroughs); use the block for file changes and verbose detail. Use `> [!NOTE]` for information the user must know and `> [!IMPORTANT]` only for a decision they must make, consistent with `Decide:` when present. Keep machine fields outside callouts, prefer point form, and retain every required field. For walkthroughs, show one outcome per task instead; link plan **How it works**, visuals and behaviour.
+- Artifact layout: Order sections for a fresh reader: orientation, substance, judgment and risk, then worker or audit detail. Give each artifact one outcome summary: At a Glance **What** states it and **How it works** adds one method line (specs use **Outcome**, the visible result; walkthroughs omit it). State each visible fact once; a summary must add a distinct view, not restate a later visible section. A visible summary may restate collapsed detail. Keep task and increment behaviour visible before `<details>` (except walkthroughs); fold worker and audit bodies under bare `<details>` with a one-line `<summary>` label, tags on their own lines and blank lines around the body. Place `> [!NOTE]` (information the user must know) and `> [!IMPORTANT]` (only a decision they must make, consistent with `Decide:` when present) inside sections. Keep machine fields outside callouts, prefer point form, and retain every required field. For walkthroughs, show one outcome per task instead; link plan **How it works**, visuals and behaviour.
 
 <!-- for: author -->
 
-### Visual-aid bar
-
-A visual aid is a diagram, table, code, pseudo-code or data block. Include one when it explains content prose explains poorly, gives a skimmable map of three or more related items in long prose, or lets a reader grasp collapsed `<details>` detail, such as file changes, criteria or flow, without expanding it. Choose the smallest useful view that answers the reader’s question. Include relevant unchanged ownership, boundaries or flow; distinguish current context from proposed change with labels or diff notation, not color alone. Keep explanatory text adjacent. Match the content to its form:
-
-| Content                      | Form                          |
-| ---------------------------- | ----------------------------- |
-| Components and boundaries    | Architecture diagram          |
-| Ownership and call context   | Shallow tree or call tree     |
-| Runtime order                | Flow or sequence diagram      |
-| Lifecycle                    | State diagram                 |
-| Items with attributes        | Table                         |
-| Interfaces and data shapes   | Code or data block            |
-| Algorithm                    | Pseudo-code                   |
-| Behaviour change             | Before/after table or snippet |
-| Changed structure in context | Diff sketch                   |
-
-Reject decorative or stale visuals and visuals that duplicate visible prose, tables or other visuals. Restating content found only in collapsed `<details>` is not duplication, because human readers skip those blocks; a visual that disagrees with that content is stale. A repeated visual or required table needs to reveal new structure, such as parallel lanes or a critical path. Add no fixed count. Give each diagram a one-line text summary; tables and code/data blocks need none. Put orientation visuals in At a Glance and section visuals beside their prose. For worked examples, see [artifact readability](../artifact-readability.md).
+- Visuals: any artifact may hold zero, one or several visuals, each adding a distinct view for a fresh reader; reject decorative, stale or duplicate ones. Give every Mermaid diagram a `Text summary:` line. Before authoring a visual, read the [visual-aid guide](../artifact-readability.md).
 
 ## code
 

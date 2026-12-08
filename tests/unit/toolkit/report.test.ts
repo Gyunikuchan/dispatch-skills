@@ -241,7 +241,12 @@ test("report render writes every missing criterion without Git and rewrites the 
 
     assert.match(initial, /### Missing/u);
     assert.match(initial, /## Behaviour Changes\n\n### T1 — Task 1/u);
-    assert.match(initial, /<details>\n\nNone\.\n\n<\/details>/u);
+    assert.match(
+      initial,
+      /<details>\n<summary>Changed files \(0\)<\/summary>\n\nNone\.\n\n<\/details>/u
+    );
+    assert.doesNotMatch(initial, /## Visuals|\*\*What:\*\*/u);
+    assert.match(initial, /- \*\*Delivery:\*\* not delivered\n/u);
     assert.equal(f.lines.length, 1);
     fs.writeFileSync(walkthrough, "stale");
     const second = await invoke(f, "report", "render");
@@ -944,9 +949,10 @@ test("a landed delivery renders its caller commit from source with its retained 
       "utf-8"
     );
 
+    assert.match(text, /\n- \*\*Delivery:\*\* main · dddddddddddd\n/u);
     assert.match(
       text,
-      /landed as caller commit dddddddddddd from source aaaaaaaaaaaa in main; ref refs\/dispatch\/[^\s/]+\/delivered-source/u
+      /- Integration: source a{40} · commit d{40} · branch main · ref refs\/dispatch\/[^\s/]+\/delivered-source/u
     );
     assert.doesNotMatch(text, /delivered [0-9a-f]{12} to main/u);
   } finally {
@@ -1431,7 +1437,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
 
     const visuals = text.slice(
       text.indexOf("## Visuals"),
-      text.indexOf("## Review Focus")
+      text.indexOf("## Behaviour Changes")
     );
 
     assert.match(visuals, /\[design visuals\]\(/u);
@@ -2244,14 +2250,14 @@ const specSource = (count: number) =>
     ]).flat(),
     "## Non-goals",
     "- None.",
-    "## Constraints",
+    "## Open Questions",
     "- None.",
     "## Decisions",
     "### DEC-1 — Choice",
     "- Choice: yes.",
-    "## Discussion Record",
+    "## Constraints",
     "- None.",
-    "## Open Questions",
+    "## Discussion Record",
     "- None.",
     "",
   ].join("\n");

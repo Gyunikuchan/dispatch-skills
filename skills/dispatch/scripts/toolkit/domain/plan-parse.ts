@@ -6,6 +6,7 @@ import {
   findPlaceholders,
   lint,
   lintLongParagraphs,
+  lintMermaidSummaries,
   lintSectionOrder,
   lintSummaryBox,
   LONG_PARAGRAPH_WORDS,
@@ -61,17 +62,16 @@ const CHANGE_ACTIONS: readonly ChangeAction[] = [
 const PLAN_SECTION_ORDER = [
   "## At a Glance",
   "## Background",
-  "## Key Interfaces & Data",
-  "## Key Decisions & Context",
-  "## Constraints",
-  "## Open Questions & Assumptions",
-  "## Out of Scope",
   TASK_MAP_HEADING,
-  "## Technical-Design Traceability",
+  "## Key Interfaces & Data",
   "## Proposed Changes",
-  "## Success Criteria",
-  "## Verification Plan",
+  "## Key Decisions & Assumptions",
+  "## Out of Scope",
   "## Rollback & Blast Radius",
+  "## Success Criteria",
+  "## Constraints",
+  "## Verification Plan",
+  "## Technical-Design Traceability",
   RESOLUTION_HEADING,
 ] as const;
 
@@ -207,7 +207,10 @@ export const parsePlan = (
     );
   }
 
-  out.push(...lintSectionOrder(lines, PLAN_SECTION_ORDER));
+  out.push(
+    ...lintSectionOrder(lines, PLAN_SECTION_ORDER),
+    ...lintMermaidSummaries(lines)
+  );
 
   for (const entry of lines) {
     if (PROSE_PLACEHOLDER.test(entry.text.replaceAll(/`[^`]*`/gu, ""))) {
@@ -245,7 +248,7 @@ export const parsePlan = (
     title: documentTitle(source),
     box: boxValues(source),
     glance: parseGlance(lines),
-    keyDecisions: bullets(lines, "## Key Decisions & Context"),
+    keyDecisions: bullets(lines, "## Key Decisions & Assumptions"),
     criteria: criteria.map(
       ({
         id,
@@ -323,7 +326,7 @@ export const parsePlan = (
   };
 };
 
-// NOTE: Background, Key Decisions & Context, Open Questions and Out of Scope stay out: they hold rationale for planners, not rules for writers.
+// NOTE: Background, Key Decisions & Assumptions and Out of Scope stay out: they hold rationale for planners, not rules for writers.
 const SHARED_CONTEXT_HEADINGS = [
   "## At a Glance",
   "## Key Interfaces & Data",
@@ -1155,22 +1158,22 @@ const readConstraint = (
   return true;
 };
 
-/** Task headers accept visible behaviour and owned constraint/overlap fields; Task Map fields stay outside the header. */
+/** Task headers accept owned constraint/overlap fields folded or not; visible behaviour, tables and summaries stay before `<details>`, and Task Map fields stay outside the header. */
 const readTaskHeader = (
   task: DraftTask,
   entry: StructuralLine,
   out: LintDefect[],
   beforeDetails: boolean
 ) => {
-  if (!beforeDetails || entry.fenced || isDetailWrapper(entry.text)) {
+  if (entry.fenced || isDetailWrapper(entry.text)) {
     return;
   }
 
-  if (readOverlap(task, entry, out)) {
+  if (readOverlap(task, entry, out) || readConstraint(task, entry, out)) {
     return;
   }
 
-  if (readConstraint(task, entry, out)) {
+  if (!beforeDetails) {
     return;
   }
 
@@ -1365,11 +1368,14 @@ const parseVerification = (
     return empty;
   }
 
-  const subsection = (from: number) => {
+  // `foldEnds`: a `<details>` wrapper closes the visible steps, so folded commands and seams stay out of them.
+  const subsection = (from: number, foldEnds = false) => {
     let { end } = range;
 
     for (let index = from + 1; index < end; index += 1) {
-      if (/^#{2,3}\s+/u.test(lines[index]?.text ?? "")) {
+      const text = lines[index]?.text ?? "";
+
+      if (/^#{2,3}\s+/u.test(text) || (foldEnds && isDetailWrapper(text))) {
         end = index;
         break;
       }
@@ -1438,7 +1444,7 @@ const parseVerification = (
   const manual =
     manualIndex === -1
       ? []
-      : subsection(manualIndex).flatMap(
+      : subsection(manualIndex, true).flatMap(
           ({ text }) => /^[-*+]\s+(?<cap1>.+)$/u.exec(text)?.[1]?.trim() ?? []
         );
 
@@ -1977,7 +1983,7 @@ const lintPlanIdNames = (
   }
 };
 
-/** `- Seams: <entry>[, <entry>...]` bullets directly under Verification Plan, before its first subsection. */
+/** `- Seams: <entry>[, <entry>...]` bullets under Verification Plan outside `### Manual Verification` (its visible steps end at `<details>`), up to the next other subsection. */
 const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
   const [range] = sectionRanges(lines, "## Verification Plan");
 
@@ -1986,16 +1992,23 @@ const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
   }
 
   const declarations: { value: string }[] = [];
+  let inManual = false;
 
   for (const { text } of lines.slice(range.start + 1, range.end)) {
     if (/^###\s/u.test(text)) {
-      break;
-    }
+      if (text.trimEnd() !== "### Manual Verification") {
+        break;
+      }
 
-    const value = /^[-*+]\s+Seams:\s*(?<cap1>.*?)\s*$/iu.exec(text)?.[1];
+      inManual = true;
+    } else if (isDetailWrapper(text)) {
+      inManual = false;
+    } else if (!inManual) {
+      const value = /^[-*+]\s+Seams:\s*(?<cap1>.*?)\s*$/iu.exec(text)?.[1];
 
-    if (value !== undefined) {
-      declarations.push({ value });
+      if (value !== undefined) {
+        declarations.push({ value });
+      }
     }
   }
 

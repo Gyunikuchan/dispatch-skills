@@ -1373,7 +1373,7 @@ test("review prompts attach the pinned design increment and omit it when the pla
   const bound = await designContextOf(true, true);
   assert.match(bound, /### Approved technical-design context/u);
   assert.match(bound, /Increment I01 of `strategy\.design\.md`/u);
-  assert.match(bound, /- Outcome: Captured work is recoverable\./u);
+  assert.match(bound, /- Behaviour: I01 keeps work recoverable\./u);
 
   // The plan's own pin locates the design when the ledger binds none.
   assert.match(

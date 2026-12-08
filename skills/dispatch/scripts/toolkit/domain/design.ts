@@ -11,6 +11,7 @@ import {
   isFillerNote,
   lintLongParagraphs,
   LONG_PARAGRAPH_WORDS,
+  lintMermaidSummaries,
   lintSectionOrder,
   lintSummaryBox,
   RESOLUTION_HEADING,
@@ -31,6 +32,7 @@ const NOTICE_CODES: ReadonlySet<LintDefect["code"]> = new Set([
   "leftover-placeholder",
   "long-paragraph",
   "filler-note",
+  "diagram-missing-summary",
 ]);
 
 const severityOf = (code: LintDefect["code"]) =>
@@ -49,15 +51,15 @@ const BOX_LABELS = ["Parent", "Decide", "Risk", "Increments"];
 const REQUIRED_SECTIONS = [
   "At a Glance",
   "Approach",
+  "Architecture & Boundaries",
   "Alternatives & Decisions",
   "Risks, Security & Operations",
-  "Architecture & Boundaries",
   "Increment Dependency Graph",
   "Increment Details",
   "Final Integration",
 ];
 
-/** Design section order after the title and summary box: intent before architecture and increment detail. */
+/** Design section order after the title and summary box: approach and architecture before decisions, risks and increment detail. */
 const DESIGN_SECTION_ORDER = [
   "## At a Glance",
   ...REQUIRED_SECTIONS.flatMap((heading) =>
@@ -66,11 +68,10 @@ const DESIGN_SECTION_ORDER = [
   RESOLUTION_HEADING,
 ] as const;
 
+// NOTE: visible behaviour bullets above `<details>` are the single home for an increment's outcome and observable behaviour.
 const INCREMENT_FIELDS = [
-  "Outcome",
   "Scope",
   "Non-scope",
-  "Observable behavior",
   "Affected contracts",
   "Validation",
   "Rollback boundary",
@@ -558,7 +559,10 @@ export const parseDesign = (
     }
   }
 
-  defects.push(...lintSectionOrder(lines, DESIGN_SECTION_ORDER));
+  defects.push(
+    ...lintSectionOrder(lines, DESIGN_SECTION_ORDER),
+    ...lintMermaidSummaries(lines)
+  );
 
   for (const { line, words } of lintLongParagraphs(lines)) {
     defects.push(

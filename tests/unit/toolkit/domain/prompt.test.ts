@@ -2299,8 +2299,28 @@ test("design context lists the pinned increment's contract and is empty without 
 
   assert.match(section, /### Approved technical-design context/u);
   assert.match(section, /Increment I01 of `strategy\.design\.md`/u);
-  assert.match(section, /- Outcome: Captured work is recoverable\./u);
+  assert.match(section, /- Behaviour: I01 keeps work recoverable\.\n/u);
+  assert.match(section, /- Validation: node --test\n/u);
   assert.match(section, /- Rollback boundary: Revert the commit/u);
+  assert.doesNotMatch(section, /- Outcome:|Observable behavior/u);
+
+  // Several visible bullets join into one Behaviour row.
+  const several = designContextSection(
+    PINNED_PLAN,
+    (relativePath) =>
+      relativePath === "strategy.design.md"
+        ? designSource().replace(
+            "- I01 keeps work recoverable.\n",
+            "- I01 keeps work recoverable.\n- Restarts resume it.\n"
+          )
+        : null,
+    undefined
+  );
+
+  assert.match(
+    several,
+    /- Behaviour: I01 keeps work recoverable\. Restarts resume it\.\n/u
+  );
 
   // The ledger-bound design wins over the path the plan pins.
   const bound = designContextSection(

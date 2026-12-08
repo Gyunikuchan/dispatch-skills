@@ -266,26 +266,31 @@ const specRequirementIds = (governing: Governing, found: Findings) => {
   return null;
 };
 
-/** Rebuilds the plan binding from the governing design; `contract` is the increment's inherited Outcome and Rollback boundary. */
+const plain = (value: string) => value.replaceAll("`", "").trim();
+
+/** Rebuilds the plan binding from the governing design; `behaviour` holds the increment's visible bullets and `contract` its Rollback boundary. */
 const designBinding = (
   designPath: string,
   designSource: string,
   design: ParsedDesign,
   increment: string
-): DesignBinding => ({
-  path: designPath,
-  revision: artifactHash("design", designSource),
-  increment,
-  contract: Object.fromEntries(
-    ["Outcome", "Rollback boundary"].flatMap((field) => {
-      const value = detailField(design.details[increment], field)
-        .replaceAll("`", "")
-        .trim();
+): DesignBinding => {
+  const rollback = plain(
+    detailField(design.details[increment], "Rollback boundary")
+  );
 
-      return value === "" ? [] : [[field, value]];
-    })
-  ),
-});
+  return {
+    path: designPath,
+    revision: artifactHash("design", designSource),
+    increment,
+    behaviour: (
+      design.increments.find((row) => row.id === increment)?.behaviour ?? []
+    )
+      .map(plain)
+      .filter(Boolean),
+    contract: rollback === "" ? {} : { "Rollback boundary": rollback },
+  };
+};
 
 /** Checks an increment plan against the REQs its governing design scopes to it and the design's inherited contract. */
 const incrementPlanFindings = (

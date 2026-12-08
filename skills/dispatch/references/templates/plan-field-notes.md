@@ -4,9 +4,13 @@ Notes that explain a lint code. Read when that lint code is reported.
 
 - At a Glance: a table repeating Task Map IDs triggers `glance-restates-task-map`; link `## Task Map` instead.
 
-- Keep the template section order: At a Glance first, then shared context and decisions, then task outcomes and execution detail. A present section out of order is a `section-order` warning; absent optional sections are ignored. Keep interfaces, ownership, prerequisites, failure behavior, compatibility, exact commands and criterion-to-check traceability. Use no fixed word limit or second human plan.
+- Keep the template section order: At a Glance, Background, Task Map and Key Interfaces & Data, then Proposed Changes, decisions and risk, Success Criteria, and last Constraints, Verification Plan and traceability. A present section out of order is a `section-order` warning; absent optional sections are ignored. Keep interfaces, ownership, prerequisites, failure behavior, compatibility, exact commands and criterion-to-check traceability. Use no fixed word limit or second human plan.
 
-- Task behaviour: put one or more observable bullets after `Constraints:` and `Overlap:` and before `<details>`. The `task-behaviour` warning reports missing bullets and bullets containing only a file count or placeholder; place useful section visuals after the bullets under the visual-aid bar.
+- Task behaviour: put one or more observable bullets first in the task, before its optional visual and the `Worker spec & file changes` block that holds `Constraints:` and `Overlap:`. The `task-behaviour` warning reports missing bullets and bullets containing only a file count or placeholder; place useful section visuals after the bullets under the [visual-aid guide](../artifact-readability.md).
+
+- Diagram summary: a `mermaid` block whose next non-blank line is not `Text summary: <text>` is a `diagram-missing-summary` warning.
+
+- Traceability: with a design-bound plan, `Increment ID and inherited contract` must contain each visible increment behaviour bullet and the `Rollback boundary` text verbatim, backticks ignored; a missing one is a `design-traceability` defect.
 
 - Check: list only this criterion's tests. Select by literal behavior title with the project runner's filter (e.g. `npx jest tests/a.test.ts -t "<title>"`, `pytest tests/test_a.py -k "<name>"`) and fail on zero selected tests; red never runs the aggregate suite. A title-filtered Check does not cover its file; also run each filtered file unfiltered in another Check or under Automated Tests. A Check that names test-like paths but none of the criterion's runnable Tests is a `criterion-check-tests` warning; aggregate Checks such as `npm test` are exempt. A broad or slow required gate belongs in a criterion Check command. A Check command or test file name that contains a criterion or finding ID is a `plan-id-in-test-name` warning.
 

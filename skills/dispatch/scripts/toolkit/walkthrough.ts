@@ -307,6 +307,16 @@ const claimTable = (rows: readonly ClaimRow[]) => [
 // Worst grade first, so failures and owed proof lead the count line.
 const GRADE_ORDER = GRADES.toReversed();
 
+// A native fold; blank lines around the body keep its Markdown rendering.
+const fold = (summary: string, body: readonly string[], open = false) => [
+  open ? "<details open>" : "<details>",
+  `<summary>${summary}</summary>`,
+  "",
+  ...body,
+  "",
+  "</details>",
+];
+
 // The count line stays visible; the table folds unless a failure or an embedded screenshot needs eyes.
 const claimBlock = (rows: readonly ClaimRow[]) => {
   const counts = GRADE_ORDER.flatMap((grade) => {
@@ -322,12 +332,7 @@ const claimBlock = (rows: readonly ClaimRow[]) => {
   return [
     `- **Grades:** ${counts.join(" · ")}`,
     "",
-    open ? "<details open>" : "<details>",
-    `<summary>Claims (${rows.length})</summary>`,
-    "",
-    ...claimTable(rows),
-    "",
-    "</details>",
+    ...fold(`Claims (${rows.length})`, claimTable(rows), open),
   ];
 };
 
@@ -346,84 +351,104 @@ const fixState = (fix: ProofView["fixes"][number]) => {
     : "unaddressed";
 };
 
-/** The section body of one proof view; the walkthrough and the summary file share it. */
-const proofSection = (proof: ProofView) => [
-  `- **Outcome:** ${plain(proof.outcome)} (cycle ${proof.cycle})`,
-  `- **HEAD:** ${proofCode(proof.head)}${proof.dirty === true ? " plus uncommitted changes" : ""}`,
-  `- **Reason:** ${plain(proof.reason)}`,
-  ...(proof.spec
-    ? [
-        `- **Spec:** ${proofCode(proof.spec.path)}${proof.spec.hash === undefined ? "" : ` · ${hashPrefix(proof.spec.hash)}`}`,
-      ]
-    : []),
-  ...(proof.report === undefined
-    ? []
-    : [`- **Report:** ${link(proof.report, proof.report)}`]),
-  ...bulletList(
-    "Reports",
-    proof.reports.map((report) => link(report, report))
-  ),
-  ...bulletList(
-    "Re-check open",
-    proof.rechecks.map(
-      ({ cycle, head, reason }) =>
-        `cycle ${cycle} at ${proofCode(head)}: ${plain(reason)}`
-    )
-  ),
-  ...(proof.cycles.length
-    ? [
-        "- **Cycles:**",
-        ...proof.cycles.map(
-          ({ cycle, span, verifiers, briefs }) =>
-            `  - cycle ${cycle}: ${typeof span === "string" ? span : formatDuration(span.ms)} · verifiers returned ${verifiers} · briefs rendered ${briefs}`
-        ),
-      ]
-    : []),
-  "",
-  ...(proof.rows.length ? claimBlock(proof.rows) : ["No claim rows recorded."]),
-  "",
-  ...(proof.limits.length
-    ? bulletList(
-        "Limits",
-        proof.limits.map(
-          (limit) => `cycle ${limit.cycle}: ${plain(limit.text)}`
-        )
+/**
+ * The section body of one proof view; the walkthrough and the summary file share it.
+ * `foldMetadata` folds the raw record fields (HEAD, Spec, reports, Cycles); the summary file keeps them inline.
+ */
+const proofSection = (
+  proof: ProofView,
+  { foldMetadata = false }: { foldMetadata?: boolean } = {}
+) => {
+  const folded: string[] = [];
+
+  const meta = (lines: string[]) =>
+    foldMetadata ? (folded.push(...lines), []) : lines;
+
+  return [
+    `- **Outcome:** ${plain(proof.outcome)} (cycle ${proof.cycle})`,
+    ...meta([
+      `- **HEAD:** ${proofCode(proof.head)}${proof.dirty === true ? " plus uncommitted changes" : ""}`,
+    ]),
+    `- **Reason:** ${plain(proof.reason)}`,
+    ...meta([
+      ...(proof.spec
+        ? [
+            `- **Spec:** ${proofCode(proof.spec.path)}${proof.spec.hash === undefined ? "" : ` · ${hashPrefix(proof.spec.hash)}`}`,
+          ]
+        : []),
+      ...(proof.report === undefined
+        ? []
+        : [`- **Report:** ${link(proof.report, proof.report)}`]),
+      ...bulletList(
+        "Reports",
+        proof.reports.map((report) => link(report, report))
+      ),
+    ]),
+    ...bulletList(
+      "Re-check open",
+      proof.rechecks.map(
+        ({ cycle, head, reason }) =>
+          `cycle ${cycle} at ${proofCode(head)}: ${plain(reason)}`
       )
-    : ["- **Limits:** none"]),
-  ...bulletList(
-    "Concerns",
-    proof.concerns.map(
-      (concern) =>
-        `${plain(concern.id)} (cycle ${concern.cycle}): ${plain(concern.questions)}. Evidence: ${plain(concern.evidence)}. Alternative: ${plain(concern.alternative)}. Disposition: ${
-          concern.disposition
-            ? `${plain(concern.disposition.ruling)} — ${plain(concern.disposition.rationale)}`
-            : "none"
-        }`
-    )
-  ),
-  ...bulletList("Warnings", proof.warnings.map(plain)),
-  ...bulletList(
-    "Later no-op records",
-    proof.laterNoOps.map(
-      (record) => `cycle ${record.cycle}: ${plain(record.reason)}`
-    )
-  ),
-  ...proof.fixes.map(
-    (fix) =>
-      `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)} — ${fixState(fix)}`
-  ),
-  ...(proof.artifacts.length
-    ? [
-        "",
-        "<details>",
-        `<summary>Artifacts (${proof.artifacts.length})</summary>`,
-        "",
-        ...proof.artifacts.map((artifact) => `- ${link(artifact, artifact)}`),
-        "",
-        "</details>",
-      ]
-    : []),
-];
+    ),
+    ...meta(
+      proof.cycles.length
+        ? [
+            "- **Cycles:**",
+            ...proof.cycles.map(
+              ({ cycle, span, verifiers, briefs }) =>
+                `  - cycle ${cycle}: ${typeof span === "string" ? span : formatDuration(span.ms)} · verifiers returned ${verifiers} · briefs rendered ${briefs}`
+            ),
+          ]
+        : []
+    ),
+    ...(folded.length ? ["", ...fold("Run metadata", folded)] : []),
+    "",
+    ...(proof.rows.length
+      ? claimBlock(proof.rows)
+      : ["No claim rows recorded."]),
+    "",
+    ...(proof.limits.length
+      ? bulletList(
+          "Limits",
+          proof.limits.map(
+            (limit) => `cycle ${limit.cycle}: ${plain(limit.text)}`
+          )
+        )
+      : ["- **Limits:** none"]),
+    ...bulletList(
+      "Concerns",
+      proof.concerns.map(
+        (concern) =>
+          `${plain(concern.id)} (cycle ${concern.cycle}): ${plain(concern.questions)}. Evidence: ${plain(concern.evidence)}. Alternative: ${plain(concern.alternative)}. Disposition: ${
+            concern.disposition
+              ? `${plain(concern.disposition.ruling)} — ${plain(concern.disposition.rationale)}`
+              : "none"
+          }`
+      )
+    ),
+    ...bulletList("Warnings", proof.warnings.map(plain)),
+    ...bulletList(
+      "Later no-op records",
+      proof.laterNoOps.map(
+        (record) => `cycle ${record.cycle}: ${plain(record.reason)}`
+      )
+    ),
+    ...proof.fixes.map(
+      (fix) =>
+        `- Fix ${proofCode(fix.commit)}: ${plain(fix.reason)} — ${fixState(fix)}`
+    ),
+    ...(proof.artifacts.length
+      ? [
+          "",
+          ...fold(
+            `Artifacts (${proof.artifacts.length})`,
+            proof.artifacts.map((artifact) => `- ${link(artifact, artifact)}`)
+          ),
+        ]
+      : []),
+  ];
+};
 
 /** The standalone file for records of another tree. */
 export const renderVerificationSummary = (proof: ProofView) =>
@@ -676,21 +701,13 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   const deferredFollowUps =
     view.deferredRulings.length + view.deferredEscalations.length;
 
-  let integration: string;
+  let delivery = "not delivered";
 
-  if (view.delivered === null) {
-    integration = "not delivered";
-  } else if (view.delivered.source === null) {
-    integration = `${view.delivered.integrated} of ${view.delivered.total} tasks integrated; not delivered`;
-  } else {
-    const landed = view.delivered.noop
-      ? `no changes to land; caller commit ${line(view.delivered.commit).slice(0, 12)} already holds the content of source ${line(view.delivered.source).slice(0, 12)}`
-      : `landed as caller commit ${line(view.delivered.commit).slice(0, 12)} from source ${line(view.delivered.source).slice(0, 12)}`;
-
-    integration = `${view.delivered.integrated} of ${view.delivered.total} tasks integrated; ${landed} in ${line(view.delivered.branch)}; ref ${line(view.delivered.ref)}`;
+  if (view.delivered?.source === null) {
+    delivery = `not delivered (${view.delivered.integrated}/${view.delivered.total} tasks integrated)`;
+  } else if (view.delivered) {
+    delivery = `${line(view.delivered.branch)} · ${line(view.delivered.commit).slice(0, 12)}`;
   }
-
-  const delivered = line(view.glance?.what) || integration;
 
   const exceptionCount = statuses.filter(
     (row) => row.state !== "verified" && row.state !== "inspected"
@@ -708,7 +725,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
       ? view.focus.visual
       : "";
 
-  let plannedVisual: string;
+  let plannedVisual = "";
 
   if (view.glance?.visuals !== undefined && view.glance?.visuals !== "") {
     plannedVisual = `See [plan visuals](${planHref}#at-a-glance).`;
@@ -719,8 +736,6 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     view.designPath !== ""
   ) {
     plannedVisual = `See [design visuals](${href(view.designPath)}#at-a-glance).`;
-  } else {
-    plannedVisual = "None.";
   }
 
   const out = [
@@ -728,25 +743,29 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     "",
     "## At a Glance",
     "",
-    `- **What:** ${delivered}`,
+    ...(line(view.glance?.what)
+      ? [`- **What:** ${line(view.glance?.what)}`]
+      : []),
+    `- **Delivery:** ${delivery}`,
     `- **Artifacts:** [spec](${href(view.specPath)}) · [plan](${planHref})${view.designPath !== undefined && view.designPath !== "" ? ` · [design](${href(view.designPath)})` : ""}`,
     `- **Summary:** ${satisfied}/${criteria.length} criteria satisfied · ${view.changes.length} files changed · ${openReviews} open findings · ${deferredFollowUps} deferred follow-ups`,
     "",
-    "<details>",
-    "<summary>Detailed counts</summary>",
-    "",
-    `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${view.edits.length} recorded edits; ${view.unplannedPaths.length} unplanned paths; ${view.openEscalations.length} open escalations; ${view.deferredRulings.length} deferred rulings; ${view.deferredEscalations.length} deferred escalations; ${view.reviewRows.length} findings (${openReviews} open)`,
-    "",
-    "</details>",
-    "",
-    "## Visuals",
-    "",
-    ...(replacement ? markdownLines(replacement) : [plannedVisual]),
+    ...fold("Detailed counts", [
+      `- **Counts:** ${satisfied}/${criteria.length} criteria (verified ${verified}${inspected > 0 ? ` · inspected ${inspected}` : ""} · manual ${manual} · waived ${waived} · missing ${missing}); ${changeSummary}; ${view.edits.length} recorded edits; ${view.unplannedPaths.length} unplanned paths; ${view.openEscalations.length} open escalations; ${view.deferredRulings.length} deferred rulings; ${view.deferredEscalations.length} deferred escalations; ${view.reviewRows.length} findings (${openReviews} open)`,
+    ]),
     "",
     "## Review Focus",
     "",
     ...reviewFocus(view),
     "",
+    ...(replacement !== "" || plannedVisual !== ""
+      ? [
+          "## Visuals",
+          "",
+          ...(replacement ? markdownLines(replacement) : [plannedVisual]),
+          "",
+        ]
+      : []),
     "## Behaviour Changes",
     "",
   ];
@@ -765,6 +784,14 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   const changeLine = (change: WalkthroughView["changes"][number]) =>
     `- ${code(change.path)} · ${actionLabel[change.action]}`;
 
+  const changesFold = (changes: typeof view.changes) => [
+    ...fold(
+      `Changed files (${changes.length})`,
+      changes.length ? changes.map(changeLine) : ["None."]
+    ),
+    "",
+  ];
+
   if (!tasks.length && !view.changes.length) {
     out.push("None.", "");
   }
@@ -780,19 +807,11 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     out.push(
       `- ${line(task.outcome)} ([plan task](${planHref}#${fragment}))`,
       "",
-      "<details>",
-      ""
-    );
-
-    const taskChanges = view.changes.filter((change) =>
-      change.owners.some((owner) => owner.id === task.id)
-    );
-
-    out.push(
-      ...(taskChanges.length ? taskChanges.map(changeLine) : ["None."]),
-      "",
-      "</details>",
-      ""
+      ...changesFold(
+        view.changes.filter((change) =>
+          change.owners.some((owner) => owner.id === task.id)
+        )
+      )
     );
   }
 
@@ -808,12 +827,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
       "",
       "- No planned task owns these changed paths.",
       "",
-      "<details>",
-      "",
-      ...unplannedChanges.map(changeLine),
-      "",
-      "</details>",
-      ""
+      ...changesFold(unplannedChanges)
     );
   }
 
@@ -849,7 +863,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
     "## Runtime Proof",
     "",
     ...(view.runtimeProof
-      ? proofSection(view.runtimeProof)
+      ? proofSection(view.runtimeProof, { foldMetadata: true })
       : ["Not recorded."]),
     ""
   );
@@ -901,15 +915,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   }
 
   if (deviations.length) {
-    out.push(
-      "<details>",
-      `<summary>Deviations (${deviations.length})</summary>`,
-      "",
-      ...deviations,
-      "",
-      "</details>",
-      ""
-    );
+    out.push(...fold(`Deviations (${deviations.length})`, deviations), "");
   }
 
   if (!deviations.length && !followUps.length) {
@@ -933,15 +939,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   );
 
   if (findingCount) {
-    out.push(
-      "<details>",
-      `<summary>Findings table (${findingCount})</summary>`,
-      "",
-      findings,
-      "",
-      "</details>",
-      ""
-    );
+    out.push(...fold(`Findings table (${findingCount})`, [findings]), "");
   } else {
     out.push(findings, "");
   }

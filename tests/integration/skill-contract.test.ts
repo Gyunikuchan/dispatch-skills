@@ -642,6 +642,7 @@ test("plan field notes document each plan lint code", () => {
     "duplicate-change-path",
     "criterion-task-changes",
     "criterion-check-tests",
+    "diagram-missing-summary",
   ]) {
     assert.ok(fieldNotes.includes(code), code);
   }

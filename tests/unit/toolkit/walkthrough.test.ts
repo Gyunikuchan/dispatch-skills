@@ -71,6 +71,9 @@ const section = (rendered: string, heading: string, nextHeading?: string) => {
   return rendered.slice(start, end);
 };
 
+const headings = (text: string) =>
+  [...text.matchAll(/^## .+$/gmu)].map((match) => match[0]);
+
 test("walkthrough follows reviewer order and states counts once", () => {
   const rendered = renderWalkthrough(
     view({
@@ -92,21 +95,17 @@ test("walkthrough follows reviewer order and states counts once", () => {
     })
   );
 
-  assert.deepEqual(
-    [...rendered.matchAll(/^## .+$/gmu)].map((match) => match[0]),
-    [
-      "## At a Glance",
-      "## Visuals",
-      "## Review Focus",
-      "## Behaviour Changes",
-      "## Verification",
-      "## Runtime Proof",
-      "## Deviations & Follow-ups",
-      "## Review Findings & Resolutions",
-      "## Appendix",
-    ]
-  );
-  const glance = section(rendered, "## At a Glance", "## Visuals");
+  assert.deepEqual(headings(rendered), [
+    "## At a Glance",
+    "## Review Focus",
+    "## Behaviour Changes",
+    "## Verification",
+    "## Runtime Proof",
+    "## Deviations & Follow-ups",
+    "## Review Findings & Resolutions",
+    "## Appendix",
+  ]);
+  const glance = section(rendered, "## At a Glance", "## Review Focus");
   assert.match(
     glance,
     /- \*\*What:\*\* The plan behaviour is visible to readers\./u
@@ -147,6 +146,140 @@ test("walkthrough follows reviewer order and states counts once", () => {
 
   assert.match(verification, /- \*\*Status:\*\* complete/u);
   assert.doesNotMatch(verification, /\d+\/\d+|\d+ files|\d+ findings/u);
+});
+
+test("walkthrough surfaces delivery, orders review focus first, omits empty visuals, and labels folded metadata", () => {
+  const noGlance = { what: "", how: "", visuals: "" };
+  const landed = renderWalkthrough(view({ glance: noGlance }));
+
+  // Delivery never repeats What: an empty What drops its line instead of echoing the delivery status.
+  assert.doesNotMatch(landed, /- \*\*What:\*\*/u);
+  assert.match(landed, /\n- \*\*Delivery:\*\* main · fedcba987654\n/u);
+  assert.doesNotMatch(landed, /landed as caller commit|tasks integrated;/u);
+
+  const withWhat = section(
+    renderWalkthrough(view()),
+    "## At a Glance",
+    "## Review Focus"
+  );
+
+  assert.match(
+    withWhat,
+    /- \*\*What:\*\* The plan behaviour is visible to readers\.\n- \*\*Delivery:\*\* main · fedcba987654\n- \*\*Artifacts:\*\*/u
+  );
+
+  for (const [delivered, expected] of [
+    [null, "not delivered"],
+    [
+      {
+        integrated: 1,
+        total: 2,
+        source: null,
+        commit: null,
+        noop: false,
+        branch: "main",
+        ref: "refs/dispatch/x/delivered-source",
+      },
+      "not delivered (1/2 tasks integrated)",
+    ],
+  ] as const) {
+    assert.ok(
+      renderWalkthrough(view({ glance: noGlance, delivered })).includes(
+        `\n- **Delivery:** ${expected}\n`
+      ),
+      expected
+    );
+  }
+
+  // No planned or replacement visual: Review Focus leads and Visuals disappears.
+  assert.deepEqual(headings(landed).slice(0, 3), [
+    "## At a Glance",
+    "## Review Focus",
+    "## Behaviour Changes",
+  ]);
+
+  const withVisual = renderWalkthrough(
+    view({ focus: { bullets: [], visual: "Replacement visual" } })
+  );
+
+  assert.deepEqual(headings(withVisual).slice(0, 4), [
+    "## At a Glance",
+    "## Review Focus",
+    "## Visuals",
+    "## Behaviour Changes",
+  ]);
+
+  // Every Behaviour Changes fold names its file count.
+  const changed = renderWalkthrough(
+    view({
+      changes: [
+        {
+          action: "NEW" as const,
+          path: "src/a.ts",
+          owners: [{ id: "T1", title: "Render reports" }],
+        },
+        {
+          action: "MODIFY" as const,
+          path: "src/b.ts",
+          owners: [{ id: "T1", title: "Render reports" }],
+        },
+        { action: "DELETE" as const, path: "src/c.ts", owners: [] },
+      ],
+    })
+  );
+
+  const behaviour = section(changed, "## Behaviour Changes", "## Verification");
+
+  assert.ok(
+    behaviour.includes(
+      "<details>\n<summary>Changed files (2)</summary>\n\n- `src/a.ts` · created\n- `src/b.ts` · modified\n\n</details>"
+    ),
+    behaviour
+  );
+  assert.ok(
+    behaviour.includes(
+      "<details>\n<summary>Changed files (1)</summary>\n\n- `src/c.ts` · deleted\n\n</details>"
+    ),
+    behaviour
+  );
+
+  // Run metadata folds raw record fields; outcome, reason and open re-checks stay visible.
+  const folded = renderWalkthrough(
+    view({
+      runtimeProof: {
+        outcome: "partial",
+        cycle: 2,
+        head: "0123abcd".repeat(5),
+        reason: "exercised",
+        report: "verification/report.txt",
+        reports: [],
+        rechecks: [{ cycle: 3, head: "feedbeef".repeat(5), reason: "repair" }],
+        artifacts: [],
+        rows: [],
+        limits: [],
+        concerns: [],
+        warnings: [],
+        laterNoOps: [],
+        fixes: [],
+        cycles: [{ cycle: 1, span: "pending", verifiers: 0, briefs: 1 }],
+      },
+    })
+  );
+
+  const proofBody = section(folded, "## Runtime Proof", "## Deviations");
+  const [visibleProof = "", rest = ""] = proofBody.split("<details>\n");
+  const [metadata = "", afterMetadata = ""] = rest.split("</details>");
+
+  assert.match(
+    visibleProof,
+    /- \*\*Outcome:\*\* partial \(cycle 2\)\n- \*\*Reason:\*\* exercised\n- \*\*Re-check open:\*\*\n/u
+  );
+  assert.doesNotMatch(visibleProof, /HEAD|Report|Cycles/u);
+  assert.match(
+    metadata,
+    /^<summary>Run metadata<\/summary>\n\n- \*\*HEAD:\*\* `0123abcd.+`\n- \*\*Report:\*\* \[verification\/report\.txt\].+\n- \*\*Cycles:\*\*\n {2}- cycle 1: pending .+\n\n$/u
+  );
+  assert.match(afterMetadata, /^\n\nNo claim rows recorded\./u);
 });
 
 test("renderWalkthrough keeps human summary and follow-ups visible while collapsing verbose audit details", () => {
@@ -210,7 +343,7 @@ test("renderWalkthrough keeps human summary and follow-ups visible while collaps
     })
   );
 
-  const glance = section(rendered, "## At a Glance", "## Visuals");
+  const glance = section(rendered, "## At a Glance", "## Review Focus");
   assert.match(
     glance,
     /- \*\*Summary:\*\* 1\/1 criteria satisfied · 1 files changed · 0 open findings · 2 deferred follow-ups\n\n<details>/u
@@ -471,7 +604,7 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
     })
   );
 
-  const copiedVisuals = section(copied, "## Visuals", "## Review Focus");
+  const copiedVisuals = section(copied, "## Visuals", "## Behaviour Changes");
   assert.ok(
     copiedVisuals.includes(
       "See [plan visuals](plans/report.plan.md#at-a-glance)."
@@ -499,7 +632,7 @@ test("walkthrough links planned visuals or shows the recorded replacement", () =
     })
   );
 
-  const visuals = section(replaced, "## Visuals", "## Review Focus");
+  const visuals = section(replaced, "## Visuals", "## Behaviour Changes");
   assert.ok(visuals.includes(replacement));
   assert.ok(!visuals.includes("Gateway --> Store"));
 });
@@ -1085,10 +1218,16 @@ test("proof section renders the header, claim table, limits and fix lines in ord
       "## Runtime Proof",
       "",
       "- **Outcome:** partial (cycle 2)",
-      `- **HEAD:** \`${HEAD}\` plus uncommitted changes`,
       "- **Reason:** exercised",
+      "",
+      "<details>",
+      "<summary>Run metadata</summary>",
+      "",
+      `- **HEAD:** \`${HEAD}\` plus uncommitted changes`,
       `- **Spec:** \`docs/x.spec.md\` · sha256:${"c".repeat(12)}`,
       "- **Report:** [verification/report.txt](verification/report.txt)",
+      "",
+      "</details>",
       "",
       "- **Grades:** failed 1 · not proved 1 · inspected 1 · observed 1",
       "",
@@ -1251,10 +1390,13 @@ test("proof section renders each late fix state and escapes its reason and ratio
 });
 
 // The opening tag of the claim block, or undefined without one.
-const claimsTag = (rows: ClaimRow[]) =>
-  proofSection(proof({ rows }))
-    .split("\n")
-    .find((text) => text.startsWith("<details") && !text.includes("Artifacts"));
+const claimsTag = (rows: ClaimRow[]) => {
+  const lines = proofSection(proof({ rows })).split("\n");
+
+  return lines[
+    lines.findIndex((text) => text.startsWith("<summary>Claims")) - 1
+  ];
+};
 
 test("proof section counts every grade worst first, whatever the stored order", () => {
   const rendered = proofSection(
@@ -1275,7 +1417,7 @@ test("proof section counts every grade worst first, whatever the stored order", 
   assert.ok(
     rendered.includes(
       [
-        "- **Reason:** exercised",
+        "</details>",
         "",
         "- **Grades:** failed 1 · not proved 3 · inspected 1 · tested 2 · observed 1",
         "",
@@ -1314,8 +1456,14 @@ test("proof section shows none for empty limits, a no-rows line and Not recorded
       "## Runtime Proof",
       "",
       "- **Outcome:** no-op (cycle 3)",
-      `- **HEAD:** \`${HEAD}\``,
       "- **Reason:** exercised",
+      "",
+      "<details>",
+      "<summary>Run metadata</summary>",
+      "",
+      `- **HEAD:** \`${HEAD}\``,
+      "",
+      "</details>",
       "",
       "No claim rows recorded.",
       "",
@@ -1341,6 +1489,40 @@ test("proof section renders a summary file with the target line and the same bod
   assert.ok(rendered.includes("| A1 | REQ-1 | Login reaches dashboard |"));
   assert.ok(rendered.endsWith("\n"));
   assert.ok(!rendered.endsWith("\n\n"));
+});
+
+test("the verification summary file keeps raw run metadata inline instead of folding it", () => {
+  const rendered = renderVerificationSummary(
+    proof({
+      spec: { path: "docs/x.spec.md", hash: `sha256:${"c".repeat(64)}` },
+      report: "verification/report.txt",
+      reports: ["verification/1/report.txt"],
+      rechecks: [{ cycle: 3, head: HEAD, reason: "repair" }],
+      cycles: [{ cycle: 1, span: "pending", verifiers: 0, briefs: 1 }],
+    })
+  );
+
+  assert.ok(
+    rendered.includes(
+      [
+        "- **Outcome:** partial (cycle 2)",
+        `- **HEAD:** \`${HEAD}\``,
+        "- **Reason:** exercised",
+        `- **Spec:** \`docs/x.spec.md\` · sha256:${"c".repeat(12)}`,
+        "- **Report:** [verification/report.txt](verification/report.txt)",
+        "- **Reports:**",
+        "  - [verification/1/report.txt](verification/1/report.txt)",
+        "- **Re-check open:**",
+        `  - cycle 3 at \`${HEAD}\`: repair`,
+        "- **Cycles:**",
+        "  - cycle 1: pending · verifiers returned 0 · briefs rendered 1",
+        "",
+        "No claim rows recorded.",
+      ].join("\n")
+    ),
+    rendered
+  );
+  assert.doesNotMatch(rendered, /Run metadata/u);
 });
 
 // SECTION: proof images
@@ -1526,13 +1708,13 @@ test("proof warnings list limits, concerns with dispositions, warnings and later
   );
 });
 
-test("renderWalkthrough names the caller commit that landed the delivery or the commit that already held it", () => {
+test("renderWalkthrough keeps source and no-op provenance in the appendix behind the short delivery line", () => {
   const noGlance = { what: "", how: "The renderer copies.", visuals: "" };
   const landed = renderWalkthrough(view({ glance: noGlance }));
 
   assert.ok(
     landed.includes(
-      "landed as caller commit fedcba987654 from source 123456abcdef in main"
+      "- Integration: source 123456abcdef7890 · commit fedcba987654321000 · branch main"
     ),
     landed
   );
@@ -1552,12 +1734,7 @@ test("renderWalkthrough names the caller commit that landed the delivery or the 
     })
   );
 
-  assert.ok(
-    held.includes(
-      "no changes to land; caller commit 0123456789ab already holds the content of source 123456abcdef"
-    ),
-    held
-  );
+  assert.ok(held.includes("\n- **Delivery:** main · 0123456789ab\n"), held);
   assert.ok(
     held.includes("source 123456abcdef7890 · held by 0123456789abcdef00"),
     held

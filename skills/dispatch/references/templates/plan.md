@@ -22,7 +22,7 @@ Separate each box field with blank `>` lines so it renders as its own paragraph.
 - **What:** <plain-language change and why it matters>
 - **How it works:** <one-line explanation>
 
-_Optional orientation visual, only when the visual-aid bar admits it:_
+_Optional orientation visual, only when the visual-aid guide admits it:_
 
 ```mermaid
 flowchart LR
@@ -35,55 +35,34 @@ Text summary: Tasks apply the change, then verification checks the outcome.
 
 _Optional: current behaviour a fresh reader needs, with `file:line` pointers._
 
-## Key Interfaces & Data
-
-- <optional contract sketch, data shape or layout tree needed by every task>
-
-## Key Decisions & Context
-
-_Tactical decisions with rationale; cite spec DEC-<n> and design AD-<n> by ID._
-
-## Constraints
-
-- <shared limit every task must preserve>
-
-## Open Questions & Assumptions
-
-_Tactical assumptions and defaults. Open user questions belong in the governing spec Open Questions._
-
-## Out of Scope
-
-_Plan-local exclusions and deferred follow-ups only._
-
 ## Task Map
 
 | ID | Title | Outcome | Prerequisites | Criteria |
 | --- | --- | --- | --- | --- |
-| T<n> | <Task title> | <Plain-language outcome> | none | SC<n>[, SC<n>...] |
+| T<n> | <Task title> | <One-line deliverable> | none | SC<n>[, SC<n>...] |
 
-## Technical-Design Traceability
+## Key Interfaces & Data
 
-- Approved revision: `sha256:<64 hex>`
-- Increment ID and inherited contract: I<nn> — <inherited outcome, invariants, rollback boundary>
-- Prerequisite evidence: <prerequisite completion evidence>
-- Acceptance mapping: <change / test → acceptance criterion>
+- <optional contract sketch, data shape or layout tree needed by every task>
 
 ## Proposed Changes
 
 ### T<n> — <Task title>
 
-- Constraints: <optional task-specific constraints, including why each non-obvious prerequisite is needed>
-- Overlap: <path> — <why this unordered task also writes the path>
-- <Observable behaviour this task implements and how it works.>
+- <How behaviour changes and works for this task; not the Task Map outcome restated.>
 
 ```mermaid
 flowchart LR
   Start --> Done
 ```
 
-Text summary: Optional visual under the visual-aid bar.
+Text summary: Optional task-local view.
 
 <details>
+<summary>Worker spec & file changes</summary>
+
+- Constraints: <optional task-specific constraints, including why each non-obvious prerequisite is needed>
+- Overlap: <path> — <why this unordered task also writes the path>
 
 - #### [NEW] <relative-path>
   - Purpose: Public interface and rationale.
@@ -102,10 +81,23 @@ Text summary: Optional visual under the visual-aid bar.
 
 </details>
 
+## Key Decisions & Assumptions
+
+_Tactical decisions with rationale; cite spec DEC-<n> and design AD-<n> by ID. List tactical assumptions and defaults here; open user questions belong in the governing spec Open Questions._
+
+## Out of Scope
+
+_Plan-local exclusions and deferred follow-ups only._
+
+## Rollback & Blast Radius
+
+_Include inspected callers or consumers the plan leaves unchanged when they matter for review, plus migrations and rollback paths; omit when empty._
+
 ## Success Criteria
 
 - [SC1] <checkable outcome>
   <details>
+  <summary>Verification fields</summary>
 
   - Satisfies: REQ-<n>[, REQ-<n>...]
   - Changes: <relative-path>[, <relative-path>...]
@@ -122,7 +114,23 @@ Text summary: Optional visual under the visual-aid bar.
 
   </details>
 
+## Constraints
+
+<details>
+<summary>Shared worker constraints</summary>
+
+- <shared limit every task must preserve>
+
+</details>
+
 ## Verification Plan
+
+### Manual Verification
+
+- Manual steps, edge cases, and failure scenarios.
+
+<details>
+<summary>Automated test commands & seams</summary>
 
 - Seams: <test entry point>[, <test entry point>...]
 
@@ -131,13 +139,19 @@ Text summary: Optional visual under the visual-aid bar.
 - `<one executable command>`
 - None: <reason>
 
-### Manual Verification
+</details>
 
-- Manual steps, edge cases, and failure scenarios.
+## Technical-Design Traceability
 
-## Rollback & Blast Radius
+<details>
+<summary>Design traceability</summary>
 
-_Include inspected callers or consumers the plan leaves unchanged when they matter for review, plus migrations and rollback paths; omit when empty._
+- Approved revision: `sha256:<64 hex>`
+- Increment ID and inherited contract: I<nn> — <inherited behaviour, invariants, rollback boundary>
+- Prerequisite evidence: <prerequisite completion evidence>
+- Acceptance mapping: <change / test → acceptance criterion>
+
+</details>
 
 ## Review Findings & Resolutions
 
@@ -148,7 +162,7 @@ _No reviews conducted yet._
 
 Notes that explain a lint code live in [plan field notes](plan-field-notes.md); read the note when that code is reported.
 
-- Layout: follow [authoring rules](quality-bar.md#spec); put `> [!NOTE]` and `> [!IMPORTANT]` callouts inside sections.
+- Layout: follow [authoring rules](quality-bar.md#spec).
 
 - Scope: name components or top-level paths, not per-criterion file lists; each criterion's files belong in its Changes and Tests.
 
@@ -156,19 +170,19 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Omit optional empty prose sections. Retain required machine sections and conditional fields when applicable.
 
-- Task Map titles must match the task headings. Put task-specific Constraints and Overlap under the matching task. Put mandatory file constraints and exceptions under Invariants:; these labels and their continuation bullets enter owned writer briefs. Other notes remain in full-plan context.
+- Task Map titles must match the task headings. Put task-specific Constraints and Overlap in the matching task's `Worker spec & file changes` block. Put mandatory file constraints and exceptions under Invariants:; these labels and their continuation bullets enter owned writer briefs. Other notes remain in full-plan context.
 
-- Shared range: At a Glance, Background, optional Key Interfaces & Data, decisions, shared Constraints and Task Map precede task detail. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria, Contract commands and RED capture commands. Background, Key Decisions & Context, Open Questions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
+- Shared range: At a Glance, Background, Task Map and optional Key Interfaces & Data precede Proposed Changes, while Constraints follows Success Criteria. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria, Contract commands and RED capture commands. Background, Key Decisions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
 
-- Visual placement: put common orientation in the shared range, data shapes in Key Interfaces & Data, and task-local views after behaviour bullets. A task diagram's text summary is a `Text summary:` line and not a bullet. A depicted unchanged component is context, not a writer-owned path. A plan may include diagrams with or without a parent design; judge each visual with the [visual-aid bar](quality-bar.md#visual-aid-bar).
+- Visual placement: put common orientation in the shared range, data shapes in Key Interfaces & Data, and task-local views after behaviour bullets. A task diagram's text summary is a `Text summary:` line and not a bullet. A depicted unchanged component is context, not a writer-owned path. A plan may include diagrams with or without a parent design; judge each visual with the [visual-aid guide](../artifact-readability.md).
 
 - Format changes: when a task introduces a format, show its exact shape and producer/consumer contracts; when it changes one, show concrete proposed before and after shapes and affected contracts when useful. Label verification as planned until executed.
 
-- Collapsed detail: wrap each task's file entries and each criterion's machine fields in `<details>` without a summary line. Keep wrapper tags on separate lines with a blank line after the opening tag and before the closing tag. Indent criterion wrappers and fields by two spaces; retain field names and file headings.
+- Collapsed detail: fold worker and machine bodies under the labeled `<details>` blocks of the skeleton. Indent criterion wrappers and fields by two spaces; retain field names and file headings.
 
 - Technical-Design Traceability: increment plans only.
 
-- Task Map: author one table with columns ID, Title, Outcome, Prerequisites, Criteria. Use `none` when a task has no prerequisites. Separate multiple task or criterion IDs with commas. Escape literal pipes as `\|`, including inside inline code. Rows join task sections by ID, not position. Keep Paths in task details and shared Constraints in the shared section. Toolkit lint and brief tools read the table as authored and never rewrite it. Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
+- Task Map: author one table with columns ID, Title, Outcome, Prerequisites, Criteria. Use `none` when a task has no prerequisites. Separate multiple task or criterion IDs with commas. Escape literal pipes as `\|`, including inside inline code. Rows join task sections by ID, not position. `Outcome` is the one-line deliverable; the task's visible behaviour bullets say how behaviour changes. Keep Paths in task details and shared Constraints in the shared section. Toolkit lint and brief tools read the table as authored and never rewrite it. Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
 
 - Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.
 

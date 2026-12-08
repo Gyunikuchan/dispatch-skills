@@ -6,6 +6,7 @@ import {
   documentTitle,
   lintLongParagraphs,
   LONG_PARAGRAPH_WORDS,
+  lintMermaidSummaries,
   lintSectionOrder,
 } from "./document-lint.ts";
 import { sectionRanges, structuralLines } from "./markdown-structure.ts";
@@ -17,10 +18,10 @@ const SPEC_SECTION_ORDER = [
   "## Background",
   "## Requirements",
   "## Non-goals",
-  "## Constraints",
-  "## Decisions",
-  "## Discussion Record",
   "## Open Questions",
+  "## Decisions",
+  "## Constraints",
+  "## Discussion Record",
 ] as const;
 
 type SpecDefectCode =
@@ -32,7 +33,8 @@ type SpecDefectCode =
   | "id-sequence"
   | "missing-acceptance"
   | "duplicate-section"
-  | "long-paragraph";
+  | "long-paragraph"
+  | "diagram-missing-summary";
 
 interface SpecDefect {
   code: SpecDefectCode;
@@ -202,6 +204,10 @@ export const parseSpec = (source: string) => {
         `Prose paragraph has ${words} words; use bullets or shorten it to ${LONG_PARAGRAPH_WORDS} words.`
       )
     );
+  }
+
+  for (const { line, message } of lintMermaidSummaries(lines)) {
+    defects.push(defect("diagram-missing-summary", line, message));
   }
 
   const reqs = lintIds(lines, "## Requirements", "REQ", defects);
