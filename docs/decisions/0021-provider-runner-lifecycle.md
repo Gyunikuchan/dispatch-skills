@@ -8,7 +8,7 @@
 
 CLI delegates stall, run out of capacity, end without a report or run out of time; the runner resumes the session or fails over. OpenCode launches also need a defined server lifecycle, config source and teardown.
 
-The orchestrator needs only the rules it acts on: idle timeouts, CLI version floors, the `--standalone` requirement and the teardown obligations. They live in the [providers reference](../../skills/dispatch/references/providers.md). This record keeps the runner mechanics and the rationale.
+The orchestrator needs only the rules it acts on: idle timeouts, CLI version floors, the `--standalone` requirement and the teardown obligations. They live in the [platforms reference](../../skills/dispatch/references/platforms.md). This record keeps the runner mechanics and the rationale.
 
 ## Decision
 

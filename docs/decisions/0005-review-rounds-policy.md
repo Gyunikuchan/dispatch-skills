@@ -35,7 +35,7 @@ During review rounds, a hard round cap bounds cost but cannot guarantee a blocki
 
 ### Phase-aware idle limits and session resume
 
-- Streaming CLI delegates that emit step events stop after 60 s of silence between steps and 180 s inside a step (unclassified lines default to the longer limit); other streaming delegates stop after 120 s, and Claude and Antigravity are never idle-stopped. Stopped or unfinished CLI slots resume in their saved session within the resume limit ([provider controls](../../skills/dispatch/references/providers.md#shared-provider-controls), [review contract](../../skills/dispatch/references/toolkit.md#review-run)).
+- Streaming CLI delegates that emit step events stop after 60 s of silence between steps and 180 s inside a step (unclassified lines default to the longer limit); other streaming delegates stop after 120 s, and Claude and Antigravity are never idle-stopped. Stopped or unfinished CLI slots resume in their saved session within the resume limit ([provider controls](../../skills/dispatch/references/platforms.md#shared-platform-controls), [review contract](../../skills/dispatch/references/toolkit.md#review-run)).
 
 ## Consequences
 
