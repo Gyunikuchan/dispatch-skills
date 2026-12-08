@@ -1,63 +1,55 @@
 # Dispatch Skills Agent Guide
 
-## Product Objective and Principles
+## Principles
 
-Dispatch turns the host agent into an end-to-end orchestrator across native subagents and external platform delegates—catching flawed assumptions early and verifying delivery with minimal routine human coordination.
+Dispatch makes the host agent the user's deputy: it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine user coordination.
 
-- **AX / DX / UX balance:** Evaluate changes across **AX** (agent reliability, context, and tool-call cost), **DX** (maintainer ergonomics), and **UX** (user outcomes). Protect **UX** and **AX** first; use **DX** to serve both without runtime friction.
-- **Proportional assurance:** Match workflow depth, cost, and speed to task risk while preserving acceptance and safety boundaries.
-- **Native collaboration:** Preserve each platform's native reasoning loop and tools; standardize routing, evidence, and handoffs.
-- **Evidence and intent:** Treat platform delegate findings as claims; adjudicate against governing intent, rules, and verified source.
-- **Lean context:** Keep always-loaded prose tight; apply progressive disclosure (e.g., pointers, on-demand script output), store evidence in linked artifacts, enforce deterministically over prose, and dispatch multi-file research to native explorers returning distilled, cited replies.
-- **Scripts as spine:** Use deterministic scripts to save cost and guide execution. Add checks only for likely, costly faults that instructions and review miss; warn by default, block only to protect a user gate or prevent work loss, and delete checks that impede routine progress or cost more than the fault.
-- **Diagnostics:** Zero token overhead when disabled; load instructions and collect metrics only when enabled.
-- **Informed handoffs:** State objective, decisions, constraints, state, next action, and verified evidence; link artifacts for detail.
-- **Structural least privilege:** Run platform delegates headless and auto-approved with read and write access inside the optional `sandbox`; state no-edit rules in briefs for review, analysis, and research work; scope native writes explicitly ([platforms.md](skills/dispatch/references/platforms.md)); and verify submitted changes independently.
-- **Recoverable autonomy:** Automate routine progress in scope, preserve work and durable evidence, recover idempotently, and escalate unresolved blockers.
-- **Stack neutrality:** Derive host language, tooling, commands, and paths from the host repo, rules, and plan. This repo's Node tooling is a maintainer choice.
-- **Portable composition:** Keep skills standalone and composable across hosts without imposing framework rules on host repos.
-- **User deputy:** Equip the host agent to act as the user's deputy; verifying facts, adjudicating claims, and distilling trade-offs autonomously, escalating only material blockers and intent decisions with recommendations and evidence.
+- **User deputy:** The user's attention is the scarcest resource, so the host agent settles what evidence can settle (e.g., verifying facts, adjudicating platform delegate findings against source) and escalates only material blockers and intent decisions via the [Decision Frame](skills/dispatch/references/decision-frame.md), pausing at [user gates](skills/dispatch/references/decision-frame.md#user-gate-boundaries).
+- **Proportional assurance:** Match workflow depth, cost, and speed to task risk, since over-checking wastes cost and under-checking ships defects; preserve acceptance and safety boundaries.
+- **AX / DX / UX balance:** Evaluate changes across **AX** (agent reliability, context, and tool-call cost), **DX** (maintainer ergonomics), and **UX** (user outcomes). Protect **UX** and **AX** first; improve **DX** only where it costs users and agents nothing at runtime.
+- **Lean context:** Context spends tokens and attention on every turn; give each agent only what its current step needs and keep the rest one pointer away (e.g., linked artifacts, on-demand script output, distilled explorer replies). Opt-in features such as diagnostics cost zero tokens while off: load their instructions and collect their metrics only when enabled.
+- **File handoffs:** Hand context between agents (orchestrator, subagents, platform delegates) through structured files rather than messages: written once and referenced by path, each receiver gets complete context and no sender pays output tokens to repeat it.
+- **Scripts as spine:** Scripts run deterministic work cheaper and more reliably than prose an agent must follow; a check earns its place only when the fault it catches costs more than its friction (e.g., warn on likely drift, block only to protect a user gate or prevent work loss).
+- **Native collaboration:** Each platform's own reasoning loop and tools are its strength; Dispatch coordinates them through shared routing and evidence, not replacements.
+- **Host neutrality:** Dispatch must fit any host repo and platform, so derive language, tooling, commands, and paths from the host's repo, rules, and plan; impose nothing from this repo (e.g., its Node tooling) and keep skills composable with the host's own.
 
-## Communication and Ambiguity
+## Communication and Scope
 
 Write ASD-STE100: terse prose, exact terms, code, and units; link artifacts/logs with forward-slash relative paths instead of long traces.
 
-Investigate repo facts and intent before consulting the user. When unresolved requirements, constraints, or trade-offs change scope, behavior, or risk, escalate via [Decision Frame](skills/dispatch/references/decision-frame.md) and pause at [user gates](skills/dispatch/references/decision-frame.md#user-gate-boundaries). Continue independent work while a decision is pending; for routine work in scope, state an assumption, proceed, and suggest simpler alternatives. Report adjacent findings while staying in scope.
+Report adjacent findings while staying in scope; suggest simpler alternatives.
 
-For breaking changes, adopt the simpler current behavior and drop legacy support unless instructed otherwise. When removing behavior, delete its references, lint checks/overrides, tests, and guards.
+For breaking changes, adopt the simpler current behaviour and drop legacy support unless instructed otherwise. When removing behaviour, delete its references, lint checks/overrides, tests, and guards.
 
-## Product Architecture and Key Areas
+## Architecture
 
-- **Shipped skills (`skills/`):** `dispatch` owns all runners, drivers, templates, schemas, configs, and references; `dispatch-*` siblings are thin verb aliases that `dispatch` never references (each requires sibling `dispatch` and diagnoses if absent). Reference skills by name or sibling-relative `<skills-dir>` paths. When editing `dispatch` in this checkout, follow [self-build.md](skills/dispatch/references/self-build.md).
+- **Shipped skills (`skills/`):** `dispatch` owns all logic and references; `dispatch-*` siblings are thin verb aliases that `dispatch` never references. Reference skills by name or sibling-relative `<skills-dir>` paths. When editing `dispatch` in this checkout, follow [self-build.md](skills/dispatch/references/self-build.md).
 - **Maintainer and vendored skills (`.agents/skills/`):** Entries in `skills-lock.json` are external and read-only—adapt them via maintainer-owned files (`AGENTS.md`, root skills, or scripts). Non-symlinked repo entries outside `skills-lock.json` are internal maintainer skills, not shipped in npm.
-- **Review and canonical docs:** Read [review-rules.md](skills/dispatch/references/review-rules.md) for review rules, [spec-stage.md](skills/dispatch/references/spec-stage.md#readers-and-document-layers) for Spec/Design/Plan/Walkthrough layers, and [quality-bar.md § spec](skills/dispatch/references/templates/quality-bar.md#spec) for dual-audience layout (human-visible outcomes/visuals, collapsed `<details>` for machine fields and granular detail).
 
 ## Documentation Standards
 
-Integrate edits into existing structure—rephrase, reorder, and prune before adding text. Keep each rule in one canonical home; inline in `skills/dispatch/SKILL.md` only when every branch needs it. Cut or consolidate before raising structural ceilings (`SKILL.md` bytes, step budgets, driver LOC); a genuine new rule or behavior may raise a ceiling without user approval if the reason is recorded beside it and reported in handoff (duplicates never justify a raise).
+Integrate edits into existing structure—rephrase, reorder, and prune before adding text. Keep each rule in one canonical home; inline in `skills/dispatch/SKILL.md` only when every branch needs it.
 
 - **Human docs (`README.md`, `references/readme/`):** Structure around user tasks with realistic examples, setups, limits, and recovery, matching the root and `dispatch` READMEs.
-- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) (and `SKILL-MECHANICS.md` for skill frontmatter/routing) across skills, prompts, templates, references, and script-emitted instructions. Prefer principles with concise examples over prescriptive rules or exhaustive inventories; reserve rigid rules for safety, data-loss, and user-gate invariants. Include rationale only when it alters execution.
+- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) for all agent-read text, including script output. State each principle with its why and an example or two, so agents can handle cases no rule anticipated and the text outlasts code changes; keep rigid rules for safety, data-loss, and user-gate invariants.
 - **Knowledge base (`docs/`):** Put active ADRs and long-term rationale in `docs/decisions/`; put operational rules in `skills/dispatch/references/`.
-- **Terminology:** Use [glossary.md](skills/dispatch/references/glossary.md) as the maintainer source of truth for canonical terms and banned synonyms when editing prose or `scripts/check-terms.ts`.
+- **Terminology:** Use [glossary.md](skills/dispatch/references/glossary.md) for canonical terms; `scripts/check-terms.ts` enforces it.
 
 ## Code and Cross-Platform Conventions
 
-Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerShell) across Antigravity, Claude Code, GitHub Copilot, OpenCode, and Codex.
+Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerShell) across every supported host ([platforms.md](skills/dispatch/references/platforms.md)), using universal shell syntax or Node scripts with explicit environment branches.
 
-- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP, else `npx --no codegraph explore "<symbols>"`) before grep/find or reading code; read returned ranges (whole for non-code/small files). Run `node scripts/codegraph-index.ts` once per session without MCP, or when CodeGraph reports another worktree's index or none. Include this in subagent and writer briefs; reasoning voices and platform delegates run it when their brief allows reading.
+- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP, else `npx --no codegraph explore "<symbols>"`) before grep/find or reading code; read returned ranges (whole for non-code/small files). Run `node scripts/codegraph-index.ts` once per session without MCP, or when CodeGraph reports another worktree's index or none.
 - **Naming and paths:** Use kebab-case for skill IDs, filenames, and slugs. Use Node `path` in scripts.
-- **Shell and TypeScript:** Use universal shell syntax or Node scripts with explicit environment branches. Write native erasable `.ts` with `.ts` relative imports (`tsconfig.json`).
 - **Scratch:** Store transient artifacts in `.scratch/`; commit only when instructed.
-- **Comments:** Explain non-obvious rationale (quirks, invariants, choices) in one clause; leave mechanics to code. Use `// SECTION:` for major segments or platform/mode branches, `// NOTE:` for workarounds, and preserve active `TODO:` / `FIXME:` markers.
+- **Comments:** Add a comment only for rationale the code cannot convey, in one clause, or as a readability marker: `// SECTION:` for major segments or platform/mode branches, `// NOTE:` for workarounds. Preserve active `TODO:` / `FIXME:` markers.
 
-## Verification Details
+## Verification
 
-- **Aggregate suites:** After the last edit, run plan `Check:` commands, then `npm run maintain` once (fixes format, lint and generated files, then runs the check-only `npm test` that `Check:` rows and verifiers use). For toolkit, Git, or subprocess changes, also run `npm run test:e2e` in the background (~9 min). Record evidence per criterion; failed or unrun checks remain open.
-- **Focused tests:** `npm run test:file -- [--test-name-pattern="PATTERN"] FILE...`; before aggregate verification, run every modified and impacted test file unfiltered.
-- **Brief sizing:** Measure UTF-8 bytes with `node scripts/brief-size.ts <file...>`; save output in `.scratch/` and link in handoff.
+- **Focused tests:** Run every modified and impacted test file unfiltered with `npm run test:file` before aggregate verification.
+- **Aggregate suites:** After the last edit, run plan `Check:` commands, then `npm run maintain` once (it ends with `npm test`, the suite `Check:` rows use). For toolkit, Git, or subprocess changes, also run `npm run test:e2e` in the background.
 - **Test layers:** Keep unit tests in memory; restrict physical FS I/O to byte/storage checks within timing budgets; put real Git/subprocess flows in `tests/e2e/`. Apply [quality-bar.md § testing](skills/dispatch/references/templates/quality-bar.md#testing) for retention, oracles, and naming.
-- **Toolkit changes:** List callers with CodeGraph; test every caller family, including failures after each durable boundary.
+- **Toolkit changes:** Test every caller family, including failures after each durable boundary.
 - **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan.
 
 ## Long-Running Work and Handoff
@@ -67,7 +59,7 @@ Wait event-driven: start commands or dispatched agents once, reuse handles acros
 Report completed edit tasks as:
 
 1. **Delivered behaviour** — concise structural, logic, or doc changes.
-2. **Verification status** — commands, results, evidence per criterion, and any failed/unrun checks.
+2. **Verification status** — one-line summary per suite; name failed or unrun checks, which remain open.
 3. **Remaining concerns and artifacts** — unresolved decisions, ADR updates, blockers, and artifact links.
 
 For read-only tasks, report findings and evidence only.

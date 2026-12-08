@@ -1,3 +1,4 @@
+// Measures brief UTF-8 bytes per section for plan checks; save the output in `.scratch/` and link it in handoff.
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
