@@ -536,7 +536,8 @@ test("review identity accepts a narrowed re-review round", async () => {
 
 const correctedGate = async (
   stored: { severity: string; impact: string; trigger: string },
-  correction: { impact: string; trigger: string } | null
+  correction: { impact?: string; trigger?: string } | null,
+  decision = "accepted"
 ) => {
   const f = sessionFixture({ memory: true });
 
@@ -574,7 +575,7 @@ const correctedGate = async (
       by: "orchestrator",
       data: {
         subject: "review:code-integration:R3-F001",
-        ruling: "accepted",
+        ruling: decision,
         fix: "proposed",
         rationale: "impact: corrected after review",
         ...correction,
@@ -752,6 +753,22 @@ test("corrected finding: corrected severity transitions govern final-round fix q
   );
 
   assert.deepEqual(raised, { ok: false, reason: "review-required" });
+});
+
+test("corrected finding: a single-dimension override qualifies a fix and a deferred downgrade stays MUST", async () => {
+  const must = { severity: "MUST", impact: "blocks", trigger: "realistic" };
+
+  const accepted = await correctedGate(must, { trigger: "contrived" });
+
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+
+  const deferred = await correctedGate(
+    must,
+    { trigger: "contrived" },
+    "deferred"
+  );
+
+  assert.deepEqual(deferred, { ok: false, reason: "review-required" });
 });
 
 // SECTION: Coverage decision gates the review identity

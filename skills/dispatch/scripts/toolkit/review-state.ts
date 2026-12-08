@@ -142,7 +142,8 @@ export const sameReviewCapture = (
 const shapesRound = (row: LedgerRecord) =>
   row.data["ruling"] === "accepted" ||
   row.data["ruling"] === "rejected" ||
-  typeof row.data["impact"] === "string";
+  typeof row.data["impact"] === "string" ||
+  typeof row.data["trigger"] === "string";
 
 export const reviewRulingSnapshot = (
   review: string,

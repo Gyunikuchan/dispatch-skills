@@ -1425,6 +1425,9 @@ export const ceilingOptions = (review: string) =>
     ? [...CEILING_GRANTS, ...CEILING_CLOSINGS]
     : CEILING_GRANTS;
 
+// Review rulings that may override `impact` or `trigger`; a duplicate resolves through its primary finding.
+const RATED_RULINGS = new Set<unknown>(["accepted", "rejected", "deferred"]);
+
 /** The subject of a ruling on a verification issue: a positive cycle and a positive issue number, no leading zero. */
 export const VERIFICATION_SUBJECT =
   /^verification:(?<cycle>[1-9]\d*):V[1-9]\d*$/u;
@@ -1616,22 +1619,14 @@ export function validateRecord(
         invalid("data.tree", "absent unless an inspection ruling");
       }
 
-      if ("impact" in value.data || "trigger" in value.data) {
-        for (const dimension of ["impact", "trigger"]) {
-          if (!(dimension in value.data)) {
-            invalid(
-              `data.${dimension}`,
-              "required with the other corrected dimension"
-            );
-          }
-        }
-
-        if (!acceptedReview) {
-          invalid(
-            "data.impact",
-            "absent unless an accepted ruling names a review finding"
-          );
-        }
+      if (
+        ("impact" in value.data || "trigger" in value.data) &&
+        !(review && RATED_RULINGS.has(value.data["ruling"]))
+      ) {
+        invalid(
+          "impact" in value.data ? "data.impact" : "data.trigger",
+          "absent unless an accepted, rejected or deferred ruling names a review finding"
+        );
       }
 
       if ("paths" in value.data && !acceptedReview) {

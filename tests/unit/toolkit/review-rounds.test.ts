@@ -10,6 +10,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
+import { reviewRulingSnapshot } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
@@ -787,6 +788,156 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
     );
     assert.equal(rejectionStatesFor("SHOULD", ["rejected"]).length, 0);
     assert.equal(rejectionStatesFor("MUST", ["rejected"]).length, 1);
+  }
+});
+
+// SECTION: Refuted ratings reach confirmations, settled rows and snapshots
+
+const refutedFinding = {
+  id: "R1-F001",
+  severity: "MUST" as const,
+  impact: "blocks" as const,
+  trigger: "realistic" as const,
+  category: "correctness" as const,
+  sources: ["reviewer"],
+  scope: "in" as const,
+  defect: "Defect",
+  locus: "§ Work",
+  proposedFix: "Fix",
+};
+
+const refutedRulings = (
+  ...steps: readonly Record<string, string>[]
+): Parameters<typeof rejectionState>[1] =>
+  steps.map((data, index) => ({
+    kind: "ruling",
+    seq: index + 1,
+    key: `k${index}`,
+    at: "",
+    by: "orchestrator",
+    data: { subject: "review:plan-work.plan:R1-F001", ...data },
+  }));
+
+const refutedRound = (): Parameters<typeof rejectionState>[0][number] => ({
+  review: "plan-work.plan",
+  metadata: {
+    round: 1,
+    generation: 1,
+    startSeq: 0,
+    target: { base: "a".repeat(40), head: "b".repeat(40) },
+    spec: { path: "spec", hash: `sha256:${"a".repeat(64)}` },
+    roster: [
+      {
+        slot: "reviewer",
+        platform: "codex",
+        index: 0,
+        native: false,
+        reserve: false,
+      },
+    ],
+  },
+  findings: {
+    review: "plan-work.plan",
+    round: 1,
+    cap: 2,
+    level: "medium",
+    findings: [refutedFinding],
+    units: [],
+    clusters: [],
+    failed: [],
+  },
+});
+
+const requestFor = (...steps: Record<string, string>[]) =>
+  defined(rejectionState([refutedRound()], refutedRulings(...steps), [])[0])
+    .request;
+
+const snapshot = (...steps: Record<string, string>[]) =>
+  reviewRulingSnapshot(
+    "plan-work.plan",
+    [refutedRound().findings],
+    refutedRulings(...steps)
+  );
+
+test("confirmation request carries the refuted rating only when a ruling changed it", () => {
+  const rejected = { ruling: "rejected", rationale: "Bounded by the guard" };
+
+  const plain = requestFor(rejected);
+  assert.equal(plain.rating, undefined);
+
+  // A downgrade of one dimension on a rejection keeps the MUST request and records the host rating.
+  assert.deepEqual(requestFor({ ...rejected, impact: "degrades" }).rating, {
+    impact: "degrades",
+    trigger: "realistic",
+    severity: "SHOULD",
+  });
+  assert.deepEqual(requestFor({ ...rejected, trigger: "contrived" }).rating, {
+    impact: "blocks",
+    trigger: "contrived",
+    severity: "SHOULD",
+  });
+
+  // A refuted rating leaves the request identity unchanged for the same ruling.
+  assert.equal(
+    requestFor({ ...rejected, impact: "minor", trigger: "contrived" })
+      .requestId,
+    plain.requestId
+  );
+});
+
+test("round ruling snapshot changes on a trigger-only override of a deferred MUST", () => {
+  const deferred = { ruling: "deferred", rationale: "Later" };
+
+  assert.equal(snapshot(deferred), JSON.stringify([["R1-F001", 0]]));
+  assert.equal(
+    snapshot(deferred, { ...deferred, trigger: "contrived" }),
+    JSON.stringify([["R1-F001", 2]])
+  );
+});
+
+test("settled rows of a re-review carry the refuted rating", async () => {
+  const f = await fixture();
+
+  try {
+    f.deps.delegate = async (platform, request, mode) => {
+      await Promise.resolve();
+      f.launches.push({ platform, request, mode });
+
+      return {
+        outcome: {
+          status: "ok",
+          text:
+            platform === "agy" ? report("§ Work", "Retries", "SHOULD") : CLEAN,
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      };
+    };
+
+    const first = await f.call();
+    assert.equal(first.exit, 0);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      trigger: "contrived",
+      rationale: "Only a hand-edited input reaches the retry",
+    });
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    f.launches.length = 0;
+    const second = await f.call();
+    assert.equal(second.exit, 0);
+
+    assert.ok(
+      promptsOf(f).some((prompt) =>
+        prompt.includes(
+          "— accepted (new): Only a hand-edited input reaches the retry [rating: degrades/contrived (CONSIDER)]"
+        )
+      )
+    );
+  } finally {
+    f.cleanup();
   }
 });
 

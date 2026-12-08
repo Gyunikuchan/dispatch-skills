@@ -767,31 +767,14 @@ test("severity correction and missing-bind approval rejections include current s
       [
         {
           kind: "ruling",
-          key: "ruling-missing-dim",
-          by: "orchestrator",
-          data: {
-            subject: "review:plan-work.plan:R1-F001",
-            ruling: "accepted",
-            fix: "proposed",
-            rationale: "only severity changed",
-            impact: "blocks",
-            trigger: "realistic",
-          },
-        },
-        /current: impact=degrades, trigger=realistic/u,
-      ],
-      [
-        {
-          kind: "ruling",
-          key: "ruling-lower-critical",
+          key: "ruling-unchanged-lone",
           by: "orchestrator",
           data: {
             subject: "review:plan-work.plan:R1-F002",
             ruling: "accepted",
             fix: "proposed",
-            rationale: "impact: lower",
-            impact: "blocks",
-            trigger: "realistic",
+            rationale: "same impact",
+            impact: "critical",
           },
         },
         /current: impact=critical, trigger=realistic/u,

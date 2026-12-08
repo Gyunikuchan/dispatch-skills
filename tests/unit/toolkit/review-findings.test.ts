@@ -500,8 +500,8 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
       "MUST",
       "blocks",
       [DEGRADES, { ruling: "deferred", rationale: "Later" }],
-      "SHOULD",
       "MUST",
+      undefined,
     ],
     [
       "MUST",
@@ -558,6 +558,81 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
         downgradedFrom,
         JSON.stringify(rulings)
       );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("corrected severity: single-dimension impact or trigger rulings fold against the stored other dimension", () => {
+  const cases: [
+    string,
+    string,
+    string,
+    readonly object[],
+    string,
+    string | undefined,
+  ][] = [
+    [
+      "MUST",
+      "blocks",
+      "realistic",
+      [{ ruling: "accepted", trigger: "contrived", rationale: "x" }],
+      "SHOULD",
+      "MUST",
+    ],
+    [
+      "MUST",
+      "blocks",
+      "realistic",
+      [{ ruling: "accepted", impact: "degrades", rationale: "x" }],
+      "SHOULD",
+      "MUST",
+    ],
+    [
+      "SHOULD",
+      "degrades",
+      "realistic",
+      [{ ruling: "accepted", impact: "critical", rationale: "x" }],
+      "MUST",
+      undefined,
+    ],
+    [
+      "MUST",
+      "critical",
+      "realistic",
+      [{ ruling: "accepted", impact: "minor", rationale: "x" }],
+      "CONSIDER",
+      "MUST",
+    ],
+    [
+      "MUST",
+      "blocks",
+      "realistic",
+      [{ ruling: "deferred", trigger: "contrived", rationale: "x" }],
+      "MUST",
+      undefined,
+    ],
+  ];
+
+  const f = fixture();
+
+  try {
+    for (const [stored, impact, trigger, rulings, severity, from] of cases) {
+      addRound(f.session, "plan-work.plan", 1, [
+        { id: "R1-F001", severity: stored, impact, trigger },
+      ]);
+      ledgerWith(f, rulings);
+
+      const [row] = reviewRows(
+        f.session,
+        foldLedger(f.session),
+        [],
+        ["plan-work.plan"]
+      ).rows;
+
+      assert.equal(defined(row).severity, severity, JSON.stringify(rulings));
+      assert.equal(defined(row).downgradedFrom, from, JSON.stringify(rulings));
     }
   } finally {
     f.cleanup();
@@ -676,7 +751,7 @@ test("findings file: renders Markdown in severity order with neutralized text an
   assert.equal(
     renderFindingsFile([legacyFinding, ratedFinding]),
     [
-      "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty.",
+      "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty. You may refute any finding detail: upgrade or downgrade `impact` or `trigger` (likelihood) individually or together, or dispute defect, locus, category, origin, or proposed fix with source evidence in `rationale`.",
       "",
       "### R1-F002 MUST",
       "- Rating: blocks/realistic; category reliability; scope in; origin fix-induced",

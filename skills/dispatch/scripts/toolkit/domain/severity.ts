@@ -32,37 +32,59 @@ const isImpact = (value: unknown): value is Impact =>
 const isTrigger = (value: unknown): value is Trigger =>
   TRIGGERS.some((trigger) => trigger === value);
 
-/** The latest ruling that carries a valid corrected pair. */
-const latestCorrection = (rulings: readonly Ruling[]) =>
-  rulings
-    .flatMap(({ data }) =>
-      isRecord(data) && isImpact(data["impact"]) && isTrigger(data["trigger"])
-        ? [{ impact: data["impact"], trigger: data["trigger"] }]
-        : []
-    )
-    .at(-1);
+const overrides = <Value>(
+  rulings: readonly Ruling[],
+  key: "impact" | "trigger",
+  isValue: (value: unknown) => value is Value
+) =>
+  rulings.flatMap(({ data }) => {
+    const value = isRecord(data) ? data[key] : undefined;
+
+    return isValue(value) ? [value] : [];
+  });
+
+/** Folds each dimension independently in ledger order: a ruling's valid value replaces only its own dimension. */
+const ratingFrom = (
+  finding: { impact?: unknown; trigger?: unknown },
+  rulings: readonly Ruling[]
+) => {
+  const impacts = overrides(rulings, "impact", isImpact);
+  const triggers = overrides(rulings, "trigger", isTrigger);
+
+  return {
+    impact:
+      impacts.at(-1) ?? (isImpact(finding.impact) ? finding.impact : undefined),
+    trigger:
+      triggers.at(-1) ??
+      (isTrigger(finding.trigger) ? finding.trigger : undefined),
+    overridden: impacts.length + triggers.length > 0,
+  };
+};
+
+const DECISIONS = new Set<unknown>(["accepted", "rejected", "deferred"]);
 
 /** `rulings` holds the finding's rulings in ledger order; a later ruling without values leaves a correction in force. */
 export const effectiveSeverity = (
-  finding: { severity: Severity },
+  finding: { severity: Severity; impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]
 ) => {
-  const correction = latestCorrection(rulings);
+  const { impact, trigger, overridden } = ratingFrom(finding, rulings);
 
-  if (!correction) {
+  if (!overridden || impact === undefined || trigger === undefined) {
     return finding.severity;
   }
 
-  const corrected = severityOf(correction.impact, correction.trigger);
+  const corrected = severityOf(impact, trigger);
 
   const decision = rulings.findLast(
-    ({ data }) =>
-      isRecord(data) &&
-      (data["ruling"] === "accepted" || data["ruling"] === "rejected")
+    ({ data }) => isRecord(data) && DECISIONS.has(data["ruling"])
   )?.data;
 
-  // NOTE: a rejection uses the higher rating so a correction cannot avoid MUST rejection confirmation in either direction.
-  if (isRecord(decision) && decision["ruling"] === "rejected") {
+  // NOTE: an unfixed disposition keeps the higher rating so a correction cannot avoid MUST rejection confirmation or delivery gates in either direction.
+  if (
+    isRecord(decision) &&
+    (decision["ruling"] === "rejected" || decision["ruling"] === "deferred")
+  ) {
     return RANK[corrected] > RANK[finding.severity]
       ? corrected
       : finding.severity;
@@ -72,17 +94,13 @@ export const effectiveSeverity = (
 };
 
 export const currentRating = (
-  finding: { impact?: Impact; trigger?: Trigger },
+  finding: { impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]
 ) => {
-  const correction = latestCorrection(rulings);
-
-  if (correction) {
-    return correction;
-  }
+  const { impact, trigger } = ratingFrom(finding, rulings);
 
   return {
-    ...(!(finding.impact === undefined) && { impact: finding.impact }),
-    ...(!(finding.trigger === undefined) && { trigger: finding.trigger }),
+    ...(impact !== undefined && { impact }),
+    ...(trigger !== undefined && { trigger }),
   };
 };

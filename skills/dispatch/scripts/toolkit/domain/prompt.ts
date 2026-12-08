@@ -53,6 +53,8 @@ export interface Settled {
   reason: string;
   revision?: string;
   severity?: string;
+  /** `<impact>/<trigger> (<severity>)`, set only when a ruling changed the reviewer's rating. */
+  rating?: string;
   rejectionConfirmed?: boolean;
 }
 
@@ -67,6 +69,9 @@ export type SettledEntry = Settled | UserDecision;
 
 const isDecision = (entry: SettledEntry): entry is UserDecision =>
   "quote" in entry;
+
+const ratingTag = (rating?: string) =>
+  rating === undefined ? "" : ` [rating: ${rating}]`;
 
 const clip = (value: string, limit: number) =>
   value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
@@ -105,7 +110,7 @@ export const settledSection = (
     const reasonLine = entry.reason.split(/\r\n|\n|\r/u)[0] ?? "";
 
     if (entry.ruling === "accepted") {
-      return `- ${entry.id} ${entry.locus}: ${entry.severity === "MUST" ? entry.defect : clip(firstLine, 120)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, 120)}` : ""}${suffix}`;
+      return `- ${entry.id} ${entry.locus}: ${entry.severity === "MUST" ? entry.defect : clip(firstLine, 120)} — accepted${acceptedNew?.has(entry.id) === true ? " (new)" : ""}${reasonLine ? `: ${clip(reasonLine, 120)}` : ""}${suffix}${ratingTag(entry.rating)}`;
     }
 
     if (entry.ruling === "duplicate") {
@@ -124,7 +129,7 @@ export const settledSection = (
         : `- ${entry.id} ${entry.locus} — duplicate: ${clip(reason, 120)}${suffix}`;
     }
 
-    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${suffix}`;
+    return `- ${entry.id} ${entry.locus}: ${entry.defect} — ${entry.ruling}: ${entry.reason || "no reason recorded"}${suffix}${ratingTag(entry.rating)}`;
   };
 
   return `\n\n### Settled in earlier rounds\n${visible.map(row).join("\n")}\n`;

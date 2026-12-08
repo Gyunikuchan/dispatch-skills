@@ -6,7 +6,11 @@ import { sha256 } from "../lib/integrity.ts";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parseReport } from "./domain/report.ts";
-import { effectiveSeverity } from "./domain/severity.ts";
+import {
+  currentRating,
+  effectiveSeverity,
+  severityOf,
+} from "./domain/severity.ts";
 import type { Finding, RosterSlot } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout.ts";
 import type { FindingsValue } from "./findings.ts";
@@ -33,6 +37,7 @@ export interface RejectionRequest {
   finding: string;
   rulingSeq: number;
   claim: Finding;
+  rating?: ReturnType<typeof refutedRating>;
   rationale: string;
   target: ReviewTarget;
   spec: { path: string; hash: string };
@@ -84,6 +89,20 @@ const identity = (
       request.spec,
     ])
   );
+
+/** The rating the rulings changed, with its severity; undefined when none differs from the finding's own. */
+export const refutedRating = (
+  finding: Finding,
+  rulings: readonly LedgerRecord[]
+) => {
+  const { impact, trigger } = currentRating(finding, rulings);
+
+  return impact !== undefined &&
+    trigger !== undefined &&
+    (impact !== finding.impact || trigger !== finding.trigger)
+    ? { impact, trigger, severity: severityOf(impact, trigger) }
+    : undefined;
+};
 
 export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
@@ -146,6 +165,7 @@ export const rejectionState = (
         finding: finding.id,
         rulingSeq: ruling.seq,
         claim: finding,
+        rating: refutedRating(finding, history),
         rationale: textValue(ruling.data["rationale"]),
         target: current.target,
         spec: current.spec,

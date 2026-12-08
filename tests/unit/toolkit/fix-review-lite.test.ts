@@ -1309,6 +1309,55 @@ test("fix-review-lite questions: list only accepted findings and neutralize revi
   }
 });
 
+test("fix-review-lite questions: a trigger-only ruling lowers the accepted finding severity", async () => {
+  const f = await fixture();
+
+  try {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () =>
+      Promise.resolve({
+        outcome: {
+          status: "ok",
+          text: JSON.stringify({
+            status: "FINDINGS",
+            findings: [
+              {
+                impact: "blocks",
+                trigger: "realistic",
+                tag: "reliability",
+                locus: "§ Work",
+                defect: "Writes are lost",
+                proposedFix: "Keep writes isolated",
+              },
+            ],
+          }),
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      });
+    const callResult = await f.call();
+
+    assert.equal(callResult.exit, 0);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      trigger: "contrived",
+      fix: "proposed",
+      rationale: "trigger: only a contrived path loses writes",
+    });
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+
+    assert.equal(exit, 0);
+    assert.ok(text.includes("- R1-F001 SHOULD § Work: Writes are lost"));
+  } finally {
+    f.cleanup();
+  }
+});
+
 const singleReviewReply = (proposedFix: string) =>
   JSON.stringify({
     status: "FINDINGS",

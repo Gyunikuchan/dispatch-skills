@@ -172,7 +172,7 @@ describe("severity corrections through the CLI", () => {
     }
   });
 
-  test("critical correction refused: one reached by correction", async () => {
+  test("critical correction recorded: lowered from the original and from one reached by correction", async () => {
     const h = correctionHarness();
 
     try {
@@ -186,34 +186,27 @@ describe("severity corrections through the CLI", () => {
         },
       ]);
 
-      const originalRefused = await h.ruling(`review:${PLAN}:R1-F001`, {
+      const lowered = await h.ruling(`review:${PLAN}:R1-F001`, {
         impact: "blocks",
-        trigger: "contrived",
       });
 
-      assert.equal(originalRefused.exit, 1);
-      assert.equal(originalRefused.output.reason, "invalid-record");
-      assert.match(originalRefused.output.summary, /reject/iu);
+      assert.equal(lowered.exit, 0, lowered.output.summary);
 
       h.seed(PLAN, [SHOULD_FINDING]);
 
       const raised = await h.ruling(`review:${PLAN}:R1-F001`, {
         impact: "critical",
         trigger: "realistic",
-        rationale:
-          "impact: the defect leaks credentials across the trust boundary",
       });
 
       assert.equal(raised.exit, 0, raised.output.summary);
 
-      const lowered = await h.ruling(`review:${PLAN}:R1-F001`, {
+      const reached = await h.ruling(`review:${PLAN}:R1-F001`, {
         impact: "blocks",
         trigger: "realistic",
-        rationale: "impact: the leak needs a second fault",
       });
 
-      assert.equal(lowered.exit, 1);
-      assert.match(lowered.output.summary, /reject/iu);
+      assert.equal(reached.exit, 0, reached.output.summary);
     } finally {
       h.cleanup();
     }
@@ -286,7 +279,7 @@ describe("severity corrections through the CLI", () => {
     }
   });
 
-  test("correction refused: an unchanged rating or a wrong-dimension rationale", async () => {
+  test("correction refused: an unchanged rating, whole or on a lone dimension", async () => {
     const h = correctionHarness();
 
     try {
@@ -294,31 +287,86 @@ describe("severity corrections through the CLI", () => {
       h.seed(PLAN, [SHOULD_FINDING]);
       const subject = `review:${PLAN}:R1-F001`;
 
-      const unchanged = await h.ruling(subject, {
-        impact: "degrades",
-        trigger: "realistic",
-      });
+      for (const unchanged of [
+        { impact: "degrades", trigger: "realistic" },
+        { impact: "degrades" },
+        { trigger: "realistic" },
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const refused = await h.ruling(subject, unchanged);
+
+        assert.equal(refused.exit, 1, JSON.stringify(unchanged));
+        assert.equal(refused.output.reason, "invalid-record");
+        assert.match(refused.output.summary, /unchanged|no change/iu);
+      }
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  test("correction recorded: one dimension, sequential overrides and a plain-word rationale", async () => {
+    const h = correctionHarness();
+
+    try {
+      await h.ready();
+      h.seed(PLAN, [SHOULD_FINDING]);
+      const subject = `review:${PLAN}:R1-F001`;
+      const plain = "The failure needs two faults at once";
+
+      const results = [
+        await h.ruling(subject, { impact: "blocks", rationale: plain }),
+        await h.ruling(subject, { trigger: "contrived", rationale: plain }),
+      ];
+
+      for (const result of results) {
+        assert.equal(result.exit, 0, result.output.summary);
+      }
+
+      const unchanged = await h.ruling(subject, { trigger: "contrived" });
 
       assert.equal(unchanged.exit, 1);
-      assert.equal(unchanged.output.reason, "invalid-record");
-      assert.match(unchanged.output.summary, /unchanged|no change/iu);
+      assert.match(
+        unchanged.output.summary,
+        /impact=blocks, trigger=contrived/u
+      );
+    } finally {
+      h.cleanup();
+    }
+  });
 
-      const wrongRationale = await h.ruling(subject, {
-        impact: "blocks",
-        trigger: "realistic",
-        rationale: "trigger: a contrived path",
-      });
+  test("correction recorded: rejected and deferred rulings, duplicate refused", async () => {
+    const h = correctionHarness();
 
-      assert.equal(wrongRationale.exit, 1);
-      assert.match(wrongRationale.output.summary, /impact/u);
+    try {
+      await h.ready();
+      h.seed(PLAN, [
+        SHOULD_FINDING,
+        { ...SHOULD_FINDING, id: "R1-F002" },
+        { ...SHOULD_FINDING, id: "R1-F003" },
+      ]);
 
-      const both = await h.ruling(subject, {
-        impact: "blocks",
+      for (const [id, ruling] of [
+        ["R1-F001", "rejected"],
+        ["R1-F002", "deferred"],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const result = await h.ruling(`review:${PLAN}:${id}`, {
+          ruling,
+          fix: undefined,
+          trigger: "contrived",
+        });
+
+        assert.equal(result.exit, 0, result.output.summary);
+      }
+
+      const duplicate = await h.ruling(`review:${PLAN}:R1-F003`, {
+        ruling: "duplicate",
+        fix: undefined,
         trigger: "contrived",
-        rationale: "Impact is wider but the trigger is rare",
       });
 
-      assert.equal(both.exit, 0, both.output.summary);
+      assert.equal(duplicate.exit, 1);
+      assert.equal(duplicate.output.reason, "invalid-record");
     } finally {
       h.cleanup();
     }

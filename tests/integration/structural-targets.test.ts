@@ -136,8 +136,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: T7 +165 (`owedLiteRound` with its brief and input checks in `fix-review-lite.ts` +74, `withOwedLite` in `review.ts` +56, the owed-round routes in `status.ts` +23 and the owed-round hint in `hints.ts` +12).
   // NOTE: T10 +58 (the `--model` and `--effort` grants mapped onto the staffed slots with their warnings in `review-round.ts` +43, the override read and platform pin in `review.ts` +11 and `delegate.ts` +4).
   // NOTE: Code review fixes +40 (new behaviour, reaching 74557): R1-F001 +10 (the owed-round clause on findings and step-back hints in `hints.ts`) and R2-F001 +30 (the clause's byte reservation, review-name clip and newline strip in `hints.ts`, so `round <n>` survives the hint bound).
-  // NOTE: Budget 74573 is the measured 74557 plus the 16 lines of headroom that every driver NOTE keeps.
-  const driverLocBudget = 74_573;
+  // NOTE: Flexible finding refutation (new behaviour, measured steps over the 74557 base, reaching 74601): T1 -9 (single-dimension `impact`/`trigger` folding in `domain/severity.ts`, with the pair loop, `critical` lock and rationale regex removed from `records.ts` and `ledger.ts`; reclaim), T2 +8 (stored `impact`/`trigger` passed to `effectiveSeverity` in `review-findings.ts`, `fix-review-lite.ts` and `review-identity.ts`, plus the refutation clause in the `findings.md` header), T3 +45 (`refutedRating` and `RejectionRequest.rating` in `confirmations.ts` +20, the original and host rating lines in `prompts.ts` +9, the settled `rating` in `review-round.ts` +10 and `domain/prompt.ts` +5, and the `trigger`-only snapshot in `review-state.ts` +1).
+  // NOTE: Budget 74617 is the measured 74601 plus the 16 lines of headroom that every driver NOTE keeps.
+  const driverLocBudget = 74_617;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`

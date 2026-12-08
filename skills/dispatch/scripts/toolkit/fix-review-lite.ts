@@ -400,7 +400,7 @@ export const acceptedFixes = (
       typeof finding["severity"] === "string" ? finding["severity"] : "unknown";
 
     const severity = isSeverity(stored)
-      ? effectiveSeverity({ severity: stored }, history)
+      ? effectiveSeverity({ ...finding, severity: stored }, history)
       : stored;
 
     questions.push(

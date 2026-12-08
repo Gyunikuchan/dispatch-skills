@@ -1282,6 +1282,7 @@ test("coverage override records require a quoted user decision in the exact summ
   }
 });
 
+// Only an accepted ruling carries a fix.
 const correction = (data: JsonObject, extra: JsonObject = {}) => ({
   kind: "ruling",
   by: "orchestrator",
@@ -1289,24 +1290,31 @@ const correction = (data: JsonObject, extra: JsonObject = {}) => ({
   data: {
     subject: "review:plan-work.plan:R1-F001",
     ruling: "accepted",
-    rationale: "impact: the gate surfaces it",
-    fix: "proposed",
+    rationale: "the gate surfaces it",
+    ...((data["ruling"] ?? "accepted") === "accepted" && { fix: "proposed" }),
     ...data,
   },
   ...extra,
 });
 
-test("severity correction refused: a lone dimension, an invalid value or a severity key", () => {
-  assert.doesNotThrow(() =>
-    validateRecord(correction({ impact: "degrades", trigger: "realistic" }))
-  );
+test("severity correction accepted: a lone dimension or a pair on accepted, rejected and deferred rulings", () => {
+  const ratings = [
+    { impact: "degrades" },
+    { trigger: "contrived" },
+    { impact: "degrades", trigger: "realistic" },
+  ];
 
-  for (const data of [{ impact: "degrades" }, { trigger: "realistic" }]) {
-    assert.throws(() => validateRecord(correction(data)), {
-      reason: "invalid-record",
-    });
+  for (const ruling of ["accepted", "rejected", "deferred"]) {
+    for (const rating of ratings) {
+      assert.doesNotThrow(
+        () => validateRecord(correction({ ...rating, ruling })),
+        `${ruling} ${JSON.stringify(rating)}`
+      );
+    }
   }
+});
 
+test("severity correction refused: an invalid value or a severity key", () => {
   assert.throws(
     () =>
       validateRecord(correction({ impact: "severe", trigger: "realistic" })),
@@ -1337,31 +1345,17 @@ test("severity correction refused: a lone dimension, an invalid value or a sever
     }
   );
 
-  for (const ruling of ["rejected", "duplicate", "deferred"]) {
+  for (const rating of [{ impact: "blocks" }, { trigger: "realistic" }]) {
     assert.throws(
-      () =>
-        validateRecord(
-          correction({ impact: "blocks", trigger: "realistic", ruling })
-        ),
-      {
-        reason: "invalid-record",
-      }
+      () => validateRecord(correction({ ...rating, ruling: "duplicate" })),
+      /data\.(?:impact|trigger)/u
+    );
+
+    assert.throws(
+      () => validateRecord(correction({ ...rating, subject: "plan:T1" })),
+      /data\.(?:impact|trigger)/u
     );
   }
-
-  assert.throws(
-    () =>
-      validateRecord(
-        correction({
-          impact: "blocks",
-          trigger: "realistic",
-          subject: "plan:T1",
-        })
-      ),
-    {
-      reason: "invalid-record",
-    }
-  );
 });
 
 test("severity correction names the allowed finding when the target is absent", async () => {

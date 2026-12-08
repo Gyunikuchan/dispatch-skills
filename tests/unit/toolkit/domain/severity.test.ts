@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+
+import {
+  currentRating,
+  effectiveSeverity,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
+
+const ruling = (
+  decision: string,
+  extra: { impact?: string; trigger?: string; rationale?: string } = {}
+) => ({
+  data: { ruling: decision, ...extra },
+});
+
+const SHOULD = {
+  severity: "SHOULD",
+  impact: "degrades",
+  trigger: "realistic",
+} as const;
+
+const MUST = {
+  severity: "MUST",
+  impact: "blocks",
+  trigger: "realistic",
+} as const;
+
+describe("currentRating", () => {
+  test("keeps the stored dimension when a ruling overrides only the other", () => {
+    assert.deepEqual(
+      currentRating(SHOULD, [ruling("accepted", { trigger: "contrived" })]),
+      { impact: "degrades", trigger: "contrived" }
+    );
+    assert.deepEqual(
+      currentRating(SHOULD, [ruling("accepted", { impact: "blocks" })]),
+      { impact: "blocks", trigger: "realistic" }
+    );
+  });
+
+  test("folds each dimension independently across later rulings", () => {
+    assert.deepEqual(
+      currentRating(SHOULD, [
+        ruling("accepted", { impact: "blocks" }),
+        ruling("rejected", { trigger: "contrived" }),
+        ruling("accepted", { rationale: "no values" }),
+      ]),
+      { impact: "blocks", trigger: "contrived" }
+    );
+  });
+
+  test("ignores invalid values and returns the stored rating without a ruling", () => {
+    assert.deepEqual(
+      currentRating(SHOULD, [ruling("accepted", { impact: "severe" })]),
+      { impact: "degrades", trigger: "realistic" }
+    );
+    assert.deepEqual(currentRating({}, []), {});
+  });
+});
+
+describe("effectiveSeverity", () => {
+  test("derives severity from the merged dimensions on an accepted ruling", () => {
+    assert.equal(
+      effectiveSeverity(SHOULD, [ruling("accepted", { impact: "blocks" })]),
+      "MUST"
+    );
+    assert.equal(
+      effectiveSeverity(MUST, [ruling("accepted", { trigger: "contrived" })]),
+      "SHOULD"
+    );
+  });
+
+  test("lowers a critical impact fully on an accepted ruling", () => {
+    assert.equal(
+      effectiveSeverity(
+        { severity: "MUST", impact: "critical", trigger: "realistic" },
+        [ruling("accepted", { impact: "minor" })]
+      ),
+      "CONSIDER"
+    );
+  });
+
+  test("keeps the higher of original and corrected on rejected and deferred rulings", () => {
+    for (const decision of ["rejected", "deferred"]) {
+      assert.equal(
+        effectiveSeverity(MUST, [ruling(decision, { impact: "minor" })]),
+        "MUST",
+        decision
+      );
+      assert.equal(
+        effectiveSeverity(SHOULD, [ruling(decision, { impact: "blocks" })]),
+        "MUST",
+        decision
+      );
+      assert.equal(
+        effectiveSeverity(SHOULD, [ruling(decision, { trigger: "contrived" })]),
+        "SHOULD",
+        decision
+      );
+    }
+  });
+
+  test("applies the decision of the latest accepted, rejected or deferred ruling", () => {
+    assert.equal(
+      effectiveSeverity(MUST, [
+        ruling("rejected", { impact: "minor" }),
+        ruling("accepted", { rationale: "fixed after all" }),
+      ]),
+      "CONSIDER"
+    );
+    assert.equal(
+      effectiveSeverity(MUST, [
+        ruling("accepted", { impact: "minor" }),
+        ruling("deferred", { rationale: "later" }),
+      ]),
+      "MUST"
+    );
+  });
+
+  test("returns the stored severity without an override or with an unresolved dimension", () => {
+    assert.equal(effectiveSeverity(MUST, [ruling("accepted")]), "MUST");
+    assert.equal(
+      effectiveSeverity({ severity: "SHOULD" }, [
+        ruling("accepted", { impact: "blocks" }),
+      ]),
+      "SHOULD"
+    );
+  });
+
+  test("honors a paired override on a legacy finding without stored dimensions", () => {
+    assert.equal(
+      effectiveSeverity({ severity: "SHOULD" }, [
+        ruling("accepted", { impact: "blocks", trigger: "realistic" }),
+      ]),
+      "MUST"
+    );
+  });
+});

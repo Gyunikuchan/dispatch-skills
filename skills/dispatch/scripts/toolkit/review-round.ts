@@ -6,7 +6,11 @@ import { nodeLinkFs, renameRetrying } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
 import type { CliDeps, HandlerContext } from "./cli.ts";
-import { loadRejections, rejectionRequest } from "./confirmations.ts";
+import {
+  loadRejections,
+  rejectionRequest,
+  refutedRating,
+} from "./confirmations.ts";
 import type { ConfirmationRound, RejectionRequest } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import type { CoverageApplies } from "./coverage.ts";
@@ -481,9 +485,12 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const settled: Settled[] = prior.flatMap((value) =>
     value.findings.flatMap((finding) => {
-      const ruling = settledRulings.findLast(
+      const history = settledRulings.filter(
         (row) => row.data["subject"] === `review:${review}:${finding.id}`
       );
+
+      const ruling = history.at(-1);
+      const rating = refutedRating(finding, history);
 
       const state = settledRejections.find(
         (rejection) => rejection.request.finding === finding.id
@@ -495,7 +502,10 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
               id: finding.id,
               locus: finding.locus,
               defect: finding.defect,
-              severity: effective(finding, settledRulings),
+              severity: effectiveSeverity(finding, history),
+              ...(rating && {
+                rating: `${rating.impact}/${rating.trigger} (${rating.severity})`,
+              }),
               ...(state && {
                 rejectionConfirmed: state.state === "confirmed",
               }),

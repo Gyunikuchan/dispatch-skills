@@ -162,6 +162,8 @@ export const reviewRows = (
         recurrence?: { of?: unknown };
         unresolved?: { of?: unknown };
         origin?: unknown;
+        impact?: unknown;
+        trigger?: unknown;
       };
 
       const history = fold.records.filter(
@@ -176,7 +178,7 @@ export const reviewRows = (
         typeof finding.severity === "string" ? finding.severity : "unknown";
 
       const severity: string = isSeverity(stored)
-        ? effectiveSeverity({ severity: stored }, history)
+        ? effectiveSeverity({ ...finding, severity: stored }, history)
         : stored;
 
       const rulingValue: unknown = ruling?.data["ruling"];
@@ -305,7 +307,8 @@ export const renderFindingsSection = (
 const field = (value: unknown) => line(value) || "—";
 
 const FIX_RULE =
-  "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty.";
+  "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty." +
+  " You may refute any finding detail: upgrade or downgrade `impact` or `trigger` (likelihood) individually or together, or dispute defect, locus, category, origin, or proposed fix with source evidence in `rationale`.";
 
 export const renderFindingsFile = (findings: readonly Finding[]) => {
   if (!findings.length) {

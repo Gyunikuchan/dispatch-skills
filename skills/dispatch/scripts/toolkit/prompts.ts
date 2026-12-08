@@ -129,6 +129,14 @@ export const designContextSection = (
     : "";
 };
 
+const ratingLines = ({ claim, rating }: RejectionRequest) =>
+  rating
+    ? [claim, rating].map(
+        ({ impact, trigger, severity }, index) =>
+          `${index ? "Host" : "Original"} rating: ${impact}/${trigger} (${severity})`
+      )
+    : [];
+
 export const reviewPrompt = (
   kind: ReviewKind,
   context: {
@@ -239,7 +247,7 @@ export const reviewPrompt = (
     ? `\n\n### Pending MUST rejection confirmation\nReview each original claim and the host evidence. Add \`confirmations\` to the JSON report with exactly \`requestId\`, \`decision\` (\`agree|disagree\`), and a nonblank evidence-backed \`rationale\`: [{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]. Answer every assigned request exactly once. Keep ordinary \`status\` and \`findings\`. A pending MUST rejection is open until explicit agreement; omission is not confirmation.\n${requests
         .map(
           (request) =>
-            `\nRequest ID: \`${request.requestId}\`\nOriginal finding: ${request.finding} ${request.claim.locus}: ${request.claim.defect}\nProposed fix: ${request.claim.proposedFix}\nHost rejection: ${request.rationale}\n`
+            `\nRequest ID: \`${request.requestId}\`\nOriginal finding: ${request.finding} ${request.claim.locus}: ${request.claim.defect}\nProposed fix: ${request.claim.proposedFix}\n${[...ratingLines(request), `Host rejection: ${request.rationale}`].join("\n")}\n`
         )
         .join("")}`
     : "";
@@ -298,6 +306,7 @@ export const confirmationPrompt = (
     `- Spec: ${context.spec.path}`,
     `- Original finding: ${request.claim.defect}`,
     `- Proposed fix: ${request.claim.proposedFix}`,
+    ...ratingLines(request).map((line) => `- ${line}`),
     `- Host rejection: ${request.rationale}`,
     "",
   ]);

@@ -11,6 +11,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { RejectionRequest } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import {
   assembleTemplate,
   extractDocumentLayers,
@@ -530,6 +531,122 @@ test("settled section stays within its round-7 budget", () => {
     bytes <= 16_500 && bytes < SETTLED_ROUND_7_BASELINE_BYTES,
     `${bytes} B exceeds the round-7 budget`
   );
+});
+
+test("settled rows append the refuted rating on accepted, rejected and deferred rows only", () => {
+  const plain = {
+    id: "R1-F001",
+    locus: "§ Work",
+    defect: "Unbounded writes",
+    ruling: "accepted",
+    reason: "Bounded",
+  };
+
+  const rated = { ...plain, rating: "degrades/contrived (CONSIDER)" };
+
+  const tag = " [rating: degrades/contrived (CONSIDER)]";
+
+  assert.deepEqual(
+    settledRows(
+      settledSection([
+        rated,
+        { ...rated, id: "R1-F002", ruling: "rejected", severity: "SHOULD" },
+        { ...rated, id: "R1-F003", ruling: "deferred" },
+        { ...rated, id: "R1-F004", ruling: "duplicate" },
+        { ...plain, id: "R1-F005" },
+      ])
+    ),
+    [
+      `- R1-F001 § Work: Unbounded writes — accepted: Bounded${tag}`,
+      `- R1-F002 § Work: Unbounded writes — rejected: Bounded${tag}`,
+      `- R1-F003 § Work: Unbounded writes — deferred: Bounded${tag}`,
+      "- R1-F004 § Work — duplicate: Bounded",
+      "- R1-F005 § Work: Unbounded writes — accepted: Bounded",
+    ]
+  );
+});
+
+const refutedRequest: RejectionRequest = {
+  requestId: "a".repeat(64),
+  review: "plan-work.plan",
+  finding: "R1-F001",
+  rulingSeq: 3,
+  claim: {
+    id: "R1-F001",
+    severity: "MUST",
+    impact: "blocks",
+    trigger: "realistic",
+    category: "correctness",
+    locus: "§ Work",
+    defect: "Writes are unbounded",
+    proposedFix: "Bound each write",
+    sources: ["agy[0]"],
+    scope: "in",
+  },
+  rationale: "The captured implementation bounds each write",
+  target: { base: "b".repeat(40), head: "c".repeat(40) },
+  spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
+  sourceSlots: ["agy[0]"],
+};
+
+const RATING_LINES = [
+  "Original rating: blocks/realistic (MUST)",
+  "Host rating: blocks/contrived (SHOULD)",
+];
+
+test("confirmation and review prompts show the refuted rating before the host rejection only when refuted", () => {
+  const refuted = {
+    ...refutedRequest,
+    rating: {
+      impact: "blocks" as const,
+      trigger: "contrived" as const,
+      severity: "SHOULD" as const,
+    },
+  };
+
+  const compact = confirmationPrompt("plan", {
+    spec: refuted.spec,
+    artifact: "work.plan.md",
+    target: refuted.target,
+    scope: "Re-review round 2 (confirmation-only)",
+    requests: [refuted],
+  });
+
+  assert.ok(
+    compact.includes(
+      `- Proposed fix: Bound each write\n${RATING_LINES.map((line) => `- ${line}`).join("\n")}\n- Host rejection: The captured implementation bounds each write`
+    )
+  );
+
+  const standard = reviewPrompt("plan", {
+    ...reviewContext("plan"),
+    round: 2,
+    requests: [refuted],
+  });
+
+  assert.ok(
+    standard.includes(
+      `Proposed fix: Bound each write\n${RATING_LINES.join("\n")}\nHost rejection: The captured implementation bounds each write\n`
+    )
+  );
+
+  for (const prompt of [
+    confirmationPrompt("plan", {
+      spec: refuted.spec,
+      artifact: "work.plan.md",
+      target: refuted.target,
+      scope: "Re-review round 2 (confirmation-only)",
+      requests: [refutedRequest],
+    }),
+    reviewPrompt("plan", {
+      ...reviewContext("plan"),
+      round: 2,
+      requests: [refutedRequest],
+    }),
+  ]) {
+    assert.doesNotMatch(prompt, /rating:/u);
+    assert.match(prompt, /Host rejection: The captured/u);
+  }
 });
 
 const DECISION = {

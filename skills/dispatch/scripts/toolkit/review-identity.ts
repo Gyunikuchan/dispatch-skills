@@ -80,7 +80,8 @@ const storedFinding = (value: unknown) => {
     refuse("review-required");
   }
 
-  const { id, severity, locus, unresolved, recurrence } = value;
+  const { id, severity, locus, unresolved, recurrence, impact, trigger } =
+    value;
 
   if (
     typeof id !== "string" ||
@@ -93,12 +94,16 @@ const storedFinding = (value: unknown) => {
   return {
     id,
     severity,
+    impact,
+    trigger,
     locus,
     unresolved: isRecord(unresolved) ? unresolved["of"] : undefined,
     recurrence: isRecord(recurrence) ? recurrence["of"] : undefined,
   } satisfies {
     id: string;
     severity: Severity;
+    impact: unknown;
+    trigger: unknown;
     locus: unknown;
     unresolved: unknown;
     recurrence: unknown;

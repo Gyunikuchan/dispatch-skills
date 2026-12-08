@@ -338,11 +338,14 @@ const refuseCorrection = (why: string): never => {
 /** Refuses a severity correction the stored finding or earlier rulings cannot support; fails closed when the finding is unreadable. */
 // oxlint-disable-next-line eslint/complexity -- correction validation branches per record shape, path containment, and impact transition.
 const checkCorrection = (session: string, fold: Fold, data: unknown) => {
-  if (!isRecord(data) || data["impact"] === undefined) {
+  if (
+    !isRecord(data) ||
+    (data["impact"] === undefined && data["trigger"] === undefined)
+  ) {
     return;
   }
 
-  const { subject, rationale } = data;
+  const { subject } = data;
 
   const [, review, id, round] =
     typeof subject === "string" ? (CORRECTED_SUBJECT.exec(subject) ?? []) : [];
@@ -421,36 +424,11 @@ const checkCorrection = (session: string, fold: Fold, data: unknown) => {
 
   const currentSummary = `; current: impact=${current.impact}, trigger=${current.trigger}`;
 
-  if (current.impact === "critical" && data["impact"] !== "critical") {
-    refuseCorrection(
-      `a critical impact cannot be lowered by correction; rule the finding rejected, which needs reviewer confirmation${
-        currentSummary
-      }`
-    );
-  }
-
-  const changed = (["impact", "trigger"] as const).filter(
-    (dimension) => current[dimension] !== data[dimension]
-  );
-
-  if (!changed.length) {
+  if (
+    (data["impact"] ?? current.impact) === current.impact &&
+    (data["trigger"] ?? current.trigger) === current.trigger
+  ) {
     refuseCorrection(`the corrected rating is unchanged${currentSummary}`);
-  }
-
-  const unnamed = changed.filter(
-    (dimension) =>
-      typeof rationale !== "string" ||
-      !new RegExp(String.raw`\b` + dimension + String.raw`\b`, "iu").test(
-        rationale
-      )
-  );
-
-  if (unnamed.length) {
-    refuseCorrection(
-      `data.rationale must name each changed dimension; missing: ${unnamed.join(
-        ", "
-      )}${currentSummary}`
-    );
   }
 };
 
