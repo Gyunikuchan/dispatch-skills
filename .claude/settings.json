@@ -18,19 +18,5 @@
   "env": {
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "75",
     "CODEGRAPH_TELEMETRY": "0"
-  },
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR:-.}/scripts/codegraph-session.ts\"",
-            "timeout": 60,
-            "statusMessage": "Syncing CodeGraph index"
-          }
-        ]
-      }
-    ]
   }
 }

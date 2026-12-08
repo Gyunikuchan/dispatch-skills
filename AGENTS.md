@@ -37,7 +37,7 @@ For breaking changes, adopt the simpler current behavior and drop legacy support
 Integrate edits into existing structure—rephrase, reorder, and prune before adding text. Keep each rule in one canonical home; inline in `skills/dispatch/SKILL.md` only when every branch needs it. Cut or consolidate before raising structural ceilings (`SKILL.md` bytes, step budgets, driver LOC); a genuine new rule or behavior may raise a ceiling without user approval if the reason is recorded beside it and reported in handoff (duplicates never justify a raise).
 
 - **Human docs (`README.md`, `references/readme/`):** Structure around user tasks with realistic examples, setups, limits, and recovery, matching the root and `dispatch` READMEs.
-- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) (and `SKILL-MECHANICS.md` for skill frontmatter/routing) across skills, prompts, templates, references, and script-emitted instructions. Prefer principles with concise illustrative examples over prescriptive rules or exhaustive inventories where possible, so skills stay adaptable, succinct, and maintainable; reserve rigid rules for safety, data-loss, and user-gate invariants. Include rationale only when it alters execution.
+- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) (and `SKILL-MECHANICS.md` for skill frontmatter/routing) across skills, prompts, templates, references, and script-emitted instructions. Prefer principles with concise examples over prescriptive rules or exhaustive inventories; reserve rigid rules for safety, data-loss, and user-gate invariants. Include rationale only when it alters execution.
 - **Knowledge base (`docs/`):** Put active ADRs and long-term rationale in `docs/decisions/`; put operational rules in `skills/dispatch/references/`.
 - **Terminology:** Use [glossary.md](skills/dispatch/references/glossary.md) as the maintainer source of truth for canonical terms and banned synonyms when editing prose or `scripts/check-terms.ts`.
 
@@ -45,7 +45,7 @@ Integrate edits into existing structure—rephrase, reorder, and prune before ad
 
 Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerShell) across Antigravity, Claude Code, GitHub Copilot, OpenCode, and Codex.
 
-- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if it reports another worktree's index, run `node scripts/codegraph-session.ts` first. Include this in subagent and writer briefs; reasoning voices and platform delegates run it when their brief allows reading.
+- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP, else `npx --no codegraph explore "<symbols>"`) before grep/find or reading code; read returned ranges (whole for non-code/small files). Run `node scripts/codegraph-index.ts` once per session without MCP, or when CodeGraph reports another worktree's index or none. Include this in subagent and writer briefs; reasoning voices and platform delegates run it when their brief allows reading.
 - **Naming and paths:** Use kebab-case for skill IDs, filenames, and slugs. Use Node `path` in scripts.
 - **Shell and TypeScript:** Use universal shell syntax or Node scripts with explicit environment branches. Write native erasable `.ts` with `.ts` relative imports (`tsconfig.json`).
 - **Scratch:** Store transient artifacts in `.scratch/`; commit only when instructed.
@@ -53,12 +53,12 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 
 ## Verification Details
 
-- **Aggregate suites:** After the last edit, run plan `Check:` commands, then `npm run maintain` once: it fixes format, lint and generated files, then runs `npm test`, the check-only suite for `Check:` rows and verifiers. Run `npm run test:e2e` (about 9 min, in the background) for toolkit, Git, or subprocess changes (CI runs `npm run test:all`). Record evidence per criterion; failed or unrun checks remain open.
-- **Focused Node tests:** Run `npm run test:file -- [--test-name-pattern="PATTERN"] TEST_FILE...`. Before aggregate verification, run every modified and impacted test file unfiltered.
+- **Aggregate suites:** After the last edit, run plan `Check:` commands, then `npm run maintain` once (fixes format, lint and generated files, then runs the check-only `npm test` that `Check:` rows and verifiers use). For toolkit, Git, or subprocess changes, also run `npm run test:e2e` in the background (~9 min). Record evidence per criterion; failed or unrun checks remain open.
+- **Focused tests:** `npm run test:file -- [--test-name-pattern="PATTERN"] FILE...`; before aggregate verification, run every modified and impacted test file unfiltered.
 - **Brief sizing:** Measure UTF-8 bytes with `node scripts/brief-size.ts <file...>`; save output in `.scratch/` and link in handoff.
 - **Test layers:** Keep unit tests in memory; restrict physical FS I/O to byte/storage checks within timing budgets; put real Git/subprocess flows in `tests/e2e/`. Apply [quality-bar.md § testing](skills/dispatch/references/templates/quality-bar.md#testing) for retention, oracles, and naming.
 - **Toolkit changes:** List callers with CodeGraph; test every caller family, including failures after each durable boundary.
-- **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan; `npm run maintain` regenerates it.
+- **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan.
 
 ## Long-Running Work and Handoff
 
