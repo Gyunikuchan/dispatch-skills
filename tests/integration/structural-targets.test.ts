@@ -135,8 +135,9 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: T3 +69 (the carried-ID verifier scaffold, the numeric `cycle` and the scoped assignment warnings in `brief.ts` +66, and the relaunch refusal text in `writers.ts` +3).
   // NOTE: T7 +165 (`owedLiteRound` with its brief and input checks in `fix-review-lite.ts` +74, `withOwedLite` in `review.ts` +56, the owed-round routes in `status.ts` +23 and the owed-round hint in `hints.ts` +12).
   // NOTE: T10 +58 (the `--model` and `--effort` grants mapped onto the staffed slots with their warnings in `review-round.ts` +43, the override read and platform pin in `review.ts` +11 and `delegate.ts` +4).
-  // NOTE: Budget 74533 is the measured 74517 plus the 16 lines of headroom that every driver NOTE keeps.
-  const driverLocBudget = 74_533;
+  // NOTE: Code review fixes +40 (new behaviour, reaching 74557): R1-F001 +10 (the owed-round clause on findings and step-back hints in `hints.ts`) and R2-F001 +30 (the clause's byte reservation, review-name clip and newline strip in `hints.ts`, so `round <n>` survives the hint bound).
+  // NOTE: Budget 74573 is the measured 74557 plus the 16 lines of headroom that every driver NOTE keeps.
+  const driverLocBudget = 74_573;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`

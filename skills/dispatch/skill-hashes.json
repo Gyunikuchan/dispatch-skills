@@ -151,7 +151,7 @@
   "scripts/toolkit/findings.ts": "693e69378e76686527c11adec2aeb27cefea5aead8cc908633f7f0f4301f6324",
   "scripts/toolkit/fix-review-lite.ts": "602641fbc55c3904e81ff1011e5cfd67d535ddb841ae3d9b50d9e79b6f68d7e6",
   "scripts/toolkit/git.ts": "a9a8eb6e4bb84dc944182f03936c465a529f9afca7c4aecfec1d51e9bbc33af7",
-  "scripts/toolkit/hints.ts": "de1b19d91282609bf4e487ea1d961eefbb9b0ddb011fc18e55cdac99e6898576",
+  "scripts/toolkit/hints.ts": "9efa25b386f7ba56a8331df5d3abe7d15f4657b868e6dd8d9c3d187d425b8a51",
   "scripts/toolkit/input.ts": "6498a36d8a78bd23e6c95866d9cb4dcedefc2435f9aa203baebbc9c459573d94",
   "scripts/toolkit/integrate.ts": "cb8c2ce79675c0e1dea40ca1eda7b3ede61f63a64e9ab6d3b1975642effb31ef",
   "scripts/toolkit/integration-state.ts": "e1a54b8a30457b756221e041bbb5dfe0948c07be4d76bf8cc218f34fd5510fd5",

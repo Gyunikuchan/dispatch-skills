@@ -88,18 +88,19 @@ const hasOpenEscalation = (fold: Fold) => {
 const renderReview = (targetArg: string) =>
   `Run review — help review run — review run ${targetArg} --session <session> --host <platform> [--pins <pins>]`;
 
-// A path that is unsafe or overflows the hint bound renders as its placeholder.
+// A path that is unsafe or overflows `max` renders as its placeholder.
 const boundedHint = (
   render: (target: string) => string,
   target: string,
-  placeholder: string
+  placeholder: string,
+  max = HINT_MAX_BYTES
 ) => {
   const candidateHint = /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/u.test(target)
     ? render(target)
     : undefined;
 
   return candidateHint !== undefined &&
-    Buffer.byteLength(candidateHint, "utf-8") <= HINT_MAX_BYTES
+    Buffer.byteLength(candidateHint, "utf-8") <= max
     ? candidateHint
     : formatHint(render(placeholder));
 };
@@ -160,8 +161,29 @@ const owedRound = (owedLite: unknown) =>
   isRecord(owedLite) &&
   typeof owedLite["review"] === "string" &&
   typeof owedLite["round"] === "number"
-    ? `${owedLite["review"]} round ${owedLite["round"]}`
+    ? {
+        review: owedLite["review"].replaceAll(/[\r\n]+/gu, " "),
+        round: owedLite["round"],
+      }
     : undefined;
+
+const OWED_PREFIX = "; owed fix-review-lite note: ";
+
+// A name clipped to this many bytes still identifies the review.
+const OWED_NAME_BYTES = 16;
+
+// Clips only the review name, so the owed round survives the hint bound.
+const withOwedClause = (
+  hint: string,
+  owed: { review: string; round: number }
+) => {
+  const tail = ` round ${owed.round}`;
+
+  const room =
+    HINT_MAX_BYTES - Buffer.byteLength(`${hint}${OWED_PREFIX}${tail}`, "utf-8");
+
+  return `${hint}${OWED_PREFIX}${clipBytes(owed.review, Math.max(room, 3))}${tail}`;
+};
 
 // Review rows: a completed round names its rulings file or its clean next step.
 const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
@@ -177,21 +199,29 @@ const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
   const owed = owedRound(owedLite);
 
   if (stepBack || Number(findingsCount) > 0) {
-    // The owed round trails the adjudication text; its clause is short enough to survive the placeholder fallback.
-    const owedNote =
-      owed === undefined ? "" : `; owed fix-review-lite note: ${owed}`;
+    if (typeof rulingsFile !== "string") {
+      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
+      return undefined;
+    }
 
-    return typeof rulingsFile === "string"
-      ? boundedHint(
-          (file) =>
-            stepBack
-              ? `Record step-back — help ruling — fill every ruling ${FIX_VALUES} and the step-back ruling, then ledger append ${file} --session <session>${owedNote}`
-              : `Adjudicate findings — help ruling — fill every ruling ${FIX_VALUES}, then ledger append ${file} --session <session>${owedNote}`,
-          rulingsFile,
-          "<rulingsFile>"
-        )
-      : // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-        undefined;
+    // A rulings path stays when the owed clause still fits after it with at least a short name; withOwedClause clips the rest.
+    const reserve =
+      owed === undefined
+        ? 0
+        : Buffer.byteLength(`${OWED_PREFIX} round ${owed.round}`, "utf-8") +
+          Math.min(Buffer.byteLength(owed.review, "utf-8"), OWED_NAME_BYTES);
+
+    const hint = boundedHint(
+      (file) =>
+        stepBack
+          ? `Record step-back — help ruling — fill every ruling ${FIX_VALUES} and the step-back ruling, then ledger append ${file} --session <session>`
+          : `Adjudicate findings — help ruling — fill every ruling ${FIX_VALUES}, then ledger append ${file} --session <session>`,
+      rulingsFile,
+      "<rulingsFile>",
+      HINT_MAX_BYTES - reserve
+    );
+
+    return owed === undefined ? hint : withOwedClause(hint, owed);
   }
 
   if (findingsCount !== 0) {
@@ -202,7 +232,7 @@ const reviewRunHint = (value: unknown, bind: LedgerRecord) => {
   // NOTE: the owed round is behind this one, so no lite brief can address it; a clean round has no findings hint to keep.
   if (owed !== undefined) {
     return formatHint(
-      `Fix-review-lite skipped — help ledger append — ${owed} had accepted fixes and no lite note; record a note explaining the skip`
+      `Fix-review-lite skipped — help ledger append — ${owed.review} round ${owed.round} had accepted fixes and no lite note; record a note explaining the skip`
     );
   }
 

@@ -263,6 +263,64 @@ describe("stepHint review run rows", () => {
       );
     }
 
+    // A long review name is clipped, never the owed round, on both branches.
+    for (const review of [
+      "plan-diagnostics-triage-fixes.plan",
+      "x".repeat(300),
+    ]) {
+      for (const value of [
+        { findingsCount: 2 },
+        { findingsCount: 0, stepBackDue: true },
+      ]) {
+        const hint =
+          reviewHint(planBind, {
+            owedLite: { review, round: 12 },
+            ...value,
+            rulingsFile: RULINGS_FILE,
+          }) ?? "";
+
+        assert.ok(Buffer.byteLength(hint, "utf-8") <= HINT_MAX_BYTES);
+        // The name keeps its prefix; only a name that overflows ends in an ellipsis.
+        assert.ok(
+          hint.includes(
+            `ledger append <rulingsFile> --session <session>; owed fix-review-lite note: ${review.slice(0, 5)}`
+          )
+        );
+        assert.ok(
+          hint.endsWith(
+            review.length > 40 || value.stepBackDue === true
+              ? "… round 12"
+              : `${review} round 12`
+          )
+        );
+      }
+    }
+
+    // A short rulings path stays and only a long review name is clipped.
+    const kept =
+      reviewHint(planBind, {
+        owedLite: { review: "y".repeat(41), round: 12 },
+        findingsCount: 2,
+        rulingsFile: "rulings.json",
+      }) ?? "";
+
+    assert.ok(Buffer.byteLength(kept, "utf-8") <= HINT_MAX_BYTES);
+    assert.ok(
+      kept.includes(
+        "ledger append rulings.json --session <session>; owed fix-review-lite note: yyyy"
+      )
+    );
+    assert.ok(kept.endsWith("… round 12"));
+
+    // Newlines in the review name never break the one-line hint.
+    assert.ok(
+      reviewHint(planBind, {
+        owedLite: { review: "a\nb\r\nc", round: 1 },
+        findingsCount: 2,
+        rulingsFile: "rulings.json",
+      })?.endsWith("; owed fix-review-lite note: a b c round 1") === true
+    );
+
     assert.equal(
       reviewHint(planBind, {
         findingsCount: 0,
