@@ -159,6 +159,8 @@ describe("stepHint review run rows", () => {
       }),
     });
 
+  const FIX_VALUES = "fix: proposed | alternative: <reason> if accepted";
+
   test("a step-back or findings round names the rulings file and the step-back row wins", () => {
     assert.equal(
       reviewHint(planBind, {
@@ -166,7 +168,7 @@ describe("stepHint review run rows", () => {
         stepBackDue: true,
         rulingsFile: RULINGS_FILE,
       }),
-      `Record step-back — help ruling — fill every ruling and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+      `Record step-back — help ruling — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
     );
     assert.equal(
       reviewHint(planBind, {
@@ -174,14 +176,14 @@ describe("stepHint review run rows", () => {
         stepBackDue: true,
         rulingsFile: RULINGS_FILE,
       }),
-      `Record step-back — help ruling — fill every ruling and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+      `Record step-back — help ruling — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
     );
     assert.equal(
       reviewHint(designBind, {
         findingsCount: 3,
         rulingsFile: RULINGS_FILE,
       }),
-      `Adjudicate findings — help ruling — fill every ruling, then ledger append ${RULINGS_FILE} --session <session>`
+      `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append ${RULINGS_FILE} --session <session>`
     );
   });
 
@@ -216,6 +218,66 @@ describe("stepHint review run rows", () => {
       reviewHint(designBind, {}, designHashes),
       "Review clean — help approval — present the design for user approval"
     );
+  });
+
+  test("an owed lite round replaces the clean hint and trails the findings and step-back hints", () => {
+    const owedLite = { review: "plan-work.plan", round: 1 };
+
+    const skipped =
+      "Fix-review-lite skipped — help ledger append — plan-work.plan round 1 had accepted fixes and no lite note; record a note explaining the skip";
+
+    for (const bind of [planBind, designBind]) {
+      const hint = reviewHint(bind, { owedLite });
+      assert.equal(hint, skipped);
+      assert.ok(Buffer.byteLength(hint ?? "", "utf-8") <= HINT_MAX_BYTES);
+    }
+
+    const owedNote = "; owed fix-review-lite note: plan-work.plan round 1";
+
+    // A short rulings path stays and the owed round trails the adjudication text.
+    assert.equal(
+      reviewHint(planBind, {
+        owedLite,
+        findingsCount: 2,
+        rulingsFile: "rulings.json",
+      }),
+      `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append rulings.json --session <session>${owedNote}`
+    );
+
+    // A path that overflows the bound falls back to the placeholder and still names the owed round.
+    for (const value of [
+      { findingsCount: 2 },
+      { findingsCount: 0, stepBackDue: true },
+    ]) {
+      const hint = reviewHint(planBind, {
+        owedLite,
+        ...value,
+        rulingsFile: RULINGS_FILE,
+      });
+
+      assert.ok(Buffer.byteLength(hint ?? "", "utf-8") <= HINT_MAX_BYTES);
+      assert.ok(
+        (hint ?? "").endsWith(
+          `ledger append <rulingsFile> --session <session>${owedNote}`
+        )
+      );
+    }
+
+    assert.equal(
+      reviewHint(planBind, {
+        findingsCount: 0,
+        stepBackDue: true,
+        rulingsFile: RULINGS_FILE,
+      }),
+      `Record step-back — help ruling — fill every ruling (${FIX_VALUES}) and the step-back ruling, then ledger append ${RULINGS_FILE} --session <session>`
+    );
+
+    // A malformed owed value never replaces the review hint.
+    assert.equal(
+      reviewHint(planBind, { owedLite: "round 1" }),
+      "Review clean — help status show — status show --resume --session <session>"
+    );
+    assert.equal(reviewHint(planBind, { owedLite, skipped: true }), undefined);
   });
 
   test("a clean round with neither plan nor design bound gets no hint", () => {
@@ -279,8 +341,7 @@ describe("stepHint review run rows", () => {
   });
 
   test("a rulings path that overflows the hint bound or holds unsafe characters falls back to the placeholder", () => {
-    const expected =
-      "Adjudicate findings — help ruling — fill every ruling, then ledger append <rulingsFile> --session <session>";
+    const expected = `Adjudicate findings — help ruling — fill every ruling (${FIX_VALUES}), then ledger append <rulingsFile> --session <session>`;
 
     for (const rulingsFile of [
       `.state/reviews/${"x".repeat(240)}/round-1/rulings.json`,

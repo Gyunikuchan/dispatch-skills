@@ -4,6 +4,7 @@ import path from "node:path";
 import { isRecord } from "../lib/config.ts";
 import { parseJson } from "../lib/integrity.ts";
 import type { JsonObject } from "../lib/integrity.ts";
+import { readManifest } from "../lib/session.ts";
 import { findSensitiveMatch } from "../platforms/runner.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import {
@@ -29,7 +30,7 @@ import { effectiveSeverity, RANK } from "./domain/severity.ts";
 import type { Severity } from "./domain/types.ts";
 import { git, gitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { foldLedger } from "./ledger.ts";
+import { foldLedger, latest } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
 import { safeRepoPath, within } from "./lint.ts";
 import { present, strings } from "./narrow.ts";
@@ -518,6 +519,121 @@ const completedRounds = (reviewDir: string) => {
   return rounds.toSorted((a, b) => b.number - a.number);
 };
 
+const NO_CHANGE = "No change since the reviewed round input";
+
+/** The newest completed round of a bound artifact, as the brief and `review run --note` select it: by recorded artifact path, because plan and design review IDs hold only the basename. */
+const roundOf = (reviewDir: string, artifact: string) => {
+  const real = canonical(artifact);
+
+  return completedRounds(reviewDir).find(
+    (candidate) =>
+      typeof candidate.metadata["artifactPath"] === "string" &&
+      canonical(candidate.metadata["artifactPath"]) === real
+  );
+};
+
+/** Ordinals of the lite notes recorded under a key prefix; other keys under it are not lite notes. */
+const liteNoteOrdinals = (fold: Fold, prefix: string) =>
+  fold.records.flatMap((record) =>
+    record.kind === "note" &&
+    record.key.startsWith(prefix) &&
+    /^[1-9]\d*$/u.test(record.key.slice(prefix.length))
+      ? [Number(record.key.slice(prefix.length))]
+      : []
+  );
+
+/** The spec and artifact text a round's brief reads; refuses with the reason a round cannot be briefed. */
+const briefSources = (round: Round, artifact: string) => {
+  const specMeta = round.metadata["spec"];
+  const specPath = isRecord(specMeta) ? specMeta["path"] : undefined;
+  const specHash = isRecord(specMeta) ? specMeta["hash"] : undefined;
+
+  if (typeof specPath !== "string" || typeof specHash !== "string") {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "Round records no spec path and hash"
+    );
+  }
+
+  const specText = readText(specPath);
+
+  if (specText === null) {
+    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
+  }
+
+  const source = readText(artifact);
+
+  if (source === null) {
+    throw new ToolError(1, "invalid-input", `Cannot read artifact ${artifact}`);
+  }
+
+  return { specPath, specHash, specText, source };
+};
+
+export interface OwedLite {
+  review: string;
+  round: number;
+}
+
+export interface OwedLiteResult {
+  owed?: OwedLite;
+  warning?: string;
+}
+
+/** The bound plan or design round whose accepted fixes still lack a lite note: the newest completed round only, since the brief and `--note` address no other. A round the brief cannot render is not owed and comes back as a warning. */
+export const owedLiteRound = (session: string, fold: Fold): OwedLiteResult => {
+  const bound = latest(fold, "bind")?.data;
+  const plan = bound?.["plan"];
+  const design = bound?.["design"];
+  const planned = typeof plan === "string" && plan !== "";
+  const target = planned ? plan : design;
+
+  if (typeof target !== "string" || target === "") {
+    return {};
+  }
+
+  const artifact = path.resolve(readManifest(session).repositoryRoot, target);
+  const review = reviewId(planned ? "plan" : "design", artifact);
+  const reviewDir = reviewDirectory(session, review);
+  const round = roundOf(reviewDir, artifact);
+
+  if (
+    !round ||
+    acceptedFixes(fold, review, round.findings).length === 0 ||
+    liteNoteOrdinals(fold, `fix-review-lite:${review}:${round.number}:`)
+      .length > 0
+  ) {
+    return {};
+  }
+
+  try {
+    const { source } = briefSources(round, artifact);
+
+    // The brief refuses a round whose governed text still equals its input, so such a round is no owed check.
+    const input = readText(
+      path.join(reviewDir, `round-${round.number}.input.md`)
+    );
+
+    if (
+      input ===
+      (planned ? governedPlanText(source) : governedDesignText(source))
+    ) {
+      throw new ToolError(4, "nothing-to-review", NO_CHANGE);
+    }
+  } catch (error) {
+    if (error instanceof ToolError) {
+      return {
+        warning: `fix-review-lite round ${round.number} of ${review} is not owed: ${error.message}`,
+      };
+    }
+
+    throw error;
+  }
+
+  return { owed: { review, round: round.number } };
+};
+
 // oxlint-disable-next-line eslint/complexity -- lite-brief branches per arg shape, kind gate, round presence, and ruling state.
 export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
   const [target] = ctx.args;
@@ -545,13 +661,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
   // NOTE: selection by recorded artifactPath, not the bind, so a same-basename artifact or an unbound session never picks the wrong round.
   const review = reviewId(kind, artifact);
   const reviewDir = reviewDirectory(ctx.session, review);
-  const artifactReal = canonical(artifact);
-
-  const round = completedRounds(reviewDir).find(
-    (candidate) =>
-      typeof candidate.metadata["artifactPath"] === "string" &&
-      canonical(candidate.metadata["artifactPath"]) === artifactReal
-  );
+  const round = roundOf(reviewDir, artifact);
 
   if (!round) {
     throw new ToolError(
@@ -572,29 +682,10 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
     );
   }
 
-  const specMeta = round.metadata["spec"];
-  const specPath = isRecord(specMeta) ? specMeta["path"] : undefined;
-  const specHash = isRecord(specMeta) ? specMeta["hash"] : undefined;
-
-  if (typeof specPath !== "string" || typeof specHash !== "string") {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "Round records no spec path and hash"
-    );
-  }
-
-  const specText = readText(specPath);
-
-  if (specText === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
-  }
-
-  const source = readText(artifact);
-
-  if (source === null) {
-    throw new ToolError(1, "invalid-input", `Cannot read artifact ${artifact}`);
-  }
+  const { specPath, specHash, specText, source } = briefSources(
+    round,
+    artifact
+  );
 
   const snapshot = path.join(round.dir, "spec.snapshot.md");
   let specLine: string;
@@ -638,11 +729,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
     }
 
     if (!diff.changed) {
-      throw new ToolError(
-        4,
-        "nothing-to-review",
-        "No change since the reviewed round input"
-      );
+      throw new ToolError(4, "nothing-to-review", NO_CHANGE);
     }
 
     fs.writeFileSync(diffFile, diff.stdout);
@@ -663,20 +750,7 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
 
     const notePrefix = `fix-review-lite:${review}:${round.number}:`;
 
-    const ordinal =
-      Math.max(
-        0,
-        ...fold.records
-          .filter(
-            (record) =>
-              record.kind === "note" && record.key.startsWith(notePrefix)
-          )
-          .flatMap((record) =>
-            /^[1-9]\d*$/u.test(record.key.slice(notePrefix.length))
-              ? [Number(record.key.slice(notePrefix.length))]
-              : []
-          )
-      ) + 1;
+    const ordinal = Math.max(0, ...liteNoteOrdinals(fold, notePrefix)) + 1;
 
     const noteKey = notePrefix + ordinal;
 

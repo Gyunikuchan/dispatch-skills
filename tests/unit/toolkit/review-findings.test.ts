@@ -676,6 +676,8 @@ test("findings file: renders Markdown in severity order with neutralized text an
   assert.equal(
     renderFindingsFile([legacyFinding, ratedFinding]),
     [
+      "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty.",
+      "",
       "### R1-F002 MUST",
       "- Rating: blocks/realistic; category reliability; scope in; origin fix-induced",
       "- Locus: § Work",

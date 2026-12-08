@@ -5,7 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
+import {
+  inputDiff,
+  owedLiteRound,
+} from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
 import {
   appendRecord,
   appendRecords,
@@ -27,6 +30,7 @@ import {
   readJson,
   text as textCheck,
 } from "./helpers/json.ts";
+import type { JsonValue } from "./helpers/json.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -1953,6 +1957,37 @@ test("fix-review-lite advisory notes: the ordinal skips past existing keys, igno
   }
 });
 
+test("fix-review-lite advisory notes: the ordinal passes nine, so notes 1 to 10 make the next ordinal 11", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const prefix = "fix-review-lite:plan-work.plan:1:";
+
+    for (let ordinal = 1; ordinal <= 10; ordinal += 1) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await appendRecord(
+        f.session,
+        {
+          kind: "note",
+          by: "orchestrator",
+          key: prefix + String(ordinal),
+          data: { text: "Checked" },
+        },
+        f.deps
+      );
+    }
+
+    const { exit, value } = await brief(f);
+    assert.equal(exit, 0);
+    assert.equal(defined(value)["noteKey"], `${prefix}11`);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("note skeleton: the summary keeps the absolute path and the filled note appends under the displayed key", async () => {
   const f = await fixture();
 
@@ -2138,3 +2173,298 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
     }
   });
 }
+
+// SECTION: owed lite round
+
+const owedNow = (f: Fixture) => owedLiteRound(f.session, foldLedger(f.session));
+
+const liteNote = async (f: Fixture, review: string, round: number, n = 1) => {
+  await appendRecord(
+    f.session,
+    {
+      kind: "note",
+      by: "orchestrator",
+      key: `fix-review-lite:${review}:${round}:${n}`,
+      data: { text: "checked" },
+    },
+    f.deps
+  );
+};
+
+const accept = async (f: Fixture, review: string, id: string) => {
+  await f.add("ruling", {
+    subject: `review:${review}:${id}`,
+    ruling: "accepted",
+    fix: "proposed",
+    rationale: "Serialized writes fix it",
+  });
+};
+
+const rewriteRound = (
+  f: Fixture,
+  round: number,
+  change: (metadata: { [key: string]: JsonValue }) => void
+) => {
+  const file = path.join(f.directory, `round-${round}`, "round.json");
+  const metadata = readJson(file, jsonObject);
+  change(metadata);
+  fs.writeFileSync(file, JSON.stringify(metadata));
+};
+
+const runOther = async (f: Fixture, other: string) =>
+  await main(
+    [
+      "review",
+      "run",
+      other,
+      "--kind",
+      "plan",
+      "--level",
+      "medium",
+      "--session",
+      f.session,
+      "--host",
+      "opencode",
+    ],
+    f.deps
+  );
+
+test("owed lite round: the newest completed round with an accepted ruling and no lite note is owed until a note lands", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 1 },
+    });
+    await liteNote(f, "plan-work.plan", 1, 2);
+    assert.deepEqual(owedNow(f), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: only the newest completed round can be owed", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts", "line\n".repeat(40));
+    const second = await f.call();
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
+    // Round 2 has findings and no ruling, so the unnoted round 1 behind it is not owed.
+    assert.deepEqual(owedNow(f), {});
+
+    await accept(f, "plan-work.plan", "R2-F001");
+    fs.appendFileSync(f.plan, "\nSecond fix.\n");
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 2 },
+    });
+
+    await liteNote(f, "plan-work.plan", 2);
+    assert.deepEqual(owedNow(f), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a session with no bound plan or design owes nothing", async () => {
+  const f = await fixture(false);
+
+  try {
+    assert.equal(
+      await main(
+        [
+          "review",
+          "run",
+          f.plan,
+          "--kind",
+          "plan",
+          "--level",
+          "medium",
+          "--session",
+          f.session,
+          "--host",
+          "opencode",
+          "--spec",
+          f.spec,
+        ],
+        f.deps
+      ),
+      0
+    );
+    await accept(f, "plan-work.plan", "R1-F001");
+    assert.deepEqual(owedNow(f), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a round recorded for another artifact path with the same basename is not the bound artifact's round", async () => {
+  {
+    const f = await fixture();
+
+    try {
+      put(f, "other/work.plan.md", planSource("Another body."));
+      assert.equal(
+        await runOther(f, path.join(f.root, "other/work.plan.md")),
+        0
+      );
+      await accept(f, "plan-work.plan", "R1-F001");
+      assert.deepEqual(owedNow(f), {});
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // The brief picks the newest round of the bound artifact, so a later round of the other artifact does not hide it.
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "other/work.plan.md", planSource("Another body."));
+    assert.equal(await runOther(f, path.join(f.root, "other/work.plan.md")), 0);
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 1 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a bind holding a plan and a design matches the plan", async () => {
+  const f = await fixture();
+
+  try {
+    const design = f.artifact(
+      "work.design.md",
+      designSource("Single writer.", "Design")
+    );
+
+    await f.add("bind", {
+      spec: "mission.spec.md",
+      plan: "work.plan.md",
+      design: "work.design.md",
+    });
+
+    const designRound = await f.call("design", design);
+    assert.equal(designRound.exit, 0);
+    await accept(f, "design-work.design", "R1-F001");
+    // The design round is accepted and unnoted, but the plan has no round.
+    assert.deepEqual(owedNow(f), {});
+
+    const planRound = await f.call();
+    assert.equal(planRound.exit, 0);
+    await accept(f, "plan-work.plan", "R1-F001");
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 1 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a design bind owes its newest accepted design round", async () => {
+  const f = await fixture(false);
+
+  try {
+    const design = f.artifact(
+      "work.design.md",
+      designSource("Single writer.", "Design")
+    );
+
+    await f.add("bind", { spec: "mission.spec.md", design: "work.design.md" });
+    await f.confirm();
+
+    const designRound = await f.call("design", design);
+    assert.equal(designRound.exit, 0);
+    await accept(f, "design-work.design", "R1-F001");
+    fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "design-work.design", round: 1 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a round the brief cannot render is not owed and its warning names the round and the reason", async () => {
+  {
+    const f = await fixture();
+
+    try {
+      await reviewed(f);
+      rewriteRound(f, 1, (metadata) => {
+        delete metadata["spec"];
+      });
+
+      const result = owedNow(f);
+      assert.equal(result.owed, undefined);
+      assert.match(
+        defined(result.warning),
+        /round 1 of plan-work.plan.*Round records no spec path and hash/u
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    fs.rmSync(f.spec);
+
+    const result = owedNow(f);
+    assert.equal(result.owed, undefined);
+    assert.match(
+      defined(result.warning),
+      /round 1 of plan-work.plan.*Cannot read spec/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a round whose governed text is unchanged since its input is not owed and yields the no-change warning", async () => {
+  const f = await fixture();
+
+  try {
+    const first = await f.call();
+    assert.equal(first.exit, 0);
+    await accept(f, "plan-work.plan", "R1-F001");
+
+    const result = owedNow(f);
+    assert.equal(result.owed, undefined);
+    assert.match(
+      defined(result.warning),
+      /round 1 of plan-work.plan.*No change since the reviewed round input/u
+    );
+
+    // An edit to the governed text makes the check owed again.
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 1 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: an unreadable newest round falls back to the newest readable round", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts", "line\n".repeat(40));
+    const second = await f.call();
+    assert.equal(second.exit, 0);
+    fs.writeFileSync(path.join(f.directory, "round-2", "findings.json"), "{");
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 1 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});

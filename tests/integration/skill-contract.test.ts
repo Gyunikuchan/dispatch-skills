@@ -1981,6 +1981,7 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "isPlatformKey",
   "measuredPlatforms",
   "mergePlatforms",
+  "modelPlatform",
   "nativeFirstPlatforms",
   "normalizePlatform",
   "PLATFORM_ALIASES",

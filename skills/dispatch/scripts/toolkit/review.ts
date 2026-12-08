@@ -10,12 +10,15 @@ import {
   loadRejections,
   reviewId,
 } from "./confirmations.ts";
+import { assertModelPinnable, readOverrides } from "./delegate.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import {
   assertHostNotSandboxed,
   parsePinsFlag,
   resolveSlots,
 } from "./fanout.ts";
+import { owedLiteRound } from "./fix-review-lite.ts";
+import type { OwedLiteResult } from "./fix-review-lite.ts";
 import { git } from "./git.ts";
 import { readJsonPayload } from "./input.ts";
 import {
@@ -28,6 +31,7 @@ import {
 import { withLockFile } from "./lock.ts";
 import { isLevel, present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import type { HandlerResult } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
 import { CODE_TARGETS, specHashFor } from "./review-capture.ts";
 import { runReviewRound } from "./review-round.ts";
@@ -200,6 +204,54 @@ const appendNote = async (
   return await appendRecord(ctx.session, note, ctx.deps);
 };
 
+// NOTE: the owed round is an earlier one (the new round has no rulings yet), so the result reports it and never refuses (warn only).
+const withOwedLite = (
+  result: HandlerResult,
+  lite: OwedLiteResult
+): HandlerResult => {
+  const { value } = result;
+
+  if (
+    !result.ok ||
+    !isRecord(value) ||
+    value["skipped"] === true ||
+    (lite.owed === undefined && lite.warning === undefined)
+  ) {
+    return result;
+  }
+
+  const earlier = value["warning"];
+
+  // The lite brief selects the newest completed round, so the skipped round can only be explained by a note.
+  const liteWarnings = [
+    ...(lite.owed
+      ? [
+          `fix-review-lite skipped for ${lite.owed.review} round ${lite.owed.round}; record a note explaining the skip`,
+        ]
+      : []),
+    ...(lite.warning === undefined ? [] : [lite.warning]),
+  ].join("; ");
+
+  const warning = [
+    ...(typeof earlier === "string" && earlier !== "" ? [earlier] : []),
+    liteWarnings,
+  ].join("; ");
+
+  // A summary already at its byte bound keeps its own text; the value warning still carries the note.
+  const prefixed = `warning: ${liteWarnings}; ${result.summary}`;
+
+  return {
+    ...result,
+    value: {
+      ...value,
+      ...(lite.owed && { owedLite: lite.owed }),
+      warning,
+    },
+    summary:
+      Buffer.byteLength(prefixed, "utf-8") <= 1024 ? prefixed : result.summary,
+  };
+};
+
 interface NoteOutcome {
   appended?: { seq: number; deduped: boolean };
 }
@@ -363,6 +415,14 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   }
 
   const pins = parsePinsFlag(ctx.values["pins"]);
+  const overrides = readOverrides(ctx.values);
+
+  const modelPlatform =
+    overrides.model === undefined
+      ? undefined
+      : assertModelPinnable(pins, deps.skillRoot);
+
+  // NOTE: overrides stay out of `resolveSlots` so roster breadth is unchanged; the round maps them onto the staffed slots.
   const roster = resolveSlots(kind, level, deps, pins);
   const cap = roster.rounds;
 
@@ -390,7 +450,10 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       ? applicableReviewIds(manifest, fold).get(review)
       : undefined;
 
-  return await withLockFile(
+  const lite: OwedLiteResult =
+    kind === "code" ? {} : owedLiteRound(session, fold);
+
+  const result = await withLockFile(
     path.join(directory, "claim"),
     "review",
     deps,
@@ -407,6 +470,8 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         cap,
         roster,
         pins,
+        overrides,
+        modelPlatform,
         directory,
         artifact,
         requested,
@@ -416,6 +481,8 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         applies,
       })
   );
+
+  return withOwedLite(result, lite);
 };
 
 export const reviewRun = async (ctx: HandlerContext) => {

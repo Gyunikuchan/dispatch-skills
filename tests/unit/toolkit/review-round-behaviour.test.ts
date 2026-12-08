@@ -975,7 +975,7 @@ test("findings file: completed review writes raw Markdown and a JSON template be
 
     assert.match(
       markdown,
-      /^### R1-F001 SHOULD\n- Rating: degrades\/realistic; category reliability; scope in; origin original\n/u
+      /\n\n### R1-F001 SHOULD\n- Rating: degrades\/realistic; category reliability; scope in; origin original\n/u
     );
     assert.match(
       markdown,

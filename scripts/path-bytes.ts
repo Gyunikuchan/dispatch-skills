@@ -443,6 +443,7 @@ export const SKILL_LINKS = {
 // NOTE: I03 (T8 prose) resets every ceiling to measured + 200 B rounded up to 100 B: the Git-fault, review-settlement, task-setup, landing and zero-count cleanup text in `toolkit.md` and the `verbs/implement.md` steps 3, 5, 6 and 7 add 77 B to every verb reading and 100 B more to implement, and `verbs/implement.md` no longer links `toolkit.md#brief-render` because `worktree create --brief` renders the brief. Measured workload/editable: design 60,008/45,055 (59,931/44,978), review 38,452/25,419 (38,375/25,342), verify 23,106/21,511 (23,029/21,434), plan 68,441/48,659 (68,364/48,582), implement 73,535/54,968 (73,358/54,791).
 // NOTE: I04 resets the design ceilings to measured + 200 B rounded up to 100 B: the design reading falls 224 B (60,008 to 59,784; editable 45,055 to 44,831) because `templates/design.md` falls 530 B (4,499 to 3,969; the `## Execution Status` section goes) while `verbs/design.md` grows 294 B (4,747 to 5,041; the design-session resume and increment steps) and `SKILL.md` 12 B (7,185 to 7,197). The `design.md` declaration of `toolkit.md#session-init` was stale (its prose no longer links the section), so it leaves the manifest with no byte effect. Review (38,464/25,431) and plan (68,453/48,671) rise 12 B for `SKILL.md`; verify (23,221/21,626) and implement (73,650/55,083) rise 115 B for `SKILL.md` and 103 B in `verbs/verify.md` (7,538 to 7,641). Those four stay under their ceilings with 117 to 269 B of headroom, so none rises.
 // NOTE: Canonical document UX lowers the design, plan and implement distinct and workload ceilings to measured + 200 B rounded up to 100 B: `### Visual-aid bar` leaves `templates/quality-bar.md#spec` for the on-demand `artifact-readability.md`, which no verb path loads, so `quality-bar.md` falls 1,396 B (18,569 to 17,173) on every path that reads it; `templates/design.md` grows 83 B and `templates/plan.md` 219 B for the labeled `<details>` folds. Measured workload: design 58,443 (was 59,756), plan 67,248 (was 68,425), implement 72,226 (was 73,622). Review and verify keep their figures (measured 38,436 and 23,193). The editable figures keep their values: measured design 44,886, plan 48,862 and implement 55,055 stay within them, and a lower rounded figure for plan would sit under its measure.
+// NOTE: Diagnostics triage (T8, R1-F004) raises plan editable distinct and workload from 48,900 to 49,000 (measured 48,897 to 48,936, +39 B): the `review-rules.md` ruling step 7 restores its `Rewrite a hot unit, or step back ... under the step-back procedure` sentence, since the step-back procedure runs only on `step-back due` or a recurrence and a hot unit alone needs the rewrite action. The other figures keep their values.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
     distinct: 58_700,
@@ -465,8 +466,8 @@ export const BASELINE: Record<PathName, Figures> = {
   plan: {
     distinct: 67_500,
     workload: 67_500,
-    editableDistinct: 48_900,
-    editableWorkload: 48_900,
+    editableDistinct: 49_000,
+    editableWorkload: 49_000,
   },
   implement: {
     distinct: 72_500,

@@ -437,9 +437,15 @@ export const main = (argv: string[], ports: Ports = defaultPorts) => {
   return 0;
 };
 
-if (
-  process.argv[1] !== undefined &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
-) {
+// NOTE: Node resolves symlinks for import.meta.url but not argv[1]; compare real paths so `.claude/skills` symlinks run.
+export const isEntry = (
+  argvPath: string | undefined,
+  realpath: (file: string) => string = fs.realpathSync,
+  moduleUrl = import.meta.url
+) =>
+  argvPath !== undefined &&
+  pathToFileURL(realpath(path.resolve(argvPath))).href === moduleUrl;
+
+if (isEntry(process.argv[1])) {
   process.exitCode = main(process.argv.slice(2));
 }

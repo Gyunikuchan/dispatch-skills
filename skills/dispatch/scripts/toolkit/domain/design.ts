@@ -774,7 +774,7 @@ export const namesIncrement = (refs: string, id: string) => {
   return false;
 };
 
-/** REQs scoped to one increment: bullets whose increment refs (single `I01` or range `I01`–`I04`) include it, else the increment's `Scope` REQ refs. */
+/** REQs scoped to one increment: bullets whose increment refs (single `I01` or range `I01`–`I04`) include it, unioned with the increment's `Scope` REQ refs. */
 export const incrementRequirements = (
   design: Pick<ParsedDesign, "details" | "governedText">,
   id: string
@@ -792,12 +792,10 @@ export const incrementRequirements = (
     }
   }
 
-  if (!scoped.size) {
-    for (const req of detailField(design.details[id], "Scope").match(
-      REQUIREMENT_REF
-    ) ?? []) {
-      scoped.add(req);
-    }
+  for (const req of detailField(design.details[id], "Scope").match(
+    REQUIREMENT_REF
+  ) ?? []) {
+    scoped.add(req);
   }
 
   return [...scoped].toSorted(

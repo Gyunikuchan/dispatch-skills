@@ -682,7 +682,7 @@ test("increment requirements read only the REQ ids before the arrow", () => {
   );
 });
 
-test("increment requirements fall back to the Scope line when no bullet names the increment", () => {
+test("increment requirements take Scope line REQs when no bullet names the increment", () => {
   const source = approachDesign(
     "## Approach\n- REQ-1 → Lint in `I01`."
   ).replace("- Scope: src/I02.ts", "- Scope: `REQ-7`, applicable `REQ-9` docs");
@@ -695,6 +695,19 @@ test("increment requirements fall back to the Scope line when no bullet names th
   ]);
   assert.deepEqual(incrementRequirements(parsed.design, "I01"), ["REQ-1"]);
   assert.deepEqual(incrementRequirements(parsed.design, "I03"), []);
+});
+
+test("increment requirements union Approach bullet REQs with Scope line REQs", () => {
+  const source = approachDesign(
+    "## Approach\n- REQ-2 → Review lifecycle in `I02`."
+  ).replace("- Scope: src/I02.ts", "- Scope: `REQ-5` docs");
+
+  const parsed = parseDesign(source);
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepEqual(incrementRequirements(parsed.design, "I02"), [
+    "REQ-2",
+    "REQ-5",
+  ]);
 });
 
 test("graph Paths split on top-level commas so brace groups stay whole", () => {

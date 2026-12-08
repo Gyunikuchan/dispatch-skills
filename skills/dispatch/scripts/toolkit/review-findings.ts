@@ -304,6 +304,9 @@ export const renderFindingsSection = (
 
 const field = (value: unknown) => line(value) || "—";
 
+const FIX_RULE =
+  "Ruling `fix`: an accepted finding takes `proposed` or `alternative: <reason>`; other rulings leave it empty.";
+
 export const renderFindingsFile = (findings: readonly Finding[]) => {
   if (!findings.length) {
     return "No findings.\n";
@@ -313,7 +316,7 @@ export const renderFindingsFile = (findings: readonly Finding[]) => {
     (a, b) => RANK[b.severity] - RANK[a.severity]
   );
 
-  return `${sorted
+  const body = sorted
     .map((finding) =>
       [
         `### ${line(finding.id)} ${line(finding.severity)}`,
@@ -327,7 +330,9 @@ export const renderFindingsFile = (findings: readonly Finding[]) => {
         `- Sources: ${field(finding.sources?.join(", "))}`,
       ].join("\n")
     )
-    .join("\n\n")}\n`;
+    .join("\n\n");
+
+  return `${FIX_RULE}\n\n${body}\n`;
 };
 
 export const rulingsTemplate = (

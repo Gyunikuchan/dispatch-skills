@@ -616,7 +616,7 @@ test("a completed review round carries findingsCount, stepBackDue and the ruling
     assert.ok(value.findingsCount > 0);
     assert.equal(
       hintOf(done.output),
-      `Adjudicate findings — help ruling — fill every ruling, then ledger append ${value.rulingsFile} --session <session>`
+      `Adjudicate findings — help ruling — fill every ruling (fix: proposed | alternative: <reason> if accepted), then ledger append <rulingsFile> --session <session>`
     );
   } finally {
     f.cleanup();

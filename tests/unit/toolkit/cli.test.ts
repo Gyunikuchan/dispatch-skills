@@ -843,7 +843,7 @@ describe("toolkit CLI contract", () => {
       f.cleanup();
     }
   });
-  test("model and effort overrides are refused outside delegate run", async () => {
+  test("model and effort overrides are refused outside delegate run and review run", async () => {
     const f = sessionFixture({ memory: true });
 
     try {
@@ -853,9 +853,8 @@ describe("toolkit CLI contract", () => {
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
           await main(
             [
-              "review",
-              "run",
-              "worktree",
+              "status",
+              "show",
               "--session",
               f.session,
               "--host",
@@ -872,7 +871,7 @@ describe("toolkit CLI contract", () => {
           { reason: f.output().reason, summary: f.output().summary },
           {
             reason: "invalid-input",
-            summary: `${flag} is only for delegate run`,
+            summary: `${flag} is only for delegate run and review run`,
           },
           flag
         );

@@ -47,6 +47,7 @@ import {
   loadAssignment,
   sessionRegularFile,
   verificationCarrySource,
+  verifiedReqScope,
   withLedger,
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
@@ -59,7 +60,7 @@ import {
 } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
 import { readAssignment, storedTable, uncoveredReqs } from "./records.ts";
-import type { ClaimRow, LedgerRecord } from "./records.ts";
+import type { ClaimRow } from "./records.ts";
 import { fillSlots, readHostConfig, utilityEntry } from "./template-blocks.ts";
 import type { Level } from "./types.ts";
 import {
@@ -501,10 +502,20 @@ const valueForm = (key: string) => {
     return "a boolean (true or false) is required";
   }
 
+  if (key === "cycle") {
+    return "a positive integer or a digit string without leading zeros is required";
+  }
+
   return key === "focus"
     ? "a non-blank string is required; focus is one string"
     : "a non-blank string is required";
 };
+
+/** A JSON number cycle names the same directory as its digit string; any other number stays a number and fails the string check. */
+const cycleText = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+    ? String(value)
+    : value;
 
 const malformed = (key: string) =>
   new ToolError(
@@ -545,7 +556,7 @@ const validateValues = <
   const out: Record<string, string | boolean> = {};
 
   for (const key of [...required, ...optional]) {
-    const value = parsed[key];
+    const value = key === "cycle" ? cycleText(parsed[key]) : parsed[key];
 
     if (value === undefined) {
       // SAFETY: Req extends string so readonly Req[] widens element-wise; the assertion only widens the element type for includes.
@@ -1368,11 +1379,12 @@ const specReqIds = (repositoryRoot: string, specPath: string) => {
   return reqIds;
 };
 
-/** The warning for one loaded assignment: its parse problem, or the spec REQs it leaves out. */
+/** The warning for one loaded assignment: its parse problem, or the scoped REQs that neither it nor a stored row names. */
 const assignmentWarnings = (
   assignment: ReturnType<typeof loadAssignment>,
   assignmentPath: string,
-  reqIds: readonly string[] | undefined
+  scoped: readonly string[],
+  stored: readonly ClaimRow[]
 ) => {
   if (assignment.reqs === undefined) {
     return [
@@ -1380,7 +1392,10 @@ const assignmentWarnings = (
     ];
   }
 
-  const omitted = uncoveredReqs(reqIds ?? [], assignment.reqs);
+  const omitted = uncoveredReqs(scoped, [
+    ...assignment.reqs,
+    ...stored.map(({ req }) => req),
+  ]);
 
   return omitted.length > 0 ? [`assignment omits ${omitted.join(", ")}`] : [];
 };
@@ -1388,46 +1403,57 @@ const assignmentWarnings = (
 const namesReq = (row: ClaimRow, id: string) =>
   uncoveredReqs([id], [row.req]).length === 0;
 
-/** The assignment that `--init-assignment` writes: one claim per spec REQ in REQ order, a carried open row replacing the fresh claim of its REQ, and a carried row of a REQ that the spec dropped under `uncovered`. */
+/** The assignment that `--init-assignment` writes: each stored row of the carry source keeps its ID and claim under its REQ, a scoped REQ that no row names gets a fresh claim numbered above every stored ID, and a row of a REQ that the spec dropped goes under `uncovered`. */
 const scaffoldAssignment = (
   reqIds: readonly string[],
-  source: LedgerRecord | undefined
+  scoped: readonly string[],
+  stored: readonly ClaimRow[]
 ) => {
-  const open = Array.isArray(source?.data["open"]) ? source.data["open"] : [];
+  let top = 0n;
 
-  const carried = source
-    ? storedTable(source.data).rows.filter(
-        ({ issue }) => issue !== undefined && open.includes(issue)
-      )
-    : [];
+  for (const { id } of stored) {
+    const used = /^A(?<n>\d+)$/u.exec(id)?.groups?.["n"];
 
-  const placed = new Set<ClaimRow>();
-  const entries: { req: string; claim: string }[] = [];
-
-  for (const id of reqIds) {
-    const rows = carried.filter((row) => !placed.has(row) && namesReq(row, id));
-
-    for (const row of rows) {
-      placed.add(row);
-      entries.push({ req: row.req, claim: row.claim });
-    }
-
-    if (!carried.some((row) => namesReq(row, id))) {
-      entries.push({ req: id, claim: `${id} holds as the bound spec states` });
+    if (used !== undefined && BigInt(used) > top) {
+      top = BigInt(used);
     }
   }
 
-  const uncovered = carried
-    .filter((row) => !reqIds.some((id) => namesReq(row, id)))
-    .map((row) => ({
-      req: row.req,
-      reason: `carried row ${row.issue} names a REQ the bound spec no longer holds`,
-    }));
+  const placed = new Set<ClaimRow>();
+  const claims: { id: string; req: string; claim: string }[] = [];
 
-  return {
-    claims: entries.map((entry, index) => ({ id: `A${index + 1}`, ...entry })),
-    ...(uncovered.length > 0 && { uncovered }),
-  };
+  for (const id of reqIds) {
+    const named = stored.filter((row) => namesReq(row, id));
+
+    for (const row of named) {
+      if (!placed.has(row)) {
+        placed.add(row);
+        claims.push({ id: row.id, req: row.req, claim: row.claim });
+      }
+    }
+
+    if (named.length === 0 && scoped.includes(id)) {
+      top += 1n;
+      claims.push({
+        id: `A${top}`,
+        req: id,
+        claim: `${id} holds as the bound spec states`,
+      });
+    }
+  }
+
+  const uncovered = stored.flatMap((row) =>
+    reqIds.some((id) => namesReq(row, id))
+      ? []
+      : [
+          {
+            req: row.req,
+            reason: `carried row ${row.id}${row.issue === undefined ? "" : ` (${row.issue})`} names a REQ the bound spec no longer holds`,
+          },
+        ]
+  );
+
+  return { claims, ...(uncovered.length > 0 && { uncovered }) };
 };
 
 // SECTION: Verifier lanes
@@ -1651,7 +1677,29 @@ const scaffoldTarget = (session: string, cycle: string) => {
   return file;
 };
 
-/** The assignment of one verifier call: the given file, or with `--init-assignment` the scaffold and the file it will write; the bound spec is read whenever the assignment parses, so an unreadable spec refuses here. */
+/** The REQs a verification owes and the rows it carries: the spec REQs in the verified scope, the rows of the carry source, and the scope's fallback warning. */
+const verifiedCoverage = (
+  ctx: HandlerContext,
+  fold: Fold,
+  specPath: string,
+  reqIds: readonly string[]
+) => {
+  const { reqs, warning } = verifiedReqScope(ctx.session, fold);
+
+  const source = verificationCarrySource(fold, {
+    target: integrationRecord(fold) ? "integration" : "other",
+    spec: specPath,
+  });
+
+  return {
+    scoped:
+      reqs === undefined ? reqIds : reqIds.filter((id) => reqs.includes(id)),
+    stored: source ? storedTable(source.data).rows : [],
+    warnings: warning === undefined ? [] : [warning],
+  };
+};
+
+/** The assignment of one verifier call: the given file, or with `--init-assignment` the scaffold and the file it will write, and the warnings of its coverage; the bound spec is read whenever the assignment parses, so an unreadable spec refuses here. */
 const resolveAssignment = (
   ctx: HandlerContext,
   fold: Fold,
@@ -1682,24 +1730,39 @@ const resolveAssignment = (
       ? specReqIds(ctx.manifest.repositoryRoot, values.specPath)
       : undefined;
 
-  if (!init || reqIds === undefined) {
-    return { assignment: loaded, assignmentFile: file, reqIds };
+  // NOTE: the spec is unread only when no file parsed, so a loaded assignment here reports its parse problem.
+  if (reqIds === undefined) {
+    return {
+      assignment: loaded,
+      assignmentFile: file,
+      warnings: loaded ? assignmentWarnings(loaded, bound, [], []) : [],
+    };
   }
 
-  const scaffold = scaffoldAssignment(
-    reqIds,
-    verificationCarrySource(fold, {
-      target: integrationRecord(fold) ? "integration" : "other",
-      spec: values.specPath,
-    })
+  const { scoped, stored, warnings } = verifiedCoverage(
+    ctx,
+    fold,
+    values.specPath,
+    reqIds
   );
 
+  if (!init) {
+    return {
+      assignment: loaded,
+      assignmentFile: file,
+      warnings: loaded
+        ? [...warnings, ...assignmentWarnings(loaded, bound, scoped, stored)]
+        : warnings,
+    };
+  }
+
+  const scaffold = scaffoldAssignment(reqIds, scoped, stored);
   const scaffoldFile = scaffoldTarget(ctx.session, values.cycle);
 
   return {
     assignment: readAssignment(Buffer.from(JSON.stringify(scaffold))),
     assignmentFile: scaffoldFile,
-    reqIds,
+    warnings,
     scaffold,
     scaffoldFile,
   };
@@ -1735,8 +1798,13 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const cycleRel = `verification/${values.cycle}`;
 
   // Every refusal runs before the first write, so a refusal leaves the session untouched.
-  const { assignment, assignmentFile, reqIds, scaffold, scaffoldFile } =
-    resolveAssignment(ctx, fold, values, assignmentPath);
+  const {
+    assignment,
+    assignmentFile,
+    warnings: assignmentNotes,
+    scaffold,
+    scaffoldFile,
+  } = resolveAssignment(ctx, fold, values, assignmentPath);
 
   // An invalid config refuses here, before the lane directories, briefs and launches.
   const resolved = resolveHost(ctx);
@@ -1816,9 +1884,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   });
 
   const warnings = [
-    ...(assignment === undefined
-      ? []
-      : assignmentWarnings(assignment, `${cycleRel}/assignment.json`, reqIds)),
+    ...assignmentNotes,
     ...planWarnings,
     ...cycleWarnings(fold, cycle),
   ];

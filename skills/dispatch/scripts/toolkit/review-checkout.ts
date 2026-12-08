@@ -8,6 +8,7 @@ import type { CliDeps } from "./cli.ts";
 import { atomic } from "./fanout/state.ts";
 import type { RepositoryChange, RepositoryCheckState } from "./findings.ts";
 import { git, splitPaths } from "./git.ts";
+import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { reviewGenerationDirectory } from "./review-state.ts";
@@ -164,8 +165,20 @@ const fingerprintFor = (cwd: string, rel: string): Fingerprint => {
   return { exec, fingerprint };
 };
 
-const sessionPrefix = (cwd: string, sessionDir: string) => {
-  const rel = path.relative(cwd, sessionDir);
+// Real paths first: a symlinked checkout or session root would otherwise
+// yield a "../" relation and exclude nothing.
+const realOrResolved = (target: string) => {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+};
+
+// The prefix covers the whole session root, so a sibling session's files never
+// count as repository changes.
+const sessionPrefix = (cwd: string, sessionRoot: string) => {
+  const rel = path.relative(realOrResolved(cwd), realOrResolved(sessionRoot));
 
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the outside-session and prefix branches.
@@ -277,7 +290,7 @@ const isGitlinkDirty = (statusRaw: string, fingerprint: string) => {
 };
 
 export const captureCheckouts = async (
-  deps: CliDeps,
+  deps: GitDeps,
   dirs: readonly string[],
   sessionDir: string
 ): Promise<CheckoutBaseline> => {
@@ -326,7 +339,7 @@ export const captureCheckouts = async (
 
     const statusMap = parseStatus(statusResult.stdout);
     const flagged = parseFlagged(flaggedResult.stdout);
-    const prefix = sessionPrefix(path.resolve(cwd), path.resolve(sessionDir));
+    const prefix = sessionPrefix(cwd, path.dirname(path.resolve(sessionDir)));
     const names = new Set([...statusMap.keys(), ...flagged]);
     // A null-prototype map: a repository-root path named __proto__ must create
     // an entry instead of invoking Object.prototype's setter.
@@ -349,7 +362,11 @@ export const captureCheckouts = async (
   return { checkouts };
 };
 
-const diffEntries = (baseline: CheckoutEntryMap, current: CheckoutEntryMap) => {
+const diffEntries = (
+  baseline: CheckoutEntryMap,
+  current: CheckoutEntryMap,
+  prefix: string | undefined
+) => {
   const changed: string[] = [];
 
   for (const name of new Set([
@@ -361,7 +378,7 @@ const diffEntries = (baseline: CheckoutEntryMap, current: CheckoutEntryMap) => {
     const left = Object.hasOwn(baseline, name) ? baseline[name] : undefined;
     const right = Object.hasOwn(current, name) ? current[name] : undefined;
 
-    if (left !== right) {
+    if (left !== right && !excludedBySession(name, prefix)) {
       changed.push(name);
     }
   }
@@ -386,7 +403,7 @@ const splitStored = (stored: string | undefined): StoredEntry => {
 };
 
 export const compareCheckouts = async (
-  deps: CliDeps,
+  deps: GitDeps,
   baseline: CheckoutBaselineFile,
   dirs: readonly string[],
   sessionDir: string
@@ -426,6 +443,7 @@ export const compareCheckouts = async (
     }
 
     const paths = new Set<string>();
+    const prefix = sessionPrefix(key, path.dirname(path.resolve(sessionDir)));
 
     // A moved HEAD that leaves the target unchanged still lists its diff, so both
     // sides of a committed rename appear in the report.
@@ -446,7 +464,9 @@ export const compareCheckouts = async (
       }
 
       for (const name of splitPaths(diff.stdout)) {
-        paths.add(name);
+        if (!excludedBySession(name, prefix)) {
+          paths.add(name);
+        }
       }
     }
 
@@ -475,7 +495,7 @@ export const compareCheckouts = async (
       }
     }
 
-    for (const name of diffEntries(prev.entries, next.entries)) {
+    for (const name of diffEntries(prev.entries, next.entries, prefix)) {
       paths.add(name);
     }
 

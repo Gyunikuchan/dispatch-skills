@@ -1,3 +1,4 @@
+import type { Cost } from "../../lib/pricing.ts";
 import { defined } from "./defined.ts";
 import { measured, uncached } from "./diagnostics-gates.ts";
 import { CATEGORIES, DASH } from "./diagnostics-types.ts";
@@ -75,6 +76,8 @@ type AddFinding = (draft: FindingDraft) => void;
 type MeteredInvocation = InvocationFacts & {
   usage: NonNullable<InvocationFacts["usage"]>;
 };
+
+export type InvocationCost = (i: InvocationFacts) => Cost | undefined;
 
 type Escalation = NonNullable<ReviewFacts["escalation"]>;
 
@@ -505,7 +508,8 @@ const h3Rejections = (run: RunFacts, add: AddFinding) => {
 const h4PlatformCache = (
   run: RunFacts,
   metered: readonly MeteredInvocation[],
-  add: AddFinding
+  add: AddFinding,
+  costOf: InvocationCost | undefined
 ) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
@@ -519,6 +523,16 @@ const h4PlatformCache = (
     } = cacheReadMetrics(reporting.map((i) => i.usage));
 
     if (!reporting.length || share === undefined || share >= T.cacheReadShare) {
+      continue;
+    }
+
+    // Cache reuse matters for the cost it saves: a platform whose every invocation is priced at zero has none to save.
+    const costs = reporting.map((i) => costOf?.(i));
+
+    if (
+      costs.every((c) => c !== undefined) &&
+      costs.reduce((total, c) => total + c.high, 0) === 0
+    ) {
       continue;
     }
 
@@ -692,11 +706,12 @@ const listedSources = (
     : { ...listed, recordKind, omitted };
 };
 
-/** Deterministic findings (H1–H5, H8–H10) for one run, in severity order; `runNumber` qualifies each cited row. */
+/** Deterministic findings (H1–H5, H8–H10) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced. */
 export const selectFindings = (
   run: RunFacts,
   formatDuration: (ms: number | undefined) => string,
-  runNumber = 1
+  runNumber = 1,
+  costOf?: InvocationCost
 ): Finding[] => {
   const out: Finding[] = [];
 
@@ -715,7 +730,7 @@ export const selectFindings = (
   h1Failures(run, cli, add, formatDuration);
   h2Reviews(run, add);
   h3Rejections(run, add);
-  h4PlatformCache(run, metered, add);
+  h4PlatformCache(run, metered, add, costOf);
   h10HostCache(run, add);
   h5DominantInvocation(run, metered, add);
   h8RejectedTools(run, add);

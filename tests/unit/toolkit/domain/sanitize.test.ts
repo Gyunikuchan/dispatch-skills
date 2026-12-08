@@ -63,6 +63,17 @@ test("refusal message sanitizer keeps words and redacts the rest", () => {
     ["Expected 3 fields", "Expected <redacted>"],
     ["/Users/alice/plan.md", undefined],
     ["", undefined],
+    // Only a leading `data.<field>` token is a word; other dotted tokens stay redacted.
+    ["data.intranet.lan refused", undefined],
+    ["Unknown host foo.example.com", "Unknown host <redacted>"],
+    ["data.a.b is invalid", undefined],
+    ["data.paths_x is invalid", undefined],
+    ["data.paths9 is invalid", undefined],
+    [`data.${"a".repeat(25)} is invalid`, undefined],
+    [
+      "data.paths is invalid at /Users/alice/x.md",
+      "data.paths is invalid at <redacted>",
+    ],
   ];
 
   for (const [input, expected] of redacted) {
@@ -74,6 +85,9 @@ test("refusal message sanitizer keeps words and redacts the rest", () => {
     "Unknown key 'my-kebab-key' rejected.",
     "Use --edit with one input form; none given",
     `A ${"a".repeat(24)}`,
+    "data.paths is invalid; expected an array",
+    "Field 'data.paths' is invalid.",
+    `data.${"a".repeat(24)} is invalid`,
   ];
 
   for (const input of kept) {

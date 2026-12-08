@@ -33,6 +33,7 @@ import {
   selectFindings,
   sum,
 } from "./diagnostics-heuristics.ts";
+import type { InvocationCost } from "./diagnostics-heuristics.ts";
 import {
   addYield,
   CATEGORIES,
@@ -156,8 +157,11 @@ const configuredModelOf = (model: string, configured: boolean | undefined) => {
 };
 
 /** One run's findings. */
-export const heuristics = (run: RunFacts, runNumber = 1) =>
-  selectFindings(run, formatDuration, runNumber);
+export const heuristics = (
+  run: RunFacts,
+  runNumber = 1,
+  costOf?: InvocationCost
+) => selectFindings(run, formatDuration, runNumber, costOf);
 
 // Only a `<` that could open a tag, comment, or declaration is escaped, so `<1s` stays readable.
 const md = (text: string) => text.replaceAll(/<(?=[A-Za-z/!?])/gu, "&lt;");
@@ -722,6 +726,21 @@ const invocationUnits = (
   }
 
   return out;
+};
+
+/** The summed cost of a launched invocation; `undefined` unless it yields at least one unit and every unit is priced. */
+const pricedCostOf = (run: RunFacts, i: InvocationFacts, pricer: Pricer) => {
+  const costs = invocationUnits(
+    { ...i, usage: measured(i) },
+    stageForPhase(run, i.phase),
+    i.phase,
+    pricer,
+    run.startedAt
+  ).map((u) => u.cost);
+
+  return costs.length > 0 && costs.every((c) => c?.priced === true)
+    ? sumCost(costs.filter((c) => c !== undefined))
+    : undefined;
 };
 
 export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
@@ -3887,7 +3906,11 @@ export const renderDiagnostics = (
 
   const findings = bySeverity(
     runs.flatMap((run, index) => [
-      ...heuristics(run, index + 1),
+      ...heuristics(
+        run,
+        index + 1,
+        pricer && ((i) => pricedCostOf(run, i, pricer))
+      ),
       ...(retro[index]?.values ?? [])
         .filter((o) => !isGrounding(o))
         .map((o) => ({

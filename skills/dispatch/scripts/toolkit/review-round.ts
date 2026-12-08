@@ -10,6 +10,7 @@ import { loadRejections, rejectionRequest } from "./confirmations.ts";
 import type { ConfirmationRound, RejectionRequest } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import type { CoverageApplies } from "./coverage.ts";
+import type { Overrides } from "./delegate.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { parseIncrementGraph } from "./domain/design.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
@@ -229,6 +230,9 @@ export interface ReviewRoundEnv {
   cap: number;
   roster: Roster & { nativeFirstPlatforms: readonly string[] };
   pins: Pins | null;
+  overrides: Overrides;
+  /** The one platform that may take `overrides.model`; absent without `--model`. */
+  modelPlatform: string | undefined;
   directory: string;
   artifact: string;
   requested: string;
@@ -251,6 +255,8 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     cap,
     roster,
     pins,
+    overrides,
+    modelPlatform,
     directory,
     artifact,
     requested,
@@ -432,13 +438,13 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     );
   }
 
-  const warning =
+  const targetWarning =
     kind === "code" && (requested === "integration" || requested === "worktree")
       ? await reviewWarning(ctx, requested, current.cwd, label(current.target))
       : "";
 
-  const warningPrefix = warning ? `warning: ${warning}; ` : "";
-  const warningValue = warning ? { warning } : {};
+  // Grant notices join the target warning once the round is chosen.
+  const grantWarnings = new Set<string>();
 
   const prior: FindingsValue[] = [];
   const priorTargets: Record<number, ReviewTarget> = {};
@@ -896,6 +902,27 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       }
     }
 
+    // The roster saved here also feeds `launchAs` and findings attribution, so one step grants every staffed slot.
+    slots = slots.map((slot) => {
+      const granted = { ...slot };
+
+      if (overrides.effort !== undefined) {
+        granted.effort = overrides.effort;
+      }
+
+      if (overrides.model !== undefined) {
+        if (slot.platform === modelPlatform) {
+          granted.model = overrides.model;
+        } else {
+          grantWarnings.add(
+            `--model not applied to ${slot.slot}: it is not on ${String(modelPlatform)}`
+          );
+        }
+      }
+
+      return granted;
+    });
+
     const contextMapPath =
       contextMapFile !== undefined && fs.existsSync(contextMapFile)
         ? contextMapFile
@@ -1076,7 +1103,23 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
         "Review target moved during finalization"
       );
     }
+  } else if (overrides.model !== undefined || overrides.effort !== undefined) {
+    grantWarnings.add(
+      `${[
+        overrides.model !== undefined && "--model",
+        overrides.effort !== undefined && "--effort",
+      ]
+        .filter(Boolean)
+        .join(" and ")} ignored: the saved round keeps its roster`
+    );
   }
+
+  const warning = [targetWarning, ...grantWarnings]
+    .filter((notice) => notice !== "")
+    .join("; ");
+
+  const warningPrefix = warning ? `warning: ${warning}; ` : "";
+  const warningValue = warning ? { warning } : {};
 
   // Plan and design reviewers read governed text only; a resumed round reuses the same path and bytes.
   let reviewerArtifact = artifact;

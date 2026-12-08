@@ -757,6 +757,34 @@ describe("governing traceability", () => {
     assert.deepEqual(scopedResult.errors, []);
   });
 
+  test("a bound increment plan citing a Scope-line requirement beside its Approach requirement raises no unknown-requirement", (t) => {
+    const f = traceFixture(t);
+
+    const design = designOf({
+      approach: ["- REQ-2 → Review gate in `I02`."],
+      scope: { I02: "`REQ-5` docs" },
+    });
+
+    f.artifact("x.design.md", design);
+
+    const result = lintArtifact(
+      f.artifact(
+        "i02c.plan.md",
+        planOf({
+          increment: "I02",
+          satisfies: [reqId(2), reqId(5)],
+          design,
+        })
+      ),
+      { repositoryRoot: f.root, bind: BOUND }
+    );
+
+    assert.deepEqual(
+      result.errors.filter((item) => item.code === "unknown-requirement"),
+      []
+    );
+  });
+
   test("a bound governing artifact that is unreadable fails closed", (t) => {
     const f = traceFixture(t);
     const design = designOf({ approach: APPROACH });

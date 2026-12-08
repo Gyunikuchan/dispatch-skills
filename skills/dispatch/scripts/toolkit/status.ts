@@ -39,6 +39,8 @@ import {
   coversReport,
 } from "./findings.ts";
 import type { ReviewBudget, FindingsValue } from "./findings.ts";
+import { owedLiteRound } from "./fix-review-lite.ts";
+import type { OwedLite } from "./fix-review-lite.ts";
 import { gitOk, headTree, testedTree } from "./git.ts";
 import {
   currentBase,
@@ -801,6 +803,7 @@ export const statusReport = async (
   );
 
   const rejectionWarnings = pendingRejectionWarnings(session, fold);
+  const lite = owedLiteRound(session, fold);
 
   const sections: StatusSections | undefined = derived.sections
     ? { ...derived.sections, ...(await derived.loadCriteria()) }
@@ -835,6 +838,8 @@ export const statusReport = async (
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
     verificationWarnings: verificationWarnings(fold, opening?.seq ?? 0),
     ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
+    ...(lite.owed && { owedLite: lite.owed }),
+    ...(lite.warning !== undefined && { warnings: [lite.warning] }),
     ...sections,
   };
 };
@@ -842,6 +847,10 @@ export const statusReport = async (
 export const RESUME_ROUTES = {
   // pre-integration
   "plan-pending": { next: "continue", action: "plan" },
+  "fix-review-lite-pending": {
+    next: "continue",
+    action: "lint run --edit --fix-review-lite",
+  },
   "approval-pending": { next: "inspect", action: "approval" },
   "baseline-pending": { next: "continue", action: "check run" },
   // open integration, no review round (task reasons append " <task>")
@@ -892,6 +901,7 @@ interface ResumeView {
   action?: string;
   evidence?: string;
   round?: string;
+  owedLite?: OwedLite;
   cleanup?: "checkpoint" | "unbound";
   increments?: readonly IncrementEntry[];
 }
@@ -1436,7 +1446,10 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
   const result = (
     reason: ResumeReason,
-    options: Pick<ResumeView, "round" | "evidence" | "increments"> & {
+    options: Pick<
+      ResumeView,
+      "round" | "evidence" | "increments" | "owedLite"
+    > & {
       task?: string;
       action?: string;
       recoverySelection?: RecoverySelection | undefined;
@@ -1482,6 +1495,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
     if (!opened) {
       const bind = latest(fold, "bind");
+      const { owed } = owedLiteRound(session, fold);
 
       if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
         if (
@@ -1496,10 +1510,19 @@ export const resumeStatus = async (ctx: HandlerContext) => {
             bind
           );
 
-          return result(reason, rest);
+          // The gates that hold the spec or the design come first; the owed check precedes design approval and the increments.
+          return owed &&
+            reason !== "spec-confirm-pending" &&
+            reason !== "state-unreadable"
+            ? result("fix-review-lite-pending", { owedLite: owed })
+            : result(reason, rest);
         }
 
         return result("plan-pending");
+      }
+
+      if (owed) {
+        return result("fix-review-lite-pending", { owedLite: owed });
       }
 
       const current = currentHashes(manifest.repositoryRoot, bind);

@@ -3,9 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 // NOTE: literal dynamic import keeps each leaf test independently failing while the module is absent; tsc still types it.
 import {
+  isEntry,
   main,
   parseLink,
   INNERTUBE_CLIENT,
@@ -691,4 +693,25 @@ test("failure: missing or unsupported URL prints usage on stderr and exits 2", a
     2
   );
   assert.match(unsupported.err.join(""), /Usage:/u);
+});
+
+test("isEntry matches a symlinked argv path through its real path", () => {
+  const moduleUrl = pathToFileURL(path.resolve("real/read-link.ts")).href;
+
+  assert.equal(
+    isEntry(
+      "linked/read-link.ts",
+      () => path.resolve("real/read-link.ts"),
+      moduleUrl
+    ),
+    true
+  );
+  assert.equal(
+    isEntry("other.ts", () => path.resolve("other.ts"), moduleUrl),
+    false
+  );
+  assert.equal(
+    isEntry(undefined, () => "", moduleUrl),
+    false
+  );
 });

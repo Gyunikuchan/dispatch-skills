@@ -22,11 +22,11 @@ import type { SlotOutcome } from "./fanout.ts";
 import { readTextPayload } from "./input.ts";
 import { foldLedger, latest, levelGate } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
-import { isLevel, isReasoningTable } from "./narrow.ts";
+import { isLevel, isReasoningTable, present } from "./narrow.ts";
 import { summaryWithItems, ToolError, writePrivateOutput } from "./output.ts";
 import type { Level } from "./types.ts";
 
-interface Overrides {
+export interface Overrides {
   model?: string;
   effort?: string;
 }
@@ -57,7 +57,7 @@ export const delegateStateKey = (input: DelegateKeyInput) => {
   ).slice(0, 16);
 };
 
-const readOverrides = (values: HandlerContext["values"]) => {
+export const readOverrides = (values: HandlerContext["values"]) => {
   const overrides: Overrides = {};
 
   for (const flag of ["model", "effort"] as const) {
@@ -84,10 +84,10 @@ const readOverrides = (values: HandlerContext["values"]) => {
 const SINGLE_PLATFORM_MODEL =
   "--model needs --pins naming one platform, or reasoning with one platform";
 
-// A platform-specific model ID must never reach another platform or a fallback reserve.
-const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
+// A platform-specific model ID must never reach another platform or a fallback reserve; returns the one platform that may take it.
+export const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
   if (pins?.kind === "platforms" && pins.keys.length === 1) {
-    return;
+    return present(pins.keys[0], "the pinned platform");
   }
 
   const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
@@ -96,9 +96,13 @@ const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
     ? new Set(Object.keys(reasoning).map(normalizePlatform))
     : new Set<string>();
 
-  if (platforms.size !== 1) {
+  const [only] = platforms;
+
+  if (platforms.size !== 1 || only === undefined) {
     throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
   }
+
+  return only;
 };
 
 export const delegateRun = async (ctx: HandlerContext) => {

@@ -89,6 +89,12 @@ const assertInvalidInputAsync = async <T>(fn: () => Promise<T>) => {
   });
 };
 
+const renderedBriefText = (rendered: { value?: unknown }) =>
+  fs.readFileSync(
+    narrow(rendered.value, withFields({ briefPath: text })).briefPath,
+    "utf-8"
+  );
+
 const kindOf = (rendered: { value?: unknown }) =>
   narrow(rendered.value, withFields({ briefPath: text, kind: text }));
 
@@ -668,6 +674,44 @@ describe("unified payload input reader and handlers", () => {
             })
           )
       );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("verifier cycle accepts a positive integer or a digit string and refuses every other form naming the expected form", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.artifact("mission.spec.md", "# Mission\n");
+      f.deps.orchestrator = { platform: "codex", model: null };
+
+      const render = async (cycle: string) =>
+        await renderVerifierBrief(
+          makeContext(f, [], {
+            json: `{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","cycle":${cycle},"focus":"Check SC1"}`,
+          })
+        );
+
+      const numeric = renderedBriefText(await render("2"));
+      assert.equal(renderedBriefText(await render('"2"')), numeric);
+      assert.match(numeric, /verification\/2/u);
+
+      for (const cycle of ["0", "-1", "1.5", "9007199254740993", '"01"']) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same fixture
+        await assert.rejects(
+          async () => await render(cycle),
+          (error: unknown) => {
+            assert.ok(error instanceof ToolError, cycle);
+            assert.equal(error.exit, 1, cycle);
+            assert.equal(error.reason, "invalid-input", cycle);
+            assert.match(error.message, /positive/u, cycle);
+
+            return true;
+          },
+          cycle
+        );
+      }
     } finally {
       f.cleanup();
     }

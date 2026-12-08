@@ -292,6 +292,29 @@ const designBinding = (
   };
 };
 
+/** The design row and scoped REQs of one increment; `problem` finishes "Governing design <path> ...". Plan lint and the verification scope share it. */
+export const resolveIncrement = (designText: string, increment: string) => {
+  const design = parseDesign(designText);
+
+  const row = design.ok
+    ? design.design.increments.find((entry) => entry.id === increment)
+    : undefined;
+
+  if (!design.ok || !row) {
+    return {
+      problem: design.ok
+        ? `has no increment ${increment}`
+        : "has blocking defects",
+    };
+  }
+
+  return {
+    design: design.design,
+    row,
+    reqs: incrementRequirements(design.design, increment),
+  };
+};
+
 /** Checks an increment plan against the REQs its governing design scopes to it and the design's inherited contract. */
 const incrementPlanFindings = (
   plan: ParsedPlan,
@@ -300,24 +323,20 @@ const incrementPlanFindings = (
   found: Findings
 ) => {
   const designPath = governing.path ?? pin.path;
-  const design = parseDesign(governing.text);
+  const resolved = resolveIncrement(governing.text, pin.increment);
 
-  const row = design.ok
-    ? design.design.increments.find((entry) => entry.id === pin.increment)
-    : undefined;
-
-  if (!design.ok || !row) {
+  if ("problem" in resolved) {
     unusable(
       found,
       governing,
       "design-traceability",
-      `Governing design ${designPath} ${design.ok ? `has no increment ${pin.increment}` : "has blocking defects"}; traceability is unchecked.`
+      `Governing design ${designPath} ${resolved.problem}; traceability is unchecked.`
     );
 
     return;
   }
 
-  const scoped = incrementRequirements(design.design, pin.increment);
+  const { design, row, reqs: scoped } = resolved;
 
   block(
     found,
@@ -335,7 +354,7 @@ const incrementPlanFindings = (
   const binding = designBinding(
     designPath,
     governing.text,
-    design.design,
+    design,
     pin.increment
   );
 

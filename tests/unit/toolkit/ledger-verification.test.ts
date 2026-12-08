@@ -7,6 +7,7 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/config.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
   currentRuntimeVerification,
@@ -2737,6 +2738,241 @@ test("owed rows: an uncovered REQ never takes an ID that a corrections retire re
       storedRows(f).map(({ id, req }) => `${id}:${req}`),
       ["A1:REQ-1", "A3:REQ-3"]
     );
+  });
+});
+
+// SECTION: increment verification scope
+const DESIGN_PATH = "docs/verified.design.md";
+
+// I01 owns REQ-3, I02 owns REQ-1 and REQ-2, and I03 owns no REQ.
+const incrementDesign = () =>
+  [
+    "# Importer design",
+    "",
+    `> **Parent:** \`verified.spec.md\` · sha256:${"a".repeat(64)}`,
+    "> **Decide:** none",
+    "> **Risk:** med — touches ingestion",
+    "> **Increments:** 3",
+    "",
+    "## At a Glance",
+    "- Stage the importer.",
+    "",
+    "## Approach",
+    "- REQ-3 → Persist rows in `I01`.",
+    "- REQ-1, REQ-2 → Load rows in `I02`.",
+    "",
+    "## Architecture & Boundaries",
+    "How.",
+    "",
+    "## Alternatives & Decisions",
+    "Chosen.",
+    "",
+    "## Risks, Security & Operations",
+    "Risks.",
+    "",
+    "## Increment Dependency Graph",
+    "| ID | Priority | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- | --- |",
+    ...["I01", "I02", "I03"].map(
+      (id, index) =>
+        `| ${id} | ${index + 1} | Step ${id} | none | src/${id.toLowerCase()}.ts |`
+    ),
+    "",
+    "## Increment Details",
+    ...["I01", "I02", "I03"].flatMap((id) => [
+      `### ${id} Step`,
+      `- ${id} behaviour is implemented.`,
+      "<details>",
+      "<summary>Increment contract</summary>",
+      "",
+      `- Scope: src/${id.toLowerCase()}.ts`,
+      "- Non-scope: other modules",
+      `- Affected contracts: ${id} contract`,
+      `- Validation: node --test ${id}`,
+      `- Rollback boundary: revert ${id}`,
+      "- Parallel safety: Safe",
+      "</details>",
+      "",
+    ]),
+    "## Final Integration",
+    "Run everything.",
+    "",
+    "## Review Findings & Resolutions",
+    "*No reviews conducted yet.*",
+    "",
+  ].join("\n");
+
+// Turns the fixture session into the session of one increment of a bound design.
+const bindIncrement = async (f: Fixture, increment: string) => {
+  putRoot(f, SPEC_PATH, specSource(3));
+  putRoot(f, DESIGN_PATH, incrementDesign());
+  fs.writeFileSync(
+    path.join(f.session, "manifest.json"),
+    JSON.stringify({ ...readManifest(f.session), increment })
+  );
+  await appendRecord(
+    f.session,
+    {
+      kind: "bind",
+      key: "bind-increment",
+      by: "orchestrator",
+      data: { spec: SPEC_PATH, design: DESIGN_PATH },
+    },
+    f.deps
+  );
+};
+
+const failedRow = (id: string, req: string, issue: string) =>
+  claim(id, req, { grade: "failed", source: undefined, issue });
+
+const passingAndOutside = (outside: unknown) =>
+  claims(observedRow("A1", "REQ-1"), observedRow("A2", "REQ-2"), outside);
+
+const PROVED = { spec: SPEC_PATH, outcome: "proved" };
+
+test("increment scope: an out-of-increment not proved row keeps the verification proved and stays stored", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(notProved("A3", "REQ-3", "other increment"))
+    );
+
+    assert.equal(await warned(f, PROVED), undefined);
+    assert.equal(lastRecord(f).data["outcome"], "proved");
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.deepEqual(
+      storedRows(f).map(({ id, grade }) => `${id}:${grade}`),
+      ["A1:observed", "A2:observed", "A3:not proved"]
+    );
+  });
+});
+
+test("increment scope: a standalone session derives partial from the same rows", async () => {
+  await withFixture(async (f) => {
+    putRoot(f, SPEC_PATH, specSource(3));
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(notProved("A3", "REQ-3", "other increment"))
+    );
+
+    await refused(f, PROVED, "invalid-record", 'expected "partial"');
+    assert.equal(await warned(f, { spec: SPEC_PATH }), undefined);
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+  });
+});
+
+test("increment scope: an inspected in-scope row still derives partial", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(observedRow("A1", "REQ-1"), claim("A2", "REQ-2"))
+    );
+
+    assert.equal(await warned(f, { spec: SPEC_PATH }), undefined);
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+  });
+});
+
+test("increment scope: an out-of-increment REQ without a row or an owed row raises no gap and adds no row", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    putAssignment(f, 1, {
+      claims: [assigned("A1", "REQ-1"), assigned("A3", "REQ-3")],
+      uncovered: [],
+    });
+    put(
+      f,
+      "verification/1/claims.json",
+      claims(observedRow("A1", "REQ-1"), observedRow("A2", "REQ-2"))
+    );
+
+    assert.equal(await warned(f, PROVED), undefined);
+    assert.deepEqual(lastRecord(f).data["gaps"], []);
+    assert.deepEqual(
+      storedRows(f).map(({ id }) => id),
+      ["A1", "A2"]
+    );
+  });
+});
+
+test("increment scope: an issue that only out-of-increment rows name leaves the stored open list and the outcome", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(failedRow("A3", "REQ-3", "1:V1"))
+    );
+
+    const warnings = await warned(f, { ...PROVED, open: ["1:V1"] });
+    assert.equal(warnings?.length, 1);
+    assert.match(warnings?.[0] ?? "", /1:V1/u);
+    assert.equal(lastRecord(f).data["outcome"], "proved");
+    assert.deepEqual(lastRecord(f).data["open"], []);
+
+    // An exact retry dedupes against the scoped stored copy.
+    const before = foldLedger(f.session).lastSeq;
+    await append(f, { ...PROVED, open: ["1:V1"] });
+    assert.equal(foldLedger(f.session).lastSeq, before);
+  });
+});
+
+test("increment scope: an issue that no row names or an in-scope row names stays open and keeps the outcome partial", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(failedRow("A3", "REQ-3", "1:V1"))
+    );
+
+    await refused(
+      f,
+      { ...PROVED, open: ["1:V1", "1:V2"] },
+      "invalid-record",
+      'expected "partial"'
+    );
+    await warned(f, { spec: SPEC_PATH, open: ["1:V1", "1:V2"] });
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+    assert.deepEqual(lastRecord(f).data["open"], ["1:V2"]);
+  });
+});
+
+test("increment scope: an unreadable bound design falls back to every spec REQ with a warning", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I02");
+    fs.rmSync(path.join(f.root, DESIGN_PATH));
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(notProved("A3", "REQ-3", "other increment"))
+    );
+
+    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
+      `increment I02 REQ scope not applied: bound design ${DESIGN_PATH} is missing or unreadable`,
+    ]);
+    assert.equal(lastRecord(f).data["outcome"], "partial");
+  });
+});
+
+test("increment scope: an increment that resolves no REQ falls back to every spec REQ with a warning", async () => {
+  await withFixture(async (f) => {
+    await bindIncrement(f, "I03");
+    put(
+      f,
+      "verification/1/claims.json",
+      passingAndOutside(notProved("A3", "REQ-3", "other increment"))
+    );
+
+    assert.deepEqual(await warned(f, { spec: SPEC_PATH }), [
+      `increment I03 REQ scope not applied: ${DESIGN_PATH} has no REQ in its Approach or Scope line`,
+    ]);
+    assert.equal(lastRecord(f).data["outcome"], "partial");
   });
 });
 

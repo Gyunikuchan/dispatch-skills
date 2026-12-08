@@ -393,3 +393,92 @@ describe("worktree create --brief gates", () => {
     }
   });
 });
+
+const launchedAt = (worktree: string) => ({
+  phase: "launched",
+  task: "T1",
+  path: worktree,
+  base: {
+    commit: "a".repeat(40),
+    taskSection: `sha256:${"b".repeat(64)}`,
+    seq: 1,
+  },
+});
+
+describe("worktree create --relaunch", () => {
+  it("refuses a launch that is no longer open and names plain worktree create", async () => {
+    const cases = [
+      [
+        "finished",
+        [
+          {
+            phase: "finished",
+            task: "T1",
+            launch: 1,
+            candidate: "c".repeat(40),
+          },
+        ],
+      ],
+      [
+        "abandoned",
+        [{ phase: "abandoned", task: "T1", launch: 1, reason: "stopped" }],
+      ],
+      [
+        "superseded earlier launch",
+        [
+          launchedAt(".state/worktrees/T1-2"),
+          { phase: "abandoned", task: "T1", launch: 2, reason: "stopped" },
+        ],
+      ],
+    ] as const;
+
+    for (const [label, later] of cases) {
+      const f = sessionFixture({ memory: true });
+
+      try {
+        f.artifact(
+          "work.spec.md",
+          "# Spec\n## Requirements\n### REQ-1 — Work\n"
+        );
+        f.artifact("work.plan.md", PLAN);
+
+        const appends = [
+          {
+            kind: "bind",
+            by: "orchestrator",
+            data: { spec: "work.spec.md", plan: "work.plan.md" },
+          },
+          {
+            kind: "writer",
+            by: "tool",
+            data: launchedAt(".state/worktrees/T1-1"),
+          },
+          ...later.map((data) => ({ kind: "writer", by: "tool", data })),
+        ];
+
+        for (const [index, append] of appends.entries()) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends share one session
+          await appendRecord(
+            f.session,
+            { ...append, key: `${append.kind}-${index}` },
+            f.deps
+          );
+        }
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each launch history gets its own session fixture
+        const exit = await main(
+          ["worktree", "create", "T1", "--relaunch", "--session", f.session],
+          f.deps
+        );
+
+        const { reason, summary } = f.output();
+
+        assert.equal(exit, 4, `${label}: ${JSON.stringify(f.lines)}`);
+        assert.equal(reason, "no-open-launch", label);
+        assert.match(summary, /worktree create T1(?! --relaunch)/u, label);
+      } finally {
+        f.cleanup();
+      }
+    }
+  });
+});

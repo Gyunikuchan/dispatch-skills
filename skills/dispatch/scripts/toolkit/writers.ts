@@ -484,7 +484,10 @@ export const create = async (
       const wantsRelaunch = ctx.values["relaunch"] === true;
 
       if (wantsRelaunch && !open(previous)) {
-        refuse("no-open-launch");
+        refuse(
+          "no-open-launch",
+          `No open launch for ${id} to relaunch; run \`worktree create ${id}\` without --relaunch to open a new launch`
+        );
       }
 
       if (wantsRelaunch && open(previous) && relaunchable(input, previous)) {

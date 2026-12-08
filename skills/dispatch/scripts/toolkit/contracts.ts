@@ -27,7 +27,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "review run": {
     arguments:
-      "review run <target> --session <session> --host <platform> [--kind plan|design|code] [--spec <path>] [--level <level>] [--pins <pins>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]",
+      "review run <target> --session <session> --host <platform> [--kind plan|design|code] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]",
   },
   "report render": { arguments: "report render --session <session>" },
   "report complete": { arguments: "report complete --session <session>" },

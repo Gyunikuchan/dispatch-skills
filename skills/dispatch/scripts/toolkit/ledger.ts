@@ -20,7 +20,7 @@ import { stableValue } from "./domain/stable-value.ts";
 import { git, gitOk, gitPaths, headTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationRecord, lateFixes } from "./integration-state.ts";
-import { lintArtifact } from "./lint.ts";
+import { lintArtifact, repositoryReader, resolveIncrement } from "./lint.ts";
 import { withLock } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
 import { present, strings, textValue } from "./narrow.ts";
@@ -214,9 +214,10 @@ export const currentHashes = (root: string, bind: unknown) =>
 const isVerification = (record: RecordInput | LedgerRecord) =>
   record.kind === "integrate" && record.data["phase"] === "verification";
 
-// Dedupe compares input fields only: the append adds these fields to a stored verification record, and sets `outcome` when the input omits it; an explicit input `outcome` is still compared.
+// Dedupe compares input fields only: the append adds these fields to a stored verification record, sets `outcome` when the input omits it (an explicit input `outcome` is still compared) and stores `open` without the issues of rows outside the verified REQ scope; only an explicit-key retry whose scoped `open` differs dedupes instead of refusing, because default keys hash the input `open`.
 const APPENDED = new Set([
   "outcome",
+  "open",
   "rows",
   "limits",
   "specHash",
@@ -562,12 +563,81 @@ const sessionFile = (session: string, field: string, relative: string) =>
     `${field} must name an existing file in the session: ${relative}`
   );
 
-/** The stored spec identity: `specHash` when the spec reads, `gaps` when it lists REQs and the record is not no-op. */
+interface VerifiedScope {
+  /** The REQs of the verified increment; absent when every spec REQ is in scope. */
+  reqs?: readonly string[];
+  warning?: string;
+}
+
+/** The rows that derive the outcome and the REQ gaps. */
+interface ScopedRows {
+  rows: readonly ClaimRow[];
+  reqs: VerifiedScope["reqs"];
+}
+
+/** The REQs that a verification record covers: an increment session's REQs from its bound design, or `{}` for every spec REQ. A `warning` marks the fallback to every spec REQ. */
+export const verifiedReqScope = (
+  session: string,
+  fold: Fold
+): VerifiedScope => {
+  const { increment, repositoryRoot } = readManifest(session);
+
+  if (increment === undefined) {
+    return {};
+  }
+
+  const unapplied = `increment ${increment} REQ scope not applied: `;
+  const designPath = latest(fold, "bind")?.data["design"];
+
+  if (typeof designPath !== "string" || designPath === "") {
+    return { warning: `${unapplied}the session binds no design` };
+  }
+
+  const text = repositoryReader(repositoryRoot)(designPath);
+
+  if (text === null) {
+    return {
+      warning: `${unapplied}bound design ${designPath} is missing or unreadable`,
+    };
+  }
+
+  const resolved = resolveIncrement(text, increment);
+
+  if ("problem" in resolved) {
+    return { warning: `${unapplied}${designPath} ${resolved.problem}` };
+  }
+
+  return resolved.reqs.length > 0
+    ? { reqs: resolved.reqs }
+    : {
+        warning: `${unapplied}${designPath} has no REQ in its Approach or Scope line`,
+      };
+};
+
+/** A row grades the scope unless it cites REQs and none lies in it. */
+const gradesScope = (reqs: VerifiedScope["reqs"], { req }: ClaimRow) =>
+  reqs === undefined ||
+  uncoveredReqs(reqs, [req]).length < reqs.length ||
+  !/REQ-\d+/u.test(req);
+
+/** The open issues that stay in scope: an issue leaves only when rows name it and every one of them lies outside the scope. */
+const openInScope = (
+  open: readonly string[],
+  rows: readonly ClaimRow[],
+  reqs: VerifiedScope["reqs"]
+) =>
+  open.filter((issue) => {
+    const naming = rows.filter((row) => row.issue === issue);
+
+    return naming.length === 0 || naming.some((row) => gradesScope(reqs, row));
+  });
+
+/** The stored spec identity: `specHash` when the spec reads, `gaps` when it lists REQs and the record is not no-op; gaps count only in-scope REQs and rows. */
 const specIdentity = (
   session: string,
   spec: string,
   computeGaps: boolean,
-  rows: readonly ClaimRow[],
+  scoped: ScopedRows,
   warnings: string[]
 ) => {
   const read = readSpec(readManifest(session).repositoryRoot, spec);
@@ -590,9 +660,13 @@ const specIdentity = (
     return { specHash: read.hash };
   }
 
+  const { reqs } = scoped;
+
   const gaps = uncoveredReqs(
-    read.reqIds,
-    rows.map(({ req }) => req)
+    reqs === undefined
+      ? read.reqIds
+      : read.reqIds.filter((id) => reqs.includes(id)),
+    scoped.rows.map(({ req }) => req)
   );
 
   if (gaps.length > 0) {
@@ -1041,6 +1115,7 @@ const appendedFields = (
   derived: string,
   named: boolean,
   table: ClaimTable,
+  scoped: ScopedRows,
   warnings: string[]
 ) => {
   const stores =
@@ -1055,7 +1130,7 @@ const appendedFields = (
   return {
     ...(stores && tableData(table)),
     ...(typeof spec === "string" &&
-      specIdentity(session, spec, derived !== "no-op", table.rows, warnings)),
+      specIdentity(session, spec, derived !== "no-op", scoped, warnings)),
   };
 };
 
@@ -1102,6 +1177,8 @@ const prepareVerification = (
   // SECTION: carry and merge
   const carries = named || open.length > 0;
 
+  const scope = carries ? verifiedReqScope(session, fold) : {};
+
   const source = carries
     ? verificationCarrySource(fold, {
         target: data["target"],
@@ -1126,7 +1203,7 @@ const prepareVerification = (
           (document) => document?.retire ?? []
         ),
         assembled.warnings
-      )
+      ).filter((row) => gradesScope(scope.reqs, row))
     : [];
 
   // The owed rows join before the corrections file, so its rows and `retire` win.
@@ -1159,7 +1236,26 @@ const prepareVerification = (
   }
 
   // SECTION: derived outcome
-  const derived = deriveOutcome(open, named, table.rows);
+  // Rows outside the verified scope stay stored and visible; only the in-scope rows and issues derive the outcome.
+  const scoped = {
+    rows: table.rows.filter((row) => gradesScope(scope.reqs, row)),
+    reqs: scope.reqs,
+  };
+
+  const scopedOpen = openInScope(open, table.rows, scope.reqs);
+  const dropped = open.filter((issue) => !scopedOpen.includes(issue));
+
+  if (scope.warning !== undefined) {
+    warnings.push(scope.warning);
+  }
+
+  if (dropped.length > 0) {
+    warnings.push(
+      `open issues ${dropped.join(", ")} name only rows outside the verified REQ scope; left out of data.open`
+    );
+  }
+
+  const derived = deriveOutcome(scopedOpen, named, scoped.rows);
 
   if (data["outcome"] !== undefined && data["outcome"] !== derived) {
     refuseRecord(
@@ -1167,7 +1263,7 @@ const prepareVerification = (
     );
   }
 
-  assertVerificationClosure({ ...data, outcome: derived });
+  assertVerificationClosure({ ...data, open: scopedOpen, outcome: derived });
 
   if (derived !== "no-op" && !table.rows.some((row) => row.cycle === cycle)) {
     warnings.push(`cycle ${cycle} holds no claim row of its own`);
@@ -1176,8 +1272,9 @@ const prepareVerification = (
   return {
     data: {
       ...data,
+      ...(dropped.length > 0 && { open: scopedOpen }),
       outcome: derived,
-      ...appendedFields(session, data, derived, named, table, warnings),
+      ...appendedFields(session, data, derived, named, table, scoped, warnings),
     },
     warnings,
   };

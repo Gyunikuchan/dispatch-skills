@@ -27,6 +27,7 @@ import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import {
   anything,
   listOf,
+  narrow,
   nullable,
   numeric,
   optional,
@@ -3411,7 +3412,18 @@ test("brief record: a missing or malformed cycle refuses before any file or reco
     assert.ok(missing.out.summary.includes("Missing value cycle"));
     assertNothingWritten(f);
 
-    for (const cycle of [3, "03", "0", "1/2", "..", "3 ", "9007199254740993"]) {
+    for (const cycle of [
+      0,
+      -3,
+      1.5,
+      2 ** 53,
+      "03",
+      "0",
+      "1/2",
+      "..",
+      "3 ",
+      "9007199254740993",
+    ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const { exit, out } = await runVerifierValues(f, { ...base, cycle });
       assert.equal(exit, 1, String(cycle));
@@ -3419,14 +3431,14 @@ test("brief record: a missing or malformed cycle refuses before any file or reco
       assertNothingWritten(f);
       assert.equal(foldLedger(f.session).records.length, 0);
 
-      if (typeof cycle === "string") {
-        assert.ok(
-          out.summary.includes(
-            "cycle must be a positive decimal integer without a leading zero"
-          ),
-          out.summary
-        );
-      }
+      assert.ok(
+        out.summary.includes(
+          typeof cycle === "string"
+            ? "cycle must be a positive decimal integer without a leading zero"
+            : "a positive integer or a digit string without leading zeros"
+        ),
+        out.summary
+      );
     }
   } finally {
     f.cleanup();
@@ -5527,7 +5539,7 @@ test("assignment scaffold: a spec that cannot be read or has no REQ list refuses
   }
 });
 
-test("assignment scaffold: with no integration open, open rows of a prior other-target verification replace the fresh claim and a dropped REQ goes to uncovered", async () => {
+test("assignment scaffold: with no integration open, every stored row of a prior other-target verification keeps its id, fresh claims number above them and a dropped REQ goes to uncovered", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -5567,21 +5579,18 @@ test("assignment scaffold: with no integration open, open rows of a prior other-
     assert.deepEqual(scaffolded(f, 2), {
       claims: [
         {
-          id: "A1",
+          id: "A4",
           req: "REQ-1",
           claim: "REQ-1 holds as the bound spec states",
         },
-        { id: "A2", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
-        {
-          id: "A3",
-          req: "REQ-3",
-          claim: "REQ-3 holds as the bound spec states",
-        },
+        { id: "A1", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
+        { id: "A3", req: "REQ-3", claim: "REQ-3 is documented" },
       ],
       uncovered: [
         {
           req: "REQ-9",
-          reason: "carried row 1:V2 names a REQ the bound spec no longer holds",
+          reason:
+            "carried row A2 (1:V2) names a REQ the bound spec no longer holds",
         },
       ],
     });
@@ -5644,6 +5653,238 @@ test("assignment scaffold: scaffold, verify, scaffold carries the open row for i
     });
 
     assert.equal(loadAssignment(assignmentFileOf(f, 2)).problem, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const passedRow = (
+  id: string,
+  req: string,
+  claim = `${req} is documented`
+) => ({
+  id,
+  req,
+  claim,
+  grade: "inspected",
+  source: ["docs/a.md:1"],
+});
+
+test("assignment scaffold: the highest stored row, passed and not open, keeps its id and fresh claims number above it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f, assignmentSpec(4));
+
+    await recordRows(
+      f,
+      1,
+      [
+        passedRow("A1", "REQ-1"),
+        failedRow("A2", "REQ-2", "1:V1"),
+        passedRow("A7", "REQ-3"),
+      ],
+      { spec: BOUND_SPEC, open: ["1:V1"] }
+    );
+
+    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(run.exit, 0, run.out.summary);
+
+    assert.deepEqual(scaffolded(f, 2), {
+      claims: [
+        { id: "A1", req: "REQ-1", claim: "REQ-1 is documented" },
+        { id: "A2", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
+        { id: "A7", req: "REQ-3", claim: "REQ-3 is documented" },
+        {
+          id: "A8",
+          req: "REQ-4",
+          claim: "REQ-4 holds as the bound spec states",
+        },
+      ],
+    });
+    assert.equal("warnings" in defined(run.value), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment scaffold: a passed row of a dropped REQ is uncovered under its id, with its issue only when it has one", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    await recordRows(
+      f,
+      1,
+      [passedRow("A1", "REQ-1"), passedRow("A2", "REQ-9")],
+      { spec: BOUND_SPEC, open: [] }
+    );
+
+    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(run.exit, 0, run.out.summary);
+
+    assert.deepEqual(scaffolded(f, 2), {
+      claims: [
+        { id: "A1", req: "REQ-1", claim: "REQ-1 is documented" },
+        {
+          id: "A3",
+          req: "REQ-2",
+          claim: "REQ-2 holds as the bound spec states",
+        },
+        {
+          id: "A4",
+          req: "REQ-3",
+          claim: "REQ-3 holds as the bound spec states",
+        },
+      ],
+      uncovered: [
+        {
+          req: "REQ-9",
+          reason: "carried row A2 names a REQ the bound spec no longer holds",
+        },
+      ],
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** Turns the fixture session into the session of increment `I01`, which the bound design scopes to REQ-1 and REQ-2 of a four-REQ spec. */
+const bindIncrementScope = async (f: Fixture) => {
+  const design = incrementDesignSource([
+    ["I01", "none", "Safe"],
+    ["I02", "I01", "Safe"],
+  ]).replace(
+    "REQ-1 strategy\nWhat.",
+    "- REQ-1, REQ-2 → Load rows in `I01`.\n- REQ-3, REQ-4 → Persist rows in `I02`."
+  );
+
+  fs.writeFileSync(path.join(f.root, "increments.design.md"), design);
+
+  fs.writeFileSync(
+    path.join(f.session, "manifest.json"),
+    JSON.stringify({ ...readManifest(f.session), increment: "I01" })
+  );
+
+  await appendRecord(
+    f.session,
+    {
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind-increment",
+      data: {
+        spec: BOUND_SPEC,
+        plan: "work.plan.md",
+        design: "increments.design.md",
+      },
+    },
+    f.deps
+  );
+};
+
+test("assignment scaffold: an increment mints fresh claims for its REQs only and carries a stored row of another in-spec REQ under its id", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f, assignmentSpec(4));
+
+    await recordRows(
+      f,
+      1,
+      [passedRow("A1", "REQ-1"), passedRow("A5", "REQ-3")],
+      { spec: BOUND_SPEC, open: [] }
+    );
+
+    await bindIncrementScope(f);
+
+    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(run.exit, 0, run.out.summary);
+
+    assert.deepEqual(scaffolded(f, 2), {
+      claims: [
+        { id: "A1", req: "REQ-1", claim: "REQ-1 is documented" },
+        {
+          id: "A6",
+          req: "REQ-2",
+          claim: "REQ-2 holds as the bound spec states",
+        },
+        { id: "A5", req: "REQ-3", claim: "REQ-3 is documented" },
+      ],
+    });
+    assert.equal("warnings" in defined(run.value), false);
+
+    // REQ-4 lies outside the increment and no stored row names it, so the assignment owes it nothing.
+    const rerun = await runDefaultedVerifier(f, {
+      assignmentPath: "verification/2/assignment.json",
+    });
+
+    assert.equal(rerun.exit, 0, rerun.out.summary);
+    assert.equal("warnings" in defined(rerun.value), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment scaffold: an increment whose bound design cannot be read scaffolds every spec REQ and warns", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f, assignmentSpec(2));
+    await bindIncrementScope(f);
+    fs.rmSync(path.join(f.root, "increments.design.md"));
+
+    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(run.exit, 0, run.out.summary);
+
+    assert.deepEqual(
+      narrow(
+        scaffolded(f, 1),
+        withFields({ claims: listOf(withFields({ req: text })) })
+      ).claims.map(({ req }) => req),
+      ["REQ-1", "REQ-2"]
+    );
+    assert.deepEqual(defined(run.value).warnings, [
+      "increment I01 REQ scope not applied: bound design increments.design.md is missing or unreadable",
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment path: REQs that stored rows name, passing or open, raise no omission warning, and an unnamed REQ still does", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f, assignmentSpec(4));
+
+    await recordRows(
+      f,
+      1,
+      [
+        passedRow("A1", "REQ-1"),
+        failedRow("A2", "REQ-2", "1:V1"),
+        passedRow("A3", "REQ-3"),
+      ],
+      { spec: BOUND_SPEC, open: ["1:V1"] }
+    );
+
+    const file = path.join(f.session, "verification", "2", "assignment.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        claims: [{ id: "A2", req: "REQ-2", claim: "REQ-2 is fixed" }],
+      })
+    );
+
+    const run = await runDefaultedVerifier(f, {
+      assignmentPath: "verification/2/assignment.json",
+    });
+
+    assert.equal(run.exit, 0, run.out.summary);
+    assert.deepEqual(defined(run.value).warnings, ["assignment omits REQ-4"]);
   } finally {
     f.cleanup();
   }

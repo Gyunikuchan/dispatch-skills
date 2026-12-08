@@ -5055,3 +5055,259 @@ test("an increment session bound to a design without a plan still routes to plan
     d.f.cleanup();
   }
 });
+
+// SECTION: fix-review-lite routing
+
+const LITE_ROUTE = {
+  next: "continue",
+  reason: "fix-review-lite-pending",
+  action: "lint run --edit --fix-review-lite",
+};
+
+/** A completed review round of `artifact` that holds one finding, and a ruling that accepts it. */
+const seedLiteRound = async (
+  f: ReturnType<typeof sessionFixture>,
+  review: string,
+  artifact: string,
+  { accepted = true, spec = true } = {}
+) => {
+  const dir = path.join(f.session, ".state", "reviews", review, "round-1");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "round.json"),
+    JSON.stringify({
+      round: 1,
+      generation: 1,
+      artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
+      ...(spec && {
+        spec: {
+          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+          hash: artifactHash("spec", "mission"),
+        },
+      }),
+    })
+  );
+  fs.writeFileSync(
+    path.join(dir, "findings.json"),
+    JSON.stringify({
+      findings: [
+        {
+          id: "R1-F001",
+          severity: "SHOULD",
+          locus: "§ Work",
+          defect: "Defect",
+          proposedFix: "Fix",
+        },
+      ],
+    })
+  );
+
+  if (accepted) {
+    await appendRecord(
+      f.session,
+      {
+        kind: "ruling",
+        key: "ruling:R1-F001",
+        by: "orchestrator",
+        data: {
+          subject: `review:${review}:R1-F001`,
+          ruling: "accepted",
+          fix: "proposed",
+          rationale: "Fix it",
+        },
+      },
+      f.deps
+    );
+  }
+};
+
+const noteLite = async (
+  f: ReturnType<typeof sessionFixture>,
+  review: string
+) => {
+  await appendRecord(
+    f.session,
+    {
+      kind: "note",
+      key: `fix-review-lite:${review}:1:1`,
+      by: "orchestrator",
+      data: { text: "checked" },
+    },
+    f.deps
+  );
+};
+
+const bindPlan = async (f: ReturnType<typeof sessionFixture>) => {
+  f.artifact("mission.spec.md", "mission");
+  f.artifact("work.plan.md", PLAN);
+  await appendRecord(
+    f.session,
+    {
+      kind: "bind",
+      key: "bind",
+      by: "tool",
+      data: { spec: "mission.spec.md", plan: "work.plan.md" },
+    },
+    f.deps
+  );
+};
+
+test("an owed plan round routes fix-review-lite-pending ahead of approval and baseline, and its note restores them", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f);
+    await seedLiteRound(f, "plan-work.plan", "work.plan.md");
+
+    const owed = {
+      ...LITE_ROUTE,
+      owedLite: { review: "plan-work.plan", round: 1 },
+    };
+
+    assert.deepEqual(await resumeCompact(f), owed);
+
+    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+
+    for (const [kind, data] of [
+      ["confirm", { spec: hashes.spec }],
+      ["approval", hashes],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- records append to one ledger in order
+      await appendRecord(
+        f.session,
+        { kind, key: kind, by: "user", quote: kind, data },
+        f.deps
+      );
+    }
+
+    // An approved plan with an owed round still routes to the check, ahead of the baseline.
+    assert.deepEqual(await resumeCompact(f), owed);
+
+    await noteLite(f, "plan-work.plan");
+    assert.deepEqual(await resumeCompact(f), {
+      next: "continue",
+      reason: "baseline-pending",
+      action: "check run",
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a plan round the brief cannot render routes approval-pending and the status warnings name it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f);
+    await seedLiteRound(f, "plan-work.plan", "work.plan.md", { spec: false });
+
+    assert.deepEqual(await resumeCompact(f), {
+      next: "inspect",
+      reason: "approval-pending",
+      action: "approval",
+    });
+
+    f.lines.length = 0;
+    assert.equal(
+      await main(["status", "show", "--session", f.session], f.deps),
+      0
+    );
+
+    const report = readJson(
+      defined(f.output().path),
+      withFields({ owedLite: optional(jsonObject), warnings: listOf(text) })
+    );
+
+    assert.equal(report.owedLite, undefined);
+    assert.equal(report.warnings.length, 1);
+    assert.match(
+      defined(report.warnings[0]),
+      /round 1 of plan-work\.plan.*Round records no spec path and hash/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("status show reports the owed lite round", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f);
+    await seedLiteRound(f, "plan-work.plan", "work.plan.md");
+
+    const run = async () => {
+      f.lines.length = 0;
+      assert.equal(
+        await main(["status", "show", "--session", f.session], f.deps),
+        0
+      );
+
+      return readJson(
+        defined(f.output().path),
+        withFields({
+          owedLite: optional(jsonObject),
+          warnings: optional(listOf(text)),
+        })
+      );
+    };
+
+    const report = await run();
+    assert.deepEqual(report.owedLite, { review: "plan-work.plan", round: 1 });
+    assert.equal(report.warnings, undefined);
+
+    await noteLite(f, "plan-work.plan");
+
+    const noted = await run();
+    assert.equal(noted.owedLite, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an owed design round routes after spec confirmation and ahead of design approval", async () => {
+  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+
+  const owed = {
+    ...LITE_ROUTE,
+    owedLite: { review: "design-work.design", round: 1 },
+  };
+
+  const unconfirmed = await designFixture(rows, {
+    confirm: false,
+    approve: false,
+  });
+
+  try {
+    await seedLiteRound(unconfirmed.f, "design-work.design", "work.design.md");
+    assert.deepEqual(
+      await designResume(unconfirmed),
+      gate("spec-confirm-pending", "confirm")
+    );
+  } finally {
+    unconfirmed.f.cleanup();
+  }
+
+  const unapproved = await designFixture(rows, { approve: false });
+
+  try {
+    await seedLiteRound(unapproved.f, "design-work.design", "work.design.md");
+    assert.deepEqual(await designResume(unapproved), owed);
+    await noteLite(unapproved.f, "design-work.design");
+    assert.deepEqual(
+      await designResume(unapproved),
+      gate("design-approval-pending", "approval")
+    );
+  } finally {
+    unapproved.f.cleanup();
+  }
+
+  const approved = await designFixture(rows);
+
+  try {
+    await seedLiteRound(approved.f, "design-work.design", "work.design.md");
+    assert.deepEqual(await designResume(approved), owed);
+  } finally {
+    approved.f.cleanup();
+  }
+});

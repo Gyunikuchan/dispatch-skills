@@ -4428,3 +4428,530 @@ test("turn target scales with the changed paths but stays within 12 and 32", asy
     }
   }
 });
+
+// SECTION: owed fix-review-lite round
+
+const acceptedRoundOne = async (f: ReviewFixture) => {
+  singlePlanTarget(f);
+  await seedAcceptedRound(f, 1);
+  fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+  planDelegate(f, CLEAN);
+};
+
+const resultWithHint = (f: ReviewFixture) =>
+  narrow(
+    // oxlint-disable-next-line typescript/no-unsafe-argument -- the CLI output line is untyped JSON narrowed by the checker
+    JSON.parse(defined(f.lines[0])),
+    withFields({ path: text, hint: optional(text) })
+  );
+
+const runValue = (f: ReviewFixture) =>
+  readJson(
+    defined(f.output().path),
+    withFields({
+      owedLite: optional(jsonObject),
+      warning: optional(text),
+    })
+  );
+
+test("review run reports an earlier accepted round that has no lite note as skipped", async () => {
+  const f = await fixture();
+
+  try {
+    await acceptedRoundOne(f);
+
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+
+    const { owedLite, warning } = runValue(f);
+    assert.deepEqual(owedLite, { review: PLAN_REVIEW, round: 1 });
+    assert.match(
+      defined(warning),
+      new RegExp(
+        `fix-review-lite skipped for ${PLAN_REVIEW} round 1; record a note`,
+        "u"
+      )
+    );
+    assert.match(f.output().summary, /^warning: fix-review-lite skipped for /u);
+
+    // A clean round has no findings hint to keep, so the hint names the skip and prescribes no lint run.
+    const hint = defined(resultWithHint(f).hint);
+    assert.match(hint, new RegExp(`${PLAN_REVIEW} round 1`, "u"));
+    assert.doesNotMatch(hint, /lint run/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run keeps the adjudication hint when an earlier round was skipped", async () => {
+  const f = await fixture();
+
+  try {
+    await acceptedRoundOne(f);
+    planDelegate(f, report("§ Work", "Defect 2", "MUST"));
+
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(runValue(f).owedLite, { review: PLAN_REVIEW, round: 1 });
+    assert.match(defined(resultWithHint(f).hint), /^Adjudicate findings — /u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --note for the earlier round leaves nothing owed", async () => {
+  const f = await fixture();
+
+  try {
+    await acceptedRoundOne(f);
+    const noted = await runPlan(f, "medium", ["--note", noteFile(f)]);
+    assert.equal(noted.exit, 0);
+
+    const { owedLite, warning } = runValue(f);
+    assert.equal(owedLite, undefined);
+    assert.equal(warning, undefined);
+    assert.doesNotMatch(
+      resultWithHint(f).hint ?? "",
+      /Fix-review-lite skipped/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run on an earlier round the brief cannot render adds a warning and no owed round", async () => {
+  const f = await fixture();
+
+  try {
+    await acceptedRoundOne(f);
+    rewriteRound(f, 1, (metadata) => {
+      delete metadata["spec"];
+    });
+
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+
+    const { owedLite, warning } = runValue(f);
+    assert.equal(owedLite, undefined);
+    assert.match(
+      defined(warning),
+      new RegExp(
+        `round 1 of ${PLAN_REVIEW}.*Round records no spec path and hash`,
+        "u"
+      )
+    );
+    assert.match(f.output().summary, /^warning: .*round 1 of/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: review run --model and --effort grants
+
+const rosterOf = (f: ReviewFixture, round = 1) =>
+  narrow(
+    f.read(round, "round.json"),
+    withFields({
+      roster: listOf(
+        withFields({
+          slot: text,
+          platform: text,
+          reserve: flag,
+          model: optional(text),
+          effort: optional(text),
+        })
+      ),
+    })
+  ).roster.map(({ slot, reserve, model, effort }) => ({
+    slot,
+    reserve,
+    model,
+    effort,
+  }));
+
+const reasoningOf = (platforms: Record<string, JsonValue[]>) => ({
+  reasoning: Object.fromEntries(
+    Object.entries(platforms).map(([platform, targets]) => [
+      platform,
+      { targets },
+    ])
+  ),
+});
+
+test("review run grants a pinned platform its model and effort in the roster, launch and attribution", async () => {
+  const f = await fixture();
+
+  try {
+    const result = await runPlan(f, "medium", [
+      "--pins",
+      "(claude)",
+      "--model",
+      "granted-model",
+      "--effort",
+      "high",
+    ]);
+
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(rosterOf(f), [
+      {
+        slot: "claude[0]",
+        reserve: false,
+        model: "granted-model",
+        effort: "high",
+      },
+    ]);
+    assert.equal(f.launches[0]?.request.model, "granted-model");
+    assert.equal(f.launches[0]?.request.effort, "high");
+    assert.match(fs.readFileSync(f.plan, "utf-8"), /granted-model\/high/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --effort alone reaches every target and reserve and leaves models alone", async () => {
+  const f = await fixture();
+
+  try {
+    configure(
+      f,
+      reasoningOf({
+        claude: [{ medium: { model: "fake" } }],
+        agy: [{ medium: { model: "fake" } }],
+      })
+    );
+    singlePlanTarget(f);
+
+    const result = await runPlan(f, "medium", ["--effort", "high"]);
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(rosterOf(f), [
+      { slot: "claude[0]", reserve: false, model: "fake", effort: "high" },
+      { slot: "agy[0]", reserve: true, model: "fake", effort: "high" },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run without the flags saves the configured roster", async () => {
+  const f = await fixture();
+
+  try {
+    const result = await runPlan(f, "medium");
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(rosterOf(f), [
+      { slot: "claude[0]", reserve: false, model: "fake", effort: undefined },
+      { slot: "agy[0]", reserve: false, model: "fake", effort: undefined },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --model needs one pinned platform, as delegate run does", async () => {
+  const f = await fixture();
+
+  try {
+    const result = await runPlan(f, "medium", ["--model", "granted-model"]);
+    assert.equal(result.exit, 1);
+    assert.equal(result.reason, "invalid-input");
+    assert.match(
+      f.output().summary,
+      /--model needs --pins naming one platform/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --model without pins grants the only reasoning platform", async () => {
+  const f = await fixture();
+
+  try {
+    configure(f, reasoningOf({ claude: [{ medium: { model: "fake" } }] }));
+
+    const result = await runPlan(f, "medium", ["--model", "granted-model"]);
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(rosterOf(f), [
+      {
+        slot: "claude[0]",
+        reserve: false,
+        model: "granted-model",
+        effort: undefined,
+      },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --effort keeps both targets of a two-target platform", async () => {
+  const f = await fixture();
+
+  try {
+    configure(
+      f,
+      reasoningOf({
+        claude: [{ medium: { model: "a" } }, { medium: { model: "b" } }],
+      })
+    );
+
+    const result = await runPlan(f, "medium", ["--effort", "high"]);
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(rosterOf(f), [
+      { slot: "claude[0]", reserve: false, model: "a", effort: "high" },
+      { slot: "claude[1]", reserve: false, model: "b", effort: "high" },
+    ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run grants confirmation-only source slots and reserves", async () => {
+  {
+    const f = await fixture();
+
+    try {
+      configureAssignable(f);
+      await rejectedMustRound(f, f.plan, "plan");
+      answerConfirmation(f);
+
+      const result = await runPlan(f, "medium", ["--effort", "high"]);
+      assert.equal(result.exit, 0, JSON.stringify(result));
+      assert.deepEqual(rosterOf(f, 2), [
+        { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
+        { slot: "copilot[0]", reserve: true, model: "fake", effort: "high" },
+      ]);
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  {
+    const f = await fixture();
+
+    try {
+      configureAssignable(f);
+      await rejectedMustRound(f, f.plan, "plan");
+      answerConfirmation(f);
+
+      const result = await runPlan(f, "medium", [
+        "--pins",
+        "(agy)",
+        "--model",
+        "granted-model",
+      ]);
+
+      assert.equal(result.exit, 0, JSON.stringify(result));
+      assert.deepEqual(rosterOf(f, 2), [
+        {
+          slot: "agy[0]",
+          reserve: false,
+          model: "granted-model",
+          effort: undefined,
+        },
+      ]);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("review run keeps the model of a confirmation-only slot on another platform and warns naming it", async () => {
+  const f = await fixture();
+
+  try {
+    configureAssignable(f);
+    await rejectedMustRound(f, f.plan, "plan");
+    answerConfirmation(f);
+
+    const result = await runPlan(f, "medium", [
+      "--pins",
+      "(copilot)",
+      "--model",
+      "granted-model",
+      "--effort",
+      "high",
+    ]);
+
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(rosterOf(f, 2), [
+      { slot: "agy[0]", reserve: false, model: "fake", effort: "high" },
+    ]);
+    assert.match(defined(runValue(f).warning), /--model.*agy\[0\]/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run grants a pending-rejection request slot added to a moved-target round", async () => {
+  {
+    const f = await fixture();
+
+    try {
+      configureAssignable(f);
+      await rejectedMustRound(f, f.plan, "plan");
+      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+      answerConfirmation(f);
+
+      const result = await runPlan(f, "medium", ["--effort", "high"]);
+      assert.equal(result.exit, 0, JSON.stringify(result));
+      assert.deepEqual(
+        rosterOf(f, 2).map(({ slot, effort }) => ({ slot, effort })),
+        [
+          { slot: "claude[0]", effort: "high" },
+          { slot: "copilot[0]", effort: "high" },
+          { slot: "agy[0]", effort: "high" },
+        ]
+      );
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  {
+    const f = await fixture();
+
+    try {
+      configureAssignable(f);
+      await rejectedMustRound(f, f.plan, "plan");
+      fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+      answerConfirmation(f);
+
+      const result = await runPlan(f, "medium", [
+        "--pins",
+        "(claude)",
+        "--model",
+        "granted-model",
+      ]);
+
+      assert.equal(result.exit, 0, JSON.stringify(result));
+      assert.deepEqual(
+        rosterOf(f, 2).map(({ slot, model }) => ({ slot, model })),
+        [
+          { slot: "claude[0]", model: "granted-model" },
+          { slot: "agy[0]", model: "fake" },
+        ]
+      );
+      assert.match(defined(runValue(f).warning), /--model.*agy\[0\]/u);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("review run grants a request slot on the pinned platform that no target covers", async () => {
+  const f = await fixture();
+
+  try {
+    singlePlanTarget(f);
+    seedCompletedRound(f, 1, [
+      { ...seededFinding("R1-F001", "MUST"), sources: ["agy[1]"] },
+    ]);
+    rewriteRound(f, 1, (metadata) => {
+      metadata["roster"] = [
+        {
+          slot: "agy[1]",
+          platform: "agy",
+          model: "fake",
+          index: 1,
+          reserve: false,
+        },
+      ];
+    });
+    await f.add("ruling", {
+      subject: `review:${PLAN_REVIEW}:R1-F001`,
+      ruling: "rejected",
+      rationale: "The captured implementation bounds each write",
+    });
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    answerConfirmation(f);
+
+    const result = await runPlan(f, "medium", [
+      "--pins",
+      "(agy)",
+      "--model",
+      "granted-model",
+    ]);
+
+    assert.equal(result.exit, 0, JSON.stringify(result));
+    assert.deepEqual(
+      rosterOf(f, 2).map(({ slot, model }) => ({ slot, model })),
+      [
+        { slot: "agy[0]", model: "granted-model" },
+        { slot: "agy[1]", model: "granted-model" },
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run continuing a saved round keeps its roster and warns naming the ignored flags", async () => {
+  const f = await fixture();
+
+  try {
+    f.deps.delegate = async (platform, request, mode) => {
+      await Promise.resolve();
+      f.launches.push({ platform, request, mode });
+
+      return {
+        outcome: {
+          status: "ok",
+          text: blockedReport("fixture"),
+          resume: null,
+          sessionId: null,
+        },
+        invocations: [],
+      };
+    };
+
+    const first = await runPlan(f, "medium");
+    assert.equal(first.exit, 2);
+    planDelegate(f, CLEAN);
+
+    const second = await runPlan(f, "medium", [
+      "--pins",
+      "(claude)",
+      "--model",
+      "granted-model",
+      "--effort",
+      "high",
+    ]);
+
+    assert.equal(second.exit, 0, JSON.stringify(second));
+    assert.deepEqual(rosterOf(f), [
+      { slot: "claude[0]", reserve: false, model: "fake", effort: undefined },
+      { slot: "agy[0]", reserve: false, model: "fake", effort: undefined },
+    ]);
+    assert.match(
+      defined(runValue(f).warning),
+      /--model.*--effort|--effort.*--model/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a later round without the flags keeps the granted values of a reused slot", async () => {
+  const f = await fixture();
+
+  try {
+    singlePlanTarget(f);
+    planDelegate(f, report("§ Work", "Minor note", "SHOULD"));
+
+    const first = await runPlan(f, "medium", ["--effort", "high"]);
+    assert.equal(first.exit, 0, JSON.stringify(first));
+
+    fs.appendFileSync(f.plan, "\n## Update\nRevised.\n");
+    planDelegate(f, CLEAN);
+
+    const second = await runPlan(f, "medium");
+    assert.equal(second.exit, 0, JSON.stringify(second));
+    assert.deepEqual(
+      rosterOf(f, 2).filter(({ reserve }) => !reserve),
+      [{ slot: "claude[0]", reserve: false, model: "fake", effort: "high" }]
+    );
+  } finally {
+    f.cleanup();
+  }
+});

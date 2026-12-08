@@ -22,7 +22,12 @@ import {
 import {
   heuristics,
   normalizeUsage,
+  renderDiagnostics,
   sanitizeFacts,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+import type {
+  RunFacts,
+  Usage,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
@@ -4690,6 +4695,111 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
   assert.equal(
     belowFloor.some((f) => f.source === "H10"),
     false
+  );
+});
+
+test("H4 skips a platform whose invocations are all priced at zero cost", () => {
+  const pricer = resolvePricing(
+    { asOf: "2026-11-24", source: [], models: {} },
+    {
+      free: { rates: { input: 0, output: 0, cacheRead: 0 } },
+      "free-b": { rates: { input: 0, output: 0, cacheRead: 0 } },
+      paid: { rates: { input: 1, output: 1, cacheRead: 1 } },
+    }
+  );
+
+  assert.ok(pricer);
+
+  const lowCache = { input: 60_000, cacheRead: 40_000, output: 100 };
+
+  const h4Of = (
+    usage: Usage,
+    model: string,
+    { priced = true, platform = "codex" } = {}
+  ) => {
+    const run: RunFacts = {
+      phases: [{ key: "delegate", name: "delegate" }],
+      reviews: [],
+      invocations: [
+        {
+          phase: "delegate",
+          platform,
+          model,
+          surface: "cli",
+          launched: true,
+          outcome: "ok",
+          usage,
+        },
+      ],
+    };
+
+    return new RegExp(`${platform}: cache read [0-9]+% of input`, "u").test(
+      renderDiagnostics([run], priced ? pricer : undefined).text
+    );
+  };
+
+  assert.equal(h4Of(lowCache, "free"), false, "all-priced zero cost");
+  assert.equal(h4Of(lowCache, "paid"), true, "priced non-zero cost");
+  assert.equal(h4Of(lowCache, "unknown-model"), true, "unpriced model");
+  assert.equal(h4Of(lowCache, "free", { priced: false }), true, "no pricer");
+
+  const half = { input: 30_000, cacheRead: 20_000, output: 50 };
+
+  assert.equal(
+    h4Of(
+      { ...lowCache, models: { "free#high": half, "free-b#high": half } },
+      "free"
+    ),
+    false,
+    "split across zero-cost models"
+  );
+  assert.equal(
+    h4Of(
+      { ...lowCache, models: { "free#high": half, "paid#high": half } },
+      "free"
+    ),
+    true,
+    "split with one non-zero model"
+  );
+  assert.equal(
+    h4Of(
+      { ...lowCache, models: { "free#high": half, "other#high": half } },
+      "free"
+    ),
+    true,
+    "split with one unpriced model"
+  );
+
+  const copilot = {
+    tokenCoverage: "complete",
+    lineageCoverage: "complete",
+    actorCoverage: "complete",
+    billing: { coverage: "complete", totalNanoAiu: 5 },
+  } as const;
+
+  const actor = (model: string) => ({
+    ...half,
+    role: "delegate" as const,
+    model,
+    effort: "high",
+    copilot,
+  });
+
+  const actorsUsage = (second: string): Usage => ({
+    ...lowCache,
+    copilot,
+    actors: [actor("free"), actor(second)],
+  });
+
+  assert.equal(
+    h4Of(actorsUsage("free-b"), "free", { platform: "copilot" }),
+    false,
+    "split across zero-cost actors"
+  );
+  assert.equal(
+    h4Of(actorsUsage("paid"), "free", { platform: "copilot" }),
+    true,
+    "split across actors with one non-zero model"
   );
 });
 
