@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   claudeHostSandboxed,
   currentOs,
@@ -147,4 +148,14 @@ test("launchLine and summaryLaunch use one host-neutral format", () => {
     summaryLaunch(["claude-haiku-5-5"], "medium"),
     "launch: model claude-haiku-5-5, effort medium"
   );
+});
+
+test("PlatformKey names exactly the registry platform ids", () => {
+  const keys: readonly PlatformKey[] = PLATFORMS;
+
+  assert.deepEqual(
+    keys.map((key) => orchestratorFor(key, envOf({}))?.platform),
+    [...PLATFORMS]
+  );
+  assert.equal(orchestratorFor("antigravity", envOf({})), null);
 });

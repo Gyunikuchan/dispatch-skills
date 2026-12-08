@@ -2,8 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord, loadConfig } from "../lib/config.ts";
-import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { isRecord, loadCandidateConfig } from "../lib/config.ts";
 import {
   generateSkillHashes,
   readVersion,
@@ -77,44 +76,23 @@ export const hostThreadId = (
 
 // One config load yields the flag and the captured config; no config file means disabled with an empty config.
 const readDiagnosticsConfig = (skillRoot: string) => {
-  let candidateSeen = false;
+  const loaded = loadCandidateConfig(skillRoot);
 
-  const read = (file: string) => {
-    try {
-      const contents = fs.readFileSync(file, "utf-8");
-      candidateSeen = true;
-
-      return contents;
-    } catch (error) {
-      if (nodeErrorCode(error) === "ENOENT") {
-        return null;
-      }
-
-      candidateSeen = true;
-      throw error;
-    }
-  };
-
-  try {
-    const { config } = loadConfig(skillRoot, read);
-    const value = config["diagnostics"];
-
-    if (value !== undefined && typeof value !== "boolean") {
-      throw new Error("diagnostics must be a boolean");
-    }
-
-    return { enabled: value === true, config };
-  } catch (error) {
-    if (!candidateSeen) {
+  if (!loaded.ok) {
+    if (!loaded.candidateSeen) {
       return { enabled: false, config: {} };
     }
 
-    throw new ToolError(
-      2,
-      "config-invalid",
-      error instanceof Error ? error.message : String(error)
-    );
+    throw new ToolError(2, "config-invalid", loaded.message);
   }
+
+  const value = loaded.config["diagnostics"];
+
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new ToolError(2, "config-invalid", "diagnostics must be a boolean");
+  }
+
+  return { enabled: value === true, config: loaded.config };
 };
 
 export const diagnosticsEnabled = (skillRoot: string) =>

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  designApprovalCurrent,
   levelGate,
   gate,
+  verificationCarrySource,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "./helpers/json.ts";
 
@@ -291,5 +293,213 @@ test("confirm gate carries non-intent spec edits forward and refuses intent edit
       "low"
     ),
     { allowed: true }
+  );
+});
+
+test("a design-only session gates on a current design approval whatever allIncrements says", () => {
+  const bind = record(1, "bind", { spec: "s", design: "d" });
+  const confirm = record(2, "confirm", { spec: "s0" }, "user");
+  const current = { spec: "s0", design: "d0" };
+
+  assert.deepEqual(gate(recordsFold([bind, confirm]), current), {
+    allowed: false,
+    reason: "missing-approval",
+  });
+
+  for (const allIncrements of [true, false, undefined]) {
+    const approval = record(
+      3,
+      "approval",
+      {
+        spec: "s0",
+        design: "d0",
+        ...(allIncrements !== undefined && { allIncrements }),
+      },
+      "user"
+    );
+
+    assert.deepEqual(gate(recordsFold([bind, confirm, approval]), current), {
+      allowed: true,
+    });
+    assert.deepEqual(
+      gate(recordsFold([bind, confirm, approval]), {
+        ...current,
+        design: "d1",
+      }),
+      { allowed: false, reason: "unrecorded-change", artifact: "design" }
+    );
+  }
+
+  assert.deepEqual(
+    gate(
+      recordsFold([
+        bind,
+        confirm,
+        record(3, "approval", { spec: "s0", plan: "p0" }, "user"),
+      ]),
+      current
+    ),
+    { allowed: false, reason: "missing-approval" }
+  );
+});
+
+test("design approval stays current across recorded non-intent edits and ends on an intent edit of either artifact", () => {
+  const bind = record(1, "bind", { spec: "s", design: "d" });
+  const confirm = record(2, "confirm", { spec: "s0" }, "user");
+
+  const approval = record(
+    3,
+    "approval",
+    { spec: "s0", design: "d0", allIncrements: true },
+    "user"
+  );
+
+  const edit = (
+    seq: number,
+    artifact: string,
+    before: string,
+    after: string,
+    klass = "non-intent"
+  ) => record(seq, "edit", { artifact, before, after, class: klass });
+
+  const base = [bind, confirm, approval];
+  assert.equal(designApprovalCurrent(recordsFold(base), "s0", "d0"), true);
+  assert.equal(
+    designApprovalCurrent(
+      recordsFold([...base, edit(4, "design", "d0", "d1")]),
+      "s0",
+      "d1"
+    ),
+    true
+  );
+  assert.equal(
+    designApprovalCurrent(
+      recordsFold([...base, edit(4, "spec", "s0", "s1")]),
+      "s1",
+      "d0"
+    ),
+    true
+  );
+
+  for (const artifact of ["spec", "design"]) {
+    const intent = recordsFold([
+      ...base,
+      edit(
+        4,
+        artifact,
+        artifact === "spec" ? "s0" : "d0",
+        `${artifact}1`,
+        "intent"
+      ),
+    ]);
+
+    assert.equal(
+      designApprovalCurrent(
+        intent,
+        artifact === "spec" ? "spec1" : "s0",
+        artifact === "design" ? "design1" : "d0"
+      ),
+      false,
+      artifact
+    );
+  }
+
+  assert.equal(designApprovalCurrent(recordsFold(base), "s0", "d1"), false);
+  assert.equal(
+    designApprovalCurrent(recordsFold(base), undefined, "d0"),
+    false
+  );
+  assert.equal(designApprovalCurrent(recordsFold(base), "s0", null), false);
+  assert.equal(
+    designApprovalCurrent(recordsFold([bind, confirm]), "s0", "d0"),
+    false
+  );
+});
+
+test("design approval reads the latest approval that holds a design", () => {
+  const bind = record(1, "bind", { spec: "s", plan: "p", design: "d" });
+
+  const designApproval = record(
+    2,
+    "approval",
+    { spec: "s0", design: "d0" },
+    "user"
+  );
+
+  const planApproval = record(
+    3,
+    "approval",
+    { spec: "s9", plan: "p0" },
+    "user"
+  );
+
+  assert.equal(
+    designApprovalCurrent(
+      recordsFold([bind, designApproval, planApproval]),
+      "s0",
+      "d0"
+    ),
+    true
+  );
+  assert.equal(
+    designApprovalCurrent(recordsFold([bind, planApproval]), "s9", "d0"),
+    false
+  );
+});
+
+test("the verification carry source is the latest earlier record of the same target and spec that is not no-op", () => {
+  const verification = (seq: number, data: JsonObject) =>
+    record(seq, "integrate", {
+      phase: "verification",
+      cycle: seq,
+      head: "h",
+      reason: "r",
+      open: [],
+      ...data,
+    });
+
+  const early = verification(1, { spec: "a.spec.md", outcome: "proved" });
+  const opened = record(2, "integrate", { phase: "opened" });
+
+  const other1 = verification(3, {
+    target: "other",
+    spec: "a.spec.md",
+    outcome: "proved",
+  });
+
+  const other2 = verification(4, {
+    target: "other",
+    spec: "a.spec.md",
+    outcome: "no-op",
+  });
+
+  const inside = verification(5, { spec: "a.spec.md", outcome: "partial" });
+  const folded = recordsFold([early, opened, other1, other2, inside]);
+
+  assert.equal(
+    verificationCarrySource(folded, { target: "other", spec: "a.spec.md" })
+      ?.seq,
+    3
+  );
+  assert.equal(
+    verificationCarrySource(folded, {
+      target: "integration",
+      spec: "a.spec.md",
+    })?.seq,
+    5
+  );
+  assert.equal(
+    verificationCarrySource(folded, {
+      target: "integration",
+      spec: "b.spec.md",
+    }),
+    undefined
+  );
+  assert.equal(
+    verificationCarrySource(recordsFold([early, opened]), {
+      target: "integration",
+      spec: "a.spec.md",
+    }),
+    undefined
   );
 });

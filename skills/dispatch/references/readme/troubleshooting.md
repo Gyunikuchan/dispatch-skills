@@ -24,6 +24,12 @@ The host reads and checks the changed spec and records its new content hash. At 
 
 Keep the session folder throughout recovery. A new approval or revised plan does not erase accepted work or earlier review evidence. See [document layers](concepts.md#spec-design-and-plan) for each document's purpose.
 
+## Find and resume a retained session
+
+If you do not remember a session folder, ask your host agent to run `session list`. It lists this repository's retained sessions, newest first, with each objective, host, last use and resume status (`next`, `reason` and `action`). `--limit <n>` changes the default of 20 rows. A row marked `unreadable` shows the fault; the other rows still list. Choose a folder, then resume it with `session reactivate --session-dir <session> --host <platform>` and `status show --session <session> --resume`.
+
+A design session reports one route per design increment: seed the next ready increment, brief a seeded one, wait for a launched one, or decide on a blocked one. An increment whose session folder you deleted shows as missing and is seeded again.
+
 ## Continue after a local driver fix
 
 Ask your host agent to inspect the saved run before resuming it. A compatible driver fix can preserve completed work. For manual recovery, run from the skill folder:
@@ -34,6 +40,8 @@ node scripts/dispatch.ts status show --session <session> --resume
 ```
 
 Read the returned `reason`, `action` and indicated evidence, reconcile retained writers and integration state, then follow the named `action` (or inspect detailed `status show` when `reason` requires it). If Dispatch cannot confirm whether an interrupted action completed, your host must resolve that uncertainty before retrying. Follow the recovery guidance it provides.
+
+When you change Dispatch itself, your host agent first runs `session controller-capture --session-dir <session> --host <platform>`, which freezes the committed `skills/dispatch/` tree as the controller for that session. It refuses when Git cannot resolve the ref (`invalid-input`) and, removing what it wrote, when the tree holds an entry that is not a regular file, the destination already exists, the active config is unreadable or the copy fails its `doctor` check (`fault`); fix the named cause and rerun it. See [self-build](../self-build.md) for the full procedure.
 
 ## Run a configuration check
 

@@ -2985,7 +2985,21 @@ test("cycle metrics: report render names a no-op cycle, a claims file without a 
     atSecond(f, 20);
     await addVerification(f, 2, { rows: [inspectedRow("A1", "REQ-1")] });
     atSecond(f, 30);
-    await addVerification(f, 3, undefined, { open: ["3:V0"] });
+    await addVerification(f, 3, undefined, { open: ["3:V1"] });
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        data: {
+          phase: "verification-recheck",
+          cycle: 3,
+          head: HEAD,
+          reason: "repair touched proved behaviour",
+        },
+      },
+      f.deps
+    );
     await addBrief(f, 3, 40);
 
     const proof = await renderedProof(f);

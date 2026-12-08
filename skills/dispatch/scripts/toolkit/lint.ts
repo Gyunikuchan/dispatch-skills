@@ -1,11 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isRecord } from "../lib/config.ts";
 import { sha256 } from "../lib/integrity.ts";
+import { nodeLinkFs } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind, readArtifact } from "./artifacts.ts";
 import { lintCitations } from "./domain/citations.ts";
 import type { CitationDefect } from "./domain/citations.ts";
 import { lintContextMap } from "./domain/context.ts";
+import { defined } from "./domain/defined.ts";
 import {
   detailField,
   incrementRequirements,
@@ -13,9 +16,11 @@ import {
   parseIncrementGraph,
   validateApproachRequirements,
 } from "./domain/design.ts";
-import { structuralLines } from "./domain/markdown-structure.ts";
+import { sectionRanges, structuralLines } from "./domain/markdown-structure.ts";
+import type { StructuralLine } from "./domain/markdown-structure.ts";
 import { validateDesignTraceability } from "./domain/plan-graph.ts";
 import type { DesignBinding } from "./domain/plan-graph.ts";
+import { splitTaskMapRow, TASK_HEADING } from "./domain/plan-lint.ts";
 import {
   lint as lintDefect,
   outsideIncrementWarnings,
@@ -27,6 +32,7 @@ import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { isEvidencePath, parseClaimDocument } from "./records.ts";
 
 interface BindRecord {
   readonly data: { readonly spec?: unknown; readonly design?: unknown };
@@ -500,4 +506,328 @@ export const lintArtifact = (
   const warnings = [...result.warnings, ...governing.warnings];
 
   return { kind, hash, errors, warnings };
+};
+
+// SECTION: Claims files
+
+const refuse = (message: string): never => {
+  throw new ToolError(1, "invalid-input", message);
+};
+
+const HTTPS_LINK = /^https:\/\//iu;
+
+/** A `claims*.json` basename selects the claims branch; artifacts keep their own suffixes. */
+export const isClaimsTarget = (file: string) => {
+  const name = path.basename(file);
+
+  return (
+    name.startsWith("claims") &&
+    artifactKind(name) === null &&
+    !name.endsWith(".context.md")
+  );
+};
+
+/** Mirrors the ledger's evidence check (an existing session-contained regular file) without importing the ledger. */
+const sessionContainsFile = (realSession: string, relative: string) => {
+  if (!safeRepoPath(relative) || relative !== path.posix.normalize(relative)) {
+    return false;
+  }
+
+  try {
+    const real = fs.realpathSync(path.resolve(realSession, relative));
+
+    return within(realSession, real) && fs.statSync(real).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const claimsCycle = (relative: string, flag: string | undefined) => {
+  if (flag !== undefined && !/^[1-9]\d{0,8}$/u.test(flag)) {
+    refuse(`--cycle must be a positive integer, not ${flag}`);
+  }
+
+  const fromPath = /(?:^|\/)verification\/(?<cap1>[1-9]\d{0,8})\//u.exec(
+    relative
+  )?.[1];
+
+  const cycle = flag ?? fromPath;
+
+  if (cycle === undefined) {
+    return refuse(
+      "claims file needs a cycle: place it under verification/<cycle>/ or pass --cycle <n>"
+    );
+  }
+
+  if (fromPath !== undefined && cycle !== fromPath) {
+    refuse(`--cycle ${cycle} contradicts the cycle ${fromPath} in ${relative}`);
+  }
+
+  return Number(cycle);
+};
+
+/** Each row's evidence entries that read as session file paths or HTTPS links; the caller parsed `bytes` already, so they are a JSON object with a `rows` array. */
+const rawEvidence = (bytes: Buffer) => {
+  // The same fatal decoder as `parseClaimDocument`, which strips a leading BOM.
+  const parsed: unknown = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  );
+
+  const rows: unknown = isRecord(parsed) ? parsed["rows"] : [];
+
+  return (Array.isArray(rows) ? rows : []).flatMap((row: unknown, index) => {
+    const given = isRecord(row) ? row : {};
+    const { id, evidence } = given;
+
+    return Array.isArray(evidence)
+      ? [
+          {
+            index,
+            id: typeof id === "string" && id.trim() !== "" ? id : "(no id)",
+            evidence: evidence.filter(isEvidencePath),
+          },
+        ]
+      : [];
+  });
+};
+
+/** Read-only claims-file check: the parse gaps and the missing or escaping evidence files, all named in one refusal. */
+export const lintClaims = (
+  session: string,
+  target: string,
+  cycleFlag: string | undefined
+) => {
+  if (!target.endsWith(".json")) {
+    refuse(`claims file must end in .json: ${target}`);
+  }
+
+  let realSession: string;
+  let real: string;
+  let bytes: Buffer;
+
+  try {
+    realSession = fs.realpathSync(session);
+    real = fs.realpathSync(path.resolve(target));
+    bytes = fs.readFileSync(real);
+  } catch {
+    return refuse(`claims file is missing or unreadable: ${target}`);
+  }
+
+  const relative = path.relative(realSession, real).split(path.sep).join("/");
+
+  if (!within(realSession, real) || relative === "") {
+    refuse(`claims file must be inside the session: ${target}`);
+  }
+
+  const cycle = claimsCycle(relative, cycleFlag);
+  const gaps: string[] = [];
+
+  const { rows } = parseClaimDocument(
+    "claims",
+    "claims",
+    relative,
+    bytes,
+    cycle,
+    new Map<string, string>(),
+    gaps
+  );
+
+  // The raw rows, not the parsed ones: a row with another gap is dropped from `rows`, and its evidence files still need naming.
+  for (const { index, id, evidence } of rawEvidence(bytes)) {
+    for (const item of evidence) {
+      if (!HTTPS_LINK.test(item) && !sessionContainsFile(realSession, item)) {
+        gaps.push(
+          `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`
+        );
+      }
+    }
+  }
+
+  if (gaps.length > 0) {
+    refuse(gaps.join("; "));
+  }
+
+  return { hash: `sha256:${sha256(bytes)}`, rows: rows.length, cycle };
+};
+
+// SECTION: Plan fixes
+
+/** `[start, end)` offsets of each cell of a table row; an escaped pipe stays inside its cell, as `splitTaskMapRow` reads it. */
+const cellSpans = (row: string) => {
+  const spans: [number, number][] = [];
+  let start = row.indexOf("|") + 1;
+
+  for (let index = start; index < row.length; index += 1) {
+    if (row[index] !== "|") {
+      continue;
+    }
+
+    let slashes = 0;
+
+    for (let back = index - 1; back >= start && row[back] === "\\"; back -= 1) {
+      slashes += 1;
+    }
+
+    if (slashes % 2 === 0) {
+      spans.push([start, index]);
+      start = index + 1;
+    }
+  }
+
+  return spans;
+};
+
+const taskHeadingTitles = (lines: readonly StructuralLine[]) => {
+  const [changes] = sectionRanges(lines, "## Proposed Changes");
+  const titles = new Map<string, string>();
+
+  for (const entry of lines.slice(changes?.start ?? 0, changes?.end ?? 0)) {
+    const match = TASK_HEADING.exec(entry.text);
+
+    if (match?.[1] !== undefined && match[2] !== undefined) {
+      titles.set(match[1], match[2]);
+    }
+  }
+
+  return titles;
+};
+
+/** The Task Map data rows: the section minus blank lines, its header and its delimiter. */
+const taskMapRows = (lines: readonly StructuralLine[]) => {
+  const [map] = sectionRanges(lines, "## Task Map");
+
+  return lines
+    .slice((map?.start ?? -1) + 1, map?.end ?? 0)
+    .filter((entry) => entry.text.trim() !== "")
+    .slice(2);
+};
+
+/** Replaces the Task Map title of each row with its `### T<n> — <title>` heading's title; other cells keep their bytes. */
+const syncTaskMapTitles = (parts: string[]) => {
+  const lines = structuralLines(parts.join(""));
+  const titles = taskHeadingTitles(lines);
+  const fixed: string[] = [];
+
+  for (const entry of taskMapRows(lines)) {
+    const cells = splitTaskMapRow(entry.text) ?? [];
+    const [rawId = "", current] = cells;
+    const id = rawId.replaceAll(/^`|`$/gu, "").trim().toUpperCase();
+    const heading = titles.get(id);
+    const [, span] = cellSpans(entry.original);
+
+    // NOTE: a row whose raw line differs from its structural text (inline comment) stays untouched; the parse refusal then names it.
+    if (
+      heading === undefined ||
+      span === undefined ||
+      current === heading ||
+      entry.original !== entry.text
+    ) {
+      continue;
+    }
+
+    const original = defined(parts[entry.line - 1]);
+    const [from, to] = span;
+    const title = heading.replaceAll("|", "\\|");
+    parts[entry.line - 1] =
+      `${original.slice(0, from)} ${title} ${original.slice(to)}`;
+    fixed.push(`Task Map ${id} title "${current}" -> "${heading}"`);
+  }
+
+  return fixed;
+};
+
+/** Drops each direct Automated Tests entry that a criterion `Check:` repeats; keeps the section when that would empty it. */
+const dropRepeatedAutomated = (parts: string[], plan: ParsedPlan) => {
+  const lines = structuralLines(parts.join(""));
+
+  const verifies = new Set(
+    plan.criteria.flatMap((criterion) =>
+      criterion.verify.map((item) => item.command)
+    )
+  );
+
+  const [range] = sectionRanges(lines, "## Verification Plan");
+
+  const start = lines.findIndex(
+    (entry, index) =>
+      range !== undefined &&
+      index > range.start &&
+      index < range.end &&
+      entry.text.trimEnd() === "### Automated Tests"
+  );
+
+  const end = lines.findIndex(
+    (entry, index) => index > start && /^#{2,3}\s+/u.test(entry.text)
+  );
+
+  const repeated = lines
+    .slice(start + 1, end === -1 ? lines.length : end)
+    .flatMap((entry) => {
+      const command = /^-\s+`(?<cap1>[^`]+)`\s*$/u
+        .exec(entry.text)?.[1]
+        ?.trim();
+
+      return command !== undefined && verifies.has(command)
+        ? [{ line: entry.line, command }]
+        : [];
+    });
+
+  if (
+    start === -1 ||
+    (repeated.length === plan.verification.automated.length &&
+      plan.verification.none === null)
+  ) {
+    return [];
+  }
+
+  for (const { line } of repeated) {
+    parts[line - 1] = "";
+  }
+
+  return repeated.map(
+    ({ command }) =>
+      `Automated Tests entry \`${command}\` removed; a criterion Check repeats it`
+  );
+};
+
+/** Rewrites a plan in place with the two safe normalizations; `locked` names why an approved or reviewed plan must not move. */
+export const fixPlan = (file: string, locked: () => string | undefined) => {
+  if (artifactKind(file) !== "plan") {
+    refuse("--fix applies to a .plan.md artifact");
+  }
+
+  const source = readArtifact(path.dirname(file), path.basename(file));
+
+  if (source === null) {
+    return refuse(`artifact is missing or unreadable: ${file}`);
+  }
+
+  const parts = source.split(/(?<=\n)/u);
+  const fixed = syncTaskMapTitles(parts);
+  const parsed = parsePlan(parts.join(""));
+
+  if (!parsed.ok) {
+    return refuse(
+      `--fix cannot repair a plan with parse-critical defects: ${parsed.defects
+        .slice(0, 5)
+        .map((defect) => `L${defect.line ?? "-"} ${defect.code}`)
+        .join(", ")}`
+    );
+  }
+
+  fixed.push(...dropRepeatedAutomated(parts, parsed.plan));
+
+  if (fixed.length > 0) {
+    const why = locked();
+
+    if (why !== undefined) {
+      refuse(
+        `--fix would rewrite ${path.basename(file)}, but ${why}; change it with lint run --edit instead`
+      );
+    }
+
+    nodeLinkFs.writeAtomic(fs.realpathSync(file), parts.join(""));
+  }
+
+  return fixed;
 };

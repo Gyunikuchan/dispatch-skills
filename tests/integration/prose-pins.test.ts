@@ -600,6 +600,7 @@ test("no test literal repeats a sentence of a shipped doc without a reason note"
 });
 
 // Known overlaps at introduction; lower or drop an entry when a merge removes its windows.
+// NOTE: I04 adds `self-build.md + toolkit.md` (1 window): the self-build step runs `session controller-capture --session-dir <session> --host <platform> [--ref <rev>]`, which is the generated argument form of that session command in `toolkit.md`; the step must show the exact command that a self-build run types, so the link alone would hide the flags.
 // NOTE: the I02 prose consolidation lowers the two toolkit.md pairs with review-coverage.md (12 to 4) and review-rules.md (11 to 3) to their measured counts.
 const DUPLICATE_BASELINE = {
   "skills/dispatch/references/decision-frame.md + skills/dispatch/references/review-rules.md": 3,
@@ -608,6 +609,7 @@ const DUPLICATE_BASELINE = {
   "skills/dispatch/references/review-coverage.md + skills/dispatch/references/toolkit.md": 4,
   "skills/dispatch/references/review-rules.md + skills/dispatch/references/toolkit.md": 3,
   "skills/dispatch/references/review-rules.md + skills/dispatch/references/verbs/implement.md": 1,
+  "skills/dispatch/references/self-build.md + skills/dispatch/references/toolkit.md": 1,
   "skills/dispatch/references/toolkit.md + skills/dispatch/references/verbs/verify.md": 5,
   "skills/dispatch/references/toolkit.md + skills/dispatch/references/verifier-lanes.md": 1,
   "skills/dispatch/references/verbs/design.md + skills/dispatch/references/verbs/plan.md": 8,

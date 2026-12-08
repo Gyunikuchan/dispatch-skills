@@ -12,7 +12,10 @@ import type { CliDeps } from "../skills/dispatch/scripts/toolkit/cli.ts";
 import type { GitDeps } from "../skills/dispatch/scripts/toolkit/git.ts";
 import {
   BRIEF_GOLDEN_INPUTS as FIXTURE,
+  goldenDesignRecords,
+  goldenIncrementFolder,
   goldenLedgerRecords,
+  incrementDesignSource,
 } from "../tests/fixtures/brief-golden-inputs.ts";
 import { REVIEW_PROMPT_INPUTS } from "../tests/fixtures/review-prompt-inputs.ts";
 import { portableText } from "./path-bytes.ts";
@@ -28,6 +31,7 @@ export const BRIEF_GOLDEN_DIR = path.join(
 
 const REGENERATE = "run npm run maintain";
 const SESSION_FOLDER = "20260101T0000Z-brief-golden";
+const DESIGN_SESSION_FOLDER = "20260101T0001Z-brief-golden-design";
 
 // NOTE: renderers read `config.local.jsonc` before `config.jsonc`, and the first is git-ignored, so a golden reads this fixed config instead; diagnostics are on so the host and child-orchestrator goldens show their fullest variant.
 const FIXED_CONFIG = JSON.stringify({
@@ -197,11 +201,13 @@ interface Layout {
   skillRoot: string;
   repo: string;
   session: string;
+  designSession: string;
   taskWorktree: string;
   integration: string;
   specPath: string;
   planPath: string;
   designPath: string;
+  incrementDesignPath: string;
 }
 
 const layoutOf = (fixtureRoot: string): Layout => {
@@ -220,12 +226,54 @@ const layoutOf = (fixtureRoot: string): Layout => {
     skillRoot: path.join(fixtureRoot, "skill"),
     repo,
     session,
+    designSession: path.join(
+      repo,
+      ".scratch",
+      "dispatch-skills",
+      DESIGN_SESSION_FOLDER
+    ),
     taskWorktree: path.join(worktrees, `${FIXTURE.task}-1`),
     integration: path.join(worktrees, "integration"),
     specPath: path.join(repo, FIXTURE.specFile),
     planPath: path.join(repo, FIXTURE.planFile),
     designPath: path.join(repo, FIXTURE.designFile),
+    incrementDesignPath: path.join(repo, FIXTURE.orchestrator.designFile),
   };
+};
+
+const writeSession = (
+  layout: Layout,
+  session: string,
+  folderName: string,
+  sessionId: string,
+  records: readonly object[]
+) => {
+  writeJson(path.join(session, "manifest.json"), {
+    schemaVersion: 1,
+    folderName,
+    sessionId,
+    safeSessionId: sessionId,
+    repositoryRoot: canonicalRepositoryRoot(layout.repo),
+    sessionTitle: "brief golden fixture",
+    createdAt: FIXTURE.at,
+    lastUsedAt: FIXTURE.at,
+    location: "workspace",
+  });
+
+  fs.writeFileSync(
+    path.join(session, "ledger.jsonl"),
+    `${records
+      .map((entry, index) =>
+        JSON.stringify({
+          seq: index + 1,
+          at: FIXTURE.at,
+          key: `record-${index + 1}`,
+          by: "orchestrator",
+          ...entry,
+        })
+      )
+      .join("\n")}\n`
+  );
 };
 
 /** Writes the artifacts, manifest, one completed plan-review round and the ledger that opens the writer gate. */
@@ -237,18 +285,6 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
   fs.writeFileSync(specPath, FIXTURE.spec);
   fs.writeFileSync(planPath, FIXTURE.plan);
   fs.writeFileSync(designPath, FIXTURE.design);
-
-  writeJson(path.join(session, "manifest.json"), {
-    schemaVersion: 1,
-    folderName: SESSION_FOLDER,
-    sessionId: "brief-golden",
-    safeSessionId: "brief-golden",
-    repositoryRoot: canonicalRepositoryRoot(repo),
-    sessionTitle: "brief golden fixture",
-    createdAt: FIXTURE.at,
-    lastUsedAt: FIXTURE.at,
-    location: "workspace",
-  });
 
   const hashes = kit.ledger.currentHashes(repo, {
     spec: FIXTURE.specFile,
@@ -284,29 +320,55 @@ const seedSession = (layout: Layout, kit: Toolkit) => {
     FIXTURE.round.input
   );
 
-  const records = goldenLedgerRecords(
-    {
-      spec: hashes.spec ?? "",
-      plan: hashes.plan ?? "",
-      design: hashes.design ?? "",
-    },
-    review,
-    repo
+  writeSession(
+    layout,
+    session,
+    SESSION_FOLDER,
+    "brief-golden",
+    goldenLedgerRecords(
+      {
+        spec: hashes.spec ?? "",
+        plan: hashes.plan ?? "",
+        design: hashes.design ?? "",
+      },
+      review,
+      repo
+    )
   );
+};
 
-  fs.writeFileSync(
-    path.join(session, "ledger.jsonl"),
-    `${records
-      .map((entry, index) =>
-        JSON.stringify({
-          seq: index + 1,
-          at: FIXTURE.at,
-          key: `record-${index + 1}`,
-          by: "orchestrator",
-          ...entry,
-        })
-      )
-      .join("\n")}\n`
+/** Writes the design session of the child orchestrator brief: the increment design, a completed increment's walkthrough and the increment folders. */
+const seedDesignSession = (layout: Layout, kit: Toolkit) => {
+  const { repo, designSession, incrementDesignPath } = layout;
+  const { designFile, rows, walkthroughFile } = FIXTURE.orchestrator;
+
+  fs.mkdirSync(designSession, { recursive: true });
+  fs.mkdirSync(path.dirname(path.join(repo, walkthroughFile)), {
+    recursive: true,
+  });
+  fs.writeFileSync(path.join(repo, walkthroughFile), "I01 done\n");
+  fs.writeFileSync(incrementDesignPath, incrementDesignSource(rows));
+
+  for (const [id] of rows) {
+    fs.mkdirSync(path.join(repo, goldenIncrementFolder(id)), {
+      recursive: true,
+    });
+  }
+
+  const hashes = kit.ledger.currentHashes(repo, {
+    spec: FIXTURE.specFile,
+    design: designFile,
+  });
+
+  writeSession(
+    layout,
+    designSession,
+    DESIGN_SESSION_FOLDER,
+    "brief-design",
+    goldenDesignRecords({
+      spec: hashes.spec ?? "",
+      design: hashes.design ?? "",
+    })
   );
 };
 
@@ -333,12 +395,16 @@ const briefRunner = (layout: Layout, kit: Toolkit) => {
     hostOs: FIXTURE.hostOs,
   };
 
-  return async (argv: readonly string[], key: "path" | "briefPath") => {
+  return async (
+    argv: readonly string[],
+    key: "path" | "briefPath",
+    session = layout.session
+  ) => {
     const action = argv.slice(0, 2).join(" ");
     lines.length = 0;
 
     const exit = await kit.cli.main(
-      [...argv, "--session", layout.session, "--host", FIXTURE.host],
+      [...argv, "--session", session, "--host", FIXTURE.host],
       deps
     );
 
@@ -442,8 +508,16 @@ const rendersOf = (layout: Layout, kit: Toolkit): Render[] => {
       "child-orchestrator",
       async () =>
         await brief(
-          ["brief", "orchestrator", ...toolkitValues(FIXTURE.orchestrator)],
-          "briefPath"
+          [
+            "brief",
+            "orchestrator",
+            "--increment",
+            FIXTURE.orchestrator.increment,
+            "--parent-model-effort",
+            FIXTURE.orchestrator.parentModelEffort,
+          ],
+          "briefPath",
+          layout.designSession
         )
     ),
     onIntegration(
@@ -502,6 +576,7 @@ export const renderBriefGoldens = async (options: BriefGoldenOptions = {}) => {
     );
 
     seedSession(layout, kit);
+    seedDesignSession(layout, kit);
 
     const goldens = new Map<string, string>();
 
@@ -524,6 +599,7 @@ export const renderBriefGoldens = async (options: BriefGoldenOptions = {}) => {
           ...tag(layout.skillRoot, "<skill-root>"),
           ...tag(layout.repo, "<repo>"),
           ...tag(layout.session, "<session>"),
+          ...tag(layout.designSession, "<design-session>"),
           ...tag(worktree, "<worktree>"),
         ])
       );

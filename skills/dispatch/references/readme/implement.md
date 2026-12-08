@@ -57,4 +57,4 @@ Removing a task from the plan does not remove its code. For example, dropping a 
 
 ## Design delivery
 
-For a supplied design, Dispatch delivers increments in dependency order, each in its own retained session. Each session lands its own local commit before the next begins; the all-increments opt-in covers plan approval only.
+For a supplied design, Dispatch delivers increments in dependency order, each in its own retained session; increments that the design marks parallel-safe can run side by side (see [Design](design.md#deliver-the-increments)). Each session lands its own local commit, and delivery serializes the commits. You record the all-increments opt-in on the design approval; it covers increment plan approvals only.

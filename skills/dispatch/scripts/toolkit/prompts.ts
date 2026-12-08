@@ -3,10 +3,7 @@ import path from "node:path";
 
 import type { RejectionRequest } from "./confirmations.ts";
 import { detailField, parseDesign } from "./domain/design.ts";
-import {
-  EXECUTION_STATUS_TITLE,
-  RESOLUTION_TITLE,
-} from "./domain/document-lint.ts";
+import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parentPin } from "./domain/plan.ts";
 import {
@@ -30,7 +27,7 @@ import type { ReviewTarget } from "./review-state.ts";
 
 export { settledSection, type Settled } from "./domain/prompt.ts";
 
-const managedSections = new Set([RESOLUTION_TITLE, EXECUTION_STATUS_TITLE]);
+const managedSections = new Set([RESOLUTION_TITLE]);
 
 interface PromptValues {
   [placeholder: string]: string;

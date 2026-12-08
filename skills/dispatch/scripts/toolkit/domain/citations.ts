@@ -2,10 +2,7 @@
 
 import { safeRelativePath } from "./context.ts";
 import { defined } from "./defined.ts";
-import {
-  EXECUTION_STATUS_HEADING,
-  RESOLUTION_HEADING,
-} from "./document-lint.ts";
+import { RESOLUTION_HEADING } from "./document-lint.ts";
 import { commentOpenOutsideCode, FENCE } from "./markdown-structure.ts";
 
 export interface CitationDefect {
@@ -144,15 +141,8 @@ const openContainers = (line: string, stack: Container[]) => {
   return rest;
 };
 
-const governedCitationLines = (source: string, kind: "plan" | "design") => {
-  const excludedHeadings = new Set(
-    kind === "plan"
-      ? [stripHeadingPrefix(RESOLUTION_HEADING)]
-      : [
-          stripHeadingPrefix(EXECUTION_STATUS_HEADING),
-          stripHeadingPrefix(RESOLUTION_HEADING),
-        ]
-  );
+const governedCitationLines = (source: string) => {
+  const excludedHeadings = new Set([stripHeadingPrefix(RESOLUTION_HEADING)]);
 
   const out: { line: number; text: string }[] = [];
   const stack: Container[] = [];
@@ -290,7 +280,7 @@ export const lintCitations = (
     return content;
   };
 
-  for (const { line, text } of governedCitationLines(source, kind)) {
+  for (const { line, text } of governedCitationLines(source)) {
     for (const match of text.matchAll(/`(?<cap1>[^`]+)`/gu)) {
       const token = defined(match[1]).trim();
       const parsed = LINE_REF.exec(token);

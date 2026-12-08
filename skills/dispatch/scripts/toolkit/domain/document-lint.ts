@@ -2,9 +2,7 @@ import { isDetailWrapper, structuralLines } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
-export const EXECUTION_STATUS_TITLE = "Execution Status";
 export const RESOLUTION_HEADING = `## ${RESOLUTION_TITLE}`;
-export const EXECUTION_STATUS_HEADING = `## ${EXECUTION_STATUS_TITLE}`;
 
 export const SPEC_PIN_VALUE =
   /^`(?<cap1>[^`\s]+\.spec\.md)` · sha256:(?<cap2>[0-9a-f]{64})$/u;
@@ -80,7 +78,6 @@ const LINT_SEVERITIES = {
   "invalid-priority-order": "warning",
   "missing-prerequisite": "warning",
   cycle: "warning",
-  "execution-status": "warning",
   "generated-inputs": "warning",
   "glance-restates-task-map": "warning",
 } as const;

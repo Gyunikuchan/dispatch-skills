@@ -19,6 +19,7 @@ import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
 } from "./domain/context.ts";
+import { parseDesign } from "./domain/design.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { writerPlanContext } from "./domain/plan-parse.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
@@ -28,6 +29,7 @@ import { cleanupRequiredPaths } from "./evidence.ts";
 import { git } from "./git.ts";
 import { readJsonPayload } from "./input.ts";
 import {
+  currentBase,
   integrationRecord,
   isRecheckClosed,
   verificationCycles,
@@ -35,13 +37,16 @@ import {
 import {
   appendCleanupCheckpoint,
   appendRecord,
+  containedSessionPath,
   currentSnapshot,
+  designApprovalCurrent,
   foldLedger,
   gate,
   integrationDelta,
   latest,
   loadAssignment,
   sessionRegularFile,
+  verificationCarrySource,
   withLedger,
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
@@ -53,7 +58,8 @@ import {
   ToolError,
 } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
-import { uncoveredReqs } from "./records.ts";
+import { readAssignment, storedTable, uncoveredReqs } from "./records.ts";
+import type { ClaimRow, LedgerRecord } from "./records.ts";
 import { fillSlots, readHostConfig, utilityEntry } from "./template-blocks.ts";
 import type { Level } from "./types.ts";
 import {
@@ -487,7 +493,7 @@ const publishUtilityBrief = (
 
 /** The accepted form of one brief value, appended to its refusal so the next call can fix it. */
 const valueForm = (key: string) => {
-  if (key === "questions" || key === "incrementFacts") {
+  if (key === "questions") {
     return "a non-blank string or a non-empty array of non-blank strings is required";
   }
 
@@ -561,10 +567,7 @@ const validateValues = <
       }
 
       out[key] = value;
-    } else if (
-      (key === "questions" || key === "incrementFacts") &&
-      Array.isArray(value)
-    ) {
+    } else if (key === "questions" && Array.isArray(value)) {
       if (
         value.length === 0 ||
         !value.every((q) => typeof q === "string" && q.trim() !== "")
@@ -879,6 +882,11 @@ export const renderExplorerBrief = async (ctx: HandlerContext) => {
     readJsonPayload(ctx, {
       positional: "values",
       inlineFlag: "json",
+      direct: [
+        { flag: "objective", key: "objective" },
+        { flag: "questions", key: "questions" },
+        { flag: "output-path", key: "outputPath", optional: true },
+      ],
       label: "explorer values",
     }),
     EXPLORER_REQUIRED_VALUES,
@@ -1091,33 +1099,194 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
   };
 };
 
-const ORCHESTRATOR_REQUIRED_VALUES = [
-  "controllerPaths",
-  "designSession",
-  "specPath",
-  "incrementSession",
-  "level",
-  "parentModelEffort",
-  "priorWalkthroughs",
-  "launchAuthority",
-] as const;
-
-const ORCHESTRATOR_OPTIONAL_VALUES = ["incrementFacts"] as const;
-
-// oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
-export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
-  const values = validateValues(
-    readJsonPayload(ctx, {
-      positional: "values",
-      inlineFlag: "json",
-      label: "orchestrator values",
-    }),
-    ORCHESTRATOR_REQUIRED_VALUES,
-    ORCHESTRATOR_OPTIONAL_VALUES
+/** The latest `increment` record of `id` in `phase`. */
+const incrementRecord = (fold: Fold, id: string, phase: string) =>
+  fold.records.findLast(
+    (row) =>
+      row.kind === "increment" &&
+      row.data["increment"] === id &&
+      row.data["phase"] === phase
   );
 
+const flagText = (ctx: HandlerContext, flag: string) => {
+  const value = ctx.values[flag];
+
+  if (typeof value !== "string" || !value.trim()) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `--${flag} needs a non-blank value`
+    );
+  }
+
+  return value;
+};
+
+const isReadableFile = (file: string) => {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** The design session's gates for `brief orchestrator`: the bound design, its current approval, the seeded record of `id` and a clash-free launch, or a refusal. */
+const incrementBriefSource = async (ctx: HandlerContext, id: string) => {
+  // NOTE: `status.ts` reaches `review-capture.ts`, which imports this module, so the compatibility helpers load on demand.
+  const { incompatibleIncrements, incrementStates } =
+    await import("./status.ts");
+
+  const { repositoryRoot } = ctx.manifest;
+  const fold = foldLedger(ctx.session);
+  const bind = latest(fold, "bind");
+  const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
+
+  const parsed =
+    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
+
+  if (
+    bind === undefined ||
+    typeof bytes.spec !== "string" ||
+    parsed === null ||
+    !parsed.ok
+  ) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "The design session needs a readable bound spec and a design without blocking defects"
+    );
+  }
+
+  const { design } = parsed;
+
+  if (!designApprovalCurrent(fold, hashes.spec, hashes.design)) {
+    throw new ToolError(
+      1,
+      "design-approval-pending",
+      "The design session holds no current design approval"
+    );
+  }
+
+  const row = design.increments.find((item) => item.id === id);
+
+  if (row === undefined) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `${id} is not an increment of the bound design`
+    );
+  }
+
+  const seeded = incrementRecord(fold, id, "seeded");
+
+  if (seeded === undefined) {
+    throw new ToolError(
+      1,
+      "increment-not-seeded",
+      `${id} has no seeded session; run session seed-increment first`
+    );
+  }
+
+  const states = incrementStates(design, fold, repositoryRoot);
+
+  const clashes = incompatibleIncrements(
+    design,
+    id,
+    design.increments
+      .map((item) => item.id)
+      .filter((other) =>
+        ["seeded", "launched"].includes(states.get(other) ?? "")
+      )
+  );
+
+  if (clashes.length > 0) {
+    throw new ToolError(
+      1,
+      "increment-unsafe",
+      `${id} is unsafe beside ${clashes.join(", ")}; rerun status show --resume after they complete or block`
+    );
+  }
+
+  return { fold, bind, design, row, seeded, states };
+};
+
+type IncrementBriefSource = Awaited<ReturnType<typeof incrementBriefSource>>;
+
+/** The walkthrough of each other completed increment, as brief text; an unreadable file refuses. */
+const priorWalkthroughs = (
+  { fold, design, states }: IncrementBriefSource,
+  id: string,
+  repositoryRoot: string
+) => {
+  const lines: string[] = [];
+
+  for (const item of design.increments) {
+    const done =
+      item.id === id || states.get(item.id) !== "completed"
+        ? undefined
+        : incrementRecord(fold, item.id, "completed");
+
+    if (done !== undefined) {
+      const file = path.resolve(
+        repositoryRoot,
+        textValue(done.data["walkthrough"])
+      );
+
+      if (!isReadableFile(file)) {
+        throw new ToolError(
+          1,
+          "invalid-input",
+          `The walkthrough ${file} of ${item.id} is unreadable`
+        );
+      }
+
+      lines.push(`\`${file}\` (${item.id})`);
+    }
+  }
+
+  return lines.join(", ") || "none";
+};
+
+/** `brief orchestrator --increment`: every value derives from the design session's ledger and bound design, so a refusal writes nothing. */
+export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
+  if (ctx.args.length > 0) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      "brief orchestrator takes no values; pass --increment and --parent-model-effort"
+    );
+  }
+
+  const id = flagText(ctx, "increment");
+  const parentModelEffort = flagText(ctx, "parent-model-effort");
+  const source = await incrementBriefSource(ctx, id);
+  const { fold, bind, design, row, seeded } = source;
+  const { repositoryRoot } = ctx.manifest;
+  const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
+  const level = latest(fold, "level")?.data["level"];
+  const levelText = typeof level === "string" ? level : "medium";
+
+  // The latest approval that holds a design is the one `designApprovalCurrent` judged.
+  const optIn =
+    fold.records.findLast(
+      (item) => item.kind === "approval" && Object.hasOwn(item.data, "design")
+    )?.data["allIncrements"] === true;
+
+  const facts = [
+    `- Summary: ${row.summary}`,
+    `- Paths: ${row.paths.join(", ")}`,
+    ...Object.entries(design.details[id] ?? {}).map(
+      ([field, value]) => `- ${field}: ${value}`
+    ),
+    ...fold.records
+      .filter(
+        (item) =>
+          item.kind === "note" && item.key.startsWith(`increment:${id}:`)
+      )
+      .map((item) => `- Note: ${textValue(item.data["text"])}`),
+  ];
 
   const text = fillSlots(
     "orchestrator",
@@ -1126,8 +1295,19 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
       "utf-8"
     ),
     {
-      ...values,
-      incrementFacts: values.incrementFacts ?? "none",
+      controllerPaths: `\`${repositoryRoot}\` (repository), \`${ctx.deps.skillRoot}\` (controller)`,
+      designSession: `\`${ctx.session}\` with \`${path.resolve(repositoryRoot, textValue(bind.data["design"]))}\``,
+      specPath: path.resolve(repositoryRoot, textValue(bind.data["spec"])),
+      incrementSession: `\`${path.resolve(repositoryRoot, textValue(seeded.data["sessionDir"]))}\` (increment \`${id}\`)`,
+      level: levelText,
+      parentModelEffort,
+      priorWalkthroughs: walkthroughs,
+      launchAuthority: `Level ${levelText}: ${
+        optIn
+          ? "the parent appends your plan approval under the all-increments opt-in"
+          : "your plan returns to the user for approval"
+      }.`,
+      incrementFacts: facts.join("\n"),
       dispatchRules: dispatchRulesFor(ctx, "child-orchestrator", resolved),
     }
   );
@@ -1137,7 +1317,7 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const file = nextBriefPath(directory, "orchestrator");
   fs.writeFileSync(file, text);
   ctx.deps.launch?.("child-orchestrator", file);
-  const bytes = Buffer.byteLength(text);
+  const size = Buffer.byteLength(text);
   const { warnings } = resolved;
 
   return {
@@ -1145,36 +1325,51 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     exit: 0,
     value: {
       briefPath: file,
-      bytes,
+      bytes: size,
       ...(warnings.length > 0 && { warnings }),
     },
     summary: capSummary(
       summaryWithItems(
-        `orchestrator brief written to ${file} (${bytes} bytes)${warningCount(warnings)}`,
+        `orchestrator brief written to ${file} (${size} bytes)${warningCount(warnings)}`,
         warnings
       )
     ),
   };
 };
 
-const VERIFIER_VALUES = [
+const VERIFIER_REQUIRED_VALUES = ["focus"] as const;
+
+const VERIFIER_OPTIONAL_VALUES = [
   "checkoutPath",
   "base",
   "specPath",
   "cycle",
-  "focus",
+  "assignmentPath",
+  "testEdits",
 ] as const;
 
-const VERIFIER_OPTIONAL_VALUES = ["assignmentPath", "testEdits"] as const;
+// SECTION: Assignment file
 
-// SECTION: Assignment file warnings
+/** The governing REQ IDs of the bound spec; a spec that cannot be read or parsed refuses, so no brief or scaffold rests on an unchecked spec. */
+const specReqIds = (repositoryRoot: string, specPath: string) => {
+  const { reqIds } = readSpec(repositoryRoot, specPath) ?? {};
 
-/** Warnings for one loaded assignment: its parse problem, or the spec REQs it leaves out. */
+  if (reqIds === undefined) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `specPath ${specPath} cannot be read or has blocking defects`
+    );
+  }
+
+  return reqIds;
+};
+
+/** The warning for one loaded assignment: its parse problem, or the spec REQs it leaves out. */
 const assignmentWarnings = (
-  repositoryRoot: string,
   assignment: ReturnType<typeof loadAssignment>,
   assignmentPath: string,
-  specPath: string
+  reqIds: readonly string[] | undefined
 ) => {
   if (assignment.reqs === undefined) {
     return [
@@ -1182,17 +1377,54 @@ const assignmentWarnings = (
     ];
   }
 
-  const spec = readSpec(repositoryRoot, specPath);
-
-  if (spec?.reqIds === undefined) {
-    return [
-      `specPath ${specPath} cannot be read; assignment REQ coverage not checked`,
-    ];
-  }
-
-  const omitted = uncoveredReqs(spec.reqIds, assignment.reqs);
+  const omitted = uncoveredReqs(reqIds ?? [], assignment.reqs);
 
   return omitted.length > 0 ? [`assignment omits ${omitted.join(", ")}`] : [];
+};
+
+const namesReq = (row: ClaimRow, id: string) =>
+  uncoveredReqs([id], [row.req]).length === 0;
+
+/** The assignment that `--init-assignment` writes: one claim per spec REQ in REQ order, a carried open row replacing the fresh claim of its REQ, and a carried row of a REQ that the spec dropped under `uncovered`. */
+const scaffoldAssignment = (
+  reqIds: readonly string[],
+  source: LedgerRecord | undefined
+) => {
+  const open = Array.isArray(source?.data["open"]) ? source.data["open"] : [];
+
+  const carried = source
+    ? storedTable(source.data).rows.filter(
+        ({ issue }) => issue !== undefined && open.includes(issue)
+      )
+    : [];
+
+  const placed = new Set<ClaimRow>();
+  const entries: { req: string; claim: string }[] = [];
+
+  for (const id of reqIds) {
+    const rows = carried.filter((row) => !placed.has(row) && namesReq(row, id));
+
+    for (const row of rows) {
+      placed.add(row);
+      entries.push({ req: row.req, claim: row.claim });
+    }
+
+    if (!carried.some((row) => namesReq(row, id))) {
+      entries.push({ req: id, claim: `${id} holds as the bound spec states` });
+    }
+  }
+
+  const uncovered = carried
+    .filter((row) => !reqIds.some((id) => namesReq(row, id)))
+    .map((row) => ({
+      req: row.req,
+      reason: `carried row ${row.issue} names a REQ the bound spec no longer holds`,
+    }));
+
+  return {
+    claims: entries.map((entry, index) => ({ id: `A${index + 1}`, ...entry })),
+    ...(uncovered.length > 0 && { uncovered }),
+  };
 };
 
 // SECTION: Verifier lanes
@@ -1277,8 +1509,8 @@ const parseCycle = (value: string) => {
   return cycle;
 };
 
-/** Warns when `cycle` is neither the next cycle nor the latest one while a `verification-recheck` after its latest verification stays open (step 9); a closing verification makes a repeat of the cycle warn again. */
-const cycleWarnings = (fold: Fold, cycle: number) => {
+/** The latest recorded cycle (0 for none) and whether a `verification-recheck` after its latest verification stays open (step 9); a closing verification ends the re-check. */
+const cycleState = (fold: Fold) => {
   const latestCycle = verificationCycles(fold).findLast(
     (entry) => entry.record
   );
@@ -1286,19 +1518,25 @@ const cycleWarnings = (fold: Fold, cycle: number) => {
   const highest = latestCycle?.cycle ?? 0;
   const opening = integrationRecord(fold)?.seq ?? 0;
 
-  const isRecheck =
+  const recheckOpen =
     latestCycle?.record !== undefined &&
-    cycle === highest &&
     fold.records.some(
       (row) =>
         row.kind === "integrate" &&
         row.data["phase"] === "verification-recheck" &&
-        Number(row.data["cycle"]) === cycle &&
+        Number(row.data["cycle"]) === highest &&
         row.seq > (latestCycle.record?.seq ?? 0) &&
         !isRecheckClosed(fold, opening, row)
     );
 
-  return cycle === highest + 1 || isRecheck
+  return { highest, recheckOpen };
+};
+
+/** Warns when `cycle` is neither the next cycle nor the latest one while its re-check stays open; a closing verification makes a repeat of the cycle warn again. */
+const cycleWarnings = (fold: Fold, cycle: number) => {
+  const { highest, recheckOpen } = cycleState(fold);
+
+  return cycle === highest + 1 || (recheckOpen && cycle === highest)
     ? []
     : [`cycle ${cycle} is not the next cycle ${highest + 1}`];
 };
@@ -1311,20 +1549,181 @@ const refuseAssignment = (assignmentPath: string): never => {
   );
 };
 
+const DEFAULT_SOURCE = {
+  checkoutPath: "an open integration",
+  base: "an open integration",
+  specPath: "a bind record",
+  cycle: "an open integration",
+} as const;
+
+type DefaultKey = keyof typeof DEFAULT_SOURCE;
+
+/** The verifier values that a call may omit, from the open integration (checkout, base, cycle) and the `bind` record (spec); a value whose record is absent stays undefined. */
+const verifierDefaults = (
+  ctx: HandlerContext,
+  fold: Fold
+): Record<DefaultKey, string | undefined> => {
+  const opened = integrationRecord(fold);
+  const bound: unknown = latest(fold, "bind")?.data["spec"];
+  let checkoutPath: string | undefined;
+
+  if (opened) {
+    try {
+      checkoutPath = forwardSlash(
+        containedSessionPath(ctx.session, textValue(opened.data["path"]))
+      );
+    } catch {
+      // A removed or escaping checkout supplies no default.
+    }
+  }
+
+  const { highest, recheckOpen } = cycleState(fold);
+
+  return {
+    checkoutPath,
+    base: opened ? currentBase(fold) : undefined,
+    specPath: typeof bound === "string" && bound !== "" ? bound : undefined,
+    cycle: opened ? String(recheckOpen ? highest : highest + 1) : undefined,
+  };
+};
+
+/** The call values over their record defaults; a value with neither refuses naming the record that would supply it. */
+const verifierValues = (
+  given: Partial<Record<DefaultKey, string>>,
+  defaults: Record<DefaultKey, string | undefined>
+) => {
+  const take = (key: DefaultKey) => {
+    const value = given[key] ?? defaults[key];
+
+    if (value === undefined) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `Missing value ${key}; ${valueForm(key)}, and ${DEFAULT_SOURCE[key]} supplies no default`
+      );
+    }
+
+    return value;
+  };
+
+  return {
+    checkoutPath: take("checkoutPath"),
+    base: take("base"),
+    specPath: take("specPath"),
+    cycle: take("cycle"),
+  };
+};
+
+/** The real path where `--init-assignment` writes; it refuses when the file exists or a directory on the way resolves outside the session. */
+const scaffoldTarget = (session: string, cycle: string) => {
+  const cycleRel = `verification/${cycle}`;
+
+  for (const directory of ["verification", cycleRel]) {
+    if (fs.existsSync(path.join(session, directory))) {
+      try {
+        containedSessionPath(session, directory);
+      } catch {
+        throw new ToolError(
+          1,
+          "invalid-input",
+          `${directory} resolves outside the session; --init-assignment writes nothing`
+        );
+      }
+    }
+  }
+
+  const file = path.join(
+    fs.realpathSync(session),
+    ...`${cycleRel}/assignment.json`.split("/")
+  );
+
+  if (fs.existsSync(file)) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `${cycleRel}/assignment.json already exists; omit --init-assignment to use it`
+    );
+  }
+
+  return file;
+};
+
+/** The assignment of one verifier call: the given file, or with `--init-assignment` the scaffold and the file it will write; the bound spec is read whenever the assignment parses, so an unreadable spec refuses here. */
+const resolveAssignment = (
+  ctx: HandlerContext,
+  fold: Fold,
+  values: { cycle: string; specPath: string },
+  assignmentPath: string | undefined
+) => {
+  const bound = `verification/${values.cycle}/assignment.json`;
+  const init = ctx.values["init-assignment"] === true;
+
+  const file =
+    assignmentPath === undefined || init
+      ? undefined
+      : (sessionRegularFile(ctx.session, assignmentPath) ??
+        refuseAssignment(assignmentPath));
+
+  if (assignmentPath !== undefined && assignmentPath !== bound) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `assignmentPath must be ${bound} for cycle ${values.cycle}: ${assignmentPath}`
+    );
+  }
+
+  const loaded = file === undefined ? undefined : loadAssignment(file);
+
+  const reqIds =
+    init || loaded?.reqs !== undefined
+      ? specReqIds(ctx.manifest.repositoryRoot, values.specPath)
+      : undefined;
+
+  if (!init || reqIds === undefined) {
+    return { assignment: loaded, assignmentFile: file, reqIds };
+  }
+
+  const scaffold = scaffoldAssignment(
+    reqIds,
+    verificationCarrySource(fold, {
+      target: integrationRecord(fold) ? "integration" : "other",
+      spec: values.specPath,
+    })
+  );
+
+  const scaffoldFile = scaffoldTarget(ctx.session, values.cycle);
+
+  return {
+    assignment: readAssignment(Buffer.from(JSON.stringify(scaffold))),
+    assignmentFile: scaffoldFile,
+    reqIds,
+    scaffold,
+    scaffoldFile,
+  };
+};
+
 export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const {
     assignmentPath,
     testEdits = false,
-    ...values
+    focus,
+    ...given
   } = validateValues(
     readJsonPayload(ctx, {
       positional: "values",
       inlineFlag: "json",
       label: "verifier values",
     }),
-    VERIFIER_VALUES,
+    VERIFIER_REQUIRED_VALUES,
     VERIFIER_OPTIONAL_VALUES
   );
+
+  const fold = foldLedger(ctx.session);
+
+  const values = {
+    ...verifierValues(given, verifierDefaults(ctx, fold)),
+    focus,
+  };
 
   const cycle = parseCycle(values.cycle);
   const templates = path.join(ctx.deps.skillRoot, "references", "templates");
@@ -1332,15 +1731,9 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const cycleDir = path.join(evidenceDir, values.cycle);
   const cycleRel = `verification/${values.cycle}`;
 
-  // The path check runs before the first write, so a refusal leaves the session untouched.
-  const assignmentFile =
-    assignmentPath === undefined
-      ? undefined
-      : (sessionRegularFile(ctx.session, assignmentPath) ??
-        refuseAssignment(assignmentPath));
-
-  const assignment =
-    assignmentFile === undefined ? undefined : loadAssignment(assignmentFile);
+  // Every refusal runs before the first write, so a refusal leaves the session untouched.
+  const { assignment, assignmentFile, reqIds, scaffold, scaffoldFile } =
+    resolveAssignment(ctx, fold, values, assignmentPath);
 
   // An invalid config refuses here, before the lane directories, briefs and launches.
   const resolved = resolveHost(ctx);
@@ -1420,22 +1813,24 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   });
 
   const warnings = [
-    ...(assignment === undefined || assignmentPath === undefined
+    ...(assignment === undefined
       ? []
-      : assignmentWarnings(
-          ctx.manifest.repositoryRoot,
-          assignment,
-          assignmentPath,
-          values.specPath
-        )),
+      : assignmentWarnings(assignment, `${cycleRel}/assignment.json`, reqIds)),
     ...planWarnings,
-    ...cycleWarnings(foldLedger(ctx.session), cycle),
+    ...cycleWarnings(fold, cycle),
   ];
 
   const directory = prepareBriefDirectory(ctx.session);
 
   for (const slot of briefSlots) {
     fs.mkdirSync(slot.cycleDir, { recursive: true });
+  }
+
+  // NOTE: `wx` keeps a file that appeared since the check; the scaffold is the only write before the briefs.
+  if (scaffold !== undefined && scaffoldFile !== undefined) {
+    fs.writeFileSync(scaffoldFile, `${JSON.stringify(scaffold, null, 2)}\n`, {
+      flag: "wx",
+    });
   }
 
   const [firstText = "", ...laterTexts] = texts;

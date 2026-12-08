@@ -425,6 +425,36 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
   assert.deepEqual(plan.traceability, { "Approved revision": "none" });
 });
 
+test("a design-bound plan with legacy Design, Revision and Increment fields but no Approved revision fails design traceability", () => {
+  const revision = `sha256:${"b".repeat(64)}`;
+
+  const result = parsePlan(
+    PLAN.replace(
+      "- Approved revision: none",
+      [
+        "- Design: docs/x.design.md",
+        `- Revision: ${revision}`,
+        "- Increment: I01",
+      ].join("\n")
+    )
+  );
+
+  assert.ok(result.ok, JSON.stringify(result));
+
+  const found = validateDesignTraceability(result.plan, {
+    path: "docs/x.design.md",
+    revision,
+    increment: "I01",
+    contract: {},
+  });
+
+  assert.deepEqual(
+    found.map((item) => [item.code, item.severity]),
+    [["design-traceability", "defect"]]
+  );
+  assert.match(defined(found[0]).message, /Approved revision/u);
+});
+
 test("design traceability returns structured blocking defects with the offending change line", () => {
   const result = parsePlan(PLAN);
   assert.ok(result.ok, JSON.stringify(result));

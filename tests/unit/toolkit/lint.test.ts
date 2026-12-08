@@ -8,12 +8,16 @@ import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { parseSpec } from "../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
-import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecord,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { defined } from "../../helpers/guards.ts";
-import { listOf, readJson, withFields, text } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { listOf, numeric, readJson, withFields, text } from "./helpers/json.ts";
+import type { JsonObject } from "./helpers/json.ts";
+import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
 
@@ -887,5 +891,579 @@ describe("governing traceability", () => {
       result.errors.map((item) => [item.code, item.severity]),
       [["missing-section", "defect"]]
     );
+  });
+});
+
+// SECTION: Claims files
+
+const claimsFixture = (t: { after: (fn: () => void) => void }) => {
+  const f = sessionFixture({ memory: true });
+  t.after(f.cleanup);
+
+  const write = (relative: string, content: unknown) => {
+    const file = path.join(f.session, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+
+    fs.writeFileSync(
+      file,
+      typeof content === "string" ? content : JSON.stringify(content)
+    );
+
+    return file;
+  };
+
+  const run = async (...args: string[]) => {
+    f.lines.length = 0;
+
+    const exit = await main(
+      ["lint", "run", ...args, "--session", f.session],
+      f.deps
+    );
+
+    return { exit, ...f.output() };
+  };
+
+  return { f, write, run };
+};
+
+const INSPECTED = {
+  id: "A1",
+  req: "REQ-1",
+  claim: "REQ-1 holds",
+  grade: "inspected",
+  source: ["src/file.ts:1"],
+};
+
+const TESTED = {
+  id: "A2",
+  req: "REQ-2",
+  claim: "REQ-2 holds",
+  grade: "tested",
+  evidence: ["verification/1/test.log"],
+};
+
+describe("lint run claims files", () => {
+  test("lint run validates a claims file and writes nothing", async (t) => {
+    const { f, write, run } = claimsFixture(t);
+
+    write("verification/1/test.log", "ok\n");
+
+    const file = write("verification/1/claims.json", {
+      rows: [
+        INSPECTED,
+        TESTED,
+        {
+          ...TESTED,
+          id: "A3",
+          evidence: ["https://example.com/run/1", "verification/1/test.log"],
+        },
+      ],
+    });
+
+    const before = fs.readFileSync(file, "utf-8");
+    const ledger = foldLedger(f.session).records.length;
+    const refused = await run(file);
+
+    assert.equal(refused.exit, 0, refused.summary);
+    assert.equal(refused.ok, true);
+    assert.match(
+      refused.summary,
+      /^claims: 3 rows, cycle 1, 0 errors; sha256:/u
+    );
+
+    const value = readJson(
+      defined(refused.path),
+      withFields({ kind: text, hash: text, rows: numeric, cycle: numeric })
+    );
+
+    assert.equal(value.kind, "claims");
+    assert.equal(value.rows, 3);
+    assert.equal(value.cycle, 1);
+    assert.equal(fs.readFileSync(file, "utf-8"), before);
+    assert.equal(foldLedger(f.session).records.length, ledger);
+  });
+
+  test("lint run validates a claims file and names every row gap", async (t) => {
+    const { write, run } = claimsFixture(t);
+
+    const file = write("verification/1/claims.json", {
+      rows: [
+        { ...INSPECTED, source: [] },
+        { id: "A2", claim: "REQ-2 holds", grade: "bogus" },
+        { ...INSPECTED, grade: "tested", evidence: [] },
+      ],
+    });
+
+    const refused = await run(file);
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /row 0 id A1 field source/u);
+    assert.match(refused.summary, /row 1 id A2 field req/u);
+    assert.match(refused.summary, /row 1 id A2 field grade/u);
+    assert.match(refused.summary, /row 2 id A1 field id/u);
+    assert.match(refused.summary, /row 2 id A1 field evidence/u);
+  });
+
+  test("lint run validates a claims file and names missing and escaping evidence", async (t) => {
+    const { f, write, run } = claimsFixture(t);
+
+    f.artifact("outside.log", "outside\n");
+    write("verification/1/present.log", "ok\n");
+    fs.mkdirSync(path.join(f.session, "verification", "1", "dir.log"));
+
+    const file = write("verification/1/claims.json", {
+      rows: [
+        { ...TESTED, id: "A1", evidence: ["verification/1/missing.log"] },
+        { ...TESTED, id: "A2", evidence: ["../../../../outside.log"] },
+        { ...TESTED, id: "A3", evidence: ["verification/1/dir.log"] },
+        { ...TESTED, id: "A4", evidence: ["verification/1/present.log"] },
+      ],
+    });
+
+    const refused = await run(file);
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /A1[^;]*verification\/1\/missing\.log/u);
+    assert.match(refused.summary, /A2[^;]*outside\.log/u);
+    assert.match(refused.summary, /A3[^;]*dir\.log/u);
+    assert.doesNotMatch(refused.summary, /A4/u);
+  });
+
+  test("lint run validates a claims file and names the evidence files of a row with another gap", async (t) => {
+    const { write, run } = claimsFixture(t);
+
+    const file = write("verification/1/claims.json", {
+      rows: [
+        {
+          ...TESTED,
+          grade: "bogus",
+          evidence: ["verification/1/missing.log"],
+        },
+      ],
+    });
+
+    const refused = await run(file);
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /row 0 id A2 field grade/u);
+    assert.match(refused.summary, /A2[^;]*verification\/1\/missing\.log/u);
+  });
+
+  test("lint run accepts a BOM-prefixed claims file and still names its missing evidence", async (t) => {
+    const { write, run } = claimsFixture(t);
+
+    write("verification/1/test.log", "ok\n");
+
+    const bom = "\uFEFF";
+
+    const valid = write(
+      "verification/1/claims.json",
+      bom + JSON.stringify({ rows: [TESTED] })
+    );
+
+    const accepted = await run(valid);
+    assert.equal(accepted.exit, 0, accepted.summary);
+
+    const gapped = write(
+      "verification/1/claims.json",
+      bom +
+        JSON.stringify({
+          rows: [{ ...TESTED, evidence: ["verification/1/missing.log"] }],
+        })
+    );
+
+    const refused = await run(gapped);
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /A2[^;]*verification\/1\/missing\.log/u);
+  });
+
+  test("lint run validates a claims file and takes the cycle from the path or the flag", async (t) => {
+    const { write, run } = claimsFixture(t);
+    const failed = { ...INSPECTED, grade: "failed", issue: "2:V1" };
+    const bare = write("claims-lane.json", { rows: [failed] });
+
+    const second = write("verification/2/lane-1/claims.json", {
+      rows: [failed],
+    });
+
+    const first = write("verification/1/claims.json", { rows: [failed] });
+
+    const fromPath = await run(second);
+    assert.equal(fromPath.exit, 0, fromPath.summary);
+
+    const wrongPath = await run(first);
+    assert.equal(wrongPath.exit, 1);
+    assert.match(wrongPath.summary, /issue/u);
+
+    const fromFlag = await run(bare, "--cycle", "2");
+    assert.equal(fromFlag.exit, 0, fromFlag.summary);
+
+    const agreeing = await run(second, "--cycle", "2");
+    assert.equal(agreeing.exit, 0, agreeing.summary);
+
+    const conflicting = await run(second, "--cycle", "3");
+    assert.equal(conflicting.exit, 1);
+    assert.equal(conflicting.reason, "invalid-input");
+    assert.match(conflicting.summary, /cycle/u);
+  });
+
+  test("lint run validates a claims file and refuses a missing or invalid cycle", async (t) => {
+    const { write, run } = claimsFixture(t);
+    const file = write("claims.json", { rows: [INSPECTED] });
+
+    for (const args of [
+      [file],
+      [file, "--cycle", "0"],
+      [file, "--cycle", "x"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      const refused = await run(...args);
+
+      assert.equal(refused.exit, 1, args.join(" "));
+      assert.equal(refused.reason, "invalid-input");
+      assert.match(refused.summary, /cycle/u);
+    }
+  });
+
+  test("lint run validates a claims file and refuses a bad path or content", async (t) => {
+    const { f, write, run } = claimsFixture(t);
+    const outside = f.artifact("claims.json", JSON.stringify({ rows: [] }));
+    const notJson = write("verification/1/claims.txt", "{}");
+    const broken = write("verification/1/claims-broken.json", "{nope");
+
+    const absent = path.join(
+      f.session,
+      "verification",
+      "1",
+      "claims-gone.json"
+    );
+
+    for (const target of [absent, outside, notJson, broken]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      const refused = await run(target, "--cycle", "1");
+
+      assert.equal(refused.exit, 1, target);
+      assert.equal(refused.reason, "invalid-input", target);
+    }
+  });
+
+  test("lint run validates a claims file and refuses the edit and fix flags", async (t) => {
+    const { f, write, run } = claimsFixture(t);
+    const file = write("verification/1/claims.json", { rows: [INSPECTED] });
+
+    const fields = f.artifact(
+      "edit.json",
+      JSON.stringify({
+        class: "non-intent",
+        affects: [],
+        rationale: "r",
+        diffRef: "d",
+      })
+    );
+
+    for (const flags of [
+      ["--edit", fields],
+      ["--json", "{}"],
+      ["--fix"],
+      ["--fix-review-lite"],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      const refused = await run(file, ...flags);
+
+      assert.equal(refused.exit, 1, flags.join(" "));
+      assert.equal(refused.reason, "invalid-input");
+    }
+  });
+});
+
+// SECTION: Plan fixes
+
+// The bound spec requires REQ-1, so the clean plan cites it.
+const CLEAN_PLAN = PLAN.replace(
+  "  - Changes: src/file.ts\n",
+  "  - Satisfies: REQ-1\n  - Changes: src/file.ts\n"
+);
+
+const FIX_PLAN = CLEAN_PLAN.replace(
+  "| T1 | Change a file |",
+  "| T1 | Old title |"
+).replace(
+  "- `npm run lint`",
+  "- `node --test tests/file.test.ts`\n- `npm run lint`"
+);
+
+const FIX_NAME = "fix.plan.md";
+
+const fixFixture = async (t: { after: (fn: () => void) => void }) => {
+  const f = sessionFixture({ memory: true });
+  t.after(f.cleanup);
+  const restore = useMemoryAtomicWrite();
+  t.after(restore);
+  const file = f.artifact(FIX_NAME, FIX_PLAN);
+  f.artifact("s.spec.md", SPEC);
+
+  const add = async (record: JsonObject) =>
+    await appendRecord(f.session, record, f.deps);
+
+  await add({
+    kind: "bind",
+    by: "orchestrator",
+    key: "bind",
+    data: { spec: "s.spec.md", plan: FIX_NAME },
+  });
+
+  const run = async (...args: string[]) => {
+    f.lines.length = 0;
+
+    const exit = await main(
+      ["lint", "run", file, ...args, "--session", f.session],
+      f.deps
+    );
+
+    return { exit, ...f.output() };
+  };
+
+  const source = () => fs.readFileSync(file, "utf-8");
+  const records = () => foldLedger(f.session).records.length;
+
+  return { f, file, add, run, source, records };
+};
+
+describe("lint run --fix", () => {
+  test("lint run --fix syncs Task Map titles and removes repeated Automated Tests entries", async (t) => {
+    const { run, source } = await fixFixture(t);
+    const result = await run("--fix");
+
+    assert.equal(result.exit, 0, result.summary);
+
+    const value = readJson(
+      defined(result.path),
+      withFields({
+        hash: text,
+        errors: listOf(withFields({ code: text })),
+        warnings: listOf(withFields({ code: text })),
+        fixed: listOf(text),
+      })
+    );
+
+    assert.equal(value.fixed.length, 2);
+    assert.deepEqual(value.errors, []);
+
+    assert.ok(
+      !value.warnings.some(
+        (entry) => entry.code === "automated-test-duplicates-check"
+      )
+    );
+
+    assert.equal(source(), CLEAN_PLAN);
+
+    assert.equal(value.hash, artifactHash("plan", source()));
+    assert.match(result.summary, /fixed 2/u);
+  });
+
+  test("lint run --fix is idempotent and writes nothing for a clean plan", async (t) => {
+    const { run, source, records } = await fixFixture(t);
+    const first = await run("--fix");
+    assert.equal(first.exit, 0, first.summary);
+    const fixedSource = source();
+    const ledger = records();
+
+    const second = await run("--fix");
+    assert.equal(second.exit, 0, second.summary);
+    assert.equal(source(), fixedSource);
+    assert.equal(records(), ledger);
+
+    const value = readJson(
+      defined(second.path),
+      withFields({ fixed: listOf(text) })
+    );
+
+    assert.deepEqual(value.fixed, []);
+  });
+
+  test("lint run --fix escapes a pipe in a synced title and keeps the other cells", async (t) => {
+    const { f, run } = await fixFixture(t);
+    const heading = "Change a | file";
+
+    const piped = CLEAN_PLAN.replace(
+      "| T1 | Change a file | The file has the requested behavior. |",
+      "| T1 | Old title | The file has the requested behavior. |"
+    ).replace("### T1 — Change a file", `### T1 — ${heading}`);
+
+    f.artifact("fix.plan.md", piped);
+    const result = await run("--fix");
+
+    assert.equal(result.exit, 0, result.summary);
+
+    assert.ok(
+      fs
+        .readFileSync(path.join(f.root, "fix.plan.md"), "utf-8")
+        .includes(
+          String.raw`| T1 | Change a \| file | The file has the requested behavior. | none | SC1 |`
+        )
+    );
+  });
+
+  test("lint run --fix keeps the only Automated Tests entry even when a Check repeats it", async (t) => {
+    const { f } = await fixFixture(t);
+
+    const lone = FIX_PLAN.replace("- `npm run lint`\n", "");
+
+    assert.ok(lone.includes("- `node --test tests/file.test.ts`"));
+    const file = f.artifact("lone.plan.md", lone);
+    f.lines.length = 0;
+
+    const exit = await main(
+      ["lint", "run", file, "--fix", "--session", f.session],
+      f.deps
+    );
+
+    assert.equal(exit, 0, f.output().summary);
+
+    assert.ok(
+      fs
+        .readFileSync(file, "utf-8")
+        .includes("### Automated Tests\n- `node --test tests/file.test.ts`")
+    );
+  });
+
+  test("lint run --fix refuses a needed rewrite of an approved plan", async (t) => {
+    const { add, run, source, records } = await fixFixture(t);
+    const spec = artifactHash("spec", SPEC);
+
+    await add({
+      kind: "confirm",
+      by: "user",
+      key: "confirm",
+      quote: "I confirm the spec",
+      data: { spec },
+    });
+
+    await add({
+      kind: "approval",
+      by: "user",
+      key: "approval",
+      quote: "I approve the plan",
+      data: { spec, plan: artifactHash("plan", FIX_PLAN) },
+    });
+
+    const before = source();
+    const ledger = records();
+    const refused = await run("--fix");
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.match(refused.summary, /lint run --edit/u);
+    assert.equal(source(), before);
+    assert.equal(records(), ledger);
+  });
+
+  test("lint run --fix refuses a needed rewrite of a reviewed plan", async (t) => {
+    const { f, run, source } = await fixFixture(t);
+
+    const round = path.join(
+      f.session,
+      ".state",
+      "reviews",
+      "plan-fix.plan",
+      "round-1"
+    );
+
+    fs.mkdirSync(round, { recursive: true });
+    const before = source();
+
+    // A round without findings.json is still running and does not lock the plan.
+    fs.writeFileSync(path.join(round, "round.json"), "{}");
+    const running = await run("--fix");
+    assert.equal(running.exit, 0, running.summary);
+    fs.writeFileSync(path.join(f.root, FIX_NAME), before);
+
+    fs.writeFileSync(path.join(round, "findings.json"), '{"findings":[]}');
+    const refused = await run("--fix");
+
+    assert.equal(refused.exit, 1);
+    assert.equal(refused.reason, "invalid-input");
+    assert.equal(source(), before);
+  });
+
+  test("lint run --fix leaves an approved plan alone when nothing needs fixing", async (t) => {
+    const { f, add, run, source } = await fixFixture(t);
+    const spec = artifactHash("spec", SPEC);
+    f.artifact(FIX_NAME, CLEAN_PLAN);
+
+    await add({
+      kind: "confirm",
+      by: "user",
+      key: "confirm",
+      quote: "I confirm the spec",
+      data: { spec },
+    });
+
+    await add({
+      kind: "approval",
+      by: "user",
+      key: "approval",
+      quote: "I approve the plan",
+      data: { spec, plan: artifactHash("plan", CLEAN_PLAN) },
+    });
+
+    const result = await run("--fix");
+
+    assert.equal(result.exit, 0, result.summary);
+    assert.equal(source(), CLEAN_PLAN);
+  });
+
+  test("lint run --fix refuses a non-plan, unreadable or parse-broken target and combined flags", async (t) => {
+    const { f, file, source } = await fixFixture(t);
+
+    const broken = f.artifact(
+      "broken.plan.md",
+      FIX_PLAN.replace("- [SC1]", "- [SCx]")
+    );
+
+    const spec = f.artifact("other.spec.md", SPEC);
+    const brokenBefore = fs.readFileSync(broken, "utf-8");
+    const before = source();
+
+    const fields = f.artifact(
+      "edit.json",
+      JSON.stringify({
+        class: "non-intent",
+        affects: [],
+        rationale: "r",
+        diffRef: "d",
+      })
+    );
+
+    const cases: [string, string[]][] = [
+      ["non-plan", [spec, "--fix"]],
+      ["unreadable", [path.join(f.root, "gone.plan.md"), "--fix"]],
+      ["parse-broken", [broken, "--fix"]],
+      ["edit", [file, "--fix", "--edit", fields]],
+      ["json", [file, "--fix", "--json", "{}"]],
+      ["cycle", [file, "--fix", "--cycle", "1"]],
+      ["fix-review-lite", [file, "--fix", "--fix-review-lite"]],
+    ];
+
+    for (const [label, args] of cases) {
+      f.lines.length = 0;
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one lines buffer
+      const exit = await main(
+        ["lint", "run", ...args, "--session", f.session],
+        f.deps
+      );
+
+      const refused = f.output();
+      assert.equal(exit, 1, label);
+      assert.equal(refused.reason, "invalid-input", label);
+    }
+
+    assert.equal(source(), before);
+    assert.equal(fs.readFileSync(broken, "utf-8"), brokenBefore);
   });
 });

@@ -5,6 +5,8 @@ import fs from "node:fs";
 import nodeOs from "node:os";
 import path from "node:path";
 
+import type { PlatformId } from "./platform-registry.ts";
+
 /** XDG base-dir overrides that are set; omitted entirely when none are. */
 const xdgOverrides = (env: EnvGet) => {
   const xdg = Object.fromEntries(
@@ -18,7 +20,7 @@ const xdgOverrides = (env: EnvGet) => {
   return Object.keys(xdg).length ? { xdg } : {};
 };
 
-export type PlatformKey = "claude" | "agy" | "copilot" | "opencode" | "codex";
+export type PlatformKey = PlatformId;
 
 export type OsId = "win32" | "darwin" | "linux";
 

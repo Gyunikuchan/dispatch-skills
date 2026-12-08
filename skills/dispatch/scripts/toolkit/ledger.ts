@@ -1059,6 +1059,24 @@ const appendedFields = (
   };
 };
 
+/** The latest earlier verification record of the same target and spec that is not no-op; an integration record also lies after the opening, like the current-proof predicate reads it. */
+export const verificationCarrySource = (
+  fold: Fold,
+  { target, spec }: { target?: unknown; spec?: unknown }
+) => {
+  const other = target === "other";
+  const openingSeq = integrationRecord(fold)?.seq ?? 0;
+
+  return fold.records.findLast(
+    (row) =>
+      isVerification(row) &&
+      (row.data["target"] === "other") === other &&
+      (other || row.seq > openingSeq) &&
+      row.data["spec"] === spec &&
+      row.data["outcome"] !== "no-op"
+  );
+};
+
 // The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, the open and report rules, then the spec.
 const prepareVerification = (
   session: string,
@@ -1082,20 +1100,13 @@ const prepareVerification = (
   }
 
   // SECTION: carry and merge
-  // The carry reads the latest prior record of the same target and spec that is not no-op; an integration record also lies after the opening, like the current-proof predicate reads it.
   const carries = named || open.length > 0;
-  const other = data["target"] === "other";
-  const openingSeq = integrationRecord(fold)?.seq ?? 0;
 
   const source = carries
-    ? fold.records.findLast(
-        (row) =>
-          isVerification(row) &&
-          (row.data["target"] === "other") === other &&
-          (other || row.seq > openingSeq) &&
-          row.data["spec"] === data["spec"] &&
-          row.data["outcome"] !== "no-op"
-      )
+    ? verificationCarrySource(fold, {
+        target: data["target"],
+        spec: data["spec"],
+      })
     : undefined;
 
   const carried = source
@@ -1271,7 +1282,11 @@ const prepareRecord = (
 
     const hashes = currentHashes(root, bind);
     const artifacts = Object.keys(bind.data).toSorted();
-    const approvedArtifacts = Object.keys(record.data).toSorted();
+
+    // `allIncrements` is a flag of the approval, never an artifact hash.
+    const approvedArtifacts = Object.keys(record.data)
+      .filter((field) => field !== "allIncrements")
+      .toSorted();
 
     if (
       stableValue(artifacts) !== stableValue(approvedArtifacts) ||
@@ -1370,6 +1385,42 @@ const recoverTorn = (session: string, fold: Fold) => {
   fold.torn = null;
 };
 
+const stampRecord = (
+  record: RecordInput,
+  key: string,
+  seq: number,
+  at: string
+): LedgerRecord => ({ ...record, key, seq, at });
+
+// A multi-record batch carries its last seq, so a reader tells a complete batch from a torn one.
+const withBatchEnd = (records: readonly LedgerRecord[]) => {
+  const batchEndSeq = present(records.at(-1), "a record to write").seq;
+
+  return records.length > 1
+    ? records.map((record) => ({ ...record, batchEndSeq }))
+    : records;
+};
+
+/** Validates and stamps one batch with consecutive seqs from `firstSeq`; it reads no manifest and takes no lock, so it runs before a session exists. */
+export const stampRecords = (
+  inputs: readonly RecordInput[],
+  firstSeq: number,
+  at: string
+) =>
+  withBatchEnd(
+    inputs.map((input, index) => {
+      // SAFETY: stored defaults to false, so validateRecord returns the unstored input shape.
+      const record = validateRecord(input) as RecordInput;
+
+      return stampRecord(
+        record,
+        record.key ?? defaultKey(record),
+        firstSeq + index,
+        at
+      );
+    })
+  );
+
 interface AppendRecordsOptions {
   onCommit?: (fold: Fold) => void;
   writeBatch?: (
@@ -1390,16 +1441,10 @@ const writeRecords = (
   const file = ledgerPath(session);
   recoverTorn(session, fold);
   const baseSize = fs.existsSync(file) ? fs.statSync(file).size : 0;
-  const batchEndSeq = present(toWrite.at(-1), "a record to write").seq;
 
   const fullBuf = Buffer.from(
-    toWrite
-      .map(
-        (record) =>
-          `${JSON.stringify(
-            toWrite.length > 1 ? { ...record, batchEndSeq } : record
-          )}\n`
-      )
+    withBatchEnd(toWrite)
+      .map((record) => `${JSON.stringify(record)}\n`)
       .join(""),
     "utf-8"
   );
@@ -1556,12 +1601,12 @@ export const appendRecords = async (
         continue;
       }
 
-      const stored: LedgerRecord = {
-        ...prepared.record,
-        key: prepared.key,
-        seq: working.lastSeq + 1,
-        at: new Date(deps.clock()).toISOString(),
-      };
+      const stored = stampRecord(
+        prepared.record,
+        prepared.key,
+        working.lastSeq + 1,
+        new Date(deps.clock()).toISOString()
+      );
 
       working.records.push(stored);
       working.lastSeq = stored.seq;
@@ -1630,12 +1675,12 @@ export const withLedger = async <T>(
       try {
         const seq = fold.lastSeq + 1;
 
-        const stored = {
-          ...prepared.record,
-          key: prepared.key,
+        const stored = stampRecord(
+          prepared.record,
+          prepared.key,
           seq,
-          at: new Date(deps.clock()).toISOString(),
-        };
+          new Date(deps.clock()).toISOString()
+        );
 
         fs.writeSync(handle, `${JSON.stringify(stored)}\n`);
         fs.fsyncSync(handle);
@@ -2309,4 +2354,27 @@ export const gate = (
   }
 
   return { allowed: true };
+};
+
+/** True when the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
+export const designApprovalCurrent = (
+  fold: Fold,
+  specHash: string | null | undefined,
+  designHash: string | null | undefined
+) => {
+  const approval = fold.records.findLast(
+    (row) => row.kind === "approval" && Object.hasOwn(row.data, "design")
+  );
+
+  const holds = (artifact: string, current: string | null | undefined) =>
+    approval !== undefined &&
+    approvalChain(
+      fold,
+      artifact,
+      textValue(approval.data[artifact]),
+      current,
+      approval.seq
+    ).allowed;
+
+  return holds("spec", specHash) && holds("design", designHash);
 };

@@ -2890,3 +2890,224 @@ describe("stepHint state machine and router hint envelope", () => {
     }
   });
 });
+
+describe("stepHint intake, approval, worktree and delivery rows", () => {
+  const SCOPE_ROUND =
+    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
+
+  const confirm = rec(
+    1,
+    "confirm",
+    { spec: SPEC_HASH },
+    "user",
+    "Confirmed the spec"
+  );
+
+  const planBind = rec(2, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+
+  const designBind = rec(2, "bind", {
+    spec: "s.spec.md",
+    design: "d.design.md",
+  });
+
+  const planApproval = rec(
+    3,
+    "approval",
+    { spec: SPEC_HASH, plan: PLAN_HASH },
+    "user",
+    "Approved"
+  );
+
+  const designApproval = rec(
+    3,
+    "approval",
+    { spec: SPEC_HASH, design: DESIGN_HASH },
+    "user",
+    "Approved"
+  );
+
+  const sessionPath = path.resolve("hint-session");
+  const briefFile = path.join(sessionPath, ".state", "briefs", "writer-T1.md");
+
+  const append = (
+    fold: ReturnType<typeof makeFold>,
+    current: Hashes = baseHashes,
+    value: unknown = {}
+  ) =>
+    stepHint({
+      fold,
+      current,
+      action: "ledger append",
+      result: okResult(value),
+    });
+
+  test("a new confirm with no bind points to the Scope Round", () => {
+    assert.equal(append(makeFold(confirm)), SCOPE_ROUND);
+    assert.equal(append(makeFold(confirm), { spec: null }), SCOPE_ROUND);
+  });
+
+  test("a confirm hint is absent for a deduped append, an older confirm, a bind, an open escalation or an unapproved extreme level", () => {
+    assert.equal(
+      append(makeFold(confirm), baseHashes, { deduped: true }),
+      undefined
+    );
+    assert.equal(
+      append(makeFold(confirm, rec(2, "note", { text: "later" }))),
+      undefined
+    );
+    assert.equal(append(makeFold(confirm, planBind)), undefined);
+    assert.equal(
+      append(
+        makeFold(
+          confirm,
+          rec(2, "escalation", { id: "E1", state: "open", summary: "Ask" })
+        )
+      ),
+      undefined
+    );
+    assert.equal(
+      append(makeFold(rec(1, "level", { level: "xhigh" }), confirm)),
+      undefined
+    );
+  });
+
+  test("an approval of a bound plan points to the writer worktree with a brief", () => {
+    assert.equal(
+      append(makeFold(confirm, planBind, planApproval)),
+      "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>"
+    );
+  });
+
+  test("an approval of a design with no plan points to the resume status", () => {
+    assert.equal(
+      append(makeFold(confirm, designBind, designApproval), designHashes),
+      "Seed increments — help status show — status show --resume --session <session>"
+    );
+  });
+
+  test("an approval hint is absent without a bind, with a stale approval or with a later non-approval record", () => {
+    assert.equal(append(makeFold(confirm, planApproval)), undefined);
+    assert.equal(
+      append(makeFold(confirm, planBind, planApproval), {
+        spec: SPEC_HASH,
+        plan: `sha256:${"9".repeat(64)}`,
+      }),
+      undefined
+    );
+    assert.equal(
+      append(
+        makeFold(confirm, planBind, planApproval, rec(4, "note", { text: "x" }))
+      ),
+      undefined
+    );
+    assert.equal(
+      append(
+        makeFold(
+          confirm,
+          planBind,
+          planApproval,
+          rec(4, "escalation", { id: "E1", state: "open", summary: "Ask" })
+        )
+      ),
+      undefined
+    );
+  });
+
+  const afterCreate = makeFold(
+    confirm,
+    planBind,
+    planApproval,
+    openedIntegrate(4)
+  );
+
+  const createHint = (value: unknown, session?: string) =>
+    stepHint({
+      fold: afterCreate,
+      current: baseHashes,
+      action: "worktree create",
+      result: okResult(value),
+      ...(session !== undefined && { session }),
+    });
+
+  test("a worktree without a brief points to brief render for its task", () => {
+    assert.equal(
+      createHint({ task: "T1", launch: 1, path: ".state/worktrees/T1-1" }),
+      "Render brief — help brief render — brief render T1 --session <session> --host <platform>"
+    );
+  });
+
+  test("a worktree with a brief points to the session-relative brief path", () => {
+    assert.equal(
+      createHint({ task: "T1", briefPath: briefFile }, sessionPath),
+      "Launch writer — help worktree create — launch the writer on .state/briefs/writer-T1.md under <session>"
+    );
+  });
+
+  test("a task or brief path that is unsafe or outside the session renders its placeholder within the byte bound", () => {
+    assert.equal(
+      createHint({ task: "T 1; rm" }),
+      "Render brief — help brief render — brief render <task> --session <session> --host <platform>"
+    );
+    assert.equal(
+      createHint({ task: "T1", briefPath: briefFile }),
+      "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
+    );
+    assert.equal(
+      createHint(
+        { task: "T1", briefPath: path.resolve("elsewhere", "writer.md") },
+        sessionPath
+      ),
+      "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
+    );
+
+    for (const hint of [
+      createHint({ task: "T".repeat(400) }),
+      createHint(
+        { task: "T1", briefPath: path.join(sessionPath, "a".repeat(400)) },
+        sessionPath
+      ),
+    ]) {
+      assert.ok(Buffer.byteLength(defined(hint), "utf-8") <= HINT_MAX_BYTES);
+    }
+  });
+
+  test("a worktree hint is absent for a result with no task or an open escalation", () => {
+    assert.equal(createHint({ launch: 1 }), undefined);
+    assert.equal(
+      stepHint({
+        fold: makeFold(
+          confirm,
+          planBind,
+          planApproval,
+          openedIntegrate(4),
+          rec(5, "escalation", { id: "E1", state: "open", summary: "Ask" })
+        ),
+        current: baseHashes,
+        action: "worktree create",
+        result: okResult({ task: "T1" }),
+      }),
+      undefined
+    );
+  });
+
+  const deliverHint = (value: unknown) =>
+    stepHint({
+      fold: afterCreate,
+      current: baseHashes,
+      action: "worktree deliver",
+      result: okResult(value),
+    });
+
+  test("a committed or no-op delivery points to report complete", () => {
+    const expected =
+      "Complete report — help report complete — report complete --session <session>";
+
+    assert.equal(deliverHint({ committed: true }), expected);
+    assert.equal(deliverHint({ committed: false, noop: true }), expected);
+  });
+
+  test("a retried delivery that made no commit has no hint", () => {
+    assert.equal(deliverHint({ committed: false }), undefined);
+    assert.equal(deliverHint({}), undefined);
+  });
+});

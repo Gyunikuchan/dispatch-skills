@@ -140,14 +140,17 @@ export const runNativeWave = async (
   // A reply that is present, not BLOCKED and valid settles; any other file
   // stays untouched and the slot stays pending for the consume branch, which
   // quarantines or falls back. Native-first slots off their route and reported
-  // attempts keep their fallback path.
+  // attempts keep their fallback path. A native-only slot settles with the
+  // replay flag, as its consume branch emits it.
   const settleReadyReply = (
     slot: RosterSlot,
     native: Extract<SlotOutcome, { state: "native" }>
   ): SlotOutcome => {
+    const route = routeForNative(native);
+
     if (
       native.cliFallback === true ||
-      !routeForNative(native).routeOk ||
+      !route.routeOk ||
       nativeFailures.some((report) => report.attempt === native.attempt)
     ) {
       return native;
@@ -167,7 +170,20 @@ export const runNativeWave = async (
 
     const checked = input.validate(text, slot.slot);
 
-    return checked.ok ? settleAccepted(slot, native, checked, text) : native;
+    if (!checked.ok) {
+      return native;
+    }
+
+    const nativeOnly =
+      isOnly(slot) || (!route.first && route.physical?.native === true);
+
+    return settleAccepted(
+      slot,
+      native,
+      checked,
+      text,
+      nativeOnly ? true : undefined
+    );
   };
 
   // Native wave: launch, CLI wave, consume.
@@ -407,7 +423,7 @@ export const runNativeWave = async (
     return outcomes;
   }
 
-  // CLI wave: descriptors saved, cliWaveDone absent. Runs unsaved CLI and reported failures, reads no other reply.
+  // CLI wave: descriptors saved, cliWaveDone absent. Runs unsaved CLI and reported failures, then settles ready valid native replies and reads no other reply.
   if (!stateOf().cliWaveDone) {
     const outcomes = new Map<string, SlotOutcome>();
     const waveTasks: Promise<unknown>[] = [];

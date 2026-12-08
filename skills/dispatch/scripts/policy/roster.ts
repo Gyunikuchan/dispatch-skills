@@ -1,6 +1,10 @@
 // Review roster (spec §6.5 step 1, §14): level → phase policy (`targets`, `only`) → pins → orchestrator
 // demotion in config order → `-m`/`-e` collapse → native marking → reserves.
 
+import {
+  normalizePlatform,
+  SANDBOX_PLATFORMS,
+} from "../lib/platform-registry.ts";
 import type { RosterSlot } from "../toolkit/domain/types.ts";
 import type { Level, SlotId } from "../toolkit/types.ts";
 
@@ -12,32 +16,7 @@ export const LEVELS: readonly Level[] = [
   "max",
 ];
 
-interface PlatformAliases {
-  readonly [alias: string]: string | undefined;
-}
-
-const PLATFORM_ALIASES: PlatformAliases = {
-  opencode: "opencode",
-  agy: "agy",
-  antigravity: "agy",
-  claude: "claude",
-  claudecode: "claude",
-  "claude-code": "claude",
-  copilot: "copilot",
-  "github-copilot": "copilot",
-  codex: "codex",
-  "openai-codex": "codex",
-};
-
-const SANDBOX_PLATFORMS: ReadonlySet<string> = new Set([
-  "claude",
-  "copilot",
-  "opencode",
-  "codex",
-]);
-
-export const normalizePlatform = (key: string) =>
-  PLATFORM_ALIASES[key.toLowerCase()] ?? key;
+export { normalizePlatform } from "../lib/platform-registry.ts";
 
 // SECTION: Sparse level maps
 

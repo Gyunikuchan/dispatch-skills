@@ -51,14 +51,6 @@ const DESIGN = `# Importer design
 ## At a Glance
 - Stage the importer.
 
-## Execution Status
-| ID | State | Next Action |
-| --- | --- | --- |
-| I01 | completed | - |
-| I02 | ready | implement:I02 |
-
-Next Action: implement:I02
-
 ## Approach
 REQ-1 strategy
 What.
@@ -201,7 +193,10 @@ test("design notices warn without blocking while structural findings block", () 
   );
 
   const moved = parseDesign(
-    DESIGN.replace(glance, "").replace("## Approach", `${glance}## Approach`)
+    DESIGN.replace(glance, "").replace(
+      "## Alternatives & Decisions",
+      `${glance}## Alternatives & Decisions`
+    )
   );
 
   assert.ok(moved.ok);
@@ -231,13 +226,12 @@ test("design notices warn without blocking while structural findings block", () 
   );
   assert.deepEqual(long.design.increments, design.increments);
   assert.ok(long.design.governedText.includes(glance.trim()));
-  assert.ok(!long.design.governedText.includes("## Execution Status"));
   assert.ok(
     !long.design.governedText.includes("## Review Findings & Resolutions")
   );
 });
 
-test("design: parses graph, details, and Execution Status", () => {
+test("design: parses graph and details", () => {
   const result = parseDesign(DESIGN);
   assert.ok(result.ok, JSON.stringify(result));
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -251,11 +245,6 @@ test("design: parses graph, details, and Execution Status", () => {
   );
   assert.deepEqual(design.increments[1]?.paths, ["src/load.ts", "src/db.ts"]);
   assert.equal(design.details["I02"]?.["Outcome"], "I02 outcome delivered");
-  assert.deepEqual(design.executionStatus?.rows, [
-    { id: "I01", state: "complete", nextAction: "-" },
-    { id: "I02", state: "ready", nextAction: "implement:I02" },
-  ]);
-  assert.equal(design.executionStatus?.nextAction, "implement:I02");
 
   const quoted = parseDesign(
     DESIGN.replace("| src/parse.ts |", "| `src/parse.ts`, `src/util/` |")
@@ -299,53 +288,47 @@ test("design: graph cycles are rejected", () => {
   );
 });
 
-test("design: unknown execution states are rejected", () => {
-  assert.ok(
-    codes(DESIGN.replace("| I02 | ready |", "| I02 | pending |")).includes(
-      "execution-status"
-    )
+test("design: a leftover status section parses as an unknown section and stays governed", () => {
+  const withStatus = DESIGN.replace(
+    "## Approach",
+    [
+      "## Execution Status",
+      "| ID | State | Next Action |",
+      "| --- | --- | --- |",
+      "| I02 | pending | again |",
+      "",
+      "Next Action: implement:I02",
+      "",
+      "## Approach",
+    ].join("\n")
   );
+
+  const result = parseDesign(withStatus);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.ok(!("executionStatus" in result.design));
+  assert.deepEqual(result.warnings, []);
+  assert.ok(result.design.governedText.includes("| I02 | pending | again |"));
   assert.ok(
-    codes(DESIGN.replace("Next Action: implement:I02\n", "")).includes(
-      "execution-status"
-    )
-  );
-  assert.ok(
-    codes(
-      DESIGN.replace(
-        "| I02 | ready | implement:I02 |",
-        "| I02 | ready | implement:I02 |\n| I02 | ready | again |"
-      )
-    ).includes("execution-status")
+    governedDesignText(withStatus).includes("Next Action: implement:I02")
   );
 });
 
-test("design: governed text excludes Execution Status and the resolution section", () => {
+test("design: governed text excludes the resolution section", () => {
   const governed = governedDesignText(DESIGN);
-  assert.ok(!governed.includes("## Execution Status"));
-  assert.ok(!governed.includes("implement:I02"));
   assert.ok(!governed.includes("## Review Findings & Resolutions"));
   assert.ok(governed.includes("## Final Integration"));
 });
 
 test("design-section-order: old order fails and new order passes", () => {
-  const status = DESIGN.slice(
-    DESIGN.indexOf("## Execution Status"),
-    DESIGN.indexOf("## Approach")
-  );
-
   const architecture = DESIGN.slice(
     DESIGN.indexOf("## Architecture & Boundaries"),
     DESIGN.indexOf("## Increment Dependency Graph")
   );
 
-  const oldOrder = DESIGN.replace(status, "")
-    .replace(architecture, "")
-    .replace(
-      "## Alternatives & Decisions",
-      `${architecture}## Alternatives & Decisions`
-    )
-    .replace("## Review Findings", `${status}## Review Findings`);
+  const oldOrder = DESIGN.replace(architecture, "").replace(
+    "## Alternatives & Decisions",
+    `${architecture}## Alternatives & Decisions`
+  );
 
   const result = parseDesign(oldOrder);
 
@@ -356,11 +339,9 @@ test("design-section-order: old order fails and new order passes", () => {
   const lines = oldOrder.split("\n");
   assert.deepEqual(
     defects.map((item) => item.line),
-    [
-      "## Alternatives & Decisions",
-      "## Risks, Security & Operations",
-      "## Execution Status",
-    ].map((heading) => lines.indexOf(heading) + 1)
+    ["## Alternatives & Decisions", "## Risks, Security & Operations"].map(
+      (heading) => lines.indexOf(heading) + 1
+    )
   );
   assert.match(
     defects[0]?.message ?? "",
@@ -509,31 +490,6 @@ const change = (file: string) => ({
   line: 1,
 });
 
-test("design traceability rejects stale revision and wrong increment", () => {
-  const plan = makePlan({
-    traceability: {
-      Design: binding.path,
-      Revision: hash,
-      Increment: "I01",
-      Outcome: "First behavior",
-    },
-  });
-
-  assert.deepEqual(validateDesignTraceability(plan, binding), []);
-
-  const stale = [
-    { ...binding, increment: "I02" },
-    { ...binding, revision: `sha256:${"b".repeat(64)}` },
-  ].flatMap((other) => validateDesignTraceability(plan, other));
-
-  assert.ok(stale.length);
-
-  assert.deepEqual(
-    stale.map((item) => [item.code, item.severity]),
-    stale.map(() => ["design-traceability", "defect"])
-  );
-});
-
 test("design traceability without a section is one blocking defect", () => {
   assert.deepEqual(
     validateDesignTraceability(makePlan({}), binding).map((item) => [
@@ -546,11 +502,12 @@ test("design traceability without a section is one blocking defect", () => {
 
 const plan = (file: string) =>
   makePlan({
+    box: { Parent: `\`${binding.path}\` · I01` },
     traceability: {
-      Design: binding.path,
-      Revision: hash,
-      Increment: "I01",
-      Outcome: "First behavior",
+      "Approved revision": hash,
+      "Increment ID and inherited contract": "I01 — First behavior",
+      "Prerequisite evidence": "None",
+      "Acceptance mapping": "src/a.ts → first behavior",
     },
     changes: [change(file)],
   });
@@ -592,7 +549,7 @@ test("template traceability binds Parent path, revision, increment, contract and
       "Approved revision": hash,
       "Increment ID and inherited contract": "I01 — First behavior",
       "Prerequisite evidence": "None",
-      "Acceptance mapping": "src/a.ts → SC1",
+      "Acceptance mapping": "src/a.ts → first behavior",
     },
     changes: [change("src/a.ts")],
   });

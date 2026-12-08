@@ -1,0 +1,627 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { UsageError } from "../../../skills/dispatch/scripts/lib/cli.ts";
+import {
+  canonicalRepositoryRoot,
+  initSession,
+  readManifest,
+} from "../../../skills/dispatch/scripts/lib/session.ts";
+import {
+  appendRecord,
+  currentHashes,
+  foldLedger,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  listSessions,
+  seedIncrement,
+} from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
+import { defined } from "../../helpers/guards.ts";
+import { toolFailure } from "./helpers/json.ts";
+import type { JsonObject } from "./helpers/json.ts";
+import { sessionFixture } from "./helpers/session.ts";
+
+type Row = readonly [id: string, prerequisites: string, safety: string];
+
+const designSource = (rows: readonly Row[]) =>
+  [
+    "# Importer design",
+    "",
+    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
+    "> **Decide:** none",
+    "> **Risk:** med — touches ingestion",
+    `> **Increments:** ${rows.length}`,
+    "",
+    "## At a Glance",
+    "- Stage the importer.",
+    "",
+    "## Approach",
+    "REQ-1 strategy",
+    "What.",
+    "",
+    "## Alternatives & Decisions",
+    "Chosen.",
+    "",
+    "## Risks, Security & Operations",
+    "Risks.",
+    "",
+    "## Architecture & Boundaries",
+    "How.",
+    "",
+    "## Increment Dependency Graph",
+    "| ID | Priority | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- | --- |",
+    ...rows.map(
+      ([id, prerequisites], index) =>
+        `| ${id} | ${index + 1} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
+    ),
+    "",
+    "## Increment Details",
+    ...rows.flatMap(([id, , safety]) => [
+      `### ${id} Step`,
+      `- ${id} behaviour is implemented.`,
+      "<details>",
+      "",
+      `- Outcome: ${id} outcome delivered`,
+      `- Scope: src/${id.toLowerCase()}.ts`,
+      "- Non-scope: other modules",
+      `- Observable behavior: ${id} observable`,
+      `- Affected contracts: ${id} contract`,
+      `- Validation: node --test ${id}`,
+      `- Rollback boundary: revert ${id}`,
+      `- Parallel safety: ${safety}`,
+      "</details>",
+      "",
+    ]),
+    "## Final Integration",
+    "Run everything.",
+    "",
+    "## Review Findings & Resolutions",
+    "*No reviews conducted yet.*",
+    "",
+  ].join("\n");
+
+const NOW = new Date("2026-12-08T10:00:00.000Z");
+const LATER = new Date("2026-12-08T10:07:00.000Z");
+const HOST = "claude";
+const COMMIT = "c".repeat(40);
+
+const SAFE_ROWS: readonly Row[] = [
+  ["I01", "none", "Safe"],
+  ["I02", "I01", "Safe"],
+  ["I03", "none", "Safe"],
+];
+
+const tree = (dir: string): string[] =>
+  fs
+    .readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) =>
+      entry.isDirectory()
+        ? [
+            entry.name,
+            ...tree(path.join(dir, entry.name)).map(
+              (name) => `${entry.name}/${name}`
+            ),
+          ]
+        : [entry.name]
+    )
+    .toSorted();
+
+const records = (session: string) =>
+  foldLedger(session).records.map(({ kind, by, quote, data }) => ({
+    kind,
+    by,
+    quote,
+    data,
+  }));
+
+interface RepoOptions {
+  approve?: boolean;
+}
+
+/** A temporary repository with a bound, confirmed and approved design session. */
+const seedRepo = async (
+  rows: readonly Row[] = SAFE_ROWS,
+  { approve = true }: RepoOptions = {}
+) => {
+  const f = sessionFixture();
+
+  const root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), "seed-"))
+  );
+
+  fs.mkdirSync(path.join(root, ".git"));
+  fs.writeFileSync(path.join(root, "mission.spec.md"), "mission");
+  fs.writeFileSync(path.join(root, "work.design.md"), designSource(rows));
+
+  const design = initSession({
+    repositoryRoot: root,
+    sessionId: "design-1",
+    sessionTitle: "Importer design",
+    now: NOW,
+  }).path;
+
+  const append = async (record: {
+    kind: string;
+    key: string;
+    by: string;
+    quote?: string;
+    data: JsonObject;
+  }) => await appendRecord(design, record, f.deps);
+
+  await append({
+    kind: "bind",
+    key: "bind",
+    by: "tool",
+    data: { spec: "mission.spec.md", design: "work.design.md" },
+  });
+  await append({
+    kind: "level",
+    key: "level",
+    by: "orchestrator",
+    data: { level: "medium" },
+  });
+
+  const hashes = currentHashes(root, latest(foldLedger(design), "bind"));
+
+  await append({
+    kind: "confirm",
+    key: "confirm",
+    by: "user",
+    quote: "confirmed",
+    data: { spec: defined(hashes.spec) },
+  });
+
+  if (approve) {
+    await append({
+      kind: "approval",
+      key: "approval",
+      by: "user",
+      quote: "approved",
+      data: { spec: defined(hashes.spec), design: defined(hashes.design) },
+    });
+  }
+
+  const sessionRoot = path.join(root, ".scratch", "dispatch-skills");
+
+  const seed = async (increment: string, now = NOW, designSession = design) =>
+    await seedIncrement({
+      repositoryRoot: root,
+      designSession,
+      increment,
+      host: HOST,
+      now,
+      deps: f.deps,
+    });
+
+  const mark = async (
+    id: string,
+    phase: "seeded" | "launched" | "completed" | "blocked",
+    sessionDir = `.scratch/dispatch-skills/missing-${id.toLowerCase()}`
+  ) => {
+    if (phase !== "seeded") {
+      fs.mkdirSync(path.join(root, sessionDir), { recursive: true });
+    }
+
+    await appendRecord(
+      design,
+      {
+        kind: "increment",
+        by: phase === "seeded" ? "tool" : "orchestrator",
+        ...(phase !== "seeded" && { key: `increment:${id}:${phase}:1` }),
+        data: {
+          phase,
+          increment: id,
+          sessionDir,
+          ...(phase === "completed" && {
+            commit: COMMIT,
+            walkthrough: `docs/${id.toLowerCase()}.walkthrough.md`,
+          }),
+          ...(phase === "blocked" && { reason: "stuck" }),
+        },
+      },
+      f.deps
+    );
+  };
+
+  return {
+    f,
+    root,
+    design,
+    sessionRoot,
+    seed,
+    mark,
+    records,
+    append,
+    cleanup: () => {
+      f.cleanup();
+      fs.rmSync(root, { recursive: true, force: true });
+    },
+  };
+};
+
+type SeedRepo = Awaited<ReturnType<typeof seedRepo>>;
+
+/** What a refused seed must leave untouched: the session folders and the design ledger bytes. */
+const snapshot = (r: SeedRepo) => ({
+  folders: tree(r.sessionRoot),
+  ledger: fs.readFileSync(path.join(r.design, "ledger.jsonl"), "utf-8"),
+});
+
+const seededRecords = (r: SeedRepo) =>
+  r
+    .records(r.design)
+    .filter(
+      (record) =>
+        record.kind === "increment" && record.data["phase"] === "seeded"
+    );
+
+const refusal = (reason: string) => (error: unknown) =>
+  toolFailure(error) && error.reason === reason;
+
+test("seeding creates the increment session with verbatim bind, level and confirm and records it once", async () => {
+  const r = await seedRepo();
+
+  try {
+    const seeded = await r.seed("I01");
+    const folder = "20261208T1000Z-i01-work";
+    assert.equal(seeded.reused, false);
+    assert.equal(seeded.increment, "I01");
+    assert.equal(path.basename(seeded.path), folder);
+
+    assert.deepEqual(readManifest(seeded.path), {
+      ...readManifest(seeded.path),
+      folderName: folder,
+      sessionId: "design-1-I01",
+      repositoryRoot: canonicalRepositoryRoot(r.root),
+      host: HOST,
+      increment: "I01",
+      objective: "Design increment I01 of work.design.md",
+    });
+
+    const [bind, level, confirm, ...rest] = r.records(seeded.path);
+    const design = r.records(r.design);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(bind, design[0]);
+    assert.deepEqual(level, design[1]);
+    assert.deepEqual(confirm, design[2]);
+
+    assert.deepEqual(
+      seededRecords(r).map((record) => record.data),
+      [
+        {
+          phase: "seeded",
+          increment: "I01",
+          sessionDir: `.scratch/dispatch-skills/${folder}`,
+        },
+      ]
+    );
+
+    const again = await r.seed("I01");
+    assert.equal(again.reused, true);
+    assert.equal(again.path, seeded.path);
+    assert.equal(seededRecords(r).length, 1);
+    assert.deepEqual(
+      fs.readdirSync(r.sessionRoot).filter((name) => name.startsWith(".")),
+      []
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("seeding takes a numeric suffix when the folder name is already taken", async () => {
+  const r = await seedRepo();
+
+  try {
+    fs.mkdirSync(path.join(r.sessionRoot, "20261208T1000Z-i01-work"));
+    const seeded = await r.seed("I01");
+
+    assert.equal(path.basename(seeded.path), "20261208T1000Z-i01-work-1");
+    assert.equal(
+      readManifest(seeded.path).folderName,
+      "20261208T1000Z-i01-work-1"
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("each refused seed writes nothing", async () => {
+  const unapproved = await seedRepo(SAFE_ROWS, { approve: false });
+  const gated = await seedRepo(SAFE_ROWS);
+
+  const unsafe = await seedRepo([
+    ["I01", "none", "Safe"],
+    ["I02", "none", "Unsafe beside I01"],
+  ]);
+
+  const foreign = await seedRepo();
+
+  try {
+    await gated.mark("I03", "launched");
+    await unsafe.mark("I01", "launched");
+
+    const cases: readonly [SeedRepo, string, (error: unknown) => boolean][] = [
+      [unapproved, "I01", refusal("design-approval-pending")],
+      [gated, "I02", refusal("increment-not-ready")],
+      [
+        unsafe,
+        "I02",
+        (error) =>
+          refusal("increment-unsafe")(error) &&
+          error instanceof Error &&
+          /^I02 is unsafe beside I01; rerun status show --resume after they complete or block$/u.test(
+            error.message
+          ),
+      ],
+      [gated, "I09", (error) => error instanceof UsageError],
+    ];
+
+    for (const [r, increment, matches] of cases) {
+      const before = snapshot(r);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal must leave its repository as it was
+      await assert.rejects(r.seed(increment), matches, increment);
+      assert.deepEqual(snapshot(r), before, increment);
+    }
+
+    // A design session of another repository is refused before anything is written.
+    const before = snapshot(gated);
+    await assert.rejects(
+      seedIncrement({
+        repositoryRoot: foreign.root,
+        designSession: gated.design,
+        increment: "I01",
+        host: HOST,
+        now: NOW,
+        deps: foreign.f.deps,
+      }),
+      /different repository/u
+    );
+    assert.deepEqual(snapshot(gated), before);
+    assert.deepEqual(fs.readdirSync(foreign.sessionRoot), [
+      path.basename(foreign.design),
+    ]);
+  } finally {
+    for (const r of [unapproved, gated, unsafe, foreign]) {
+      r.cleanup();
+    }
+  }
+});
+
+test("a rerun on a seeded increment reuses it although its own field excludes every other increment", async () => {
+  const blanket = await seedRepo([
+    ["I01", "none", "unsafe beside others"],
+    ["I02", "none", "Safe"],
+  ]);
+
+  const covering = await seedRepo([
+    ["I01", "none", "Safe"],
+    ["I02", "none", "Safe"],
+    ["I03", "none", "Unsafe beside I02–I04"],
+    ["I04", "none", "Safe"],
+  ]);
+
+  try {
+    const first = await blanket.seed("I01");
+    const rerun = await blanket.seed("I01");
+    assert.equal(rerun.reused, true);
+    assert.equal(rerun.path, first.path);
+
+    const covered = await covering.seed("I03");
+    const recovered = await covering.seed("I03");
+    assert.equal(recovered.reused, true);
+    assert.equal(covered.reused, false);
+    assert.equal(seededRecords(covering).length, 1);
+  } finally {
+    blanket.cleanup();
+    covering.cleanup();
+  }
+});
+
+test("a missing increment is reseeded into a new folder and the new directory is recorded", async () => {
+  const r = await seedRepo([
+    ["I01", "none", "unsafe beside others"],
+    ["I02", "none", "Safe"],
+  ]);
+
+  try {
+    await r.mark("I01", "seeded");
+    const reseeded = await r.seed("I01", LATER);
+
+    assert.equal(reseeded.reused, false);
+    assert.equal(path.basename(reseeded.path), "20261208T1007Z-i01-work");
+    assert.deepEqual(
+      seededRecords(r).map((record) => record.data["sessionDir"]),
+      [
+        ".scratch/dispatch-skills/missing-i01",
+        ".scratch/dispatch-skills/20261208T1007Z-i01-work",
+      ]
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("a rerun after a crash between rename and record appends the seeded record once", async () => {
+  const r = await seedRepo();
+
+  try {
+    const ledger = path.join(r.design, "ledger.jsonl");
+    const before = fs.readFileSync(ledger);
+    const seeded = await r.seed("I01");
+    // The crash left the renamed session without its record in the design ledger.
+    fs.writeFileSync(ledger, before);
+    assert.equal(seededRecords(r).length, 0);
+
+    const recovered = await r.seed("I01");
+    assert.equal(recovered.reused, true);
+    assert.equal(recovered.path, seeded.path);
+    assert.equal(seededRecords(r).length, 1);
+    await r.seed("I01");
+    assert.equal(seededRecords(r).length, 1);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("an existing session that differs from the design refuses with session-mismatch", async () => {
+  const r = await seedRepo();
+
+  try {
+    const seeded = await r.seed("I01");
+    const ledger = path.join(seeded.path, "ledger.jsonl");
+    const original = fs.readFileSync(ledger, "utf-8");
+
+    fs.writeFileSync(ledger, original.replace("confirmed", "other quote"));
+    await assert.rejects(
+      r.seed("I01"),
+      (error) =>
+        toolFailure(error) &&
+        error.reason === "fault" &&
+        /session-mismatch/u.test(error.message)
+    );
+
+    fs.writeFileSync(ledger, "{torn");
+    await assert.rejects(
+      r.seed("I01"),
+      (error) => toolFailure(error) && /session-mismatch/u.test(error.message)
+    );
+    assert.equal(seededRecords(r).length, 1);
+  } finally {
+    r.cleanup();
+  }
+});
+
+// SECTION: session list
+
+const listRepo = () => {
+  const f = sessionFixture();
+
+  const root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), "list-"))
+  );
+
+  fs.mkdirSync(path.join(root, ".git"));
+  const sessionRoot = path.join(root, ".scratch", "dispatch-skills");
+
+  const create = async (id: string, now: Date, ledgerAt?: number) => {
+    const { path: dir } = initSession({
+      repositoryRoot: root,
+      sessionId: id,
+      sessionTitle: id,
+      now,
+    });
+
+    if (ledgerAt !== undefined) {
+      await appendRecord(
+        dir,
+        { kind: "note", key: "n", by: "tool", data: { text: id } },
+        { ...f.deps, clock: () => ledgerAt }
+      );
+    }
+
+    return dir;
+  };
+
+  const list = async (limit = 20) =>
+    await listSessions({ repositoryRoot: root, limit, deps: f.deps });
+
+  return { f, root, sessionRoot, create, list };
+};
+
+test("session list orders by the last ledger time then the manifest time and applies the limit", async () => {
+  const l = listRepo();
+
+  try {
+    assert.deepEqual(await l.list(), []);
+
+    const early = await l.create("early", new Date("2026-12-08T09:00:00Z"));
+
+    const noted = await l.create(
+      "noted",
+      new Date("2026-12-08T08:00:00Z"),
+      Date.parse("2026-12-08T11:00:00Z")
+    );
+
+    await l.create("late", new Date("2026-12-08T10:00:00Z"));
+    fs.mkdirSync(path.join(l.sessionRoot, ".seed-abc"));
+
+    const rows = await l.list();
+    assert.deepEqual(
+      rows.map((row) => row.folderName),
+      [path.basename(noted), "20261208T1000Z-late", path.basename(early)]
+    );
+    assert.deepEqual(rows[0], {
+      folderName: path.basename(noted),
+      objective: "noted",
+      lastUsedAt: "2026-12-08T11:00:00.000Z",
+      status: { next: "continue", reason: "plan-pending", action: "plan" },
+    });
+    const newest = await l.list(2);
+    assert.deepEqual(
+      newest.map((row) => row.folderName),
+      [path.basename(noted), "20261208T1000Z-late"]
+    );
+  } finally {
+    l.f.cleanup();
+    fs.rmSync(l.root, { recursive: true, force: true });
+  }
+});
+
+test("session list reports an unreadable ledger or manifest as a row and keeps listing", async () => {
+  const l = listRepo();
+
+  try {
+    const good = await l.create("good", new Date("2026-12-08T10:00:00Z"));
+
+    const badLedger = await l.create(
+      "bad-ledger",
+      new Date("2026-12-08T09:00:00Z")
+    );
+
+    const badManifest = await l.create(
+      "bad-manifest",
+      new Date("2026-12-08T08:00:00Z")
+    );
+
+    fs.writeFileSync(
+      path.join(badLedger, "ledger.jsonl"),
+      "not json\nnot json\n"
+    );
+    fs.writeFileSync(path.join(badManifest, "manifest.json"), "{");
+
+    const rows = await l.list();
+    assert.deepEqual(
+      rows.map((row) => [row.folderName, row.unreadable ?? false]),
+      [
+        [path.basename(good), false],
+        [path.basename(badLedger), true],
+        [path.basename(badManifest), true],
+      ]
+    );
+    assert.deepEqual(rows[1], {
+      ...defined(rows[1]),
+      objective: "bad-ledger",
+      lastUsedAt: "2026-12-08T09:00:00.000Z",
+      status: null,
+      unreadable: true,
+    });
+    assert.equal(typeof rows[1]?.error, "string");
+    assert.deepEqual(rows[2], {
+      folderName: path.basename(badManifest),
+      objective: null,
+      lastUsedAt: null,
+      status: null,
+      unreadable: true,
+      error: defined(rows[2]?.error),
+    });
+  } finally {
+    l.f.cleanup();
+    fs.rmSync(l.root, { recursive: true, force: true });
+  }
+});

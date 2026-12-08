@@ -83,6 +83,10 @@ export interface Manifest {
   location: Location;
   // canonical PlatformKey; absent before host declaration
   host?: string;
+  // verbatim `session init --objective`; absent in older manifests
+  objective?: string;
+  // the increment ID of a session that `session seed-increment` created
+  increment?: string;
 }
 
 // SECTION: Repository root
@@ -117,10 +121,10 @@ export const canonicalRepositoryRoot = (root: string) => {
 
 // SECTION: Naming grammar
 
-const safePathId = (value: string) =>
+export const safePathId = (value: string) =>
   SAFE_ID.test(value) ? value : sha256(value).slice(0, 12);
 
-const safeTitle = (value: string) => {
+export const safeTitle = (value: string) => {
   const title = value
     .normalize("NFKD")
     .toLowerCase()
@@ -181,10 +185,12 @@ const ensureDir = (dir: string) => {
   return fs.realpathSync(dir);
 };
 
-const workspaceSessionRoot = (repositoryRoot: string) =>
-  ensureDir(
-    path.join(fs.realpathSync(repositoryRoot), ".scratch", "dispatch-skills")
-  );
+/** The session root of a repository; it is not created. */
+export const sessionRootPath = (repositoryRoot: string) =>
+  path.join(fs.realpathSync(repositoryRoot), ".scratch", "dispatch-skills");
+
+export const workspaceSessionRoot = (repositoryRoot: string) =>
+  ensureDir(sessionRootPath(repositoryRoot));
 
 // Validates the identity fields only; the writer owns the rest of the shape.
 const isOwnManifest = (value: unknown, name: string): value is Manifest =>
@@ -290,6 +296,7 @@ interface InitOptions {
   repositoryRoot: string;
   sessionId: string;
   sessionTitle: string;
+  objective?: string;
   now: Date;
   waitMs?: number;
 }
@@ -315,7 +322,74 @@ export const initSession: (options: InitOptions) => SessionLocation = (
     return { path: fs.realpathSync(found), reused: true };
   }
 
-  const claim = path.join(root, `.claim-${safePathId(options.sessionId)}`);
+  return withSessionClaim(
+    root,
+    options.sessionId,
+    repo,
+    options.waitMs ?? CLAIM_WAIT_MS,
+    (raced) => {
+      if (raced !== undefined) {
+        return { path: fs.realpathSync(raced), reused: true };
+      }
+
+      const baseTitle = safeTitle(options.sessionTitle);
+      const baseName = folderName(options.now, baseTitle);
+
+      for (let n = 0; ; n += 1) {
+        const name = n === 0 ? baseName : `${baseName}-${n}`;
+        const dir = path.join(root, name);
+
+        try {
+          fs.mkdirSync(dir, { mode: 0o700 });
+        } catch (error) {
+          if (hasErrorCode(error, "EEXIST")) {
+            continue;
+          }
+
+          throw error;
+        }
+
+        const instant = options.now.toISOString();
+
+        try {
+          writeManifest(dir, {
+            schemaVersion: 1,
+            folderName: name,
+            sessionId: options.sessionId,
+            safeSessionId: safePathId(options.sessionId),
+            repositoryRoot: repo,
+            sessionTitle: baseTitle,
+            ...(options.objective !== undefined && {
+              objective: options.objective,
+            }),
+            createdAt: instant,
+            lastUsedAt: instant,
+            location: "workspace",
+          });
+        } catch (error) {
+          // A folder without a manifest would break later identity matching.
+          fs.rmSync(dir, { recursive: true, force: true });
+          throw error;
+        }
+
+        return { path: fs.realpathSync(dir), reused: false };
+      }
+    }
+  );
+};
+
+/**
+ * Runs `body` under the exclusive claim for `sessionId`, with the session another creator published before the claim
+ * was held; a creator that waited for a claim and found the session gets it without holding the claim.
+ */
+export const withSessionClaim = <T>(
+  root: string,
+  sessionId: string,
+  repo: string,
+  waitMs: number,
+  body: (existing: string | undefined) => T
+): T => {
+  const claim = path.join(root, `.claim-${safePathId(sessionId)}`);
 
   try {
     fs.mkdirSync(claim, { mode: 0o700 });
@@ -325,65 +399,15 @@ export const initSession: (options: InitOptions) => SessionLocation = (
     }
 
     // Another creator holds the claim: reuse its folder once published, or retry after it releases.
-    const appeared = waitForClaim(
-      root,
-      options.sessionId,
-      repo,
-      claim,
-      options.waitMs ?? CLAIM_WAIT_MS
-    );
+    const appeared = waitForClaim(root, sessionId, repo, claim, waitMs);
 
     return appeared === null
-      ? initSession(options)
-      : { path: appeared, reused: true };
+      ? withSessionClaim(root, sessionId, repo, waitMs, body)
+      : body(appeared);
   }
 
   try {
-    const raced = matchingSession(root, options.sessionId, repo);
-
-    if (raced !== undefined) {
-      return { path: fs.realpathSync(raced), reused: true };
-    }
-
-    const baseTitle = safeTitle(options.sessionTitle);
-    const baseName = folderName(options.now, baseTitle);
-
-    for (let n = 0; ; n += 1) {
-      const name = n === 0 ? baseName : `${baseName}-${n}`;
-      const dir = path.join(root, name);
-
-      try {
-        fs.mkdirSync(dir, { mode: 0o700 });
-      } catch (error) {
-        if (hasErrorCode(error, "EEXIST")) {
-          continue;
-        }
-
-        throw error;
-      }
-
-      const instant = options.now.toISOString();
-
-      try {
-        writeManifest(dir, {
-          schemaVersion: 1,
-          folderName: name,
-          sessionId: options.sessionId,
-          safeSessionId: safePathId(options.sessionId),
-          repositoryRoot: repo,
-          sessionTitle: baseTitle,
-          createdAt: instant,
-          lastUsedAt: instant,
-          location: "workspace",
-        });
-      } catch (error) {
-        // A folder without a manifest would break later identity matching.
-        fs.rmSync(dir, { recursive: true, force: true });
-        throw error;
-      }
-
-      return { path: fs.realpathSync(dir), reused: false };
-    }
+    return body(matchingSession(root, sessionId, repo));
   } finally {
     fs.rmSync(claim, { recursive: true, force: true });
   }

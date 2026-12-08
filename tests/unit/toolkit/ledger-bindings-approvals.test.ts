@@ -152,3 +152,58 @@ test("ledger bindings validate paths and gate stale approvals", async () => {
     f.cleanup();
   }
 });
+
+test("a plan-and-design bind keeps requiring an approval of all three artifacts", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    let n = 0;
+
+    const add = async (
+      kind: string,
+      data: JsonObject,
+      extra: JsonObject = {}
+    ) =>
+      await appendRecord(
+        f.session,
+        { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
+        f.deps
+      );
+
+    f.artifact("s.spec.md", "spec");
+    f.artifact("p.plan.md", "plan");
+    f.artifact("d.design.md", "design");
+
+    await add("bind", {
+      spec: "s.spec.md",
+      plan: "p.plan.md",
+      design: "d.design.md",
+    });
+
+    const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+    const user = { by: "user", quote: "yes" };
+
+    for (const omitted of ["spec", "plan", "design"] as const) {
+      const { [omitted]: _gone, ...rest } = hashes;
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(
+        add("approval", rest, user),
+        omitted === "spec"
+          ? { reason: "invalid-record" }
+          : { reason: "approval-stale" },
+        omitted
+      );
+    }
+
+    const approved = await add(
+      "approval",
+      { ...hashes, allIncrements: true },
+      user
+    );
+
+    assert.equal(approved.deduped, false);
+  } finally {
+    f.cleanup();
+  }
+});

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-04
+- **Updated**: 2026-12-08
 - **Audience**: Maintainers
 
 ## Context
@@ -25,11 +25,13 @@ The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-de
 
 Each design increment runs in its own parent-owned session via a child orchestrator on every supported host, inheriting the parent's model and effort through the host's reference file ([child orchestrators](../../skills/dispatch/references/providers.md#child-orchestrators)). There is no capability handshake: a child that cannot launch agents returns `blocked`, and the parent runs that increment itself. The parent retains the design session, user gates, every `by: "user"` record, and deviation rulings; the increment session lands its own caller commit.
 
+The parent derives each launch instead of assembling it. `session seed-increment` creates or reuses the increment session from the design session, and `brief orchestrator --increment <id> --parent-model-effort <text>` writes the child brief from the design ledger and `parseDesign`; the parent passes no brief values. The parent appends `increment` records for the launch, the landed commit and walkthrough, and a block. Ready increments run as parallel child orchestrators only when their `Parallel safety` fields allow it: `status show --resume` admits an increment beside the active ones, and both the seed and brief steps refuse `increment-unsafe` otherwise. `worktree deliver` serializes the caller commits ([ADR 0013](0013-toolkit-and-ledger.md)). A blocked increment waits for the user and never holds back an unrelated increment.
+
 ### Same-platform reasoning voices as native subagents
 
 Every review or delegate voice whose provider equals the session host runs as a native subagent (in primary targets and reserves) with no host-CLI fallback ([native slots](../../skills/dispatch/references/providers.md#native-slots)):
 
-- The first `review run` or `delegate run` call returns native slot descriptors (`slot`, `provider`, `promptPath`, `replyPath`, `attempt` `<slot>#<nonce>`, `cwd`, `launchAs`) without launching CLIs. After the orchestrator launches every native slot and retains its handle, an immediate rerun starts the CLI wave in parallel (`cliWave: "pending"`), and a final rerun consumes all replies once complete. Failed or `BLOCKED:` native attempts are reported via `--native-failed '<attempt>=<reason>'` and cascade to reserves, then `failed`.
+- The first `review run` or `delegate run` call returns native slot descriptors (`slot`, `provider`, `promptPath`, `replyPath`, `attempt` `<slot>#<nonce>`, `cwd`, `launchAs`) without launching CLIs. After the orchestrator launches every native slot and retains its handle, an immediate rerun starts the CLI wave in parallel (`cliWave: "pending"`) and settles each valid reply already on disk, and a final rerun serves the replies not yet on disk. Failed or `BLOCKED:` native attempts are reported via `--native-failed '<attempt>=<reason>'` and cascade to reserves, then `failed`.
 - Because native voices lack CLI sandboxes and rely on prompt write boundaries (`replyPath` only), rounds with a native voice snapshot and compare each review checkout before launch and after replies arrive, reporting any difference in `repositoryChanges` ([review coverage](../../skills/dispatch/references/review-coverage.md#repository-changes-from-native-voices)).
 
 ### Universal topic-based continuation

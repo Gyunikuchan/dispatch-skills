@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecord,
   appendRecords,
@@ -388,4 +389,104 @@ describe("verifier lanes: continuation merge in the claim table", () => {
       );
     });
   });
+});
+
+// SECTION: refused brief renders leave no lane directory
+
+describe("verifier lanes: a refused brief verifier writes nothing", () => {
+  const claims = [
+    { id: "A1", req: "REQ-1", claim: "first works" },
+    { id: "A2", req: "REQ-1", claim: "second works" },
+  ];
+
+  const cases = [
+    {
+      label: "lanes that share a resource",
+      specPath: "mission.spec.md",
+      resources: ["db", "db"],
+    },
+    {
+      label: "a spec that cannot be read",
+      specPath: "missing.spec.md",
+      resources: ["one", "two"],
+    },
+  ];
+
+  for (const { label, specPath, resources } of cases) {
+    test(`${label} leaves no lane directory, brief or record`, async () => {
+      const f = sessionFixture({ memory: true });
+
+      try {
+        f.artifact(
+          "mission.spec.md",
+          [
+            "# Spec",
+            "## At a Glance",
+            "- What: it works.",
+            "## Intent & Problem",
+            "- Users need it.",
+            "## Background",
+            "- Notes.",
+            "## Requirements",
+            "### REQ-1 — One",
+            "- Acceptance: it works.",
+            "## Non-goals",
+            "- None.",
+            "## Constraints",
+            "- None.",
+            "## Decisions",
+            "### DEC-1 — Choice",
+            "- Choice: yes.",
+            "## Discussion Record",
+            "- None.",
+            "## Open Questions",
+            "- None.",
+            "",
+          ].join("\n")
+        );
+
+        const assigned = [{ claims: ["A1"] }, { claims: ["A2"] }].map(
+          (entry, index) => ({ ...entry, resources: [resources[index]] })
+        );
+
+        put(f, "verification/1/assignment.json", { claims, lanes: assigned });
+        f.deps.orchestrator = { platform: "codex", model: null };
+
+        const exit = await main(
+          [
+            "brief",
+            "verifier",
+            "--json",
+            JSON.stringify({
+              checkoutPath: "checkout",
+              base: "base",
+              specPath,
+              cycle: "1",
+              focus: "Re-check the proof. No test edits.",
+              assignmentPath: "verification/1/assignment.json",
+            }),
+            "--session",
+            f.session,
+            "--host",
+            "codex",
+          ],
+          f.deps
+        );
+
+        assert.equal(exit, 1);
+
+        assert.deepEqual(
+          fs.readdirSync(path.join(f.session, "verification", "1")),
+          ["assignment.json"]
+        );
+        assert.equal(
+          fs.existsSync(path.join(f.session, ".state", "briefs")),
+          false
+        );
+        assert.equal(foldLedger(f.session).records.length, 0);
+      } finally {
+        f.cleanup();
+      }
+    });
+  }
 });

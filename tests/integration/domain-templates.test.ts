@@ -154,9 +154,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
           `\`governing.spec.md\` · sha256:${"a".repeat(64)}`
         )
         .replace("<low|med|high>", "low")
-        .replace("<count>", "1")
-        .replace(/\| I02 .*\n/u, "")
-        .replace(/Next Action: .*\n/u, "Next Action: complete\n");
+        .replace("<count>", "1");
       source = source
         .replace("REQ-<n>", "REQ-1")
         .split("\n")
@@ -186,7 +184,8 @@ test("templates: skeletons parse under layered lint", async (t) => {
         defined(parsed.design.details["I01"])["Outcome"],
         "Concrete behavior"
       );
-      assert.ok(!parsed.design.governedText.includes("## Execution Status"));
+      assert.ok(!template.includes("Execution Status"));
+      assert.ok(template.includes("### AD-<n> — <title>"));
       assert.ok(
         !parsed.design.governedText.includes("## Review Findings & Resolutions")
       );

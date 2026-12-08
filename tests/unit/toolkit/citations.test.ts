@@ -170,21 +170,18 @@ test("lintCitations validates governed line references", () => {
     )
   );
 
-  // Exact original 1-based line numbers after skipped ## Execution Status (with fenced ## headings) and ## Review Findings & Resolutions
+  // Exact original 1-based line numbers after a skipped ## Review Findings & Resolutions (with fenced ## headings)
   const designWithSkipped = [
     "# Design",
     "## At a Glance",
     "Valid `src/app.ts:1`.",
-    "## Execution Status",
+    "## Approach",
     "```markdown",
     "## Example",
     "## main...origin/main",
-    "Stale fenced ref inside status: `src/status-fenced.ts:10`.",
+    "Fenced ref is not a heading: `src/fenced-example.ts:10`.",
     "```",
-    "Stale inside status `src/status-only.ts:10`.",
-    "More status `LICENSE:9999`.",
-    "## Approach",
-    "> [!NOTE] Broken in visible blockquote: `src/broken-after-status.ts:4`.",
+    "> [!NOTE] Broken in visible blockquote: `src/broken-after-example.ts:4`.",
     "## Review Findings & Resolutions",
     "```md",
     "## Resolution Example",
@@ -207,16 +204,16 @@ test("lintCitations validates governed line references", () => {
   assert.deepEqual(
     designDefects.map((d) => ({ line: d.line, code: d.code })),
     [
-      { line: 13, code: "broken-citation" },
-      { line: 24, code: "broken-citation" },
+      { line: 10, code: "broken-citation" },
+      { line: 21, code: "broken-citation" },
     ]
   );
 
-  // Plan keeps ## Execution Status governed (not excluded) and skips ## Review Findings & Resolutions
+  // Plan skips ## Review Findings & Resolutions and lints every other section
   const planWithSkipped = [
     "# Plan",
-    "## Execution Status",
-    "Broken status in plan: `src/broken-status.ts:1`.",
+    "## Background",
+    "Broken background in plan: `src/broken-background.ts:1`.",
     "## Review Findings & Resolutions",
     "Ignored resolution `src/old.ts:99`.",
     "## Proposed Changes",

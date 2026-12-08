@@ -7,6 +7,11 @@ import path from "node:path";
 
 import { parseJson, sortedJson } from "./integrity.ts";
 import type { JsonObject } from "./integrity.ts";
+import {
+  normalizePlatform,
+  PLATFORMS,
+  SANDBOX_PLATFORMS,
+} from "./platform-registry.ts";
 
 /** Whether the next significant character (skipping whitespace and comments) closes a container. */
 const closesNext = (text: string, from: number) => {
@@ -60,20 +65,6 @@ const TABLES = [
 
 const PHASES = ["plan-review", "code-review"];
 const KNOBS = ["targets", "rounds"];
-const KNOWN = ["claude", "agy", "copilot", "opencode", "codex"];
-const SANDBOXED = new Set(["claude", "copilot", "opencode", "codex"]);
-
-interface PlatformAliases {
-  readonly [alias: string]: string | undefined;
-}
-
-const ALIASES: PlatformAliases = {
-  antigravity: "agy",
-  claudecode: "claude",
-  "claude-code": "claude",
-  "github-copilot": "copilot",
-  "openai-codex": "codex",
-};
 
 type DispatchConfig = JsonObject;
 
@@ -203,13 +194,49 @@ export const loadConfig = (skillRoot: string, read: ReadFile = readReal) => {
   );
 };
 
+export type CandidateConfig =
+  | ({ ok: true } & LoadedConfig)
+  | { ok: false; candidateSeen: boolean; message: string };
+
+/**
+ * `loadConfig` that reports a fault instead of throwing, plus whether any candidate file existed:
+ * no file at all means "no config", a fault after one existed means "bad config".
+ */
+export const loadCandidateConfig = (
+  skillRoot: string,
+  read: ReadFile = readReal
+): CandidateConfig => {
+  let candidateSeen = false;
+
+  const tracked: ReadFile = (file) => {
+    try {
+      const text = read(file);
+      candidateSeen ||= text !== null;
+
+      return text;
+    } catch (error) {
+      candidateSeen = true;
+      throw error;
+    }
+  };
+
+  try {
+    return { ok: true, ...loadConfig(skillRoot, tracked) };
+  } catch (error) {
+    return {
+      ok: false,
+      candidateSeen,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
 // SECTION: Validation
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
-const canonical = (key: string) =>
-  ALIASES[key.toLowerCase()] ?? key.toLowerCase();
+const canonical = (key: string) => normalizePlatform(key.toLowerCase());
 
 const nonNegativeInt = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -345,7 +372,7 @@ const checkReadPlatform = (
   platform: string,
   problems: string[]
 ) => {
-  const sandboxed = SANDBOXED.has(platform);
+  const sandboxed = SANDBOX_PLATFORMS.has(platform);
 
   const valid = sandboxed
     ? "sandbox, nativeSubagentsOnly, targets"
@@ -408,6 +435,8 @@ const checkReadPlatform = (
   }
 };
 
+const isPlatformId = (value: string) => PLATFORMS.some((id) => id === value);
+
 const checkPlatformTable = (
   table: string,
   value: unknown,
@@ -434,9 +463,9 @@ const checkPlatformTable = (
 
     const platform = canonical(key);
 
-    if (!KNOWN.includes(platform)) {
+    if (!isPlatformId(platform)) {
       problems.push(
-        `${table}: unknown platform "${key}" (expected ${KNOWN.join(", ")}).`
+        `${table}: unknown platform "${key}" (expected ${PLATFORMS.join(", ")}).`
       );
       continue;
     }

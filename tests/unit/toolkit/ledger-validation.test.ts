@@ -8,8 +8,13 @@ import {
   appendRecords,
   foldLedger,
   parseRepositoryNoteKey,
+  stampRecords,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  defaultKey,
+  validateRecord,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "./helpers/json.ts";
 import { isError, narrow, toolFailure } from "./helpers/json.ts";
@@ -23,7 +28,7 @@ const record = (kind: string, data: JsonObject) => ({
   quote: "Approved",
 });
 
-test("design-stage bindings require a spec and a plan or design while approval requires a plan", () => {
+test("bindings and approvals both require a spec and a plan or design", () => {
   const hash = `sha256:${"a".repeat(64)}`;
 
   for (const data of [
@@ -39,8 +44,316 @@ test("design-stage bindings require a spec and a plan or design while approval r
     });
   }
 
+  for (const data of [
+    { spec: hash, design: hash },
+    { spec: hash, plan: hash },
+    { spec: hash, plan: hash, design: hash },
+    { spec: hash, design: hash, allIncrements: true },
+    { spec: hash, design: hash, allIncrements: false },
+    { spec: hash, plan: hash, allIncrements: true },
+  ]) {
+    assert.doesNotThrow(() => validateRecord(record("approval", data)));
+  }
+
+  for (const data of [
+    { spec: hash },
+    { spec: hash, allIncrements: true },
+    { plan: hash, design: hash },
+    { spec: hash, design: hash, allIncrements: "yes" },
+    { spec: hash, design: hash, extra: true },
+  ]) {
+    assert.throws(() => validateRecord(record("approval", data)), {
+      reason: "invalid-record",
+    });
+  }
+});
+
+const SEEDED_DIR = ".scratch/dispatch-skills/20261207T1822Z-design-i01-x";
+const INCREMENT_COMMIT = "c".repeat(40);
+
+const keyPart = (value: unknown) => (typeof value === "string" ? value : "?");
+
+// The tool seeds keyless; an orchestrator keys every other phase by its attempt.
+const incrementRecord = (data: RecordInput["data"], attempt = 1) =>
+  data["phase"] === "seeded"
+    ? { kind: "increment", by: "tool", data }
+    : {
+        kind: "increment",
+        by: "orchestrator",
+        key: `increment:${keyPart(data["increment"])}:${keyPart(data["phase"])}:${attempt}`,
+        data,
+      };
+
+const INCREMENT_PHASES = {
+  seeded: { phase: "seeded", increment: "I01", sessionDir: SEEDED_DIR },
+  launched: { phase: "launched", increment: "I02", sessionDir: SEEDED_DIR },
+  completed: {
+    phase: "completed",
+    increment: "I10",
+    sessionDir: SEEDED_DIR,
+    commit: INCREMENT_COMMIT,
+    walkthrough: `${SEEDED_DIR}/x.walkthrough.md`,
+  },
+  blocked: {
+    phase: "blocked",
+    increment: "I100",
+    sessionDir: SEEDED_DIR,
+    reason: "needs a user decision",
+  },
+};
+
+type IncrementPhase = keyof typeof INCREMENT_PHASES;
+
+test("each increment phase accepts exactly its fields and refuses a missing one", () => {
+  for (const [phase, data] of Object.entries(INCREMENT_PHASES)) {
+    assert.doesNotThrow(
+      () => validateRecord(incrementRecord(data)),
+      `${phase} accepts its fields`
+    );
+
+    for (const field of Object.keys(data).filter((name) => name !== "phase")) {
+      const without = Object.fromEntries(
+        Object.entries(data).filter(([name]) => name !== field)
+      );
+
+      assert.throws(
+        () => validateRecord(incrementRecord(without)),
+        { reason: "invalid-record" },
+        `${phase} refuses a missing ${field}`
+      );
+    }
+
+    assert.throws(
+      () => validateRecord(incrementRecord({ ...data, extra: "x" })),
+      { reason: "invalid-record" },
+      `${phase} refuses an unknown field`
+    );
+  }
+
   assert.throws(
-    () => validateRecord(record("approval", { spec: hash, design: hash })),
+    () =>
+      validateRecord(
+        incrementRecord({
+          ...INCREMENT_PHASES.launched,
+          commit: INCREMENT_COMMIT,
+        })
+      ),
+    { reason: "invalid-record" }
+  );
+  assert.throws(
+    () =>
+      validateRecord(incrementRecord({ phase: "retired", increment: "I01" })),
+    { reason: "invalid-record" }
+  );
+});
+
+test("an orchestrator or user increment record needs a key of its increment, phase and attempt", () => {
+  const { launched } = INCREMENT_PHASES;
+  const { key: _key, ...keyless } = incrementRecord(launched);
+
+  assert.throws(() => validateRecord(keyless), { reason: "missing-key" });
+
+  assert.throws(() => validateRecord({ ...keyless, by: "user", quote: "ok" }), {
+    reason: "missing-key",
+  });
+
+  for (const key of [
+    "binding",
+    "increment:I02:launched",
+    "increment:I02:launched:0",
+    "increment:I02:launched:01",
+    "increment:I2:launched:1",
+    "increment:I02:retired:1",
+    "increment:I02:launched:1:x",
+    "x:increment:I02:launched:1",
+    // Well-formed but naming another phase or increment than the record's own.
+    "increment:I02:blocked:12",
+    "increment:I03:launched:1",
+    "increment:I02:seeded:1",
+  ]) {
+    assert.throws(
+      () => validateRecord({ ...keyless, key }),
+      { reason: "invalid-record" },
+      key
+    );
+  }
+
+  for (const key of ["increment:I02:launched:1", "increment:I02:launched:12"]) {
+    assert.doesNotThrow(() => validateRecord({ ...keyless, key }), key);
+  }
+
+  // The tool-authored seeded append carries no key.
+  assert.doesNotThrow(() =>
+    validateRecord({
+      kind: "increment",
+      by: "tool",
+      data: INCREMENT_PHASES.seeded,
+    })
+  );
+});
+
+test("a relaunch after blocked appends a new record under its next attempt", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { launched } = INCREMENT_PHASES;
+
+    const blocked = {
+      ...INCREMENT_PHASES.blocked,
+      increment: launched.increment,
+    };
+
+    const first = await appendRecords(
+      f.session,
+      incrementRecord(launched, 1),
+      f.deps
+    );
+
+    await appendRecords(f.session, incrementRecord(blocked, 1), f.deps);
+
+    const again = await appendRecords(
+      f.session,
+      incrementRecord(launched, 2),
+      f.deps
+    );
+
+    assert.equal(first.deduped, false);
+    assert.equal(again.deduped, false);
+    assert.equal(again.seq, 3);
+
+    const repeat = await appendRecords(
+      f.session,
+      incrementRecord(launched, 2),
+      f.deps
+    );
+
+    assert.equal(repeat.deduped, true, "the same attempt is the same record");
+    assert.deepEqual(
+      foldLedger(f.session).records.map((row) => row.key),
+      [
+        "increment:I02:launched:1",
+        "increment:I02:blocked:1",
+        "increment:I02:launched:2",
+      ]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("increment records refuse a malformed id, path, commit or reason", () => {
+  const malformed: [string, IncrementPhase, JsonObject][] = [
+    ["I1", "launched", { increment: "I1" }],
+    ["i01", "launched", { increment: "i01" }],
+    ["I01a", "launched", { increment: "I01a" }],
+    ["a numeric id", "launched", { increment: 1 }],
+    ["an empty session dir", "launched", { sessionDir: "" }],
+    ["an absolute session dir", "launched", { sessionDir: "/tmp/session" }],
+    ["a drive session dir", "launched", { sessionDir: "C:/tmp/session" }],
+    [
+      "a backslash session dir",
+      "launched",
+      { sessionDir: ".scratch\\session" },
+    ],
+    [
+      "an escaping session dir",
+      "launched",
+      { sessionDir: ".scratch/../../session" },
+    ],
+    [
+      "an unnormalized session dir",
+      "launched",
+      { sessionDir: ".scratch//session" },
+    ],
+    ["a short commit", "completed", { commit: "abc123" }],
+    [
+      "an absolute walkthrough",
+      "completed",
+      { walkthrough: "/tmp/x.walkthrough.md" },
+    ],
+    [
+      "an escaping walkthrough",
+      "completed",
+      { walkthrough: "../x.walkthrough.md" },
+    ],
+    ["a blank reason", "blocked", { reason: "  " }],
+  ];
+
+  for (const [label, phase, override] of malformed) {
+    assert.throws(
+      () =>
+        validateRecord(
+          incrementRecord({ ...INCREMENT_PHASES[phase], ...override })
+        ),
+      { reason: "invalid-record" },
+      label
+    );
+  }
+});
+
+test("stamped records carry consecutive seqs, a shared batch end and fold back from the ledger", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const at = "2026-12-08T00:00:00.000Z";
+
+    const inputs: RecordInput[] = [
+      { kind: "note", by: "tool", key: "n1", data: { text: "one" } },
+      { kind: "note", by: "tool", key: "n2", data: { text: "two" } },
+      incrementRecord(INCREMENT_PHASES.seeded),
+    ];
+
+    const stamped = stampRecords(inputs, 1, at);
+
+    assert.deepEqual(
+      stamped.map(({ seq, at: stampedAt, batchEndSeq }) => ({
+        seq,
+        stampedAt,
+        batchEndSeq,
+      })),
+      [1, 2, 3].map((seq) => ({ seq, stampedAt: at, batchEndSeq: 3 }))
+    );
+    assert.equal(stamped[0]?.key, "n1");
+    assert.equal(stamped[1]?.key, "n2");
+    assert.equal(stamped[2]?.key, defaultKey(defined(inputs[2])));
+    assert.equal(stampRecords(inputs.slice(0, 1), 7, at)[0]?.seq, 7);
+    assert.equal(
+      stampRecords(inputs.slice(0, 1), 7, at)[0]?.batchEndSeq,
+      undefined
+    );
+
+    fs.writeFileSync(
+      path.join(f.session, "ledger.jsonl"),
+      stamped.map((row) => `${JSON.stringify(row)}\n`).join("")
+    );
+
+    const fold = foldLedger(f.session);
+
+    assert.deepEqual(
+      fold.records.map((row) => [row.seq, row.kind]),
+      [
+        [1, "note"],
+        [2, "note"],
+        [3, "increment"],
+      ]
+    );
+    assert.equal(fold.lastSeq, 3);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("stamping validates every record before it assigns a seq", () => {
+  assert.throws(
+    () =>
+      stampRecords(
+        [
+          { kind: "note", by: "tool", key: "n1", data: { text: "ok" } },
+          incrementRecord({ phase: "seeded", increment: "I1" }),
+        ],
+        1,
+        "2026-12-08T00:00:00.000Z"
+      ),
     { reason: "invalid-record" }
   );
 });

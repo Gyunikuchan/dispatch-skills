@@ -1,7 +1,5 @@
-import fs from "node:fs";
-
-import { loadConfig, validateConfig } from "../lib/config.ts";
-import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { loadCandidateConfig, validateConfig } from "../lib/config.ts";
+import type { loadConfig } from "../lib/config.ts";
 import { normalizePlatform, resolveUtility } from "../policy/roster.ts";
 import { isUtilityTable } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -39,37 +37,14 @@ export const readHostConfig = (
     return { config: null, warnings: [] };
   }
 
-  // NOTE: mirrors the candidate-seen read of `readDiagnosticsConfig`, which lives outside this task's paths; a read or parse fault after a candidate was seen is a refusal, not a missing config.
-  let candidateSeen = false;
+  const loaded = loadCandidateConfig(skillRoot);
 
-  const read = (file: string) => {
-    try {
-      const contents = fs.readFileSync(file, "utf-8");
-      candidateSeen = true;
-
-      return contents;
-    } catch (error) {
-      if (nodeErrorCode(error) === "ENOENT") {
-        return null;
-      }
-
-      candidateSeen = true;
-      throw error;
-    }
-  };
-
-  let loaded: ReturnType<typeof loadConfig>;
-
-  try {
-    loaded = loadConfig(skillRoot, read);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-
-    if (candidateSeen) {
-      throw new ToolError(2, "config-invalid", message);
+  if (!loaded.ok) {
+    if (loaded.candidateSeen) {
+      throw new ToolError(2, "config-invalid", loaded.message);
     }
 
-    return { config: null, warnings: [message] };
+    return { config: null, warnings: [loaded.message] };
   }
 
   const problems = validateConfig(loaded.config);

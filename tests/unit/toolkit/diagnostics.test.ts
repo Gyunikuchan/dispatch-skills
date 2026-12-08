@@ -31,10 +31,19 @@ import {
   finalizeRound,
   roundCause,
 } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  currentHashes,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-storage.ts";
+import {
+  BRIEF_GOLDEN_INPUTS,
+  goldenDesignRecords,
+  goldenIncrementFolder,
+  incrementDesignSource,
+} from "../../fixtures/brief-golden-inputs.ts";
 import { defined } from "../../helpers/guards.ts";
 import { memoryFs } from "../lib/usage/helpers/memory-fs.ts";
 import { listOf, narrow, optional, text, withFields } from "./helpers/json.ts";
@@ -5909,16 +5918,59 @@ const launchesOfSession = (session: string): LaunchEntry[] => {
     );
 };
 
-const orchestratorValues = {
-  controllerPaths: "`skills/dispatch` (fixed controller paths)",
-  designSession: "`docs/design-session` with `design.md`",
-  specPath: "`docs/design-session/spec.md`",
-  incrementSession: "`docs/increment-session` (increment `one`)",
-  level: "medium",
-  parentModelEffort: "claude-sonnet, high",
-  priorWalkthroughs: "none",
-  launchAuthority: "native subagents, inherited from the parent",
-  incrementFacts: ["Scope: brief actions"],
+const { orchestrator } = BRIEF_GOLDEN_INPUTS;
+
+/** `brief orchestrator` flags for one increment of the fixture design session. */
+const orchestratorFlags = [
+  "brief",
+  "orchestrator",
+  "--increment",
+  orchestrator.increment,
+  "--parent-model-effort",
+  orchestrator.parentModelEffort,
+];
+
+/** Seeds the design session that `brief orchestrator --increment` reads: the bound spec and design, a current approval and one seeded increment. */
+const seedDesignSession = (f: ReturnType<typeof sessionFixture>) => {
+  const spec = f.artifact(
+    BRIEF_GOLDEN_INPUTS.specFile,
+    BRIEF_GOLDEN_INPUTS.spec
+  );
+
+  f.artifact(orchestrator.designFile, incrementDesignSource(orchestrator.rows));
+  fs.mkdirSync(path.dirname(path.join(f.root, orchestrator.walkthroughFile)), {
+    recursive: true,
+  });
+  fs.writeFileSync(path.join(f.root, orchestrator.walkthroughFile), "done\n");
+
+  for (const [id] of orchestrator.rows) {
+    fs.mkdirSync(path.join(f.root, goldenIncrementFolder(id)), {
+      recursive: true,
+    });
+  }
+
+  const hashes = currentHashes(f.root, {
+    spec: path.basename(spec),
+    design: orchestrator.designFile,
+  });
+
+  fs.writeFileSync(
+    path.join(f.session, "ledger.jsonl"),
+    `${goldenDesignRecords({
+      spec: hashes.spec ?? "",
+      design: hashes.design ?? "",
+    })
+      .map((entry, index) =>
+        JSON.stringify({
+          seq: index + 1,
+          at: BRIEF_GOLDEN_INPUTS.at,
+          key: `record-${index + 1}`,
+          by: "orchestrator",
+          ...entry,
+        })
+      )
+      .join("\n")}\n`
+  );
 };
 
 // NOTE: a worker render on a detected host refuses an invalid config, so a hosted fixture config carries the required reasoning table.
@@ -5954,8 +6006,7 @@ test("launch record: brief explorer and brief orchestrator each record the brief
   try {
     const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
     const deps = { ...f.deps, skillRoot: skill };
-    const values = path.join(f.session, "orchestrator-values.json");
-    fs.writeFileSync(values, JSON.stringify(orchestratorValues));
+    seedDesignSession(f);
 
     const explorerExit = await main(
       [
@@ -5974,15 +6025,7 @@ test("launch record: brief explorer and brief orchestrator each record the brief
     assert.equal(explorerExit, 0, f.lines.join(" | "));
 
     const orchestratorExit = await main(
-      [
-        "brief",
-        "orchestrator",
-        values,
-        "--session",
-        f.session,
-        "--host",
-        "codex",
-      ],
+      [...orchestratorFlags, "--session", f.session, "--host", "codex"],
       deps
     );
 
@@ -6046,16 +6089,14 @@ test("launch record: a failed brief orchestrator and a disabled capture write no
 
   try {
     const skill = skillWithConfig(f.root, f.deps.skillRoot, true);
-    const { level: _omitted, ...missingLevel } = orchestratorValues;
-    const values = path.join(f.session, "orchestrator-values.json");
-    fs.writeFileSync(values, JSON.stringify(missingLevel));
 
+    seedDesignSession(f);
+
+    // The seeded increment is complete but for one required flag, so the render refuses before it writes a brief.
     assert.notEqual(
       await main(
         [
-          "brief",
-          "orchestrator",
-          values,
+          ...orchestratorFlags.slice(0, 4),
           "--session",
           f.session,
           "--host",

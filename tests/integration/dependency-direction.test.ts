@@ -30,6 +30,13 @@ export const ALLOWED: LayerRules = {
 };
 
 const PURE = new Set<Layer>(["policy"]);
+
+// The one lib module `policy` may import; it must itself stay pure.
+const POLICY_SHARED = `${SCRIPTS}lib/platform-registry.ts`;
+
+const isPure = (layer: Layer, file: string) =>
+  PURE.has(layer) || file === POLICY_SHARED;
+
 const IMPURE_MODULES = ["fs", "child_process", "os"];
 
 const IMPURE_TOKENS: readonly [RegExp, string][] = [
@@ -138,7 +145,7 @@ export const checkDependencies = (files: FileTable) => {
 
     for (const { specifier, typeOnly } of extractImports(text)) {
       if (
-        PURE.has(layer) &&
+        isPure(layer, file) &&
         IMPURE_MODULES.some(
           (name) => specifier === name || specifier === `node:${name}`
         )
@@ -187,6 +194,10 @@ export const checkDependencies = (files: FileTable) => {
         continue;
       }
 
+      if (layer === "policy" && target === POLICY_SHARED) {
+        continue;
+      }
+
       if (!ALLOWED[layer].includes(targetLayer)) {
         errors.push(
           `dependency rule: ${file} (${layer}) imports ${specifier} (${targetLayer}); ${layer} may import only ${ALLOWED[layer].join(", ") || "nothing"}, so invert the dependency or move the code`
@@ -194,7 +205,7 @@ export const checkDependencies = (files: FileTable) => {
       }
     }
 
-    if (PURE.has(layer)) {
+    if (isPure(layer, file)) {
       for (const [pattern, token] of IMPURE_TOKENS) {
         if (
           pattern.test(text) &&
@@ -365,6 +376,49 @@ describe("toolkit import boundary", () => {
       );
     }
   });
+});
+
+test("policy may import only the platform registry from lib, and that registry stays pure", () => {
+  assert.deepEqual(
+    checkDependencies([
+      file(
+        `${SCRIPTS}policy/roster.ts`,
+        `${IMPORT} { normalizePlatform } from "../lib/platform-registry.ts";`
+      ),
+    ]),
+    []
+  );
+
+  for (const specifier of ["../lib/config.ts", "../lib/platform.ts"]) {
+    const errors = checkDependencies([
+      file(
+        `${SCRIPTS}policy/roster.ts`,
+        `${IMPORT} { X } from ${JSON.stringify(specifier)};`
+      ),
+    ]);
+
+    assert.equal(errors.length, 1, specifier);
+    assert.match(defined(errors[0]), /\(policy\) imports .*\(lib\)/u);
+  }
+
+  const registryErrors = checkDependencies([
+    file(
+      POLICY_SHARED,
+      `${IMPORT} fs from "node:fs";`,
+      "const t = new Date();"
+    ),
+  ]);
+
+  assert.equal(registryErrors.length, 2);
+  assert.match(defined(registryErrors[0]), /^purity rule: .*node:fs/u);
+  assert.match(defined(registryErrors[1]), /^purity rule: .*uses Date/u);
+
+  assert.deepEqual(
+    checkDependencies([
+      file(`${SCRIPTS}lib/config.ts`, `${IMPORT} fs from "node:fs";`),
+    ]),
+    []
+  );
 });
 
 test("purity checks reject direct, computed, and captured performance identifiers", () => {

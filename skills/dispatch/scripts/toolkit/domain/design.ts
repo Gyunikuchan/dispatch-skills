@@ -6,7 +6,6 @@ import {
   SPEC_PIN_VALUE,
   boxValues,
   documentTitle,
-  EXECUTION_STATUS_HEADING,
   findPlaceholders,
   hasBehaviour,
   isFillerNote,
@@ -23,13 +22,7 @@ import {
   withoutSections,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import type {
-  DesignIncrement,
-  ExecutionStatusRow,
-  IncrementState,
-  LintDefect,
-  ParsedDesign,
-} from "./types.ts";
+import type { DesignIncrement, LintDefect, ParsedDesign } from "./types.ts";
 
 // NOTE: only these presentation notices stay warnings; every other design code blocks, so a new code fails closed.
 const NOTICE_CODES: ReadonlySet<LintDefect["code"]> = new Set([
@@ -38,7 +31,6 @@ const NOTICE_CODES: ReadonlySet<LintDefect["code"]> = new Set([
   "leftover-placeholder",
   "long-paragraph",
   "filler-note",
-  "execution-status",
 ]);
 
 const severityOf = (code: LintDefect["code"]) =>
@@ -65,10 +57,9 @@ const REQUIRED_SECTIONS = [
   "Final Integration",
 ];
 
-/** Design section order after the title and summary box: status and intent before architecture and increment detail. */
+/** Design section order after the title and summary box: intent before architecture and increment detail. */
 const DESIGN_SECTION_ORDER = [
   "## At a Glance",
-  EXECUTION_STATUS_HEADING,
   ...REQUIRED_SECTIONS.flatMap((heading) =>
     heading === "At a Glance" ? [] : [`## ${heading}`]
   ),
@@ -85,20 +76,6 @@ const INCREMENT_FIELDS = [
   "Rollback boundary",
   "Parallel safety",
 ];
-
-// Keyed by the author's status word, so any string may be looked up.
-interface StateAliases {
-  readonly [word: string]: IncrementState | undefined;
-}
-
-const STATES: StateAliases = {
-  complete: "complete",
-  completed: "complete",
-  active: "active",
-  ready: "ready",
-  blocked: "blocked",
-  invalidated: "invalidated",
-};
 
 const splitColumns = (line: string) =>
   line
@@ -358,83 +335,6 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
   return blocks;
 };
 
-const parseExecutionStatus = (
-  lines: readonly StructuralLine[],
-  ids: ReadonlySet<string>,
-  out: LintDefect[]
-) => {
-  const body = sectionBody(lines, EXECUTION_STATUS_HEADING);
-
-  if (!body) {
-    return null;
-  }
-
-  const rows: ExecutionStatusRow[] = [];
-  let nextAction: string | null = null;
-
-  for (const { text, line } of body) {
-    const action = /^Next Action:\s*(?<cap1>.+)$/u.exec(text.trim())?.[1];
-
-    if (action !== undefined) {
-      nextAction = action.trim();
-      continue;
-    }
-
-    if (!/^\|\s*I\d{2}\s*\|/u.test(text)) {
-      continue;
-    }
-
-    const [id = "", rawState = "", next = ""] = splitColumns(text);
-    const state = STATES[rawState.toLowerCase()];
-
-    if (!state) {
-      out.push(
-        lint(
-          "execution-status",
-          line,
-          `Execution Status ${id} has unknown state "${rawState}"; use complete, active, ready, blocked, or invalidated.`
-        )
-      );
-      continue;
-    }
-
-    if (!ids.has(id)) {
-      out.push(
-        lint(
-          "execution-status",
-          line,
-          `Execution Status names ${id}, which the graph does not define.`
-        )
-      );
-    }
-
-    if (rows.some((row) => row.id === id)) {
-      out.push(
-        lint(
-          "execution-status",
-          line,
-          `Execution Status lists ${id} more than once.`
-        )
-      );
-    }
-
-    rows.push({ id, state, nextAction: next });
-  }
-
-  // NOTE: full graph coverage is not required: the status section lists only active and ready increments.
-  if (nextAction === null || nextAction === "") {
-    out.push(
-      lint(
-        "execution-status",
-        body[0]?.line ?? null,
-        "Execution Status requires a non-empty Next Action: line."
-      )
-    );
-  }
-
-  return { rows, nextAction };
-};
-
 // SECTION: Public API
 
 /** Field shapes of a stored design; `asParsedDesign` checks graph consistency. */
@@ -542,7 +442,7 @@ export const asParsedDesign = (design: unknown) => {
 };
 
 export const governedDesignText = (source: string) =>
-  withoutSections(source, [EXECUTION_STATUS_HEADING, RESOLUTION_HEADING]);
+  withoutSections(source, [RESOLUTION_HEADING]);
 
 export const detailField = (
   details: Record<string, string> | undefined,
@@ -766,12 +666,6 @@ export const parseDesign = (
 
   defects.push(...graph.defects);
 
-  const executionStatus = parseExecutionStatus(
-    lines,
-    new Set(graph.increments.map((row) => row.id)),
-    defects
-  );
-
   // NOTE: helpers stamp their own table severity; classify by code so the partition stays total.
   const classified = defects.map((item) => ({
     ...item,
@@ -799,7 +693,6 @@ export const parseDesign = (
       box: boxValues(source),
       increments: designIncrements,
       details,
-      executionStatus,
       governedText: governedDesignText(source),
     },
   };
@@ -860,7 +753,7 @@ const approachBullets = (governedText: string) => {
   return bullets;
 };
 
-const namesIncrement = (refs: string, id: string) => {
+export const namesIncrement = (refs: string, id: string) => {
   const target = Number(id.slice(1));
 
   for (const match of refs

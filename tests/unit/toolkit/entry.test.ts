@@ -26,11 +26,18 @@ import {
   renderCallTable,
   stripGeneratedMarkers,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import {
+  appendRecord,
+  currentHashes,
+  foldLedger,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { KINDS } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import {
   flag,
   jsonObject,
+  listOf,
   narrow,
   optional,
   parseJson,
@@ -1430,6 +1437,255 @@ test("session refusals name the section to read", async () => {
       0
     );
     assert.equal("help" in f.output(), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const sessionListCheck = withFields({
+  ok: flag,
+  sessions: listOf(
+    withFields({
+      folderName: text,
+      objective: optional(text),
+      host: optional(text),
+      status: optional(withFields({ reason: text })),
+    })
+  ),
+});
+
+test("session init stores the objective, session list reports it and a bad limit is a usage refusal", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const run = async (args: string[], exit = 0) => {
+    f.lines.length = 0;
+    assert.equal(await entryMain(["session", ...args], deps), exit);
+
+    return f.output();
+  };
+
+  try {
+    const init = await run([
+      "init",
+      "--objective",
+      "Ship the importer",
+      "--session-id",
+      "design-1",
+      "--host",
+      "claude",
+    ]);
+
+    assert.equal(
+      readManifest(defined(init.path)).objective,
+      "Ship the importer"
+    );
+
+    f.lines.length = 0;
+    assert.equal(await entryMain(["session", "list", "--limit", "1"], deps), 0);
+
+    const listed = parseJson(defined(f.lines[0]), sessionListCheck);
+    assert.equal(listed.ok, true);
+    assert.deepEqual(
+      listed.sessions.map((row) => [
+        row.objective,
+        row.host,
+        row.status?.reason,
+      ]),
+      [["Ship the importer", "claude", "plan-pending"]]
+    );
+
+    const refused = await run(["list", "--limit", "0"], 1);
+    assert.equal(refused.reason, "usage");
+  } finally {
+    f.cleanup();
+  }
+});
+
+const seed = (design: string) => [
+  "seed-increment",
+  "--design-session",
+  design,
+  "--increment",
+  "I01",
+  "--host",
+  "claude",
+];
+
+test("session seed-increment names its refusal reason through the entry", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
+  fs.writeFileSync(path.join(f.root, "work.design.md"), "design");
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const run = async (args: string[], exit: number) => {
+    f.lines.length = 0;
+    assert.equal(await entryMain(["session", ...args], deps), exit);
+
+    return f.output();
+  };
+
+  try {
+    const init = await run(
+      [
+        "init",
+        "--objective",
+        "Design",
+        "--session-id",
+        "d",
+        "--host",
+        "claude",
+      ],
+      0
+    );
+
+    const design = defined(init.path);
+
+    const append = async (record: Parameters<typeof appendRecord>[1]) =>
+      await appendRecord(design, record, f.deps);
+
+    const early = await run(seed(design), 1);
+    assert.equal(early.reason, "usage");
+
+    await append({
+      kind: "bind",
+      key: "bind",
+      by: "tool",
+      data: { spec: "mission.spec.md", design: "work.design.md" },
+    });
+    await append({
+      kind: "level",
+      key: "level",
+      by: "orchestrator",
+      data: { level: "medium" },
+    });
+    await append({
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "confirmed",
+      data: {
+        spec: defined(
+          currentHashes(f.root, latest(foldLedger(design), "bind")).spec
+        ),
+      },
+    });
+
+    const refused = await run(seed(design), 1);
+    assert.equal(refused.reason, "design-approval-pending");
+    assert.equal(refused.ok, false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const hintCheck = withFields({
+  path: text,
+  reused: optional(flag),
+  hint: optional(text),
+});
+
+test("session init hints at the Scope Round for a new session and at resume for a reused one", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const init = async () => {
+    f.lines.length = 0;
+
+    assert.equal(
+      await entryMain(
+        [
+          "session",
+          "init",
+          "--objective",
+          "Hint",
+          "--session-id",
+          "hinted",
+          "--host",
+          "claude",
+        ],
+        deps
+      ),
+      0
+    );
+
+    return parseJson(defined(f.lines[0]), hintCheck);
+  };
+
+  try {
+    const created = await init();
+
+    assert.equal(created.reused, false);
+
+    assert.equal(
+      created.hint,
+      'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+    );
+
+    const reused = await init();
+
+    assert.equal(reused.reused, true);
+    assert.equal(reused.path, created.path);
+
+    assert.equal(
+      reused.hint,
+      "Resume session — help status show — status show --resume --session <session>"
+    );
+
+    f.lines.length = 0;
+
+    assert.equal(
+      await entryMain(
+        [
+          "session",
+          "reactivate",
+          "--session-dir",
+          created.path,
+          "--host",
+          "claude",
+        ],
+        deps
+      ),
+      0
+    );
+    assert.equal(parseJson(defined(f.lines[0]), hintCheck).hint, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a user confirm appended before any bind returns the Scope Round hint", async () => {
+  const f = sessionFixture();
+
+  try {
+    const record = f.artifact(
+      "confirm.json",
+      JSON.stringify({
+        kind: "confirm",
+        by: "user",
+        key: "confirm",
+        quote: "Confirmed the spec",
+        data: { spec: `sha256:${"1".repeat(64)}` },
+      })
+    );
+
+    f.lines.length = 0;
+
+    assert.equal(
+      await entryMain(["ledger", "append", record, "--session", f.session], {
+        ...f.deps,
+        cwd: () => f.root,
+      }),
+      0
+    );
+
+    assert.equal(
+      f.output().hint,
+      'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+    );
   } finally {
     f.cleanup();
   }

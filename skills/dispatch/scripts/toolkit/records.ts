@@ -21,6 +21,7 @@ export const KINDS = [
   "evidence",
   "writer",
   "integrate",
+  "increment",
   "focus",
   "confirm",
 ] as const;
@@ -167,6 +168,21 @@ const reviewFindings: Rule = shaped(
   }
 );
 
+const isRepositoryPath = (item: unknown) =>
+  typeof item === "string" &&
+  !!item.trim() &&
+  !/^[a-z]:/iu.test(item) &&
+  !/[\\\0]/u.test(item) &&
+  !item
+    .split("/")
+    .some((segment) => !segment || segment === "." || segment === "..") &&
+  path.posix.normalize(item) === item;
+
+const repositoryPath = check(
+  "a normalized repository-relative path with forward slashes",
+  isRepositoryPath
+);
+
 const correctionPaths = check(
   "a non-empty array of unique, normalized repository-relative file paths with forward slashes",
   (value) =>
@@ -174,17 +190,12 @@ const correctionPaths = check(
     value.length > 0 &&
     new Set(value).size === value.length &&
     // SAFETY: the Array.isArray guard in this conjunction narrows value to an array; unknown[] adds no element claim.
-    [...(value as unknown[])].every(
-      (item) =>
-        typeof item === "string" &&
-        !!item.trim() &&
-        !/^[a-z]:/iu.test(item) &&
-        !/[\\\0]/u.test(item) &&
-        !item
-          .split("/")
-          .some((segment) => !segment || segment === "." || segment === "..") &&
-        path.posix.normalize(item) === item
-    )
+    [...(value as unknown[])].every(isRepositoryPath)
+);
+
+const incrementId = check(
+  "an increment ID I<nn>",
+  (value) => typeof value === "string" && /^I\d{2,}$/u.test(value)
 );
 
 const treeMap: Rule = shaped(
@@ -269,7 +280,7 @@ const reviewFix = nested({
   from: git,
 });
 
-const isEvidencePath = (value: unknown): value is string => {
+export const isEvidencePath = (value: unknown): value is string => {
   if (typeof value !== "string" || !value || /\s/u.test(value)) {
     return false;
   }
@@ -324,11 +335,11 @@ const focusBullets: Rule = shaped(
   }
 );
 
-type BasicKind = Exclude<(typeof KINDS)[number], "writer" | "integrate">;
+type BasicKind = Exclude<(typeof KINDS)[number], PhasedKind>;
 
 const shapes = {
   bind: { spec: text, plan: text, design: text },
-  approval: { spec: hash, plan: hash, design: hash },
+  approval: { spec: hash, plan: hash, design: hash, allIncrements: bool },
   confirm: { spec: hash },
   level: { level: choice("low", "medium", "high", "xhigh", "max") },
   waiver: { criterion: text, reason: text },
@@ -436,6 +447,29 @@ const integrations: PhaseRules = {
   closed: { reason: text },
 };
 
+const incrementIdentity = {
+  increment: incrementId,
+  sessionDir: repositoryPath,
+};
+
+const increments: PhaseRules = {
+  seeded: incrementIdentity,
+  launched: incrementIdentity,
+  completed: { ...incrementIdentity, commit: git, walkthrough: repositoryPath },
+  blocked: { ...incrementIdentity, reason: text },
+};
+
+const PHASED = {
+  writer: writers,
+  integrate: integrations,
+  increment: increments,
+};
+
+type PhasedKind = keyof typeof PHASED;
+
+const isPhasedKind = (kind: string): kind is PhasedKind =>
+  Object.hasOwn(PHASED, kind);
+
 // SECTION: Coverage decisions
 const COVERAGE_SLOT = String.raw`[A-Za-z0-9_-]+\[\d+\]`;
 
@@ -463,16 +497,17 @@ export const coverageDecision = (
 
 const FLAT_OPTIONAL: OptionalFields = {
   bind: ["plan", "design"],
-  approval: ["design"],
+  approval: ["plan", "design", "allIncrements"],
   evidence: ["artifacts"],
   focus: ["visual"],
   ruling: ["impact", "trigger", "paths", "fix", "tree"],
 };
 
 const PHASE_OPTIONAL: Readonly<
-  Record<"writer" | "integrate", Readonly<Record<string, readonly string[]>>>
+  Record<PhasedKind, Readonly<Record<string, readonly string[]>>>
 > = {
   writer: {},
+  increment: {},
   integrate: {
     verification: [
       "outcome",
@@ -493,7 +528,7 @@ const PHASE_OPTIONAL: Readonly<
 };
 
 const phaseOptional = (kind: string, phase: unknown): readonly string[] =>
-  (kind === "writer" || kind === "integrate") && typeof phase === "string"
+  isPhasedKind(kind) && typeof phase === "string"
     ? (PHASE_OPTIONAL[kind][phase] ?? [])
     : [];
 
@@ -511,7 +546,7 @@ export interface PhaseRecordSchema {
 }
 
 export interface PhasedRecordSchema {
-  kind: "writer" | "integrate";
+  kind: PhasedKind;
   phased: true;
   phases: readonly PhaseRecordSchema[];
 }
@@ -533,13 +568,11 @@ const splitFields = (
 /** Returns required and optional data fields for every ledger record kind and phase. */
 export const recordSchemas = (): readonly RecordSchema[] =>
   KINDS.map((kind): RecordSchema => {
-    if (kind === "writer" || kind === "integrate") {
-      const phasesMap = kind === "writer" ? writers : integrations;
-
+    if (isPhasedKind(kind)) {
       return {
         kind,
         phased: true,
-        phases: Object.entries(phasesMap).map(([phase, fields]) => ({
+        phases: Object.entries(PHASED[kind]).map(([phase, fields]) => ({
           phase,
           ...splitFields(fields, phaseOptional(kind, phase)),
         })),
@@ -766,7 +799,7 @@ const refuseGradeGaps = (
   } else {
     need(
       typeof issue === "string" &&
-        new RegExp(`^${cycle}:V[0-9]+$`, "u").test(issue),
+        new RegExp(`^${cycle}:V[1-9][0-9]*$`, "u").test(issue),
       "issue",
       `an issue ID ${cycle}:V<n>`
     );
@@ -1439,8 +1472,8 @@ export function validateRecord(
 
   let optional = FLAT_OPTIONAL[value.kind] ?? [];
 
-  if (value.kind === "writer" || value.kind === "integrate") {
-    const phases = value.kind === "writer" ? writers : integrations;
+  if (isPhasedKind(value.kind)) {
+    const phases: PhaseRules = PHASED[value.kind];
     const phaseList = Object.keys(phases).join(", ");
 
     const phaseSummary = Object.entries(phases)
@@ -1488,7 +1521,7 @@ export function validateRecord(
     object(value.data, fields, optional);
 
     if (
-      value.kind === "bind" &&
+      (value.kind === "bind" || value.kind === "approval") &&
       !Object.hasOwn(value.data, "plan") &&
       !Object.hasOwn(value.data, "design")
     ) {
@@ -1774,6 +1807,28 @@ export function validateRecord(
     !/^repository-changes:[^:\s]+:\d+:\d+$/u.test(value.key)
   ) {
     invalid("record.key", "repository-changes:<review>:<round>:<reportSeq>");
+  }
+
+  // An orchestrator or user append keys its attempt, so a relaunch after `blocked` is a new record, not a dedupe of the earlier launch; the tool-authored `seeded` append stays keyless.
+  if (!stored && value.kind === "increment" && value.by !== "tool") {
+    if (value.key === undefined) {
+      throw new ToolError(1, "missing-key", "record.key is required");
+    }
+
+    const { id, phase } =
+      /^increment:(?<id>I\d{2,}):(?<phase>seeded|launched|completed|blocked):[1-9]\d*$/u.exec(
+        value.key
+      )?.groups ?? {};
+
+    // The id and phase must be the record's own, or the key takes another phase's dedupe slot.
+    if (
+      id === undefined ||
+      !isRecord(value.data) ||
+      id !== value.data["increment"] ||
+      phase !== value.data["phase"]
+    ) {
+      invalid("record.key", "increment:<id>:<phase>:<attempt from 1>");
+    }
   }
 
   if (

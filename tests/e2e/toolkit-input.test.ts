@@ -1399,3 +1399,76 @@ describe("CLI payload matrix and shell quoting", () => {
     }
   );
 });
+
+const briefNames = (session: string) => {
+  const directory = path.join(session, ".state", "briefs");
+
+  return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
+};
+
+describe("brief explorer direct flags", () => {
+  test("--objective and --questions render a research brief, --output-path renders a map brief, and mixed forms write nothing", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await r.approve();
+      await r.level("low");
+
+      const direct = ["--objective", "Map inputs", "--questions", "How?"];
+      const tail = ["--session", r.session, "--host", "codex"];
+
+      const research = runCli(["brief", "explorer", ...direct, ...tail], {
+        cwd: r.root,
+      });
+
+      assert.equal(research.exit, 0, research.output.summary);
+      assert.match(
+        fs.readFileSync(briefPathOf(research.value), "utf-8"),
+        /Map inputs[\s\S]*How\?/u
+      );
+      assert.equal(
+        narrow(defined(research.value), objectWith({ kind: isString })).kind,
+        "research"
+      );
+
+      const outputPath = path.join(r.session, "inputs.context.md");
+
+      const map = runCli(
+        ["brief", "explorer", ...direct, "--output-path", outputPath, ...tail],
+        { cwd: r.root }
+      );
+
+      assert.equal(map.exit, 0, map.output.summary);
+      assert.equal(
+        narrow(defined(map.value), objectWith({ kind: isString })).kind,
+        "map"
+      );
+
+      const written = briefNames(r.session);
+      const file = path.join(r.root, "explorer.json");
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ objective: "o", questions: "q" })
+      );
+
+      for (const mixed of [
+        [...direct, "--json", '{"objective":"o","questions":"q"}'],
+        [file, ...direct],
+        ["-", ...direct],
+        ["--output-path", outputPath],
+        ["--objective", "Map inputs"],
+      ]) {
+        const refused = runCli(["brief", "explorer", ...mixed, ...tail], {
+          cwd: r.root,
+          stdin: "{}",
+        });
+
+        assert.equal(refused.exit, 1, mixed.join(" "));
+        assert.equal(refused.output.reason, "invalid-input", mixed.join(" "));
+        assert.deepEqual(briefNames(r.session), written, mixed.join(" "));
+      }
+    } finally {
+      r.cleanup();
+    }
+  });
+});

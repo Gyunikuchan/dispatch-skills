@@ -21,7 +21,9 @@
 | model provider | Upstream model provider inside a multi-provider platform (e.g., OpenCode `provider/model`). | harness provider |
 | tool | Deterministic CLI operation invoked by the orchestrator. |  |
 | ledger | Append-only record of approvals, edits, evidence, writers and integration. |  |
+| increment record | Ledger record (`increment`, phase `seeded`, `launched`, `completed` or `blocked`) in a design session that tracks one design increment session. |  |
 | result file | Full output artifact named by a tool's compact stdout path. |  |
+| controller capture | Frozen copy of the committed `skills/dispatch/` tree that `session controller-capture` writes under the session for a self-build. |  |
 | criterion | Checkable governing outcome. |  |
 | check | Deterministic criterion or contract command executed by `check run`. |  |
 | contract command | `Automated Tests` command that no criterion lists, executed by `check run` on the `contract` row. |  |

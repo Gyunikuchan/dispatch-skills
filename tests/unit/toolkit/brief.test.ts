@@ -4,6 +4,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 
 import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -17,7 +18,10 @@ import {
   currentHashes,
   foldLedger,
   latest,
+  loadAssignment,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { incrementDesignSource } from "../../fixtures/brief-golden-inputs.ts";
+import type { IncrementRow } from "../../fixtures/brief-golden-inputs.ts";
 import { defined } from "../../helpers/guards.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import {
@@ -2324,8 +2328,35 @@ const stored = (session: string) =>
     )
   );
 
+/** The design session that the orchestrator render of `renderWorkers` reads; it sits beside the plan session and is created once. */
+const workerDesign = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const session = path.join(
+    f.root,
+    ".scratch",
+    "dispatch-skills",
+    "20261023T0001Z-worker-design"
+  );
+
+  if (!fs.existsSync(session)) {
+    fs.mkdirSync(session, { recursive: true });
+    const manifest = readManifest(f.session);
+
+    fs.writeFileSync(
+      path.join(session, "manifest.json"),
+      JSON.stringify({ ...manifest, folderName: path.basename(session) })
+    );
+
+    const design = await seedDesignSession(f, session, SAFE_INCREMENTS);
+    await design.mark("I01", "seeded");
+  }
+
+  return session;
+};
+
 /** Renders each worker brief on the host `codex` and returns every exit code and result in order. */
 const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const design = await workerDesign(f);
+
   const values = (name: string, body: unknown) => {
     const file = path.join(f.session, `${name}-values.json`);
     fs.writeFileSync(file, JSON.stringify(body));
@@ -2333,7 +2364,7 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     return file;
   };
 
-  const calls: [string, string[]][] = [
+  const calls: [string, string[], string?][] = [
     ["writer", ["brief", "render", "T1"]],
     [
       "explorer",
@@ -2360,7 +2391,8 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     ],
     [
       "orchestrator",
-      ["brief", "orchestrator", values("orchestrator", ORCHESTRATOR_VALUES)],
+      ["brief", "orchestrator", ...orchestratorFlags("I01")],
+      design,
     ],
   ];
 
@@ -2370,12 +2402,12 @@ const renderWorkers = async (f: Awaited<ReturnType<typeof fixture>>) => {
     out: ReturnType<typeof f.output>;
   }[] = [];
 
-  for (const [label, args] of calls) {
+  for (const [label, args, session = f.session] of calls) {
     f.lines.length = 0;
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one session and one output line each
     const exit = await main(
-      [...args, "--session", f.session, "--host", "codex"],
+      [...args, "--session", session, "--host", "codex"],
       f.deps
     );
 
@@ -2400,6 +2432,8 @@ test("worker renders refuse an existing invalid config before any brief, directo
       launched.push(`${role} ${file}`);
     };
 
+    const design = await workerDesign(f);
+
     for (const config of ["{", "[]", '{"unknown":true}', "{}"]) {
       f.deps.skillRoot = workerSkill(f, "invalid-skill", config);
 
@@ -2415,6 +2449,11 @@ test("worker renders refuse an existing invalid config before any brief, directo
 
       assert.deepEqual(launched, [], config);
       assert.deepEqual(stored(f.session), before, config);
+      assert.equal(
+        fs.existsSync(path.join(design, ".state", "briefs")),
+        false,
+        config
+      );
     }
 
     f.deps.skillRoot = workerSkill(f, "invalid-skill", '{"unknown":true}');
@@ -2836,7 +2875,7 @@ const assignmentSpec = (count: number) =>
     "",
   ].join("\n");
 
-const ASSIGNMENT_FILE = "verification/2/assignment.json";
+const ASSIGNMENT_FILE = "verification/1/assignment.json";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
@@ -2857,8 +2896,12 @@ const verifierValueCheck = withFields({
   warnings: optional(listOf(text)),
 });
 
-/** Runs `brief verifier` on the given values and returns the exit code, the one output line and, on success, the stored value. */
-const runVerifierValues = async (f: Fixture, payload: unknown) => {
+/** Runs `brief verifier` on the given values and flags and returns the exit code, the one output line and, on success, the stored value. */
+const runVerifierValues = async (
+  f: Fixture,
+  payload: unknown,
+  flags: readonly string[] = []
+) => {
   // The shipped skill root holds no config in CI, so a render there warns about it; these cases render on a configured copy.
   if (f.deps.skillRoot === path.resolve("skills/dispatch")) {
     f.deps.skillRoot = workerSkill(f, "configured-skill", VALID_WORKER_CONFIG);
@@ -2870,7 +2913,16 @@ const runVerifierValues = async (f: Fixture, payload: unknown) => {
   f.lines.length = 0;
 
   const exit = await main(
-    ["brief", "verifier", values, "--session", f.session, "--host", "codex"],
+    [
+      "brief",
+      "verifier",
+      values,
+      "--session",
+      f.session,
+      "--host",
+      "codex",
+      ...flags,
+    ],
     f.deps
   );
 
@@ -2895,15 +2947,27 @@ interface VerifierExtra {
   testEdits?: unknown;
 }
 
-const runVerifierBrief = async (f: Fixture, extra: VerifierExtra = {}) =>
-  await runVerifierValues(f, {
-    checkoutPath: "checkout",
-    base: "base",
-    specPath: "spec.md",
-    cycle: "1",
-    focus: "Cycle 1. Re-check the proof. No test edits.",
-    ...extra,
-  });
+const runVerifierBrief = async (
+  f: Fixture,
+  extra: VerifierExtra = {},
+  flags: readonly string[] = []
+) =>
+  await runVerifierValues(
+    f,
+    {
+      checkoutPath: "checkout",
+      base: "base",
+      // An assignment is checked against a readable spec, so a call that names one gets a one-REQ spec unless it names its own.
+      specPath:
+        extra.assignmentPath === undefined
+          ? "spec.md"
+          : f.artifact("default.spec.md", assignmentSpec(1)),
+      cycle: "1",
+      focus: "Cycle 1. Re-check the proof. No test edits.",
+      ...extra,
+    },
+    flags
+  );
 
 const assertNothingWritten = (f: Fixture) => {
   assert.equal(fs.existsSync(path.join(f.session, "verification")), false);
@@ -3118,7 +3182,7 @@ test("assignment path warns for each governing REQ that no claim or uncovered en
   }
 });
 
-test("assignment path warns that coverage is not checked for an unreadable spec and for a spec without a REQ list", async () => {
+test("assignment path refuses an unreadable spec and a spec without a REQ list before any brief or record", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3130,16 +3194,25 @@ test("assignment path warns that coverage is not checked for an unreadable spec 
 
     for (const specPath of ["missing.spec.md", noList]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, value } = await runVerifierBrief(f, {
+      const { exit, out } = await runVerifierBrief(f, {
         assignmentPath: ASSIGNMENT_FILE,
         specPath,
       });
 
-      assert.equal(exit, 0, specPath);
+      assert.equal(exit, 1, specPath);
+      assert.equal(out.reason, "invalid-input", specPath);
 
-      assert.deepEqual(defined(value).warnings, [
-        `specPath ${specPath} cannot be read; assignment REQ coverage not checked`,
-      ]);
+      assert.ok(
+        out.summary.includes(
+          `specPath ${specPath} cannot be read or has blocking defects`
+        ),
+        out.summary
+      );
+      assert.equal(
+        fs.existsSync(path.join(f.session, ".state", "briefs")),
+        false
+      );
+      assert.equal(briefRecords(f).length, 0);
     }
   } finally {
     f.cleanup();
@@ -3539,8 +3612,6 @@ test("brief record: a cycle keeps its number while a verification-recheck is ope
 
 // SECTION: verifier lanes
 
-const LANE_ASSIGNMENT = "verification/3/assignment.json";
-
 const laneValueCheck = withFields({
   briefPath: text,
   bytes: numeric,
@@ -3619,7 +3690,9 @@ const runLanes = async (
 ) => {
   laneSkill(f, config);
 
-  const file = path.join(f.session, LANE_ASSIGNMENT);
+  const cycle = extra.cycle ?? "3";
+  const assignmentPath = `verification/${cycle}/assignment.json`;
+  const file = path.join(f.session, assignmentPath);
   fs.mkdirSync(path.dirname(file), { recursive: true });
 
   fs.writeFileSync(
@@ -3631,10 +3704,10 @@ const runLanes = async (
   );
 
   const run = await runVerifierBrief(f, {
-    cycle: "3",
+    cycle,
     focus: "Cycle 7, checks passed, test edits permitted.",
     testEdits: true,
-    assignmentPath: LANE_ASSIGNMENT,
+    assignmentPath,
     ...extra,
   });
 
@@ -4254,25 +4327,152 @@ test("verifier lanes: write-concurrency 1 still refuses two lanes that name one 
 });
 
 // SECTION: orchestrator brief
-const ORCHESTRATOR_VALUES = {
-  controllerPaths: "`skills/dispatch` (fixed controller paths)",
-  designSession: "`docs/design-session` with `design.md`",
-  specPath: "`docs/design-session/spec.md`",
-  incrementSession: "`docs/increment-session` (increment `one`)",
-  level: "medium",
-  parentModelEffort: "claude-sonnet, high",
-  priorWalkthroughs: "none",
-  launchAuthority: "native subagents, inherited from the parent",
-  incrementFacts: [
-    "Plan pinned at governed hash sha256:abc",
-    "Scope: brief actions",
-  ],
+const SAFE_INCREMENTS: readonly IncrementRow[] = [
+  ["I01", "none", "Safe"],
+  ["I02", "I01", "Safe"],
+  ["I03", "I02", "Safe"],
+];
+
+const GIT_COMMIT = "c".repeat(40);
+
+const incrementFolder = (id: string) =>
+  `.scratch/dispatch-skills/20261023T0000Z-${id.toLowerCase()}`;
+
+const walkthroughFile = (id: string) =>
+  `docs/${id.toLowerCase()}.walkthrough.md`;
+
+type IncrementPhase = "seeded" | "launched" | "completed" | "blocked";
+
+interface DesignSessionOptions {
+  /** Appends the design approval; `allIncrements` adds the opt-in flag to it. */
+  approval?: { allIncrements?: boolean } | null;
+  level?: string;
+}
+
+/** Binds, confirms and approves a design in `session`; a `mark` appends one `increment` record and creates the folders and walkthrough it names. */
+const seedDesignSession = async (
+  f: ReturnType<typeof sessionFixture>,
+  session: string,
+  rows: readonly IncrementRow[],
+  { approval = {}, level = "high" }: DesignSessionOptions = {}
+) => {
+  fs.mkdirSync(f.root, { recursive: true });
+  fs.writeFileSync(
+    path.join(f.root, "increments.design.md"),
+    incrementDesignSource(rows)
+  );
+
+  const append = async (record: {
+    kind: string;
+    key?: string;
+    by: string;
+    quote?: string;
+    data: JsonObject;
+  }) => await appendRecord(session, record, f.deps);
+
+  await append({
+    kind: "bind",
+    key: "bind",
+    by: "tool",
+    data: { spec: "mission.spec.md", design: "increments.design.md" },
+  });
+  await append({
+    kind: "level",
+    key: "level",
+    by: "orchestrator",
+    data: { level },
+  });
+
+  const hashes = () =>
+    currentHashes(f.root, latest(foldLedger(session), "bind"));
+
+  await append({
+    kind: "confirm",
+    key: "confirm",
+    by: "user",
+    quote: "confirmed",
+    data: { spec: defined(hashes().spec) },
+  });
+
+  const approve = async (flags: { allIncrements?: boolean } = {}) => {
+    await append({
+      kind: "approval",
+      key: `approval:${foldLedger(session).lastSeq}`,
+      by: "user",
+      quote: "approved",
+      data: {
+        spec: defined(hashes().spec),
+        design: defined(hashes().design),
+        ...flags,
+      },
+    });
+  };
+
+  if (approval !== null) {
+    await approve(approval);
+  }
+
+  const mark = async (
+    id: string,
+    phase: IncrementPhase,
+    { folder = true }: { folder?: boolean } = {}
+  ) => {
+    if (folder) {
+      fs.mkdirSync(path.join(f.root, incrementFolder(id)), { recursive: true });
+    }
+
+    if (phase === "completed" && folder) {
+      fs.mkdirSync(path.join(f.root, "docs"), { recursive: true });
+      fs.writeFileSync(path.join(f.root, walkthroughFile(id)), `${id} done\n`);
+    }
+
+    await append({
+      kind: "increment",
+      key: `increment:${id}:${phase}:1`,
+      by: phase === "seeded" ? "tool" : "orchestrator",
+      data: {
+        phase,
+        increment: id,
+        sessionDir: incrementFolder(id),
+        ...(phase === "completed" && {
+          commit: GIT_COMMIT,
+          walkthrough: walkthroughFile(id),
+        }),
+        ...(phase === "blocked" && { reason: "needs a user decision" }),
+      },
+    });
+  };
+
+  return { append, approve, mark };
 };
 
-const orchestratorBriefCheck = withFields({
-  briefPath: text,
-  bytes: numeric,
-});
+/** A design session in its own repository with the marks applied in order. */
+const designFixture = async (
+  rows: readonly IncrementRow[],
+  marks: readonly (readonly [string, IncrementPhase])[],
+  options: DesignSessionOptions = {}
+) => {
+  const f = sessionFixture({ memory: true });
+  f.artifact(
+    "mission.spec.md",
+    "# Mission\n## Requirements\n### REQ-1 — Works\n"
+  );
+  const design = await seedDesignSession(f, f.session, rows, options);
+
+  for (const [id, phase] of marks) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- records append in the order the scenario states
+    await design.mark(id, phase);
+  }
+
+  return { f, ...design };
+};
+
+const orchestratorFlags = (id: string) => [
+  "--increment",
+  id,
+  "--parent-model-effort",
+  "claude-sonnet, high",
+];
 
 // The template and the dispatch-rules sources are the only files the action reads, so a copy with a chosen config sets the diagnostics state.
 const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
@@ -4299,23 +4499,20 @@ const orchestratorSkillRoot = (f: Fixture, name: string, config?: string) => {
   return root;
 };
 
-/** Runs `brief orchestrator` on the given values and returns the exit code, the output and, on success, the stored value. */
+/** Runs `brief orchestrator` with the given arguments and returns the exit code, the output and, on success, the stored value. */
 const runOrchestratorBrief = async (
   f: Fixture,
-  payload: unknown,
+  args: readonly string[],
   skillRoot = f.deps.skillRoot,
   hostOs?: NodeJS.Platform
 ) => {
-  const values = path.join(f.session, "orchestrator-values.json");
-
-  fs.writeFileSync(values, JSON.stringify(payload));
   f.lines.length = 0;
 
   const exit = await main(
     [
       "brief",
       "orchestrator",
-      values,
+      ...args,
       "--session",
       f.session,
       "--host",
@@ -4338,40 +4535,98 @@ const runOrchestratorBrief = async (
   };
 };
 
+const orchestratorBriefCheck = withFields({
+  briefPath: text,
+  bytes: numeric,
+});
+
 const orchestratorBriefs = (f: Fixture) =>
   path.join(f.session, ".state", "briefs");
 
-test("brief orchestrator renders every value into the first orchestrator brief", async () => {
-  const f = sessionFixture();
+/** The brief text of a render that must succeed. */
+const renderedOrchestrator = async (
+  f: Fixture,
+  id: string,
+  skillRoot = f.deps.skillRoot
+) => {
+  const run = await runOrchestratorBrief(f, orchestratorFlags(id), skillRoot);
+
+  assert.equal(run.exit, 0, run.out.summary);
+
+  return fs.readFileSync(defined(run.value).briefPath, "utf-8");
+};
+
+test("brief orchestrator derives every value from the design ledger, the bound design and the flags", async () => {
+  const { f, append, mark } = await designFixture(SAFE_INCREMENTS, [
+    ["I01", "seeded"],
+    ["I01", "launched"],
+    ["I01", "completed"],
+    ["I02", "seeded"],
+  ]);
 
   try {
-    const { exit, out, value } = await runOrchestratorBrief(
-      f,
-      ORCHESTRATOR_VALUES
-    );
+    await append({
+      kind: "note",
+      key: "increment:I02:decision",
+      by: "orchestrator",
+      data: { text: "Keep the parser pure" },
+    });
+    await append({
+      kind: "note",
+      key: "increment:I03:decision",
+      by: "orchestrator",
+      data: { text: "Only the third increment" },
+    });
+    await mark("I03", "seeded");
 
-    assert.equal(exit, 0, out.summary);
-    const file = path.join(orchestratorBriefs(f), "orchestrator-1.md");
-    const brief = fs.readFileSync(file, "utf-8");
+    const brief = await renderedOrchestrator(f, "I02");
+    const { repositoryRoot } = readManifest(f.session);
+    const at = (relative: string) => path.join(repositoryRoot, relative);
 
-    assert.equal(defined(value).briefPath, file);
-    assert.equal(defined(value).bytes, Buffer.byteLength(brief));
     assert.ok(
-      brief.includes(`- Governing spec: ${ORCHESTRATOR_VALUES.specPath}`)
-    );
-    assert.ok(
-      brief.includes(`- Inherited level: ${ORCHESTRATOR_VALUES.level}`)
+      brief.includes(
+        `- Repository and fixed controller paths: \`${repositoryRoot}\` (repository), \`${f.deps.skillRoot}\` (controller)`
+      ),
+      brief
     );
     assert.ok(
       brief.includes(
-        `- Launch authority: ${ORCHESTRATOR_VALUES.launchAuthority}`
+        `- Design session and artifact: \`${f.session}\` with \`${at("increments.design.md")}\``
+      )
+    );
+    assert.ok(brief.includes(`- Governing spec: ${at("mission.spec.md")}`));
+    assert.ok(
+      brief.includes(
+        `- Increment session and ID: \`${at(incrementFolder("I02"))}\` (increment \`I02\`)`
+      )
+    );
+    assert.ok(brief.includes("- Inherited level: high\n"));
+    assert.ok(
+      brief.includes("- Parent model and effort: claude-sonnet, high\n")
+    );
+    assert.ok(
+      brief.includes(
+        `- Prior walkthroughs: \`${at(walkthroughFile("I01"))}\` (I01)\n`
       )
     );
 
-    for (const fact of ORCHESTRATOR_VALUES.incrementFacts) {
-      assert.ok(brief.includes(fact), fact);
+    const facts = brief.slice(brief.indexOf("- Increment facts:\n"));
+
+    for (const fact of [
+      "- Summary: Step I02",
+      "- Paths: src/i02.ts",
+      "- Outcome: I02 outcome delivered",
+      "- Parallel safety: Safe",
+      "- Note: Keep the parser pure",
+    ]) {
+      assert.ok(facts.includes(`${fact}\n`), fact);
     }
 
+    // Other increments' details and notes, and the increment records that share the note key prefix, stay out.
+    assert.doesNotMatch(
+      facts,
+      /I03 outcome|Only the third increment|I01 outcome/u
+    );
     assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
     assert.doesNotMatch(brief, /\]\(\.\.\//u);
   } finally {
@@ -4379,52 +4634,66 @@ test("brief orchestrator renders every value into the first orchestrator brief",
   }
 });
 
-test("brief orchestrator states that no increment facts are given when the list is absent", async () => {
-  const f = sessionFixture();
+test("brief orchestrator states no prior walkthroughs when no increment is completed", async () => {
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
   try {
-    const { incrementFacts: _incrementFacts, ...payload } = ORCHESTRATOR_VALUES;
-
-    const { exit, value, out } = await runOrchestratorBrief(f, payload);
-
-    assert.equal(exit, 0, out.summary);
     assert.match(
-      fs.readFileSync(defined(value).briefPath, "utf-8"),
-      /- Increment facts:\nnone\n/u
+      await renderedOrchestrator(f, "I01"),
+      /- Prior walkthroughs: none\n/u
     );
   } finally {
     f.cleanup();
   }
 });
 
-test("brief orchestrator refuses a missing or unknown value and writes no brief", async () => {
-  const f = sessionFixture();
+// The template text names the opt-in for every brief, so only the launch authority line decides.
+const authority = async (f: Fixture) =>
+  defined(
+    /^- Launch authority: .*$/mu.exec(await renderedOrchestrator(f, "I01"))
+  )[0];
+
+test("brief orchestrator names the all-increments plan approval authority only for a current approval that holds the opt-in", async () => {
+  const granted = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
+    approval: { allIncrements: true },
+  });
+
+  const withheld = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
+
+  const superseded = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
+    approval: { allIncrements: true },
+  });
 
   try {
-    const { specPath: _specPath, ...missing } = ORCHESTRATOR_VALUES;
+    // A later approval without the flag replaces the opt-in, though an older one granted it.
+    await superseded.approve();
 
-    const refusedMissing = await runOrchestratorBrief(f, missing);
+    assert.equal(
+      await authority(granted.f),
+      "- Launch authority: Level high: the parent appends your plan approval under the all-increments opt-in."
+    );
 
-    assert.equal(refusedMissing.exit, 1);
-    assert.match(refusedMissing.out.summary, /Missing value specPath/u);
+    const returned = await Promise.all(
+      [withheld, superseded].map(async ({ f }) => await authority(f))
+    );
 
-    const unknown = { ...ORCHESTRATOR_VALUES, extra: "value" };
-    const refusedUnknown = await runOrchestratorBrief(f, unknown);
-
-    assert.equal(refusedUnknown.exit, 1);
-    assert.match(refusedUnknown.out.summary, /Unknown value extra/u);
-    assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
+    assert.deepEqual(returned, [
+      "- Launch authority: Level high: your plan returns to the user for approval.",
+      "- Launch authority: Level high: your plan returns to the user for approval.",
+    ]);
   } finally {
-    f.cleanup();
+    granted.f.cleanup();
+    withheld.f.cleanup();
+    superseded.f.cleanup();
   }
 });
 
 test("brief orchestrator takes the next number on each render", async () => {
-  const f = sessionFixture();
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
   try {
-    const first = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES);
-    const second = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES);
+    const first = await runOrchestratorBrief(f, orchestratorFlags("I01"));
+    const second = await runOrchestratorBrief(f, orchestratorFlags("I01"));
 
     assert.equal(first.exit, 0, first.out.summary);
     assert.equal(second.exit, 0, second.out.summary);
@@ -4438,8 +4707,236 @@ test("brief orchestrator takes the next number on each render", async () => {
   }
 });
 
+test("brief orchestrator refuses an unusable request and writes no brief", async () => {
+  const noApproval = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
+    approval: null,
+  });
+
+  const editedDesign = await designFixture(SAFE_INCREMENTS, [
+    ["I01", "seeded"],
+  ]);
+
+  const unseeded = await designFixture(SAFE_INCREMENTS, []);
+
+  const lostWalkthrough = await designFixture(SAFE_INCREMENTS, [
+    ["I01", "seeded"],
+    ["I01", "completed"],
+    ["I02", "seeded"],
+  ]);
+
+  try {
+    // An approval of an earlier design hash is no current approval.
+    const designFile = path.join(editedDesign.f.root, "increments.design.md");
+
+    fs.writeFileSync(
+      designFile,
+      fs
+        .readFileSync(designFile, "utf-8")
+        .replace("Run everything.", "Run all twice.")
+    );
+    fs.rmSync(path.join(lostWalkthrough.f.root, walkthroughFile("I01")));
+
+    const cases: [string, Fixture, string[], string, string][] = [
+      [
+        "no design approval",
+        noApproval.f,
+        orchestratorFlags("I01"),
+        "design-approval-pending",
+        "",
+      ],
+      [
+        "an edited design",
+        editedDesign.f,
+        orchestratorFlags("I01"),
+        "design-approval-pending",
+        "",
+      ],
+      [
+        "an increment without a seeded record",
+        unseeded.f,
+        orchestratorFlags("I01"),
+        "increment-not-seeded",
+        "I01",
+      ],
+      [
+        "an unknown increment",
+        unseeded.f,
+        orchestratorFlags("I09"),
+        "invalid-input",
+        "I09",
+      ],
+      [
+        "an unreadable prior walkthrough",
+        lostWalkthrough.f,
+        orchestratorFlags("I02"),
+        "invalid-input",
+        path.normalize(walkthroughFile("I01")),
+      ],
+      [
+        "a values file",
+        unseeded.f,
+        ["values.json", ...orchestratorFlags("I01")],
+        "invalid-input",
+        "",
+      ],
+      [
+        "stdin values",
+        unseeded.f,
+        ["-", ...orchestratorFlags("I01")],
+        "invalid-input",
+        "",
+      ],
+      [
+        "inline JSON",
+        unseeded.f,
+        ["--json", "{}", ...orchestratorFlags("I01")],
+        "invalid-input",
+        "",
+      ],
+      [
+        "a missing increment flag",
+        unseeded.f,
+        ["--parent-model-effort", "high"],
+        "invalid-input",
+        "increment",
+      ],
+      [
+        "a missing parent model effort",
+        unseeded.f,
+        ["--increment", "I01"],
+        "invalid-input",
+        "parent-model-effort",
+      ],
+    ];
+
+    for (const [label, f, args, reason, mention] of cases) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case runs against its own fixture session
+      const run = await runOrchestratorBrief(f, args);
+
+      assert.equal(run.exit, 1, label);
+      assert.equal(run.out.reason, reason, label);
+      assert.ok(
+        run.out.summary.includes(mention),
+        `${label}: ${run.out.summary}`
+      );
+      assert.equal(fs.existsSync(orchestratorBriefs(f)), false, label);
+    }
+  } finally {
+    for (const { f } of [noApproval, editedDesign, unseeded, lostWalkthrough]) {
+      f.cleanup();
+    }
+  }
+});
+
+// The ledger order below differs from the graph order, so a refusal that lists ids in ledger order fails.
+const UNSAFE_INCREMENTS: readonly IncrementRow[] = [
+  ["I01", "none", "Safe"],
+  ["I02", "none", "Unsafe beside I03"],
+  ["I03", "none", "Safe"],
+  ["I04", "none", "unsafe beside `I03` (shares cli.ts); I01 is unaffected"],
+  ["I05", "none", "Safe"],
+];
+
+test("brief orchestrator refuses increment-unsafe beside exactly the incompatible active increments in graph order", async () => {
+  const active: readonly (readonly [string, IncrementPhase])[] = [
+    ["I05", "launched"],
+    ["I04", "seeded"],
+    ["I02", "launched"],
+    ["I03", "seeded"],
+  ];
+
+  const clash = await designFixture(UNSAFE_INCREMENTS, active);
+
+  // The same design renders once the two increments that name I03 have completed.
+  const settled = await designFixture(UNSAFE_INCREMENTS, [
+    ["I05", "launched"],
+    ["I04", "seeded"],
+    ["I04", "completed"],
+    ["I02", "launched"],
+    ["I02", "completed"],
+    ["I03", "seeded"],
+  ]);
+
+  try {
+    const refused = await runOrchestratorBrief(
+      clash.f,
+      orchestratorFlags("I03")
+    );
+
+    assert.equal(refused.exit, 1, refused.out.summary);
+    assert.equal(refused.out.reason, "increment-unsafe");
+    // The target leads the message; I05 is active and unnamed, so it stays out.
+    assert.deepEqual(refused.out.summary.match(/I\d{2,}/gu), [
+      "I03",
+      "I02",
+      "I04",
+    ]);
+    assert.match(
+      refused.out.summary,
+      /^I03 is unsafe beside I02, I04; rerun status show --resume after they complete or block$/u
+    );
+    assert.equal("blockedBy" in refused.out, false);
+    assert.equal(fs.existsSync(orchestratorBriefs(clash.f)), false);
+
+    const rendered = await runOrchestratorBrief(
+      settled.f,
+      orchestratorFlags("I03")
+    );
+
+    assert.equal(rendered.exit, 0, rendered.out.summary);
+    assert.ok(fs.existsSync(defined(rendered.value).briefPath));
+  } finally {
+    clash.f.cleanup();
+    settled.f.cleanup();
+  }
+});
+
+test("brief orchestrator refuses a retried blocked increment beside an incompatible launched one", async () => {
+  const blocked: readonly (readonly [string, IncrementPhase])[] = [
+    ["I03", "seeded"],
+    ["I03", "launched"],
+    ["I03", "blocked"],
+    ["I02", "launched"],
+  ];
+
+  const { f, mark } = await designFixture(UNSAFE_INCREMENTS, blocked);
+
+  try {
+    const refused = await runOrchestratorBrief(f, orchestratorFlags("I03"));
+
+    assert.equal(refused.out.reason, "increment-unsafe", refused.out.summary);
+    assert.match(
+      refused.out.summary,
+      /^I03 is unsafe beside I02; rerun status show --resume after they complete or block$/u
+    );
+    assert.equal(fs.existsSync(orchestratorBriefs(f)), false);
+
+    // The blocked increment keeps its seeded record, so it retries once the clash completes.
+    await mark("I02", "completed");
+    assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator renders beside a blocked incompatible increment", async () => {
+  // I02 names I03 unsafe but waits blocked on a user decision, so it holds nothing back.
+  const { f } = await designFixture(UNSAFE_INCREMENTS, [
+    ["I02", "seeded"],
+    ["I02", "launched"],
+    ["I02", "blocked"],
+    ["I03", "seeded"],
+  ]);
+
+  try {
+    assert.match(await renderedOrchestrator(f, "I03"), /- Increment facts:\n/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("brief orchestrator embeds the diagnostics and Windows sections by config and injected OS", async () => {
-  const f = sessionFixture();
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
   try {
     const disabled = orchestratorSkillRoot(f, "skill-disabled");
@@ -4456,7 +4953,7 @@ test("brief orchestrator embeds the diagnostics and Windows sections by config a
     const read = async (skillRoot: string, hostOs: NodeJS.Platform) => {
       const run = await runOrchestratorBrief(
         f,
-        ORCHESTRATOR_VALUES,
+        orchestratorFlags("I01"),
         skillRoot,
         hostOs
       );
@@ -4496,13 +4993,13 @@ test("brief orchestrator embeds the diagnostics and Windows sections by config a
 });
 
 test("brief orchestrator refuses and writes no brief when a host file is missing", async () => {
-  const f = sessionFixture();
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
 
   try {
     const root = orchestratorSkillRoot(f, "skill-no-host");
     fs.rmSync(path.join(root, "references", "hosts", "codex.md"));
 
-    const run = await runOrchestratorBrief(f, ORCHESTRATOR_VALUES, root);
+    const run = await runOrchestratorBrief(f, orchestratorFlags("I01"), root);
 
     assert.notEqual(run.exit, 0);
     assert.ok(
@@ -4521,57 +5018,6 @@ test("brief value refusals name the accepted form", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const { specPath: _specPath, ...missing } = ORCHESTRATOR_VALUES;
-    const refusedMissing = await runOrchestratorBrief(f, missing);
-
-    assert.equal(refusedMissing.exit, 1);
-    assert.equal(refusedMissing.out.reason, "invalid-input");
-    assert.match(refusedMissing.out.summary, /^Missing value specPath/u);
-    assert.match(refusedMissing.out.summary, /a non-blank string is required/u);
-
-    const unknown = await runOrchestratorBrief(f, {
-      ...ORCHESTRATOR_VALUES,
-      extra: "value",
-    });
-
-    assert.equal(unknown.exit, 1);
-    assert.equal(unknown.out.reason, "invalid-input");
-    assert.match(unknown.out.summary, /^Unknown value extra/u);
-
-    for (const key of [
-      "controllerPaths",
-      "specPath",
-      "parentModelEffort",
-      "incrementFacts",
-    ]) {
-      assert.ok(unknown.out.summary.includes(key), unknown.out.summary);
-    }
-
-    const blank = await runOrchestratorBrief(f, {
-      ...ORCHESTRATOR_VALUES,
-      level: "  ",
-    });
-
-    assert.equal(blank.exit, 1);
-    assert.match(blank.out.summary, /^Malformed value level/u);
-    assert.match(blank.out.summary, /a non-blank string is required/u);
-
-    for (const incrementFacts of [[], ["fact", " "]]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits share one fixture session
-      const list = await runOrchestratorBrief(f, {
-        ...ORCHESTRATOR_VALUES,
-        incrementFacts,
-      });
-
-      assert.equal(list.exit, 1);
-      assert.equal(list.out.reason, "invalid-input");
-      assert.match(list.out.summary, /^Malformed value incrementFacts/u);
-      assert.match(
-        list.out.summary,
-        /a non-blank string or a non-empty array of non-blank strings is required/u
-      );
-    }
-
     const verifierBase = {
       checkoutPath: "checkout",
       base: "base",
@@ -4714,6 +5160,484 @@ test("brief assignmentPath refusal names the accepted form", async () => {
       /^assignmentPath must name an existing file in the session: \.\.\/outside\.json/u
     );
     assert.match(out.summary, /session-relative path/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: verifier values from records and assignment scaffold
+
+const BOUND_SPEC = "bound.spec.md";
+const INTEGRATION_PATH = ".state/worktrees/integration";
+const INTEGRATION_BASE = "c".repeat(40);
+
+/** Binds `BOUND_SPEC` (three REQs unless given) and opens an integration, so each omitted verifier value has a record. */
+const openVerifyIntegration = async (f: Fixture, spec = assignmentSpec(3)) => {
+  f.artifact(BOUND_SPEC, spec);
+  f.artifact("work.plan.md", "# Plan");
+  fs.mkdirSync(path.join(f.session, INTEGRATION_PATH), { recursive: true });
+
+  await appendRecord(
+    f.session,
+    {
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind-verify",
+      data: { spec: BOUND_SPEC, plan: "work.plan.md" },
+    },
+    f.deps
+  );
+
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: INTEGRATION_PATH,
+        branch: "dispatch/test/integration",
+        base: INTEGRATION_BASE,
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+};
+
+/** Runs `brief verifier` with only the values given, so every other value must come from a record. */
+const runDefaultedVerifier = async (
+  f: Fixture,
+  values: JsonObject = {},
+  flags: readonly string[] = []
+) =>
+  await runVerifierValues(
+    f,
+    { focus: "Re-check the proof. No test edits.", ...values },
+    flags
+  );
+
+const assignmentFileOf = (f: Fixture, cycle: number) =>
+  path.join(f.session, "verification", String(cycle), "assignment.json");
+
+const scaffolded = (f: Fixture, cycle: number): unknown =>
+  parseJson(fs.readFileSync(assignmentFileOf(f, cycle), "utf-8"), anything);
+
+const assertNothingWrittenOrRecorded = (f: Fixture, records = 0) => {
+  assertNothingWritten(f);
+  assert.equal(foldLedger(f.session).records.length, records);
+};
+
+/** Appends a verification record whose claims file holds `rows`, graded as the verifier would report them. */
+const recordRows = async (
+  f: Fixture,
+  cycle: number,
+  rows: readonly JsonObject[],
+  data: JsonObject
+) => {
+  const claims = `verification/${cycle}/claims.json`;
+  fs.mkdirSync(path.join(f.session, "verification", String(cycle)), {
+    recursive: true,
+  });
+
+  fs.writeFileSync(path.join(f.session, claims), JSON.stringify({ rows }));
+
+  fs.writeFileSync(
+    path.join(f.session, "verification", String(cycle), "report.txt"),
+    "# Report\n"
+  );
+
+  await appendRecord(
+    f.session,
+    {
+      kind: "integrate",
+      by: "orchestrator",
+      key: `rows:${cycle}`,
+      data: {
+        phase: "verification",
+        cycle,
+        outcome: "partial",
+        head: "a".repeat(40),
+        reason: "verified",
+        report: `verification/${cycle}/report.txt`,
+        claims: [claims],
+        ...data,
+      },
+    },
+    f.deps
+  );
+};
+
+const failedRow = (id: string, req: string, issue: string) => ({
+  id,
+  req,
+  claim: `${req} fails on a bad file`,
+  grade: "failed",
+  issue,
+});
+
+test("verifier values: an omitted value comes from the open integration and the bind record, and a given value wins", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const checkout = slash(
+      fs.realpathSync(path.join(f.session, INTEGRATION_PATH))
+    );
+
+    const defaulted = await runDefaultedVerifier(f);
+    assert.equal(defaulted.exit, 0, defaulted.out.summary);
+    assert.equal("warnings" in defined(defaulted.value), false);
+
+    const brief = fs.readFileSync(defined(defaulted.value).briefPath, "utf-8");
+    assert.ok(brief.includes(checkout), brief);
+    assert.ok(brief.includes(INTEGRATION_BASE), brief);
+    assert.ok(brief.includes(BOUND_SPEC), brief);
+    assert.ok(brief.includes(slash(path.join(f.session, "verification", "1"))));
+    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 1);
+
+    const given = await runDefaultedVerifier(f, {
+      base: "d".repeat(40),
+      cycle: "4",
+    });
+
+    const givenBrief = fs.readFileSync(defined(given.value).briefPath, "utf-8");
+    assert.ok(givenBrief.includes("d".repeat(40)));
+    assert.equal(givenBrief.includes(INTEGRATION_BASE), false);
+    assert.equal(briefRecords(f).at(-1)?.data["cycle"], 4);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier values: the default cycle follows the latest recorded cycle and an open re-check keeps it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const cycleOf = async () => {
+      const run = await runDefaultedVerifier(f);
+      assert.equal(run.exit, 0, run.out.summary);
+      assert.equal("warnings" in defined(run.value), false);
+
+      return briefRecords(f).at(-1)?.data["cycle"];
+    };
+
+    assert.equal(await cycleOf(), 1);
+
+    fs.mkdirSync(path.join(f.session, "verification"), { recursive: true });
+    fs.writeFileSync(path.join(f.session, "verification", "report.txt"), "r");
+
+    await seedVerification(f, 2, {
+      outcome: "partial",
+      open: ["2:V1"],
+      report: "verification/report.txt",
+    });
+
+    assert.equal(await cycleOf(), 3);
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "integrate",
+        by: "orchestrator",
+        key: "recheck:2",
+        data: {
+          phase: "verification-recheck",
+          cycle: 2,
+          head: "a".repeat(40),
+          reason: "late fix",
+        },
+      },
+      f.deps
+    );
+
+    assert.equal(await cycleOf(), 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier values: a value with neither a given value nor a record refuses before any write", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const base = { checkoutPath: "checkout", base: "base", cycle: "1" };
+
+    // No bind record: only the spec lacks a default.
+    const noSpec = await runDefaultedVerifier(f, base);
+    assert.equal(noSpec.exit, 1);
+    assert.equal(noSpec.out.reason, "invalid-input");
+    assert.match(noSpec.out.summary, /^Missing value specPath/u);
+    assertNothingWrittenOrRecorded(f);
+
+    // A bind record alone gives the spec but no checkout, base or cycle.
+    f.artifact(BOUND_SPEC, assignmentSpec(3));
+    f.artifact("work.plan.md", "# Plan");
+
+    await appendRecord(
+      f.session,
+      {
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind-only",
+        data: { spec: BOUND_SPEC, plan: "work.plan.md" },
+      },
+      f.deps
+    );
+
+    for (const missing of ["checkoutPath", "base", "cycle"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const run = await runDefaultedVerifier(f, {
+        ...base,
+        specPath: BOUND_SPEC,
+        [missing]: undefined,
+      });
+
+      assert.equal(run.exit, 1, missing);
+      assert.equal(run.out.reason, "invalid-input", missing);
+      assert.ok(run.out.summary.includes(`Missing value ${missing}`), missing);
+      assertNothingWrittenOrRecorded(f, 1);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("verifier values: an assignment path other than the cycle's own file refuses and writes nothing", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    putAssignment(f, {
+      claims: [{ id: "A1", req: "REQ-1", claim: "first works" }],
+    });
+
+    const { exit, out } = await runVerifierBrief(f, {
+      assignmentPath: ASSIGNMENT_FILE,
+      cycle: "2",
+    });
+
+    assert.equal(exit, 1);
+    assert.equal(out.reason, "invalid-input");
+    assert.ok(
+      out.summary.includes(
+        "assignmentPath must be verification/2/assignment.json"
+      ),
+      out.summary
+    );
+    assert.deepEqual(fs.readdirSync(path.join(f.session, "verification")), [
+      "1",
+    ]);
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state", "briefs")),
+      false
+    );
+    assert.equal(foldLedger(f.session).records.length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment scaffold: one claim per bound REQ in order, written once, and the brief uses the file", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(run.exit, 0, run.out.summary);
+
+    const expected = {
+      claims: ["REQ-1", "REQ-2", "REQ-3"].map((req, index) => ({
+        id: `A${index + 1}`,
+        req,
+        claim: `${req} holds as the bound spec states`,
+      })),
+    };
+
+    assert.deepEqual(scaffolded(f, 1), expected);
+    assert.equal(loadAssignment(assignmentFileOf(f, 1)).problem, undefined);
+
+    const brief = fs.readFileSync(defined(run.value).briefPath, "utf-8");
+    assert.ok(
+      brief.includes(
+        `Assignment: \`${slash(fs.realpathSync(assignmentFileOf(f, 1)))}\``
+      ),
+      brief
+    );
+    assert.equal("warnings" in defined(run.value), false);
+
+    // A second scaffold of the same cycle refuses and keeps the file and the record count.
+    const before = fs.readFileSync(assignmentFileOf(f, 1), "utf-8");
+    const records = foldLedger(f.session).records.length;
+
+    const again = await runDefaultedVerifier(f, { cycle: "1" }, [
+      "--init-assignment",
+    ]);
+
+    assert.equal(again.exit, 1);
+    assert.equal(again.out.reason, "invalid-input");
+    assert.match(again.out.summary, /already exists/u);
+    assert.equal(fs.readFileSync(assignmentFileOf(f, 1), "utf-8"), before);
+    assert.equal(foldLedger(f.session).records.length, records);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment scaffold: a spec that cannot be read or has no REQ list refuses before any write", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const plain = f.artifact("plain.spec.md", "# Plain\nno requirements\n");
+    const base = { checkoutPath: "checkout", base: "base", cycle: "1" };
+
+    for (const specPath of ["missing.spec.md", plain]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const run = await runDefaultedVerifier(f, { ...base, specPath }, [
+        "--init-assignment",
+      ]);
+
+      assert.equal(run.exit, 1, specPath);
+      assert.equal(run.out.reason, "invalid-input", specPath);
+      assert.ok(
+        run.out.summary.includes(
+          `specPath ${specPath} cannot be read or has blocking defects`
+        ),
+        run.out.summary
+      );
+      assertNothingWrittenOrRecorded(f);
+    }
+
+    // Without a spec value or a bind record there is nothing to scaffold from.
+    const none = await runDefaultedVerifier(f, base, ["--init-assignment"]);
+    assert.equal(none.exit, 1);
+    assert.match(none.out.summary, /^Missing value specPath/u);
+    assertNothingWrittenOrRecorded(f);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment scaffold: with no integration open, open rows of a prior other-target verification replace the fresh claim and a dropped REQ goes to uncovered", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact(BOUND_SPEC, assignmentSpec(3));
+
+    await recordRows(
+      f,
+      1,
+      [
+        failedRow("A1", "REQ-2", "1:V1"),
+        failedRow("A2", "REQ-9", "1:V2"),
+        {
+          id: "A3",
+          req: "REQ-3",
+          claim: "REQ-3 is documented",
+          grade: "inspected",
+          source: ["docs/a.md:1"],
+        },
+      ],
+      { target: "other", spec: BOUND_SPEC, open: ["1:V1", "1:V2"] }
+    );
+
+    const run = await runDefaultedVerifier(
+      f,
+      {
+        checkoutPath: "checkout",
+        base: "base",
+        specPath: BOUND_SPEC,
+        cycle: "2",
+      },
+      ["--init-assignment"]
+    );
+
+    assert.equal(run.exit, 0, run.out.summary);
+    assert.ok(spec.endsWith(BOUND_SPEC));
+
+    assert.deepEqual(scaffolded(f, 2), {
+      claims: [
+        {
+          id: "A1",
+          req: "REQ-1",
+          claim: "REQ-1 holds as the bound spec states",
+        },
+        { id: "A2", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
+        {
+          id: "A3",
+          req: "REQ-3",
+          claim: "REQ-3 holds as the bound spec states",
+        },
+      ],
+      uncovered: [
+        {
+          req: "REQ-9",
+          reason: "carried row 1:V2 names a REQ the bound spec no longer holds",
+        },
+      ],
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("assignment scaffold: scaffold, verify, scaffold carries the open row for its REQ with unique ids", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const first = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(first.exit, 0, first.out.summary);
+
+    await recordRows(
+      f,
+      1,
+      [
+        {
+          id: "A1",
+          req: "REQ-1",
+          claim: "REQ-1 holds as the bound spec states",
+          grade: "inspected",
+          source: ["docs/a.md:1"],
+        },
+        failedRow("A2", "REQ-2", "1:V1"),
+        {
+          id: "A3",
+          req: "REQ-3",
+          claim: "REQ-3 holds as the bound spec states",
+          grade: "inspected",
+          source: ["docs/a.md:2"],
+        },
+      ],
+      { spec: BOUND_SPEC, open: ["1:V1"] }
+    );
+
+    const second = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.equal(second.exit, 0, second.out.summary);
+
+    const carried = scaffolded(f, 2);
+
+    assert.deepEqual(carried, {
+      claims: [
+        {
+          id: "A1",
+          req: "REQ-1",
+          claim: "REQ-1 holds as the bound spec states",
+        },
+        { id: "A2", req: "REQ-2", claim: "REQ-2 fails on a bad file" },
+        {
+          id: "A3",
+          req: "REQ-3",
+          claim: "REQ-3 holds as the bound spec states",
+        },
+      ],
+    });
+
+    assert.equal(loadAssignment(assignmentFileOf(f, 2)).problem, undefined);
   } finally {
     f.cleanup();
   }

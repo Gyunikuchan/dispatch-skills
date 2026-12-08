@@ -9,6 +9,7 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/config.ts";
 import {
   DEFAULT_WRITE_CONCURRENCY,
+  loadCandidateConfig,
   loadConfig,
   parseJsonc,
   resolveWriteConcurrency,
@@ -444,4 +445,117 @@ test("pricing override is a known table that validation never inspects", () => {
     "pricing" in loadConfig("/s", (file) => unset.get(file) ?? null).config,
     false
   );
+});
+
+// SECTION: Platform aliases and shared candidate reader
+
+test("every platform alias canonicalizes to its platform in reasoning keys", () => {
+  const targets = [{ low: { model: "m" } }];
+
+  const aliases = {
+    antigravity: "agy",
+    claudecode: "claude",
+    "claude-code": "claude",
+    "github-copilot": "copilot",
+    "openai-codex": "codex",
+    "Claude-Code": "claude",
+    OPENCODE: "opencode",
+  } satisfies Record<string, string>;
+
+  for (const [alias, platform] of Object.entries(aliases)) {
+    assert.deepEqual(
+      validateConfig({ reasoning: { [alias]: { targets } } }),
+      [],
+      alias
+    );
+
+    assert.match(
+      validateConfig({
+        reasoning: { [platform]: { targets }, [alias]: { targets } },
+      }).join(" "),
+      new RegExp(`duplicate platform "${platform}"`, "u"),
+      alias
+    );
+  }
+
+  assert.match(
+    validateConfig({ reasoning: { gemini: { targets } } }).join(" "),
+    /unknown platform "gemini" \(expected claude, agy, copilot, opencode, codex\)/u
+  );
+});
+
+test("sandbox is accepted only for sandboxed platforms, aliases included", () => {
+  const targets = [{ low: { model: "m" } }];
+
+  for (const key of [
+    "claude",
+    "claude-code",
+    "copilot",
+    "github-copilot",
+    "opencode",
+    "codex",
+    "openai-codex",
+  ]) {
+    assert.deepEqual(
+      validateConfig({ reasoning: { [key]: { sandbox: false, targets } } }),
+      [],
+      key
+    );
+  }
+
+  for (const key of ["agy", "antigravity"]) {
+    assert.match(
+      validateConfig({
+        reasoning: { [key]: { sandbox: false, targets } },
+      }).join(" "),
+      /sandbox is not supported for agy/u,
+      key
+    );
+  }
+});
+
+test("candidate reader returns the first existing candidate and reports a seen file", () => {
+  const files = new Map([
+    [path.join("/s", "config.local.jsonc"), '{ "phases": { "a": 1 } }'],
+    [path.join("/s", "config.jsonc"), '{ "phases": { "b": 2 } }'],
+  ]);
+
+  const local = loadCandidateConfig("/s", (file) => files.get(file) ?? null);
+
+  assert.ok(local.ok);
+  assert.equal(local.path, path.join("/s", "config.local.jsonc"));
+
+  const fallback = loadCandidateConfig("/s", (file) =>
+    file.endsWith("config.jsonc") ? (files.get(file) ?? null) : null
+  );
+
+  assert.ok(fallback.ok);
+  assert.equal(fallback.path, path.join("/s", "config.jsonc"));
+});
+
+test("candidate reader separates a missing config from a faulty one", () => {
+  const missing = loadCandidateConfig("/s", () => null);
+
+  assert.equal(missing.ok, false);
+  assert.equal(missing.ok ? null : missing.candidateSeen, false);
+  assert.match(missing.ok ? "" : missing.message, /Config file not found/u);
+
+  const unparsable = loadCandidateConfig("/s", (file) =>
+    file.endsWith("config.jsonc") ? "{" : null
+  );
+
+  assert.equal(unparsable.ok, false);
+  assert.equal(unparsable.ok ? null : unparsable.candidateSeen, true);
+
+  const unreadable = loadCandidateConfig("/s", (file) => {
+    if (file.endsWith("config.local.jsonc")) {
+      throw Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
+    }
+
+    return null;
+  });
+
+  assert.equal(unreadable.ok, false);
+  assert.equal(unreadable.ok ? null : unreadable.candidateSeen, true);
+  assert.match(unreadable.ok ? "" : unreadable.message, /EACCES/u);
 });

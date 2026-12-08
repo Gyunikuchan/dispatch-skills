@@ -2216,8 +2216,8 @@ test("launch keeps the cli wave pending when cli work remains", async () => {
   }
 });
 
-// A native-first slot beside a CLI slot: the CLI wave call runs while the native voice answers.
-const waveFixture = () => {
+// A native voice beside a CLI slot: the CLI wave call runs while the native voice answers.
+const waveFixture = (nativeSlots: readonly RosterSlot[]) => {
   const f = sessionFixture({ memory: true });
   f.deps.orchestrator = { platform: "claude", model: null };
   f.script("agy", "good", "cli answer");
@@ -2231,7 +2231,7 @@ const waveFixture = () => {
 
   const input = {
     dir,
-    slots: [slot("claude"), slot("agy")],
+    slots: [...nativeSlots, slot("agy")],
     prompt: "question",
     validate,
     quota,
@@ -2251,14 +2251,18 @@ const waveFixture = () => {
   return { f, input, events, nativeEvents };
 };
 
-const settleWave = async (readyBeforeWave: boolean) => {
-  const { f, input, events, nativeEvents } = waveFixture();
+const settleWave = async (
+  readyBeforeWave: boolean,
+  nativeSlots: readonly RosterSlot[] = [slot("claude")],
+  answering = "claude[0]"
+) => {
+  const { f, input, events, nativeEvents } = waveFixture(nativeSlots);
 
   try {
     const launched = await fanOut(input, f.deps);
 
     const pending = nativeOf(
-      launched.find((outcome) => outcome.slot === "claude[0]")
+      launched.find((outcome) => outcome.slot === answering)
     );
 
     assert.ok(pending.state === "native");
@@ -2272,7 +2276,7 @@ const settleWave = async (readyBeforeWave: boolean) => {
 
     if (!readyBeforeWave) {
       assert.equal(
-        waved.find((outcome) => outcome.slot === "claude[0]")?.state,
+        waved.find((outcome) => outcome.slot === answering)?.state,
         "native"
       );
       fs.writeFileSync(pending.replyPath, "native answer");
@@ -2282,10 +2286,10 @@ const settleWave = async (readyBeforeWave: boolean) => {
     const consumed = readyBeforeWave ? waved : await fanOut(input, f.deps);
 
     return {
-      outcome: consumed.find((outcome) => outcome.slot === "claude[0]"),
+      outcome: consumed.find((outcome) => outcome.slot === answering),
       events: nativeEvents(),
       saved: readJson(
-        path.join(input.dir, "slots", "claude[0].json"),
+        path.join(input.dir, "slots", `${answering}.json`),
         anything
       ),
     };
@@ -2305,13 +2309,36 @@ test("the cli wave call settles a ready valid native reply with the events of th
   assert.deepEqual(sameCall.events, nextCall.events);
 });
 
+test("the cli wave call settles a ready native-only reply with the replay events of the consume call", async () => {
+  // The native-first voice keeps the roster in the wave flow; the native-only host voice answers.
+  const roster = [
+    slot("claude"),
+    { ...slot("claude"), slot: "claude[1]", index: 1, native: true },
+  ];
+
+  const sameCall = await settleWave(true, roster, "claude[1]");
+  const nextCall = await settleWave(false, roster, "claude[1]");
+
+  assert.equal(sameCall.outcome?.state, "done");
+  assert.deepEqual(sameCall.outcome, nextCall.outcome);
+  assert.deepEqual(sameCall.saved, nextCall.saved);
+
+  assert.ok(
+    nextCall.events.some((event) =>
+      event.includes('"state":"completed","replay":true')
+    ),
+    "the consume call marks the settled native-only reply as a replay"
+  );
+  assert.deepEqual(sameCall.events, nextCall.events);
+});
+
 test("the cli wave call leaves a missing, blank or blocked native reply pending and untouched", async () => {
   for (const [name, content] of [
     ["missing", undefined],
     ["blank", "  \n"],
     ["blocked", "BLOCKED: cannot write the reply"],
   ] as const) {
-    const { f, input, events, nativeEvents } = waveFixture();
+    const { f, input, events, nativeEvents } = waveFixture([slot("claude")]);
 
     try {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state

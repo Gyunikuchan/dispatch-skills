@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { normalizePlatform as registryNormalize } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   nativeFirstRoute,
   normalizePlatform,
@@ -574,4 +575,34 @@ test("host platform slots survive missing CLI and unsupported sandbox", () => {
     !(unsupported.underfill?.sandboxUnsupported ?? []).includes("claude"),
     "host leaves sandboxUnsupported"
   );
+});
+
+// SECTION: Platform normalization
+
+test("normalizePlatform canonicalizes every alias and keeps an unknown key unchanged", () => {
+  const expected = {
+    opencode: "opencode",
+    agy: "agy",
+    antigravity: "agy",
+    claude: "claude",
+    claudecode: "claude",
+    "claude-code": "claude",
+    copilot: "copilot",
+    "github-copilot": "copilot",
+    codex: "codex",
+    "openai-codex": "codex",
+  } satisfies Record<string, string>;
+
+  for (const [alias, platform] of Object.entries(expected)) {
+    assert.equal(normalizePlatform(alias), platform, alias);
+    assert.equal(normalizePlatform(alias.toUpperCase()), platform, alias);
+  }
+
+  for (const key of ["Unknown-Key", "constructor", "toString", ""]) {
+    assert.equal(normalizePlatform(key), key);
+  }
+});
+
+test("roster normalization is the registry normalization", () => {
+  assert.equal(normalizePlatform, registryNormalize);
 });

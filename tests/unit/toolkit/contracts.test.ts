@@ -138,6 +138,18 @@ const sampleField = (
     return 1;
   }
 
+  if (field === "increment") {
+    return "I01";
+  }
+
+  if (field === "sessionDir" || field === "walkthrough") {
+    return `.scratch/dispatch-skills/20261207T1822Z-design-i01/${field}.md`;
+  }
+
+  if (field === "allIncrements") {
+    return true;
+  }
+
   if (field === "level") {
     return "medium";
   }
@@ -204,6 +216,9 @@ const sampleField = (
 const AGENT_APPENDED = [
   "integrate (verification)",
   "integrate (verification-recheck)",
+  "increment (launched)",
+  "increment (completed)",
+  "increment (blocked)",
 ];
 
 describe("contracts and help call table", () => {
@@ -232,6 +247,23 @@ describe("contracts and help call table", () => {
     assert.ok(writer?.phased === true && writer.phases.length === 3);
     assert.ok(integrate?.phased === true && integrate.phases.length === 19);
 
+    const increment = schemas.find((schema) => schema.kind === "increment");
+    assert.ok(increment?.phased === true);
+    assert.deepEqual(
+      increment.phases.map((phase) => [phase.phase, ...phase.required]),
+      [
+        ["seeded", "increment", "sessionDir"],
+        ["launched", "increment", "sessionDir"],
+        ["completed", "increment", "sessionDir", "commit", "walkthrough"],
+        ["blocked", "increment", "sessionDir", "reason"],
+      ]
+    );
+
+    const approval = schemas.find((schema) => schema.kind === "approval");
+    assert.ok(approval && !approval.phased);
+    assert.deepEqual(approval.required, ["spec"]);
+    assert.deepEqual(approval.optional, ["plan", "design", "allIncrements"]);
+
     assert.deepEqual(
       integrate.phases.find((phase) => phase.phase === "verification-brief")
         ?.required,
@@ -248,6 +280,10 @@ describe("contracts and help call table", () => {
 
         if (schema.kind === "bind") {
           data["plan"] = "plan.md";
+        }
+
+        if (schema.kind === "approval") {
+          data["plan"] = HASH;
         }
 
         assert.doesNotThrow(
@@ -417,6 +453,11 @@ describe("contracts and help call table", () => {
 
     assert.ok(phases.has("launched"));
     assert.ok(phases.has("delivered"));
+    assert.ok(phases.has("seeded"));
+    assert.doesNotMatch(
+      renderCallTable(),
+      /\| record \| increment \(seeded\)/u
+    );
   });
 
   test("the verification schema lists the input fields and no stored-only field", () => {
@@ -461,7 +502,14 @@ describe("contracts and help call table", () => {
 
     assert.deepEqual(
       [...SESSION_ACTIONS],
-      ["init", "reactivate", "quota-reprobe"]
+      [
+        "init",
+        "reactivate",
+        "quota-reprobe",
+        "list",
+        "seed-increment",
+        "controller-capture",
+      ]
     );
     assert.deepEqual(
       Object.keys(SESSION_CONTRACTS).toSorted(),
@@ -489,7 +537,7 @@ describe("contracts and help call table", () => {
 
     assert.throws(
       () => parseCommand(["session", "bogus"]),
-      /session requires init, reactivate, or quota-reprobe/u
+      /session requires init, reactivate, quota-reprobe, list, seed-increment, or controller-capture/u
     );
   });
 

@@ -981,17 +981,26 @@ describe("worktree land across tasks", () => {
   });
 
   it("keeps each red gap with testsTouched false when only the advisory Git diff fails", async () => {
+    let faulted = false;
+
+    // A touched test file makes `testsTouched: true` the answer of a working diff, so `false` comes only from the fault.
     assert.deepEqual(
       await gapsOf((r) => {
         const { run } = r.deps;
 
         // Only the launch-to-candidate diff faults; integrate and submit Git calls pass through.
-        r.deps.run = async (command, options) =>
-          command.includes("--name-only") && command.at(-4) === "-z"
-            ? { exit: 128, stdout: "", stderr: "fatal: bad object" }
-            : await run(command, options);
-      }),
+        r.deps.run = async (command, options) => {
+          if (command.includes("--name-only") && command.at(-4) === "-z") {
+            faulted = true;
+
+            return { exit: 128, stdout: "", stderr: "fatal: bad object" };
+          }
+
+          return await run(command, options);
+        };
+      }, true),
       [{ criterion: "SC1", testsTouched: false }]
     );
+    assert.ok(faulted, "the diff fault was injected");
   });
 });

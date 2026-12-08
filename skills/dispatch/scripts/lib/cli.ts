@@ -5,7 +5,14 @@ export class UsageError extends Error {
   }
 }
 
-export const SESSION_ACTIONS = ["init", "reactivate", "quota-reprobe"] as const;
+export const SESSION_ACTIONS = [
+  "init",
+  "reactivate",
+  "quota-reprobe",
+  "list",
+  "seed-increment",
+  "controller-capture",
+] as const;
 
 const FLAGS = new Set([
   "objective",
@@ -15,6 +22,40 @@ const FLAGS = new Set([
   "model",
   "mode",
   "host",
+  "limit",
+  "design-session",
+  "increment",
+  "ref",
+]);
+
+// Each action names the flags it requires and the optional ones it takes; every other flag is refused.
+const ACTION_FLAGS = {
+  init: { required: ["objective", "host"], optional: ["session-id"] },
+  reactivate: { required: ["session-dir", "host"], optional: [] },
+  "quota-reprobe": {
+    required: ["session-dir", "platform", "mode"],
+    optional: ["model"],
+  },
+  list: { required: [], optional: ["limit"] },
+  "seed-increment": {
+    required: ["design-session", "increment", "host"],
+    optional: [],
+  },
+  "controller-capture": {
+    required: ["session-dir", "host"],
+    optional: ["ref"],
+  },
+} satisfies Record<
+  (typeof SESSION_ACTIONS)[number],
+  { required: string[]; optional: string[] }
+>;
+
+// `--` before the objective is an `init` and `reactivate` habit; no other action takes a positional.
+const NO_POSITIONAL = new Set([
+  "quota-reprobe",
+  "list",
+  "seed-increment",
+  "controller-capture",
 ]);
 
 export interface ParsedCommand {
@@ -22,38 +63,39 @@ export interface ParsedCommand {
   flags: Record<string, string>;
 }
 
-const need = (flags: Record<string, string>, name: string) => {
-  if (typeof flags[name] !== "string") {
-    throw new UsageError(`--${name} is required`);
-  }
-};
-
-const validateQuotaReprobe = (
-  out: ParsedCommand,
-  positional: boolean,
-  quotaFlags: readonly string[]
+/** Fills `flags` from `--name value` tokens; returns whether a `--` positional marker ended them. */
+const readFlags = (
+  args: string[],
+  flags: Record<string, string>,
+  command: string
 ) => {
-  need(out.flags, "platform");
-  need(out.flags, "mode");
-
-  if (
-    positional ||
-    ["objective", "session-id", "host"].some(
-      (name) => out.flags[name] !== undefined
-    )
-  ) {
-    throw new UsageError(
-      "quota-reprobe accepts only session-dir, platform, model, and mode"
-    );
-  }
-
-  for (const name of quotaFlags) {
-    const value = out.flags[name];
-
-    if (value !== undefined && value.trim() === "") {
-      throw new UsageError(`--${name} requires a nonempty value`);
+  for (let token = args.shift(); token !== undefined; token = args.shift()) {
+    if (token === "--") {
+      return true;
     }
+
+    if (!token.startsWith("--")) {
+      throw new UsageError(
+        `Unexpected argument ${token}; use -- before the objective`
+      );
+    }
+
+    const name = token.slice(2);
+
+    if (!FLAGS.has(name) || Object.hasOwn(flags, name)) {
+      throw new UsageError(`Invalid or repeated flag ${token} for ${command}`);
+    }
+
+    const value = args.shift();
+
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw new UsageError(`${token} requires a value`);
+    }
+
+    flags[name] = value;
   }
+
+  return false;
 };
 
 export const parseCommand = (argv: readonly string[]) => {
@@ -72,8 +114,11 @@ export const parseCommand = (argv: readonly string[]) => {
     flags,
   };
 
-  // SAFETY: SESSION_ACTIONS is a string tuple, so it is assignable to readonly string[] for includes.
-  if (!(SESSION_ACTIONS as readonly string[]).includes(out.action)) {
+  const spec = Object.entries(ACTION_FLAGS).find(
+    ([action]) => action === out.action
+  )?.[1];
+
+  if (spec === undefined) {
     throw new UsageError(
       `session requires ${SESSION_ACTIONS.slice(0, -1).join(
         ", "
@@ -81,53 +126,40 @@ export const parseCommand = (argv: readonly string[]) => {
     );
   }
 
-  let positional = false;
+  const positional = readFlags(args, out.flags, command);
 
-  for (let token = args.shift(); token !== undefined; token = args.shift()) {
-    if (token === "--") {
-      positional = true;
-      break;
+  const allowed = [...spec.required, ...spec.optional];
+
+  for (const name of spec.required) {
+    if (typeof out.flags[name] !== "string") {
+      throw new UsageError(`--${name} is required`);
     }
-
-    if (!token.startsWith("--")) {
-      throw new UsageError(
-        `Unexpected argument ${token}; use -- before the objective`
-      );
-    }
-
-    const name = token.slice(2);
-
-    if (!FLAGS.has(name) || Object.hasOwn(out.flags, name)) {
-      throw new UsageError(`Invalid or repeated flag ${token} for ${command}`);
-    }
-
-    const value = args.shift();
-
-    if (value === undefined || value === "" || value.startsWith("--")) {
-      throw new UsageError(`${token} requires a value`);
-    }
-
-    out.flags[name] = value;
   }
 
-  if (command === "session") {
-    if (out.action === "init") {
-      need(out.flags, "objective");
-    } else {
-      need(out.flags, "session-dir");
-    }
+  const stray = Object.keys(out.flags).filter(
+    (name) => !allowed.includes(name)
+  );
 
-    if (out.action !== "quota-reprobe") {
-      need(out.flags, "host");
-    }
+  if (stray.length || (positional && NO_POSITIONAL.has(out.action))) {
+    throw new UsageError(
+      `session ${out.action} accepts only ${allowed.join(", ")}`
+    );
+  }
 
-    const quotaFlags = ["platform", "model", "mode"];
-
-    if (out.action === "quota-reprobe") {
-      validateQuotaReprobe(out, positional, quotaFlags);
-    } else if (quotaFlags.some((name) => out.flags[name] !== undefined)) {
-      throw new UsageError("platform, model, and mode are for quota-reprobe");
+  for (const name of ["platform", "model", "mode"]) {
+    if (out.flags[name]?.trim() === "") {
+      throw new UsageError(`--${name} requires a nonempty value`);
     }
+  }
+
+  const { limit, increment } = out.flags;
+
+  if (limit !== undefined && !/^[1-9]\d*$/u.test(limit)) {
+    throw new UsageError("--limit must be a positive integer");
+  }
+
+  if (increment !== undefined && !/^I\d{2,}$/u.test(increment)) {
+    throw new UsageError("--increment must be an increment ID such as I01");
   }
 
   return out;

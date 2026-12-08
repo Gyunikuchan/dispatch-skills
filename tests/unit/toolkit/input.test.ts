@@ -89,6 +89,9 @@ const assertInvalidInputAsync = async <T>(fn: () => Promise<T>) => {
   });
 };
 
+const kindOf = (rendered: { value?: unknown }) =>
+  narrow(rendered.value, withFields({ briefPath: text, kind: text }));
+
 describe("unified payload input reader and handlers", () => {
   test("readTextPayload reads file, stdin -, and inline flags with UTF-8 BOM stripping and fail-closed conflicts", () => {
     const f = sessionFixture({ memory: true });
@@ -318,6 +321,135 @@ describe("unified payload input reader and handlers", () => {
       assertInvalidInput(() =>
         readJsonPayload(makeContext(f, [], { json: "{broken" }), directSpec)
       );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("readJsonPayload leaves an optional direct field absent, reads it when given, and still requires the others", () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const spec = {
+        positional: "values",
+        inlineFlag: "json",
+        direct: [
+          { flag: "objective", key: "objective" },
+          { flag: "questions", key: "questions" },
+          { flag: "output-path", key: "outputPath", optional: true },
+        ] as const,
+        label: "explorer values",
+      };
+
+      assert.deepEqual(
+        readJsonPayload(
+          makeContext(f, [], { objective: "Map", questions: "How?" }),
+          spec
+        ),
+        { objective: "Map", questions: "How?" }
+      );
+
+      assert.deepEqual(
+        readJsonPayload(
+          makeContext(f, [], {
+            objective: "Map",
+            questions: "How?",
+            "output-path": "map.context.md",
+          }),
+          spec
+        ),
+        { objective: "Map", questions: "How?", outputPath: "map.context.md" }
+      );
+
+      // An optional flag alone, or a required flag without its partner, fails closed.
+      assertInvalidInput(() =>
+        readJsonPayload(
+          makeContext(f, [], { "output-path": "map.context.md" }),
+          spec
+        )
+      );
+      assertInvalidInput(() =>
+        readJsonPayload(makeContext(f, [], { objective: "Map" }), spec)
+      );
+      assertInvalidInput(() =>
+        readJsonPayload(
+          makeContext(f, [], {
+            objective: "Map",
+            questions: "How?",
+            "output-path": " ",
+          }),
+          spec
+        )
+      );
+
+      // A direct flag never mixes with another input form.
+      assertInvalidInput(() =>
+        readJsonPayload(
+          makeContext(f, [], {
+            objective: "Map",
+            questions: "How?",
+            json: "{}",
+          }),
+          spec
+        )
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief explorer renders a research brief from direct flags, a map brief with an output path, and writes nothing when the forms mix", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.deps.orchestrator = { platform: "codex", model: null };
+
+      const research = await renderExplorerBrief(
+        makeContext(f, [], { objective: "Explore inputs", questions: "How?" })
+      );
+
+      assert.equal(research.ok, true);
+      assert.equal(kindOf(research).kind, "research");
+
+      assert.match(
+        fs.readFileSync(kindOf(research).briefPath, "utf-8"),
+        /Explore inputs[\s\S]*How\?/u
+      );
+
+      const map = await renderExplorerBrief(
+        makeContext(f, [], {
+          objective: "Explore inputs",
+          questions: "How?",
+          "output-path": "inputs.context.md",
+        })
+      );
+
+      assert.equal(kindOf(map).kind, "map");
+      assert.match(
+        fs.readFileSync(kindOf(map).briefPath, "utf-8"),
+        /inputs\.context\.md/u
+      );
+
+      const briefs = path.join(f.session, ".state", "briefs");
+      const before = fs.readdirSync(briefs);
+      f.deps.readStdin = () => "{}";
+
+      for (const mixed of [
+        makeContext(f, [], {
+          objective: "Explore",
+          questions: "How?",
+          json: "{}",
+        }),
+        makeContext(f, ["-"], { objective: "Explore", questions: "How?" }),
+        makeContext(f, [], { "output-path": "inputs.context.md" }),
+        makeContext(f, [], { objective: "Explore" }),
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await assertInvalidInputAsync(
+          async () => await renderExplorerBrief(mixed)
+        );
+        assert.deepEqual(fs.readdirSync(briefs), before);
+      }
     } finally {
       f.cleanup();
     }

@@ -182,7 +182,7 @@ export interface ParsedPlan {
   governedText: string;
   /** Criterion IDs plus review finding IDs recorded in the plan, sorted and unique. */
   planIds: readonly string[];
-  /** Source from the start through the `## Task Map` section: the context every task writer shares. */
+  /** The `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` ranges every task writer shares; `writerPlanContext` adds the task-map slice. */
   sharedContext: string;
 }
 
@@ -197,30 +197,13 @@ export interface DesignIncrement {
   paths: readonly string[];
 }
 
-export type IncrementState =
-  | "complete"
-  | "active"
-  | "ready"
-  | "blocked"
-  | "invalidated";
-
-export interface ExecutionStatusRow {
-  id: string;
-  state: IncrementState;
-  nextAction: string;
-}
-
 export interface ParsedDesign {
   approachRequirements?: readonly string[];
   title: string | null;
   box: Readonly<Record<string, string>>;
   increments: readonly DesignIncrement[];
   details: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  executionStatus: {
-    rows: readonly ExecutionStatusRow[];
-    nextAction: string | null;
-  } | null;
-  /** Source without `## Execution Status` and `## Review Findings & Resolutions`; the caller hashes it. */
+  /** Source without `## Review Findings & Resolutions`; the caller hashes it. */
   governedText: string;
 }
 

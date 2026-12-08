@@ -15,6 +15,12 @@ import type {
 } from "../skills/dispatch/scripts/toolkit/cli.ts";
 import { stripGeneratedMarkers } from "../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { GitDeps } from "../skills/dispatch/scripts/toolkit/git.ts";
+import {
+  BRIEF_GOLDEN_INPUTS,
+  goldenDesignRecords,
+  goldenIncrementFolder,
+  incrementDesignSource,
+} from "../tests/fixtures/brief-golden-inputs.ts";
 
 // SECTION: Types
 
@@ -104,7 +110,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
       "references/verbs/implement.md": conditional("increment"),
-      [`${TOOLKIT}#session-init`]: conditional("For each ready increment"),
       [`${TOOLKIT}#brief-orchestrator`]: conditional("child orchestrator"),
       "references/platforms.md#child-orchestrators":
         conditional("child orchestrator"),
@@ -436,12 +441,13 @@ export const SKILL_LINKS = {
 // NOTE: The quality-bar principle clauses (new-requirement reshape clause in `maintainability`, +346 B, on design; the same clause plus the gate 3 Oracle points net of the Prune trim, +85 B, on review, plan and implement) exceed the 200 B allowance over the prior reading on four verbs, so distinct and workload rise to measured + 200 B rounded up to 100 B: design 68,548 -> 68,894 (+346 B, ceiling 69,100), review 46,780 -> 47,211 (+431 B, ceiling 47,500), plan 76,807 -> 77,238 (+431 B, ceiling 77,500), implement 80,151 -> 80,582 (+431 B, ceiling 80,800). Verify and every editable figure are unchanged.
 // NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
 // NOTE: I03 (T8 prose) resets every ceiling to measured + 200 B rounded up to 100 B: the Git-fault, review-settlement, task-setup, landing and zero-count cleanup text in `toolkit.md` and the `verbs/implement.md` steps 3, 5, 6 and 7 add 77 B to every verb reading and 100 B more to implement, and `verbs/implement.md` no longer links `toolkit.md#brief-render` because `worktree create --brief` renders the brief. Measured workload/editable: design 60,008/45,055 (59,931/44,978), review 38,452/25,419 (38,375/25,342), verify 23,106/21,511 (23,029/21,434), plan 68,441/48,659 (68,364/48,582), implement 73,535/54,968 (73,358/54,791).
+// NOTE: I04 resets the design ceilings to measured + 200 B rounded up to 100 B: the design reading falls 224 B (60,008 to 59,784; editable 45,055 to 44,831) because `templates/design.md` falls 530 B (4,499 to 3,969; the `## Execution Status` section goes) while `verbs/design.md` grows 294 B (4,747 to 5,041; the design-session resume and increment steps) and `SKILL.md` 12 B (7,185 to 7,197). The `design.md` declaration of `toolkit.md#session-init` was stale (its prose no longer links the section), so it leaves the manifest with no byte effect. Review (38,464/25,431) and plan (68,453/48,671) rise 12 B for `SKILL.md`; verify (23,221/21,626) and implement (73,650/55,083) rise 115 B for `SKILL.md` and 103 B in `verbs/verify.md` (7,538 to 7,641). Those four stay under their ceilings with 117 to 269 B of headroom, so none rises.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 60_300,
-    workload: 60_300,
-    editableDistinct: 45_300,
-    editableWorkload: 45_300,
+    distinct: 60_000,
+    workload: 60_000,
+    editableDistinct: 45_100,
+    editableWorkload: 45_100,
   },
   review: {
     distinct: 38_700,
@@ -1205,7 +1211,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   // Base 13,613: +2,699 B of writer delegation and the Claude host launch paragraph, which the brief reached through SKILL.md, host-file links and `brief.ts` text before; the writer gets no Windows block.
   { label: "writer brief (no RED capture)", portable: 16_312 },
   // Base 2,010: +3,557 B of child-orchestrator delegation, Claude host, sandbox-recovery and Windows blocks that the brief linked to as host files before.
-  { label: "increment orchestrator brief", portable: 5567 },
+  // NOTE: I04 raises 5,567 -> 5,875 (measured, +308 B over the ceiling, +486 B over the 5,389 B reading before the change). The brief template is unchanged; the row now renders the values that `brief orchestrator --increment` derives from the design session: the 316 B increment-facts block (graph Summary and Paths, the eight `<details>` fields and one note) that the old fixture left as `none`, plus absolute repository, controller, spec and increment-session paths, the prior-walkthrough path and the launch-authority sentence in place of short placeholders (+170 B).
+  { label: "increment orchestrator brief", portable: 5875 },
 ];
 
 export interface ReportOptions {
@@ -1316,16 +1323,6 @@ export const PACK_FIXTURE = {
   },
   // NOTE: pinned so a render never reads the host OS; win32 adds the Windows block to the host and child-orchestrator roles, so the orchestrator row is its largest.
   hostOs: "win32",
-  orchestrator: {
-    controllerPaths: "`skills/dispatch` (fixed controller paths)",
-    designSession: "`docs/design-session` with `design.md`",
-    specPath: "`docs/design-session/spec.md`",
-    incrementSession: "`docs/increment-session` (increment `one`)",
-    level: "medium",
-    parentModelEffort: "claude-sonnet, high",
-    priorWalkthroughs: "none",
-    launchAuthority: "native subagents, inherited from the parent",
-  },
   commit: "a".repeat(40),
   verifier: { focus: "The first module serves the fixture state." },
   review: {
@@ -1540,6 +1537,23 @@ const writeJson = (file: string, value: unknown) => {
 
 const json = (value: unknown) => ({ json: JSON.stringify(value) });
 
+const writeLedger = (sessionDir: string, records: readonly object[]) => {
+  fs.writeFileSync(
+    path.join(sessionDir, "ledger.jsonl"),
+    `${records
+      .map((entry, index) =>
+        JSON.stringify({
+          seq: index + 1,
+          at: PACK_FIXTURE.at,
+          key: `record-${index + 1}`,
+          by: "orchestrator",
+          ...entry,
+        })
+      )
+      .join("\n")}\n`
+  );
+};
+
 // Each brief renderer writes its file under the session; the pack is that file as the actor reads it.
 const briefFile = async (
   result: Promise<{ value: unknown }>,
@@ -1723,19 +1737,45 @@ const seedPacks = (
     },
   ];
 
+  writeLedger(session, records);
+
+  // The orchestrator row reads a design session whose ledger holds an approval, a completed increment and the seeded one.
+  const designSession = path.join(fixtureRoot, "design-session");
+  const { orchestrator } = BRIEF_GOLDEN_INPUTS;
+  const walkthrough = path.join(repo, orchestrator.walkthroughFile);
+
+  const designManifest: Manifest = {
+    ...manifest,
+    folderName: "design-session",
+    sessionId: "path-bytes-design",
+    safeSessionId: "path-bytes-design",
+  };
+
+  fs.mkdirSync(designSession);
+  fs.mkdirSync(path.dirname(walkthrough), { recursive: true });
+  fs.writeFileSync(walkthrough, "I01 done\n");
   fs.writeFileSync(
-    path.join(session, "ledger.jsonl"),
-    `${records
-      .map((entry, index) =>
-        JSON.stringify({
-          seq: index + 1,
-          at: fixture.at,
-          key: `record-${index + 1}`,
-          by: "orchestrator",
-          ...entry,
-        })
-      )
-      .join("\n")}\n`
+    path.join(repo, orchestrator.designFile),
+    incrementDesignSource(orchestrator.rows)
+  );
+
+  for (const [id] of orchestrator.rows) {
+    fs.mkdirSync(path.join(repo, goldenIncrementFolder(id)), {
+      recursive: true,
+    });
+  }
+
+  writeJson(path.join(designSession, "manifest.json"), designManifest);
+
+  writeLedger(
+    designSession,
+    goldenDesignRecords({
+      spec: specHash,
+      design: kit.artifacts.artifactHash(
+        "design",
+        incrementDesignSource(orchestrator.rows)
+      ),
+    })
   );
 
   const deps: CliDeps = {
@@ -1803,9 +1843,14 @@ const seedPacks = (
       label: "increment orchestrator brief",
       render: async () =>
         await briefFile(
-          kit.brief.renderOrchestratorBrief(
-            context([], json(fixture.orchestrator))
-          ),
+          kit.brief.renderOrchestratorBrief({
+            ...context([], {
+              increment: orchestrator.increment,
+              "parent-model-effort": orchestrator.parentModelEffort,
+            }),
+            session: designSession,
+            manifest: designManifest,
+          }),
           "briefPath"
         ),
     },

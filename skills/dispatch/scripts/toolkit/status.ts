@@ -12,9 +12,10 @@ import {
   pendingRejectionWarnings,
 } from "./confirmations.ts";
 import { safeRelativePath } from "./domain/context.ts";
+import { detailField, namesIncrement, parseDesign } from "./domain/design.ts";
 import { parsePlan } from "./domain/plan.ts";
 import { effectiveSeverity } from "./domain/severity.ts";
-import type { ParsedPlan } from "./domain/types.ts";
+import type { ParsedDesign, ParsedPlan } from "./domain/types.ts";
 import {
   cleanupBinding,
   latestCleanup,
@@ -54,8 +55,11 @@ import {
   unlandedWrite,
 } from "./integration-state.ts";
 import {
+  confirmGate,
   containedSessionPath,
   currentHashes,
+  currentSnapshot,
+  designApprovalCurrent,
   foldLedger,
   gate,
   gitObjectId,
@@ -860,6 +864,14 @@ export const RESUME_ROUTES = {
   delivered: { next: "continue", action: "report complete" },
   complete: { next: "done" },
   closed: { next: "inspect", action: "worktree cleanup" },
+  // design session
+  "spec-confirm-pending": { next: "inspect", action: "confirm" },
+  "design-approval-pending": { next: "inspect", action: "approval" },
+  "increment-missing": { next: "continue", action: "session seed-increment" },
+  "increment-ready": { next: "continue", action: "session seed-increment" },
+  "increment-active": { next: "inspect", action: "brief orchestrator" },
+  "increment-blocked": { next: "inspect", action: "increment" },
+  "design-complete": { next: "done" },
   // existing reasons: next unchanged
   "state-unreadable": { next: "inspect", action: "status show" },
   "gate-blocked": { next: "inspect", action: "status show" },
@@ -881,7 +893,280 @@ interface ResumeView {
   evidence?: string;
   round?: string;
   cleanup?: "checkpoint" | "unbound";
+  increments?: readonly IncrementEntry[];
 }
+
+// SECTION: design-session resume
+
+type IncrementState =
+  | "completed"
+  | "blocked"
+  | "missing"
+  | "seeded"
+  | "launched"
+  | "ready"
+  | "waiting";
+
+interface IncrementEntry {
+  id: string;
+  state: IncrementState;
+  action: string;
+  blockedBy?: string[];
+  reason?: string;
+}
+
+/** The `Parallel safety` text that clauses and ids are read from: parenthetical spans go first (an unclosed `(` removes nothing); backticked spans without an id go next, so a file name never ends a clause; ids take one case; `to`, `through` and U+2010–U+2012 between two ids become the range dash. */
+const safetyText = (field: string) => {
+  let text = field;
+
+  for (let next = ""; next !== text;) {
+    next = text;
+    text = text.replaceAll(/\([^()]*\)/gu, " ");
+  }
+
+  return text
+    .replaceAll(/`[^`]*`/gu, (span) => (/\bI\d{2}\b/iu.test(span) ? span : " "))
+    .replaceAll("`", "")
+    .replaceAll(/\bi(?=\d{2}\b)/gu, "I")
+    .replaceAll(
+      /(?<cap1>\bI\d{2})\s*(?:\s(?:to|through)\s|[\u2010-\u2012])\s*(?<cap2>I\d{2}\b)/giu,
+      "$1–$2"
+    );
+};
+
+/** The text of each `unsafe` clause of a `Parallel safety` field. A clause runs to the next `;` or word `safe` or `unaffected`, never to `.`, so an abbreviation cannot hide a later id. */
+const unsafeClauses = (field: string) =>
+  [
+    ...safetyText(field).matchAll(
+      /\bunsafe\b(?<cap1>[^;]*?)(?=;|\bsafe\b|\bunaffected\b|$)/giu
+    ),
+  ].map((match) => match[1] ?? "");
+
+/** Increment ids that the `unsafe` clauses of a `Parallel safety` field name. */
+export const unsafeNamedIncrements = (field: string, ids: readonly string[]) =>
+  new Set(
+    ids.filter((id) =>
+      unsafeClauses(field).some((clause) => namesIncrement(clause, id))
+    )
+  );
+
+export const startsSafe = (field: string) => /^\s*safe\b/iu.test(field);
+
+/** The `others` that cannot run beside `id`: either field names the other in an unsafe clause, holds an unsafe clause that names no increment, or names none and is not safe. An increment is never incompatible with itself. */
+export const incompatibleIncrements = (
+  design: Pick<ParsedDesign, "increments" | "details">,
+  id: string,
+  others: readonly string[]
+) => {
+  const ids = design.increments.map((row) => row.id);
+
+  const profile = (target: string) => {
+    const field = detailField(design.details[target], "Parallel safety");
+    const named = unsafeNamedIncrements(field, ids);
+
+    return {
+      named,
+      open:
+        unsafeClauses(field).some(
+          (clause) => !ids.some((other) => namesIncrement(clause, other))
+        ) ||
+        (named.size === 0 && !startsSafe(field)),
+    };
+  };
+
+  const mine = profile(id);
+
+  return others.filter((other) => {
+    const theirs = profile(other);
+
+    return (
+      other !== id &&
+      (mine.open ||
+        theirs.open ||
+        mine.named.has(other) ||
+        theirs.named.has(id))
+    );
+  });
+};
+
+const isDirectory = (dir: string) => {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+const latestIncrement = (fold: Fold, id: string) =>
+  fold.records.findLast(
+    (row) => row.kind === "increment" && row.data["increment"] === id
+  );
+
+/** Each increment's state from its latest `increment` record; `missing` is a `seeded` or `launched` record whose folder is gone. */
+export const incrementStates = (
+  design: ParsedDesign,
+  fold: Fold,
+  repositoryRoot: string
+) => {
+  const recorded = (id: string) => latestIncrement(fold, id);
+
+  const phases = new Map(
+    design.increments.map(({ id }) => [id, recorded(id)?.data["phase"]])
+  );
+
+  return new Map(
+    design.increments.map(({ id, prerequisites }): [string, IncrementState] => {
+      const phase = phases.get(id);
+
+      if (phase === "completed" || phase === "blocked") {
+        return [id, phase];
+      }
+
+      if (phase === "seeded" || phase === "launched") {
+        const dir = path.resolve(
+          repositoryRoot,
+          textValue(recorded(id)?.data["sessionDir"])
+        );
+
+        return [id, isDirectory(dir) ? phase : "missing"];
+      }
+
+      return [
+        id,
+        prerequisites.every((prereq) => phases.get(prereq) === "completed")
+          ? "ready"
+          : "waiting",
+      ];
+    })
+  );
+};
+
+interface DesignView {
+  reason: ResumeReason;
+  action?: string;
+  increments: IncrementEntry[];
+}
+
+const designBlock = (reason: ResumeReason): DesignView => ({
+  reason,
+  increments: [],
+});
+
+const SEED_COMMAND = (id: string) =>
+  `session seed-increment --design-session <session> --increment ${id} --host <platform>`;
+
+/** The listed entry of an increment that is not `completed` or `waiting`; `waits` names what keeps an unadmitted one back. */
+const incrementEntry = (
+  id: string,
+  state: IncrementState,
+  fold: Fold,
+  waits: string[] | undefined
+): IncrementEntry[] => {
+  if (state === "completed" || state === "waiting") {
+    return [];
+  }
+
+  const action = {
+    seeded: `brief orchestrator --increment ${id}`,
+    launched: "increment",
+    blocked: "increment",
+    missing: waits ? "wait" : SEED_COMMAND(id),
+    ready: waits ? "wait" : SEED_COMMAND(id),
+  }[state];
+
+  return [
+    {
+      id,
+      state,
+      action,
+      ...(waits && { blockedBy: waits }),
+      ...(state === "blocked" && {
+        reason: textValue(latestIncrement(fold, id)?.data["reason"]),
+      }),
+    },
+  ];
+};
+
+/** Reason and per-increment entries of a design session that no plan binds. */
+const designResume = (
+  repositoryRoot: string,
+  fold: Fold,
+  bind: LedgerRecord
+): DesignView => {
+  const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
+
+  const parsed =
+    typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
+
+  if (parsed === null || !parsed.ok) {
+    return designBlock("state-unreadable");
+  }
+
+  if (!confirmGate(fold, hashes.spec).allowed) {
+    return designBlock("spec-confirm-pending");
+  }
+
+  if (!designApprovalCurrent(fold, hashes.spec, hashes.design)) {
+    return designBlock("design-approval-pending");
+  }
+
+  const { design } = parsed;
+  const states = incrementStates(design, fold, repositoryRoot);
+  const ids = design.increments.map((row) => row.id);
+
+  const inState = (...wanted: IncrementState[]) =>
+    ids.filter((id) => wanted.includes(states.get(id) ?? "waiting"));
+
+  const active = inState("seeded", "launched");
+  const admitted: string[] = [];
+  const blockedBy = new Map<string, string[]>();
+
+  for (const id of [...inState("missing"), ...inState("ready")]) {
+    const clashes = incompatibleIncrements(design, id, [
+      ...active,
+      ...admitted,
+    ]);
+
+    if (clashes.length > 0) {
+      blockedBy.set(id, clashes);
+    } else {
+      admitted.push(id);
+    }
+  }
+
+  const increments = ids.flatMap((id) =>
+    incrementEntry(id, states.get(id) ?? "waiting", fold, blockedBy.get(id))
+  );
+
+  const reseedable = (state: IncrementState) =>
+    admitted.some((id) => states.get(id) === state);
+
+  if (reseedable("missing")) {
+    return { reason: "increment-missing", increments };
+  }
+
+  if (reseedable("ready")) {
+    return { reason: "increment-ready", increments };
+  }
+
+  if (active.length > 0) {
+    return {
+      reason: "increment-active",
+      ...(inState("seeded").length === 0 && { action: "increment" }),
+      increments,
+    };
+  }
+
+  if (inState("blocked").length > 0) {
+    return { reason: "increment-blocked", increments };
+  }
+
+  return designBlock(
+    inState("completed").length === ids.length
+      ? "design-complete"
+      : "state-unreadable"
+  );
+};
 
 const existingRecoveryPath = (
   session: string,
@@ -1151,15 +1436,17 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
   const result = (
     reason: ResumeReason,
-    options: Pick<ResumeView, "round" | "evidence"> & {
+    options: Pick<ResumeView, "round" | "evidence" | "increments"> & {
       task?: string;
+      action?: string;
       recoverySelection?: RecoverySelection | undefined;
     } = {}
   ) => {
     const route = RESUME_ROUTES[reason];
-    const { task, recoverySelection, ...fields } = options;
+    const { task, recoverySelection, action: override, ...fields } = options;
 
-    const routeAction = "action" in route ? route.action : undefined;
+    const routeAction =
+      override ?? ("action" in route ? route.action : undefined);
 
     const action =
       task !== undefined && task !== "" && routeAction !== undefined
@@ -1197,6 +1484,21 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       const bind = latest(fold, "bind");
 
       if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
+        if (
+          bind !== undefined &&
+          manifest.increment === undefined &&
+          typeof bind.data["design"] === "string" &&
+          bind.data["design"] !== ""
+        ) {
+          const { reason, ...rest } = designResume(
+            manifest.repositoryRoot,
+            fold,
+            bind
+          );
+
+          return result(reason, rest);
+        }
+
         return result("plan-pending");
       }
 

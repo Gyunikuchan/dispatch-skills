@@ -69,6 +69,71 @@ const PLAN = [
   "",
 ].join("\n");
 
+export type IncrementRow = readonly [
+  id: string,
+  prerequisites: string,
+  safety: string,
+];
+
+/** A design that `parseDesign` accepts; each row sets one increment's prerequisites and `Parallel safety` field. */
+export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
+  [
+    "# Importer design",
+    "",
+    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
+    "> **Decide:** none",
+    "> **Risk:** med — touches ingestion",
+    `> **Increments:** ${rows.length}`,
+    "",
+    "## At a Glance",
+    "- Stage the importer.",
+    "",
+    "## Approach",
+    "REQ-1 strategy",
+    "What.",
+    "",
+    "## Alternatives & Decisions",
+    "Chosen.",
+    "",
+    "## Risks, Security & Operations",
+    "Risks.",
+    "",
+    "## Architecture & Boundaries",
+    "How.",
+    "",
+    "## Increment Dependency Graph",
+    "| ID | Priority | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- | --- |",
+    ...rows.map(
+      ([id, prerequisites], index) =>
+        `| ${id} | ${index + 1} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
+    ),
+    "",
+    "## Increment Details",
+    ...rows.flatMap(([id, , safety]) => [
+      `### ${id} Step`,
+      `- ${id} behaviour is implemented.`,
+      "<details>",
+      "",
+      `- Outcome: ${id} outcome delivered`,
+      `- Scope: src/${id.toLowerCase()}.ts`,
+      "- Non-scope: other modules",
+      `- Observable behavior: ${id} observable`,
+      `- Affected contracts: ${id} contract`,
+      `- Validation: node --test ${id}`,
+      `- Rollback boundary: revert ${id}`,
+      `- Parallel safety: ${safety}`,
+      "</details>",
+      "",
+    ]),
+    "## Final Integration",
+    "Run everything.",
+    "",
+    "## Review Findings & Resolutions",
+    "*No reviews conducted yet.*",
+    "",
+  ].join("\n");
+
 export const BRIEF_GOLDEN_INPUTS = {
   host: "claude",
   hostOs: "win32",
@@ -106,19 +171,17 @@ export const BRIEF_GOLDEN_INPUTS = {
     questions: ["Which module owns the fixture state?", "Who consumes it?"],
     mapFile: "fixture.context.md",
   },
+  // NOTE: the child orchestrator brief reads a fixture design session: I01 completed with a walkthrough, I02 seeded with one note, and an approval that holds the all-increments opt-in.
   orchestrator: {
-    controllerPaths: "`skills/dispatch` (fixed controller paths)",
-    designSession: "`docs/design-session` with `design.md`",
-    specPath: "`docs/design-session/spec.md`",
-    incrementSession: "`docs/increment-session` (increment `one`)",
-    level: "medium",
+    increment: "I02",
     parentModelEffort: "claude-sonnet, high",
-    priorWalkthroughs: "none",
-    launchAuthority: "native subagents, inherited from the parent",
-    incrementFacts: [
-      "Plan pinned at governed hash sha256:abc",
-      "Scope: brief actions",
-    ],
+    designFile: "fixture-increments.design.md",
+    rows: [
+      ["I01", "none", "Safe"],
+      ["I02", "I01", "Safe"],
+    ] satisfies readonly IncrementRow[],
+    walkthroughFile: "docs/i01.walkthrough.md",
+    note: "Keep the fixture state pure.",
   },
   verifier: { cycle: "1", focus: "The first module serves the fixture state." },
   delegate: {
@@ -183,3 +246,65 @@ export const goldenLedgerRecords = (
     },
   },
 ];
+
+/** Folder of a fixture increment session, relative to the repository. */
+export const goldenIncrementFolder = (id: string) =>
+  `.scratch/dispatch-skills/20260101T0002Z-${id.toLowerCase()}`;
+
+interface CompletedData {
+  commit?: string;
+  walkthrough?: string;
+}
+
+const goldenIncrement = (
+  id: string,
+  phase: string,
+  data: CompletedData = {}
+) => ({
+  kind: "increment",
+  key: `increment:${id}:${phase}:1`,
+  by: phase === "seeded" ? "tool" : "orchestrator",
+  data: {
+    phase,
+    increment: id,
+    sessionDir: goldenIncrementFolder(id),
+    ...data,
+  },
+});
+
+/** Ledger rows of the fixture design session: a current approval with the all-increments opt-in, I01 completed, I02 seeded and one I02 note. */
+export const goldenDesignRecords = (hashes: {
+  spec: string;
+  design: string;
+}) => {
+  const { designFile, walkthroughFile, note } =
+    BRIEF_GOLDEN_INPUTS.orchestrator;
+
+  return [
+    {
+      kind: "bind",
+      by: "tool",
+      data: { spec: BRIEF_GOLDEN_INPUTS.specFile, design: designFile },
+    },
+    { kind: "level", data: { level: BRIEF_GOLDEN_INPUTS.level } },
+    {
+      kind: "confirm",
+      by: "user",
+      quote: "Approved",
+      data: { spec: hashes.spec },
+    },
+    {
+      kind: "approval",
+      by: "user",
+      quote: "Approved",
+      data: { ...hashes, allIncrements: true },
+    },
+    goldenIncrement("I01", "seeded"),
+    goldenIncrement("I01", "completed", {
+      commit: COMMIT,
+      walkthrough: walkthroughFile,
+    }),
+    goldenIncrement("I02", "seeded"),
+    { kind: "note", key: "increment:I02:decision", data: { text: note } },
+  ];
+};

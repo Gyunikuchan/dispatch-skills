@@ -750,3 +750,85 @@ test("approval append warns about a pending MUST rejection and stays silent once
     assert.equal(latest(foldLedger(f.session), "approval")?.seq, approved.seq);
   });
 });
+
+test("a design-only approval binds spec and design, takes allIncrements either way and still refuses a different key set", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    let n = 0;
+
+    const add = async (
+      kind: string,
+      data: JsonObject,
+      extra: JsonObject = {}
+    ) =>
+      await appendRecord(
+        f.session,
+        { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
+        f.deps
+      );
+
+    const user = { by: "user", quote: "Approve the design" };
+    f.artifact("mission.spec.md", "# Mission\n");
+    f.artifact("strategy.design.md", "# Strategy\n");
+    await add("bind", {
+      spec: "mission.spec.md",
+      design: "strategy.design.md",
+    });
+
+    const hashes = () =>
+      currentHashes(f.root, latest(foldLedger(f.session), "bind"));
+
+    const { spec } = hashes();
+    await add("confirm", { spec: defined(spec) }, user);
+
+    assert.equal(
+      gate(foldLedger(f.session), hashes(), "medium").reason,
+      "missing-approval"
+    );
+
+    for (const data of [
+      { allIncrements: true },
+      { spec: defined(spec) },
+      { spec: defined(spec), allIncrements: true },
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(add("approval", data, user), {
+        reason: "invalid-record",
+      });
+    }
+
+    for (const allIncrements of [true, false]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const stored = await add(
+        "approval",
+        { ...hashes(), allIncrements },
+        user
+      );
+
+      assert.equal(stored.deduped, false);
+      assert.equal(
+        gate(foldLedger(f.session), hashes(), "medium").allowed,
+        true
+      );
+    }
+
+    const approved = latest(foldLedger(f.session), "approval");
+    assert.equal(approved?.data["allIncrements"], false);
+
+    await assert.rejects(
+      add("approval", { ...hashes(), plan: defined(spec) }, user),
+      { reason: "approval-stale" }
+    );
+    await assert.rejects(
+      add(
+        "approval",
+        { spec: defined(spec), design: `sha256:${"0".repeat(64)}` },
+        user
+      ),
+      { reason: "approval-stale" }
+    );
+  } finally {
+    f.cleanup();
+  }
+});

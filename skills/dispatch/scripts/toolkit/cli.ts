@@ -73,9 +73,10 @@ import {
   foldLedger,
   latest,
   queryLedger,
+  withLedger,
 } from "./ledger.ts";
 import type { Fold } from "./ledger.ts";
-import { lintArtifact } from "./lint.ts";
+import { fixPlan, isClaimsTarget, lintArtifact, lintClaims } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import {
   capSummary,
@@ -89,7 +90,12 @@ import type { HandlerResult, ToolResult } from "./output.ts";
 import { validateRecord } from "./records.ts";
 import { reportComplete, reportRender } from "./report.ts";
 import { refreshFindingsSection, rulingReview } from "./review-findings.ts";
-import { reviewDirectory } from "./review-state.ts";
+import {
+  reviewDirectory,
+  reviewFindingsFile,
+  reviewRoundDirectory,
+  reviewRoundEntries,
+} from "./review-state.ts";
 import type { RecoverySelection } from "./review-state.ts";
 import { inStep, reviewRun } from "./review.ts";
 import { resumeStatus, statusReport } from "./status.ts";
@@ -121,7 +127,14 @@ const exclusiveFlags = [
   "model",
   "effort",
   "fix-review-lite",
+  "fix",
+  "cycle",
   "note",
+  "objective",
+  "questions",
+  "output-path",
+  "increment",
+  "parent-model-effort",
 ];
 
 const booleanFlags = new Set([
@@ -134,7 +147,9 @@ const booleanFlags = new Set([
   "probe",
   "resume",
   "fix-review-lite",
+  "fix",
   "helper-cleanup",
+  "init-assignment",
 ]);
 
 const toolkitFlags: ParseArgsConfig["options"] = Object.fromEntries(
@@ -187,6 +202,76 @@ const lintBound = (session: string, file: string, repositoryRoot: string) => {
 
   return lintArtifact(file, { repositoryRoot, fold, ...(bind && { bind }) });
 };
+
+// SECTION: Lint modes
+// Each mode bars the flags of the others; a plain artifact lint takes only the edit flags.
+const LINT_BARRED_FLAGS = {
+  claims: ["edit", "json", "fix", "fix-review-lite"],
+  fix: ["edit", "json", "cycle", "fix-review-lite"],
+  artifact: ["cycle"],
+};
+
+const checkLintFlags = (
+  values: HandlerContext["values"],
+  mode: keyof typeof LINT_BARRED_FLAGS
+) => {
+  const clash = LINT_BARRED_FLAGS[mode].find(
+    (flag) => values[flag] !== undefined && values[flag] !== false
+  );
+
+  if (clash !== undefined) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      mode === "artifact"
+        ? `--${clash} is only for a claims file`
+        : `--${clash} cannot combine with ${mode === "fix" ? "--fix" : "a claims file"}`
+    );
+  }
+};
+
+const planReviewed = (session: string, plan: string) => {
+  const directory = reviewDirectory(session, reviewId("plan", plan));
+
+  try {
+    return reviewRoundEntries(fs.readdirSync(directory)).some(({ number }) =>
+      fs.existsSync(reviewFindingsFile(reviewRoundDirectory(directory, number)))
+    );
+  } catch {
+    // A plan that never had a review has no directory.
+    return false;
+  }
+};
+
+/** Why `lint run --fix` must not move the plan: an approval or a completed review round binds its bytes. */
+const planLock = (fold: Fold, session: string, plan: string) => {
+  if (
+    fold.records.some(
+      (row) => row.kind === "approval" && Object.hasOwn(row.data, "plan")
+    )
+  ) {
+    return "the session holds a plan approval";
+  }
+
+  return planReviewed(session, plan)
+    ? "a review round of the plan is complete"
+    : undefined;
+};
+
+// NOTE: --fix runs under the ledger lock so an approval cannot land between the guard and the write.
+const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
+  await withLedger(
+    ctx.session,
+    "lint run",
+    ctx.deps,
+    // oxlint-disable-next-line eslint/require-await -- LedgerTransaction callbacks return a promise; the fix path is synchronous.
+    async (tx) => ({
+      fixed: fixPlan(artifactPath, () =>
+        planLock(tx.fold, ctx.session, artifactPath)
+      ),
+      value: lintBound(ctx.session, artifactPath, ctx.manifest.repositoryRoot),
+    })
+  );
 
 const parseNativeFailure = (entry: string | boolean) => {
   if (typeof entry !== "string") {
@@ -919,6 +1004,28 @@ const handlers: HandlerTable = {
       );
     }
 
+    const fix = ctx.values["fix"] === true;
+
+    if (isClaimsTarget(target)) {
+      checkLintFlags(ctx.values, "claims");
+
+      const claims = lintClaims(
+        session,
+        path.resolve(target),
+        typeof ctx.values["cycle"] === "string"
+          ? ctx.values["cycle"]
+          : undefined
+      );
+
+      return {
+        ok: true,
+        value: { kind: "claims", errors: [], warnings: [], ...claims },
+        summary: `claims: ${claims.rows} rows, cycle ${claims.cycle}, 0 errors; ${claims.hash}`,
+        exit: 0,
+      };
+    }
+
+    checkLintFlags(ctx.values, fix ? "fix" : "artifact");
     const withBrief = ctx.values["fix-review-lite"] === true;
     let editFields: ReturnType<typeof readLintEditFields>;
 
@@ -937,14 +1044,21 @@ const handlers: HandlerTable = {
     }
 
     const artifactPath = path.resolve(target);
-    let checked: Awaited<ReturnType<typeof appendLintEdit>>;
+
+    let checked: Awaited<ReturnType<typeof appendLintEdit>> & {
+      fixed?: string[];
+    };
 
     try {
-      checked = editFields
-        ? await appendLintEdit(session, artifactPath, editFields, deps)
-        : {
-            value: lintBound(session, artifactPath, manifest.repositoryRoot),
-          };
+      if (editFields) {
+        checked = await appendLintEdit(session, artifactPath, editFields, deps);
+      } else if (fix) {
+        checked = await lintFixed(ctx, artifactPath);
+      } else {
+        checked = {
+          value: lintBound(session, artifactPath, manifest.repositoryRoot),
+        };
+      }
     } catch (error) {
       throw withBrief ? inStep(error, "edit") : error;
     }
@@ -952,9 +1066,14 @@ const handlers: HandlerTable = {
     const { value } = checked;
     const ok = value.errors.length === 0;
 
-    const items = [...value.errors, ...value.warnings].map(
-      (defect) => `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`
-    );
+    const { fixed = [] } = "fixed" in checked ? checked : {};
+
+    const items = [
+      ...fixed.map((entry) => `fixed: ${entry}`),
+      ...[...value.errors, ...value.warnings].map(
+        (defect) => `L${defect.line ?? "-"} ${defect.code}: ${defect.message}`
+      ),
+    ];
 
     const edit = "edit" in checked ? checked.edit : undefined;
 
@@ -964,7 +1083,9 @@ const handlers: HandlerTable = {
 
     const head = `${value.kind}: ${value.errors.length} errors, ${
       value.warnings.length
-    } warnings; ${value.hash}${editStatus && `; ${editStatus}`}`;
+    } warnings; ${value.hash}${editStatus && `; ${editStatus}`}${
+      fix ? `; fixed ${fixed.length}` : ""
+    }`;
 
     if (withBrief && ok && edit) {
       let rendered: Awaited<ReturnType<typeof renderFixReviewLiteBrief>>;
@@ -1002,7 +1123,7 @@ const handlers: HandlerTable = {
 
     return {
       ok,
-      value: edit ? { ...value, edit } : value,
+      value: { ...value, ...(edit && { edit }), ...(fix && { fixed }) },
       summary: summaryWithItems(
         withBrief && !ok ? `lint-errors; ${head}` : head,
         items,

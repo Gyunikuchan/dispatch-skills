@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import { isRecord } from "../lib/config.ts";
 import type { Manifest } from "../lib/session.ts";
 import { skipsCheckEvidence, strictEvidence } from "./evidence.ts";
@@ -102,6 +104,49 @@ const boundedHint = (
     : formatHint(render(placeholder));
 };
 
+const SCOPE_ROUND =
+  'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
+
+/** The `session init` hint: a new session starts its Scope Round; a reused one resumes from the ledger. */
+export const sessionInitHint = (reused: boolean) =>
+  reused
+    ? "Resume session — help status show — status show --resume --session <session>"
+    : SCOPE_ROUND;
+
+// A brief outside the session or beyond the hint bound renders as its placeholder.
+const briefInSession = (session: string | undefined, briefPath: string) => {
+  const relative =
+    session === undefined
+      ? ""
+      : path.relative(session, briefPath).replaceAll("\\", "/");
+
+  return relative.startsWith("..") ? "" : relative;
+};
+
+const worktreeCreateHint = (value: unknown, session: string | undefined) => {
+  const task = isRecord(value) ? value["task"] : undefined;
+  const briefPath = isRecord(value) ? value["briefPath"] : undefined;
+
+  if (typeof task !== "string") {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the hint and skipped branches.
+    return undefined;
+  }
+
+  return typeof briefPath === "string"
+    ? boundedHint(
+        (file) =>
+          `Launch writer — help worktree create — launch the writer on ${file} under <session>`,
+        briefInSession(session, briefPath),
+        "<briefPath>"
+      )
+    : boundedHint(
+        (name) =>
+          `Render brief — help brief render — brief render ${name} --session <session> --host <platform>`,
+        task,
+        "<task>"
+      );
+};
+
 const bindHolds = (bind: LedgerRecord, key: string) => {
   const value = bind.data?.[key];
 
@@ -181,9 +226,22 @@ export const stepHint = ({
     return undefined;
   }
 
-  // Row 5: bind precedes review and implementation hints.
+  // Row 4b: a new user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet.
+  const last = fold.records.at(-1);
+  const deduped = isRecord(result.value) && result.value["deduped"] === true;
   const bind = latest(fold, "bind");
 
+  if (
+    action === "ledger append" &&
+    !deduped &&
+    last?.kind === "confirm" &&
+    last.by === "user" &&
+    !bind
+  ) {
+    return SCOPE_ROUND;
+  }
+
+  // Row 5: bind precedes review and implementation hints.
   if (!bind) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
@@ -201,9 +259,6 @@ export const stepHint = ({
   }
 
   // Row 7: freshly appended non-deduped plan/design bind after level selection, with no subsequent approval or ruling.
-  const last = fold.records.at(-1);
-  const deduped = isRecord(result.value) && result.value["deduped"] === true;
-
   const boundTarget: unknown =
     last?.kind === "bind"
       ? // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty plan path falls through to the design path.
@@ -232,6 +287,17 @@ export const stepHint = ({
     return undefined;
   }
 
+  // Row 8b: a fresh approval starts the writer for a bound plan, or the increment seeding for a design-only bind.
+  if (action === "ledger append" && last?.kind === "approval") {
+    if (bindHolds(bind, "plan")) {
+      return "Start writer — help worktree create — worktree create <task> --brief --host <platform> --session <session>";
+    }
+
+    if (bindHolds(bind, "design")) {
+      return "Seed increments — help status show — status show --resume --session <session>";
+    }
+  }
+
   // Row 9: bound plan and opened integration worktree precede implementation hints.
   const integration = integrationRecord(fold);
 
@@ -256,6 +322,23 @@ export const stepHint = ({
   if (pendingIntegration(fold) || pendingSync(fold)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
+  }
+
+  // Row 12: a created worktree needs its brief or its launch; a landed delivery needs the report.
+  if (action === "worktree create") {
+    const created = worktreeCreateHint(result.value, session);
+
+    if (created !== undefined) {
+      return created;
+    }
+  }
+
+  if (
+    action === "worktree deliver" &&
+    isRecord(result.value) &&
+    (result.value["committed"] === true || result.value["noop"] === true)
+  ) {
+    return "Complete report — help report complete — report complete --session <session>";
   }
 
   // Row 13: report complete after a landed delivery points to worktree cleanup.

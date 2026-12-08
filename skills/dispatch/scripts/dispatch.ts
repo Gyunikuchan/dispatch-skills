@@ -26,10 +26,13 @@ import { normalizePlatform } from "./policy/roster.ts";
 import { main as toolkitMain, nodeDeps } from "./toolkit/cli.ts";
 import type { CliDeps } from "./toolkit/cli.ts";
 import { renderCallTable, stripGeneratedMarkers } from "./toolkit/contracts.ts";
+import { captureController } from "./toolkit/controller-capture.ts";
 import { diagnosticsOn } from "./toolkit/diagnostics-capture.ts";
 import { renderDispatchRules } from "./toolkit/dispatch-rules.ts";
 import { doctorReport } from "./toolkit/doctor.ts";
+import { sessionInitHint } from "./toolkit/hints.ts";
 import { ToolError, capSummary } from "./toolkit/output.ts";
+import { listSessions, seedIncrement } from "./toolkit/session-commands.ts";
 
 /** The host-scoped doctor without a liveness probe; a throw becomes a fallback report so the session path still returns. */
 const sessionDoctor = (session: string, host: PlatformKey, deps: EntryDeps) => {
@@ -97,6 +100,8 @@ const writeHostBrief = (session: string, rules: string) => {
 
   return file;
 };
+
+const DEFAULT_LIST_LIMIT = 20;
 
 const GENERATED_ID_WARNING =
   "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
@@ -180,6 +185,7 @@ const printHelp = (heading: string, deps: EntryDeps) => {
 type EntryDeps = CliDeps & { cwd?: () => string };
 
 type SessionReply =
+  | { ok: true; summary: string; sessions: readonly object[] }
   | {
       v: 1;
       action: "quota-reprobe";
@@ -192,9 +198,13 @@ type SessionReply =
       summary: string;
       path: string | null;
       reused?: boolean;
+      increment?: string;
+      commit?: string;
+      inventory?: string;
       hostRules?: string;
       instructions?: string;
       sessionIdSource?: "env" | "generated";
+      hint?: string;
       warning?: string;
       doctor?: object;
       reason?: string;
@@ -203,6 +213,78 @@ type SessionReply =
       candidateCount?: number;
       omitted?: number;
     };
+
+interface SessionFailure {
+  reply: SessionReply;
+  exit: number;
+}
+
+/** The reply and exit code of a failed `session` command. */
+const sessionFailure = (
+  error: unknown,
+  argv: readonly string[]
+): SessionFailure => {
+  if (error instanceof AmbiguousSessionIdentityError) {
+    const candidates: string[] = [];
+
+    for (const candidate of error.candidates.slice(0, 5)) {
+      if (
+        Buffer.byteLength(JSON.stringify([...candidates, candidate])) > 1024
+      ) {
+        break;
+      }
+
+      candidates.push(candidate);
+    }
+
+    const candidateCount = error.candidates.length;
+
+    return {
+      reply: {
+        ok: false,
+        summary: capSummary(error.message),
+        path: null,
+        reason: "fault",
+        help: "session reactivate",
+        candidates,
+        candidateCount,
+        omitted: candidateCount - candidates.length,
+      },
+      exit: 2,
+    };
+  }
+
+  if (error instanceof ToolError) {
+    return {
+      reply: {
+        ok: false,
+        summary: capSummary(error.message),
+        path: null,
+        reason: error.reason,
+        help: `session ${argv[1]}`,
+      },
+      exit: error.exit,
+    };
+  }
+
+  const usage = error instanceof UsageError;
+
+  return {
+    reply: {
+      ok: false,
+      summary: capSummary(
+        error instanceof Error ? error.message : String(error)
+      ),
+      path: null,
+      reason: usage ? "usage" : "fault",
+      // SAFETY: SESSION_ACTIONS is a fixed tuple of literals; widening to readonly string[] for includes.
+      help: (SESSION_ACTIONS as readonly string[]).includes(argv[1] ?? "")
+        ? `session ${argv[1]}`
+        : "call table",
+    },
+    exit: usage ? 1 : 2,
+  };
+};
 
 export const main = async (
   argv: readonly string[] = process.argv.slice(2),
@@ -322,7 +404,7 @@ export const main = async (
       return runQuotaReprobe();
     }
 
-    const runSessionCommand = () => {
+    const hostFlag = () => {
       const host = normalizePlatform(required("host"));
 
       if (!isPlatformId(host)) {
@@ -330,6 +412,74 @@ export const main = async (
           `Unknown --host; use ${Object.keys(SPECS).join(", ")}`
         );
       }
+
+      return host;
+    };
+
+    if (command.action === "list") {
+      const sessions = await listSessions({
+        repositoryRoot: repo,
+        limit: Number(flag("limit") ?? DEFAULT_LIST_LIMIT),
+        deps,
+      });
+
+      print({
+        ok: true,
+        summary: capSummary(`${sessions.length} sessions`),
+        sessions,
+      });
+
+      return 0;
+    }
+
+    if (command.action === "seed-increment") {
+      const seeded = await seedIncrement({
+        repositoryRoot: repo,
+        designSession: required("design-session"),
+        increment: required("increment"),
+        host: hostFlag(),
+        now: new Date(deps.clock()),
+        deps,
+      });
+
+      print({
+        ok: true,
+        summary: capSummary(
+          `Increment ${seeded.increment} ${seeded.reused ? "reused" : "seeded"}`
+        ),
+        path: seeded.path,
+        reused: seeded.reused,
+        increment: seeded.increment,
+      });
+
+      return 0;
+    }
+
+    if (command.action === "controller-capture") {
+      const captured = await captureController({
+        sessionDir: required("session-dir"),
+        repositoryRoot: repo,
+        host: hostFlag(),
+        ref: flag("ref"),
+        deps,
+      });
+
+      print({
+        ok: true,
+        summary: capSummary(
+          `Controller ${captured.commit.slice(0, 12)} captured`
+        ),
+        path: captured.path,
+        commit: captured.commit,
+        inventory: captured.inventory,
+        doctor: captured.doctor,
+      });
+
+      return 0;
+    }
+
+    const runSessionCommand = () => {
+      const host = hostFlag();
 
       const suppliedId =
         command.action === "init"
@@ -342,6 +492,7 @@ export const main = async (
               repositoryRoot: repo,
               sessionId: suppliedId ?? crypto.randomUUID(),
               sessionTitle: required("objective"),
+              objective: required("objective"),
               now: new Date(deps.clock()),
             })
           : {
@@ -372,6 +523,7 @@ export const main = async (
         instructions: `Follow hostRules. ${copyPath} keeps a copy for recovery after compaction.`,
         doctor,
         ...(command.action === "init" && {
+          hint: sessionInitHint(session.reused),
           sessionIdSource: suppliedId === null ? "generated" : "env",
           ...(suppliedId === null && {
             warning: GENERATED_ID_WARNING,
@@ -384,49 +536,10 @@ export const main = async (
 
     return runSessionCommand();
   } catch (error) {
-    if (error instanceof AmbiguousSessionIdentityError) {
-      const candidates: string[] = [];
+    const { reply, exit } = sessionFailure(error, argv);
+    print(reply);
 
-      for (const candidate of error.candidates.slice(0, 5)) {
-        if (
-          Buffer.byteLength(JSON.stringify([...candidates, candidate])) > 1024
-        ) {
-          break;
-        }
-
-        candidates.push(candidate);
-      }
-
-      const candidateCount = error.candidates.length;
-      print({
-        ok: false,
-        summary: capSummary(error.message),
-        path: null,
-        reason: "fault",
-        help: "session reactivate",
-        candidates,
-        candidateCount,
-        omitted: candidateCount - candidates.length,
-      });
-
-      return 2;
-    }
-
-    const usage = error instanceof UsageError;
-    print({
-      ok: false,
-      summary: capSummary(
-        error instanceof Error ? error.message : String(error)
-      ),
-      path: null,
-      reason: usage ? "usage" : "fault",
-      // SAFETY: SESSION_ACTIONS is a fixed tuple of literals; widening to readonly string[] for includes.
-      help: (SESSION_ACTIONS as readonly string[]).includes(argv[1] ?? "")
-        ? `session ${argv[1]}`
-        : "call table",
-    });
-
-    return usage ? 1 : 2;
+    return exit;
   }
 };
 

@@ -738,35 +738,14 @@ export const validateDesignTraceability = (
     }
   }
 
-  if (value("Approved revision") !== undefined) {
-    return [...defects, ...approvedTraceDefects(plan, binding, value)];
+  if (value("Approved revision") === undefined) {
+    return [
+      ...defects,
+      traceDefect("Technical-Design Traceability requires Approved revision."),
+    ];
   }
 
-  for (const [key, expected] of Object.entries({
-    Design: binding.path,
-    Revision: binding.revision,
-    Increment: binding.increment,
-  })) {
-    if (value(key) !== expected) {
-      defects.push(
-        traceDefect(
-          `Technical-Design Traceability ${key} must equal ${expected}.`
-        )
-      );
-    }
-  }
-
-  for (const [key, expected] of Object.entries(binding.contract)) {
-    if (value(key) !== expected) {
-      defects.push(
-        traceDefect(
-          `Technical-Design Traceability must inherit ${key}: ${expected}.`
-        )
-      );
-    }
-  }
-
-  return defects;
+  return [...defects, ...approvedTraceDefects(plan, binding, value)];
 };
 
 export const validateSpecTraceability = (

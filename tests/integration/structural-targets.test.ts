@@ -123,14 +123,17 @@ test("toolkit stays within the structural size budgets", () => {
   // NOTE: I02 cold start (new behaviour): the tree measures 71117 against the 71048 of the I01 landed checkpoint and the change adds 69 net lines, reaching 71117: T1 +18 (`renderHostRules` and the `hostRules` reply field with the host.md copy in `dispatch.ts` +9, the agent-appended phase filter of the call table in `contracts.ts` +9), T2 +51 (the writer plan slice `writerPlanContext` in `plan-parse.ts` +33, the verifier `testEdits` flag with its validation, slot ceiling, selector blocks and the `verifier` dispatch-rules role in `brief.ts` +38 and `dispatch-rules.ts` 0, the read-only quality slice in `prompt.ts` +10, less 30 in `verifier-lanes.ts` where the focus phrase parsing goes) and T6 0 net (the diagnostics gate for `hostRules` and host.md adds 4 lines, 2 in `dispatch.ts` and 2 in `brief.ts`, inside the T1 and T2 figures; T6 also removes the T1 hand-off lines in `deliver.ts`, `report.ts` and `dispatch-rules.ts`, so no hand-off delta remains). Owned files were searched for duplicated or dead lines first; none remain. Budget 71133 keeps 16 lines of headroom.
   // NOTE: REQ-14 Windows contention and Git fault attribution (new behaviour): the tree measures 71117 at the I02 cold start checkpoint above and the change adds 143 net lines, reaching 71260: T7 +75 (the transient EPERM, EACCES and EBUSY wait and retry in the ledger lock `read` and `create` in `lock.ts` +43, the guarded fallback read and prior-generation keep in `reprobeQuota` in `lib/quota-store.ts` +32) and T8 +68 (`gitFault`, its subcommand, cwd and exit or signal text and the idempotent read retry in `git.ts` +76, the child `signal` capture in `cli.ts` +5, less 10 in `caller-sync.ts` and 3 in `deliver.ts` where the inline fault texts give way to `gitFault`); T9 adds no driver line (`scripts/test-reporter.ts` lives outside `skills/dispatch/scripts`). Budget 71276 keeps 16 lines of headroom.
   // NOTE: I03 review settlement, task setup and landing (new behaviour): the tree measures 71260 at 3a667285 and the integrated tasks add 532 net lines, reaching 71792: T1 +134 (the same-call settlement of ready native replies in `fanout/wave.ts` +46, the review hint rows in `hints.ts` +59, `findingsCount`, `stepBackDue` and the `turnTarget` bound in `review-round.ts` +29), T2 +60 (cross-reviewer merge and `alternateTags` in `domain/report.ts` +56 and `domain/types.ts` +4), T3 +314 (`worktree create --brief` in `writers.ts` +78 and `brief.ts` +41 with its flags and host gate in `cli.ts` +9 and `contracts.ts` +1, multi-task `worktree land` with `--no-check`, `--reuse` and owner naming in `land.ts` +184, `launchRedGaps` and `redGaps` in `red.ts` +54, less 53 in `review-round.ts`, which now calls `launchRedGaps`), T4 +73 (the per-wave atomic evidence append, `checkRunResult` and the unchanged `--affected` skip in `check.ts`), T5 -96 (the zero-count `worktree commit --test-cleanup` record in `integrate.ts` +10 net, less 50 in `ledger.ts`, 12 in `integration-state.ts` and 44 in `review-round.ts` where the split zero checkpoint path and its `test-cleanup.json` branch go) and T6 +48 (`gitFault` attribution and idempotent read retry in `git.ts` +43, quota reprobe warning in `lib/quota-store.ts` +5 and `dispatch.ts` +2, less 2 in `lock.ts`), less 1 net line in the integration repair of `git.ts`. Owned files were searched for duplicated or dead lines: no new symbol is unused, `launchRedGaps` already serves `land.ts` and `review-round.ts`, and the near-duplicate `automatedCriteria` in `land.ts` differs from `check run`'s predicate by its removal and ledger inputs, so it stays separate. Budget 71808 keeps 16 lines of headroom.
-  const driverLocBudget = 71_808;
+  // NOTE: I04 design-session factory (new behaviour): the tree measures 71801 at 20ff1aba and the integrated tasks add 2057 net lines, reaching 73858 (per-task nets from each task's commit, driver files only): T1 +102 (the `approval` `allIncrements` flag and the phased `increment` record in `records.ts` +33, the pure record stamping and approval checks in `ledger.ts` +68, `contracts.ts` +1), T2 -161 (the `## Execution Status` parsing, section order and `execution-status` lint checks in `domain/design.ts` -107, `plan-graph.ts` -21, `types.ts` -17, `citations.ts` -10 and the `Approved revision` fallback branch; reclaim), T3 +877 (`session-commands.ts` +460 with `session seed-increment` and `session list`, the design-session resume branch and increment compatibility in `status.ts` +283, `dispatch.ts` +84, the manifest `objective` and `increment` fields in `lib/session.ts` +24, `lib/cli.ts` +21, `contracts.ts` +5), T4 +310 (`controller-capture.ts` +269 for `session controller-capture`, `dispatch.ts` +26, `lib/cli.ts` +11, `contracts.ts` +4), T5 +173 (the increment-derived `brief orchestrator` values and refusals in `brief.ts` +171, `cli.ts` +2), T6 +232 (verifier input defaults, the `--init-assignment` scaffold, validate-before-write and the explorer direct flags in `brief.ts` +224, `input.ts` +4, `cli.ts` +4), T7 +421 (read-only claims lint and the `lint run --fix` plan normalizations in `lint.ts` +306 and `cli.ts` +115), T8 +86 (the step hints in `hints.ts` +83, `dispatch.ts` +3), T9 +2 (`platform-registry.ts` +39 and the shared host config reader in `config.ts` +29 replace the copies in `roster.ts` -21, `diagnostics-capture.ts` -22 and `template-blocks.ts` -25; `platform.ts` +2) and T10 +15 (`fanout/wave.ts` +16 for the same-call settlement replay flag, `diagnostics-types.ts` -1). T12 adds no driver line (`COMPONENTS` gains three names inside existing lines). Budget 73874 keeps 16 lines of headroom.
+  // NOTE: I04 code review round 1 (new behaviour): the tree measures 73858 after T12 and the accepted fixes add 52 net lines, reaching 73910: the required `increment:<id>:<phase>:<attempt>` key for non-tool `increment` appends in `records.ts` +15, the Parallel-safety text normalizer (backtick masking, id case and range words) and the no-id `open` rule in `status.ts` +17, and missing-evidence naming for gapped claim rows in `lint.ts` +20. Budget 73926 keeps 16 lines of headroom.
+  const driverLocBudget = 73_926;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
   );
+  // NOTE: I04 raises 14 -> 15 for the `increment` kind: the phased record of each increment session in the design ledger (seeded, launched, completed, blocked) that `status show --resume` and `brief orchestrator --increment` fold.
   assert.ok(
-    KINDS.length <= 14,
-    `ledger kinds ${KINDS.length} exceeds 14 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
+    KINDS.length <= 15,
+    `ledger kinds ${KINDS.length} exceeds 15 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason recorded beside it and reported in the handoff; duplicates never justify a raise.`
   );
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   // NOTE: Deputy role (REQ-1, REQ-2, REQ-4): `SKILL.md` measures 10196 B. The always-loaded role passage states the deputy role with the orchestrator-decision classes moved in from `decision-frame.md`, the ruling reports, the REQ deviation rule and the `inspect` exclusion; every branch needs these rules. Measured + 200 B rounds up to 10400.
@@ -664,6 +667,23 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
           ],
         },
       ],
+      increment: [
+        { phase: "seeded", increment: "I01", sessionDir: "session" },
+        { phase: "launched", increment: "I01", sessionDir: "session" },
+        {
+          phase: "completed",
+          increment: "I01",
+          sessionDir: "session",
+          commit,
+          walkthrough: "walkthrough.md",
+        },
+        {
+          phase: "blocked",
+          increment: "I01",
+          sessionDir: "session",
+          reason: "Needs a decision",
+        },
+      ],
     })
   );
 
@@ -671,10 +691,12 @@ test("ledger authority is limited to approval, exceptions and user-selected leve
 
   for (const kind of KINDS) {
     for (const value of defined(data.get(kind))) {
+      // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
+      const tag = String(value["phase"] ?? value["level"] ?? "record");
+
       const record = {
         kind,
-        // eslint-disable-next-line typescript/no-base-to-string -- fixture value is a validated string at runtime.
-        key: `${kind}:${String(value["phase"] ?? value["level"] ?? "record")}`,
+        key: kind === "increment" ? `increment:I01:${tag}:1` : `${kind}:${tag}`,
         data: value,
       };
 

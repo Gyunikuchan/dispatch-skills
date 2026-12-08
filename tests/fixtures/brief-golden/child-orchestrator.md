@@ -1,16 +1,25 @@
 # Increment orchestrator brief
 
-- Repository and fixed controller paths: `skills/dispatch` (fixed controller paths)
-- Design session and artifact: `docs/design-session` with `design.md`
-- Governing spec: `docs/design-session/spec.md`
-- Increment session and ID: `docs/increment-session` (increment `one`)
+- Repository and fixed controller paths: `<repo>` (repository), `<skill-root>` (controller)
+- Design session and artifact: `<design-session>` with `<repo>/fixture-increments.design.md`
+- Governing spec: <repo>/fixture.spec.md
+- Increment session and ID: `<repo>/.scratch/dispatch-skills/20260101T0002Z-i02` (increment `I02`)
 - Inherited level: medium
 - Parent model and effort: claude-sonnet, high
-- Prior walkthroughs: none
-- Launch authority: native subagents, inherited from the parent
+- Prior walkthroughs: `<repo>/docs/i01.walkthrough.md` (I01)
+- Launch authority: Level medium: the parent appends your plan approval under the all-increments opt-in.
 - Increment facts:
-Plan pinned at governed hash sha256:abc
-Scope: brief actions
+- Summary: Step I02
+- Paths: src/i02.ts
+- Outcome: I02 outcome delivered
+- Scope: src/i02.ts
+- Non-scope: other modules
+- Observable behavior: I02 observable
+- Affected contracts: I02 contract
+- Validation: node --test I02
+- Rollback boundary: revert I02
+- Parallel safety: Safe
+- Note: Keep the fixture state pure.
 
 ## Launch
 

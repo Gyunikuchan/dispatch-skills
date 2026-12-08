@@ -140,7 +140,7 @@ test("plan and design reviewers read governed text without findings history", as
       `${designSource(
         "One boundary.",
         "Strategy"
-      )}## Execution Status\nNext Action: act.\n## Review Findings & Resolutions\nDriver notes.\n`
+      )}## Review Findings & Resolutions\nDriver notes.\n`
     );
 
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
@@ -158,7 +158,6 @@ test("plan and design reviewers read governed text without findings history", as
     const designInput = fs.readFileSync(designInputPath, "utf-8");
     assert.doesNotMatch(designInput, /Review Findings & Resolutions/u);
     assert.doesNotMatch(designInput, /Driver notes\./u);
-    assert.doesNotMatch(designInput, /## Execution Status/u);
 
     const designPrompt = fs.readFileSync(
       defined(f.launches.at(-1)).request.promptPath,

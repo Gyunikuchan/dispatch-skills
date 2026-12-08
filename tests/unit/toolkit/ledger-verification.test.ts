@@ -268,6 +268,18 @@ test("row contract refuses each broken row naming file, index, id and field", as
       "C5",
       "issue",
     ],
+    [
+      "failed with issue number zero",
+      { ...SAMPLE.failed, issue: "1:V0" },
+      "C5",
+      "issue",
+    ],
+    [
+      "failed with a leading-zero issue number",
+      { ...SAMPLE.failed, issue: "1:V01" },
+      "C5",
+      "issue",
+    ],
     ["unknown grade", { ...SAMPLE.notProved, grade: "proved" }, "C4", "grade"],
     ["unknown row key", { ...SAMPLE.notProved, extra: "x" }, "C4", "extra"],
     ["row without id", omit(SAMPLE.notProved, "id"), "(no id)", "id"],

@@ -19,6 +19,8 @@ export const readRequiredReason = (ctx: HandlerContext) => {
 export interface DirectFieldSpec {
   readonly flag: string;
   readonly key: string;
+  /** An optional field may stay absent when the required direct fields are given. */
+  readonly optional?: true;
 }
 
 export interface TextPayloadSpec {
@@ -162,8 +164,10 @@ const resolveSource = (
   }
 
   if (hasDirect) {
-    if (presentDirect.length !== directEntries.length) {
-      const missing = directEntries
+    const required = directEntries.filter((entry) => entry.optional !== true);
+
+    if (required.some((entry) => ctx.values[entry.flag] === undefined)) {
+      const missing = required
         .filter((entry) => ctx.values[entry.flag] === undefined)
         .map((entry) => `--${entry.flag}`)
         .join(", ");
@@ -177,7 +181,7 @@ const resolveSource = (
 
     const out: Record<string, string> = {};
 
-    for (const entry of directEntries) {
+    for (const entry of presentDirect) {
       const value = ctx.values[entry.flag];
 
       if (typeof value !== "string" || !value.trim()) {

@@ -13,7 +13,7 @@ export const CALL_TABLE_INTRO: readonly string[] = [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
   "Stdout is `{ok, summary, path, reason?}` (`hint` <=240 B on `ok: true`); `summary` <=1024 B; `path` is session JSON or null on usage/write failure. Items: counts, `first <k>:` (<=5), `+<n> more in result`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or `native-pending`.",
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
-  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer` and `help integrate` list every phase.",
+  "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help integrate` and `help increment` list every phase.",
 ];
 
 export interface ActionContracts {
@@ -36,7 +36,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "brief explorer": {
     arguments:
-      "brief explorer [<values.json|->] [--json <json>] --session <session> --host <platform>",
+      "brief explorer [<values.json|->] [--json <json>] [--objective <text> --questions <text> [--output-path <path>]] --session <session> --host <platform>",
   },
   "brief fix-review-lite": {
     arguments:
@@ -44,7 +44,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "brief orchestrator": {
     arguments:
-      "brief orchestrator [<values.json|->] [--json <json>] --session <session> --host <platform>",
+      "brief orchestrator --increment <id> --parent-model-effort <text> --session <session> --host <platform>",
   },
   "brief test-cleanup": {
     arguments:
@@ -85,7 +85,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   },
   "brief verifier": {
     arguments:
-      "brief verifier [<values.json|->] [--json <json>] --session <session> --host <platform>",
+      "brief verifier [<values.json|->] [--json <json>] [--init-assignment] --session <session> --host <platform>",
   },
   "ledger append": {
     arguments:
@@ -102,7 +102,7 @@ export const ACTION_CONTRACTS: ActionContracts = {
   "status show": { arguments: "status show --session <session> [--resume]" },
   "lint run": {
     arguments:
-      "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json>] [--fix-review-lite]",
+      "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json>] [--fix-review-lite] [--fix] [--cycle <n>]",
   },
   "diagnostics render": { arguments: "diagnostics render --session <session>" },
 };
@@ -145,6 +145,15 @@ export const SESSION_CONTRACTS: Readonly<
     arguments:
       "session quota-reprobe --session-dir <session> --platform <id> --mode <mode> [--model <alias>]",
   },
+  list: { arguments: "session list [--limit <n>]" },
+  "seed-increment": {
+    arguments:
+      "session seed-increment --design-session <dir> --increment <id> --host <platform>",
+  },
+  "controller-capture": {
+    arguments:
+      "session controller-capture --session-dir <session> --host <platform> [--ref <rev>]",
+  },
 };
 
 const escapePipes = (text: string) => text.replaceAll("|", String.raw`\|`);
@@ -154,9 +163,10 @@ const formatFields = (
   optional: readonly string[]
 ) => [...required, ...optional.map((field) => `${field}?`)].join(", ");
 
-/** The phases an agent appends with `ledger append`; every other phase is tool-only, so the call table omits it while `help writer` and `help integrate` list all. */
+/** The phases an agent appends with `ledger append`; every other phase is tool-only, so the call table omits it while `help writer`, `help integrate` and `help increment` list all. */
 const AGENT_APPENDED_PHASES = new Map([
   ["integrate", ["verification", "verification-recheck"]],
+  ["increment", ["launched", "completed", "blocked"]],
 ]);
 
 /** Renders the bounded `### call table` help section from canonical action, record, and session contracts. */

@@ -28,7 +28,7 @@ Dispatch requires Node.js `^22.23.5 || >=24.11`, Git 2.38 or later, at least one
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call returns the session `path`, the `instructions` (a pointer to the host brief, `<session>/.state/briefs/host.md`, which `session init` and `session reactivate` rewrite) and a `doctor` report: skill integrity, ledger and configuration status, coding models for every level (`codingByLevel`), the `utility` entry and a `reasoning` summary. Your host agent makes the same call at the start of every run.
+One `session init` call returns the session `path`, the `hostRules` your host agent follows, the `instructions` (a pointer to the host brief, `<session>/.state/briefs/host.md`, which `session init` and `session reactivate` rewrite) and a `doctor` report: skill integrity, ledger and configuration status, coding models for every level (`codingByLevel`), the `utility` entry and a `reasoning` summary. Your host agent makes the same call at the start of every run.
 
 If the reply shows `doctor.ok: false`, the session path is still valid. Fix the named `doctor.reason` with [Run a configuration check](references/readme/troubleshooting.md#run-a-configuration-check), then rerun `session init`. To check platform CLIs live, run `node skills/dispatch/scripts/dispatch.ts doctor run --session <returned-session-path> --host <platform> --probe`.
 
@@ -157,8 +157,9 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 ## Safety, workspaces, and handoff
 
 - **Read-write platform delegates:** Run headless with read and write access and ambient credentials stripped, inside an OS sandbox where the platform supports one (`sandbox: false` disables it; Antigravity has none). Review, analysis, and research briefs tell the platform delegate to edit no files. A review voice on your host platform runs as a native subagent (prompt-restricted to its reply file, with checkout edits checked by the round diff). See [sandboxing](references/readme/configuration.md#sandboxing-and-platform-details) for per-platform access.
+- **Delivery gates:** Delivery refuses until a late fix on a required path is covered by verification or ruled `unaffected`, and a medium- or high-risk plan records its review focus; see [Verify](references/readme/verify.md) and [Troubleshooting](references/readme/troubleshooting.md#common-problems).
 - **Isolated worktrees & merge-back delivery:** Dispatch commits inside internal worktrees, then lands the verified result as **one local commit** on your current branch (no push or PR; see [design delivery](references/readme/implement.md#design-delivery) for increments).
-- **Session persistence:** Artifacts and state live under `.scratch/dispatch-skills/<folder>/`. Reusing the same chat resumes the session; see [Workspaces and results](references/readme/concepts.md).
+- **Session persistence:** Artifacts and state live under `.scratch/dispatch-skills/<folder>/`. Reusing the same chat resumes the session; `session list` shows the retained sessions of the repository, and a design session resumes increment by increment (see [Design](references/readme/design.md#deliver-the-increments) and [Workspaces and results](references/readme/concepts.md)).
 - **Mid-run changes:** Completed work is preserved and your host agent re-evaluates affected checks; removing existing code requires your approval. See [When requirements change](references/readme/implement.md#when-requirements-change).
 
 ## Troubleshooting
@@ -172,6 +173,7 @@ See [Configure Dispatch](references/readme/configuration.md) for full details an
 | Doctor blocks or implementation cannot start | Add `coding` and `utility` for your host platform; complete plan prerequisites |
 | Code review finds no changes | Without a range, it reviews uncommitted changes; pass `base..head` for commits |
 | Verification fails | Inspect the reported log path and follow the decision prompt |
+| You do not know which session to resume | Ask your host agent to run `session list`, then reactivate the folder it names ([resume a session](references/readme/troubleshooting.md#find-and-resume-a-retained-session)) |
 | Platform or sandbox fails | Follow the `doctor` diagnostic, then verify CLI install and auth |
 
 For step-by-step recovery, see [Troubleshooting](references/readme/troubleshooting.md).

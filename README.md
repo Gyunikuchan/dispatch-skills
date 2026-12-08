@@ -92,7 +92,7 @@ Only the argument is required. Without a verb, the base layer handles the reques
 For the `delegate run` example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned platform, or a single configured reasoning platform; `(all)` with no model asks every configured reasoning platform at the session level.
 
 > [!NOTE]
-> Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
+> Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Delivery waits until a late fix on a required path is covered by verification or ruled `unaffected`, and a medium- or high-risk plan records its review focus (see [Verify](skills/dispatch/references/readme/verify.md) and [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#common-problems)). Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
 
 ## Install
 
@@ -112,7 +112,7 @@ Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.j
 node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
 ```
 
-One `session init` call returns the session path, an `instructions` pointer to the host brief and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check platform CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`.
+One `session init` call returns the session path, the `hostRules` your host agent follows, an `instructions` pointer to the host brief copy and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check platform CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`. To find an earlier session, ask your host agent to run `session list`; see [Find and resume a retained session](skills/dispatch/references/readme/troubleshooting.md#find-and-resume-a-retained-session).
 
 > [!NOTE]
 >

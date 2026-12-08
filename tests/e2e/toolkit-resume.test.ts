@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 
+import { main as entryMain } from "../../skills/dispatch/scripts/dispatch.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecord,
+  currentHashes,
   foldLedger,
+  latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { storedTable } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
@@ -557,6 +562,212 @@ describe("status show --resume across implementation phases", () => {
       } finally {
         r.cleanup();
       }
+    }
+  });
+});
+
+const parseJsonValue: (text: string) => JsonValue = JSON.parse;
+
+const designOf = (rows: readonly (readonly [string, string])[]) =>
+  [
+    "# Importer design",
+    "",
+    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
+    "> **Decide:** none",
+    "> **Risk:** med — touches ingestion",
+    `> **Increments:** ${rows.length}`,
+    "",
+    "## At a Glance",
+    "- Stage the importer.",
+    "",
+    "## Approach",
+    "REQ-1 strategy",
+    "",
+    "## Alternatives & Decisions",
+    "Chosen.",
+    "",
+    "## Risks, Security & Operations",
+    "Risks.",
+    "",
+    "## Architecture & Boundaries",
+    "How.",
+    "",
+    "## Increment Dependency Graph",
+    "| ID | Priority | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- | --- |",
+    ...rows.map(
+      ([id, prerequisites], index) =>
+        `| ${id} | ${index + 1} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
+    ),
+    "",
+    "## Increment Details",
+    ...rows.flatMap(([id]) => [
+      `### ${id} Step`,
+      `- ${id} behaviour is implemented.`,
+      "<details>",
+      "",
+      `- Outcome: ${id} outcome delivered`,
+      `- Scope: src/${id.toLowerCase()}.ts`,
+      "- Non-scope: other modules",
+      `- Observable behavior: ${id} observable`,
+      `- Affected contracts: ${id} contract`,
+      `- Validation: node --test ${id}`,
+      `- Rollback boundary: revert ${id}`,
+      "- Parallel safety: Safe",
+      "</details>",
+      "",
+    ]),
+    "## Final Integration",
+    "Run everything.",
+    "",
+    "## Review Findings & Resolutions",
+    "*No reviews conducted yet.*",
+    "",
+  ].join("\n");
+
+describe("status show --resume on a design session", () => {
+  it("lists the ready increment, then reports it active once session seed-increment seeds it", async () => {
+    const root = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), "design-resume-"))
+    );
+
+    fs.mkdirSync(path.join(root, ".git"));
+    fs.writeFileSync(path.join(root, "mission.spec.md"), "mission");
+    fs.writeFileSync(
+      path.join(root, "work.design.md"),
+      designOf([
+        ["I01", "none"],
+        ["I02", "I01"],
+      ])
+    );
+
+    const lines: string[] = [];
+
+    const deps = {
+      ...nodeDeps(),
+      cwd: () => root,
+      stdout: (line: string) => {
+        lines.push(line);
+      },
+    };
+
+    const run = async (args: string[]) => {
+      lines.length = 0;
+      const exit = await entryMain(args, deps);
+
+      return {
+        exit,
+        output: narrow(
+          parseJsonValue(defined(lines.at(-1))),
+          objectWith({ path: maybe(isString) })
+        ),
+      };
+    };
+
+    try {
+      const init = await run([
+        "session",
+        "init",
+        "--objective",
+        "Design the importer",
+        "--session-id",
+        "design-1",
+        "--host",
+        "claude",
+      ]);
+
+      const design = defined(init.output.path);
+
+      const append = async (record: Parameters<typeof appendRecord>[1]) =>
+        await appendRecord(design, record, deps);
+
+      await append({
+        kind: "bind",
+        key: "bind",
+        by: "tool",
+        data: { spec: "mission.spec.md", design: "work.design.md" },
+      });
+      await append({
+        kind: "level",
+        key: "level",
+        by: "orchestrator",
+        data: { level: "medium" },
+      });
+
+      const hashes = currentHashes(root, latest(foldLedger(design), "bind"));
+
+      await append({
+        kind: "confirm",
+        key: "confirm",
+        by: "user",
+        quote: "confirmed",
+        data: { spec: defined(hashes.spec) },
+      });
+      await append({
+        kind: "approval",
+        key: "approval",
+        by: "user",
+        quote: "approved",
+        data: { spec: defined(hashes.spec), design: defined(hashes.design) },
+      });
+
+      const resumed = async () => {
+        const result = await run([
+          "status",
+          "show",
+          "--resume",
+          "--session",
+          design,
+        ]);
+
+        assert.equal(result.exit, 0);
+
+        return parseJsonValue(
+          fs.readFileSync(defined(result.output.path), "utf-8")
+        );
+      };
+
+      assert.deepEqual(await resumed(), {
+        next: "continue",
+        reason: "increment-ready",
+        action: "session seed-increment",
+        increments: [
+          {
+            id: "I01",
+            state: "ready",
+            action:
+              "session seed-increment --design-session <session> --increment I01 --host <platform>",
+          },
+        ],
+      });
+
+      const seeded = await run([
+        "session",
+        "seed-increment",
+        "--design-session",
+        design,
+        "--increment",
+        "I01",
+        "--host",
+        "claude",
+      ]);
+
+      assert.equal(seeded.exit, 0);
+
+      assert.deepEqual(await resumed(), {
+        next: "inspect",
+        reason: "increment-active",
+        action: "brief orchestrator",
+        increments: [
+          {
+            id: "I01",
+            state: "seeded",
+            action: "brief orchestrator --increment I01",
+          },
+        ],
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

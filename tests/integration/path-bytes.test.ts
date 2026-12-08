@@ -672,7 +672,7 @@ const file = (...sections: [string, number][]) =>
 const sectionSize = (title: string, size: number) =>
   `### ${title}`.length + 1 + size;
 
-test("measure counts each section per call before and once per run after", () => {
+test("measure counts each section per call before, once per run in preload, and reads no toolkit section after", () => {
   const files = new Map(
     Object.entries({
       "SKILL.md": "S".repeat(100),
@@ -1459,7 +1459,7 @@ test("report enforces the 75% actor-pack ceilings", async () => {
     ["explorer brief (research)", 3975],
     // The writer and orchestrator briefs embed their role's dispatch-rules, host and OS blocks (base 13,613 and 2,010).
     ["writer brief (no RED capture)", 16_312],
-    ["increment orchestrator brief", 5567],
+    ["increment orchestrator brief", 5875],
   ];
 
   for (const [label, ceiling] of ceilings) {

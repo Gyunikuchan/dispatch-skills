@@ -983,6 +983,9 @@ test("call table lists every tool action, record kind and session command with i
               [
                 "integrate (verification)",
                 "integrate (verification-recheck)",
+                "increment (launched)",
+                "increment (completed)",
+                "increment (blocked)",
               ].includes(heading)
             )
             .map((heading) => ["record", heading])
@@ -1026,7 +1029,7 @@ test("call table lists every tool action, record kind and session command with i
   for (const [heading, pattern] of [
     ["delegate run", /<question-file\|->.*--text <text>/u],
     ["brief explorer", /<values\.json\|->.*--json <json>/u],
-    ["brief orchestrator", /<values\.json\|->.*--json <json>/u],
+    ["brief orchestrator", /--increment <id> --parent-model-effort <text>/u],
     [
       "brief test-cleanup",
       /<values\.json\|->.*--json <json>.*--base <ref> --integration-path <path>/u,
@@ -1666,7 +1669,7 @@ test("implement landing step names the land calls and the step reads table names
   );
 });
 
-test("every resume route except complete has an action, the recovery section explains each single-word action and its exception rows name known reasons once", () => {
+test("every resume route except the terminal ones has an action, the recovery section and the design route table explain each single-word action and their reasons are known and listed once", () => {
   const implement = referenceDoc("verbs/implement").replaceAll("\r\n", "\n");
   const recovery = headingBody(implement, "Interruption recovery");
   assert.ok(recovery.length > 0, "implement.md has Interruption recovery");
@@ -1685,20 +1688,33 @@ test("every resume route except complete has an action, the recovery section exp
 
   assert.ok(rows.length > 0, "recovery table has data rows");
 
-  const prose = recovery
-    .split("\n")
-    .filter((line) => !line.startsWith("|"))
-    .join("\n");
+  // The design-session routes live in the `status show` table: its prose and When cells explain their single-word actions.
+  const statusLines = section(referenceDoc("toolkit"), "status show")
+    .replaceAll("\r\n", "\n")
+    .split("\n");
+
+  const designRows = statusLines
+    .filter((line) => line.startsWith("| `"))
+    // The first row is the header.
+    .slice(1)
+    .map((line) => line.split("|").map((cell) => cell.trim()));
+
+  const prose = [
+    ...recovery.split("\n").filter((line) => !line.startsWith("|")),
+    ...statusLines.filter((line) => !line.startsWith("|")),
+    ...designRows.map((cells) => defined(cells[4])),
+  ].join("\n");
 
   const errors: string[] = [];
+  const TERMINAL_ROUTES = new Set(["complete", "design-complete"]);
 
   for (const [reason, route] of Object.entries(RESUME_ROUTES)) {
-    // The terminal route names no next call; every other route names one.
+    // A terminal route names no next call; every other route names one.
     const hasAction = "action" in route;
 
-    if (hasAction === (reason === "complete")) {
+    if (hasAction === TERMINAL_ROUTES.has(reason)) {
       errors.push(
-        `${reason}: action must be present exactly when not complete`
+        `${reason}: action must be present exactly when not terminal`
       );
     }
 
@@ -1717,6 +1733,20 @@ test("every resume route except complete has an action, the recovery section exp
   }
 
   const listed = rows.flat();
+
+  const designReasons = designRows.map((cells) =>
+    defined(cells[1]).replaceAll("`", "")
+  );
+
+  for (const reason of designReasons) {
+    if (!Object.hasOwn(RESUME_ROUTES, reason)) {
+      errors.push(`unknown design route reason: ${reason}`);
+    }
+
+    if (designReasons.filter((entry) => entry === reason).length !== 1) {
+      errors.push(`${reason}: listed in more than one design route row`);
+    }
+  }
 
   for (const reason of new Set(listed)) {
     if (!Object.hasOwn(RESUME_ROUTES, reason)) {
