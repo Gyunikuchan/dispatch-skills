@@ -120,12 +120,9 @@ test("a non-e2e file over the per-file budget warns without failing a passing ru
   ]);
 
   assert.equal(code, 0);
-  assert.match(
-    out,
-    /⚠ Over the 1\.00s per-file budget: tests\/unit\/core\/slow\.test\.ts; split the file/u
-  );
-  assert.doesNotMatch(out, /✖ Over the 1\.00s per-file budget/u);
-  assert.doesNotMatch(out, /budget: .*flow.test/u);
+  assert.match(out, /⚠ 1 file\(s\) over the 1\.00s per-file budget; /u);
+  assert.doesNotMatch(out, /Over the 1\.00s per-file budget/u);
+  assert.doesNotMatch(out, /slow\.test\.ts; |budget: .*flow.test/u);
 });
 
 test("a non-e2e file over the per-file budget fails the run with a test failure", async () => {

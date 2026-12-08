@@ -220,7 +220,7 @@ export const readVersion = (skillDir: string) => {
 export const integrityDiagnostic = (result: IntegrityResult) => {
   switch (result.status) {
     case "drift": {
-      return `INTEGRITY_VIOLATION: skill integrity check failed for ${result.violations.join(", ")}; run npm run hashes if these edits are intended.`;
+      return `INTEGRITY_VIOLATION: skill integrity check failed for ${result.violations.join(", ")}; reinstall the skills, or for intended edits in the Dispatch repository run npm run hashes.`;
     }
 
     case "fault": {

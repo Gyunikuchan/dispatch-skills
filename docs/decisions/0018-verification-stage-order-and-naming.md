@@ -56,4 +56,4 @@ The orchestrator may split one verification cycle into lanes in the assignment f
 
 ## Consequences
 
-Agents and maintainers can distinguish checks from runtime verification by name. Standalone `verify` reports deterministic test status alongside runtime proof. `implement` skips redundant full check runs before test cleanup while keeping removed-criterion proof tied to unchanged code and keeping the post-cleanup all-criteria run before delivery. Pre-existing plans using `Verify:` or `Evidence: verify` fail `lint run` until updated.
+Agents and maintainers can distinguish checks from runtime verification by name. Standalone `verify` reports deterministic test status alongside runtime proof. `implement` skips redundant full check runs before test cleanup while keeping removed-criterion proof tied to unchanged code and keeping a post-cleanup all-criteria run before delivery whenever HEAD moved since the pre-verification run (evidence binds to the tree, so an unmoved HEAD keeps it). Pre-existing plans using `Verify:` or `Evidence: verify` fail `lint run` until updated.

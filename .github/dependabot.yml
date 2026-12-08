@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Grouped weekly PRs keep review to one pass per ecosystem; vendored skills update via `npx skills update -p`.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+    ignore:
+      # Types track the `engines` floor (Node 22), not the latest runtime.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

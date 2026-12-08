@@ -1097,6 +1097,48 @@ test("path bytes main refuses unknown arguments and commits", () => {
   assert.equal(output, "");
 });
 
+const runGateAtScale = (scale: number) => {
+  const out = { stdout: "", stderr: "" };
+
+  const scaled = (figures: Figures): Figures => ({
+    distinct: figures.distinct * scale,
+    workload: figures.workload * scale,
+    editableDistinct: figures.editableDistinct * scale,
+    editableWorkload: figures.editableWorkload * scale,
+  });
+
+  const baseline: Record<PathName, Figures> = {
+    design: scaled(BASELINE.design),
+    implement: scaled(BASELINE.implement),
+    plan: scaled(BASELINE.plan),
+    review: scaled(BASELINE.review),
+    verify: scaled(BASELINE.verify),
+  };
+
+  const exit = main([], undefined, baseline, {
+    stdout: (text) => {
+      out.stdout += text;
+    },
+    stderr: (text) => {
+      out.stderr += text;
+    },
+  });
+
+  return { exit, out };
+};
+
+test("path bytes gate prints one line on a pass and every figure on growth", () => {
+  const passed = runGateAtScale(2);
+  assert.equal(passed.exit, 0);
+  assert.match(passed.out.stdout, /^path-bytes: \d+ paths within baseline/u);
+  assert.equal(passed.out.stdout.split("\n").length, 2);
+
+  const grown = runGateAtScale(0.5);
+  assert.equal(grown.exit, 1);
+  assert.match(grown.out.stdout, /verify workload: \d+ bytes/u);
+  assert.match(grown.out.stderr, /grew to/u);
+});
+
 test("path bytes measures a commit through git show", () => {
   let output = "";
 

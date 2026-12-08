@@ -280,7 +280,10 @@ const reportPerformance = function* reportPerformance(
     yield `  Slowest files: ${slowest.map(([file, ms]) => `${rel(file, root)} ${formatDuration(ms)}`).join(", ")}\n`;
   }
 
-  if (overBudget.length) {
+  // NOTE: a passing run prints only the count; the file list costs agent context on every run and matters only when a failure turns it into an error.
+  if (overBudget.length && !failedRun) {
+    yield `⚠ ${overBudget.length} file(s) over the ${formatDuration(FILE_BUDGET_MS)} per-file budget; the optimise-tests skill lists and fixes them\n`;
+  } else if (overBudget.length) {
     yield (
       `${failedRun ? "✖" : "⚠"} Over the ${formatDuration(FILE_BUDGET_MS)} per-file budget: ${overBudget.map((file) => rel(file, root)).join(", ")}; ` +
       "split the file, remove waits and processes, or move a true end-to-end test under tests/e2e/\n"

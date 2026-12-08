@@ -1110,13 +1110,20 @@ export const main = (
   const result: Partial<Record<PathName, Figures>> = {};
   measureManifest(read, commit, io, result);
 
-  io.stdout(formatReport(result, baseline));
-
   if (commit !== undefined) {
+    io.stdout(formatReport(result, baseline));
+
     return 0;
   }
 
   const errors = checkGrowth(result, baseline);
+
+  // NOTE: the gate prints the full figures only on growth; a pass prints one line because `npm test` output enters every agent's context.
+  io.stdout(
+    errors.length
+      ? formatReport(result, baseline)
+      : `path-bytes: ${Object.keys(result).length} paths within baseline\n`
+  );
 
   for (const error of errors) {
     io.stderr(`${error}\n`);

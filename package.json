@@ -43,7 +43,7 @@
   "scripts": {
     "prepare": "vp config --no-agent",
     "hashes": "node scripts/generate-hashes.ts",
-    "maintain": "node scripts/maintain.ts && npm run hashes && npm test",
+    "maintain": "vp check --fix && node scripts/maintain.ts && npm run hashes && npm test",
     "typecheck": "vp check --no-fmt --no-lint",
     "lint": "vp lint",
     "format": "vp fmt",
@@ -53,6 +53,7 @@
     "validate:configs": "node scripts/validate-configs.ts",
     "commitlint": "commitlint --from=HEAD~1",
     "test:e2e": "node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts --test-concurrency=4 \"tests/e2e/**/*.test.ts\"",
+    "test:file": "node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts",
     "test:all": "npm test && npm run test:e2e"
   },
   "devDependencies": {

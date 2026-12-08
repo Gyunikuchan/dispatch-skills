@@ -45,7 +45,7 @@ Integrate edits into existing structure—rephrase, reorder, and prune before ad
 
 Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerShell) across Antigravity, Claude Code, GitHub Copilot, OpenCode, and Codex.
 
-- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if `.codegraph/codegraph.db` is absent, run `npx --no codegraph index` first. Include this in subagent and writer briefs; reasoning voices and platform delegates run it when their brief allows reading.
+- **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP; fall back to `npx --no codegraph explore "<symbols>"` when MCP is unavailable) before grep/find or reading code and read returned ranges (whole for non-code/small files); if it reports another worktree's index, run `node scripts/codegraph-session.ts` first. Include this in subagent and writer briefs; reasoning voices and platform delegates run it when their brief allows reading.
 - **Naming and paths:** Use kebab-case for skill IDs, filenames, and slugs. Use Node `path` in scripts.
 - **Shell and TypeScript:** Use universal shell syntax or Node scripts with explicit environment branches. Write native erasable `.ts` with `.ts` relative imports (`tsconfig.json`).
 - **Scratch:** Store transient artifacts in `.scratch/`; commit only when instructed.
@@ -53,16 +53,12 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 
 ## Verification Details
 
-- **Aggregate suites:** Run plan `Check:` commands and `npm test` (`npm run format` auto-fixes) after the last edit; run `npm run test:e2e` for toolkit, Git, or subprocess changes (CI runs `npm run test:all`). Record evidence per criterion; failed or unrun checks remain open.
-- **Focused Node tests:** Run:
-  ```text
-  node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts TEST_FILE
-  ```
-  Filter a single file with `--test-name-pattern="PATTERN"`. Before aggregate verification, run every modified and impacted test file unfiltered.
+- **Aggregate suites:** After the last edit, run plan `Check:` commands, then `npm run maintain` once: it fixes format, lint and generated files, then runs `npm test`, the check-only suite for `Check:` rows and verifiers. Run `npm run test:e2e` (about 9 min, in the background) for toolkit, Git, or subprocess changes (CI runs `npm run test:all`). Record evidence per criterion; failed or unrun checks remain open.
+- **Focused Node tests:** Run `npm run test:file -- [--test-name-pattern="PATTERN"] TEST_FILE...`. Before aggregate verification, run every modified and impacted test file unfiltered.
 - **Brief sizing:** Measure UTF-8 bytes with `node scripts/brief-size.ts <file...>`; save output in `.scratch/` and link in handoff.
 - **Test layers:** Keep unit tests in memory; restrict physical FS I/O to byte/storage checks within timing budgets; put real Git/subprocess flows in `tests/e2e/`. Apply [quality-bar.md § testing](skills/dispatch/references/templates/quality-bar.md#testing) for retention, oracles, and naming.
 - **Toolkit changes:** List callers with CodeGraph; test every caller family, including failures after each durable boundary.
-- **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan and run `npm run maintain`.
+- **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan; `npm run maintain` regenerates it.
 
 ## Long-Running Work and Handoff
 
