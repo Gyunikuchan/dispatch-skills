@@ -1,30 +1,22 @@
 // GitHub Copilot (spec §6.1): headless `--allow-all-tools --no-ask-user`; sandbox adds `--sandbox`;
 // quota moves to the next mode, auth does not; resume `copilot --resume <id>`.
 
+import { hasText } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
+import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
+  exitDetail,
   extractCleanResponse,
   extractSessionId,
   failOutcome,
   isSandboxUnsupported,
 } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
-import type {
-  LaunchRequest,
-  OsEnv,
-  PlatformSpec,
-  ProcessResult,
-} from "./types.ts";
+import type { OsEnv, SpecOf } from "./types.ts";
 
 const AUTH =
   /(?<rg1>no authentication|can be authenticated|oauth token|personal access token|gh auth login|subscription required|not subscribed|active github copilot subscription)/iu;
-
-const join = (env: OsEnv, ...parts: string[]) =>
-  parts.join(env.os === "win32" ? "\\" : "/");
-
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
 
 const copilotDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
@@ -33,7 +25,7 @@ const copilotDesktopCandidates = (env: OsEnv) => {
 
   if (env.os === "win32") {
     return [
-      join(
+      osJoin(
         env,
         env.home,
         "AppData",
@@ -47,8 +39,6 @@ const copilotDesktopCandidates = (env: OsEnv) => {
 
   return [];
 };
-
-const SANDBOX_FLAGS = ["--sandbox"] as const;
 
 const EFFORT_REJECTION =
   /^(?:error: invalid value '[^'\r\n]+' for '--reasoning-effort <level>'|Error: Model "[^"\r\n]+" does not support reasoning effort configuration \(requested: "[^"\r\n]+"\)\.)\r?$/imu;
@@ -68,11 +58,10 @@ const classify = (text: string, checkSandbox = true) => {
   return classifyFailure(text);
 };
 
-export const copilot: PlatformSpec = {
+export const copilot: SpecOf<"copilot"> = {
   id: "copilot",
   invocationAttribution: { measured: "measured-only" },
   sessionUsageFromAttempt: true,
-  acceptPartialSessionUsage: true,
   usageUnavailable: "no usage",
   resumeUsage: "per-launch",
   sessionUsage: sessionUsageReader("copilot", (_raw, context) =>
@@ -85,7 +74,7 @@ export const copilot: PlatformSpec = {
         env.os === "win32" ? "copilot.cmd" : "copilot",
         env.os === "win32"
           ? "copilot.exe"
-          : join(env, env.home, ".local", "bin", "copilot"),
+          : osJoin(env, env.home, ".local", "bin", "copilot"),
       ],
     },
     {
@@ -95,7 +84,7 @@ export const copilot: PlatformSpec = {
     {
       id: "vscode",
       candidates: (env) => [
-        join(
+        osJoin(
           env,
           env.home,
           ".vscode",
@@ -109,44 +98,33 @@ export const copilot: PlatformSpec = {
     },
   ],
   sandbox: {
-    flags: SANDBOX_FLAGS,
     inactive:
       /(?:sandbox[^\n]*(?:not active|disabled)|sandboxing is enabled but is not supported on this host)/iu,
     supported: () => true,
   },
-  native: "copilot",
   modeCascadeOn: ["quota"],
-  resumeCommand: (id) => `copilot --resume ${id}`,
 
   // NOTE: a preset id alone proves nothing; only an idle kill after streamed output reports it.
   presetsSession: true,
-  attemptSession(out: ProcessResult, req: LaunchRequest) {
-    if (hasText(req.resume)) {
-      return validSessionId(req.resume);
+  attemptSession(stdout, ids) {
+    if (hasText(ids.resume)) {
+      return validSessionId(ids.resume);
     }
 
     const extracted =
-      extractSessionId(out.stdout, "copilot") ??
-      extractSessionId(out.stderrTail, "copilot");
+      extractSessionId(stdout, "copilot") ??
+      extractSessionId(ids.stderrTail ?? "", "copilot");
 
     if (hasText(extracted)) {
       return validSessionId(extracted);
     }
 
     if (
-      out.idleMs !== undefined &&
-      out.stdout.trim() !== "" &&
-      hasText(req.sessionPreset)
+      (ids.idleMs !== undefined || ids.wrapUpStop === true) &&
+      stdout.trim() !== "" &&
+      hasText(ids.sessionPreset)
     ) {
-      return validSessionId(req.sessionPreset);
-    }
-
-    if (
-      out.wrapUpStop === true &&
-      out.stdout.trim() !== "" &&
-      hasText(req.sessionPreset)
-    ) {
-      return validSessionId(req.sessionPreset);
+      return validSessionId(ids.sessionPreset);
     }
 
     return null;
@@ -154,7 +132,7 @@ export const copilot: PlatformSpec = {
   argv(req) {
     const argv = [
       req.binary,
-      ...(req.sandbox ? [...SANDBOX_FLAGS] : []),
+      ...(req.sandbox ? ["--sandbox"] : []),
       "--allow-all-tools",
       "--no-ask-user",
       "-p",
@@ -204,11 +182,10 @@ export const copilot: PlatformSpec = {
         status: "ok",
         text,
         sessionId: id,
-        resume: hasText(id) ? `copilot --resume ${id}` : null,
       };
     }
 
-    const detail = `copilot exit ${String(out.exit)}: ${out.stderrTail.trim().slice(0, 300)}`;
+    const detail = exitDetail("copilot", out.exit, out.stderrTail);
 
     if (cls) {
       return failOutcome(cls, detail);

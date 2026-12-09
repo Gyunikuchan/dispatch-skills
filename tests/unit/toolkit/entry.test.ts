@@ -16,34 +16,35 @@ import {
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { H } from "../../../skills/dispatch/scripts/policy/quota.ts";
-import {
-  main as toolkitMain,
-  TOOL_ACTIONS,
-} from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { main as toolkitMain } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   CALL_TABLE_MAX_BYTES,
   SESSION_CONTRACTS,
   renderCallTable,
   stripGeneratedMarkers,
+  TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { headingSlug } from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { KINDS } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined } from "../../helpers/guards.ts";
 import {
+  KINDS,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import {
+  defined,
   flag,
   jsonObject,
   listOf,
   narrow,
   optional,
   parseJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
 import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
 
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
@@ -279,6 +280,9 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
   }
 });
 
+const sharingRefusal = () =>
+  Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+
 test("quota-reprobe prints the warning when the reprobe persisted no generation", async (t) => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
@@ -286,11 +290,21 @@ test("quota-reprobe prints the warning when the reprobe persisted no generation"
   const original = Object.getOwnPropertyDescriptor(process, "platform");
 
   try {
-    // The transient-refusal fallback is Windows-only; a refused replace exhausts it with no prior generation.
+    // The transient-refusal fallback is Windows-only; a refused replace and a refused publish exhaust it with no prior generation.
     Object.defineProperty(process, "platform", { value: "win32" });
 
+    const { link } = nodeLinkFs;
+
     t.mock.method(nodeLinkFs, "writeAtomic", () => {
-      throw Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
+      throw sharingRefusal();
+    });
+    // Breaker records still publish; only the generation marker is refused.
+    t.mock.method(nodeLinkFs, "link", (temp: string, final: string) => {
+      if (path.basename(final) === "generation.json") {
+        throw sharingRefusal();
+      }
+
+      link(temp, final);
     });
 
     const exit = await entryMain(
@@ -963,7 +977,7 @@ test("session commands embed the host doctor and print host rules and name the h
   }
 });
 
-test("session commands return the path when the doctor finds a corrupt ledger or throws", async () => {
+test("session commands return the path when the doctor finds a corrupt ledger or an unreadable config", async () => {
   const f = sessionFixture();
 
   try {
@@ -1043,32 +1057,49 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       ["codex"]
     );
 
-    // NOTE: the config lookup runs outside every doctor guard, so failing it reaches the fallback doctor.
-    const exists = fs.existsSync;
+    // A config read fault is a doctor finding that names the faulty file; the corrupt ledger still ranks first.
+    const read = fs.readFileSync;
+    const localConfig = path.join(skill, "config.local.jsonc");
 
-    const failing = mock.method(fs, "existsSync", (file: fs.PathLike) => {
-      if (file === path.join(skill, "config.local.jsonc")) {
-        throw new Error("EIO: config lookup failed");
+    const failing = mock.method(
+      fs,
+      "readFileSync",
+      (file: fs.PathOrFileDescriptor, options?: never) => {
+        if (file === localConfig) {
+          throw new Error("EIO: config lookup failed");
+        }
+
+        return read(file, options);
       }
-
-      return exists(file);
-    });
+    );
 
     try {
       const fallback = await session(reactivate);
 
       assert.deepEqual(
         [fallback.ok, fallback.path, fallback.summary],
-        [true, created.path, "Session reactivate complete; doctor fault"]
+        [
+          true,
+          created.path,
+          "Session reactivate complete; doctor ledger-corrupt",
+        ]
       );
-      assert.deepEqual(fallback.doctor, {
-        ok: false,
-        reason: "fault",
-        error: "EIO: config lookup failed",
-        level: "medium",
-        coding: {},
-        utility: {},
-      });
+      assert.deepEqual(
+        [
+          fallback.doctor["ok"],
+          fallback.doctor["reason"],
+          fallback.doctor["config"],
+        ],
+        [
+          false,
+          "ledger-corrupt",
+          {
+            path: localConfig,
+            problems: ["EIO: config lookup failed"],
+            warnings: [],
+          },
+        ]
+      );
       assert.equal(fallback.instructions, recoveryInstructions(created.path));
     } finally {
       failing.mock.restore();
@@ -1099,7 +1130,6 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
           status: "ok",
           text: "answer",
           sessionId: null,
-          resume: null,
         },
         invocations: [
           {
@@ -1180,12 +1210,6 @@ const sectionOf = (heading: string) => {
   ).trimEnd()}\n`;
 };
 
-const slugOf = (heading: string) =>
-  heading
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/gu, "-")
-    .replaceAll(/^-+|-+$/gu, "");
-
 const markdownFiles = (dir: string): string[] =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (entry.isDirectory()) {
@@ -1240,7 +1264,7 @@ test("help prints exactly one section for each action, record kind, session comm
 test("help prints each toolkit section linked from skill prose and nested subsections of a level-2 section", async () => {
   const headingsByAnchor = new Map(
     [...toolkitText.matchAll(/^(?<g2>#{2,3}) (?<g3>.+)$/gmu)].map((m) => [
-      slugOf(defined(m[2])),
+      headingSlug(defined(m[2])),
       defined(m[2]),
     ])
   );
@@ -1543,8 +1567,8 @@ test("session seed-increment names its refusal reason through the entry", async 
 
     const design = defined(init.path);
 
-    const append = async (record: Parameters<typeof appendRecord>[1]) =>
-      await appendRecord(design, record, f.deps);
+    const append = async (record: Parameters<typeof appendRecords>[1]) =>
+      await appendRecords(design, record, f.deps);
 
     const early = await run(seed(design), 1);
     assert.equal(early.reason, "usage");

@@ -1,4 +1,10 @@
-import type { OsEnv, OsId } from "../lib/platform.ts";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+
+import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { configEnv, PLATFORMS } from "../lib/platform-registry.ts";
+import type { OsEnv } from "../lib/platform.ts";
+import type { Launch, ProcessPort, ProcessResult } from "./types.ts";
 
 // cmd.exe's own command-line ceiling (8191 chars) sits far below CreateProcess's 32767.
 const BATCH_LAUNCHER_ARG_BYTE_LIMIT = 8000;
@@ -59,15 +65,13 @@ const SAFE_ENV_WHITELIST: ReadonlySet<string> = new Set([
   "XDG_CACHE_HOME",
   "XDG_DATA_HOME",
   "XDG_STATE_HOME",
-  "OPENCODE_CONFIG",
-  "OPENCODE_CONFIG_DIR",
-  "JETSKI_APP_DATA_DIR",
-  "CLAUDE_CONFIG_DIR",
-  "CODEX_HOME",
   "USER",
   "USERNAME",
   "LOGNAME",
   "TZ",
+
+  // Each platform's config home, so a delegate uses the host's configuration.
+  ...PLATFORMS.flatMap(configEnv),
 ]);
 
 // NOTE: redundant with the whitelist by construction; catches a credential-shaped name added to it by mistake.
@@ -135,15 +139,130 @@ export const mustSpill = (
   return size > env.argvLimit || windowsShim || batch;
 };
 
-export const KILL_ESCALATION_MS = 1000;
-
 // SECTION: Tree kill
 
+/** The bound on each tree-kill step: SIGTERM to SIGKILL, and taskkill or group settlement after a kill. */
+export const KILL_ESCALATION_MS = 1000;
+
 /** The Windows tree-kill launch; POSIX signals the negative pid (process group) instead. */
-export const killArgv = (os: OsId, pid: number) =>
-  os === "win32"
-    ? ["taskkill", "/pid", String(pid), "/T", "/F"]
-    : ["kill", "-TERM", `-${pid}`];
+export const killArgv = (pid: number) => [
+  "taskkill",
+  "/pid",
+  String(pid),
+  "/T",
+  "/F",
+];
+
+/**
+ * Spawns a child whose tree `signalGroup` and `killChildTree` can end: its own POSIX process group (`detached`), hidden on Windows, no shell,
+ * and a `.bat`/`.cmd` launcher routed through the host's ComSpec with every argument escaped. Stdout and stderr are pipes.
+ */
+export const spawnTree = (
+  command: string,
+  args: readonly string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; stdin: "ignore" | "pipe" }
+) => {
+  const batch = isBatchLauncher(process.platform, command)
+    ? batchInvocation(command, args, resolveComSpec(process.env))
+    : undefined;
+
+  const child = spawn(batch?.command ?? command, batch?.args ?? args, {
+    cwd: options.cwd,
+    env: options.env,
+    detached: process.platform !== "win32",
+    stdio: [options.stdin, "pipe", "pipe"],
+    windowsHide: true,
+    shell: false,
+    windowsVerbatimArguments: batch !== undefined,
+  });
+
+  const { stdout, stderr } = child;
+
+  if (stdout === null || stderr === null) {
+    throw new Error("spawnTree: a piped stream is missing");
+  }
+
+  // Re-states the piped streams so callers get them typed non-null.
+  return Object.assign(child, { stdout, stderr });
+};
+
+/** Signals the POSIX process group `pid` leads; true when sent or when the group has already exited (ESRCH). */
+export const signalGroup = (
+  pid: number,
+  signal: NodeJS.Signals | 0
+): boolean => {
+  try {
+    process.kill(-pid, signal);
+
+    return true;
+  } catch (error) {
+    return nodeErrorCode(error) === "ESRCH";
+  }
+};
+
+/**
+ * Kills the tree of a child this module spawned, without a process port: taskkill on Windows, SIGKILL to the POSIX
+ * group, the child alone when either cannot start. Returns the Windows killer so the caller can bound it.
+ */
+export const killChildTree = (
+  child: ChildProcess,
+  env?: EnvVars
+): ChildProcess | null => {
+  const { pid } = child;
+
+  if (pid === undefined || pid <= 0) {
+    return null;
+  }
+
+  if (process.platform === "win32") {
+    const [command = "taskkill", ...args] = killArgv(pid);
+
+    const killer = spawn(command, args, {
+      ...(env !== undefined && { env }),
+      stdio: "ignore",
+      windowsHide: true,
+    });
+
+    killer.once("error", () => {
+      child.kill("SIGKILL");
+    });
+
+    return killer;
+  }
+
+  if (!signalGroup(pid, "SIGKILL")) {
+    child.kill("SIGKILL");
+  }
+
+  return null;
+};
+
+/** The taskkill log beside the killed launch's own log. */
+export const killLogPath = (logPath: string) => `${logPath}.kill`;
+
+/**
+ * Starts the tree kill of a port-launched process: the taskkill launch on Windows (its result, logged at
+ * `killLogPath`), else `posixSignal` to the POSIX group. A taskkill launch that cannot start throws.
+ */
+export const startTreeKill = (
+  port: Pick<ProcessPort, "start" | "signal">,
+  os: string,
+  pid: number,
+  launch: Pick<Launch, "env" | "cwd">,
+  logPath: string,
+  posixSignal: "SIGTERM" | "SIGKILL"
+): Promise<ProcessResult> | null => {
+  if (os === "win32") {
+    return port.start(
+      { argv: killArgv(pid), stdin: null, env: launch.env, cwd: launch.cwd },
+      { logPath: killLogPath(logPath), capBytes: 4096 }
+    ).done;
+  }
+
+  port.signal(-pid, posixSignal);
+
+  return null;
+};
 
 /** Waits for an owned process effect without allowing teardown to hold a caller indefinitely. */
 export const waitWithin = async <T>(promise: Promise<T>, ms: number) =>

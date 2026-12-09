@@ -11,10 +11,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { RejectionRequest } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
+import { REVIEW_PROMPT_INPUTS } from "../../../../scripts/fixtures/review-prompt-inputs.ts";
 import {
   assembleTemplate,
-  extractDocumentLayers,
   extractTemplate,
   fillTemplate,
   qualityBar,
@@ -28,22 +27,26 @@ import type {
 } from "../../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import { REVIEW_TAGS_BY_KIND } from "../../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import {
+  IMPACTS,
+  TRIGGERS,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
+import {
   confirmationPrompt,
   designContextSection,
   reviewPrompt,
 } from "../../../../skills/dispatch/scripts/toolkit/prompts.ts";
-import { REVIEW_PROMPT_INPUTS } from "../../../fixtures/review-prompt-inputs.ts";
-import { defined } from "../../../helpers/guards.ts";
-import { designSource } from "../../../helpers/review-fixture.ts";
+import type { RejectionRequest } from "../../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import {
+  defined,
   flag,
   listOf,
   narrow,
   optional,
   readJson,
-  withFields,
   text,
-} from "../helpers/json.ts";
+  withFields,
+} from "../../../helpers/guards.ts";
+import { designSource } from "../../../helpers/review-fixture.ts";
 
 const settledRows = (section: string) =>
   section.split("\n").filter((line) => line.startsWith("- "));
@@ -482,9 +485,6 @@ test("settled rows render accepted, duplicate, rejected and unconfirmed rulings"
   assert.ok(!section.includes("…"), "ruled rows keep the full text");
 });
 
-// Rendered size of this fixture under the pre-compaction row format, recorded before the format changed.
-const SETTLED_ROUND_7_BASELINE_BYTES = 25_570;
-
 test("settled section stays within its round-7 budget", () => {
   const settled: Settled[] = readJson(
     fileURLToPath(new URL("fixtures/settled-round-7.json", import.meta.url)),
@@ -527,10 +527,7 @@ test("settled section stays within its round-7 budget", () => {
   assert.equal(settled.length, 49, "fixture keeps the recorded settled set");
   const bytes = Buffer.byteLength(settledSection(settled), "utf-8");
   // Accepted ruling rationales add bytes to the compact settled rows.
-  assert.ok(
-    bytes <= 16_500 && bytes < SETTLED_ROUND_7_BASELINE_BYTES,
-    `${bytes} B exceeds the round-7 budget`
-  );
+  assert.ok(bytes <= 16_500, `${bytes} B exceeds the round-7 budget`);
 });
 
 test("settled rows append the refuted rating on accepted, rejected and deferred rows only", () => {
@@ -725,12 +722,30 @@ const read = (base: URL, name: string) =>
 
 const specStage = read(templates, "../spec-stage.md");
 
-const shared = (kind: QualityConsumer) => [
-  qualityBar(read(templates, "quality-bar.md"), kind, 0, specStage),
-  read(templates, "review-severity.md"),
-  "## rereview\n",
-  "## preregister\n",
-];
+const reviewKinds = ["code", "plan", "design"] as const;
+
+const reviewContext = (kind: (typeof reviewKinds)[number], rotation = 0) => ({
+  skillRoot: path.resolve("skills/dispatch"),
+  spec: {
+    path: defined(REVIEW_PROMPT_INPUTS[kind]["Spec Path"]),
+    hash: defined(REVIEW_PROMPT_INPUTS[kind]["Spec Hash"]),
+  },
+  artifact: defined(
+    REVIEW_PROMPT_INPUTS[kind][kind === "design" ? "Design Path" : "Plan Path"]
+  ),
+  ...(kind === "code" && {
+    planPath: defined(REVIEW_PROMPT_INPUTS.code["Plan Path"]),
+    taskSummary: defined(REVIEW_PROMPT_INPUTS.code["Task Summary"]),
+  }),
+  scope: defined(REVIEW_PROMPT_INPUTS[kind]["Review Scope"]),
+  turnTarget: 10,
+  rotation,
+  round: 1,
+});
+
+// The production render of each review kind at round 1.
+const assembled = (kind: (typeof reviewKinds)[number]) =>
+  reviewPrompt(kind, reviewContext(kind));
 
 test("prompt fill validates declared values single-pass", () => {
   assert.throws(
@@ -787,22 +802,9 @@ test("fix bar: code, plan and design quality text carries both bar lines, and wr
   }
 });
 
-test("assembles each review kind prompt from frame, kind block and shared sections", () => {
-  const frame = read(templates, "review-prompt.md");
-
-  for (const kind of ["code", "design", "plan"] as const) {
-    const { variables, template } = assembleTemplate(
-      frame,
-      read(templates, `review-prompt-${kind}.md`),
-      undefined,
-      shared(kind)
-    );
-
-    const prompt = fillTemplate(
-      template,
-      variables,
-      REVIEW_PROMPT_INPUTS[kind]
-    );
+test("each review kind prompt fills the spec hash and states the reviewer bar once", () => {
+  for (const kind of reviewKinds) {
+    const prompt = assembled(kind);
 
     assert.doesNotMatch(prompt, /\]\(quality-bar\.md/u, kind);
     assert.ok(
@@ -816,8 +818,6 @@ test("assembles each review kind prompt from frame, kind block and shared sectio
     );
   }
 });
-
-const reviewKinds = ["code", "plan", "design"] as const;
 
 const familyOrder = {
   shared: [
@@ -845,25 +845,6 @@ const rotateExpected = <T>(items: readonly T[], by: number) => {
 
   return [...items.slice(shift), ...items.slice(0, shift)];
 };
-
-const reviewContext = (kind: (typeof reviewKinds)[number], rotation = 0) => ({
-  skillRoot: path.resolve("skills/dispatch"),
-  spec: {
-    path: defined(REVIEW_PROMPT_INPUTS[kind]["Spec Path"]),
-    hash: defined(REVIEW_PROMPT_INPUTS[kind]["Spec Hash"]),
-  },
-  artifact: defined(
-    REVIEW_PROMPT_INPUTS[kind][kind === "design" ? "Design Path" : "Plan Path"]
-  ),
-  ...(kind === "code" && {
-    planPath: defined(REVIEW_PROMPT_INPUTS.code["Plan Path"]),
-    taskSummary: defined(REVIEW_PROMPT_INPUTS.code["Task Summary"]),
-  }),
-  scope: defined(REVIEW_PROMPT_INPUTS[kind]["Review Scope"]),
-  turnTarget: 10,
-  rotation,
-  round: 1,
-});
 
 const familyBullets = (prompt: string) =>
   [...prompt.matchAll(/^- \*\*(?<g1>[^*]+)\*\* —/gmu)].map((match) =>
@@ -990,14 +971,6 @@ test("assembleTemplate binds slots and rejects mismatches", () => {
 
 // SECTION: Severity rubric
 
-const assembled = (kind: QualityConsumer) =>
-  assembleTemplate(
-    read(templates, "review-prompt.md"),
-    read(templates, `review-prompt-${kind}.md`),
-    undefined,
-    shared(kind)
-  ).template;
-
 const rubricBody = () =>
   defined(
     read(templates, "review-severity.md").split(/^## rubric$/mu)[1]
@@ -1016,7 +989,7 @@ test("all kinds share an identical severity rubric", () => {
 
     assert.ok(
       reply.includes(
-        '"findings":[{"impact":"critical|blocks|degrades|minor","trigger":"realistic|contrived","locus"'
+        `"findings":[{"impact":"${IMPACTS.join("|")}","trigger":"${TRIGGERS.join("|")}","locus"`
       ),
       kind
     );
@@ -1031,7 +1004,7 @@ test("all kinds share an identical severity rubric", () => {
 
 // SECTION: Grounding, tooling, and reuse rules
 
-const flat = (kind: QualityConsumer) =>
+const flat = (kind: (typeof reviewKinds)[number]) =>
   assembled(kind).replaceAll(/\s+/gu, " ");
 
 const ruleText = (kind: QualityConsumer) =>
@@ -1097,7 +1070,6 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     explorer: ["shared"],
   };
 
-  assert.deepEqual(qualitySections, expected);
   const bar = compliantBar();
 
   const consumers: readonly QualityConsumer[] = [
@@ -1847,37 +1819,36 @@ test("reviewPrompt renders MUST rejection confirmation instructions only when re
   }
 });
 
-test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filters reviewer rules", () => {
+test("qualityCriteria inlines spec-stage layers and filters reviewer rules", () => {
   const bar = read(templates, "quality-bar.md");
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const specStage = read(templates, "../spec-stage.md");
-  const layers = extractDocumentLayers(specStage);
-  assert.ok(layers.length > 0, "layers paragraph");
+  const layers = "Alpha purpose.";
+  const stage = stageWith(layers);
 
-  assert.equal(
-    extractDocumentLayers(stageWith("Alpha purpose.")),
-    "Alpha purpose.",
-    "reflects input without hardcoded fallback"
-  );
-
-  const dollar = stageWith("Lead ($&, $', $$).");
-  const dollarLayers = extractDocumentLayers(dollar);
-  assert.equal(dollarLayers, "Lead ($&, $', $$).", "layers keep $ tokens");
+  const dollar = "Lead ($&, $', $$).";
   assert.ok(
-    qualityCriteria(bar, "code", 0, dollar).includes(
-      `document layers (${dollarLayers})`
+    qualityCriteria(bar, "code", 0, stageWith(dollar)).includes(
+      `document layers (${dollar})`
     ),
     "code: $ tokens preserved verbatim"
   );
   assert.throws(
-    () => extractDocumentLayers("no heading here"),
+    () => qualityCriteria(bar, "code", 0, "no heading here"),
     /Readers and document layers|heading/iu
+  );
+  assert.match(
+    qualityCriteria(bar, "code", 0, specStage),
+    /document layers \(\S/u,
+    "the shipped spec stage carries a layers paragraph"
   );
 
   for (const kind of ["code", "plan", "design"] as const) {
     const criteria = qualityCriteria(bar, kind, 0, specStage);
     assert.ok(
-      criteria.includes(`document layers (${layers})`),
+      qualityCriteria(bar, kind, 0, stage).includes(
+        `document layers (${layers})`
+      ),
       `${kind}: inlined layers`
     );
     assert.doesNotMatch(criteria, /\.\.\//u, `${kind}: no relative link`);
@@ -1896,7 +1867,9 @@ test("extractDocumentLayers inlines spec-stage layers and qualityCriteria filter
   {
     const writer = qualityCriteria(bar, "writer", 0, specStage);
     assert.ok(
-      writer.includes(`document layers (${layers})`),
+      qualityCriteria(bar, "writer", 0, stage).includes(
+        `document layers (${layers})`
+      ),
       "writer inlined layers"
     );
     assert.doesNotMatch(

@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { defined } from "../../helpers/guards.ts";
-import type { JsonObject } from "./helpers/json.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("ledger bind suffixes match their keys while prior retries stay write-free", async () => {

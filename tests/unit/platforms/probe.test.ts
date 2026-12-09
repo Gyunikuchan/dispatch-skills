@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 
+import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { bwrapArgv } from "../../../skills/dispatch/scripts/platforms/opencode.ts";
 import { probePlatforms } from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import type {
@@ -11,7 +13,6 @@ import type {
 import type {
   ModeId,
   OsEnv,
-  PlatformId,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
 
@@ -70,17 +71,24 @@ const rows = async (
     (await probePlatforms([target(platform, required)], options)).probes[0]
   );
 
-test("probes all five platforms across supported and unsupported OS sandboxes", async () => {
+test("probes every platform across supported and unsupported OS sandboxes", async () => {
   const { probes, probeSummary } = await probePlatforms(
-    (["agy", "claude", "codex", "copilot", "opencode"] as const).map((name) =>
-      target(name, name !== "agy")
-    ),
+    PLATFORMS.map((name) => target(name, name !== "agy")),
     deps(async (_binary, args) => {
       await Promise.resolve();
 
       return result(args.includes("debug") ? "[]" : undefined);
     })
   );
+
+  // A Record over PlatformId makes a new platform a type error until it gets its expected row.
+  const expected: Record<PlatformId, [string, string, string | null]> = {
+    agy: ["unprobeable", "unsupported", null],
+    claude: ["unprobeable", "unsupported", "sandbox-unsupported"],
+    codex: ["unprobeable", "unverified", null],
+    copilot: ["unprobeable", "unverified", null],
+    opencode: ["ok", "unsupported", "sandbox-unsupported"],
+  };
 
   assert.deepEqual(
     probes.map((row) => [
@@ -89,13 +97,7 @@ test("probes all five platforms across supported and unsupported OS sandboxes", 
       row.sandbox,
       row.failureCategory,
     ]),
-    [
-      ["agy", "unprobeable", "unsupported", null],
-      ["claude", "unprobeable", "unsupported", "sandbox-unsupported"],
-      ["codex", "unprobeable", "unverified", null],
-      ["copilot", "unprobeable", "unverified", null],
-      ["opencode", "ok", "unsupported", "sandbox-unsupported"],
-    ]
+    PLATFORMS.map((platform) => [platform, ...expected[platform]])
   );
   assert.deepEqual(probeSummary, {
     ok: 3,
@@ -127,15 +129,17 @@ test("probes all five platforms across supported and unsupported OS sandboxes", 
       )
     );
 
+    const sandbox: Record<PlatformId, string> = {
+      agy: "unsupported",
+      claude: "unverified",
+      codex: "unverified",
+      copilot: "unverified",
+      opencode: os === "linux" ? "unavailable" : "unsupported",
+    };
+
     assert.deepEqual(
       outcome.probes.map((row) => row.sandbox),
-      [
-        "unsupported",
-        "unverified",
-        "unverified",
-        "unverified",
-        os === "linux" ? "unavailable" : "unsupported",
-      ]
+      PLATFORMS.map((platform) => sandbox[platform])
     );
     assert.deepEqual(outcome.probeSummary, {
       ok: 4,

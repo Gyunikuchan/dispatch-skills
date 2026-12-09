@@ -1,21 +1,28 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import type { JsonObject } from "../lib/config.ts";
-import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { readManifest } from "../lib/session.ts";
-import type { CliDeps, HandlerContext } from "./cli.ts";
+import { errorMessage, nodeErrorCode, within } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
+import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import {
   applicableReviewIds,
   loadRejections,
   pendingRejectionWarnings,
 } from "./confirmations.ts";
-import { safeRelativePath } from "./domain/context.ts";
-import { detailField, namesIncrement, parseDesign } from "./domain/design.ts";
-import { parsePlan } from "./domain/plan.ts";
-import { effectiveSeverity } from "./domain/severity.ts";
-import type { ParsedDesign, ParsedPlan } from "./domain/types.ts";
+import { containedSessionPath } from "./contained-path.ts";
+import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
+import {
+  INTEGRATION_REVIEW as REVIEW,
+  isGitObjectId,
+  isSlotLabel,
+} from "./domain/ids.ts";
+import { safeRelativePath } from "./domain/relative-path.ts";
+import {
+  effectiveSeverity,
+  findingRulings,
+  reviewRulings,
+} from "./domain/severity.ts";
+import type { ParsedPlan, RecoverySelection } from "./domain/types.ts";
 import {
   cleanupBinding,
   latestCleanup,
@@ -28,62 +35,73 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { parsePinsFlag } from "./fanout.ts";
-import type { SlotOutcome } from "./fanout.ts";
-import type { FanoutState } from "./fanout/state.ts";
+import {
+  parseAttemptId,
+  readFanoutState,
+  REPLIES_DIR,
+  replyName,
+} from "./fanout/state.ts";
 import {
   admission,
   contentReports,
   closingNotesFor,
   rerunNotesFor,
-  rerunCoverSeq,
   coversReport,
 } from "./findings.ts";
-import type { ReviewBudget, FindingsValue } from "./findings.ts";
+import type { ReviewBudget } from "./findings.ts";
 import { owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedLite } from "./fix-review-lite.ts";
 import { gitOk, headTree, testedTree } from "./git.ts";
+import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
+import { incrementStates, latestIncrement } from "./increments.ts";
+import type { IncrementState } from "./increments.ts";
 import {
   currentBase,
   currentRuntimeVerification,
-  integrationEnded,
   generatedPaths,
+  integrationClosed,
   integrationRecord,
   landedDelivery,
   lateFixes,
   openingBases,
+  openingSeq,
   owedSyncReview,
+  pendingIntegration,
   pendingSync,
   syncedRecords,
+  taskIntegrated,
   unlandedWrite,
 } from "./integration-state.ts";
 import {
   confirmGate,
-  containedSessionPath,
   currentHashes,
   currentSnapshot,
   designApprovalCurrent,
   foldLedger,
   gate,
-  gitObjectId,
-  hasCleanupCheckpoint,
-  latest,
   levelGate,
+  selectedLevel,
 } from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
-import { isLevel, present, textValue } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { checks, taskCriteria } from "./plan-view.ts";
-import type { LedgerRecord } from "./records.ts";
+import { boundPlan, boundPlanPath, checks, taskCriteria } from "./plan-view.ts";
 import {
   completionNote,
   openRechecks,
   pendingBriefWarnings,
   proofView,
-} from "./report.ts";
+} from "./proof-view.ts";
+import { isPhase, latest, openEscalations } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import { captureReviewTarget } from "./review-capture.ts";
 import { reviewIdentity } from "./review-identity.ts";
 import {
-  INTEGRATION_REVIEW as REVIEW,
+  isFinalizedFindings,
+  isRecoveryRound,
+  isWholeTargetRound,
+  listRounds,
+  readRound,
+  isSlotOutcome,
   recoveryTargetHash,
   reviewDirectory,
   reviewRoot,
@@ -92,12 +110,11 @@ import {
   reviewFindingsFile,
   reviewGenerationDirectory,
   reviewPointer,
-  sameReviewCapture,
+  roundMoved,
   reviewRulingSnapshot,
   reviewRoundEntries,
-  reviewRoundNumber,
 } from "./review-state.ts";
-import type { RecoverySelection, Round } from "./review-state.ts";
+import type { FindingsValue, Round } from "./review-state.ts";
 import { writerStates } from "./writers.ts";
 
 interface Unavailable {
@@ -133,17 +150,11 @@ const isContainedInside = (
   target: string,
   allowSelf: boolean
 ) => {
-  const remainder = path.relative(base, target);
-
-  if (remainder === "") {
+  if (path.relative(base, target) === "") {
     return allowSelf;
   }
 
-  return (
-    remainder !== ".." &&
-    !remainder.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(remainder)
-  );
+  return within(base, target);
 };
 
 const escapedPath = (relative: string): StoredPathCheck => ({
@@ -153,7 +164,7 @@ const escapedPath = (relative: string): StoredPathCheck => ({
 
 const unreadablePath = (label: string, error: unknown): StoredPathCheck => ({
   ok: false,
-  reason: `${label}: ${error instanceof Error ? error.message : String(error)}`,
+  reason: `${label}: ${errorMessage(error)}`,
 });
 
 // Check lexical bounds and realpath containment before any Git call; ENOENT means absent, not an escape, unless a symlink exists.
@@ -270,34 +281,16 @@ const deriveStatusSections = async (
     };
   }
 
-  const bound = latest(fold, "bind")?.data ?? {};
-  let plan: ParsedPlan | undefined;
-  let reason = "No bound plan";
-
-  if (typeof bound["plan"] === "string" && bound["plan"] !== "") {
-    try {
-      const planPath = path.resolve(repositoryRoot, textValue(bound["plan"]));
-      const parsed = parsePlan(fs.readFileSync(planPath, "utf-8"));
-
-      if (parsed.ok) {
-        ({ plan } = parsed);
-      } else {
-        reason = JSON.stringify(parsed.defects);
-      }
-    } catch (error) {
-      reason = `Bound plan unreadable: ${
-        error instanceof Error ? error.message : String(error)
-      }`;
-    }
-  }
-
+  const read = boundPlan(fold, repositoryRoot);
+  const plan = read.state === "ok" ? read.plan : undefined;
+  const reason = read.state === "ok" ? "" : read.reason;
   const unavailable = { state: "unavailable", reason };
 
   const checkedWriters = new Map<string, StoredPathCheck>();
   let rejectedWriterReason: string | undefined;
 
   for (const record of fold.records) {
-    if (record.kind !== "writer" || record.data["phase"] !== "launched") {
+    if (record.kind !== "writer" || record.data.phase !== "launched") {
       continue;
     }
 
@@ -375,21 +368,13 @@ const deriveStatusSections = async (
         ? await gitOk(deps, cwd, ["rev-parse", "HEAD"])
         : null;
 
-      const started = fold.records.findLast(
-        (record) =>
-          record.kind === "integrate" && record.data["phase"] === "started"
-      );
-
-      const pending =
-        started !== undefined &&
-        !integrationEnded(fold, textValue(started.data["task"]), started.seq);
+      const pending = pendingIntegration(fold);
 
       const conflict = pending
         ? (fold.records.findLast(
             (record) =>
-              record.kind === "integrate" &&
-              record.data["phase"] === "conflict" &&
-              record.seq > started.seq
+              isPhase(record, "integrate", "conflict") &&
+              record.seq > pending.seq
           )?.data ?? null)
         : null;
 
@@ -406,69 +391,61 @@ const deriveStatusSections = async (
         undelivered:
           head !== null &&
           head !== (delivered?.data["source"] ?? currentBase(fold)),
-        closed: fold.records.some(
-          (record) =>
-            record.kind === "integrate" &&
-            record.data["phase"] === "closed" &&
-            record.seq > opened.seq
-        ),
+        closed: integrationClosed(fold),
       };
 
       if (exists && plan) {
         const activePlan = plan;
 
         loadCriteria = async () => {
+          let tree;
+
           try {
-            const tree = {
+            tree = {
               headTree: await headTree(deps, cwd),
               testedTree: await testedTree(deps, session, cwd),
             };
-
-            const cleanup = cleanupBinding(fold);
-            const all = checks(activePlan);
-
-            const evidenceStatuses = criterionStatuses(
-              fold,
-              all,
-              tree,
-              cleanup
-            );
-
-            const kept = eligibility(
-              fold,
-              all.filter(
-                (check) => cleanup?.removed.includes(check.criterion) !== true
-              ),
-              tree
-            );
-
-            // The eligibility rows never read `inspected`, so an inspected criterion takes its status row.
-            const criteria = all
-              .map(
-                (check) =>
-                  evidenceStatuses.find(
-                    (row) =>
-                      row.criterion === check.criterion &&
-                      (row.state === "inspected" ||
-                        cleanup?.removed.includes(check.criterion) === true)
-                  ) ??
-                  present(
-                    kept.find((row) => row.criterion === check.criterion),
-                    "the criterion eligibility"
-                  )
-              )
-              .filter(
-                (row) => row.state !== "verified" && row.state !== "inspected"
-              )
-              .map((row) => row.criterion);
-
-            return { criteria, criterionStatuses: evidenceStatuses };
           } catch {
             return {
               criteria: checks(activePlan).map((c) => c.criterion),
               criterionStatuses: [],
             };
           }
+
+          const cleanup = cleanupBinding(fold);
+          const all = checks(activePlan);
+
+          const evidenceStatuses = criterionStatuses(fold, all, tree, cleanup);
+
+          const kept = eligibility(
+            fold,
+            all.filter(
+              (check) => cleanup?.removed.includes(check.criterion) !== true
+            ),
+            tree
+          );
+
+          // The eligibility rows never read `inspected`, so an inspected criterion takes its status row.
+          const criteria = all
+            .map(
+              (check) =>
+                evidenceStatuses.find(
+                  (row) =>
+                    row.criterion === check.criterion &&
+                    (row.state === "inspected" ||
+                      cleanup?.removed.includes(check.criterion) === true)
+                ) ??
+                present(
+                  kept.find((row) => row.criterion === check.criterion),
+                  "the criterion eligibility"
+                )
+            )
+            .filter(
+              (row) => row.state !== "verified" && row.state !== "inspected"
+            )
+            .map((row) => row.criterion);
+
+          return { criteria, criterionStatuses: evidenceStatuses };
         };
       }
     } else {
@@ -501,9 +478,9 @@ const deriveStatusSections = async (
 const LATE_FIX_DECISION = "re-check or record late-fix:<commit> unaffected";
 
 /** Counts of fix commits after the current proof and of unaddressed ones; the list stays out of the compact view. */
-const lateFixView = (fold: Fold, openingSeq: number) => {
+const lateFixView = (fold: Fold, opening: number) => {
   const { fixes } = lateFixes(fold);
-  const proof = currentRuntimeVerification(fold, openingSeq);
+  const proof = currentRuntimeVerification(fold, opening);
   const unaddressed = fixes.filter((fix) => fix.state === "unaddressed").length;
 
   return {
@@ -527,13 +504,13 @@ const compactLateFixes = (fold: Fold) => {
 };
 
 /** The warnings of the latest record of each target kind, with the late-fix warnings that need no proof record. */
-const verificationWarnings = (fold: Fold, openingSeq: number) => {
+const verificationWarnings = (fold: Fold, opening: number) => {
   const { warnings } = lateFixes(fold);
 
   const ofKind = (kind: "integration" | "other") => [
     ...new Set([
-      ...(proofView(fold, kind, openingSeq)?.warnings ?? []),
-      ...pendingBriefWarnings(fold, kind, openingSeq),
+      ...(proofView(fold, kind, opening)?.warnings ?? []),
+      ...pendingBriefWarnings(fold, kind, opening),
       ...warnings[kind],
     ]),
   ];
@@ -548,18 +525,11 @@ export const statusReport = async (
   deps: CliDeps,
   fold: Fold = foldLedger(session)
 ) => {
-  const level = textValue(latest(fold, "level")?.data["level"] ?? "medium");
+  const level = textValue(selectedLevel(fold));
   const bound = latest(fold, "bind")?.data ?? {};
   const current = currentHashes(repositoryRoot, bound);
-  const escalations = new Map<string, JsonObject>();
   const opening = integrationRecord(fold);
   const late = opening && lateFixView(fold, opening.seq);
-
-  for (const record of fold.records) {
-    if (record.kind === "escalation") {
-      escalations.set(textValue(record.data["id"]), record.data);
-    }
-  }
 
   // Advisory and recomputed from the latest ledger by the launch admission policy; it opens and grants nothing.
   const root = reviewRoot(session);
@@ -583,73 +553,29 @@ export const statusReport = async (
 
     const review = entry.name;
 
-    const { budget, rounds } = admission(
-      session,
-      fold,
-      review,
-      0,
-      applicableReviewIds(readManifest(session), fold).get(review)
-    );
+    const { budget, rounds } = admission(session, fold, review, 0);
 
     if (rounds) {
       reviews[review] = budget;
     }
 
     const reviewDir = path.join(root, review);
-    let roundDirs: string[];
 
-    try {
-      roundDirs = fs.readdirSync(reviewDir);
-    } catch {
-      continue;
-    }
-
+    // A corrupt round.json opens no rerun; other read errors surface.
     const readRoundMeta = (round: number) => {
       try {
-        const meta: unknown = JSON.parse(
-          fs.readFileSync(
-            reviewRoundFile(reviewRoundDirectory(reviewDir, round)),
-            "utf-8"
-          )
-        );
-
-        if (
-          !isRecord(meta) ||
-          typeof meta["startSeq"] !== "number" ||
-          !Array.isArray(meta["roster"])
-        ) {
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-meta and parsed branches.
+        return readRound(reviewRoundDirectory(reviewDir, round)) ?? undefined;
+      } catch (error) {
+        if (error instanceof ToolError && error.reason === "review-corrupt") {
+          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the parsed and corrupt branches.
           return undefined;
         }
 
-        return {
-          startSeq: meta["startSeq"],
-          roster: meta["roster"].flatMap((slot) =>
-            isRecord(slot) &&
-            (slot["reserve"] === undefined ||
-              slot["reserve"] === null ||
-              slot["reserve"] === false ||
-              slot["reserve"] === "" ||
-              slot["reserve"] === 0)
-              ? [textValue(slot["slot"])]
-              : []
-          ),
-          ...(typeof meta["scope"] === "string" && { scope: meta["scope"] }),
-          ...(meta["coverage"] !== undefined && { coverage: meta["coverage"] }),
-        };
-      } catch {
-        // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the parsed and unreadable branches.
-        return undefined;
+        throw error;
       }
     };
 
-    for (const roundName of roundDirs) {
-      const round = reviewRoundNumber(roundName);
-
-      if (round === undefined) {
-        continue;
-      }
-
+    for (const { number: round } of listRounds(reviewDir)) {
       // Every content report carries its own identity; covered reports drop
       // out before the merge, so one map accumulates every unacknowledged
       // attempt and generation together with the finalized findings report.
@@ -667,7 +593,7 @@ export const statusReport = async (
       const satisfiedFor = (seq: number) => {
         if (
           !rerunNotesFor(fold, review, round).some(
-            (note) => rerunCoverSeq(session, review, round, note) === seq
+            (note) => note.reportSeq === seq
           )
         ) {
           return false;
@@ -682,25 +608,24 @@ export const statusReport = async (
         }
 
         const opened = readRoundMeta(round + 1);
-        const required = readRoundMeta(round)?.roster;
 
-        const wholeTarget =
-          opened?.scope?.startsWith("Full review") === true ||
-          opened?.coverage !== undefined;
+        const required = readRoundMeta(round)
+          ?.roster.filter((slot) => !slot.reserve)
+          .map((slot) => slot.slot);
 
         return (
           opened !== undefined &&
           required !== undefined &&
-          wholeTarget &&
+          isWholeTargetRound(opened) &&
           opened.startSeq >=
             Math.max(
               ...rerunNotesFor(fold, review, round)
-                .filter(
-                  (note) => rerunCoverSeq(session, review, round, note) === seq
-                )
+                .filter((note) => note.reportSeq === seq)
                 .map((note) => note.seq)
             ) &&
-          required.every((target) => opened.roster.includes(target))
+          required.every((target) =>
+            opened.roster.some((slot) => !slot.reserve && slot.slot === target)
+          )
         );
       };
 
@@ -763,7 +688,7 @@ export const statusReport = async (
       const covering =
         nextOpen &&
         rerunNotesFor(fold, review, round).some(
-          (note) => rerunCoverSeq(session, review, round, note) === reportSeq
+          (note) => note.reportSeq === reportSeq
         );
 
       const rerunPending = covering ? { rerunPending: true as const } : {};
@@ -815,9 +740,7 @@ export const statusReport = async (
     current,
     approved: latest(fold, "approval")?.data ?? {},
     gate: gate(fold, current, level),
-    escalations: [...escalations.values()].filter(
-      (record) => record["state"] === "open"
-    ),
+    escalations: openEscalations(fold).map((record) => record.data),
     reviews,
     recordCount: fold.records.length,
     tornTail: fold.torn !== null,
@@ -836,7 +759,7 @@ export const statusReport = async (
         : null;
     })(),
     ...(late && { lateFixes: { ...late.counts, fixes: late.fixes } }),
-    verificationWarnings: verificationWarnings(fold, opening?.seq ?? 0),
+    verificationWarnings: verificationWarnings(fold, openingSeq(fold)),
     ...(rejectionWarnings.length > 0 && { rejectionWarnings }),
     ...(lite.owed && { owedLite: lite.owed }),
     ...(lite.warning !== undefined && { warnings: [lite.warning] }),
@@ -893,7 +816,7 @@ export const RESUME_ROUTES = {
   "review-required": { next: "review", action: "review run" },
 } as const;
 
-export type ResumeReason = keyof typeof RESUME_ROUTES;
+type ResumeReason = keyof typeof RESUME_ROUTES;
 
 interface ResumeView {
   next: "inspect" | "adjudicate" | "continue" | "review" | "done";
@@ -908,15 +831,6 @@ interface ResumeView {
 
 // SECTION: design-session resume
 
-type IncrementState =
-  | "completed"
-  | "blocked"
-  | "missing"
-  | "seeded"
-  | "launched"
-  | "ready"
-  | "waiting";
-
 interface IncrementEntry {
   id: string;
   state: IncrementState;
@@ -924,132 +838,6 @@ interface IncrementEntry {
   blockedBy?: string[];
   reason?: string;
 }
-
-/** The `Parallel safety` text that clauses and ids are read from: parenthetical spans go first (an unclosed `(` removes nothing); backticked spans without an id go next, so a file name never ends a clause; ids take one case; `to`, `through` and U+2010–U+2012 between two ids become the range dash. */
-const safetyText = (field: string) => {
-  let text = field;
-
-  for (let next = ""; next !== text;) {
-    next = text;
-    text = text.replaceAll(/\([^()]*\)/gu, " ");
-  }
-
-  return text
-    .replaceAll(/`[^`]*`/gu, (span) => (/\bI\d{2}\b/iu.test(span) ? span : " "))
-    .replaceAll("`", "")
-    .replaceAll(/\bi(?=\d{2}\b)/gu, "I")
-    .replaceAll(
-      /(?<cap1>\bI\d{2})\s*(?:\s(?:to|through)\s|[\u2010-\u2012])\s*(?<cap2>I\d{2}\b)/giu,
-      "$1–$2"
-    );
-};
-
-/** The text of each `unsafe` clause of a `Parallel safety` field. A clause runs to the next `;` or word `safe` or `unaffected`, never to `.`, so an abbreviation cannot hide a later id. */
-const unsafeClauses = (field: string) =>
-  [
-    ...safetyText(field).matchAll(
-      /\bunsafe\b(?<cap1>[^;]*?)(?=;|\bsafe\b|\bunaffected\b|$)/giu
-    ),
-  ].map((match) => match[1] ?? "");
-
-/** Increment ids that the `unsafe` clauses of a `Parallel safety` field name. */
-export const unsafeNamedIncrements = (field: string, ids: readonly string[]) =>
-  new Set(
-    ids.filter((id) =>
-      unsafeClauses(field).some((clause) => namesIncrement(clause, id))
-    )
-  );
-
-export const startsSafe = (field: string) => /^\s*safe\b/iu.test(field);
-
-/** The `others` that cannot run beside `id`: either field names the other in an unsafe clause, holds an unsafe clause that names no increment, or names none and is not safe. An increment is never incompatible with itself. */
-export const incompatibleIncrements = (
-  design: Pick<ParsedDesign, "increments" | "details">,
-  id: string,
-  others: readonly string[]
-) => {
-  const ids = design.increments.map((row) => row.id);
-
-  const profile = (target: string) => {
-    const field = detailField(design.details[target], "Parallel safety");
-    const named = unsafeNamedIncrements(field, ids);
-
-    return {
-      named,
-      open:
-        unsafeClauses(field).some(
-          (clause) => !ids.some((other) => namesIncrement(clause, other))
-        ) ||
-        (named.size === 0 && !startsSafe(field)),
-    };
-  };
-
-  const mine = profile(id);
-
-  return others.filter((other) => {
-    const theirs = profile(other);
-
-    return (
-      other !== id &&
-      (mine.open ||
-        theirs.open ||
-        mine.named.has(other) ||
-        theirs.named.has(id))
-    );
-  });
-};
-
-const isDirectory = (dir: string) => {
-  try {
-    return fs.statSync(dir).isDirectory();
-  } catch {
-    return false;
-  }
-};
-
-const latestIncrement = (fold: Fold, id: string) =>
-  fold.records.findLast(
-    (row) => row.kind === "increment" && row.data["increment"] === id
-  );
-
-/** Each increment's state from its latest `increment` record; `missing` is a `seeded` or `launched` record whose folder is gone. */
-export const incrementStates = (
-  design: ParsedDesign,
-  fold: Fold,
-  repositoryRoot: string
-) => {
-  const recorded = (id: string) => latestIncrement(fold, id);
-
-  const phases = new Map(
-    design.increments.map(({ id }) => [id, recorded(id)?.data["phase"]])
-  );
-
-  return new Map(
-    design.increments.map(({ id, prerequisites }): [string, IncrementState] => {
-      const phase = phases.get(id);
-
-      if (phase === "completed" || phase === "blocked") {
-        return [id, phase];
-      }
-
-      if (phase === "seeded" || phase === "launched") {
-        const dir = path.resolve(
-          repositoryRoot,
-          textValue(recorded(id)?.data["sessionDir"])
-        );
-
-        return [id, isDirectory(dir) ? phase : "missing"];
-      }
-
-      return [
-        id,
-        prerequisites.every((prereq) => phases.get(prereq) === "completed")
-          ? "ready"
-          : "waiting",
-      ];
-    })
-  );
-};
 
 interface DesignView {
   reason: ResumeReason;
@@ -1233,60 +1021,6 @@ const readOptional = <T>(
 const isRoundRecord = (value: unknown): value is Round =>
   isRecord(value) && isRecord(value["spec"]);
 
-// oxlint-disable-next-line eslint/complexity -- round shape-guard branches per generation, cap, spec, target, and roster entry.
-const isSavedRound = (value: unknown): value is Round => {
-  if (!isRecord(value)) {
-    return false;
-  }
-
-  const { generation, cap, startSeq, spec, target, roster } = value;
-
-  return (
-    typeof generation === "number" &&
-    Number.isSafeInteger(generation) &&
-    generation >= 1 &&
-    isLevel(value["level"]) &&
-    typeof cap === "number" &&
-    Number.isSafeInteger(cap) &&
-    cap >= 0 &&
-    typeof startSeq === "number" &&
-    Number.isSafeInteger(startSeq) &&
-    startSeq >= 0 &&
-    typeof value["scope"] === "string" &&
-    isRecord(spec) &&
-    typeof spec["hash"] === "string" &&
-    typeof spec["path"] === "string" &&
-    isRecord(target) &&
-    gitObjectId(target["base"]) &&
-    gitObjectId(target["head"]) &&
-    Array.isArray(roster) &&
-    roster.length > 0 &&
-    roster.every(
-      (slot) =>
-        isRecord(slot) &&
-        typeof slot["slot"] === "string" &&
-        /^[A-Za-z0-9_-]+\[\d+\]$/u.test(slot["slot"])
-    )
-  );
-};
-
-const isFindingsValue = (value: unknown): value is FindingsValue =>
-  isRecord(value) &&
-  Array.isArray(value["findings"]) &&
-  Array.isArray(value["failed"]) &&
-  value["findings"].every(
-    (finding) => isRecord(finding) && typeof finding["id"] === "string"
-  );
-
-const isSlotOutcome = (value: unknown): value is SlotOutcome =>
-  isRecord(value) &&
-  typeof value["slot"] === "string" &&
-  (value["state"] === "native" ||
-    value["state"] === "done" ||
-    value["state"] === "failed");
-
-const isFanoutState = (value: unknown): value is FanoutState => isRecord(value);
-
 const keptAutomatedChecks = (fold: Fold, plan: ParsedPlan) => {
   const removed = new Set(cleanupBinding(fold)?.removed);
 
@@ -1341,12 +1075,7 @@ const taskPhaseReason = (
       continue;
     }
 
-    const latestDone = fold.records.findLast(
-      (record) =>
-        record.kind === "integrate" &&
-        record.data["phase"] === "done" &&
-        record.data["task"] === task.id
-    );
+    const latestDone = taskIntegrated(fold, task.id);
 
     if (!latestDone) {
       return "state-unreadable";
@@ -1407,7 +1136,7 @@ const taskPhaseReason = (
 
 // A recorded conflict of the pending sync, or a path that the integration worktree still holds unmerged.
 const syncHasConflict = async (
-  ctx: HandlerContext,
+  ctx: SessionScope,
   fold: Fold,
   started: LedgerRecord,
   opened: LedgerRecord
@@ -1415,9 +1144,7 @@ const syncHasConflict = async (
   if (
     fold.records.some(
       (row) =>
-        row.seq > started.seq &&
-        row.kind === "integrate" &&
-        row.data["phase"] === "sync-conflict"
+        row.seq > started.seq && isPhase(row, "integrate", "sync-conflict")
     )
   ) {
     return true;
@@ -1439,7 +1166,7 @@ const syncHasConflict = async (
 };
 
 // oxlint-disable-next-line eslint/complexity -- resume branches per fold tear, integration open state, and checkpoint ancestry.
-export const resumeStatus = async (ctx: HandlerContext) => {
+export const resumeStatus = async (ctx: SessionScope) => {
   const { session, manifest, deps } = ctx;
   let cleanup: ResumeView["cleanup"];
   let postFold: Fold | undefined;
@@ -1497,7 +1224,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       const bind = latest(fold, "bind");
       const { owed } = owedLiteRound(session, fold);
 
-      if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
+      if (boundPlanPath(fold) === undefined) {
         if (
           bind !== undefined &&
           manifest.increment === undefined &&
@@ -1534,11 +1261,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
     cleanup = "unbound";
 
-    const postOpenIntegrate = fold.records.filter(
-      (row) => row.seq > opened.seq && row.kind === "integrate"
-    );
-
-    if (postOpenIntegrate.some((row) => row.data["phase"] === "closed")) {
+    if (integrationClosed(fold)) {
       return result("closed");
     }
 
@@ -1590,7 +1313,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
     const { head } = integrationView;
     const base: unknown = currentBase(fold);
 
-    if (!gitObjectId(head) || !gitObjectId(base)) {
+    if (!isGitObjectId(head) || !isGitObjectId(base)) {
       return result("state-unreadable");
     }
 
@@ -1685,7 +1408,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
     const roundDir = reviewRoundDirectory(reviewDir, last);
     const round = reviewPointer(session, reviewRoundFile(roundDir));
-    const saved = readOptional(session, round, isSavedRound);
+    const saved = readOptional(session, round, isRecoveryRound);
 
     if (!saved || !Number.isSafeInteger(last) || saved.round !== last) {
       return result("state-unreadable");
@@ -1699,14 +1422,13 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
     parsePinsFlag(saved.pins);
     const evidence = reviewPointer(session, reviewFindingsFile(roundDir));
-    const findings = readOptional(session, evidence, isFindingsValue);
+    const findings = readOptional(session, evidence, isFinalizedFindings);
 
     const bind = latest(fold, "bind");
     const current = currentHashes(manifest.repositoryRoot, bind);
 
     if (
-      typeof bind?.data["plan"] !== "string" ||
-      bind.data["plan"] === "" ||
+      boundPlanPath(fold) === undefined ||
       current.plan === undefined ||
       current.plan === null ||
       current.plan === "" ||
@@ -1720,7 +1442,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
     }
 
     const applies = applicableReviewIds(manifest, fold).get(REVIEW);
-    const { budget } = admission(session, fold, REVIEW, saved.cap, applies);
+    const { budget } = admission(session, fold, REVIEW, saved.cap);
 
     if (budget.coverage?.state === "unreadable") {
       return result("state-unreadable");
@@ -1755,8 +1477,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
           "code",
           "integration",
           "integration",
-          false,
-          false
+          "integration"
         );
 
     if (
@@ -1776,7 +1497,7 @@ export const resumeStatus = async (ctx: HandlerContext) => {
           reviewFindingsFile(priorRoundDir)
         );
 
-        const value = readOptional(session, pointer, isFindingsValue);
+        const value = readOptional(session, pointer, isFinalizedFindings);
 
         const metadata =
           value &&
@@ -1789,23 +1510,22 @@ export const resumeStatus = async (ctx: HandlerContext) => {
         return value && metadata ? [{ value, metadata, pointer }] : [];
       });
 
-    const rulingRows = fold.records.filter(
-      (row) =>
-        row.kind === "ruling" &&
-        textValue(row.data["subject"]).startsWith(`review:${REVIEW}:`)
-    );
+    const rulingRows = reviewRulings(fold.records, REVIEW);
 
+    // A finalized round's rulings do not move it; only an open round restarts on a ruling change.
     const moved =
       capture === undefined ||
-      !sameReviewCapture(saved, capture) ||
-      (!findings &&
-        saved.rulingSnapshot !== undefined &&
-        saved.rulingSnapshot !==
-          reviewRulingSnapshot(
-            REVIEW,
-            prior.map((row) => row.value),
-            rulingRows
-          ));
+      roundMoved(
+        saved,
+        capture,
+        findings
+          ? null
+          : reviewRulingSnapshot(
+              REVIEW,
+              prior.map((row) => row.value),
+              rulingRows
+            )
+      );
 
     const incomplete = budget.nextRound === last;
 
@@ -1823,13 +1543,26 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       );
 
       const slots = `${generation}/slots`;
+
+      // A torn or wrong-shaped fan-out state is unreadable state, which the caller's catch reports.
+      const reserveUsedBy = () => {
+        existingRecoveryPath(session, `${generation}/fanout.json`);
+        const read = readFanoutState(path.join(session, generation));
+
+        if (read.state === "unreadable") {
+          throw new Error("Invalid recovery state");
+        }
+
+        return read.state === "ok" ? read.value.reserveUsedBy : undefined;
+      };
+
       const slotsDir = existingRecoveryPath(session, slots, "directory");
 
       if (slotsDir !== undefined && slotsDir !== "") {
         const names = fs.readdirSync(slotsDir).toSorted();
 
         for (const name of names) {
-          if (!/^[A-Za-z0-9_-]+\[\d+\]\.json$/u.test(name)) {
+          if (!name.endsWith(".json") || !isSlotLabel(name.slice(0, -5))) {
             continue;
           }
 
@@ -1850,17 +1583,11 @@ export const resumeStatus = async (ctx: HandlerContext) => {
               ? path.relative(session, slot.replyPath).split(path.sep).join("/")
               : "";
 
-          const parent = `${generation}/replies`;
-
-          const attempt =
-            typeof slot.attempt === "string"
-              ? /^(?<cap1>[A-Za-z0-9_-]+\[\d+\])#(?<cap2>[a-f0-9]{6})$/u.exec(
-                  slot.attempt
-                )
-              : null;
+          const parent = `${generation}/${REPLIES_DIR}`;
+          const attempt = parseAttemptId(slot.attempt);
 
           const physical = saved.roster.find(
-            (entry) => entry.slot === attempt?.[1]
+            (entry) => entry.slot === attempt?.slot
           );
 
           const logical = saved.roster.find(
@@ -1874,15 +1601,12 @@ export const resumeStatus = async (ctx: HandlerContext) => {
             physical.platform !== slot.platform ||
             (physical !== logical &&
               (physical !== saved.roster.find((entry) => entry.reserve) ||
-                readOptional(
-                  session,
-                  `${generation}/fanout.json`,
-                  isFanoutState
-                )?.reserveUsedBy !== slot.slot)) ||
+                reserveUsedBy() !== slot.slot)) ||
             path.posix.dirname(reply) !== parent ||
-            ![`${slot.slot}.${attempt[2]}.md`, `${slot.slot}.md`].includes(
-              path.posix.basename(reply)
-            )
+            ![
+              replyName(slot.slot, attempt.nonce),
+              replyName(slot.slot),
+            ].includes(path.posix.basename(reply))
           ) {
             return result("state-unreadable");
           }
@@ -1907,29 +1631,33 @@ export const resumeStatus = async (ctx: HandlerContext) => {
       ? [...prior, { value: findings, metadata: saved, pointer: evidence }]
       : prior;
 
+    // Unlike the delivery gate's `settled` (review-identity.ts), this asks only whether the orchestrator owes a ruling or a fix: accepted findings of the last round wait until the target moves.
+    const awaitsAdjudication = (
+      finding: FindingsValue["findings"][number],
+      metadata: Round
+    ) => {
+      const history = findingRulings(rulingRows, REVIEW, finding.id);
+
+      const ruling = history.at(-1);
+
+      if (!ruling || !textValue(ruling.data["rationale"] ?? "").trim()) {
+        return true;
+      }
+
+      return (
+        metadata.round === last &&
+        !moved &&
+        ruling.data["ruling"] === "accepted" &&
+        (finding.severity !== "CONSIDER" ||
+          effectiveSeverity(finding, history) !== "CONSIDER")
+      );
+    };
+
     const pending = published.findLast(
       ({ value, metadata }) =>
         applies?.(metadata) === true &&
         metadata.spec.hash === current.spec &&
-        value.findings.some((finding) => {
-          const history = rulingRows.filter(
-            (row) => row.data["subject"] === `review:${REVIEW}:${finding.id}`
-          );
-
-          const ruling = history.at(-1);
-
-          if (!ruling || !textValue(ruling.data["rationale"] ?? "").trim()) {
-            return true;
-          }
-
-          return (
-            metadata.round === last &&
-            !moved &&
-            ruling.data["ruling"] === "accepted" &&
-            (finding.severity !== "CONSIDER" ||
-              effectiveSeverity(finding, history) !== "CONSIDER")
-          );
-        })
+        value.findings.some((finding) => awaitsAdjudication(finding, metadata))
     );
 
     if (pending) {
@@ -2038,4 +1766,40 @@ export const resumeStatus = async (ctx: HandlerContext) => {
 
     return result("state-unreadable");
   }
+};
+
+export const statusShow = async (ctx: HandlerContext) => {
+  const { session, manifest, args, deps } = ctx;
+
+  if (args.length) {
+    throw new ToolError(1, "invalid-input", "status takes no arguments");
+  }
+
+  if (ctx.values["resume"] === true) {
+    const result = await resumeStatus(ctx);
+
+    return {
+      ok: true,
+      ...result,
+      summary: JSON.stringify(result.value),
+      exit: 0,
+    };
+  }
+
+  const fold = foldLedger(session);
+
+  const value = await statusReport(
+    session,
+    manifest.repositoryRoot,
+    deps,
+    fold
+  );
+
+  return {
+    ok: true,
+    value,
+    summary: JSON.stringify(value),
+    exit: 0,
+    postFold: fold,
+  };
 };

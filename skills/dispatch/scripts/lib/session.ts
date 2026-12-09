@@ -1,13 +1,13 @@
 // Session paths and lifecycle. Sessions live under
 // `<repo>/.scratch/dispatch-skills/<folder>/`. The repo root is found by upward `.git` traversal, never git.
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { hasErrorCode, isRecord } from "./config.ts";
-import { sha256 } from "./integrity.ts";
-import { renameRetrying } from "./node-fs-ext.ts";
+import { isEexist, nodeErrorCode, samePath } from "./fs-ext.ts";
+import { sha256 } from "./hash.ts";
+import { isRecord } from "./json.ts";
+import { writeAtomic } from "./node-fs-ext.ts";
 
 const waitForClaim = (
   root: string,
@@ -40,7 +40,9 @@ const waitForClaim = (
   }
 };
 
-const MANIFEST = "manifest.json";
+export const MANIFEST = "manifest.json";
+export const SESSION_ROOT = ".scratch/dispatch-skills";
+export const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
 
 const CHAT_ID_ENV_VARS = [
@@ -53,12 +55,6 @@ const CHAT_ID_ENV_VARS = [
   "CLAUDE_CODE_SESSION_ID",
   "COPILOT_CLI_SESSION_ID",
 ] as const;
-
-type Location =
-  | "workspace"
-  | "published"
-  | "moving-to-workspace"
-  | "moving-to-published";
 
 export const FOLDER_NAME = /^\d{8}T\d{4}Z-[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,11}$/u;
@@ -80,8 +76,8 @@ export interface Manifest {
   sessionTitle: string;
   createdAt: string;
   lastUsedAt: string;
-  location: Location;
-  // canonical PlatformKey; absent before host declaration
+  location: "workspace";
+  // canonical PlatformId; absent before host declaration
   host?: string;
   // verbatim `session init --objective`; absent in older manifests
   objective?: string;
@@ -156,11 +152,6 @@ export const platformSessionId = (
 
 // SECTION: Roots and manifest
 
-const samePath = (a: string, b: string) =>
-  WIN
-    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
-    : path.resolve(a) === path.resolve(b);
-
 const isRealDirectory = (dir: string) => {
   try {
     const stat = fs.lstatSync(dir);
@@ -187,7 +178,7 @@ const ensureDir = (dir: string) => {
 
 /** The session root of a repository; it is not created. */
 export const sessionRootPath = (repositoryRoot: string) =>
-  path.join(fs.realpathSync(repositoryRoot), ".scratch", "dispatch-skills");
+  path.join(fs.realpathSync(repositoryRoot), SESSION_ROOT);
 
 export const workspaceSessionRoot = (repositoryRoot: string) =>
   ensureDir(sessionRootPath(repositoryRoot));
@@ -202,6 +193,15 @@ const isOwnManifest = (value: unknown, name: string): value is Manifest =>
   value["safeSessionId"] === safePathId(value["sessionId"]) &&
   typeof value["repositoryRoot"] === "string";
 
+const MANIFEST_INVALID = "EMANIFEST";
+
+const manifestError = (message: string) =>
+  Object.assign(new Error(message), { code: MANIFEST_INVALID });
+
+/** The session manifest is missing, unreadable or not this folder's own. */
+export const isManifestError = (error: unknown): error is Error =>
+  error instanceof Error && nodeErrorCode(error) === MANIFEST_INVALID;
+
 export const readManifest = (dir: string) => {
   const file = path.join(dir, MANIFEST);
   let value: unknown;
@@ -209,11 +209,11 @@ export const readManifest = (dir: string) => {
   try {
     value = JSON.parse(fs.readFileSync(file, "utf-8"));
   } catch {
-    throw new Error(`Session manifest is missing or invalid: ${file}`);
+    throw manifestError(`Session manifest is missing or invalid: ${file}`);
   }
 
   if (!isOwnManifest(value, path.basename(path.resolve(dir)))) {
-    throw new Error(
+    throw manifestError(
       `Session manifest has an unsupported or unsafe identity: ${file}`
     );
   }
@@ -221,19 +221,11 @@ export const readManifest = (dir: string) => {
   return value;
 };
 
-const writeManifest = (dir: string, manifest: Manifest) => {
-  const target = path.join(dir, MANIFEST);
-  const temp = `${target}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify(manifest, null, 2)}\n`, {
-    mode: 0o600,
-    flag: "wx",
-  });
-
-  try {
-    renameRetrying(temp, target);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
+export const writeManifest = (dir: string, manifest: Manifest) => {
+  writeAtomic(
+    path.join(dir, MANIFEST),
+    `${JSON.stringify(manifest, null, 2)}\n`
+  );
 };
 
 export class AmbiguousSessionIdentityError extends Error {
@@ -246,33 +238,37 @@ export class AmbiguousSessionIdentityError extends Error {
   }
 }
 
-const matchingSession = (
-  root: string,
-  sessionId: string,
-  repo: string
-): string | undefined => {
+/** Session folders directly under `root`; an unreadable root has none. */
+export const sessionFolders = (root: string) => {
   let names: string[];
 
   try {
     names = fs.readdirSync(root);
   } catch {
-    return undefined;
+    return [];
   }
 
-  const found = names
+  return names
     .filter((name) => FOLDER_NAME.test(name))
-    .map((name) => path.join(root, name))
-    .filter((dir) => {
-      try {
-        const manifest = readManifest(dir);
+    .map((name) => path.join(root, name));
+};
 
-        return (
-          manifest.sessionId === sessionId && manifest.repositoryRoot === repo
-        );
-      } catch {
-        return false;
-      }
-    });
+const matchingSession = (
+  root: string,
+  sessionId: string,
+  repo: string
+): string | undefined => {
+  const found = sessionFolders(root).filter((dir) => {
+    try {
+      const manifest = readManifest(dir);
+
+      return (
+        manifest.sessionId === sessionId && manifest.repositoryRoot === repo
+      );
+    } catch {
+      return false;
+    }
+  });
 
   if (found.length > 1) {
     throw new AmbiguousSessionIdentityError(sessionId, found);
@@ -283,7 +279,7 @@ const matchingSession = (
 
 // SECTION: Lifecycle
 
-/** Replaces the recorded orchestrator host; callers pass a validated canonical PlatformKey. Skips the write when the host is unchanged. */
+/** Replaces the recorded orchestrator host; callers pass a validated canonical PlatformId. Skips the write when the host is unchanged. */
 export const recordHost = (sessionDir: string, host: string) => {
   const manifest = readManifest(sessionDir);
 
@@ -342,7 +338,7 @@ export const initSession: (options: InitOptions) => SessionLocation = (
         try {
           fs.mkdirSync(dir, { mode: 0o700 });
         } catch (error) {
-          if (hasErrorCode(error, "EEXIST")) {
+          if (isEexist(error)) {
             continue;
           }
 
@@ -394,7 +390,7 @@ export const withSessionClaim = <T>(
   try {
     fs.mkdirSync(claim, { mode: 0o700 });
   } catch (error) {
-    if (!hasErrorCode(error, "EEXIST")) {
+    if (!isEexist(error)) {
       throw error;
     }
 
@@ -413,25 +409,40 @@ export const withSessionClaim = <T>(
   }
 };
 
-const CLAIM_WAIT_MS = 5000;
+/** Why `manifest` at `sessionDir` is not a session of `repositoryRoot` under its workspace session root; undefined when it is. */
+export const sessionOwnershipFault = (
+  sessionDir: string,
+  repositoryRoot: string,
+  manifest: Manifest
+) => {
+  if (manifest.repositoryRoot !== canonicalRepositoryRoot(repositoryRoot)) {
+    return "different-repository";
+  }
+
+  return samePath(
+    sessionDir,
+    path.join(sessionRootPath(repositoryRoot), manifest.folderName)
+  )
+    ? undefined
+    : "outside-root";
+};
 
 /** Validates that a session belongs to the repository workspace root and sits under `.scratch/dispatch-skills`. */
 export const reactivateSession = (
   sessionDir: string,
   repositoryRoot: string
 ) => {
-  const manifest = readManifest(sessionDir);
+  const fault = sessionOwnershipFault(
+    sessionDir,
+    repositoryRoot,
+    readManifest(sessionDir)
+  );
 
-  if (manifest.repositoryRoot !== canonicalRepositoryRoot(repositoryRoot)) {
+  if (fault === "different-repository") {
     throw new Error(`Session belongs to a different repository: ${sessionDir}`);
   }
 
-  const expected = path.join(
-    workspaceSessionRoot(repositoryRoot),
-    manifest.folderName
-  );
-
-  if (!samePath(sessionDir, expected)) {
+  if (fault === "outside-root") {
     throw new Error(
       `Session directory is outside the workspace session root: ${sessionDir}`
     );

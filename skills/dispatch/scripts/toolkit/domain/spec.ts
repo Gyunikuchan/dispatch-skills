@@ -1,69 +1,69 @@
 // Spec parse + lint (governing spec, KD-8). Pure: callers supply the source text.
 
-import { CRITERION_ID_SOURCE } from "./criterion-id.ts";
 import { defined } from "./defined.ts";
+import { documentTitle, linter, lintDocumentShell } from "./document-lint.ts";
+import type { LintDefect, Linter } from "./document-lint.ts";
 import {
-  documentTitle,
-  lintLongParagraphs,
-  LONG_PARAGRAPH_WORDS,
-  lintMermaidSummaries,
-  lintSectionOrder,
-} from "./document-lint.ts";
+  CRITERION_ID_SOURCE,
+  DEC_ID_SOURCE,
+  FINDING_ID_SOURCE,
+  INCREMENT_ID_SOURCE,
+  REQ_ID_SOURCE,
+  TASK_ID_SOURCE,
+} from "./ids.ts";
 import { sectionRanges, structuralLines } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
-const SPEC_SECTION_ORDER = [
-  "## At a Glance",
-  "## Intent & Problem",
-  "## Background",
-  "## Requirements",
-  "## Non-goals",
-  "## Open Questions",
-  "## Decisions",
-  "## Constraints",
-  "## Discussion Record",
-] as const;
+const SPEC_HEADINGS = {
+  glance: "## At a Glance",
+  intent: "## Intent & Problem",
+  background: "## Background",
+  requirements: "## Requirements",
+  nonGoals: "## Non-goals",
+  openQuestions: "## Open Questions",
+  decisions: "## Decisions",
+  constraints: "## Constraints",
+  discussion: "## Discussion Record",
+} as const;
 
-type SpecDefectCode =
-  | "missing-section"
-  | "section-order"
-  | "missing-requirement"
-  | "malformed-id"
-  | "colliding-id"
-  | "id-sequence"
-  | "missing-acceptance"
-  | "duplicate-section"
-  | "long-paragraph"
-  | "diagram-missing-summary";
+const SPEC_SEVERITIES = {
+  "missing-section": "warning",
+  "section-order": "warning",
+  "missing-requirement": "defect",
+  "malformed-id": "warning",
+  "colliding-id": "warning",
+  "id-sequence": "warning",
+  "missing-acceptance": "warning",
+  "duplicate-section": "warning",
+  "long-paragraph": "warning",
+  "diagram-missing-summary": "warning",
+} as const;
 
-interface SpecDefect {
-  code: SpecDefectCode;
-  severity: "defect" | "warning";
-  line: number | null;
-  message: string;
-}
+type SpecCode = keyof typeof SPEC_SEVERITIES;
 
-const defect = (
-  code: SpecDefectCode,
-  line: number | null,
-  message: string,
-  blocking = false
-) =>
-  ({
-    code,
-    severity: blocking ? "defect" : "warning",
-    line,
-    message,
-  }) satisfies SpecDefect;
+const lint = linter(SPEC_SEVERITIES);
 
-/** Governed text is the raw source; `artifactHash` canonicalizes it before hashing. */
-export const governedSpecText = (source: string) => source;
+/** `## Requirements` gates the plan, so its absence and its ID faults block; the same faults elsewhere only warn. */
+const requirementsLint = linter({
+  ...SPEC_SEVERITIES,
+  "missing-section": "defect",
+  "malformed-id": "defect",
+  "colliding-id": "defect",
+  "id-sequence": "defect",
+} as const);
 
-// NOTE: plan, criterion, increment, and finding ID shapes; a spec heading using one would collide with downstream IDs.
+const SPEC_SCHEMA = {
+  sectionOrder: Object.values(SPEC_HEADINGS),
+  lint,
+};
+
+// NOTE: plan, criterion, increment, round, and finding ID shapes; a spec heading using one would collide with downstream IDs.
 const COLLIDING = new RegExp(
-  `^(?:T\\d+|${CRITERION_ID_SOURCE}|I\\d{2}|R\\d+(?:-F\\d+)?)\\b`,
+  String.raw`^(?:${TASK_ID_SOURCE}|${CRITERION_ID_SOURCE}|${INCREMENT_ID_SOURCE}|${FINDING_ID_SOURCE}|R[0-9]+)\b`,
   "iu"
 );
+
+const ID_SOURCES = { REQ: REQ_ID_SOURCE, DEC: DEC_ID_SOURCE } as const;
 
 interface Block {
   id: number;
@@ -76,20 +76,10 @@ const lintIds = (
   lines: readonly StructuralLine[],
   heading: string,
   prefix: "REQ" | "DEC",
-  out: SpecDefect[]
+  out: LintDefect[]
 ) => {
-  const idDefect = (
-    code: SpecDefectCode,
-    line: number | null,
-    message: string
-  ) =>
-    defect(
-      code,
-      line,
-      message,
-      prefix === "REQ" &&
-        ["malformed-id", "colliding-id", "id-sequence"].includes(code)
-    );
+  const idDefect: Linter<SpecCode> =
+    heading === SPEC_HEADINGS.requirements ? requirementsLint : lint;
 
   const ranges = sectionRanges(lines, heading);
 
@@ -103,7 +93,11 @@ const lintIds = (
     );
   }
 
-  const pattern = new RegExp(`^${prefix}-([1-9]\\d*) — \\S`, "u");
+  const pattern = new RegExp(
+    String.raw`^(?<cap1>${ID_SOURCES[prefix]}) — \S`,
+    "u"
+  );
+
   const blocks: Block[] = [];
 
   for (const range of ranges) {
@@ -120,7 +114,11 @@ const lintIds = (
       const match = pattern.exec(sub);
 
       if (match) {
-        current = { id: Number(match[1]), heading: entry, body: [] };
+        current = {
+          id: Number(match[1]?.slice(prefix.length + 1)),
+          heading: entry,
+          body: [],
+        };
         blocks.push(current);
         continue;
       }
@@ -177,49 +175,28 @@ const lintIds = (
 /** Parses and lints a spec; any defect fails the parse. Prose is not scanned for IDs. */
 export const parseSpec = (source: string) => {
   const lines = structuralLines(source);
-  const defects: SpecDefect[] = [];
+  const defects: LintDefect[] = [];
 
-  for (const heading of SPEC_SECTION_ORDER) {
+  for (const heading of Object.values(SPEC_HEADINGS)) {
     if (!sectionRanges(lines, heading).length) {
+      const missing =
+        heading === SPEC_HEADINGS.requirements ? requirementsLint : lint;
+
       defects.push(
-        defect(
-          "missing-section",
-          null,
-          `Spec requires ${heading}.`,
-          heading === "## Requirements"
-        )
+        missing("missing-section", null, `Spec requires ${heading}.`)
       );
     }
   }
 
-  for (const item of lintSectionOrder(lines, SPEC_SECTION_ORDER)) {
-    defects.push(defect("section-order", item.line, item.message));
-  }
+  const reqs = lintIds(lines, SPEC_HEADINGS.requirements, "REQ", defects);
+  const decs = lintIds(lines, SPEC_HEADINGS.decisions, "DEC", defects);
 
-  for (const { line, words } of lintLongParagraphs(lines)) {
+  if (sectionRanges(lines, SPEC_HEADINGS.requirements).length && !reqs.length) {
     defects.push(
-      defect(
-        "long-paragraph",
-        line,
-        `Prose paragraph has ${words} words; use bullets or shorten it to ${LONG_PARAGRAPH_WORDS} words.`
-      )
-    );
-  }
-
-  for (const { line, message } of lintMermaidSummaries(lines)) {
-    defects.push(defect("diagram-missing-summary", line, message));
-  }
-
-  const reqs = lintIds(lines, "## Requirements", "REQ", defects);
-  const decs = lintIds(lines, "## Decisions", "DEC", defects);
-
-  if (sectionRanges(lines, "## Requirements").length && !reqs.length) {
-    defects.push(
-      defect(
+      lint(
         "missing-requirement",
         null,
-        "Requirements needs at least one ### REQ-<n> — <title> block.",
-        true
+        "Requirements needs at least one ### REQ-<n> — <title> block."
       )
     );
   }
@@ -229,7 +206,7 @@ export const parseSpec = (source: string) => {
       !block.body.some(({ text }) => /^\s*[-*]\s+Acceptance:\s*\S/u.test(text))
     ) {
       defects.push(
-        defect(
+        lint(
           "missing-acceptance",
           block.heading.line,
           `REQ-${block.id} needs at least one "- Acceptance:" bullet.`
@@ -238,11 +215,15 @@ export const parseSpec = (source: string) => {
     }
   }
 
-  const warnings = defects.filter((item) => item.severity === "warning");
-  const blocking = defects.filter((item) => item.severity === "defect");
+  const { defects: blocking, warnings } = lintDocumentShell(
+    source,
+    lines,
+    SPEC_SCHEMA,
+    defects
+  );
 
   if (blocking.length) {
-    return { ok: false, defects: blocking, warnings };
+    return { ok: false as const, defects: blocking, warnings };
   }
 
   const sections = lines
@@ -250,7 +231,7 @@ export const parseSpec = (source: string) => {
     .filter((text) => /^##\s+\S/u.test(text) && !text.startsWith("###"));
 
   return {
-    ok: true,
+    ok: true as const,
     warnings,
     spec: {
       title: documentTitle(source),

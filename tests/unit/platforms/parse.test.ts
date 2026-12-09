@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
-import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import {
+  attemptIds,
+  runDelegate,
+} from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   Launch,
   LaunchRequest,
-  PlatformId,
   ProcessResult,
   RunOutcome,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
@@ -98,7 +101,7 @@ function runnerPorts(
       },
       signal: () => {},
     },
-    clock: { now: () => 0, every: () => () => {} },
+    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {
       readText: () => "P",
       writeText: () => {},
@@ -116,7 +119,7 @@ function runnerPorts(
   return Object.assign(ports, { launches });
 }
 
-test("delegates-resume-handles: recorded successes yield text, session id, and each platform’s resume handle", () => {
+test("recorded successes yield text and session id per platform", () => {
   assert.deepEqual(
     parse(
       "claude",
@@ -126,7 +129,6 @@ test("delegates-resume-handles: recorded successes yield text, session id, and e
       status: "ok",
       text: "R",
       sessionId: "abc123",
-      resume: "claude --resume abc123",
     }
   );
   assert.deepEqual(
@@ -135,7 +137,6 @@ test("delegates-resume-handles: recorded successes yield text, session id, and e
       status: "ok",
       text: "R",
       sessionId: "c-1",
-      resume: "conversation://c-1",
     }
   );
   assert.deepEqual(
@@ -144,7 +145,6 @@ test("delegates-resume-handles: recorded successes yield text, session id, and e
       status: "ok",
       text: "R\n\nTo resume: copilot --resume 0123456789abcdef",
       sessionId: "0123456789abcdef",
-      resume: "copilot --resume 0123456789abcdef",
     }
   );
 
@@ -158,23 +158,12 @@ test("delegates-resume-handles: recorded successes yield text, session id, and e
     status: "ok",
     text: "R",
     sessionId: "t-9",
-    resume: "codex exec resume t-9",
   });
   assert.deepEqual(parse("opencode", out(opencodeText("R"))), {
     status: "ok",
     text: "R",
     sessionId: "ses",
-    resume: "opencode:openai/gpt-5",
   });
-
-  const local = parse("opencode", out(opencodeText("R")), {
-    endpoint: "http://127.0.0.1:1234/v1",
-  });
-
-  assert.equal(
-    local.status === "ok" ? local.resume : null,
-    "http://127.0.0.1:1234/v1"
-  );
 });
 
 test("recorded failures map to the ported failure classes", () => {
@@ -394,7 +383,10 @@ const attempt = (
   result: ProcessResult,
   over: Partial<LaunchRequest> = {}
 ): string | null =>
-  defined(SPECS[id].attemptSession)(result, { ...req, ...over });
+  defined(SPECS[id].attemptSession)(
+    result.stdout,
+    attemptIds(result, { ...req, ...over })
+  );
 
 const codexStream = (threadId: string | null): string =>
   [

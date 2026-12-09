@@ -1,22 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { writerPlanContext } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-parse.ts";
+import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
+import { writerPlanContext } from "../../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
-  governedPlanText,
   isTestPath,
   lint,
   normalizePlanPath,
   parsePlan,
-  placeholderVocabulary,
   selectTaskBrief,
   structuralLines,
   taskExecutionSummary,
   taskMapRows,
   validateDesignTraceability,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
-import { defined } from "../../../helpers/guards.ts";
-import { jsonValue, parseJson } from "../helpers/json.ts";
+import { defined, jsonValue, parseJson } from "../../../helpers/guards.ts";
 
 const splitMessage = (action: string, text: string) =>
   `List one path per [${action}] heading; only [DELETE] may group comma-separated paths. Split "${text}".`;
@@ -97,11 +95,9 @@ test("presentation and traceability findings are warnings while structural findi
   for (const code of [
     "missing-summary-box",
     "summary-label",
-    "leftover-placeholder",
     "filler-note",
     "section-order",
     "missing-satisfies",
-    "missing-requirement-ref",
     "unknown-requirement",
     "plan-id-in-test-name",
     "task-summary",
@@ -199,7 +195,7 @@ test("readable plan syntax: nested and mixed entries preserve executable contrac
   assert.deepEqual(nested.changes, plain.changes);
   assert.deepEqual(nested.tasks, plain.tasks);
   assert.deepEqual(nested.criteria, plain.criteria);
-  assert.equal(nested.governedText, governedPlanText(readable()));
+  assert.equal(nested.governedText, governedText(readable()));
   assert.deepEqual(
     parsed(
       readable()
@@ -542,29 +538,13 @@ test("implement-plan-lint: missing criterion fields, unknown markers, and GENERA
   );
 });
 
-test("implement-plan-lint: leftover template placeholders fail when a vocabulary is supplied", () => {
-  const vocabulary = placeholderVocabulary([
-    "````markdown\n# <Goal Description>\n- Check: `<command>`\n````\n",
-  ]);
-
-  const result = parsePlan(
-    PLAN.replace("Observe logs.", "Observe <Goal Description>."),
-    { placeholders: vocabulary }
-  );
-
-  assert.ok(
-    result.ok &&
-      result.warnings.some((item) => item.code === "leftover-placeholder")
-  );
-});
-
 test("implement-plan-lint: governed text excludes the trailing resolution section only", () => {
-  const governed = governedPlanText(`${PLAN}\n## Out of Scope\n- Nothing.\n`);
+  const governed = governedText(`${PLAN}\n## Out of Scope\n- Nothing.\n`);
   assert.ok(!governed.includes("## Review Findings & Resolutions"));
   assert.ok(!governed.includes("No reviews conducted yet"));
   assert.ok(governed.includes("## Out of Scope"));
   const result = parsePlan(PLAN);
-  assert.ok(result.ok && result.plan.governedText === governedPlanText(PLAN));
+  assert.ok(result.ok && result.plan.governedText === governedText(PLAN));
 });
 
 test("implement-plan-lint: drive-qualified, home, and rooted paths are rejected as absolute", () => {
@@ -1102,6 +1082,15 @@ test("task-plan: rejects graph and mapping defects", () => {
       )
     ).includes("task-criteria"),
     "foreign path"
+  );
+  assert.ok(
+    !defects(
+      TASKS.replace(
+        "  - Changes: src/reader.ts\n",
+        "  - Changes: src/Reader.ts\n"
+      )
+    ).includes("task-criteria"),
+    "case variant of a task path"
   );
   assert.ok(
     defects(
@@ -2082,12 +2071,12 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
   );
   assert.ok(result.plan.governedText.includes("## Task Map"));
   assert.notEqual(
-    governedPlanText(source),
-    governedPlanText(source.replace("SC1, SC2", "SC2, SC1"))
+    governedText(source),
+    governedText(source.replace("SC1, SC2", "SC2, SC1"))
   );
   assert.equal(
-    governedPlanText(source),
-    governedPlanText(
+    governedText(source),
+    governedText(
       source.replace("*No reviews conducted yet.*", "### Review r\n- Resolved.")
     )
   );
@@ -2115,18 +2104,15 @@ test("authored Task Map owns task metadata, hash input, and shared writer contex
     "| T1 | Define the shared contract | Consumers share one exported withFields without drift. | none | SC1 |"
   );
 
-  assert.notEqual(
-    governedPlanText(edited),
-    governedPlanText(overlapPlanSource)
-  );
+  assert.notEqual(governedText(edited), governedText(overlapPlanSource));
   assert.notEqual(
     writerPlanContext(parsed(edited), "T2"),
     readerContext,
     "an authored row edit reaches the writer context"
   );
   assert.equal(
-    governedPlanText(overlapPlanSource),
-    governedPlanText(
+    governedText(overlapPlanSource),
+    governedText(
       overlapPlanSource.replace(
         "*No reviews conducted yet.*",
         "### Review r\n- Resolved."
@@ -2268,7 +2254,7 @@ test("writer plan context: authored section and row bytes survive and the govern
     "review findings leave the slice alone"
   );
 
-  assert.equal(plan.governedText, governedPlanText(source));
+  assert.equal(plan.governedText, governedText(source));
 });
 
 test("writer plan context: a plan without a shared section omits it and a CRLF source reads like LF", () => {
@@ -2567,7 +2553,7 @@ const collapsed = (source: string) =>
 const stripLines = (value: unknown) =>
   parseJson(
     JSON.stringify(value, (key, item: unknown) =>
-      key === "line" ? undefined : item
+      key === "line" || key.endsWith("Lines") ? undefined : item
     ),
     jsonValue
   );
@@ -2699,21 +2685,6 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
     assert.deepEqual(stripLines(wrapped[key]), stripLines(plain[key]));
   }
 
-  const vocabulary = placeholderVocabulary([
-    "````markdown\n<details>\n<summary>Checks</summary>\n<unfilled>\n</details>\n````",
-  ]);
-
-  assert.deepEqual(
-    parsePlan(wrappedSource, { placeholders: vocabulary }).warnings.filter(
-      (row) => row.code === "leftover-placeholder"
-    ),
-    []
-  );
-  assert.ok(
-    parsePlan(`${wrappedSource}\n<unfilled>`, {
-      placeholders: vocabulary,
-    }).warnings.some((row) => row.code === "leftover-placeholder")
-  );
   assert.ok(
     defects(
       PLAN.replace(
@@ -2913,6 +2884,7 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
 
   assert.deepEqual(result.plan.verification, {
     automated: ["npm run lint"],
+    automatedLines: [107],
     none: null,
     manual: ["Observe the retry logs."],
   });

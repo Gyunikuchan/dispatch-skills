@@ -12,17 +12,43 @@ import type {
   QuotaKey,
   QuotaObservation,
 } from "../toolkit/types.ts";
-import { isRecord } from "./config.ts";
-import { nodeErrorCode, publishExclusive } from "./fs-ext.ts";
-import { parseJson, sha256 } from "./integrity.ts";
-import type { JsonValue } from "./integrity.ts";
+import {
+  isSharingRefusal,
+  nodeErrorCode,
+  publishExclusive,
+  samePath,
+} from "./fs-ext.ts";
+import { sha256 } from "./hash.ts";
+import { isNonBlank, isRecord, parseJson } from "./json.ts";
+import type { JsonValue } from "./json.ts";
 import { nodeLinkFs } from "./node-fs-ext.ts";
-import { canonicalRepositoryRoot, readManifest } from "./session.ts";
+import {
+  GENERATION_LIMIT,
+  isGenerationId,
+  isQuotaGeneration,
+  isQuotaObservation,
+  keyTuple,
+  RECORD_LIMIT,
+  quotaKeyTuple,
+} from "./quota-record.ts";
+import { statePath } from "./session-paths.ts";
+import { MANIFEST, readManifest, sessionOwnershipFault } from "./session.ts";
+
+const QUOTA_SCOPE = "EQUOTA_SCOPE";
+
+const quotaScopeError = (message: string) =>
+  Object.assign(new Error(message), { code: QUOTA_SCOPE });
+
+/** The caller named a quota store it may not use: a linked path, a foreign session or an invalid key. */
+export const isQuotaScopeError = (error: unknown): error is Error =>
+  error instanceof Error && nodeErrorCode(error) === QUOTA_SCOPE;
 
 interface QuotaStoreOptions {
   sessionDir: string;
   repositoryRoot: string;
   bucketWidth: number;
+  /** Selects the Windows sharing-refusal retry; defaults to the running OS. */
+  os?: NodeJS.Platform;
 }
 
 interface QuotaState {
@@ -36,17 +62,6 @@ const WARNING = "Quota state unavailable; use the normal platform cascade.";
 const REPROBE_WARNING =
   "Quota reprobe not applied; kept the prior generation after repeated file-sharing refusals.";
 
-// NOTE: the codes renameRetrying treats as transient (private to lib/node-fs-ext.ts); the fallback read refuses the same way.
-const TRANSIENT_REPLACE = new Set(["EPERM", "EACCES", "EBUSY"]);
-
-const samePath = (a: string, b: string) =>
-  process.platform === "win32"
-    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
-    : path.resolve(a) === path.resolve(b);
-
-const tuple = (key: QuotaKey) =>
-  JSON.stringify(["v2", key.platform, key.model, key.mode]);
-
 const copyKey = (key: QuotaKey) => ({
   platform: key.platform,
   model: key.model,
@@ -54,40 +69,10 @@ const copyKey = (key: QuotaKey) => ({
 });
 
 const validKey = (key: QuotaKey) =>
-  typeof key.platform === "string" &&
-  !!key.platform.trim() &&
-  typeof key.mode === "string" &&
-  !!key.mode.trim() &&
-  (key.model === null ||
-    (typeof key.model === "string" && !!key.model.trim())) &&
-  Buffer.byteLength(tuple(key)) <= 2048;
-
-const isKeyShape = (value: unknown): value is QuotaKey =>
-  isRecord(value) &&
-  typeof value["platform"] === "string" &&
-  typeof value["mode"] === "string" &&
-  (value["model"] === null || typeof value["model"] === "string");
-
-const isGenerationId = (value: unknown) =>
-  typeof value === "string" && /^[a-f0-9-]{36}$/u.test(value);
-
-const validGeneration = (
-  value: unknown,
-  key: QuotaKey
-): value is QuotaGeneration =>
-  isRecord(value) &&
-  value["schemaVersion"] === 2 &&
-  isKeyShape(value["key"]) &&
-  validKey(value["key"]) &&
-  tuple(value["key"]) === tuple(key) &&
-  isGenerationId(value["generation"]);
-
-const isObservation = (row: QuotaGeneration): row is QuotaObservation =>
-  "observedAt" in row &&
-  typeof row.observedAt === "number" &&
-  Number.isSafeInteger(row.observedAt) &&
-  "bucket" in row &&
-  typeof row.bucket === "number";
+  isNonBlank(key.platform) &&
+  isNonBlank(key.mode) &&
+  (key.model === null || isNonBlank(key.model)) &&
+  Buffer.byteLength(quotaKeyTuple(key)) <= 2048;
 
 const missing = (error: unknown) => nodeErrorCode(error) === "ENOENT";
 
@@ -110,7 +95,7 @@ const realAncestors = (file: string) => {
         info.isSymbolicLink() ||
         !samePath(fs.realpathSync(current), current)
       ) {
-        throw new Error("Linked quota path");
+        throw quotaScopeError("Linked quota path");
       }
     } catch (error) {
       if (!missing(error)) {
@@ -121,21 +106,19 @@ const realAncestors = (file: string) => {
 };
 
 const ownedSession = (options: QuotaStoreOptions) => {
-  const repo = fs.realpathSync(options.repositoryRoot);
   const session = path.resolve(options.sessionDir);
 
   realAncestors(session);
-  realAncestors(path.join(session, "manifest.json"));
-  const manifest = readManifest(session);
+  realAncestors(path.join(session, MANIFEST));
 
   if (
-    manifest.repositoryRoot !== canonicalRepositoryRoot(repo) ||
-    !samePath(
+    sessionOwnershipFault(
       session,
-      path.join(repo, ".scratch", "dispatch-skills", manifest.folderName)
-    )
+      options.repositoryRoot,
+      readManifest(session)
+    ) !== undefined
   ) {
-    throw new Error("Quota session ownership mismatch");
+    throw quotaScopeError("Quota session ownership mismatch");
   }
 
   return session;
@@ -147,14 +130,13 @@ const directory = (options: QuotaStoreOptions, key: QuotaKey) => {
     options.bucketWidth <= 0 ||
     !validKey(key)
   ) {
-    throw new Error("Invalid quota key or bucket width");
+    throw quotaScopeError("Invalid quota key or bucket width");
   }
 
-  const dir = path.join(
+  const dir = statePath(
     ownedSession(options),
-    ".state",
     "quota",
-    sha256(tuple(key))
+    sha256(quotaKeyTuple(key))
   );
 
   realAncestors(dir);
@@ -205,7 +187,7 @@ const readRecord = (file: string, limit: number) => {
 
 const marker = (dir: string, key: QuotaKey, create: boolean) => {
   const file = path.join(dir, "generation.json");
-  let value = readRecord(file, 8192);
+  let value = readRecord(file, GENERATION_LIMIT);
 
   if (value === null && create) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -217,14 +199,14 @@ const marker = (dir: string, key: QuotaKey, create: boolean) => {
     };
 
     publishExclusive(nodeLinkFs, file, JSON.stringify(fresh));
-    value = readRecord(file, 8192);
+    value = readRecord(file, GENERATION_LIMIT);
   }
 
   if (value === null) {
     return null;
   }
 
-  if (!validGeneration(value, key)) {
+  if (!isQuotaGeneration(value, key)) {
     throw new Error("Invalid quota generation");
   }
 
@@ -267,7 +249,7 @@ export const readQuotaState = (
         try {
           const value = readRecord(
             path.join(dir, `${generation.generation}.${number}.json`),
-            4096
+            RECORD_LIMIT
           );
 
           if (value === null) {
@@ -275,13 +257,14 @@ export const readQuotaState = (
           }
 
           if (
-            !validGeneration(value, key) ||
-            value.generation !== generation.generation ||
-            !isObservation(value) ||
-            value.bucket !== number ||
-            value.observedAt < 0 ||
-            Math.floor(value.observedAt / options.bucketWidth) !== number ||
-            value.observedAt > now
+            !isQuotaObservation(
+              value,
+              key,
+              generation.generation,
+              options.bucketWidth,
+              now
+            ) ||
+            value.bucket !== number
           ) {
             throw new Error("Invalid quota observation");
           }
@@ -364,7 +347,7 @@ export const reprobeQuota = (
   let previous: JsonValue | null;
 
   try {
-    previous = readRecord(file, 8192);
+    previous = readRecord(file, GENERATION_LIMIT);
   } catch {
     previous = null;
   }
@@ -376,7 +359,7 @@ export const reprobeQuota = (
   };
 
   /* oxlint-disable anti-slop/no-known-value-widening -- previous is parsed JSON of the same generation schema; the unknown shape guard is intentional. */
-  const prior: QuotaGeneration | null = validGeneration(previous, key)
+  const prior: QuotaGeneration | null = isQuotaGeneration(previous, key)
     ? previous
     : null;
 
@@ -385,17 +368,41 @@ export const reprobeQuota = (
     let current: JsonValue | null;
 
     try {
-      current = readRecord(file, 8192);
+      current = readRecord(file, GENERATION_LIMIT);
     } catch {
       return null;
     }
 
-    return validGeneration(current, key) &&
+    return isQuotaGeneration(current, key) &&
       (prior === null || current.generation !== prior.generation)
       ? current
       : null;
   };
   /* oxlint-enable anti-slop/no-known-value-widening */
+
+  // NOTE: Windows can refuse to replace a marker for minutes while it still allows a delete; a reader that finds no marker creates a fresh one, so nothing old revives.
+  let deleted = false;
+
+  const deleteAndPublish = () => {
+    try {
+      fs.unlinkSync(file);
+      deleted = true;
+    } catch (error) {
+      if (!missing(error)) {
+        return concurrent();
+      }
+    }
+
+    try {
+      if (publishExclusive(nodeLinkFs, file, JSON.stringify(generation))) {
+        return generation;
+      }
+    } catch {
+      // A refused publish leaves the marker to the next reader; only a persisted generation is returned.
+    }
+
+    return concurrent();
+  };
 
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -403,10 +410,7 @@ export const reprobeQuota = (
 
       return generation;
     } catch (error) {
-      if (
-        process.platform !== "win32" ||
-        !TRANSIENT_REPLACE.has(String(nodeErrorCode(error)))
-      ) {
+      if (!isSharingRefusal(error, options.os ?? process.platform)) {
         throw error;
       }
 
@@ -417,9 +421,15 @@ export const reprobeQuota = (
       }
 
       if (attempt >= 1) {
-        // The prior generation stays on disk; a missing marker is recreated fresh on the next read, so nothing old revives.
+        const published = deleteAndPublish();
+
+        if (published !== null) {
+          return published;
+        }
+
+        // The prior generation stays on disk unless the delete removed it; a missing marker is recreated fresh on the next read, so nothing old revives.
         // An unpersisted generation ID is never returned.
-        return prior === null
+        return prior === null || deleted
           ? { ...generation, generation: null, warning: REPROBE_WARNING }
           : { ...prior, warning: REPROBE_WARNING };
       }
@@ -434,14 +444,10 @@ export interface EmptyOutputSnapshot {
   warnings: string[];
 }
 
-const RECORD_LIMIT = 4096;
-
 const emptyOutputKeyValid = (key: EmptyOutputKey) =>
-  typeof key.platform === "string" &&
-  !!key.platform.trim() &&
-  (key.model === null ||
-    (typeof key.model === "string" && !!key.model.trim())) &&
-  Buffer.byteLength(JSON.stringify(["v2", key.platform, key.model])) <= 2048;
+  isNonBlank(key.platform) &&
+  (key.model === null || isNonBlank(key.model)) &&
+  Buffer.byteLength(keyTuple(key.platform, key.model)) <= 2048;
 
 const emptyOutputDirectory = (
   options: QuotaStoreOptions,
@@ -451,11 +457,10 @@ const emptyOutputDirectory = (
     throw new Error("Invalid empty-output key");
   }
 
-  const dir = path.join(
+  const dir = statePath(
     ownedSession(options),
-    ".state",
     "quota",
-    `empty-output-${sha256(JSON.stringify(["v2", key.platform, key.model]))}`
+    `empty-output-${sha256(keyTuple(key.platform, key.model))}`
   );
 
   realAncestors(dir);
@@ -669,13 +674,13 @@ const deadCliRecordOf = (value: unknown, seq: number) => {
 };
 
 const deadCliRoot = (options: QuotaStoreOptions) =>
-  path.join(ownedSession(options), ".state", "quota", "dead-cli");
+  statePath(ownedSession(options), "quota", "dead-cli");
 
 // The slot id (for example codex[0]) never reaches the filesystem: the directory name is a hash.
 const deadCliDirectory = (options: QuotaStoreOptions, key: DeadCliKey) => {
   const dir = path.join(
     deadCliRoot(options),
-    sha256(JSON.stringify(["v2", key.platform, key.slot]))
+    sha256(keyTuple(key.platform, key.slot))
   );
 
   realAncestors(dir);

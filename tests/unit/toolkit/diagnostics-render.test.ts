@@ -14,47 +14,46 @@ import * as toolkitDiagnostics from "../../../skills/dispatch/scripts/toolkit/di
 import {
   optionalDiagnostics,
   sessionFacts,
-  writeDiagnostics,
+  writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import {
-  renderDiagnostics,
-  unitsOf,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+  normalizeUsage,
+  sanitizeFacts,
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { unitsOf } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   InvocationFacts,
   ReviewChoiceFacts,
   RunFacts,
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
-import {
-  normalizeUsage,
-  sanitizeFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { defined } from "../../helpers/guards.ts";
-import { lines, memoryFs, query } from "../lib/usage/helpers/memory-fs.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
-import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
+  defined,
   flag,
   nullable,
   numeric,
   optional,
   parseJson,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
+import { fakeGit } from "./helpers/fake-git.ts";
+import type { FakeGitState } from "./helpers/fake-git.ts";
+import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
 
 const copilotCalls = (model: string) => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/host/events.jsonl": lines(
       {
         type: "subagent.started",
@@ -485,20 +484,6 @@ test("renders host lists from one and several hosts", () => {
   );
 });
 
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
-};
-
-const captureRuns = (session: string, invocations: unknown[]) => {
-  writeJson(path.join(session, ".state", "diagnostics", "run-1.json"), {
-    capture: { state: "completed", start: 0, end: 1 },
-    phases: [],
-    invocations,
-    reviews: [],
-  });
-};
-
 const hostTest_HEAD = "a".repeat(40);
 const hostTest_TREE = "b".repeat(40);
 
@@ -663,7 +648,7 @@ const hostTest_evidenceForPlan = async (
   tree: string,
   criteria?: string[]
 ) => {
-  const plan = loadPlan(f.session, readManifest(f.session));
+  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
   const rows = checks(plan).filter(
     (check) => !criteria || criteria.includes(check.criterion)
@@ -1317,9 +1302,16 @@ test("retro warning handles malformed, missing-grounding and clean retros", asyn
       setup(path.join(state, "retro.json"));
 
       if ((kind ?? "") !== "") {
-        writeJson(path.join(state, "results", "brief-explorer-0001.json"), {
-          kind,
-        });
+        writeJson(
+          path.join(
+            state,
+            "results",
+            "brief-explorer-00000000-0000-4000-8000-000000000001.json"
+          ),
+          {
+            kind,
+          }
+        );
       }
 
       assert.equal(
@@ -1365,7 +1357,7 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
 
   try {
     const markdown = fs.readFileSync(
-      writeDiagnostics(f.session, {
+      writeDiagnosticsPair(f.session, {
         outcome: "complete",
         phases: [],
         invocations: [],
@@ -1392,7 +1384,7 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
             },
           ],
         },
-      }),
+      }).path,
       "utf-8"
     );
 
@@ -1411,7 +1403,7 @@ test("reserve responder renders beside the failed target slot on the critical-pa
 
   try {
     const markdown = fs.readFileSync(
-      writeDiagnostics(f.session, {
+      writeDiagnosticsPair(f.session, {
         outcome: "complete",
         phases: [],
         invocations: [],
@@ -1433,7 +1425,7 @@ test("reserve responder renders beside the failed target slot on the critical-pa
             ],
           },
         ],
-      }),
+      }).path,
       "utf-8"
     );
 
@@ -1499,7 +1491,10 @@ test("Overview lists each zero-invocation phase without folding", () => {
     });
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const text = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+    const text = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
 
     const overviewSection = defined(
       defined(text.split("### Phases")[1]).split("</details>")[0]
@@ -1545,7 +1540,11 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
     });
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const text = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+    const text = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(
       text,
       // NOTE: parity: diagnostics-render.ts emits this legend line that diagnostics-format.md defines.
@@ -1706,7 +1705,7 @@ test("round workload render rereads host usage for started rounds and flags over
     try {
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const text = fs.readFileSync(
-        writeDiagnostics(f.session, {
+        writeDiagnosticsPair(f.session, {
           outcome: "complete",
           phases: [],
           invocations: [],
@@ -1733,7 +1732,7 @@ test("round workload render rereads host usage for started rounds and flags over
               hostTurns: 30,
             },
           ],
-        }),
+        }).path,
         "utf-8"
       );
 
@@ -1765,7 +1764,7 @@ test("round workload render rereads host usage for started rounds and flags over
     try {
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const text = fs.readFileSync(
-        writeDiagnostics(f.session, {
+        writeDiagnosticsPair(f.session, {
           outcome: "complete",
           phases: [],
           invocations: [],
@@ -1779,7 +1778,7 @@ test("round workload render rereads host usage for started rounds and flags over
               hostTurns: 30,
             },
           ],
-        }),
+        }).path,
         "utf-8"
       );
 

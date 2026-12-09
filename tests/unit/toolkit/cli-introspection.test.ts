@@ -11,13 +11,10 @@ import type {
   Invocation,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  main,
-  nodeDeps,
-} from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { defined } from "../../helpers/guards.ts";
-import { narrow } from "./helpers/json.ts";
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import { defined, narrow } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const withSettleGroup = (port: typeof nodeProcess) =>

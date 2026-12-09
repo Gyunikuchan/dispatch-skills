@@ -5,15 +5,16 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
-  latest,
   queryLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { KINDS } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined } from "../../helpers/guards.ts";
-import type { JsonObject } from "./helpers/json.ts";
-import { narrow, refusal } from "./helpers/json.ts";
+import {
+  KINDS,
+  latest,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { defined, narrow, refusal } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("ledger bindings preserve rulings queries and input validation", async () => {
@@ -50,7 +51,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
         f.deps
@@ -155,8 +156,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       foldLedger(f.session).records.filter(
         (r) =>
           r.kind === "integrate" &&
-          (r.data["phase"] === "deliver-started" ||
-            r.data["phase"] === "delivered")
+          (r.data.phase === "deliver-started" || r.data.phase === "delivered")
       ).length,
       2
     );

@@ -4,17 +4,33 @@ import os from "node:os";
 import path from "node:path";
 import { mock } from "node:test";
 
-import { isRecord } from "../../../../skills/dispatch/scripts/lib/config.ts";
+import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { nodeLinkFs } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { canonicalRepositoryRoot } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import type {
   DelegateRequest,
   ModeId,
-  PlatformId,
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
-import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { memoryNodeFs } from "../../../helpers/memory-node-fs.ts";
+import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import { memoryFs } from "../../../helpers/memory-fs.ts";
+
+/** Writes `value` as one JSON line, creating its directory. */
+export const writeJson = (file: string, value: unknown) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
+};
+
+/** Stores one completed diagnostics run that holds `invocations`. */
+export const captureRuns = (session: string, invocations: unknown[]) => {
+  writeJson(path.join(session, ".state", "diagnostics", "run-1.json"), {
+    capture: { state: "completed", start: 0, end: 1 },
+    phases: [],
+    invocations,
+    reviews: [],
+  });
+};
 
 /** Copies the files a dispatch-rules render reads, and the files its links name, into a test skill root. */
 export const copyDispatchRulesSources = (skill: string, skillRoot: string) => {
@@ -58,7 +74,7 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
       ? path.join(os.tmpdir(), `toolkit-${randomUUID()}`)
       : fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-"));
 
-  const restore = options.memory === true ? memoryNodeFs(root) : null;
+  const restore = options.memory === true ? memoryFs(root) : null;
 
   const session = path.join(
     root,
@@ -138,9 +154,7 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
   const script = (platform: string, model: string, text: string | RunOutcome) =>
     replies.set(
       `${platform}:${model}`,
-      typeof text === "string"
-        ? { status: "ok", text, resume: null, sessionId: null }
-        : text
+      typeof text === "string" ? { status: "ok", text, sessionId: null } : text
     );
 
   return {

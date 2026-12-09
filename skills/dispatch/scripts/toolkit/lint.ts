@@ -1,26 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { sha256 } from "../lib/integrity.ts";
+import { within } from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/hash.ts";
+import { isNonBlank, isRecord } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
 import { nodeLinkFs } from "../lib/node-fs-ext.ts";
-import { artifactHash, artifactKind, readArtifact } from "./artifacts.ts";
+import { artifactHash, artifactKind } from "./artifacts.ts";
+import { parseClaimDocument } from "./claim-table.ts";
+import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
-import type { CitationDefect } from "./domain/citations.ts";
 import { lintContextMap } from "./domain/context.ts";
-import { defined } from "./domain/defined.ts";
 import {
   detailField,
-  incrementRequirements,
+  resolveIncrement,
   parseDesign,
   parseIncrementGraph,
   validateApproachRequirements,
 } from "./domain/design.ts";
-import { sectionRanges, structuralLines } from "./domain/markdown-structure.ts";
-import type { StructuralLine } from "./domain/markdown-structure.ts";
+import { isArtifactReviewKind } from "./domain/ids.ts";
+import { structuralLines } from "./domain/markdown-structure.ts";
 import { validateDesignTraceability } from "./domain/plan-graph.ts";
 import type { DesignBinding } from "./domain/plan-graph.ts";
-import { splitTaskMapRow, TASK_HEADING } from "./domain/plan-lint.ts";
+import {
+  dropRepeatedAutomated,
+  syncTaskMapTitles,
+} from "./domain/plan-lint.ts";
 import {
   lint as lintDefect,
   outsideIncrementWarnings,
@@ -28,14 +33,13 @@ import {
   parsePlan,
   validateSpecTraceability,
 } from "./domain/plan.ts";
+import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
-import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { isEvidencePath, parseClaimDocument } from "./records.ts";
 
 interface BindRecord {
-  readonly data: { readonly spec?: unknown; readonly design?: unknown };
+  readonly data: JsonObject;
 }
 
 interface LintArtifactOptions {
@@ -47,75 +51,6 @@ interface LintArtifactOptions {
   /** The latest `bind` record: governing paths it names resolve first and block when unreadable. */
   bind?: BindRecord;
 }
-
-export const safeRepoPath = (value: string) => {
-  if (
-    !value ||
-    value.includes("\\") ||
-    value.includes("\0") ||
-    path.isAbsolute(value) ||
-    path.win32.isAbsolute(value) ||
-    /^[A-Za-z]:/u.test(value)
-  ) {
-    return false;
-  }
-
-  const normalized = path.posix.normalize(value);
-
-  return (
-    normalized !== "." &&
-    normalized !== ".." &&
-    !normalized.startsWith("../") &&
-    !path.posix.isAbsolute(normalized)
-  );
-};
-
-export const within = (root: string, candidate: string) => {
-  const relative = path.relative(root, candidate);
-
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
-};
-
-/** Reads only repository files whose resolved path remains inside the session's repository root. */
-export const repositoryReader = (repositoryRoot: string) => {
-  const root = path.resolve(repositoryRoot);
-  let realRoot: string;
-
-  try {
-    realRoot = fs.realpathSync(root);
-  } catch {
-    return () => null;
-  }
-
-  return (relativePath: string) => {
-    if (!safeRepoPath(relativePath)) {
-      return null;
-    }
-
-    const candidate = path.resolve(root, relativePath);
-
-    if (!within(root, candidate)) {
-      return null;
-    }
-
-    try {
-      const real = fs.realpathSync(candidate);
-
-      if (!within(realRoot, real) || !fs.statSync(real).isFile()) {
-        return null;
-      }
-
-      return fs.readFileSync(real, "utf-8");
-    } catch {
-      return null;
-    }
-  };
-};
 
 // NOTE: an unreadable pin warns once; a silent skip would look like a pass.
 const pinnedIncrementWarnings = (
@@ -179,7 +114,7 @@ interface GoverningContext {
   found: Findings;
 }
 
-/** Traceability findings against a usable governing artifact always block. */
+/** The one severity raise: traceability findings block once a usable governing artifact backs them, whatever their schema severity. */
 const block = (found: Findings, items: readonly LintDefect[]) => {
   found.errors.push(
     ...items.map((item) => ({ ...item, severity: "defect" as const }))
@@ -193,14 +128,13 @@ const unusable = (
   code: "governing-missing" | "design-traceability",
   message: string
 ) => {
-  const severity = governing.bound ? "defect" : "warning";
+  const finding = lintDefect(code, null, message);
 
-  (governing.bound ? found.errors : found.warnings).push({
-    code,
-    severity,
-    line: null,
-    message,
-  });
+  if (governing.bound) {
+    found.errors.push(finding);
+  } else {
+    found.warnings.push({ ...finding, severity: "warning" });
+  }
 };
 
 const resolveGoverning = (
@@ -252,7 +186,7 @@ const specRequirementIds = (governing: Governing, found: Findings) => {
 
   const parsed = parseSpec(governing.text);
 
-  if (parsed.ok && "spec" in parsed) {
+  if (parsed.ok) {
     return parsed.spec.reqIds;
   }
 
@@ -289,29 +223,6 @@ const designBinding = (
       .map(plain)
       .filter(Boolean),
     contract: rollback === "" ? {} : { "Rollback boundary": rollback },
-  };
-};
-
-/** The design row and scoped REQs of one increment; `problem` finishes "Governing design <path> ...". Plan lint and the verification scope share it. */
-export const resolveIncrement = (designText: string, increment: string) => {
-  const design = parseDesign(designText);
-
-  const row = design.ok
-    ? design.design.increments.find((entry) => entry.id === increment)
-    : undefined;
-
-  if (!design.ok || !row) {
-    return {
-      problem: design.ok
-        ? `has no increment ${increment}`
-        : "has blocking defects",
-    };
-  }
-
-  return {
-    design: design.design,
-    row,
-    reqs: incrementRequirements(design.design, increment),
   };
 };
 
@@ -446,14 +357,24 @@ const governingFindings = (
   return found;
 };
 
+/** A caller-named file (absolute, or relative to the working directory); null when missing, unreadable or not a regular file. */
+const readCallerFile = (file: string) => {
+  try {
+    return fs.statSync(file).isFile() ? fs.readFileSync(file, "utf-8") : null;
+  } catch {
+    return null;
+  }
+};
+
+const PARSERS = { plan: parsePlan, design: parseDesign, spec: parseSpec };
+
 export const lintArtifact = (
   file: string,
   options: LintArtifactOptions = {}
 ) => {
-  const isContext = file.endsWith(".context.md");
   const kind = artifactKind(file);
 
-  if (!isContext && !kind) {
+  if (!kind) {
     throw new ToolError(
       1,
       "invalid-input",
@@ -461,7 +382,7 @@ export const lintArtifact = (
     );
   }
 
-  const source = readArtifact(path.dirname(file), path.basename(file));
+  const source = readCallerFile(file);
 
   if (source === null) {
     throw new ToolError(
@@ -471,7 +392,9 @@ export const lintArtifact = (
     );
   }
 
-  if (isContext) {
+  const hash = artifactHash(kind, source);
+
+  if (kind === "context") {
     if (options.repositoryRoot === undefined || options.repositoryRoot === "") {
       throw new ToolError(
         1,
@@ -484,33 +407,21 @@ export const lintArtifact = (
       readRepoFile: repositoryReader(options.repositoryRoot),
     });
 
-    const hash = `sha256:${sha256(source)}`;
-
     return {
-      kind: "context" as const,
+      kind,
       hash,
       errors: result.defects,
       warnings: result.warnings,
     };
   }
 
-  let result: ParseResult;
-
-  if (kind === "plan") {
-    result = parsePlan(source);
-  } else if (kind === "design") {
-    result = parseDesign(source);
-  } else {
-    result = parseSpec(source);
-  }
-
-  const hash = artifactHash(present(kind, "the artifact kind"), source);
+  const result: ParseResult = PARSERS[kind](source);
   const { repositoryRoot } = options;
   const hasRoot = repositoryRoot !== undefined && repositoryRoot !== "";
 
-  const citationErrors: CitationDefect[] =
-    (kind === "plan" || kind === "design") && hasRoot
-      ? lintCitations(source, kind, repositoryReader(repositoryRoot))
+  const citationErrors: LintDefect[] =
+    isArtifactReviewKind(kind) && hasRoot
+      ? lintCitations(source, repositoryReader(repositoryRoot))
       : [];
 
   const bind =
@@ -538,32 +449,11 @@ const refuse = (message: string): never => {
   throw new ToolError(1, "invalid-input", message);
 };
 
-const HTTPS_LINK = /^https:\/\//iu;
-
 /** A `claims*.json` basename selects the claims branch; artifacts keep their own suffixes. */
 export const isClaimsTarget = (file: string) => {
   const name = path.basename(file);
 
-  return (
-    name.startsWith("claims") &&
-    artifactKind(name) === null &&
-    !name.endsWith(".context.md")
-  );
-};
-
-/** Mirrors the ledger's evidence check (an existing session-contained regular file) without importing the ledger. */
-const sessionContainsFile = (realSession: string, relative: string) => {
-  if (!safeRepoPath(relative) || relative !== path.posix.normalize(relative)) {
-    return false;
-  }
-
-  try {
-    const real = fs.realpathSync(path.resolve(realSession, relative));
-
-    return within(realSession, real) && fs.statSync(real).isFile();
-  } catch {
-    return false;
-  }
+  return name.startsWith("claims") && artifactKind(name) === null;
 };
 
 const claimsCycle = (relative: string, flag: string | undefined) => {
@@ -607,7 +497,7 @@ const rawEvidence = (bytes: Buffer) => {
       ? [
           {
             index,
-            id: typeof id === "string" && id.trim() !== "" ? id : "(no id)",
+            id: isNonBlank(id) ? id : "(no id)",
             evidence: evidence.filter(isEvidencePath),
           },
         ]
@@ -659,7 +549,10 @@ export const lintClaims = (
   // The raw rows, not the parsed ones: a row with another gap is dropped from `rows`, and its evidence files still need naming.
   for (const { index, id, evidence } of rawEvidence(bytes)) {
     for (const item of evidence) {
-      if (!HTTPS_LINK.test(item) && !sessionContainsFile(realSession, item)) {
+      if (
+        !HTTPS_LINK.test(item) &&
+        sessionRegularFile(realSession, item) === undefined
+      ) {
         gaps.push(
           `${relative} row ${index} id ${id} field evidence: ${item} is not an existing file in the session`
         );
@@ -674,153 +567,13 @@ export const lintClaims = (
   return { hash: `sha256:${sha256(bytes)}`, rows: rows.length, cycle };
 };
 
-// SECTION: Plan fixes
-
-/** `[start, end)` offsets of each cell of a table row; an escaped pipe stays inside its cell, as `splitTaskMapRow` reads it. */
-const cellSpans = (row: string) => {
-  const spans: [number, number][] = [];
-  let start = row.indexOf("|") + 1;
-
-  for (let index = start; index < row.length; index += 1) {
-    if (row[index] !== "|") {
-      continue;
-    }
-
-    let slashes = 0;
-
-    for (let back = index - 1; back >= start && row[back] === "\\"; back -= 1) {
-      slashes += 1;
-    }
-
-    if (slashes % 2 === 0) {
-      spans.push([start, index]);
-      start = index + 1;
-    }
-  }
-
-  return spans;
-};
-
-const taskHeadingTitles = (lines: readonly StructuralLine[]) => {
-  const [changes] = sectionRanges(lines, "## Proposed Changes");
-  const titles = new Map<string, string>();
-
-  for (const entry of lines.slice(changes?.start ?? 0, changes?.end ?? 0)) {
-    const match = TASK_HEADING.exec(entry.text);
-
-    if (match?.[1] !== undefined && match[2] !== undefined) {
-      titles.set(match[1], match[2]);
-    }
-  }
-
-  return titles;
-};
-
-/** The Task Map data rows: the section minus blank lines, its header and its delimiter. */
-const taskMapRows = (lines: readonly StructuralLine[]) => {
-  const [map] = sectionRanges(lines, "## Task Map");
-
-  return lines
-    .slice((map?.start ?? -1) + 1, map?.end ?? 0)
-    .filter((entry) => entry.text.trim() !== "")
-    .slice(2);
-};
-
-/** Replaces the Task Map title of each row with its `### T<n> — <title>` heading's title; other cells keep their bytes. */
-const syncTaskMapTitles = (parts: string[]) => {
-  const lines = structuralLines(parts.join(""));
-  const titles = taskHeadingTitles(lines);
-  const fixed: string[] = [];
-
-  for (const entry of taskMapRows(lines)) {
-    const cells = splitTaskMapRow(entry.text) ?? [];
-    const [rawId = "", current] = cells;
-    const id = rawId.replaceAll(/^`|`$/gu, "").trim().toUpperCase();
-    const heading = titles.get(id);
-    const [, span] = cellSpans(entry.original);
-
-    // NOTE: a row whose raw line differs from its structural text (inline comment) stays untouched; the parse refusal then names it.
-    if (
-      heading === undefined ||
-      span === undefined ||
-      current === heading ||
-      entry.original !== entry.text
-    ) {
-      continue;
-    }
-
-    const original = defined(parts[entry.line - 1]);
-    const [from, to] = span;
-    const title = heading.replaceAll("|", "\\|");
-    parts[entry.line - 1] =
-      `${original.slice(0, from)} ${title} ${original.slice(to)}`;
-    fixed.push(`Task Map ${id} title "${current}" -> "${heading}"`);
-  }
-
-  return fixed;
-};
-
-/** Drops each direct Automated Tests entry that a criterion `Check:` repeats; keeps the section when that would empty it. */
-const dropRepeatedAutomated = (parts: string[], plan: ParsedPlan) => {
-  const lines = structuralLines(parts.join(""));
-
-  const verifies = new Set(
-    plan.criteria.flatMap((criterion) =>
-      criterion.verify.map((item) => item.command)
-    )
-  );
-
-  const [range] = sectionRanges(lines, "## Verification Plan");
-
-  const start = lines.findIndex(
-    (entry, index) =>
-      range !== undefined &&
-      index > range.start &&
-      index < range.end &&
-      entry.text.trimEnd() === "### Automated Tests"
-  );
-
-  const end = lines.findIndex(
-    (entry, index) => index > start && /^#{2,3}\s+/u.test(entry.text)
-  );
-
-  const repeated = lines
-    .slice(start + 1, end === -1 ? lines.length : end)
-    .flatMap((entry) => {
-      const command = /^-\s+`(?<cap1>[^`]+)`\s*$/u
-        .exec(entry.text)?.[1]
-        ?.trim();
-
-      return command !== undefined && verifies.has(command)
-        ? [{ line: entry.line, command }]
-        : [];
-    });
-
-  if (
-    start === -1 ||
-    (repeated.length === plan.verification.automated.length &&
-      plan.verification.none === null)
-  ) {
-    return [];
-  }
-
-  for (const { line } of repeated) {
-    parts[line - 1] = "";
-  }
-
-  return repeated.map(
-    ({ command }) =>
-      `Automated Tests entry \`${command}\` removed; a criterion Check repeats it`
-  );
-};
-
 /** Rewrites a plan in place with the two safe normalizations; `locked` names why an approved or reviewed plan must not move. */
 export const fixPlan = (file: string, locked: () => string | undefined) => {
   if (artifactKind(file) !== "plan") {
     refuse("--fix applies to a .plan.md artifact");
   }
 
-  const source = readArtifact(path.dirname(file), path.basename(file));
+  const source = readCallerFile(file);
 
   if (source === null) {
     return refuse(`artifact is missing or unreadable: ${file}`);

@@ -1,10 +1,10 @@
 // Delegate failure cascade (spec §6.4, ADR 0001): model array inside one voice, platform-declared mode cascade,
 // sandbox-unsupported skip, reserves once per fan-out directory.
 
-import type { FailureClass, SlotId } from "../toolkit/types.ts";
+import type { FailureClass } from "../toolkit/types.ts";
 
 export interface Voice {
-  slot: SlotId;
+  slot: string;
   platform: string;
   models: readonly (string | null)[];
   modes: readonly string[];
@@ -113,44 +113,5 @@ export const next: (
     kind: "terminal",
     scope: "slot",
     reason: `${voice.slot} failed: ${cls}`,
-  };
-};
-
-// SECTION: Reserves
-
-interface ReservePool {
-  order: readonly SlotId[];
-  used: readonly SlotId[];
-  records: readonly string[];
-}
-
-export const reservePool = (order: readonly SlotId[]) => ({
-  order,
-  used: [],
-  records: [],
-});
-
-export const hasReserve = (pool: ReservePool) =>
-  pool.order.some((slot) => !pool.used.includes(slot));
-
-/** Consumes the next unused ordered reserve (each at most once per fan-out directory) and records `<failed> → <reserve>: <reason>`. */
-export const takeReserve = (
-  pool: ReservePool,
-  failed: SlotId,
-  reason: string
-) => {
-  const reserve = pool.order.find((slot) => !pool.used.includes(slot));
-
-  if (reserve === undefined) {
-    return { pool, reserve: null };
-  }
-
-  return {
-    reserve,
-    pool: {
-      order: pool.order,
-      used: [...pool.used, reserve],
-      records: [...pool.records, `${failed} → ${reserve}: ${reason}`],
-    },
   };
 };

@@ -1,8 +1,12 @@
-// Platform contracts (spec §6.1–§6.3). Specs are declarative data plus pure `argv`/`parse`; the runner owns I/O
-// through `ProcessPort` (core `SpawnPort` is buffered and cannot stream, cap, or kill a tree).
+// Platform contracts (spec §6.1–§6.3). Specs are declarative data, pure `argv`/`parse` and the `prepare`/`resolveLaunch`
+// launch hooks; the runner owns process I/O through `ProcessPort` (core `SpawnPort` cannot stream, cap, or kill a tree).
 
-import type { readOpencodeMessages } from "../lib/opencode-db.ts";
-import type { OsEnv, PlatformKey } from "../lib/platform.ts";
+import type { JsonValue } from "../lib/json.ts";
+import type {
+  PlatformId,
+  SandboxPlatformId,
+} from "../lib/platform-registry.ts";
+import type { OsEnv } from "../lib/platform.ts";
 import type { SessionRead } from "../lib/usage/delegate.ts";
 import type {
   CoverageReason,
@@ -15,11 +19,15 @@ import type { FailureClass } from "../toolkit/types.ts";
 
 export type { OsEnv } from "../lib/platform.ts";
 
-export type PlatformId = PlatformKey;
+export const MODE_IDS = ["cli", "desktop", "vscode"] as const;
 
-export type ModeId = "cli" | "desktop" | "vscode";
+export type ModeId = (typeof MODE_IDS)[number];
 
-export const MODE_IDS: readonly ModeId[] = ["cli", "desktop", "vscode"];
+/** Stall resumes one delegate run may spend; saved fan-out state past it is stale. */
+export const MAX_RESUMES = 3;
+
+/** The stdout cap of a platform without its own `outputCapBytes`. */
+export const DEFAULT_OUTPUT_CAP_BYTES = 10 * 1024 * 1024;
 
 interface ModeSpec {
   id: ModeId;
@@ -28,12 +36,25 @@ interface ModeSpec {
 
 export type UsageBaseline = "cumulative" | "none";
 
+/** The marks a launch and its invocation row carry: `nudge` on every launch with a resume id (idle stop, empty answer, capacity failure or missing report), `wrapUp` on the wrap-up resume launch. */
+export const LAUNCH_MARKS = ["nudge", "wrapUp"] as const;
+
+type LaunchMark = (typeof LAUNCH_MARKS)[number];
+
+export type LaunchMarks = { [Mark in LaunchMark]?: true };
+
+/** The marks that `source` sets to `true`, in `LAUNCH_MARKS` order. */
+export const launchMarksOf = (source: {
+  [Mark in LaunchMark]?: JsonValue;
+}): LaunchMarks =>
+  Object.fromEntries(
+    LAUNCH_MARKS.flatMap((mark) =>
+      source[mark] === true ? [[mark, true]] : []
+    )
+  );
+
 /** Start of one launch and its retry marks; a saved start is recorded when its launch row is written. */
-export interface LaunchStart {
-  startMs: number;
-  nudge?: true;
-  wrapUp?: true;
-}
+export type LaunchStart = { startMs: number } & LaunchMarks;
 
 export interface DelegateRequest {
   onInvocation?: (row: Invocation) => void;
@@ -46,7 +67,7 @@ export interface DelegateRequest {
   priorUsage?: DiagnosticUsage;
   usageWindowEndMs?: number;
   usageBaseline?: UsageBaseline;
-  /** Set only by the diagnostics observer; OpenCode then records bounded lifecycle steps. */
+  /** Set only by the diagnostics observer; a spec with `ownedTreeLabel` or `resolveLaunch` then records bounded lifecycle steps. */
   collectLifecycle?: boolean;
   promptPath: string;
   model: string | null;
@@ -113,12 +134,20 @@ export interface ProcessResult {
   lifecycleError?: string;
 }
 
+/** What an attempt shows about its session beside stdout; a saved log alone carries none of it. */
+export interface AttemptIds {
+  stderrTail?: string | undefined;
+  idleMs?: number | undefined;
+  wrapUpStop?: true | undefined;
+  resume?: string | null | undefined;
+  sessionPreset?: string | null | undefined;
+}
+
 export type RunOutcome =
   | {
       status: "ok";
       text: string;
       sessionId: string | null;
-      resume: string | null;
     }
   | {
       status: "fail";
@@ -128,16 +157,30 @@ export type RunOutcome =
       retryWithoutEffort?: boolean;
     };
 
+export const LIFECYCLE_STEPS = [
+  "debug-config",
+  "prepare",
+  "response",
+  "teardown",
+] as const;
+
+export const LIFECYCLE_OUTCOMES = [
+  "ok",
+  "failed",
+  "timeout",
+  "unconfirmed",
+] as const;
+
 /** One measured OpenCode lifecycle step: enums and bounded integers only, never raw output or configuration. */
 export interface LifecycleStep {
-  step: "debug-config" | "prepare" | "response" | "teardown";
+  step: (typeof LIFECYCLE_STEPS)[number];
   elapsedMs: number;
   budgetMs: number;
-  outcome: "ok" | "failed" | "timeout" | "unconfirmed";
+  outcome: (typeof LIFECYCLE_OUTCOMES)[number];
 }
 
 /** One launch attempt, journaled on the slot row; `outcome` is `ok` or a failure class (`launch-failed` when the launch threw). */
-export interface Invocation {
+export interface Invocation extends LaunchMarks {
   platform: PlatformId;
   model: string | null;
   mode: ModeId;
@@ -154,10 +197,6 @@ export interface Invocation {
   usageBaseline?: UsageBaseline;
   usageWindowEndMs?: number;
   lifecycleSteps?: LifecycleStep[];
-  /** Set on every launch with a resume id: idle stop, empty answer, capacity failure or missing report. */
-  nudge?: true;
-  /** Set on the wrap-up resume launch. */
-  wrapUp?: true;
 }
 
 /** What a wave worker run returns: the platform outcome plus every attempt it took. */
@@ -182,11 +221,27 @@ export interface PreparePorts {
 }
 
 interface SandboxSpec {
-  /** Flags `argv` adds only when `sandbox: true`. */
-  flags: readonly string[];
   /** Output signature meaning the sandbox did not take effect. */
   inactive: RegExp;
   supported: (env: OsEnv) => boolean;
+  /** The OS can run the sandbox but a required tool is missing; the probe reports `unavailable`, not `unsupported`. */
+  unavailable?: (env: OsEnv) => boolean;
+  /** Argv of a command that proves the sandbox starts in `cwd`, or null when it cannot (a bind source is missing). */
+  verify?: (
+    cwd: string,
+    env: OsEnv,
+    exists: (path: string) => boolean
+  ) => readonly string[] | null;
+}
+
+/** One probe command's captured output. */
+export interface ProbeOutput {
+  exit: number | null;
+  stdout: string;
+  stderr: string;
+  stdoutTruncated?: boolean;
+  errorCode?: string;
+  timedOut?: boolean;
 }
 
 /** What a usage parser receives; DB-backed platforms count only rows created inside the launch window. */
@@ -194,12 +249,9 @@ export interface PlatformUsageContext {
   mode: ModeId;
   osEnv: OsEnv;
   env: Readonly<Record<string, string | undefined>>;
-  appDataDir?: string;
-  readSqliteGenMetadata?: (dbPath: string) => readonly Uint8Array[] | null;
   /** Epoch ms immediately before the launch and after its teardown. */
   launchStartMs?: number;
   launchEndMs?: number;
-  readOpencodeMessages?: typeof readOpencodeMessages;
   cwd?: string;
   resumed?: boolean;
   sessionId?: string | undefined;
@@ -225,8 +277,6 @@ export interface PlatformSpec {
   ) => SessionRead | undefined;
   /** An attempt can identify a session even when stdout has no session ID. */
   sessionUsageFromAttempt?: true;
-  /** The collector can return valid counters with partial transcript coverage. */
-  acceptPartialSessionUsage?: true;
   resumeUsage?: "per-launch" | "cumulative" | undefined;
   /** A stdout record kind that reports only the current launch inside a cumulative session. */
   perLaunchUsageProvenance?: string;
@@ -243,23 +293,42 @@ export interface PlatformSpec {
   };
   /** Marks a launched invocation whose platform has no machine-readable usage output. */
   usageUnavailable?: CoverageReason;
-  /** Platform-specific stdout cap; the runner default is 10 MiB. */
+  /** Platform-specific stdout cap; launches default to `DEFAULT_OUTPUT_CAP_BYTES`. */
   outputCapBytes?: number;
   sandbox?: SandboxSpec;
+  /** Readiness commands the probe runs after `--version`, in order; without them the platform is `unprobeable`. */
+  probe?: {
+    commands: readonly (readonly string[])[];
+    stdoutCapBytes: number;
+    failure: (
+      output: ProbeOutput
+    ) => "probe-error" | "unsupported-version" | "config-error" | null;
+  };
   schema?: true;
-  /** Host platform whose native subagents can serve this platform's targets. */
-  native?: PlatformId;
   /** Classes that advance to the next mode (spec §6.4). */
   modeCascadeOn: readonly FailureClass[];
-  resumeCommand: (id: string) => string;
   /** True when argv sets `--session-id <sessionPreset>` on a fresh launch. */
   presetsSession?: true;
-  /** Session id of a finished or killed attempt when the attempt shows the session exists; null otherwise. */
-  attemptSession?: (out: ProcessResult, req: LaunchRequest) => string | null;
+  /** Session id of a finished or killed attempt when its stdout or ids show the session exists; null otherwise. */
+  attemptSession?: (stdout: string, ids: AttemptIds) => string | null;
   /** The CLI writes nothing until exit (single JSON envelope), so silence is not idleness; only the deadline applies. */
   silentUntilExit?: true;
   prepare?: (req: LaunchRequest, ports: PreparePorts) => Promise<Prelaunch>;
+  /** Resolves the effective request from the CLI's native config before launch; a rejection carries a `launchErrorClass` code. */
+  resolveLaunch?: (
+    binary: string,
+    req: DelegateRequest,
+    env: Readonly<Record<string, string | undefined>>,
+    steps?: LifecycleStep[]
+  ) => Promise<DelegateRequest>;
 }
+
+/** One platform's spec: `sandbox` is required when the registry row sets `sandbox: true`, and absent otherwise. */
+export type SpecOf<K extends PlatformId> = PlatformSpec & {
+  id: K;
+} & (K extends SandboxPlatformId
+    ? { sandbox: SandboxSpec }
+    : { sandbox?: never });
 
 export interface ProcessPort {
   /** Launches detached (own process group on POSIX), streaming stdout to `logPath` up to `capBytes`; `onActivity` fires per stdout or stderr chunk. */
@@ -275,4 +344,17 @@ export interface ProcessPort {
   signal: (pid: number, signal: "SIGTERM" | "SIGKILL") => void;
   /** Settle only the invocation's POSIX group; false means exit is unconfirmed, not permission to remove its directory. */
   settleGroup?: (pid: number, budgetMs: number) => Promise<boolean>;
+}
+
+export interface RunnerFs {
+  readText: (file: string) => string;
+  writeText: (file: string, text: string) => void;
+  /** Resolved real path, or null when missing. */
+  realpath: (file: string) => string | null;
+  /** Directory entry names; throws when the directory cannot be read. */
+  readdir: (directory: string) => readonly string[];
+  /** Regular-file size, or null when absent or not a file. */
+  size: (file: string) => number | null;
+  /** First `maxBytes` bytes decoded as UTF-8. */
+  readPrefix: (file: string, maxBytes: number) => string;
 }

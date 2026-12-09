@@ -23,7 +23,7 @@ import type {
   HostUsageQuery,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { defined } from "../../../helpers/guards.ts";
-import { memoryFs, query, lines } from "./helpers/memory-fs.ts";
+import { usageFs, query, lines } from "../../../helpers/usage-fs.ts";
 
 const env = (name: string) =>
   // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
@@ -56,7 +56,7 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
   }));
 
   // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/agent-session/events.jsonl": lines(
       ...records
     ),
@@ -95,7 +95,7 @@ const input = {
 
 test("registry requires a registered host and its declared safe session id", () => {
   // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
-  const fs = memoryFs({});
+  const fs = usageFs({});
   assert.equal(readHostUsage(null, input, fs).unavailable, "no adapter");
   assert.equal(
     readHostUsage(
@@ -152,7 +152,7 @@ test("registry requires a registered host and its declared safe session id", () 
       "opencode",
       { ...input, env: () => id },
       {
-        ...memoryFs({}),
+        ...usageFs({}),
         opencodeMessages: () => {
           openCalls += 1;
 
@@ -265,7 +265,7 @@ test("reader caps growing plain files and decoded compressed data", () => {
 });
 
 const invoke = (code: string) =>
-  readHostUsage("codex", { ...input, env: () => "host" }, memoryFs({}), {
+  readHostUsage("codex", { ...input, env: () => "host" }, usageFs({}), {
     codex: {
       sessionEnv: ["CODEX_THREAD_ID"],
       read: () => {
@@ -525,7 +525,7 @@ test("index usage row fields project to the persisted HostUsageRow shape", () =>
   const result = readHostUsage(
     "codex",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       codex: { sessionEnv: ["CODEX_THREAD_ID"], read: () => ({ rows: [row] }) },
     }
@@ -608,7 +608,7 @@ test("host phase: folds rows per stage, phase, role and key with bands and bound
         { phase: "phase-a", atMs: 3000 },
       ],
     },
-    memoryFs({}),
+    usageFs({}),
     {
       codex: { sessionEnv: ["CODEX_THREAD_ID"], read: () => ({ rows }) },
     }
@@ -657,7 +657,7 @@ test("turns: host rows sum per key only when all inputs for that key carry turns
   const result = readHostUsage(
     "codex",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       codex: { sessionEnv: ["CODEX_THREAD_ID"], read: () => ({ rows }) },
     }
@@ -716,7 +716,7 @@ test("Response counts retain stage and agent coverage while token totals reconci
         { stage: "plan", atMs: 200 },
       ],
     },
-    memoryFs({}),
+    usageFs({}),
     { claude: { sessionEnv: ["HOST"], read: () => ({ rows, response }) } }
   );
 
@@ -765,7 +765,7 @@ test("response overflow keeps the observed count and same-subset input by stage"
   const result = readHostUsage(
     "claude",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       claude: {
         sessionEnv: ["HOST"],
@@ -842,7 +842,7 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
   const result = readHostUsage(
     "claude",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       claude: {
         sessionEnv: ["HOST"],
@@ -874,7 +874,7 @@ test("readHostUsage computes subagentCount across 40 distinct subagents before 3
   const missingActor = readHostUsage(
     "claude",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       claude: {
         sessionEnv: ["HOST"],
@@ -925,7 +925,7 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
   const hostNoted = readHostUsage(
     "claude",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       claude: {
         sessionEnv: ["HOST"],
@@ -955,7 +955,7 @@ test("readHostUsage omits subagentCount, maxSubagentDepth, userTurns, and turn/t
   const subNoted = readHostUsage(
     "claude",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       claude: {
         sessionEnv: ["HOST"],
@@ -999,7 +999,7 @@ test("foldHostRows excludes skipResponse rows from turns and tool sums", () => {
   const result = readHostUsage(
     "agy",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     {
       agy: {
         sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
@@ -1091,7 +1091,7 @@ const subagentResponses = (rows: HostRows) =>
   readHostUsage(
     "codex",
     { ...input, env: () => "host" },
-    memoryFs({}),
+    usageFs({}),
     agentAdapter(rows)
   ).responses?.filter((response) => response.role === "subagent");
 
@@ -1106,7 +1106,7 @@ test("dispatch role: the host read passes the launch records and the session fol
       launches,
       sessionName: "design-session",
     },
-    memoryFs({}),
+    usageFs({}),
     agentAdapter([], seen)
   );
 
@@ -1151,7 +1151,7 @@ test("agents dropped: a read with more than 32 distinct agents reports agentsDro
     readHostUsage(
       "codex",
       { ...input, env: () => "host" },
-      memoryFs({}),
+      usageFs({}),
       agentAdapter(many)
     ).agentsDropped,
     true
@@ -1160,7 +1160,7 @@ test("agents dropped: a read with more than 32 distinct agents reports agentsDro
     readHostUsage(
       "codex",
       { ...input, env: () => "host" },
-      memoryFs({}),
+      usageFs({}),
       agentAdapter(many.slice(0, 32))
     ).agentsDropped,
     false

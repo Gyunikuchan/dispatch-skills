@@ -1,12 +1,14 @@
+import { inspectionSubject } from "./domain/ids.ts";
 import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-lint.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion } from "./domain/types.ts";
-import { gitPaths } from "./git.ts";
+import { gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { lateFixes } from "./integration-state.ts";
-import type { Fold } from "./ledger.ts";
 import { stringList, stringMap, textValue } from "./narrow.ts";
 import type { Check } from "./plan-view.ts";
+import { isPhase } from "./records.ts";
+import type { Fold } from "./records.ts";
 
 /** Criteria whose tests a cleanup commit removed keep their evidence at their recorded tree. */
 interface CleanupBinding {
@@ -25,9 +27,18 @@ interface CurrentTree {
   testedTree: string;
 }
 
+/** Every state a criterion status reports. */
+export const CRITERION_STATES = [
+  "verified",
+  "inspected",
+  "manual",
+  "waived",
+  "missing",
+] as const;
+
 export interface CriterionStatus {
   criterion: string;
-  state: "verified" | "inspected" | "manual" | "waived" | "missing";
+  state: (typeof CRITERION_STATES)[number];
   seq?: number;
   quote?: string;
   evidence?: string;
@@ -45,7 +56,7 @@ export const inspectionSubjects = (
 ) =>
   all.flatMap((check) =>
     check.evidenceClass === "inspect" && pending.includes(check.criterion)
-      ? [`inspection:${check.criterion}`]
+      ? [inspectionSubject(check.criterion)]
       : []
   );
 
@@ -135,7 +146,7 @@ export const affectedCriteria = (
 };
 
 /** Changed paths of a late fix that need a re-check: the cleanup-required paths plus every path no criterion declares, so undeclared markdown never counts as an exempt doc. */
-export const requiredLateFixPaths = (
+const requiredLateFixPaths = (
   files: readonly string[],
   plan: {
     criteria: readonly Pick<
@@ -178,7 +189,7 @@ export const unaddressedRequiredFixes = async (
             "-z",
             commit,
           ],
-          { GIT_OPTIONAL_LOCKS: "0" }
+          readOnlyEnv()
         )
     )
   );
@@ -285,9 +296,7 @@ export const eligibility = (
   }));
 
 export const latestCleanup = (fold: Fold) =>
-  fold.records.findLast(
-    (r) => r.kind === "integrate" && r.data["phase"] === "test-cleanup"
-  );
+  fold.records.findLast((r) => isPhase(r, "integrate", "test-cleanup"));
 
 export const cleanupBinding = (fold: Fold) => {
   const record = latestCleanup(fold);
@@ -348,7 +357,7 @@ const inspectionRuling = (
 
   const met = (record: Fold["records"][number]) =>
     record.kind === "ruling" &&
-    record.data["subject"] === `inspection:${check.criterion}` &&
+    record.data["subject"] === inspectionSubject(check.criterion) &&
     record.data["ruling"] === "met";
 
   const tree =

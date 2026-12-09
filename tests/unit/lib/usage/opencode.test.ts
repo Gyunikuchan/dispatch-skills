@@ -10,7 +10,7 @@ import type {
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { opencode } from "../../../../skills/dispatch/scripts/lib/usage/opencode.ts";
-import { memoryFs, query } from "./helpers/memory-fs.ts";
+import { usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const session = (name: string) =>
   name === "OPENCODE_SESSION_ID" ? "ses_host-1" : undefined;
@@ -21,7 +21,7 @@ const empty: OpencodeRead = { messages: [], skipped: 0, truncated: null };
 const port = (
   read: (db: string, id: string, options: OpencodeReadOptions) => OpencodeRead
 ) => ({
-  ...memoryFs({}),
+  ...usageFs({}),
   opencodeMessages: read,
 });
 
@@ -254,7 +254,7 @@ test("opencode host usage maps read failures to allowlisted reasons without leak
   assert.equal(unknown.unavailable, "read-error:EUNKNOWN");
   assert.ok(!JSON.stringify(unknown).includes("private detail"));
   assert.equal(
-    readHostUsage("opencode", input, memoryFs({})).unavailable,
+    readHostUsage("opencode", input, usageFs({})).unavailable,
     "read-error:EUNKNOWN"
   );
 });

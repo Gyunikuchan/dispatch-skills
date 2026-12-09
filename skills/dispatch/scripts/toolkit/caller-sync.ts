@@ -1,4 +1,3 @@
-import type { CliDeps } from "./cli.ts";
 import {
   changedPaths,
   git,
@@ -7,16 +6,20 @@ import {
   gitPaths,
   isAncestor,
   pathsDigest,
+  readOnlyEnv,
 } from "./git.ts";
+import type { GitDeps } from "./git.ts";
+import type { CliDeps } from "./handler.ts";
 import { pendingSync } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger.ts";
 import { present, stringList, textValue } from "./narrow.ts";
 import { capSummary, refuse } from "./output.ts";
+import { isPhase } from "./records.ts";
+
+type SyncDeps = GitDeps & Pick<CliDeps, "hook">;
 
 // `git merge-tree --write-tree` needs this Git.
 const MINIMUM_GIT: [number, number] = [2, 38];
-
-const READ = { GIT_OPTIONAL_LOCKS: "0" };
 
 const blocked = (message: string, action: string): never =>
   refuse("recovery-blocked", `${message}; ${action}`);
@@ -24,11 +27,21 @@ const blocked = (message: string, action: string): never =>
 const RERUN = "rerun worktree deliver";
 
 // SECTION: Git state of the integration worktree
-const observe = async (deps: CliDeps, cwd: string) => {
+const observe = async (deps: SyncDeps, cwd: string) => {
   const [head, mergeHead, unmerged] = await Promise.all([
-    gitOk(deps, cwd, ["rev-parse", "HEAD"], READ),
-    git(deps, cwd, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], READ),
-    gitPaths(deps, cwd, ["diff", "--name-only", "--diff-filter=U", "-z"], READ),
+    gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv()),
+    git(
+      deps,
+      cwd,
+      ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"],
+      readOnlyEnv()
+    ),
+    gitPaths(
+      deps,
+      cwd,
+      ["diff", "--name-only", "--diff-filter=U", "-z"],
+      readOnlyEnv()
+    ),
   ]);
 
   return {
@@ -38,7 +51,7 @@ const observe = async (deps: CliDeps, cwd: string) => {
   };
 };
 
-const requireSupportedGit = async (deps: CliDeps, cwd: string) => {
+const requireSupportedGit = async (deps: SyncDeps, cwd: string) => {
   const args = ["--version"];
   const out = await git(deps, cwd, args);
 
@@ -86,7 +99,7 @@ const recordSynced = async (
 
 // The paths that the sync owner changed: every conflict path, and every path in which the merge differs from the automatic merge, whoever changed it.
 const resolvedPaths = async (
-  deps: CliDeps,
+  deps: SyncDeps,
   tx: LedgerTransaction,
   cwd: string,
   started: { seq: number; head: string; to: string },
@@ -96,14 +109,13 @@ const resolvedPaths = async (
     .filter(
       (row) =>
         row.seq > started.seq &&
-        row.kind === "integrate" &&
-        row.data["phase"] === "sync-conflict" &&
+        isPhase(row, "integrate", "sync-conflict") &&
         row.data["to"] === started.to
     )
     .flatMap((row) => stringList(row.data["paths"]));
 
   const mergeArgs = ["merge-tree", "--write-tree", started.head, started.to];
-  const automatic = await git(deps, cwd, mergeArgs, READ);
+  const automatic = await git(deps, cwd, mergeArgs, readOnlyEnv());
 
   if (automatic.exit > 1) {
     throw gitFault(mergeArgs, cwd, automatic);
@@ -120,7 +132,7 @@ const resolvedPaths = async (
       textValue(automatic.stdout.split("\n")[0]).trim(),
       `${merge}^{tree}`,
     ],
-    READ
+    readOnlyEnv()
   );
 
   return [...new Set([...conflicted, ...differing])].toSorted();
@@ -154,18 +166,18 @@ const conflictRefusal = async (
   );
 };
 
-const parentsOf = async (deps: CliDeps, cwd: string, commit: string) => {
+const parentsOf = async (deps: SyncDeps, cwd: string, commit: string) => {
   const line = await gitOk(
     deps,
     cwd,
     ["rev-list", "--parents", "-n", "1", commit],
-    READ
+    readOnlyEnv()
   );
 
   return line.split(" ").slice(1);
 };
 
-const requireCleanIntegration = async (deps: CliDeps, cwd: string) => {
+const requireCleanIntegration = async (deps: SyncDeps, cwd: string) => {
   const changed = await changedPaths(deps, cwd, "HEAD");
 
   if (changed.length) {
@@ -176,7 +188,7 @@ const requireCleanIntegration = async (deps: CliDeps, cwd: string) => {
   }
 };
 
-const startMerge = async (deps: CliDeps, cwd: string, to: string) => {
+const startMerge = async (deps: SyncDeps, cwd: string, to: string) => {
   await deps.hook?.("sync:after-started");
 
   const merged = await git(deps, cwd, ["merge", "--no-ff", "--no-edit", to]);
@@ -196,7 +208,7 @@ const startMerge = async (deps: CliDeps, cwd: string, to: string) => {
 };
 
 // A merge that stops before its commit leaves `MERGE_HEAD`; the commit runs the hooks of the repository.
-const commitMerge = async (deps: CliDeps, cwd: string) => {
+const commitMerge = async (deps: SyncDeps, cwd: string) => {
   await git(deps, cwd, ["add", "-A"]);
 
   const made = await git(deps, cwd, ["commit", "--no-edit"]);
@@ -211,12 +223,12 @@ const commitMerge = async (deps: CliDeps, cwd: string) => {
 
 // Records the start of a sync, or ends the call when the integration already holds `to`.
 const beginSync = async (
-  deps: CliDeps,
+  deps: SyncDeps,
   tx: LedgerTransaction,
   target: SyncTarget
 ) => {
   const { cwd } = target;
-  const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"], READ);
+  const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
   const base = { from: target.from, to: target.to, head };
 
   // An integration that already holds `to` needs no merge; the base still moves.
@@ -241,7 +253,7 @@ const beginSync = async (
 
 /** Brings the caller HEAD into the integration worktree, one recorded state per call, and always ends the call with a refusal: `checks-required` after a completed sync, `sync-conflict` or `recovery-blocked`. It never writes the caller. */
 export const syncCaller = async (
-  deps: CliDeps,
+  deps: SyncDeps,
   tx: LedgerTransaction,
   target: SyncTarget
 ): Promise<never> => {

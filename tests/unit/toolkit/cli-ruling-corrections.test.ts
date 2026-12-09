@@ -4,8 +4,8 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { JsonObject } from "./helpers/json.ts";
-import { optional, parseJson, withFields, text } from "./helpers/json.ts";
+import { optional, parseJson, text, withFields } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import {
   sessionFixture,
   useMemoryAtomicWrite as mockAtomicWrite,

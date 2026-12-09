@@ -1,9 +1,10 @@
-import type { JsonObject } from "../../lib/integrity.ts";
+import type { JsonObject } from "../../lib/json.ts";
 import type { Cost } from "../../lib/pricing.ts";
 import type {
   DispatchRole,
   LaunchRecord,
 } from "../../lib/usage/dispatch-role.ts";
+import { MAX_RESPONSE_AGENTS } from "../../lib/usage/rows.ts";
 import type {
   CopilotActor,
   CopilotEvidence,
@@ -15,9 +16,9 @@ import type {
   UsageSource,
 } from "../../lib/usage/rows.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
-import type { RecoverySelection } from "../review-state.ts";
 import type { FailureClass } from "../types.ts";
 import type {
+  RecoverySelection,
   ReviewKind,
   RoundCausePrimary,
   STEP_BACK_OUTCOMES,
@@ -84,6 +85,43 @@ export interface PhaseFacts {
   userMs?: number;
 }
 
+/** Diagnostic id grammar: the capture and diagnostics modules mint these ids, and the sanitizer accepts exactly these shapes. */
+export const SUBJECT_ID = /^[a-f0-9]{16}$/u;
+export const REVIEW_KEY = /^review-[a-f0-9]{16}$/u;
+export const DELEGATE_AGENT = /^delegate-(?:child-)?[a-f0-9]{16}$/u;
+export const DELEGATE_CHILD_PREFIX = "delegate-child-";
+
+/** The phase key of a review subject. */
+export const reviewKey = (subject: string) => `review-${subject}`;
+
+/** The agent id of a delegate (or its child subagent) from a 16-hex identity hash. */
+export const delegateAgentId = (child: boolean, hash: string) =>
+  `${child ? DELEGATE_CHILD_PREFIX : "delegate-"}${hash}`;
+
+/** Whether a value is a Copilot actor alias (`actor-<n>`, numbered up to `MAX_RESPONSE_AGENTS`). */
+export const isActorAgent = (value: string) => {
+  const serial = /^actor-(?<n>[1-9]\d*)$/u.exec(value)?.groups?.["n"];
+
+  return serial !== undefined && Number(serial) <= MAX_RESPONSE_AGENTS;
+};
+
+/** Event state vocabularies: the event types derive from them and the sanitizer accepts exactly them. */
+export const ROUTING_STATES = [
+  "next-model",
+  "next-mode",
+  "reserve",
+  "stop",
+] as const;
+
+export const NATIVE_STATES = [
+  "pending",
+  "completed",
+  "invalid",
+  "failed",
+] as const;
+
+export const SLOT_STATES = ["done", "native", "failed"] as const;
+
 /** One launch attempt (`phase` is a phase key; `outcome` is `ok` or a failure class). */
 export type DiagnosticEvent = {
   subject: string;
@@ -98,17 +136,17 @@ export type DiagnosticEvent = {
   | {
       kind: "routing";
       cls?: FailureClass;
-      state: "next-model" | "next-mode" | "reserve" | "stop";
+      state: (typeof ROUTING_STATES)[number];
     }
   | {
       kind: "native";
-      state: "pending" | "completed" | "invalid" | "failed";
+      state: (typeof NATIVE_STATES)[number];
       replay?: boolean;
     }
   | {
       kind: "slot";
       cls?: FailureClass;
-      state: "done" | "native" | "failed";
+      state: (typeof SLOT_STATES)[number];
       replay?: boolean;
     }
 );
@@ -172,9 +210,9 @@ export interface InvocationFacts {
   nudge?: true;
   wrapUp?: true;
   routingOutcome?: string;
-  slotState?: "done" | "native" | "failed";
+  slotState?: (typeof SLOT_STATES)[number];
   validationOutcome?: string;
-  nativeState?: "pending" | "completed" | "invalid" | "failed";
+  nativeState?: (typeof NATIVE_STATES)[number];
   subject?: string;
   attempt?: number;
   targetSlot?: string;
@@ -251,8 +289,8 @@ export interface SlotYieldFacts {
   /** Findings whose origin is `fix-induced`; present only when nonzero. */
   fixInduced?: number;
 }
-/** Adds one responder's yield to another's; absent tokens stay absent. */
 
+/** Adds one responder's yield to another's; absent tokens stay absent. */
 export const addYield = (current: SlotYieldFacts, row: SlotYieldFacts) => {
   for (const severity of ["MUST", "SHOULD", "CONSIDER"] as const) {
     current.raised[severity] += row.raised[severity];
@@ -514,18 +552,41 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan-field-notes","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
   ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
-  ...files("scripts/lib", ["canonical-markdown","cli","config","fs-ext","integrity","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-store","session-paths","session"], ".ts"),
+  ...files("scripts/lib", ["canonical-markdown","config","fs-ext","hash","integrity","json","level","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-record","quota-store","session-paths","session","settle-bounded"], ".ts"),
   ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
   "scripts/package.json",
-  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","probe","process-policy","response","runner","session-usage","types"], ".ts"),
+  ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","os-path","probe","process-policy","response","runner","sensitive-paths","session-usage","types"], ".ts"),
   ...files("scripts/policy", ["cascade","quota","roster"], ".ts"),
-  ...files("scripts/toolkit", ["artifacts","brief","caller-sync","check","cli","confirmations","contracts","controller-capture","coverage","delegate","deliver","diagnostics-capture","diagnostics","dispatch-rules","doctor","evidence","fanout","findings","fix-review-lite","git","hints","input","integrate","integration-state","integration","land","ledger","lint","lock","narrow","output","plan-view","prompts","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-round","review-state","review-storage","review","session-commands","status","template-blocks","types","verifier-lanes","walkthrough","writers"], ".ts"),
-  ...files("scripts/toolkit/domain", ["blocker","citations","context","criterion-id","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-render","diagnostics-types","diagnostics","document-lint","fix-review-lite","markdown-structure","plan-graph","plan-lint","plan-parse","plan","prompt","report","sanitize","severity","spec","stable-value","types"], ".ts"),
+  ...files("scripts/toolkit", ["artifacts","brief-orchestrator","brief-shared","brief-utility","brief-verifier","brief","caller-sync","check","claim-table","cleanup-checkpoint","cli","confirmations","contained-path","contracts","controller-capture","coverage","delegate","deliver","delivery-gates","diagnostics-capture","diagnostics","dispatch-rules","doctor","evidence","fanout","findings","fix-review-lite","git","handler","hints","host-config","increments","input","integrate","integration-state","integration","land","ledger-command","ledger","lint-command","lint","lock","narrow","node-deps","output","plan-view","prompts","proof-view","records","red","report","review-capture","review-checkout","review-findings","review-fix","review-identity","review-notices","review-packet","review-round","review-state","review","session-commands","status","template-blocks","types","verification-record","verifier-lanes","walkthrough","worktree-cleanup","writers"], ".ts"),
+  ...files("scripts/toolkit/domain", ["blocker","citations","context","defined","design","diagnostics-gates","diagnostics-heuristics","diagnostics-json","diagnostics-model","diagnostics-render","diagnostics-types","document-lint","fix-review-lite","ids","markdown-structure","plan-draft","plan-graph","plan-lint","plan-parse","plan-schema","plan-views","plan","prompt","relative-path","report","sanitize","severity","spec","stable-value","types"], ".ts"),
   ...files("scripts/toolkit/fanout", ["native","state","voice","wave"], ".ts"),
   // END GENERATED: diagnostic components
 ]);
 
 export const DASH = "—";
+
+/** `1h 4m 12s` | `45s` | `<1s`; unavailable renders `—`. */
+export const formatDuration = (ms: number | undefined) => {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return DASH;
+  }
+
+  if (ms < 1000) {
+    return "<1s";
+  }
+
+  const s = Math.floor(ms / 1000);
+
+  const h = Math.floor(s / 3600);
+
+  const m = Math.floor((s % 3600) / 60);
+
+  if (h > 0) {
+    return `${h}h ${m}m ${s % 60}s`;
+  }
+
+  return m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
+};
 
 /** Marks a visible cell with no meaning, unlike `DASH`, which marks a value that was not measured. */
 export const NA = "n/a";

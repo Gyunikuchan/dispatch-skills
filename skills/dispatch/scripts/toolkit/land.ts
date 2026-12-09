@@ -1,14 +1,13 @@
-import { isRecord } from "../lib/config.ts";
+import { isRecord } from "../lib/json.ts";
 import { checkRun } from "./check.ts";
-import type { HandlerContext } from "./cli.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { cleanupBinding, skipsCheckEvidence } from "./evidence.ts";
 import { gitPaths } from "./git.ts";
+import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, strings, textValue } from "./narrow.ts";
-import { stepPrefix, summaryWithItems, ToolError } from "./output.ts";
-import type { HandlerResult } from "./output.ts";
+import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { checks, loadPlan, taskCriteria } from "./plan-view.ts";
 import { launchRedGaps } from "./red.ts";
 import { completion, launches, launchBase, submit } from "./writers.ts";
@@ -20,7 +19,7 @@ const checkRows = (value: unknown) => {
 };
 
 /** Composes a non-ok primitive result: reason first, then counts, then the paths to read; the full value stays in the result file. A multi-task call also names the failing task or each failing criterion's owner. */
-export const landFailure = (
+const landFailure = (
   step: "integrate" | "check",
   outcome: HandlerResult,
   named: { task?: string; owners?: ReadonlyMap<string, string> } = {}
@@ -82,23 +81,7 @@ const runInStep = async <T>(
   try {
     return await run();
   } catch (error) {
-    const fault =
-      error instanceof ToolError
-        ? error
-        : new ToolError(
-            2,
-            "fault",
-            error instanceof Error ? error.message : String(error)
-          );
-
-    let { message } = fault;
-
-    if (task !== undefined) {
-      message =
-        message === fault.reason ? `task ${task}` : `${message}; task ${task}`;
-    }
-
-    throw new ToolError(fault.exit, fault.reason, message, step);
+    throw inStep(error, step, task === undefined ? undefined : `task ${task}`);
   }
 };
 
@@ -182,7 +165,7 @@ const landTask = async (
   const launch = present(latest(fold), "the submitted launch");
   const ended = completion(fold, launch);
 
-  if (ended?.data["phase"] === "abandoned") {
+  if (ended?.data.phase === "abandoned") {
     const candidate = textValue(
       present(launch.finished, "the finished launch").data["candidate"]
     );
@@ -280,7 +263,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
   }
 
   const ids = taskList(ctx);
-  const plan = loadPlan(ctx.session, ctx.manifest);
+  const plan = loadPlan(foldLedger(ctx.session), ctx.manifest);
 
   // An unknown task refuses here, before any step runs.
   for (const id of ids) {

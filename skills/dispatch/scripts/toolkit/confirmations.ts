@@ -1,55 +1,45 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { sha256 } from "../lib/integrity.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/hash.ts";
+import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
+import {
+  INTEGRATION_REVIEW,
+  reviewId,
+  reviewKindOf,
+  reviewSubjectPrefix,
+} from "./domain/ids.ts";
 import { parseReport } from "./domain/report.ts";
 import {
-  currentRating,
   effectiveSeverity,
-  severityOf,
+  findingRulings,
+  isDecisiveRuling,
+  isSeverity,
+  refutedRating,
 } from "./domain/severity.ts";
-import type { Finding, RosterSlot } from "./domain/types.ts";
-import type { SlotOutcome } from "./fanout.ts";
-import type { FindingsValue } from "./findings.ts";
+import { slotFile } from "./fanout/state.ts";
 import { integrationRecord, openingBases } from "./integration-state.ts";
-import type { Fold } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import type { LedgerRecord } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import {
   canonical,
-  INTEGRATION_REVIEW,
+  listRounds,
+  readStored,
   reviewDirectory,
   reviewRoundFile,
   reviewFindingsFile,
   reviewGenerationDirectory,
-  reviewSlotFile,
-  reviewRoundEntries,
 } from "./review-state.ts";
-import type { ReviewTarget } from "./review-state.ts";
-
-export interface RejectionRequest {
-  requestId: string;
-  review: string;
-  finding: string;
-  rulingSeq: number;
-  claim: Finding;
-  rating?: ReturnType<typeof refutedRating>;
-  rationale: string;
-  target: ReviewTarget;
-  spec: { path: string; hash: string };
-  sourceSlots: string[];
-}
-
-export type RejectionReply = RejectionRequest & {
-  sourceSlot: string;
-  responder?: Extract<SlotOutcome, { state: "done" }>["responder"];
-  decision: "agree" | "disagree";
-  replyRationale: string;
-};
+import type {
+  FindingsValue,
+  RejectionReply,
+  RejectionRequest,
+  Round,
+} from "./review-state.ts";
 
 export interface RejectionState {
   request: RejectionRequest;
@@ -60,17 +50,19 @@ export interface RejectionState {
 
 export interface ConfirmationRound {
   review: string;
-  metadata: {
-    round: number;
-    cap?: number;
-    generation: number;
-    startSeq: number;
-    target: ReviewTarget;
-    spec: { path: string; hash: string };
-    artifactPath?: string;
-    roster: RosterSlot[];
-    requests?: readonly RejectionRequest[];
-  };
+  metadata: Pick<
+    Round,
+    | "round"
+    | "generation"
+    | "startSeq"
+    | "target"
+    | "spec"
+    | "artifactPath"
+    | "roster"
+    | "requests"
+    | "confirmationOnly"
+  > &
+    Partial<Pick<Round, "cap">>;
   findings: FindingsValue;
 }
 
@@ -90,20 +82,6 @@ const identity = (
     ])
   );
 
-/** The rating the rulings changed, with its severity; undefined when none differs from the finding's own. */
-export const refutedRating = (
-  finding: Finding,
-  rulings: readonly LedgerRecord[]
-) => {
-  const { impact, trigger } = currentRating(finding, rulings);
-
-  return impact !== undefined &&
-    trigger !== undefined &&
-    (impact !== finding.impact || trigger !== finding.trigger)
-    ? { impact, trigger, severity: severityOf(impact, trigger) }
-    : undefined;
-};
-
 export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
 ) => ({ ...request, requestId: identity(request) });
@@ -119,20 +97,13 @@ export const rejectionState = (
 
   for (const round of rounds) {
     for (const finding of round.findings.findings) {
-      const history = rulings.filter(
-        (row) =>
-          row.kind === "ruling" &&
-          row.data["subject"] === `review:${round.review}:${finding.id}`
-      );
+      const history = findingRulings(rulings, round.review, finding.id);
 
       if (effectiveSeverity(finding, history) !== "MUST") {
         continue;
       }
 
-      const ruling = history.findLast(
-        (row) =>
-          row.data["ruling"] === "accepted" || row.data["ruling"] === "rejected"
-      );
+      const ruling = history.findLast((row) => isDecisiveRuling(row.data));
 
       if (ruling?.data["ruling"] !== "rejected") {
         continue;
@@ -343,26 +314,6 @@ export const rejectionState = (
   return states;
 };
 
-export const reviewId = (
-  kind: string,
-  artifact: string,
-  gitSeries?: string
-) => {
-  let slug = (
-    kind === "code" ? artifact : path.basename(artifact, ".md")
-  ).replaceAll(/[^A-Za-z0-9_.-]/gu, "-");
-
-  if (gitSeries !== undefined) {
-    slug += `-${sha256(artifact + gitSeries)}`;
-  }
-
-  if (!slug || slug === "." || slug === "..") {
-    throw new ToolError(1, "invalid-input", "Invalid review target");
-  }
-
-  return `${kind}-${slug}`;
-};
-
 type Selection = ReadonlyMap<
   string,
   (metadata: ConfirmationRound["metadata"]) => boolean
@@ -382,12 +333,10 @@ const isRoundMetadata = (
   Boolean(value["spec"]["path"]) &&
   Boolean(value["target"]);
 
-const SEVERITIES = new Set<unknown>(["MUST", "SHOULD", "CONSIDER"]);
-
 const isConfirmableFinding = (value: unknown) =>
   isRecord(value) &&
   typeof value["id"] === "string" &&
-  SEVERITIES.has(value["severity"]) &&
+  isSeverity(value["severity"]) &&
   Array.isArray(value["sources"]) &&
   value["sources"].every((source) => typeof source === "string");
 
@@ -406,7 +355,7 @@ const isReplyBacked = (
   try {
     const saved: unknown = JSON.parse(
       fs.readFileSync(
-        reviewSlotFile(
+        slotFile(
           reviewGenerationDirectory(dir, metadata.generation),
           reply.sourceSlot
         ),
@@ -427,16 +376,8 @@ const isReplyBacked = (
       request.sourceSlots.includes(reply.sourceSlot) ? [request.requestId] : []
     );
 
-    let reportKind: "code" | "design" | "plan" = "plan";
-
-    if (review.startsWith("code-")) {
-      reportKind = "code";
-    } else if (review.startsWith("design-")) {
-      reportKind = "design";
-    }
-
     const parsed = parseReport({
-      kind: reportKind,
+      kind: reviewKindOf(review) ?? "plan",
       source: reply.sourceSlot,
       text: textValue(saved["text"]),
       expectedRequestIds,
@@ -505,6 +446,12 @@ export const applicableReviewIds = (manifest: Manifest, fold: Fold) => {
   return selected;
 };
 
+/** One review's round predicate under the bound artifacts; without a bind or an entry for the review every round applies. */
+export const roundApplies = (session: string, fold: Fold, review: string) =>
+  (fold.records.some((record) => record.kind === "bind")
+    ? applicableReviewIds(readManifest(session), fold).get(review)
+    : undefined) ?? (() => true);
+
 export const loadRejections = (
   session: string,
   fold: Fold,
@@ -521,7 +468,9 @@ export const loadRejections = (
       !fold.records.some(
         (row) =>
           row.kind === "ruling" &&
-          textValue(row.data["subject"]).startsWith(`review:${review}:`) &&
+          textValue(row.data["subject"]).startsWith(
+            reviewSubjectPrefix(review)
+          ) &&
           row.data["ruling"] === "rejected"
       )
     ) {
@@ -530,28 +479,20 @@ export const loadRejections = (
 
     const directory = reviewDirectory(session, review);
 
-    if (!fs.existsSync(directory)) {
-      continue;
-    }
-
-    for (const { name } of reviewRoundEntries(fs.readdirSync(directory))) {
+    for (const { name } of listRounds(directory)) {
       const dir = path.join(directory, name);
+      const round = readStored(reviewRoundFile(dir));
 
-      if (
-        !fs.existsSync(reviewRoundFile(dir)) &&
-        fs.readdirSync(dir).length === 0
-      ) {
+      if (round.state === "missing" && fs.readdirSync(dir).length === 0) {
         continue;
       }
 
       try {
-        const metadata: unknown = JSON.parse(
-          fs.readFileSync(reviewRoundFile(dir), "utf-8")
-        );
-
-        if (!isRoundMetadata(metadata)) {
+        if (round.state !== "ok" || !isRoundMetadata(round.value)) {
           throw new Error("Invalid round");
         }
+
+        const metadata = round.value;
 
         if (!applies(metadata)) {
           continue;
@@ -561,17 +502,17 @@ export const loadRejections = (
           throw new Error("Invalid round");
         }
 
-        if (!fs.existsSync(reviewFindingsFile(dir))) {
+        const stored = readStored(reviewFindingsFile(dir));
+
+        if (stored.state === "missing") {
           continue;
         }
 
-        const findings: unknown = JSON.parse(
-          fs.readFileSync(reviewFindingsFile(dir), "utf-8")
-        );
-
-        if (!isSavedFindings(findings)) {
+        if (stored.state !== "ok" || !isSavedFindings(stored.value)) {
           throw new Error("Invalid findings");
         }
+
+        const findings = stored.value;
 
         findings.confirmations = (
           Array.isArray(findings.confirmations) ? findings.confirmations : []
@@ -590,14 +531,21 @@ export const loadRejections = (
   return rejectionState(rounds, fold.records, fold.records);
 };
 
+/** The MUST rejection states of every review that the bound artifacts select. */
+export const boundRejections = (
+  scope: { session: string; manifest: Manifest },
+  fold: Fold
+) =>
+  loadRejections(
+    scope.session,
+    fold,
+    applicableReviewIds(scope.manifest, fold)
+  );
+
 /** One warning per unconfirmed MUST rejection, named by state, matching the report and deliver refusals; an unreadable state warns with its reason because a warning never refuses. */
 export const pendingRejectionWarnings = (session: string, fold: Fold) => {
   try {
-    return loadRejections(
-      session,
-      fold,
-      applicableReviewIds(readManifest(session), fold)
-    )
+    return boundRejections({ session, manifest: readManifest(session) }, fold)
       .filter(({ state }) => state !== "confirmed")
       .map(
         ({ request, state }) =>
@@ -608,8 +556,6 @@ export const pendingRejectionWarnings = (session: string, fold: Fold) => {
           }`
       );
   } catch (error) {
-    return [
-      `rejection state unreadable: ${error instanceof Error ? error.message : String(error)}`,
-    ];
+    return [`rejection state unreadable: ${errorMessage(error)}`];
   }
 };

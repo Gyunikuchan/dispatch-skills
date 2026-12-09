@@ -1,3 +1,4 @@
+import { isQuotaGeneration, isQuotaObservation } from "../lib/quota-record.ts";
 import type {
   DeadCliRecord,
   EmptyOutputRecord,
@@ -7,41 +8,6 @@ import type {
 } from "../toolkit/types.ts";
 
 export const H = 3_600_000;
-
-/** A stored row before validation. Policy imports no runtime module, so it owns this guard. */
-interface StoredRow {
-  [field: string]: StoredValue | undefined;
-}
-
-type StoredValue = string | number | boolean | null | StoredValue[] | StoredRow;
-
-const isRecord = (value: unknown): value is StoredRow =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const matchesKey = (value: unknown, key: QuotaKey) =>
-  isRecord(value) &&
-  value["platform"] === key.platform &&
-  value["model"] === key.model &&
-  value["mode"] === key.mode;
-
-const bounded = (value: unknown, limit: number) => {
-  try {
-    return new TextEncoder().encode(JSON.stringify(value)).length <= limit;
-  } catch {
-    return false;
-  }
-};
-
-const generationRecord = (
-  value: unknown,
-  key: QuotaKey
-): value is QuotaGeneration =>
-  isRecord(value) &&
-  bounded(value, 8192) &&
-  value["schemaVersion"] === 2 &&
-  matchesKey(value["key"], key) &&
-  typeof value["generation"] === "string" &&
-  /^[a-f0-9-]{36}$/u.test(value["generation"]);
 
 /** Missing or unverifiable evidence leaves the configured cascade eligible. */
 export const quotaSnapshot = (
@@ -55,7 +21,7 @@ export const quotaSnapshot = (
   decidedAt: now,
   decisions: keys.map((key) => {
     const marker = generations.find((value): value is QuotaGeneration =>
-      generationRecord(value, key)
+      isQuotaGeneration(value, key)
     );
 
     const base = {
@@ -69,27 +35,11 @@ export const quotaSnapshot = (
       return base;
     }
 
-    const matches = observations.filter((value): value is QuotaObservation => {
-      if (!isRecord(value) || !generationRecord(value, key)) {
-        return false;
-      }
-
-      const row: StoredRow = value;
-      const { observedAt } = row;
-
-      return (
-        bounded(row, 4096) &&
-        row["generation"] === marker.generation &&
-        typeof observedAt === "number" &&
-        Number.isSafeInteger(observedAt) &&
-        observedAt >= 0 &&
-        Number.isSafeInteger(observedAt + H) &&
-        observedAt <= now &&
-        Number.isSafeInteger(row["bucket"]) &&
-        row["bucket"] === Math.floor(observedAt / H) &&
-        now - observedAt < H
-      );
-    });
+    const matches = observations.filter(
+      (value): value is QuotaObservation =>
+        isQuotaObservation(value, key, marker.generation, H, now) &&
+        now - value.observedAt < H
+    );
 
     let observation: QuotaObservation | undefined;
 

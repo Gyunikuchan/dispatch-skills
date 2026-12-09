@@ -8,40 +8,39 @@ import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.
 import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostResponseAggregate } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import {
+  normalizeUsage,
+  retroObservations,
+  sanitizeFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
+import { serializeDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-json.ts";
+import { efficiencyOf } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
 import {
   costPerAcceptedText,
   countText,
   ratioText,
   toolCellOf,
   yieldCostText,
+  renderDiagnostics,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   DelegateResponseFacts,
   ReportModel,
+  Finding,
+  InvocationFacts,
+  RunFacts,
+  Usage,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   CATEGORIES,
   COMPONENTS,
   DIAGNOSTIC_LIMITS,
-  efficiencyOf,
   formatDuration,
-  heuristics,
-  normalizeUsage,
-  renderDiagnostics,
-  retroObservations,
-  sanitizeFacts,
-  serializeDiagnostics,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
-import type {
-  Finding,
-  InvocationFacts,
-  RunFacts,
-  Usage,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
-import { defined } from "../../../helpers/guards.ts";
-import { jsonObject, narrow } from "../helpers/json.ts";
-import type { JsonObject } from "../helpers/json.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { defined, jsonObject, narrow } from "../../../helpers/guards.ts";
+import type { JsonObject } from "../../../helpers/guards.ts";
 
 // SECTION: Diagnostics reports
 
@@ -682,7 +681,7 @@ test("H8 emits one finding per refusal class and names its refusal as the fix lo
   assert.equal(found.length, 3, "two absent-message classes stay separate");
 
   const ledger = found.filter(
-    (item) => item.component === "scripts/toolkit/ledger.ts"
+    (item) => item.component === "scripts/toolkit/ledger-command.ts"
   );
 
   assert.deepEqual(ledger.map((item) => item.evidence).toSorted(), [
@@ -3394,9 +3393,6 @@ test("delegate-and-child turns reconcile Summary, Role, and Stage without cost d
   );
 });
 
-// NOTE: The Summary now prints the capture span and toolkit time, and the subagent coverage reason on every run with subagents is gone; the legend marker, Terms block, and cache-read share column add bytes, the widened `partial` Terms clause adds 114 bytes, so the multi-round report measures 11089 bytes. The Dispatch role column, the no-label line, the three new Terms lines and the list-cap marker add 528 bytes, so it measures 11617 bytes and the baseline is that size plus 1.
-// NOTE: The Source line of each finding (cited agent, review and attempt rows, `omitted` counts, the `not recorded` retro marker), the appendix `Attempt id` column, the turn-count finding texts and the new Terms lines add 810 bytes over 11617, so the multi-round report measures 12427 bytes and the baseline is that size plus 1.
-// NOTE: The turn-count finding texts left the report and H8 evidence gained its quoted refusal messages; this fixture raises no turn-count or refusal finding, so it still measures 12427 bytes.
 const BASELINE_MULTI_ROUND_BYTES = 12_428;
 
 test("multi-round report stays within its byte ceiling", () => {
@@ -5845,6 +5841,20 @@ test("diagnostics json: a full report serialises schema version 1 with the liste
     Object.keys(json).toSorted(),
     [...JSON_SECTIONS, "schemaVersion", "truncated"].toSorted()
   );
+  // The serializer spreads the model, so the model's key order is the JSON byte order.
+  assert.deepEqual(Object.keys(json), [
+    "schemaVersion",
+    "truncated",
+    "summary",
+    "reviewHealth",
+    "roles",
+    "stages",
+    "costDrivers",
+    "agents",
+    "findings",
+    "invocations",
+    "omitted",
+  ]);
   assert.equal(text.includes("### Spend & Turns by Role"), true);
 });
 

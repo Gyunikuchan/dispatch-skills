@@ -5,9 +5,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
@@ -16,16 +16,16 @@ import {
   submit,
 } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isNumber,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  numeric,
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import {
   DELIVER,
   planSource,
@@ -35,39 +35,39 @@ import {
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-const createdGuard = objectWith({ path: isString, launch: maybe(isNumber) });
+const createdGuard = withFields({ path: text, launch: optional(numeric) });
 
-const reviewGuard = objectWith({
-  pending: arrayOf(objectWith({ promptPath: isString, replyPath: isString })),
+const reviewGuard = withFields({
+  pending: listOf(withFields({ promptPath: text, replyPath: text })),
 });
 
-const deliverGuard = objectWith({
-  committed: isBoolean,
-  commit: maybe(isString),
-  source: maybe(isString),
-  from: maybe(isString),
-  ref: maybe(isString),
-  noop: maybe(isBoolean),
-  paths: maybe(arrayOf(isString)),
+const deliverGuard = withFields({
+  committed: flag,
+  commit: optional(text),
+  source: optional(text),
+  from: optional(text),
+  ref: optional(text),
+  noop: optional(flag),
+  paths: optional(listOf(text)),
 });
 
-const cleanupGuard = objectWith({
-  removed: arrayOf(isString),
-  kept: arrayOf(
-    objectWith({
-      path: isString,
-      reason: isString,
-      code: maybe(isString),
-      message: maybe(isString),
-      recoveryPath: maybe(isString),
-      paths: maybe(arrayOf(isString)),
+const cleanupGuard = withFields({
+  removed: listOf(text),
+  kept: listOf(
+    withFields({
+      path: text,
+      reason: text,
+      code: optional(text),
+      message: optional(text),
+      recoveryPath: optional(text),
+      paths: optional(listOf(text)),
     })
   ),
 });
 
 const rows = (r: Repo, phase: string) =>
   foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data["phase"] === phase
+    (record) => record.kind === "integrate" && record.data.phase === phase
   );
 
 const ref = "refs/dispatch/test/delivered-source";
@@ -114,7 +114,7 @@ const useSkill = (r: Repo, diagnostics: boolean) => {
 const assertNoDiagnosticsRules = (result: Awaited<ReturnType<Repo["run"]>>) => {
   assert.equal(result.exit, 0, JSON.stringify(result.output));
   assert.ok(
-    !("diagnosticsRules" in narrow(result.value, objectWith({}))),
+    !("diagnosticsRules" in narrow(result.value, withFields({}))),
     JSON.stringify(result.value)
   );
   assert.doesNotMatch(result.output.summary, /diagnosticsRules/u);
@@ -623,7 +623,7 @@ describe("toolkit delivery and cleanup", () => {
 
       assert.equal(secondReview.exit, 0);
 
-      await appendRecord(
+      await appendRecords(
         r.session,
         {
           kind: "ruling",
@@ -655,7 +655,7 @@ describe("toolkit delivery and cleanup", () => {
 
       const id = "rejection:code-integration:R1-F001";
 
-      await appendRecord(
+      await appendRecords(
         r.session,
         {
           kind: "escalation",
@@ -671,7 +671,7 @@ describe("toolkit delivery and cleanup", () => {
       assert.equal(reblocked.output.reason, "review-confirmation-required");
       assert.deepEqual(caller(r), before);
 
-      await appendRecord(
+      await appendRecords(
         r.session,
         {
           kind: "escalation",
@@ -1207,7 +1207,12 @@ describe("toolkit delivery and cleanup", () => {
 
   it(
     "cleanup continues after an owned removal fault and retains recovery refs",
-    { skip: process.platform !== "win32" },
+    {
+      skip:
+        process.platform === "win32"
+          ? false
+          : "a held cwd blocks directory removal only on Windows",
+    },
     async () => {
       const { r, writer } = await prepared();
 
@@ -1523,7 +1528,12 @@ describe("toolkit delivery and cleanup", () => {
 
   it(
     "keeps a preserved non-integrated writer registered across a lock and retries after release",
-    { skip: process.platform !== "win32" },
+    {
+      skip:
+        process.platform === "win32"
+          ? false
+          : "a held cwd blocks directory removal only on Windows",
+    },
     async () => {
       const r = await toolkitRepo();
 
@@ -1733,7 +1743,7 @@ describe("toolkit delivery and cleanup", () => {
           row.reason,
           failure === "head" ? "head-check-failed" : "preservation-check-failed"
         );
-        assert.equal(row.code, "GIT_EXIT_2");
+        assert.equal(row.code, "GIT_EXIT_1");
 
         const message = defined(row.message, "message");
 
@@ -1762,6 +1772,81 @@ describe("toolkit delivery and cleanup", () => {
         r.cleanup();
       }
     });
+  });
+
+  it("deregisters a missing integration whose only candidate was abandoned and keeps that candidate", async () => {
+    const r = await toolkitRepo();
+
+    try {
+      await r.level();
+
+      const made = await r.run(["worktree", "create", "T1"]);
+
+      const writer = path.join(
+        r.session,
+        narrow(made.value, createdGuard).path
+      );
+
+      fs.writeFileSync(path.join(writer, "src/file.ts"), "dropped\n");
+
+      // The submit step alone leaves a candidate for abort to reject.
+      const submitted = await r.run(
+        ["worktree", "land", "T1"],
+        undefined,
+        true,
+        undefined,
+        { handler: submit }
+      );
+
+      assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
+
+      const candidate = r.git(["rev-parse", candidateRef("test", "T1", 1)]);
+
+      const aborted = await r.run([
+        "worktree",
+        "abort",
+        "T1",
+        "--reason",
+        "drop the task",
+      ]);
+
+      assert.equal(aborted.exit, 0, JSON.stringify(aborted.output));
+
+      const checked = await r.run(["check", "run"]);
+
+      assert.equal(checked.exit, 0, JSON.stringify(checked.output));
+      r.git(["commit", "--allow-empty", "-m", "internal empty"], r.integration);
+
+      const delivered = await r.run(DELIVER);
+
+      assert.equal(delivered.exit, 0, JSON.stringify(delivered.output));
+
+      const integrationRelative = path
+        .relative(r.session, r.integration)
+        .replaceAll("\\", "/");
+
+      fs.rmSync(r.integration, { recursive: true, force: true });
+
+      const cleaned = await r.run(["worktree", "cleanup"]);
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(!registered(r, r.integration));
+      assert.ok(
+        !narrow(cleaned.value, cleanupGuard).kept.some(
+          (row) => row.path === integrationRelative
+        )
+      );
+      assert.equal(
+        r.git(["rev-parse", candidateRef("test", "T1", 1)]),
+        candidate
+      );
+      assert.equal(
+        r.git(["rev-parse", abandonedRef("test", "T1", 1)]),
+        candidate
+      );
+    } finally {
+      r.cleanup();
+    }
   });
 
   it("continues cleanup when the missing integration branch probe throws", async () => {
@@ -1843,7 +1928,12 @@ describe("toolkit delivery and cleanup", () => {
 
   it(
     "reports and recovers a stranded cleanup preflight path",
-    { skip: process.platform !== "win32" },
+    {
+      skip:
+        process.platform === "win32"
+          ? false
+          : "the cleanup preflight move probe runs only on Windows",
+    },
     async (t) => {
       const r = await toolkitRepo();
 
@@ -2435,7 +2525,7 @@ const coverageRound = (r: Repo, input: RoundInput) => {
   const records = foldLedger(r.session);
 
   const opener = defined(
-    records.records.find((record) => record.data["phase"] === "opened"),
+    records.records.find((record) => record.data.phase === "opened"),
     "opened"
   );
 
@@ -2531,7 +2621,7 @@ const coverageRound = (r: Repo, input: RoundInput) => {
 const userCoverage = async (r: Repo, summary: string, quote: string) => {
   const seq = foldLedger(r.session).lastSeq;
 
-  return await appendRecord(
+  return await appendRecords(
     r.session,
     {
       kind: "escalation",
@@ -2722,7 +2812,7 @@ describe("deliver coverage gate", () => {
         failed: [slotA],
       });
 
-      await appendRecord(
+      await appendRecords(
         r.session,
         {
           kind: "integrate",
@@ -2785,7 +2875,7 @@ const verificationDriver = (r: Repo) => {
     n += 1;
 
     if (outcome === "no-op") {
-      return await appendRecord(
+      return await appendRecords(
         r.session,
         {
           kind: "integrate",
@@ -2836,7 +2926,7 @@ const verificationDriver = (r: Repo) => {
       })
     );
 
-    return await appendRecord(
+    return await appendRecords(
       r.session,
       {
         kind: "integrate",
@@ -2864,7 +2954,7 @@ const verificationDriver = (r: Repo) => {
 
     n += 1;
 
-    return await appendRecord(
+    return await appendRecords(
       r.session,
       {
         kind: "ruling",
@@ -2987,11 +3077,11 @@ it("integration-target proof: a no-op record or a cross-target ruling does not r
 });
 
 // SECTION: late fixes
-const lateFixGuard = objectWith({
-  lateFixes: objectWith({
-    afterProof: nullable(isNumber),
-    unaddressed: isNumber,
-    fixes: arrayOf(objectWith({ commit: isString, state: isString })),
+const lateFixGuard = withFields({
+  lateFixes: withFields({
+    afterProof: nullable(numeric),
+    unaddressed: numeric,
+    fixes: listOf(withFields({ commit: text, state: text })),
   }),
 });
 
@@ -3138,7 +3228,7 @@ it("an open verification-recheck blocks delivery until a verification record clo
     const { proof, refuse, deliver } = verificationDriver(r);
 
     await proof(1, "proved", []);
-    await appendRecord(
+    await appendRecords(
       r.session,
       {
         kind: "integrate",
@@ -3177,7 +3267,7 @@ const riskPlan = (risk: string) =>
   );
 
 const focusRecord = async (r: Repo, key: string, count: number) =>
-  await appendRecord(
+  await appendRecords(
     r.session,
     {
       kind: "focus",

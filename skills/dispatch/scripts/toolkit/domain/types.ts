@@ -1,6 +1,6 @@
 // Concrete payload shapes produced by toolkit domain modules and policy.
 
-import type { FindingId, SlotId } from "../types.ts";
+import type { INTEGRATION_REVIEW, REVIEW_KINDS } from "./ids.ts";
 
 // SECTION: Findings
 
@@ -10,7 +10,7 @@ export type Impact = "critical" | "blocks" | "degrades" | "minor";
 
 export type Trigger = "realistic" | "contrived";
 
-export type ReviewKind = "code" | "plan" | "design";
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
 
 type FindingScope = "in" | "adjacent";
 
@@ -18,7 +18,7 @@ export type FindingOrigin = "original" | "fix-induced" | "unknown";
 
 /** Spec §7.7; `dupOf` names the first finding a duplicate repeats. */
 export interface Finding {
-  id: FindingId;
+  id: string;
   severity: Severity;
   /** Reviewer rating; absent on findings stored before the two-dimension format. */
   impact?: Impact;
@@ -27,9 +27,9 @@ export interface Finding {
   locus: string;
   defect: string;
   proposedFix: string;
-  sources: readonly SlotId[];
+  sources: readonly string[];
   scope: FindingScope;
-  dupOf?: FindingId;
+  dupOf?: string;
   /** Sanitized reviewer tag kept when the category is `uncategorized`. */
   originalTag?: string;
   /** Whether an earlier fix caused the defect; absent on findings stored before origin existed. */
@@ -86,7 +86,7 @@ export interface StepBack {
 
 // SECTION: Lint
 
-export type { LintDefect, LintDefectCode } from "./document-lint.ts";
+export type { LintDefect } from "./document-lint.ts";
 
 // SECTION: Plan
 
@@ -171,6 +171,8 @@ export interface ParsedPlan {
   changes: readonly PlanChange[];
   verification: {
     automated: readonly string[];
+    /** The source line of each `automated` entry, in the same order. */
+    automatedLines: readonly number[];
     none: string | null;
     manual: readonly string[];
   };
@@ -210,7 +212,7 @@ export interface ParsedDesign {
 // SECTION: Roster
 
 export interface RosterSlot {
-  slot: SlotId;
+  slot: string;
   platform: string;
   index: number;
   model?: string | readonly string[];
@@ -218,4 +220,14 @@ export interface RosterSlot {
   sandbox?: boolean;
   native: boolean;
   reserve: boolean;
+}
+
+// SECTION: Review recovery
+
+/** The integration review round and generation a resume route selected for one target. */
+export interface RecoverySelection {
+  review: typeof INTEGRATION_REVIEW;
+  targetHash: string;
+  round: number;
+  generation: number;
 }

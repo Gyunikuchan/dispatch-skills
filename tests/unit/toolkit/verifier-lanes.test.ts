@@ -3,13 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import { storedTable } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecord,
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { storedTable } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   laneFocus,
   laneWarnings,
@@ -289,7 +288,7 @@ const withLaneCycle = async (
     put(f, "verification/1/report.txt", "# Report");
     put(f, "verification/2/report.txt", "# Report");
     put(f, "verification/1/claims.json", { rows: CLAIM_IDS.map(observed) });
-    await appendRecord(
+    await appendRecords(
       f.session,
       record(1, ["verification/1/claims.json"]),
       f.deps
@@ -377,7 +376,7 @@ describe("verifier lanes: continuation merge in the claim table", () => {
       put(f, "verification/2/lane-2/claims.json", { rows: [observed("A1")] });
 
       await assert.rejects(
-        appendRecord(
+        appendRecords(
           f.session,
           record(2, [
             "verification/2/lane-1/claims.json",

@@ -1,4 +1,4 @@
-import { sha256 } from "../integrity.ts";
+import { sha256 } from "../hash.ts";
 
 // SECTION: Launch roles
 

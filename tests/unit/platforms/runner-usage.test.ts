@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { readOpencodeMessages } from "../../../skills/dispatch/scripts/lib/opencode-db.ts";
+import { agyUsage } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import type {
   HostUsageFs,
   DiagnosticUsage,
@@ -18,297 +18,25 @@ import {
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
-  Launch,
-  OsEnv,
   ProcessResult,
   PlatformSpec,
   PlatformUsageContext,
   RunOutcome,
   Invocation,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import {
-  normalizeUsage,
-  renderDiagnostics,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { defined } from "../../helpers/guards.ts";
-
-const defaultFiles = () => ({
-  "/r/p.md": "Review it",
-});
-
-const EMPTY_FILES: Record<string, string | Buffer> = {};
-const EMPTY_USAGE_FS: Partial<HostUsageFs> = {};
-
-function memUsageFs(
-  files: Record<string, string | Buffer> = EMPTY_FILES,
-  extra: Partial<HostUsageFs> = EMPTY_USAGE_FS
-): HostUsageFs {
-  const find = (file: string) => {
-    const norm = file.replaceAll("\\", "/");
-    const val = files[norm] ?? files[file];
-
-    // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-    return val === undefined
-      ? undefined
-      : typeof val === "string"
-        ? Buffer.from(val, "utf-8")
-        : val;
-  };
-
-  return {
-    list: (dir) => {
-      const prefix = `${dir.replaceAll("\\", "/").replace(/\/$/u, "")}/`;
-      const names = new Set<string>();
-
-      for (const rawKey of Object.keys(files)) {
-        const k = rawKey.replaceAll("\\", "/");
-
-        if (k.startsWith(prefix)) {
-          const rest = k.slice(prefix.length);
-          // eslint-disable-next-line eslint/prefer-destructuring -- intentional test pattern.
-          const seg = rest.split("/")[0];
-
-          if (seg !== undefined && seg !== null && seg !== "") {
-            names.add(seg);
-          }
-        }
-      }
-
-      return [...names];
-    },
-    stat: (file) => {
-      const buf = find(file);
-
-      return buf ? { size: buf.length, mtimeMs: 0 } : null;
-    },
-    read: (file, maxBytes) => {
-      const buf = find(file);
-
-      if (!buf) {
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      }
-
-      return buf.subarray(0, maxBytes);
-    },
-    decompress: null,
-    ...extra,
-  };
-}
-
-const posix: OsEnv = {
-  os: "linux",
-  arch: "x64",
-  wsl: false,
-  bubblewrap: true,
-  argvLimit: 100_000,
-  home: "/h",
-  path: [],
-  pathExt: [],
-};
-
-const req: DelegateRequest = {
-  promptPath: "/r/p.md",
-  model: null,
-  effort: null,
-  sandbox: false,
-  schemaPath: null,
-  resume: null,
-  cwd: "/repo",
-  timeoutMs: 5000,
-  outputCapBytes: 100,
-  attachments: [],
-  logPath: "/r/log",
-  briefPath: "/r/brief.md",
-};
-
-const ok = (over: Partial<ProcessResult> = {}) => ({
-  exit: 0,
-  signal: null,
-  stdout: '{"result":"R"}',
-  stdoutPath: "/r/log",
-  stderrTail: "",
-  durationMs: 1,
-  timedOut: false,
-  truncated: false,
-  ...over,
-});
-
-const memFs = (
-  files: Record<string, string>,
-  links: Record<string, string> = {}
-) => {
-  const map = new Map(Object.entries(files));
-
-  return {
-    files: map,
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    readText: (f: string) => map.get(f) ?? "",
-    writeText: (f: string, t: string) => {
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-      map.set(f, t);
-    },
-    // eslint-disable-next-line typescript/no-unsafe-return, typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    realpath: (f: string) => links[f] ?? (map.has(f) ? f : null),
-    readdir: () => [],
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    size: (f: string) =>
-      map.has(f) ? Buffer.byteLength(map.get(f) ?? "") : null,
-    readPrefix: (f: string, n: number) =>
-      // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-      Buffer.from(map.get(f) ?? "")
-        // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-        .subarray(0, n)
-        .toString("utf-8"),
-  };
-};
-
-/** Placeholder until the fake process registers its real callback. */
-const noop = () => {};
-
-/** Manual clock: timers fire only when the test advances time. */
-const manualClock = () => {
-  let now = 0;
-
-  const timers: { at: number; ms: number; fn: () => void; live: boolean }[] =
-    [];
-
-  return {
-    now: () => now,
-    every: (ms: number, fn: () => void) => {
-      const t = { at: now + ms, ms, fn, live: true };
-      timers.push(t);
-
-      return () => {
-        t.live = false;
-      };
-    },
-    advance(ms: number) {
-      now += ms;
-
-      // SAFETY: snapshot because t.fn() may mutate timers while iterating.
-      // eslint-disable-next-line unicorn/no-useless-spread
-      for (const t of [...timers]) {
-        while (t.live && t.at <= now) {
-          t.at += t.ms;
-          t.fn();
-        }
-      }
-    },
-  };
-};
-
-const harness = (
-  osEnv: OsEnv,
-  files: Record<string, string> = defaultFiles()
-) => {
-  const launches: Launch[] = [];
-  const signals: string[] = [];
-  const clock = manualClock();
-  let finish: (r: ProcessResult) => void = noop;
-  let activity: () => void = noop;
-  let line: (value: string, fragment?: boolean) => void = noop;
-  const fs = memFs(files);
-
-  const ports: RunnerPorts = {
-    process: {
-      start: (launch, io) => {
-        launches.push(launch);
-
-        if (io.onActivity) {
-          activity = io.onActivity;
-        }
-
-        if (io.onLine) {
-          line = io.onLine;
-        }
-
-        if (launch.argv[0] === "taskkill") {
-          return { pid: 99, done: Promise.resolve(ok()) };
-        }
-
-        return {
-          pid: 50,
-          // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
-          done: new Promise<ProcessResult>((resolve) => {
-            finish = resolve;
-          }),
-        };
-      },
-      signal: (pid, sig) => {
-        signals.push(`${pid}:${sig}`);
-      },
-    },
-    clock,
-    fs,
-    usageFs: memUsageFs({}),
-    osEnv,
-    binary: "claude",
-    nonce: () => "N0NCE",
-    env: {
-      PATH: "/bin",
-      HOME: "/h",
-      ANTHROPIC_API_KEY: "sk-1",
-      GITHUB_TOKEN: "ghp",
-      AWS_SECRET_ACCESS_KEY: "x",
-      HTTPS_PROXY: "http://p",
-    },
-  };
-
-  return {
-    ports,
-    launches,
-    signals,
-    clock,
-    fs,
-    finish: (r: ProcessResult) => {
-      finish(r);
-    },
-    activity: () => {
-      activity();
-    },
-    line: (value: string, fragment?: boolean) => {
-      activity();
-      line(value, fragment);
-    },
-  };
-};
-
-const flush = async () => {
-  // eslint-disable-next-line typescript/avoid-new -- intentional test pattern.
-  await new Promise<void>((resolve) => {
-    setImmediate(resolve);
-  });
-};
-
-const { silentUntilExit: _silent, ...nudgeBase } = claude;
-
-const makeNudgeSpec = (sessionId: string | null) => ({
-  ...nudgeBase,
-  id: "codex" as const,
-  attemptSession: () => sessionId,
-  parse: (out: ProcessResult) =>
-    out.stdout.includes("FINAL")
-      ? {
-          status: "ok" as const,
-          text: "FINAL",
-          sessionId: "sess1",
-          resume: null,
-        }
-      : {
-          status: "fail" as const,
-          cls: "empty-output" as const,
-          detail: "empty",
-        },
-  // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-  argv: (r: any) => ({
-    // eslint-disable-next-line typescript/strict-boolean-expressions, typescript/no-unsafe-member-access -- test predicate intentionally checks fixture value truthiness.
-    argv: ["bin", r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-    stdin: null,
-    env: {},
-    // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-    cwd: r.cwd,
-  }),
-});
+import {
+  flush,
+  harness,
+  makeNudgeSpec,
+  memUsageFs,
+  ok,
+  posix,
+  req,
+} from "./helpers/runner-harness.ts";
 
 const opencodeText = (text: string) =>
   JSON.stringify({ type: "text", sessionID: "ses", part: { text } });
@@ -329,8 +57,6 @@ const claudeEntry = (
       usage: { input_tokens: input, output_tokens: output },
     },
   });
-
-// T2 wrap-up RED: deadline notice, stop/resume, budget, fallback.
 
 test("resumed launch usage follows proven per-launch semantics", async () => {
   {
@@ -442,7 +168,6 @@ test("OpenCode invocation rows attribute measured or launch model, effort, and w
   assert.equal(done.invocations[0]?.effort, "max");
   assert.equal(context?.launchStartMs, 0);
   assert.equal(context?.launchEndMs, 25);
-  assert.equal(context?.readOpencodeMessages, readOpencodeMessages);
   {
     // launch model and effort are kept when usage reports none
     const fallback = harness(posix);
@@ -494,7 +219,6 @@ test("OpenCode resumed launch receives its own launch window", async () => {
             status: "ok" as const,
             text: "FINAL",
             sessionId: "sess1",
-            resume: null,
           }
         : {
             status: "fail" as const,
@@ -544,7 +268,6 @@ const windows = async (firstMs: number, pauseMs: number) => {
             status: "ok" as const,
             text: "FINAL",
             sessionId: "sess1",
-            resume: null,
           }
         : {
             status: "fail" as const,
@@ -1815,8 +1538,8 @@ test("session window: agy stdout usage shares per-launch ReadBudget with session
       usageBudget = context?.transcripts?.budget;
       initialRemaining = usageBudget?.remaining ?? 0;
 
-      return defined(agy.usage)(raw, {
-        ...defined(context),
+      return agyUsage(raw, {
+        ...(context?.transcripts && { budget: context.transcripts.budget }),
         readSqliteGenMetadata: () => {
           sqliteCalls += 1;
 
@@ -1863,8 +1586,8 @@ test("session window: agy stdout usage shares per-launch ReadBudget with session
         context.transcripts.budget.remaining = 0;
       }
 
-      return defined(agy.usage)(raw, {
-        ...defined(context),
+      return agyUsage(raw, {
+        ...(context?.transcripts && { budget: context.transcripts.budget }),
         readSqliteGenMetadata: () => {
           sqliteCallsSpent += 1;
 
@@ -2121,7 +1844,6 @@ const OK_OUTCOME: RunOutcome = {
   status: "ok",
   text: "FINAL",
   sessionId: INTERRUPTED_SESSION,
-  resume: null,
 };
 
 interface ContinueOptions {
@@ -2663,50 +2385,14 @@ const agyTranscriptLine = ({ stepIndex, ms, input, output }: AgyStep) =>
     output_tokens: output,
   });
 
-const protoVarint = (value: number) => {
-  const bytes: number[] = [];
-  let rest = value;
-
-  while (rest >= 128) {
-    bytes.push((rest % 128) + 128);
-    rest = Math.floor(rest / 128);
-  }
-
-  bytes.push(rest);
-
-  return Buffer.from(bytes);
-};
-
-const protoVarintField = (field: number, value: number) =>
-  Buffer.concat([protoVarint(field * 8), protoVarint(value)]);
-
-const protoBytesField = (field: number, body: Buffer) =>
-  Buffer.concat([protoVarint(field * 8 + 2), protoVarint(body.length), body]);
-
-const protoStringField = (field: number, text: string) =>
-  protoBytesField(field, Buffer.from(text, "utf-8"));
-
 // One gen-metadata message per step: token counts, a model slug and the step index before the step.
-const agyGenMetadata = ({ stepIndex, input, output }: AgyStep) => {
-  const counts = Buffer.concat([
-    protoVarintField(2, input),
-    protoVarintField(3, output),
-  ]);
-
-  const lastStepIndex = Buffer.concat([
-    protoStringField(1, "last_step_index"),
-    protoStringField(2, String(stepIndex - 1)),
-  ]);
-
-  return protoBytesField(
-    1,
-    Buffer.concat([
-      protoBytesField(4, counts),
-      protoStringField(19, "gemini-3.8-flash-n"),
-      protoBytesField(20, lastStepIndex),
-    ])
-  );
-};
+const agyGenMetadata = ({ stepIndex, input, output }: AgyStep) =>
+  buildGenMetadataBlob({
+    input,
+    output,
+    modelSlug: "gemini-3.8-flash-n",
+    lastStepIndex: stepIndex - 1,
+  });
 
 // The database holds one blob for each step the transcript holds.
 const agyGenBlobs = (transcript: string | undefined) => {

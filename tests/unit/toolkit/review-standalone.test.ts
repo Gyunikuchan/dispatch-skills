@@ -6,21 +6,21 @@ import { test } from "node:test";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
+import {
+  anything,
+  defined,
+  listOf,
+  narrow,
+  readJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
   designSource,
   fixture,
 } from "../../helpers/review-fixture.ts";
-import {
-  anything,
-  listOf,
-  narrow,
-  readJson,
-  withFields,
-  text,
-} from "./helpers/json.ts";
 import { useMemoryAtomicWrite } from "./helpers/session.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
@@ -465,7 +465,7 @@ test("standalone Git reviews survive invalid or missing bound plans", async () =
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
       Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       });
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
@@ -578,7 +578,7 @@ test("design-stage review binds its spec and preserves an in-place revision with
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
       Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       });
     const callResult9 = await f.call("design", design);

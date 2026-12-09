@@ -1,7 +1,16 @@
 import type { Cost } from "../../lib/pricing.ts";
+import { stateRel } from "../../lib/session-paths.ts";
+import { STAGE_ORDER } from "../../lib/usage/rows.ts";
+import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import { measured, uncached } from "./diagnostics-gates.ts";
-import { CATEGORIES, DASH } from "./diagnostics-types.ts";
+import {
+  CATEGORIES,
+  DASH,
+  formatDuration,
+  REVIEW_KEY,
+  ROUTING_STATES,
+} from "./diagnostics-types.ts";
 import type {
   Category,
   CountValue,
@@ -23,14 +32,9 @@ const DIAGNOSTIC_THRESHOLDS = {
   minCacheTokens: 100_000,
 } as const;
 
-export const NON_REVIEW_STAGES = new Set([
-  "spec",
-  "design",
-  "plan",
-  "implementation",
-  "verification",
-  "delegate",
-]);
+export const NON_REVIEW_STAGES = new Set<string>(
+  STAGE_ORDER.filter((stage) => !stage.endsWith(" review"))
+);
 
 const cacheReadMetrics = (
   items: readonly { input: number; cacheRead?: number }[]
@@ -57,7 +61,7 @@ export const bySeverity = <T extends { category: Category }>(
     (a, b) => RANK.indexOf(a.category) - RANK.indexOf(b.category)
   );
 
-/** Row ids a finding cites; `selectFindings` adds the run to each. */
+/** Row ids a finding cites; `heuristics` adds the run to each. */
 interface DraftSources {
   reviews?: readonly string[];
   attempts?: readonly string[];
@@ -101,7 +105,7 @@ export const plural = (n: number, word: string) =>
 
 /** The full review subject key (`review-<16 hex>`) of a phase key, or `undefined` when the key is not one. */
 export const reviewSubjectKey = (key: string | undefined) =>
-  key !== undefined && /^review-[a-f0-9]{16}$/u.test(key) ? key : undefined;
+  key !== undefined && REVIEW_KEY.test(key) ? key : undefined;
 
 export const phaseName = (run: RunFacts, key: string | undefined) => {
   const name = run.phases.find((p) => p.key === key)?.name ?? DASH;
@@ -172,7 +176,7 @@ const FAILURE_FIXES: FailureFixes = {
   ],
   timeout: [
     "references/platforms.md",
-    "Inspect the slot log nudge rows: if the stall persisted through three resumes, check platform health and model load before re-running.",
+    `Inspect the slot log nudge rows: if the stall persisted through ${MAX_RESUMES} resumes, check platform health and model load before re-running.`,
   ],
   blocked: [
     "references/platforms.md",
@@ -194,34 +198,36 @@ const DEFAULT_FIX = [
   "Inspect the slot log for the delegate's last output and consider replacing the model or platform.",
 ] as const;
 
-// The domain layer cannot import cli.ts, so this table mirrors its handler map.
+// The domain layer cannot import contracts.ts; scripts/maintain.ts generates this map from the module exporting each handler.
 const TOOL_MODULES: ToolModules = {
+  // BEGIN GENERATED: tool modules
   "delegate run": "delegate",
   "review run": "review",
-  "diagnostics render": "diagnostics",
-  "brief render": "brief",
-  "brief explorer": "brief",
-  "brief test-cleanup": "brief",
-  "brief orchestrator": "brief",
-  "brief verifier": "brief",
-  "brief fix-review-lite": "fix-review-lite",
-  "check run": "check",
-  "doctor run": "doctor",
-  "status show": "status",
-  "lint run": "lint",
   "report render": "report",
   "report complete": "report",
-  "ledger append": "ledger",
-  "ledger query": "ledger",
+  "brief render": "brief",
+  "brief explorer": "brief-utility",
+  "brief fix-review-lite": "fix-review-lite",
+  "brief orchestrator": "brief-orchestrator",
+  "brief test-cleanup": "brief-utility",
   "worktree continue": "integrate",
   "worktree commit": "integrate",
   "worktree abort": "integrate",
   "worktree deliver": "deliver",
   "worktree close": "deliver",
-  "worktree cleanup": "deliver",
-  "worktree create": "writers",
+  "worktree cleanup": "worktree-cleanup",
+  "worktree create": "brief",
   "worktree land": "land",
   "worktree abandon": "writers",
+  "check run": "check",
+  "brief verifier": "brief-verifier",
+  "ledger append": "ledger-command",
+  "ledger query": "ledger-command",
+  "doctor run": "doctor",
+  "status show": "status",
+  "lint run": "lint-command",
+  "diagnostics render": "diagnostics",
+  // END GENERATED: tool modules
 };
 
 // A single failure absorbed by a retry or reserve is designed behavior; only repeated failures waste work.
@@ -291,7 +297,9 @@ const quotaRecoveries = (items: readonly InvocationFacts[], run: RunFacts) => {
     run.invocations.map((item, index) => [item, index] as const)
   );
 
-  const routed = new Set(["next-model", "next-mode", "reserve"]);
+  const routed = new Set<string>(
+    ROUTING_STATES.filter((state) => state !== "stop")
+  );
 
   return items.filter((failedItem) => {
     if (
@@ -341,8 +349,7 @@ const quotaRecoveries = (items: readonly InvocationFacts[], run: RunFacts) => {
 const h1Failures = (
   run: RunFacts,
   cli: readonly InvocationFacts[],
-  add: AddFinding,
-  formatDuration: (ms: number | undefined) => string
+  add: AddFinding
 ) => {
   const cliIndex = new Map(cli.map((row, index) => [row, index] as const));
 
@@ -679,8 +686,7 @@ const h9Relaunches = (run: RunFacts, add: AddFinding) => {
     component: "scripts/toolkit/brief.ts",
     evidence: `${plural(relaunches, "writer relaunch")}; rework evidence, cause unavailable.`,
     impact: "Additional launches repeat context and may repeat verification.",
-    proposedFix:
-      "Read the writer launch reports at `.state/briefs/<task>-<launch>.report.md` for the relaunch cause.",
+    proposedFix: `Read the writer launch reports at \`${stateRel("briefs", "<task>-<launch>.report.md")}\` for the relaunch cause.`,
     sources: { recordKind: "writer launches" },
   });
 };
@@ -707,9 +713,8 @@ const listedSources = (
 };
 
 /** Deterministic findings (H1–H5, H8–H10) for one run, in severity order; `runNumber` qualifies each cited row. `costOf` gives an invocation's cost when every unit of it is priced. */
-export const selectFindings = (
+export const heuristics = (
   run: RunFacts,
-  formatDuration: (ms: number | undefined) => string,
   runNumber = 1,
   costOf?: InvocationCost
 ): Finding[] => {
@@ -727,7 +732,7 @@ export const selectFindings = (
   const cli = run.invocations.filter((i) => i.surface === "cli" && i.launched);
   const metered = run.invocations.filter(isMetered);
 
-  h1Failures(run, cli, add, formatDuration);
+  h1Failures(run, cli, add);
   h2Reviews(run, add);
   h3Rejections(run, add);
   h4PlatformCache(run, metered, add, costOf);

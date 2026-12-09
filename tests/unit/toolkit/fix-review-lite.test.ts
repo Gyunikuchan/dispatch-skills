@@ -5,32 +5,28 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { owedLiteRound } from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
 import {
-  inputDiff,
-  owedLiteRound,
-} from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
-import {
-  appendRecord,
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { clipBytes } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { defined } from "../../helpers/guards.ts";
+import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import {
+  defined,
+  jsonObject,
+  listOf,
+  narrow,
+  readJson,
+  text as textCheck,
+} from "../../helpers/guards.ts";
+import type { JsonValue } from "../../helpers/guards.ts";
 import {
   designSource,
   fixture,
   planSource,
   report as findingsReport,
 } from "../../helpers/review-fixture.ts";
-import {
-  jsonObject,
-  listOf,
-  narrow,
-  parseJson,
-  readJson,
-  text as textCheck,
-} from "./helpers/json.ts";
-import type { JsonValue } from "./helpers/json.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -667,6 +663,27 @@ test("fix-review-lite spec states the reviewed text or its unavailability", asyn
       assert.ok(
         !text.includes(path.join(f.directory, "round-1", "spec.snapshot.md"))
       );
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // fix-review-lite spec: a snapshot that exists but cannot be read fails instead of reading as unavailable
+  {
+    const f = await fixture();
+
+    try {
+      await reviewed(f);
+      fs.appendFileSync(f.spec, "\n### REQ-2 — Added later\n");
+      const snapshot = path.join(f.directory, "round-1", "spec.snapshot.md");
+      fs.rmSync(snapshot, { force: true });
+      fs.mkdirSync(snapshot);
+      put(f, "skills/writer.ts");
+      gitStub(f, ["skills/writer.ts"]);
+      const { exit, text } = await brief(f);
+      assert.notEqual(exit, 0);
+      assert.equal(text, "");
+      assert.match(f.lines.join("\n"), /EISDIR/u);
     } finally {
       f.cleanup();
     }
@@ -1511,46 +1528,14 @@ const findingReply = (defect: string) =>
     ],
   });
 
-// Rewrites the newest stored ruling's fix as an earlier version stored it; undefined removes the field.
-const storeRulingFix = (f: Fixture, fix: string | undefined) => {
-  const ledger = path.join(f.session, "ledger.jsonl");
-
-  const rows = fs
-    .readFileSync(ledger, "utf-8")
-    .trimEnd()
-    .split("\n")
-    .map((row) => parseJson(row, jsonObject));
-
-  const ruling = defined(rows.findLast((row) => row["kind"] === "ruling"));
-  const data = narrow(ruling["data"], jsonObject);
-
-  const next =
-    fix === undefined
-      ? Object.fromEntries(
-          Object.entries(data).filter(([key]) => key !== "fix")
-        )
-      : { ...data, fix };
-
-  rows[rows.indexOf(ruling)] = { ...ruling, data: next };
-  fs.writeFileSync(
-    ledger,
-    `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`
-  );
-};
-
 // One plan review whose single finding has `defect`; its accepted ruling stores `fix`, then the plan gains a fix.
-const acceptedFinding = async (
-  f: Fixture,
-  defect: string,
-  fix: string | undefined
-) => {
+const acceptedFinding = async (f: Fixture, defect: string, fix: string) => {
   // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
   f.deps.delegate = () =>
     Promise.resolve({
       outcome: {
         status: "ok",
         text: findingReply(defect),
-        resume: null,
         sessionId: null,
       },
       invocations: [],
@@ -1561,10 +1546,9 @@ const acceptedFinding = async (
   await f.add("ruling", {
     subject: "review:plan-work.plan:R1-F001",
     ruling: "accepted",
-    fix: "proposed",
+    fix,
     rationale: "Applied",
   });
-  storeRulingFix(f, fix);
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   put(f, "skills/writer.ts");
   gitStub(f, ["skills/writer.ts"]);
@@ -1624,41 +1608,6 @@ test("fix choice: a proposed choice renders its line and no defect line", async 
     f.cleanup();
   }
 });
-
-test("fix choice: a ruling without fix renders the earlier entry bytes and no fix-choice line", async () => {
-  const f = await fixture();
-
-  try {
-    await acceptedFinding(f, "Writes are lost", undefined);
-    const { exit, text } = await brief(f);
-
-    assert.equal(exit, 0);
-    const { lines, question } = questionLines(text);
-    assert.equal(lines[question], PRIOR_FINDING_LINE);
-    assert.ok(!(lines[question + 1] ?? "").startsWith("  - "));
-    assert.ok(!text.includes("Fix choice:"));
-  } finally {
-    f.cleanup();
-  }
-});
-
-for (const fix of ["", "   "]) {
-  test(`fix choice: a blank fix ${JSON.stringify(fix)} renders the earlier entry bytes and no fix-choice line`, async () => {
-    const f = await fixture();
-
-    try {
-      await acceptedFinding(f, "Writes are lost", fix);
-      const { exit, text } = await brief(f);
-
-      assert.equal(exit, 0);
-      const { lines, question } = questionLines(text);
-      assert.equal(lines[question], PRIOR_FINDING_LINE);
-      assert.ok(!text.includes("Fix choice:"));
-    } finally {
-      f.cleanup();
-    }
-  });
-}
 
 test("fix choice: a choice over 400 bytes clips to 400 bytes and the finding line keeps its defect", async () => {
   const f = await fixture();
@@ -1770,10 +1719,9 @@ test("fix choice: the choice line follows the alternate lines and the whole defe
     await f.add("ruling", {
       subject: "review:plan-work.plan:R1-F001",
       ruling: "accepted",
-      fix: "proposed",
+      fix: "alternative: atomic rename covers both writers",
       rationale: "Applied",
     });
-    storeRulingFix(f, "alternative: atomic rename covers both writers");
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     put(f, "skills/writer.ts");
     gitStub(f, ["skills/writer.ts"]);
@@ -1899,7 +1847,6 @@ test("fix-review-lite verification: an accepted MUST renders, launches the utili
         outcome: {
           status: "ok",
           text: findingsReport("§ Work", "Writes are lost", "MUST"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1919,7 +1866,7 @@ test("fix-review-lite verification: an accepted MUST renders, launches the utili
     renders.push(await brief(f));
     const { noteKey } = defined(renders[1]?.value);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -1973,7 +1920,7 @@ test("fix-review-lite advisory notes: the ordinal skips past existing keys, igno
 
     for (const suffix of ["1", "3", "x", "0"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -1989,7 +1936,7 @@ test("fix-review-lite advisory notes: the ordinal skips past existing keys, igno
     assert.equal(exit, 0);
     assert.equal(defined(value)["noteKey"], `${prefix}4`);
 
-    const appendRecordResult = await appendRecord(
+    const appendRecordResult = await appendRecords(
       f.session,
       {
         kind: "note",
@@ -2017,7 +1964,7 @@ test("fix-review-lite advisory notes: the ordinal passes nine, so notes 1 to 10 
 
     for (let ordinal = 1; ordinal <= 10; ordinal += 1) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -2228,7 +2175,7 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 const owedNow = (f: Fixture) => owedLiteRound(f.session, foldLedger(f.session));
 
 const liteNote = async (f: Fixture, review: string, round: number, n = 1) => {
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "note",

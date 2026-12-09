@@ -1,3 +1,5 @@
+import { fenceOpener } from "../../lib/canonical-markdown.ts";
+
 export interface StructuralLine {
   line: number;
   text: string;
@@ -5,10 +7,27 @@ export interface StructuralLine {
   fenced: boolean;
 }
 
-export const FENCE = /^ {0,3}(?<cap1>`{3,}|~{3,})/u;
+/** A fence opener indented up to 3 spaces (CommonMark): its char, run length and info string; null when not one. */
+export const openingFence = (line: string) =>
+  // NOTE: the canonical info pattern stops at a stray CR, U+2028 or U+2029, so cut the line there first.
+  fenceOpener(
+    line.replace(/^ {0,3}/u, "").replace(/[\r\u2028\u2029][^]*$/u, "")
+  );
+
+/** A closer is bare (no info string), the opener's char, and at least the opener's length (CommonMark). */
+export const closesFence = (
+  line: string,
+  opener: { readonly char: string; readonly len: number }
+) => {
+  const run = /^ {0,3}(?<cap1>`{3,}|~{3,})\s*$/u.exec(line)?.[1];
+
+  return (
+    run !== undefined && run.startsWith(opener.char) && run.length >= opener.len
+  );
+};
 
 // NOTE: `<!--` inside a closed inline code span is literal (CommonMark); unmatched backticks stay literal too.
-export const commentOpenOutsideCode = (original: string, from: number) => {
+const commentOpenOutsideCode = (original: string, from: number) => {
   const run = /`+/gu;
   let cursor = from;
 
@@ -43,63 +62,66 @@ export const commentOpenOutsideCode = (original: string, from: number) => {
   }
 };
 
+/** `line` with HTML comments removed, and whether a comment is still open at its end. */
+export const stripComments = (line: string, inComment: boolean) => {
+  let text = "";
+  let cursor = 0;
+  let open = inComment;
+
+  while (cursor < line.length) {
+    if (open) {
+      const close = line.indexOf("-->", cursor);
+
+      if (close === -1) {
+        break;
+      }
+
+      open = false;
+      cursor = close + 3;
+      continue;
+    }
+
+    const start = commentOpenOutsideCode(line, cursor);
+
+    if (start === -1) {
+      text += line.slice(cursor);
+      break;
+    }
+
+    text += line.slice(cursor, start);
+    open = true;
+    cursor = start + 4;
+  }
+
+  return { text, inComment: open };
+};
+
 /** Lines with blockquotes, HTML comments, and fenced content blanked; loci are 1-based source lines. */
 export const structuralLines = (source: string) => {
-  let fence: string | null = null;
+  let fence: ReturnType<typeof openingFence> = null;
   let inComment = false;
 
   return source.split(/\r?\n/u).map((original, index) => {
     const line = index + 1;
-    // Fence state freezes inside an open HTML comment, so a commented-out example cannot swallow later sections.
-    const marker = inComment ? undefined : FENCE.exec(original)?.[1];
 
-    if (marker !== undefined) {
-      if (fence === null) {
-        fence = marker;
-      }
-      // A closer is bare (no info string), same character, at least the opener's length (CommonMark).
-      else if (
-        marker.startsWith(fence.charAt(0)) &&
-        marker.length >= fence.length &&
-        /^ {0,3}(?<cap1>`+|~+)\s*$/u.test(original)
-      ) {
+    if (fence !== null) {
+      if (closesFence(original, fence)) {
         fence = null;
       }
 
       return { line, text: "", original, fenced: true };
     }
 
+    // Fence state freezes inside an open HTML comment, so a commented-out example cannot swallow later sections.
+    fence = inComment ? null : openingFence(original);
+
     if (fence !== null) {
       return { line, text: "", original, fenced: true };
     }
 
-    let text = "";
-    let cursor = 0;
+    let text: string;
 
-    while (cursor < original.length) {
-      if (inComment) {
-        const close = original.indexOf("-->", cursor);
-
-        if (close === -1) {
-          break;
-        }
-
-        inComment = false;
-        cursor = close + 3;
-        continue;
-      }
-
-      const open = commentOpenOutsideCode(original, cursor);
-
-      if (open === -1) {
-        text += original.slice(cursor);
-        break;
-      }
-
-      text += original.slice(cursor, open);
-      inComment = true;
-      cursor = open + 4;
-    }
+    ({ text, inComment } = stripComments(original, inComment));
 
     return {
       line,
@@ -109,6 +131,41 @@ export const structuralLines = (source: string) => {
     };
   });
 };
+
+/** `[start, end)` offsets of each cell of a table row; outer pipes are optional and an escaped pipe stays inside its cell. */
+export const cellSpans = (row: string) => {
+  const spans: [number, number][] = [];
+  let start = /^\s*\|?/u.exec(row)?.[0].length ?? 0;
+
+  for (let index = start; index < row.length; index += 1) {
+    if (row[index] !== "|") {
+      continue;
+    }
+
+    let slashes = 0;
+
+    for (let back = index - 1; back >= start && row[back] === "\\"; back -= 1) {
+      slashes += 1;
+    }
+
+    if (slashes % 2 === 0) {
+      spans.push([start, index]);
+      start = index + 1;
+    }
+  }
+
+  if (!spans.length || row.slice(start).trim() !== "") {
+    spans.push([start, row.length]);
+  }
+
+  return spans;
+};
+
+/** The trimmed cells of a table row, with each escaped pipe unescaped. */
+export const splitRow = (row: string) =>
+  cellSpans(row).map(([start, end]) =>
+    row.slice(start, end).trim().replaceAll("\\|", "|")
+  );
 
 export const isDetailWrapper = (text: string) =>
   /^(?:<details>|<\/details>|<summary>.*<\/summary>)$/u.test(text.trim());
@@ -151,4 +208,70 @@ export const withoutSections = (
     .filter((_line, index) => !drop.has(index))
     .join("\n")
     .replace(/\s+$/u, "\n");
+};
+
+/** GitHub-style heading anchor: lowercase, punctuation dropped, each whitespace char a hyphen. */
+export const headingSlug = (heading: string) =>
+  heading
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replaceAll(/\s/gu, "-");
+
+const headingLevel = (text: string) =>
+  /^(?<hashes>#{1,6})\s/u.exec(text)?.groups?.["hashes"]?.length;
+
+/** The heading line whose slug is `anchor` through the line before the next heading of the same or a higher level, outside fences, quotes and comments; null when absent. */
+export const sectionOf = (text: string, anchor: string, level?: number) => {
+  const lines = structuralLines(text);
+
+  const start = lines.findIndex(
+    (line) =>
+      headingSlug(line.text.replace(/^#{1,6}\s/u, "")) === anchor &&
+      headingLevel(line.text) === (level ?? headingLevel(line.text) ?? -1)
+  );
+
+  const depth = headingLevel(lines[start]?.text ?? "") ?? 0;
+
+  const end = lines.findIndex(
+    (line, index) => index > start && (headingLevel(line.text) ?? 7) <= depth
+  );
+
+  return start === -1
+    ? null
+    : lines
+        .slice(start, end === -1 ? undefined : end)
+        .map(({ original }) => original)
+        .join("\n")
+        .trimEnd();
+};
+
+/** The `##`/`###` line equal to `heading` (case-insensitive) through the next heading of the same or a higher level; null when absent. */
+export const helpSection = (lines: readonly string[], heading: string) => {
+  const key = heading.toLowerCase();
+
+  const start = lines.findIndex(
+    (line) =>
+      key !== "" && [`## ${key}`, `### ${key}`].includes(line.toLowerCase())
+  );
+
+  const first = lines[start];
+
+  if (first === undefined) {
+    return null;
+  }
+
+  const stop = first.startsWith("## ") ? /^#{1,2} /u : /^#{1,3} /u;
+
+  const end = lines.findIndex(
+    (line, index) => index > start && stop.test(line)
+  );
+
+  return {
+    heading: first.replace(/^#{2,3} /u, ""),
+    text: lines
+      .slice(start, end === -1 ? undefined : end)
+      .join("\n")
+      .trimEnd(),
+  };
 };

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { collectCopilotUsage } from "../../../../skills/dispatch/scripts/lib/usage/copilot.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { defined } from "../../../helpers/guards.ts";
-import { lines, memoryFs, query } from "./helpers/memory-fs.ts";
+import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 test("Copilot receipts preserve canonical counters and verified or unknown lineage", () => {
   const usage = {
@@ -28,7 +28,7 @@ test("Copilot receipts preserve canonical counters and verified or unknown linea
     cost: 2,
   };
 
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/host/events.jsonl": lines(
       {
         type: "subagent.started",
@@ -142,7 +142,7 @@ test("Copilot rejects corrupt receipts but retains measured partial tokens and b
 
   const result = collectCopilotUsage(
     { ...query, collectResponses: true },
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": `${lines(
         event,
         event,
@@ -181,7 +181,7 @@ const start = (actor: string, task: string, parent: string) => ({
 test("Copilot orphan, cyclic and conflicting links never become root work", () => {
   const result = collectCopilotUsage(
     query,
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
         start("a", "ta", "b"),
         start("b", "tb", "a"),
@@ -208,7 +208,7 @@ test("Copilot orphan, cyclic and conflicting links never become root work", () =
 });
 
 test("Copilot bounded storage failures avoid reads and never enumerate sessions", () => {
-  const fs = memoryFs({});
+  const fs = usageFs({});
   fs.list = () => {
     throw new Error("must not enumerate");
   };
@@ -255,7 +255,7 @@ test("Copilot live copies and root spawning tasks preserve mixed configuration",
 
   const result = collectCopilotUsage(
     query,
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
         {
           type: "subagent.started",
@@ -313,7 +313,7 @@ test("Copilot opaque nested accounting receipts preserve exact bounded dedupe id
 
   const result = collectCopilotUsage(
     query,
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
         first,
         replay,
@@ -329,7 +329,7 @@ test("Copilot opaque nested accounting receipts preserve exact bounded dedupe id
 
   const resumed = collectCopilotUsage(
     { ...query, startMs: 8000 },
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(first, replay),
     })
   );
@@ -352,7 +352,7 @@ const accounted = (
 test("Copilot conflicting sequences for one source receipt remain unmeasured", () => {
   const result = collectCopilotUsage(
     query,
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
         accounted(1, 1, "reused"),
         accounted(2, 2, "reused"),
@@ -376,7 +376,7 @@ test("Copilot conflicting sequences for one source receipt remain unmeasured", (
 test("Copilot conflicting usage IDs for one source sequence remain unmeasured", () => {
   const result = collectCopilotUsage(
     query,
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
         accounted(1, 1, "first"),
         accounted(2, 1, "second"),
@@ -403,7 +403,7 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
   const malformedString = { ...receipt(3), agentId: "bad actor" };
   const transcript = lines(root, malformedNumber, malformedString);
   const file = "/home/.copilot/session-state/host/events.jsonl";
-  const result = collectCopilotUsage(query, memoryFs({ [file]: transcript }));
+  const result = collectCopilotUsage(query, usageFs({ [file]: transcript }));
   assert.equal(result.rows.length, 3);
   assert.equal(result.rows[0]?.role, "host");
   assert.equal(result.rows[0]?.responseActor, "host");
@@ -437,7 +437,7 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
       ...query,
       env: (name) => (name === "COPILOT_AGENT_SESSION_ID" ? "host" : undefined),
     },
-    memoryFs({ [file]: transcript })
+    usageFs({ [file]: transcript })
   );
 
   const unnamedFact = facts.rows.find((row) => row.role === "subagent");
@@ -455,7 +455,7 @@ test("Copilot malformed envelope actors retain unnamed partial subagent usage", 
 test("Copilot nesting resolves registry actors rather than tool-call or chronology identities", () => {
   const result = collectCopilotUsage(
     query,
-    memoryFs({
+    usageFs({
       "/home/.copilot/session-state/host/events.jsonl": lines(
         {
           type: "subagent.started",
@@ -501,7 +501,7 @@ test("dispatch role: a subagent takes the role of the first user message of its 
     outputTokens: 2,
   };
 
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/host/events.jsonl": lines(
       {
         type: "user.message",

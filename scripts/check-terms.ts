@@ -2,6 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  closesFence,
+  openingFence,
+} from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
+import { toolingRoot } from "./cli-args.ts";
+
 interface BannedTerm {
   word: string;
   term: string;
@@ -16,11 +22,6 @@ interface ParsedGlossary {
   banned: BannedTerm[];
   meanings: GlossaryMeaning[];
   hasMeaningColumn: boolean;
-}
-
-interface Fence {
-  marker: "`" | "~";
-  length: number;
 }
 
 const ALLOWLISTED_PHRASES =
@@ -85,33 +86,6 @@ const parseGlossaryTable = (source: string): ParsedGlossary => {
   }
 
   return { banned, meanings, hasMeaningColumn };
-};
-
-const matchClosingFence = (line: string, fence: Fence) => {
-  const closing = /^ {0,3}(?<close>`{3,}|~{3,})[ \t]*$/u.exec(line)?.[1];
-
-  return (
-    closing !== undefined &&
-    closing !== "" &&
-    closing.startsWith(fence.marker) &&
-    closing.length >= fence.length
-  );
-};
-
-const matchOpeningFence = (line: string): Fence | null => {
-  const opening = /^ {0,3}(?<run>`{3,}|~{3,})(?<rest>.*)$/u.exec(line);
-  const run = opening?.[1];
-  const marker = run?.[0];
-
-  if (
-    run !== undefined &&
-    (marker === "~" ||
-      (marker === "`" && opening?.[2]?.includes("`") === false))
-  ) {
-    return { marker, length: run.length };
-  }
-
-  return null;
 };
 
 const findClosingTicks = (line: string, from: number, length: number) => {
@@ -240,21 +214,21 @@ const scanProseForTerms = (
   startLine = 1
 ) => {
   const errors: string[] = [];
-  let fence: Fence | null = null;
+  let fence: ReturnType<typeof openingFence> = null;
   let inComment = false;
 
   for (const [index, line] of text.split(/\r?\n/u).entries()) {
     // Freeze fence state inside open HTML comments so commented fences cannot invert prose scanning.
     if (!inComment) {
       if (fence !== null) {
-        if (matchClosingFence(line, fence)) {
+        if (closesFence(line, fence)) {
           fence = null;
         }
 
         continue;
       }
 
-      const opening = matchOpeningFence(line);
+      const opening = openingFence(line);
 
       if (opening !== null) {
         fence = opening;
@@ -383,22 +357,6 @@ export const checkGlossaryMeanings = (root: string) => {
   }
 
   return errors;
-};
-
-export const toolingRoot = (args: readonly string[]) => {
-  const index = args.indexOf("--root");
-
-  if (index === -1) {
-    return ".";
-  }
-
-  const value = args[index + 1];
-
-  if (value === undefined || value === "" || value.startsWith("--")) {
-    throw new Error("--root requires a directory value");
-  }
-
-  return value;
 };
 
 if (

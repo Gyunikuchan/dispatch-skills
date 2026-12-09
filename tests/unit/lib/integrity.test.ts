@@ -4,13 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { mock, test } from "node:test";
 
+import { sha256 } from "../../../skills/dispatch/scripts/lib/hash.ts";
 import {
   checkIntegrity,
   generateSkillHashes,
-  integrityDiagnostic,
   MANIFEST_NAME,
   readVersion,
-  sha256,
   skillFingerprint,
 } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 
@@ -27,30 +26,12 @@ test("hash drift is reported before dispatch", () => {
   );
   assert.deepEqual(checkIntegrity(skill), { status: "ok" });
   assert.equal(readVersion(skill), "1.2.3");
-  assert.equal(integrityDiagnostic({ status: "ok" }), null);
   fs.writeFileSync(
     path.join(skill, "scripts", "a.ts"),
     "export const x = 1;\n"
   );
   const drift = checkIntegrity(skill);
   assert.deepEqual(drift, { status: "drift", violations: ["scripts/a.ts"] });
-  const violations = "violations" in drift ? drift.violations : [];
-  assert.match(
-    integrityDiagnostic({ status: "drift", violations }) ?? "",
-    /^INTEGRITY_VIOLATION: .*scripts\/a\.ts/u
-  );
-});
-
-test("integrity diagnostics name a failed check and stay silent when clean or unmanifested", () => {
-  assert.equal(
-    integrityDiagnostic({ status: "fault", error: "EACCES: denied" }),
-    "INTEGRITY_FAULT: skill integrity check failed: EACCES: denied"
-  );
-  assert.equal(integrityDiagnostic({ status: "ok" }), null);
-  assert.equal(
-    integrityDiagnostic({ status: "missing-manifest", warning: "absent" }),
-    null
-  );
 });
 
 test("integrity accepts a skill checked out with CRLF line endings against an LF manifest", () => {

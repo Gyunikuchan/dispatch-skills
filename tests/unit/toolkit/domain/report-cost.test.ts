@@ -14,17 +14,17 @@ import type {
   CostReason,
   Pricer,
 } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
-import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import {
   DIAGNOSTIC_LIMITS,
   formatDuration,
-  renderDiagnostics,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type {
   InvocationFacts,
   RunFacts,
   Usage,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { defined } from "../../../helpers/guards.ts";
 
 // SECTION: Diagnostics reports
@@ -468,7 +468,7 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     );
   }
 
-  // phase cost adds reasoning at the output rate only when the platform reports it apart from output
+  // phase cost adds reasoning at the output rate only when the usage records it apart from output; the platform name does not decide
   {
     const usage = { input: 0, output: M, reasoning: M };
 
@@ -482,8 +482,9 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     const cost = (platform: string, extra?: Partial<Usage>) =>
       phaseCost(costRender([run(platform, extra)]), "code review")[0];
 
-    assert.equal(cost("opencode"), "~$40.00");
-    assert.equal(cost("agy"), "~$40.00");
+    assert.equal(cost("opencode", { reasoningInOutput: false }), "~$40.00");
+    assert.equal(cost("agy", { reasoningInOutput: false }), "~$40.00");
+    assert.equal(cost("opencode"), "~$20.00");
     assert.equal(cost("claude"), "~$20.00");
     assert.equal(cost("codex"), "~$20.00");
     assert.equal(cost("opencode", { reasoningInOutput: true }), "~$20.00");
@@ -510,7 +511,8 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
         },
       });
 
-    assert.match(costRender([host()]), /^- Estimated cost ~\$40\.00 /mu);
+    assert.match(costRender([host(false)]), /^- Estimated cost ~\$40\.00 /mu);
+    assert.match(costRender([host()]), /^- Estimated cost ~\$20\.00 /mu);
     assert.match(costRender([host(true)]), /^- Estimated cost ~\$20\.00 /mu);
   }
 
@@ -1015,7 +1017,12 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
         mega("gemini-4-hydrogen", "low", 0, {
           platform: "opencode",
           phase: "review",
-          usage: { input: 0, output: 100_000, reasoning: 100_000 },
+          usage: {
+            input: 0,
+            output: 100_000,
+            reasoning: 100_000,
+            reasoningInOutput: false,
+          },
         }),
         mega(lmstudio, "low", 1_000_000, {
           platform: "opencode",
@@ -1128,7 +1135,12 @@ test("apart reasoning counts once in every token total and token share", () => {
     invocations: [
       mega("mystery", "low", 100, {
         platform: "opencode",
-        usage: { input: 100, output: 20, reasoning: 30 },
+        usage: {
+          input: 100,
+          output: 20,
+          reasoning: 30,
+          reasoningInOutput: false,
+        },
       }),
       mega("lost", "low", 100, {
         platform: "claude",

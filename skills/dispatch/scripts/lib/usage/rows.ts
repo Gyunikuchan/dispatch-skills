@@ -1,4 +1,5 @@
 import type { readOpencodeMessages } from "../opencode-db.ts";
+import type { PlatformId } from "../platform-registry.ts";
 import type { DispatchRole, LaunchRecord } from "./dispatch-role.ts";
 
 export const HOST_ROLES = ["host", "subagent"] as const;
@@ -65,6 +66,20 @@ export const COUNTER_KEYS = [
   "output",
   ...OPTIONAL_COUNTER_KEYS,
 ] as const;
+
+/** Activity counters: summed only when both sides report them, and dropped from stdout usage, which holds no trusted call counts. */
+export const ACTIVITY_KEYS = ["turns", "toolCalls", "toolTurns"] as const;
+
+export type ActivityKey = (typeof ACTIVITY_KEYS)[number];
+
+/** `usage` without its activity counters; the destructure names every `ACTIVITY_KEYS` entry. */
+export const withoutActivity = <T extends Partial<Record<ActivityKey, number>>>(
+  usage: T
+) => {
+  const { turns: _t, toolCalls: _c, toolTurns: _tt, ...rest } = usage;
+
+  return rest;
+};
 
 export type Counters = { input: number; output: number } & Partial<
   Record<(typeof OPTIONAL_COUNTER_KEYS)[number], number>
@@ -269,7 +284,7 @@ export interface HostUsageQuery {
 
 export interface DelegateQuery {
   collectResponses?: true;
-  platform: "claude" | "codex" | "opencode" | "agy" | "copilot";
+  platform: PlatformId;
   sessionId: string;
   startMs: number;
   endMs: number;
@@ -302,6 +317,12 @@ export interface HostUsageResult {
 
 export interface HostUsageAdapter {
   sessionEnv: readonly string[];
+  /** The directory that holds the platform's own session store. */
+  storeRoot: (home: string, env: HostUsageQuery["env"]) => string;
+  /** Delegate reads keep the exact launch start; others floor it to the second their records carry. */
+  exactStart?: true;
+  /** A delegate read with rows keeps its usage when transcript coverage is partial. */
+  acceptPartial?: true;
   read: (
     query: HostUsageQuery,
     fs: HostUsageFs,
@@ -338,6 +359,14 @@ export interface ModelMap<V> {
 }
 
 /** A prototype-free map, so a model named like an `Object.prototype` member stays an ordinary key. */
+/** The counters of a model that owns the whole usage: input, output, and the cache reads and reasoning when reported. */
+export const soleModelUsage = (usage: Counters): DiagnosticModelUsage => ({
+  input: usage.input,
+  output: usage.output,
+  ...(usage.cacheRead !== undefined && { cacheRead: usage.cacheRead }),
+  ...(usage.reasoning !== undefined && { reasoning: usage.reasoning }),
+});
+
 export const emptyModelMap = <V>() => {
   const map: ModelMap<V> = {};
   Object.setPrototypeOf(map, null);
@@ -421,3 +450,52 @@ export const mergeCopilot: (
     },
   };
 };
+
+/** A response group's tool totals; each stays reportable only while every row in the group reports it. */
+export interface ToolTally {
+  toolCalls: number;
+  toolTurns: number;
+  allToolCalls: boolean;
+  allToolTurns: boolean;
+}
+
+export const toolTally = (): ToolTally => ({
+  toolCalls: 0,
+  toolTurns: 0,
+  allToolCalls: true,
+  allToolTurns: true,
+});
+
+/** Counts one row into a response group: one more observed row, the uncached input sum (dropped once it is not a safe integer) and the tool totals. */
+export const tallyRow = (
+  group: { observed?: number; uncachedInput?: number },
+  tally: ToolTally,
+  row: Pick<UsageRow, "input" | "toolCalls" | "toolTurns">
+) => {
+  group.observed = (group.observed ?? 0) + 1;
+  const input = (group.uncachedInput ?? Number.NaN) + row.input;
+
+  if (Number.isSafeInteger(input)) {
+    group.uncachedInput = input;
+  } else {
+    delete group.uncachedInput;
+  }
+
+  if (row.toolCalls === undefined) {
+    tally.allToolCalls = false;
+  } else {
+    tally.toolCalls += row.toolCalls;
+  }
+
+  if (row.toolTurns === undefined) {
+    tally.allToolTurns = false;
+  } else {
+    tally.toolTurns += row.toolTurns;
+  }
+};
+
+/** The tool totals that every row of the group reported. */
+export const toolTotals = (tally: ToolTally) => ({
+  ...(tally.allToolCalls && { toolCalls: tally.toolCalls }),
+  ...(tally.allToolTurns && { toolTurns: tally.toolTurns }),
+});

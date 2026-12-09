@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   criterionStatuses,
   criterionStatusCounts,
@@ -10,7 +10,7 @@ import {
   cleanupEvidence,
   matchesDeclared,
   cleanupRequiredPaths,
-  requiredLateFixPaths,
+  unaddressedRequiredFixes,
   affectedCriteria,
 } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import {
@@ -18,15 +18,17 @@ import {
   gitOk,
   gitRaw,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
+import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import type { Check } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { defined } from "../../helpers/guards.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 
 const toolFold = (data: JsonObject[]) => ({
   records: data.map((entry, index) => ({
     seq: index + 1,
     key: `ev-${index}`,
     at: "",
-    kind: "evidence",
+    kind: "evidence" as const,
     by: "tool",
     data: entry,
   })),
@@ -437,7 +439,7 @@ const rowFold = (data: JsonObject[]) => ({
     seq: i + 1,
     key: String(i),
     at: "",
-    kind: "evidence",
+    kind: "evidence" as const,
     by: "tool",
     data,
   })),
@@ -575,7 +577,7 @@ test("review evidence never qualifies on the current or cleanup tree", () => {
       seq: index + 1,
       key: String(index),
       at: "",
-      kind: "evidence",
+      kind: "evidence" as const,
       by: "tool",
       data,
     })),
@@ -639,7 +641,7 @@ const mkFold = (records: JsonObject[]) => ({
     seq: index + 1,
     key: `k-${index}`,
     at: "",
-    kind: "evidence",
+    kind: "evidence" as const,
     by: "tool",
     data,
   })),
@@ -989,38 +991,75 @@ describe("late fix required paths", () => {
     ],
   };
 
-  test("an empty commit needs no re-check", () => {
-    assert.deepEqual(requiredLateFixPaths([], plan), []);
+  const FIX = "f".repeat(40);
+
+  // One unaddressed late fix whose commit changes `files`.
+  const requiredFor = async (files: readonly string[]) => {
+    const fold = {
+      records: [
+        { phase: "opened" },
+        { phase: "verification", cycle: 1, outcome: "proved", open: [] },
+        { phase: "fix", commit: FIX, reason: "late fix" },
+      ].map((data, index) =>
+        ledgerRow({
+          seq: index + 1,
+          key: `k${index + 1}`,
+          at: "2026-11-29T00:00:00.000Z",
+          kind: "integrate",
+          by: "orchestrator",
+          data,
+        })
+      ),
+      lastSeq: 3,
+      torn: null,
+    };
+
+    const git: GitDeps = {
+      // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return; the fake answers diff-tree alone
+      run: async (argv) => {
+        assert.ok(argv.includes("diff-tree") && argv.includes(FIX));
+
+        return {
+          exit: 0,
+          stdout: files.map((file) => `${file}\0`).join(""),
+          stderr: "",
+        };
+      },
+    };
+
+    const fixes = await unaddressedRequiredFixes(git, "/repo", fold, plan);
+
+    return fixes.flatMap((fix) => fix.paths);
+  };
+
+  test("an empty commit needs no re-check", async () => {
+    assert.deepEqual(await requiredFor([]), []);
   });
 
-  test("declared code, test and pinned doc paths are required", () => {
+  test("declared code, test and pinned doc paths are required", async () => {
     assert.deepEqual(
-      requiredLateFixPaths(
-        ["src/one.ts", "tests/one.test.ts", "docs/pinned.md"],
-        plan
-      ),
+      await requiredFor(["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]),
       ["src/one.ts", "tests/one.test.ts", "docs/pinned.md"]
     );
   });
 
-  test("a declared doc that only a review criterion owns is exempt", () => {
-    assert.deepEqual(requiredLateFixPaths(["docs/manual.md"], plan), []);
+  test("a declared doc that only a review criterion owns is exempt", async () => {
+    assert.deepEqual(await requiredFor(["docs/manual.md"]), []);
   });
 
-  test("an undeclared doc is required, so behaviour-bearing markdown never slips through", () => {
+  test("an undeclared doc is required, so behaviour-bearing markdown never slips through", async () => {
     assert.deepEqual(
-      requiredLateFixPaths(
-        ["docs/manual.md", "docs/undeclared.md", "skills/new/SKILL.md"],
-        plan
-      ),
+      await requiredFor([
+        "docs/manual.md",
+        "docs/undeclared.md",
+        "skills/new/SKILL.md",
+      ]),
       ["docs/undeclared.md", "skills/new/SKILL.md"]
     );
   });
 
-  test("an undeclared code path is required once", () => {
-    assert.deepEqual(requiredLateFixPaths(["src/other.ts"], plan), [
-      "src/other.ts",
-    ]);
+  test("an undeclared code path is required once", async () => {
+    assert.deepEqual(await requiredFor(["src/other.ts"]), ["src/other.ts"]);
   });
 });
 

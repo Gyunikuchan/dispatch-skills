@@ -1,14 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { samePath } from "../lib/fs-ext.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
-import type { HandlerContext } from "./cli.ts";
-import { git, gitOk } from "./git.ts";
+import { gitOk, headBranch, listWorktrees } from "./git.ts";
+import type { HandlerContext } from "./handler.ts";
 import { integrationRecord } from "./integration-state.ts";
-import { latest } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { requireBoundPlan } from "./plan-view.ts";
 
 export const ensureIntegration = async (
   tx: LedgerTransaction,
@@ -16,10 +17,7 @@ export const ensureIntegration = async (
 ) => {
   const { session, manifest, deps } = ctx;
 
-  // oxlint-disable-next-line typescript/strict-boolean-expressions -- bound plan path is a string when present; falsy covers absent and empty identically.
-  if (!latest(tx.fold, "bind")?.data["plan"]) {
-    throw new ToolError(4, "lint-errors", "No bound plan");
-  }
+  requireBoundPlan(tx.fold);
 
   const record = integrationRecord(tx.fold);
 
@@ -44,47 +42,22 @@ export const ensureIntegration = async (
     return { path: cwd, branch, record };
   }
 
-  const caller = await git(deps, root, [
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "HEAD",
-  ]);
+  const caller = await headBranch(deps, root);
 
-  if (caller.exit !== 0) {
+  if (caller === null) {
     throw new ToolError(4, "caller-detached", "Caller HEAD is detached");
   }
 
-  const registered = await gitOk(deps, root, [
-    "worktree",
-    "list",
-    "--porcelain",
-  ]);
+  const worktrees = await listWorktrees(deps, root);
 
-  const adopted = registered
-    .split(/\r?\n\r?\n/u)
-    .some(
-      (block) =>
-        block.includes(`branch refs/heads/${branch}\n`) ||
-        block.endsWith(`branch refs/heads/${branch}`)
-    );
+  const adopted = worktrees.find(
+    (worktree) => worktree.branch === `refs/heads/${branch}`
+  );
 
   let base: string;
 
   if (adopted) {
-    const block = present(
-      registered
-        .split(/\r?\n\r?\n/u)
-        .find((b) => b.includes(`branch refs/heads/${branch}`)),
-      "the integration worktree block"
-    );
-
-    const registeredPath = present(
-      block.split(/\r?\n/u).find((l) => l.startsWith("worktree ")),
-      "the integration worktree path"
-    ).slice(9);
-
-    if (path.resolve(registeredPath) !== cwd) {
+    if (!samePath(adopted.path, cwd)) {
       throw new ToolError(
         2,
         "fault",
@@ -107,7 +80,7 @@ export const ensureIntegration = async (
       path: relative,
       branch,
       base,
-      dest: { path: root, branch: caller.stdout.trim() },
+      dest: { path: root, branch: caller },
     },
   });
 

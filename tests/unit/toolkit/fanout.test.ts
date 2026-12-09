@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
-import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   cliWaveState,
@@ -22,9 +22,9 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { defined } from "../../helpers/guards.ts";
 import {
   anything,
+  defined,
   flag,
   narrow,
   numeric,
@@ -32,7 +32,7 @@ import {
   readJson,
   text as stringField,
   withFields,
-} from "./helpers/json.ts";
+} from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const slot = (
@@ -359,7 +359,6 @@ test("fan-out launches concurrent slots in roster order and persists before hook
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -489,7 +488,7 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
       outcome:
         mode === "cli"
           ? { status: "fail", cls: "quota", detail: "quota" }
-          : { status: "ok", text: "desktop", resume: null, sessionId: null },
+          : { status: "ok", text: "desktop", sessionId: null },
       invocations: [],
     });
 
@@ -723,7 +722,6 @@ test("voice deadline: targets share the wave budget across validation retries", 
         outcome: {
           status: "ok",
           text: request.model === "bad" ? "" : "accepted",
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -783,7 +781,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
         outcome: {
           status: "ok",
           text: defined(texts[index]),
-          resume: null,
           sessionId: index === 0 ? "session-one" : null,
         },
         // A report resume launch is itself a nudge; only later stall resumes count against the runner limit.
@@ -886,7 +883,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
         outcome: {
           status: "ok",
           text: "still prose",
-          resume: null,
           sessionId: "session-one",
         },
         invocations: [],
@@ -937,7 +933,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
           outcome: {
             status: "ok",
             text: "answer",
-            resume: null,
             sessionId: "session-one",
           },
           invocations: [],
@@ -1020,7 +1015,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
                 outcome: {
                   status: "ok",
                   text: "FINAL",
-                  resume: null,
                   sessionId: null,
                 },
                 invocations,
@@ -1029,7 +1023,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
                 outcome: {
                   status: "ok",
                   text: "draft",
-                  resume: null,
                   sessionId: "first-session",
                 },
                 invocations,
@@ -1085,7 +1078,6 @@ test("no-report resume retries the session report, defers other verdicts, resets
           outcome: {
             status: "ok",
             text: "draft",
-            resume: null,
             sessionId: "session-one",
           },
           invocations: [],
@@ -1140,7 +1132,6 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
         outcome: {
           status: "ok",
           text: "reserve answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1189,7 +1180,6 @@ test("reserve deadline gives a CLI reserve its own 30 minutes after the wave dea
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1243,7 +1233,6 @@ test("voice deadline: a reserve started at minute 20 gets a fresh budget", async
         outcome: {
           status: "ok",
           text: "reserve answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1661,7 +1650,7 @@ test("blocked evidence deduplicates retries and keeps long alias chains", async 
 
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
-      outcome: { status: "ok", text: "BLOCKED", resume: null, sessionId: null },
+      outcome: { status: "ok", text: "BLOCKED", sessionId: null },
       invocations: [],
     });
 
@@ -3809,7 +3798,6 @@ test("consume runs independent fallback cascades concurrently", async () => {
         outcome: {
           status: "ok",
           text: `${platform} answer`,
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -3921,6 +3909,50 @@ test("last-pending-settles retry carries forward saved blocked evidence", async 
         reasonHash: "hash-1",
       },
     ]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the CLI wave rewrites a stale base prompt before its CLI voice reads it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.orchestrator = { platform: "codex", model: null };
+    const seen: string[] = [];
+    const { delegate } = f.deps;
+    f.deps.delegate = async (platform, request, mode) => {
+      seen.push(fs.readFileSync(request.promptPath, "utf-8"));
+
+      return await delegate(platform, request, mode);
+    };
+
+    f.script("agy", "good", "answer");
+    const dir = path.join(f.session, "wave-prompt-rewrite");
+    fs.mkdirSync(path.join(dir, "prompts"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "prompts", "agy[0].md"),
+      "question\n\n## Native reply\nstale"
+    );
+
+    const waveInput = {
+      dir,
+      slots: [slot("claude"), slot("agy")],
+      prompt: "question",
+      validate,
+      quota,
+      sessionRoot: f.session,
+      nativeFirstPlatforms: ["claude"],
+    };
+
+    await fanOut(waveInput, f.deps);
+    const waved = await fanOut(waveInput, f.deps);
+
+    assert.equal(
+      waved.find((outcome) => outcome.slot === "agy[0]")?.state,
+      "done"
+    );
+    assert.deepEqual(seen, ["question"]);
   } finally {
     f.cleanup();
   }
@@ -6240,6 +6272,11 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
   try {
     f.deps.orchestrator = { platform: "claude", model: null };
     f.script("agy", "good", { status: "fail", cls: "auth", detail: "denied" });
+    const events: DiagnosticEvent[] = [];
+    f.deps.diagnostics = (event) => {
+      events.push(event);
+    };
+
     const dir = path.join(f.session, "retry-prior-blocked");
 
     const reserve = {
@@ -6334,6 +6371,17 @@ test("a last-pending retry carries saved blocked evidence into the reserve descr
     } finally {
       rename.mock.restore();
     }
+
+    assert.equal(
+      events.filter(
+        (event) =>
+          event.kind === "slot" &&
+          event.slot === "agy[0]" &&
+          event.state === "native"
+      ).length,
+      1,
+      "the published reserve descriptor emits its slot event once"
+    );
 
     assert.ok(writes.length >= 1, "the retry persists the reserve descriptor");
     // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
@@ -7286,7 +7334,7 @@ test("off-host saved native attempt keeps CLI cascade", async () => {
 });
 
 test("native descriptors carry host-specific launchAs lines and normalize legacy saved outcomes", async () => {
-  // Native-only descriptor with effort carries opencode launchAs and no subagentModels.
+  // Native-only descriptor with effort carries opencode launchAs.
   {
     const f = sessionFixture({ memory: true });
 
@@ -7319,7 +7367,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       assert.equal(native.model, "prov/model");
       assert.equal(native.effort, "my-eff");
       assert.equal(native.launchAs, "launch: model prov/model, effort my-eff");
-      assert.equal("subagentModels" in native, false);
     } finally {
       f.cleanup();
     }
@@ -7354,7 +7401,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
       );
 
       assert.equal(native.launchAs, "launch: model a, no effort set, else b");
-      assert.equal("subagentModels" in native, false);
       const g = sessionFixture({ memory: true });
 
       try {
@@ -7385,7 +7431,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           agyNative.launchAs,
           "launch: model gemini-4-hydrogen, effort high"
         );
-        assert.equal("subagentModels" in agyNative, false);
       } finally {
         g.cleanup();
       }
@@ -7433,7 +7478,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
       assert.equal(native.platform, "opencode");
       assert.equal(native.launchAs, "launch: model x/y, effort high");
-      assert.equal("subagentModels" in native, false);
     } finally {
       f.cleanup();
     }
@@ -7483,13 +7527,12 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
       assert.equal(pending.state, "native");
       assert.equal(pending.launchAs, "launch: model r/m, effort low");
-      assert.equal("subagentModels" in pending, false);
     } finally {
       f.cleanup();
     }
   }
 
-  // Replaying a saved legacy native outcome drops subagentModels and populates launchAs.
+  // Replaying a saved native outcome without launchAs populates launchAs.
   {
     const f = sessionFixture({ memory: true });
 
@@ -7514,7 +7557,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
           cwd: f.session,
           model: "prov/legacy",
           effort: "medium",
-          subagentModels: ["prov/legacy#medium"],
         })
       );
 
@@ -7541,7 +7583,6 @@ test("native descriptors carry host-specific launchAs lines and normalize legacy
 
       assert.equal(native.state, "native");
       assert.equal(native.launchAs, "launch: model prov/legacy, effort medium");
-      assert.equal("subagentModels" in native, false);
     } finally {
       f.cleanup();
     }
@@ -7597,7 +7638,6 @@ const answerOutcome = {
   status: "ok" as const,
   text: "answer",
   sessionId: "new",
-  resume: null,
 };
 
 test("interrupted launch: the slot state holds the open launch with its marks until a row with its start is recorded", async () => {
@@ -7905,7 +7945,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           status: "ok",
           text: "answer",
           sessionId: "new",
-          resume: null,
         },
         invocations: [],
       };
@@ -7970,7 +8009,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
           status: "ok",
           text: "answer",
           sessionId: "new",
-          resume: null,
         },
         invocations: [],
       };
@@ -8036,7 +8074,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
               status: "ok",
               text: "answer",
               sessionId: "new",
-              resume: null,
             },
             invocations: [],
           };
@@ -8110,7 +8147,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             status: "ok",
             text: "answer",
             sessionId: "new",
-            resume: null,
           },
           invocations: [],
         };
@@ -8172,7 +8208,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             status: "ok",
             text: "answer",
             sessionId: "new-session",
-            resume: null,
           },
           invocations: [],
         };
@@ -8240,7 +8275,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
             status: "ok",
             text: "answer",
             sessionId: "new",
-            resume: null,
           },
           invocations: [],
         };
@@ -8334,7 +8368,6 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
               status: "ok",
               text: "answer",
               sessionId: "new",
-              resume: null,
             },
             invocations: [],
           };
@@ -8399,7 +8432,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
             status: "ok",
             text: "answer",
             sessionId: "ses_abc",
-            resume: null,
           },
           invocations: [],
         };
@@ -8445,7 +8477,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
             status: "ok",
             text: "answer",
             sessionId: "ses_abc",
-            resume: null,
           },
           invocations: [],
         };
@@ -8505,7 +8536,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
             status: "ok",
             text: "answer",
             sessionId: "ses_abc",
-            resume: null,
           },
           invocations: [],
         };
@@ -8537,7 +8567,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
               status: "ok",
               text: "invalid",
               sessionId: "ses_abc",
-              resume: null,
             },
             invocations: [],
           };
@@ -8562,7 +8591,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
             status: "ok",
             text: "answer",
             sessionId: "ses_abc",
-            resume: null,
           },
           invocations: [],
         };
@@ -8622,7 +8650,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
               status: "ok",
               text: "invalid",
               sessionId: "ses_abc",
-              resume: null,
             },
             invocations: [],
           };
@@ -8644,7 +8671,6 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
             status: "ok",
             text: "answer",
             sessionId: "ses_abc",
-            resume: null,
           },
           invocations: [],
         };
@@ -8742,7 +8768,6 @@ test("saved session usage: new-layer record resumes without counting saved sessi
               status: "ok",
               text: "invalid",
               sessionId: "thread_abc",
-              resume: null,
             },
             invocations: [row1, row2],
           };
@@ -8756,7 +8781,6 @@ test("saved session usage: new-layer record resumes without counting saved sessi
             status: "ok",
             text: "answer",
             sessionId: "thread_abc",
-            resume: null,
           },
           invocations: [],
         };
@@ -8890,7 +8914,6 @@ test("saved session usage: pre-change, includes-cache, and missing-baseline slot
             status: "ok",
             text: "answer",
             sessionId: "new_thread",
-            resume: null,
           },
           invocations: [],
         };
@@ -8954,7 +8977,6 @@ test("saved session usage: usageBaseline none resumes without restart and passes
             status: "ok",
             text: "invalid",
             sessionId: "thread_none",
-            resume: null,
           },
           invocations: [
             {
@@ -8978,7 +9000,6 @@ test("saved session usage: usageBaseline none resumes without restart and passes
           status: "ok",
           text: "answer",
           sessionId: "thread_none",
-          resume: null,
         },
         invocations: [],
       };
@@ -9033,7 +9054,6 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
           outcome: {
             status: "ok",
             text: "draft",
-            resume: null,
             sessionId: "session-one",
           },
           invocations: [
@@ -9060,7 +9080,7 @@ test("wrap-up resume leaves the stall resume count unchanged", async () => {
       }
 
       return {
-        outcome: { status: "ok", text: "FINAL", resume: null, sessionId: null },
+        outcome: { status: "ok", text: "FINAL", sessionId: null },
         invocations: [],
       };
     };
@@ -9568,7 +9588,7 @@ test("dead-CLI breaker records a timeout when the outer deadline ends the voice 
       now = 31 * 60 * 1000;
 
       return {
-        outcome: { status: "ok", text: "", resume: null, sessionId: null },
+        outcome: { status: "ok", text: "", sessionId: null },
         invocations: [],
       };
     };
@@ -9632,7 +9652,6 @@ test("timed-out report resume after a live reply records nothing", async () => {
     f.script("codex", "a", {
       status: "ok",
       text: "partial notes",
-      resume: null,
       sessionId: "ses_abc",
     });
 
@@ -9892,6 +9911,65 @@ test("mixed native and cli recovery replays a saved failure once across repeated
   }
 });
 
+test("a replay marker write fault surfaces instead of granting the replay claim", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.deps.orchestrator = { platform: "claude", model: null };
+    f.script("opencode", "good", {
+      status: "fail",
+      cls: "auth",
+      detail: "unavailable",
+    });
+    const replayed: string[] = [];
+    f.deps.diagnostics = (event) => {
+      if (event.kind === "slot" && event.replay === true) {
+        replayed.push(event.slot);
+      }
+    };
+
+    const input = {
+      dir: path.join(f.session, "marker-fault"),
+      slots: [slot("claude"), slot("opencode")],
+      prompt: "question",
+      validate,
+      quota,
+      sessionRoot: f.session,
+      nativeFirstPlatforms: ["claude"],
+    };
+
+    const first = await fanOut(input, f.deps);
+    await fanOut(input, f.deps);
+    const native = first.find((outcome) => outcome.state === "native");
+    assert.ok(native?.state === "native");
+    fs.writeFileSync(native.replyPath, "native");
+    replayed.length = 0;
+    const realLink = fs.linkSync;
+
+    const link = t.mock.method(
+      fs,
+      "linkSync",
+      (source: fs.PathLike, target: fs.PathLike) => {
+        if (String(target).includes("replay-emitted-")) {
+          throw Object.assign(new Error("EIO: marker"), { code: "EIO" });
+        }
+
+        realLink(source, target);
+      }
+    );
+
+    try {
+      await assert.rejects(fanOut(input, f.deps), /EIO/u);
+    } finally {
+      link.mock.restore();
+    }
+
+    assert.deepEqual(replayed, []);
+  } finally {
+    f.cleanup();
+  }
+});
+
 const finalReportOnly = (text: string): Validation =>
   text === "FINAL"
     ? { ok: true, text }
@@ -9971,7 +10049,6 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
           outcome: {
             status: "ok",
             text: defined(texts[index]),
-            resume: null,
             sessionId: "session-one",
           },
           invocations: [],
@@ -10037,7 +10114,6 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
             status: "ok",
             text: "answer",
             sessionId: "ses_abc",
-            resume: null,
           },
           invocations: [],
         };

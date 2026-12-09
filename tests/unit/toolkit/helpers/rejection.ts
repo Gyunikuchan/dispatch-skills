@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { loadRejections } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../../helpers/guards.ts";
@@ -21,6 +21,7 @@ const REVIEW_DIRECTORY = (f: Fixture) =>
 const metadata = (f: Fixture) => ({
   round: 1,
   generation: 1,
+  cap: 1,
   startSeq: 0,
   target: "captured",
   spec: { path: path.join(f.root, "s.spec.md"), hash: "original" },
@@ -61,7 +62,7 @@ export const rejectMust = async (f: Fixture) => {
       failed: [],
     })
   );
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "ruling",
@@ -148,7 +149,7 @@ export const corruptRejectionRound = (f: Fixture) => {
 
 /** Opens the escalation that the review tool raises for a disputed MUST rejection, which leaves its state `escalated`. */
 export const escalateRejection = async (f: Fixture) => {
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "escalation",

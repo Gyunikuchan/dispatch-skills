@@ -6,30 +6,29 @@ import { test } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
+import {
+  incompatibleIncrements,
+  parseDesign,
+  startsSafe,
+  unsafeNamedIncrements,
+} from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import {
   generatedPaths,
   owedSyncReview,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks as planChecks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { completionNote } from "../../../skills/dispatch/scripts/toolkit/report.ts";
+import { completionNote } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
-  incompatibleIncrements,
-  startsSafe,
-  unsafeNamedIncrements,
-} from "../../../skills/dispatch/scripts/toolkit/status.ts";
-import { defined } from "../../helpers/guards.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
-import {
+  defined,
   dictionaryOf,
   flag,
   jsonObject,
@@ -40,10 +39,11 @@ import {
   optional,
   parseJson,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { fakeGit } from "./helpers/fake-git.ts";
 import {
   confirmRejection,
   escalateRejection,
@@ -66,7 +66,7 @@ test("status report exposes bindings approval gate open escalations and torn tai
       data: unknown,
       by = "orchestrator"
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, key, data, by, ...(by === "user" && { quote: "approved" }) },
         f.deps
@@ -183,7 +183,7 @@ test("status retains missing automated criteria for manual completions and waive
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -207,7 +207,7 @@ test("status retains missing automated criteria for manual completions and waive
       changes: [],
       calls: [],
     });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -223,7 +223,7 @@ test("status retains missing automated criteria for manual completions and waive
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "manual-complete",
@@ -234,7 +234,7 @@ test("status retains missing automated criteria for manual completions and waive
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "waiver",
@@ -270,13 +270,113 @@ test("status retains missing automated criteria for manual completions and waive
   }
 });
 
+test("status opens every criterion only when the Git tree reads fail, and surfaces a later invariant error", async (t) => {
+  const f = sessionFixture({ memory: true });
+
+  t.after(f.cleanup);
+  f.artifact("mission.spec.md", "mission");
+  f.artifact("work.plan.md", PLAN);
+  await appendRecords(
+    f.session,
+    {
+      kind: "bind",
+      key: "bind",
+      by: "tool",
+      data: { spec: "mission.spec.md", plan: "work.plan.md" },
+    },
+    f.deps
+  );
+  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+    recursive: true,
+  });
+
+  const head = "a".repeat(40);
+  const { findLast } = Array.prototype;
+  let treeRead: "fail" | "pass" = "fail";
+
+  t.after(() => {
+    // oxlint-disable-next-line no-extend-native -- restores the original if the injected fault never fired
+    Array.prototype.findLast = findLast;
+  });
+
+  f.deps.run = fakeGit({
+    session: f.session,
+    head,
+    tree: "b".repeat(40),
+    testedTree: "b".repeat(40),
+    changes: [],
+    calls: [],
+    onCall: (call) => {
+      if (!call.argv.includes("write-tree")) {
+        return;
+      }
+
+      if (treeRead === "fail") {
+        throw new Error("git write-tree failed");
+      }
+
+      // The first fold scan after the tree reads stands in for a broken criterion invariant.
+      // oxlint-disable-next-line no-extend-native -- one-shot fault injection, restored before it throws
+      Array.prototype.findLast = () => {
+        // oxlint-disable-next-line no-extend-native -- restores the original before the injected throw
+        Array.prototype.findLast = findLast;
+        throw new Error("criterion invariant broke");
+      };
+    },
+  });
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      key: "opened",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "integration",
+        base: head,
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+  await main(["status", "show", "--session", f.session], f.deps);
+
+  const fallback = readJson(
+    defined(f.output().path),
+    withFields({
+      criteria: listOf(text),
+      criterionStatuses: listOf(jsonObject),
+    })
+  );
+
+  assert.deepEqual(
+    fallback.criteria,
+    planChecks(loadPlan(foldLedger(f.session), readManifest(f.session))).map(
+      (check) => check.criterion
+    )
+  );
+  assert.deepEqual(fallback.criterionStatuses, []);
+
+  f.lines.length = 0;
+  treeRead = "pass";
+
+  assert.equal(
+    await main(["status", "show", "--session", f.session], f.deps),
+    2
+  );
+  assert.equal(f.output().reason, "fault");
+  assert.match(f.output().summary, /criterion invariant broke/u);
+});
+
 test("status retains recovery status with broken and missing plan", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     f.artifact("mission.spec.md", "mission");
     const plan = f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -286,7 +386,7 @@ test("status retains recovery status with broken and missing plan", async () => 
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "level",
@@ -310,7 +410,7 @@ test("status retains recovery status with broken and missing plan", async () => 
       changes: [],
       calls: [],
     });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -326,7 +426,7 @@ test("status retains recovery status with broken and missing plan", async () => 
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "writer",
@@ -345,7 +445,7 @@ test("status retains recovery status with broken and missing plan", async () => 
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "escalation",
@@ -431,7 +531,7 @@ test("landed delivery sets the status source: a written delivery has none until 
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -458,7 +558,7 @@ test("landed delivery sets the status source: a written delivery has none until 
     };
 
     f.deps.run = fakeGit(state);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -473,7 +573,7 @@ test("landed delivery sets the status source: a written delivery has none until 
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -511,7 +611,7 @@ test("landed delivery sets the status source: a written delivery has none until 
     assert.equal(written.undelivered, true);
     assert.equal(written.source, null);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -550,7 +650,13 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         });
         fs.writeFileSync(
           path.join(directory, `round-${round}`, "round.json"),
-          JSON.stringify({ round, cap: 2, startSeq: 0 })
+          JSON.stringify({
+            round,
+            generation: 1,
+            cap: 2,
+            roster: [],
+            startSeq: 0,
+          })
         );
         fs.writeFileSync(
           path.join(directory, `round-${round}`, "findings.json"),
@@ -586,7 +692,7 @@ test("status budget and coverage admission reflect rulings and open slots", asyn
         asOfSeq: 0,
         state: "requires-continuation",
       });
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -712,7 +818,7 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -736,7 +842,7 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
       changes: [],
       calls: [],
     });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -754,13 +860,13 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
     );
 
     const sc1 = defined(
-      planChecks(loadPlan(f.session, readManifest(f.session))).find(
+      planChecks(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
         (row) => row.criterion === "SC1"
       )
     );
 
     const appendEv = async (seqTag: string, exit: number) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -844,7 +950,7 @@ test("compact status reports plan-pending before binding, including an absent le
       }
     );
     f.lines.length = 0;
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -874,7 +980,7 @@ test("compact status reports plan-pending before binding, including an absent le
     f.lines.length = 0;
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.design.md", "design");
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -938,7 +1044,7 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
     const dest = { path: f.root, branch: "main" };
 
     const open = async (key: string) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1041,7 +1147,7 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
       defined(latest(foldLedger(f.session), "note")).key,
       `test-cleanup:skip:${opening.seq}:${second}`
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -1101,7 +1207,7 @@ test("compact status points to the active round as history grows and rejects unr
       data: JsonObject,
       by = "tool"
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
         f.deps
@@ -1475,7 +1581,7 @@ const resumeCompact = async (f: ReturnType<typeof sessionFixture>) => {
 const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "mission");
   const planFile = f.artifact("work.plan.md", PLAN);
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -1486,7 +1592,7 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
     f.deps
   );
   const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "level",
@@ -1496,7 +1602,7 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
     },
     f.deps
   );
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "confirm",
@@ -1519,7 +1625,7 @@ const setupLowOpened = async (f: ReturnType<typeof sessionFixture>) => {
     changes: [],
     calls: [],
   });
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -1579,7 +1685,7 @@ const checkTerminalResumeState = async (
   try {
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -1592,7 +1698,7 @@ const checkTerminalResumeState = async (
 
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -1603,7 +1709,7 @@ const checkTerminalResumeState = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "approval",
@@ -1636,7 +1742,7 @@ const checkTerminalResumeState = async (
       });
     };
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -1657,7 +1763,7 @@ const checkTerminalResumeState = async (
     let expectedCalls: string[][] = [];
 
     if (terminal.startsWith("sync-")) {
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1674,7 +1780,7 @@ const checkTerminalResumeState = async (
       );
 
       if (terminal === "sync-conflict") {
-        await appendRecord(
+        await appendRecords(
           f.session,
           {
             kind: "integrate",
@@ -1714,7 +1820,7 @@ const checkTerminalResumeState = async (
             }
       );
     } else if (terminal === "deliver-started") {
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1738,7 +1844,7 @@ const checkTerminalResumeState = async (
     } else if (terminal === "written") {
       for (const phase of ["deliver-started", "delivered"]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- records append in order.
-        await appendRecord(
+        await appendRecords(
           f.session,
           {
             kind: "integrate",
@@ -1757,7 +1863,7 @@ const checkTerminalResumeState = async (
         cleanup: "unbound",
       });
     } else if (terminal === "noop") {
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1800,7 +1906,7 @@ const checkTerminalResumeState = async (
         cleanup: "unbound",
       });
     } else if (terminal === "committed") {
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1810,7 +1916,7 @@ const checkTerminalResumeState = async (
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1827,7 +1933,7 @@ const checkTerminalResumeState = async (
         cleanup: "unbound",
       });
     } else if (terminal === "completed") {
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1845,7 +1951,7 @@ const checkTerminalResumeState = async (
       );
 
       const appendCompletionNote = async () => {
-        await appendRecord(
+        await appendRecords(
           f.session,
           completionNote(foldLedger(f.session)),
           f.deps
@@ -1870,7 +1976,7 @@ const checkTerminalResumeState = async (
 
       assert.deepEqual(await resumeCompact(f), complete);
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "level",
@@ -1884,7 +1990,7 @@ const checkTerminalResumeState = async (
       await appendCompletionNote();
       assert.deepEqual(await resumeCompact(f), complete);
     } else {
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1916,7 +2022,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
     try {
       f.artifact("mission.spec.md", "mission");
       f.artifact("work.plan.md", PLAN);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -1926,7 +2032,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "level",
@@ -1948,7 +2054,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
         latest(foldLedger(f.session), "bind")
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "confirm",
@@ -1965,7 +2071,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
         action: "approval",
       });
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "approval",
@@ -1986,7 +2092,7 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
     }
   }
 
-  // Terminal integration states run sequentially because memoryNodeFs hooks global fs.
+  // Terminal integration states run sequentially because memoryFs hooks global fs.
   await checkTerminalResumeState("deliver-started");
   await checkTerminalResumeState("written");
   await checkTerminalResumeState("noop");
@@ -2084,7 +2190,7 @@ const resumeWithVerification = async (
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", planWithReview);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -2095,7 +2201,7 @@ const resumeWithVerification = async (
       f.deps
     );
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -2106,7 +2212,7 @@ const resumeWithVerification = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "approval",
@@ -2143,7 +2249,7 @@ const resumeWithVerification = async (
       return Promise.resolve({ exit: 0, stdout, stderr: "" });
     };
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2159,7 +2265,7 @@ const resumeWithVerification = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "writer",
@@ -2178,7 +2284,7 @@ const resumeWithVerification = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "writer",
@@ -2188,7 +2294,7 @@ const resumeWithVerification = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2199,11 +2305,13 @@ const resumeWithVerification = async (
       f.deps
     );
 
-    const allChecks = planChecks(loadPlan(f.session, readManifest(f.session)));
+    const allChecks = planChecks(
+      loadPlan(foldLedger(f.session), readManifest(f.session))
+    );
 
     for (const check of allChecks.filter((c) => c.evidenceClass !== "review")) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -2247,7 +2355,7 @@ const resumeWithVerification = async (
         })
       );
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -2271,7 +2379,7 @@ const resumeWithVerification = async (
 
     for (const { subject, ruling } of rulings) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -2396,7 +2504,7 @@ const checkEscapingWriterPath = async (
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -2409,7 +2517,7 @@ const checkEscapingWriterPath = async (
 
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -2420,7 +2528,7 @@ const checkEscapingWriterPath = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "approval",
@@ -2439,7 +2547,7 @@ const checkEscapingWriterPath = async (
 
     fs.mkdirSync(integrationDir, { recursive: true });
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2482,7 +2590,7 @@ const checkEscapingWriterPath = async (
       return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
     };
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "writer",
@@ -2566,7 +2674,7 @@ const checkEscapingIntegrationPath = async (
 
     f.artifact("mission.spec.md", "mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -2579,7 +2687,7 @@ const checkEscapingIntegrationPath = async (
 
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -2590,7 +2698,7 @@ const checkEscapingIntegrationPath = async (
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "approval",
@@ -2612,7 +2720,7 @@ const checkEscapingIntegrationPath = async (
       return Promise.resolve({ exit: 0, stdout: `${base}\n`, stderr: "" });
     };
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2736,7 +2844,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
     const head = "b".repeat(40);
     const specPath = f.artifact("mission.spec.md", "# Mission");
     f.artifact("work.plan.md", PLAN);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -2749,7 +2857,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
 
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "level",
@@ -2759,7 +2867,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -2773,7 +2881,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
     fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
       recursive: true,
     });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2789,7 +2897,7 @@ test("compact status with diagnostics resumeRef keeps result within 2048 B and s
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2932,7 +3040,7 @@ test("compact status reports gate-blocked in open integration before review roun
 
   try {
     const { planFile } = await setupLowOpened(f);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "level",
@@ -2943,7 +3051,7 @@ test("compact status reports gate-blocked in open integration before review roun
       f.deps
     );
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "approval",
@@ -2990,7 +3098,7 @@ test("compact status reports state-unreadable when a saved review round has a mi
     };
 
     const hashes = currentHashes(f.root, latest(foldLedger(f.session), "bind"));
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -3175,7 +3283,7 @@ const lateFixStatus = async (steps: LateStep[]) => {
       }
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends maintain distinct seq order
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, key, by: "orchestrator", data },
         f.deps
@@ -3404,7 +3512,7 @@ test("status show cycle metrics: a pending brief cycle warns after a proved cycl
 test("status show cycle metrics: a brief after a partial proof adds no warning", async () => {
   const { detailed } = await lateFixStatus([
     { verify: 1 },
-    { verify: 2, data: { outcome: "partial", open: ["2:V0"] } },
+    { verify: 2, data: { outcome: "partial", open: ["2:V1"] } },
     { brief: 2 },
   ]);
 
@@ -3518,7 +3626,7 @@ const syncFixture = async (plan = PLAN) => {
     data: JsonObject,
     by = "tool"
   ) =>
-    await appendRecord(
+    await appendRecords(
       f.session,
       { kind, key, by, data, ...(by === "user" && { quote: "confirmed" }) },
       f.deps
@@ -3687,7 +3795,10 @@ const syncFixture = async (plan = PLAN) => {
   // Current check evidence for the head tree.
   const evidence = async () => {
     const tree = script.trees[script.head] ?? defaultTree(script.head);
-    const checks = planChecks(loadPlan(f.session, readManifest(f.session)));
+
+    const checks = planChecks(
+      loadPlan(foldLedger(f.session), readManifest(f.session))
+    );
 
     for (const check of checks.filter(
       (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
@@ -3712,7 +3823,7 @@ const syncFixture = async (plan = PLAN) => {
   const verification = async (partial = false) => {
     cycle += 1;
 
-    const open = partial ? [`${cycle}:V0`] : [];
+    const open = partial ? [`${cycle}:V1`] : [];
     const claims = `verification/claims-${cycle}.json`;
 
     put("verification/report.txt", "# Report");
@@ -4142,7 +4253,7 @@ test("resume after a sync owes no review note for a path that the plan marks GEN
       action: "worktree deliver",
     });
 
-    const plan = loadPlan(s.f.session, readManifest(s.f.session));
+    const plan = loadPlan(foldLedger(s.f.session), readManifest(s.f.session));
 
     assert.equal(owedSyncReview(s.fold(), generatedPaths(plan)), undefined);
     // Without a bound plan, every resolved path owes the note.
@@ -4177,7 +4288,7 @@ test("status show lists pending MUST rejections and stays silent once they are c
   try {
     f.artifact("s.spec.md", "Spec");
     f.artifact("p.plan.md", "A");
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -4553,7 +4664,7 @@ const designFixture = async (
     by: string;
     quote?: string;
     data: JsonObject;
-  }) => await appendRecord(f.session, record, f.deps);
+  }) => await appendRecords(f.session, record, f.deps);
 
   await append({
     kind: "bind",
@@ -5078,6 +5189,8 @@ const seedLiteRound = async (
     JSON.stringify({
       round: 1,
       generation: 1,
+      cap: 1,
+      roster: [],
       artifactPath: fs.realpathSync.native(path.join(f.root, artifact)),
       ...(spec && {
         spec: {
@@ -5103,7 +5216,7 @@ const seedLiteRound = async (
   );
 
   if (accepted) {
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -5125,7 +5238,7 @@ const noteLite = async (
   f: ReturnType<typeof sessionFixture>,
   review: string
 ) => {
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "note",
@@ -5140,7 +5253,7 @@ const noteLite = async (
 const bindPlan = async (f: ReturnType<typeof sessionFixture>) => {
   f.artifact("mission.spec.md", "mission");
   f.artifact("work.plan.md", PLAN);
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -5173,7 +5286,7 @@ test("an owed plan round routes fix-review-lite-pending ahead of approval and ba
       ["approval", hashes],
     ] as const) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- records append to one ledger in order
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, key: kind, by: "user", quote: kind, data },
         f.deps

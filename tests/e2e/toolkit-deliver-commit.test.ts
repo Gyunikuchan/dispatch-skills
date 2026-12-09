@@ -5,13 +5,13 @@ import { describe, it } from "node:test";
 
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isString,
+  flag,
+  listOf,
   narrow,
-  objectWith,
-} from "./helpers/json.ts";
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import {
   planSource,
   ruleFixesUnaffected,
@@ -24,7 +24,7 @@ type Session = Pick<Repo, "session" | "run" | "level">;
 
 const rows = (r: Pick<Repo, "session">, phase: string) =>
   foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data["phase"] === phase
+    (record) => record.kind === "integrate" && record.data.phase === phase
   );
 
 const base = {
@@ -59,10 +59,7 @@ const integrate = async (r: Session, files: Record<string, string> = {}) => {
 
   const made = await r.run(["worktree", "create", "T1"]);
 
-  const { path: writerRel } = narrow(
-    made.value,
-    objectWith({ path: isString })
-  );
+  const { path: writerRel } = narrow(made.value, withFields({ path: text }));
 
   const writer = path.join(r.session, writerRel);
 
@@ -187,12 +184,12 @@ describe("worktree deliver lands one caller commit", () => {
 
       const val = narrow(
         result.value,
-        objectWith({
-          committed: isBoolean,
-          commit: isString,
-          source: isString,
-          from: isString,
-          paths: arrayOf(isString),
+        withFields({
+          committed: flag,
+          commit: text,
+          source: text,
+          from: text,
+          paths: listOf(text),
         })
       );
 
@@ -350,10 +347,10 @@ describe("worktree deliver lands one caller commit", () => {
 
       const val = narrow(
         result.value,
-        objectWith({
-          differing: arrayOf(isString),
-          warning: isString,
-          commit: isString,
+        withFields({
+          differing: listOf(text),
+          warning: text,
+          commit: text,
         })
       );
 
@@ -405,15 +402,15 @@ describe("worktree deliver lands one caller commit", () => {
 
       const firstVal = narrow(
         first.value,
-        objectWith({ commit: isString, source: isString })
+        withFields({ commit: text, source: text })
       );
 
       const againVal = narrow(
         again.value,
-        objectWith({
-          committed: isBoolean,
-          commit: isString,
-          source: isString,
+        withFields({
+          committed: flag,
+          commit: text,
+          source: text,
         })
       );
 
@@ -526,7 +523,7 @@ describe("worktree deliver lands one caller commit", () => {
 
         const { path: writerRel } = narrow(
           made.value,
-          objectWith({ path: isString })
+          withFields({ path: text })
         );
 
         const file = path.join(s.session, writerRel, "src/file.ts");
@@ -606,7 +603,7 @@ describe("worktree deliver landing recovery", () => {
 
           const val = narrow(
             retry.value,
-            objectWith({ committed: isBoolean, commit: isString })
+            withFields({ committed: flag, commit: text })
           );
 
           assert.equal(val.committed, true);
@@ -647,7 +644,7 @@ describe("worktree deliver landing recovery", () => {
 
       const val = narrow(
         retry.value,
-        objectWith({ committed: isBoolean, noop: isBoolean, commit: isString })
+        withFields({ committed: flag, noop: flag, commit: text })
       );
 
       assert.deepEqual(

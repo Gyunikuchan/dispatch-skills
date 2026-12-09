@@ -5,45 +5,42 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parsePlan } from "../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { redGaps } from "../../skills/dispatch/scripts/toolkit/red.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isNumber,
-  isString,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  numeric,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import { DELIVER, planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const isPath = objectWith({ path: isString });
+const isPath = withFields({ path: text });
 
-const isStatus = objectWith({
-  criteria: arrayOf(isString),
-  writers: arrayOf(objectWith({ state: isString, path: isString })),
-  integration: objectWith({
-    undelivered: isBoolean,
-    pendingConflict: nullable(
-      objectWith({ task: isString, paths: arrayOf(isString) })
-    ),
-    head: nullable(isString),
-    branch: nullable(isString),
-    state: isString,
-    closed: isBoolean,
+const isStatus = withFields({
+  criteria: listOf(text),
+  writers: listOf(withFields({ state: text, path: text })),
+  integration: withFields({
+    undelivered: flag,
+    pendingConflict: nullable(withFields({ task: text, paths: listOf(text) })),
+    head: nullable(text),
+    branch: nullable(text),
+    state: text,
+    closed: flag,
   }),
 });
 
@@ -61,8 +58,7 @@ const twoFilePlan = planSource
 
 const conflictRecords = (session: string) =>
   foldLedger(session).records.filter(
-    (record) =>
-      record.kind === "integrate" && record.data["phase"] === "conflict"
+    (record) => record.kind === "integrate" && record.data.phase === "conflict"
   );
 
 // Runs only the submit step of `worktree land`, so the T1 candidate stays unintegrated.
@@ -76,8 +72,8 @@ const submitT1 = async (f: Repo, files: Record<string, string>) => {
   const created = await f.run(["worktree", "create", "T1"]);
   const { path: writerRel } = narrow(created.value, isPath);
 
-  for (const [file, text] of Object.entries(files)) {
-    fs.writeFileSync(path.resolve(f.session, writerRel, file), text);
+  for (const [file, body] of Object.entries(files)) {
+    fs.writeFileSync(path.resolve(f.session, writerRel, file), body);
   }
 
   const submitted = await submitOnly(f);
@@ -217,7 +213,7 @@ describe("toolkit status sections", () => {
 
       const resume = narrow(
         await valueOf(f, ["status", "show", "--resume"]),
-        objectWith({ reason: isString })
+        withFields({ reason: text })
       );
 
       assert.equal(resume.reason, "integration-conflict");
@@ -225,7 +221,7 @@ describe("toolkit status sections", () => {
       const started = defined(
         foldLedger(f.session).records.findLast(
           (record) =>
-            record.kind === "integrate" && record.data["phase"] === "started"
+            record.kind === "integrate" && record.data.phase === "started"
         ),
         "started record"
       );
@@ -468,7 +464,7 @@ describe("toolkit session flow", () => {
         3
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -608,7 +604,7 @@ describe("toolkit session flow", () => {
       assert.match(rendered, /Clarified/u);
       assert.ok(rendered.includes(defined(after.plan, "after plan")));
 
-      const editSeq = narrow(edit.value, objectWith({ seq: isNumber })).seq;
+      const editSeq = narrow(edit.value, withFields({ seq: numeric })).seq;
 
       const recorded = defined(
         foldLedger(f.session).records.find((record) => record.seq === editSeq),
@@ -740,7 +736,7 @@ describe("toolkit session flow", () => {
       );
       assert.ok(
         defined(
-          rows.find((row) => row.data["phase"] === "finished"),
+          rows.find((row) => row.data.phase === "finished"),
           "finished record"
         ).seq <
           defined(
@@ -787,7 +783,7 @@ describe("toolkit session flow", () => {
           isRecord(candidate) &&
           Array.isArray(candidate["writers"]) &&
           candidate["writers"].every(
-            (entry) => isRecord(entry) && isString(entry["path"])
+            (entry) => isRecord(entry) && text(entry["path"])
           )
       ).writers;
 
@@ -907,11 +903,11 @@ const commandData = (command: string) => {
   return {
     data: narrow(
       parseJson(Buffer.from(payload, "base64url").toString("utf-8")),
-      objectWith({
-        command: isString,
-        cwd: isString,
-        logDir: isString,
-        criterion: isString,
+      withFields({
+        command: text,
+        cwd: text,
+        logDir: text,
+        criterion: text,
       })
     ),
   };
@@ -925,7 +921,7 @@ test("captured RED command preserves raw output and status and its report clears
   try {
     await f.level("low");
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "writer",
@@ -1012,7 +1008,7 @@ test("captured RED command preserves raw output and status and its report clears
     assert.equal(
       narrow(
         parseJson(fs.readFileSync(path.join(logDir, "SC1.exit"), "utf-8")),
-        objectWith({ status: isNumber })
+        withFields({ status: numeric })
       ).status,
       7
     );
@@ -1096,10 +1092,10 @@ test("captured RED command preserves raw output and status and its report clears
 
       const exit = narrow(
         parseJson(fs.readFileSync(path.join(logDir, "SC1.exit"), "utf-8")),
-        objectWith({
-          status: nullable(isNumber),
-          signal: nullable(isString),
-          error: nullable(isString),
+        withFields({
+          status: nullable(numeric),
+          signal: nullable(text),
+          error: nullable(text),
         })
       );
 
@@ -1156,7 +1152,7 @@ test("RED capture from a shell-unsafe session path writes logs without substitut
   try {
     await f.level("low");
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "writer",
@@ -1222,12 +1218,12 @@ test("RED capture from a shell-unsafe session path writes logs without substitut
 
     const output = narrow(
       parseJson(defined(lines[0], "cli line")),
-      objectWith({ path: isString })
+      withFields({ path: text })
     );
 
     const result = narrow(
       parseJson(fs.readFileSync(output.path, "utf-8")),
-      objectWith({ path: isString })
+      withFields({ path: text })
     );
 
     const command = commandFrom(fs.readFileSync(result.path, "utf-8"));
@@ -1255,7 +1251,7 @@ test("RED capture from a shell-unsafe session path writes logs without substitut
     assert.equal(
       narrow(
         parseJson(fs.readFileSync(path.join(data.logDir, "SC1.exit"), "utf-8")),
-        objectWith({ status: isNumber })
+        withFields({ status: numeric })
       ).status,
       7
     );
@@ -1309,14 +1305,14 @@ test("CLI appends UTF-8 records from piped stdin", async () => {
 
     const output = narrow(
       parseJson(defined(result.stdout, "stdout")),
-      objectWith({ ok: isBoolean, path: isString })
+      withFields({ ok: flag, path: text })
     );
 
     assert.equal(output.ok, true);
 
     const value = narrow(
       parseJson(fs.readFileSync(output.path, "utf-8")),
-      objectWith({ count: isNumber })
+      withFields({ count: numeric })
     );
 
     assert.equal(value.count, 2);
@@ -1345,7 +1341,7 @@ test("standalone verification summary renders through the CLI without a bound pl
       now: new Date("2026-10-23T00:02:00Z"),
     });
 
-    assert.ok(isRecord(located) && isString(located["path"]));
+    assert.ok(isRecord(located) && text(located["path"]));
 
     const session = located["path"];
 
@@ -1374,7 +1370,7 @@ test("standalone verification summary renders through the CLI without a bound pl
         ],
       })
     );
-    await appendRecord(
+    await appendRecords(
       session,
       {
         kind: "integrate",
@@ -1397,7 +1393,7 @@ test("standalone verification summary renders through the CLI without a bound pl
     const result = spawnSync(
       process.execPath,
       [
-        path.resolve("skills/dispatch/scripts/toolkit/cli.ts"),
+        path.resolve("skills/dispatch/scripts/dispatch.ts"),
         "report",
         "render",
         "--session",
@@ -1443,7 +1439,7 @@ test("verification append through the CLI stores the owed not proved rows from t
       now: new Date("2026-10-23T00:03:00Z"),
     });
 
-    assert.ok(isRecord(located) && isString(located["path"]));
+    assert.ok(isRecord(located) && text(located["path"]));
 
     const session = located["path"];
 
@@ -1499,7 +1495,7 @@ test("verification append through the CLI stores the owed not proved rows from t
     const result = spawnSync(
       process.execPath,
       [
-        path.resolve("skills/dispatch/scripts/toolkit/cli.ts"),
+        path.resolve("skills/dispatch/scripts/dispatch.ts"),
         "ledger",
         "append",
         "-",
@@ -1517,7 +1513,7 @@ test("verification append through the CLI stores the owed not proved rows from t
 
     const output = narrow(
       parseJson(result.stdout.trim()),
-      objectWith({ ok: isBoolean, summary: isString })
+      withFields({ ok: flag, summary: text })
     );
 
     assert.equal(output.ok, true);

@@ -1,0 +1,274 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  briefQuality,
+  dispatchRulesFor,
+  prepareBriefDirectory,
+  publishUtilityBrief,
+  resolveHost,
+  validateValues,
+  templatesDir,
+} from "./brief-shared.ts";
+import {
+  appendCleanupCheckpoint,
+  integrationDelta,
+} from "./cleanup-checkpoint.ts";
+import {
+  DEFAULT_MAP_BUDGET,
+  DEFAULT_RESEARCH_REPLY_LIMIT,
+} from "./domain/context.ts";
+import { cleanupRequiredPaths } from "./evidence.ts";
+import { git } from "./git.ts";
+import type { HandlerContext } from "./handler.ts";
+import { readJsonPayload } from "./input.ts";
+import { foldLedger } from "./ledger.ts";
+import { present, textValue } from "./narrow.ts";
+import { capSummary, summaryWithItems } from "./output.ts";
+import { loadPlan } from "./plan-view.ts";
+import { latest } from "./records.ts";
+import { renderTemplate } from "./template-blocks.ts";
+
+/** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
+const explorerRender = (values: { outputPath?: string }) =>
+  ({
+    kind:
+      values.outputPath !== undefined && values.outputPath !== ""
+        ? "map"
+        : "research",
+    preSpec: values.outputPath?.endsWith(".spec.context.md") ?? false,
+  }) as const;
+
+const explorerBlocks = (render: ReturnType<typeof explorerRender>) =>
+  [
+    [String.raw`kind:\s*map`, render.kind === "map"],
+    [String.raw`kind:\s*research`, render.kind === "research"],
+    [String.raw`phase:\s*scope`, !render.preSpec],
+  ] as const;
+
+const EXPLORER_REQUIRED_VALUES = ["objective", "questions"] as const;
+const EXPLORER_OPTIONAL_VALUES = ["outputPath"] as const;
+const TEST_CLEANUP_VALUES = ["base", "integrationPath"] as const;
+
+// oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
+export const renderExplorerBrief = async (ctx: HandlerContext) => {
+  const values = validateValues(
+    readJsonPayload(ctx, {
+      positional: "values",
+      inlineFlag: "json",
+      direct: [
+        { flag: "objective", key: "objective" },
+        { flag: "questions", key: "questions" },
+        { flag: "output-path", key: "outputPath", optional: true },
+      ],
+      label: "explorer values",
+    }),
+    EXPLORER_REQUIRED_VALUES,
+    EXPLORER_OPTIONAL_VALUES
+  );
+
+  const render = explorerRender(values);
+  const { kind } = render;
+
+  const templates = templatesDir(ctx.deps.skillRoot);
+
+  const resolved = resolveHost(ctx);
+  const entry = resolved.utility;
+
+  const contextLimit = entry ? entry.contextLimit : null;
+
+  const limit = entry
+    ? `${entry.contextLimit.toLocaleString("en-US")} tokens`
+    : "utility entry not configured; the orchestrator reports a blocker";
+
+  // 75% margin: an explorer cannot count the tokens its tool output and reasoning add.
+  const splitAt = entry
+    ? `${Math.floor(entry.contextLimit * 0.75).toLocaleString("en-US")} tokens`
+    : limit;
+
+  const templateText = fs.readFileSync(
+    path.join(templates, "explorer-brief.md"),
+    "utf-8"
+  );
+
+  const slots = {
+    objective: values.objective,
+    questions: values.questions,
+    limit,
+    splitAt,
+    dispatchRules: dispatchRulesFor(ctx, "explorer", resolved),
+    quality: briefQuality(ctx.deps.skillRoot, "explorer"),
+    ...(values.outputPath !== undefined && values.outputPath !== ""
+      ? {
+          outputPath: values.outputPath,
+          cliPath: path.join(ctx.deps.skillRoot, "scripts", "dispatch.ts"),
+          session: ctx.session,
+          mapBudget: DEFAULT_MAP_BUDGET.toLocaleString("en-US"),
+          contextMapTemplate: fs.readFileSync(
+            path.join(templates, "context-map.md"),
+            "utf-8"
+          ),
+        }
+      : {
+          replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
+        }),
+  };
+
+  const text = renderTemplate("explorer", templateText, {
+    blocks: explorerBlocks(render),
+    slots,
+  });
+
+  const directory = prepareBriefDirectory(ctx.session);
+
+  return publishUtilityBrief(
+    ctx,
+    directory,
+    "explorer",
+    "explorer",
+    text,
+    { kind, contextLimit },
+    resolved
+  );
+};
+
+/** Warns for each given test-cleanup value that names another commit or checkout than the recorded opening, which the action uses. */
+const cleanupValueWarnings = async (
+  ctx: HandlerContext,
+  given: Partial<Record<(typeof TEST_CLEANUP_VALUES)[number], string>>,
+  recorded: { base: string; cwd: string }
+) => {
+  const warnings: string[] = [];
+
+  if (given.base !== undefined && given.base !== recorded.base) {
+    const resolved = await git(ctx.deps, recorded.cwd, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `${given.base}^{commit}`,
+    ]);
+
+    if (resolved.exit !== 0 || resolved.stdout.trim() !== recorded.base) {
+      warnings.push(
+        `base ${given.base} differs from the recorded integration base; used ${recorded.base}`
+      );
+    }
+  }
+
+  if (given.integrationPath !== undefined) {
+    let resolved: string | null = null;
+
+    try {
+      resolved = fs.realpathSync(path.resolve(given.integrationPath));
+    } catch {
+      // An unresolvable path names no checkout, so it differs from the recorded one.
+    }
+
+    if (resolved !== recorded.cwd) {
+      warnings.push(
+        `integrationPath ${given.integrationPath} differs from the recorded integration checkout; used ${recorded.cwd}`
+      );
+    }
+  }
+
+  return warnings;
+};
+
+export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
+  const given = readJsonPayload(ctx, {
+    positional: "values",
+    inlineFlag: "json",
+    direct: [
+      { flag: "base", key: "base" },
+      { flag: "integration-path", key: "integrationPath" },
+    ],
+    label: "test-cleanup values",
+    optional: true,
+  });
+
+  const values =
+    given === undefined ? {} : validateValues(given, TEST_CLEANUP_VALUES);
+
+  // loadPlan refuses an unbound or unparsable plan before any write.
+  const fold = foldLedger(ctx.session);
+  const plan = loadPlan(fold, ctx.manifest);
+  const bind = present(latest(fold, "bind"), "bind record");
+
+  // The ledger's integration base and path decide the set, so the skip record proves the paths judged here.
+  const delta = await integrationDelta(ctx.session, fold, ctx.deps);
+  const { head, paths } = delta;
+  const required = cleanupRequiredPaths(paths, plan.criteria);
+  const warnings = await cleanupValueWarnings(ctx, values, delta);
+
+  if (required.length === 0) {
+    const { result, fold: postFold } = await appendCleanupCheckpoint(
+      ctx.session,
+      "skip",
+      { head },
+      ctx.deps
+    );
+
+    // The checkpoint's own late-fix warnings surface as `ledger append - --cleanup skip` surfaces them.
+    const skipWarnings = [...warnings, ...(result.warnings ?? [])];
+
+    return {
+      ok: true,
+      exit: 0,
+      value: {
+        skipped: true,
+        head,
+        paths,
+        required,
+        seq: result.seq,
+        ...(skipWarnings.length > 0 && { warnings: skipWarnings }),
+      },
+      summary: capSummary(
+        summaryWithItems(
+          `test cleanup skipped: ${paths.length} doc-only path(s) at ${head}`,
+          skipWarnings
+        )
+      ),
+      postFold,
+    };
+  }
+
+  // The doc-only skip above launches nothing and reads no config; a brief that launches resolves it first.
+  const resolved = resolveHost(ctx);
+  const templates = templatesDir(ctx.deps.skillRoot);
+
+  const slots = {
+    base: delta.base,
+    integrationPath: delta.cwd,
+    planPath: path.resolve(
+      ctx.manifest.repositoryRoot,
+      textValue(bind.data["plan"])
+    ),
+    quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
+  };
+
+  const text = renderTemplate(
+    "test-cleanup",
+    fs.readFileSync(path.join(templates, "test-cleanup-brief.md"), "utf-8"),
+    { slots }
+  );
+
+  const directory = prepareBriefDirectory(ctx.session);
+
+  const published = publishUtilityBrief(
+    ctx,
+    directory,
+    "test-cleanup",
+    "utility",
+    text,
+    {},
+    resolved,
+    warnings,
+    `; ${required.length} path(s) need cleanup`
+  );
+
+  return {
+    ...published,
+    value: { ...published.value, skipped: false, head, paths, required },
+    postFold: fold,
+  };
+};

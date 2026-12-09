@@ -9,21 +9,13 @@ import { claude } from "../../../skills/dispatch/scripts/platforms/claude.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
-  writeDiagnostics,
+  writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import {
-  normalizeUsage,
-  renderDiagnostics,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
-import { narrow, withFields, text } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
-
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
-};
+import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
+import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
 
 const rosterSlot = (
   slot: string,
@@ -94,15 +86,6 @@ const roundSubject = (
     .digest("hex")
     .slice(0, 16);
 
-const captureRuns = (session: string, invocations: unknown[]) => {
-  writeJson(path.join(session, ".state", "diagnostics", "run-1.json"), {
-    capture: { state: "completed", start: 0, end: 1 },
-    phases: [],
-    invocations,
-    reviews: [],
-  });
-};
-
 const attempt = (
   subject: string,
   input: {
@@ -136,7 +119,7 @@ const ruling = (seq: number, review: string, id: string, value: string) => ({
   seq,
   key: `ruling-${seq}`,
   at: `2026-01-01T00:00:0${seq}Z`,
-  kind: "ruling",
+  kind: "ruling" as const,
   by: "tool",
   data: {
     subject: `review:${review}:${id}`,
@@ -411,7 +394,12 @@ test("review yield renders per slot outcomes", () => {
       measured: 0,
       launched: 0,
     });
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /### Responder yield/u);
     assert.match(
       report,
@@ -618,7 +606,7 @@ test("review yield counts every reserve alias attempt", () => {
       },
     ]);
     assert.match(
-      fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8"),
+      fs.readFileSync(writeDiagnosticsPair(f.session, facts).path, "utf-8"),
       /^\| copilot \| model-r \| 2\/0\/0 \| 2 \| 0 \| 0 \| — \| — \| none \|$/mu
     );
   } finally {
@@ -722,7 +710,7 @@ test("review yield credits the last attempted responder across captures", () => 
       },
     ]);
     assert.match(
-      fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8"),
+      fs.readFileSync(writeDiagnosticsPair(f.session, facts).path, "utf-8"),
       /^\| claude \| model-a \| 0\/0\/0 \| 0 \| 0 \| 0 \| — \| 0 accepted \| none \|$/mu
     );
   } finally {
@@ -829,7 +817,12 @@ test("review yield responder change across rounds", () => {
         ["codex", "model-b", 200, 1, 1, 1],
       ]
     );
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(
       report,
       /^\| claude \| model-a \| 1\/0\/0 \| 1 \| 0 \| 0 \| — \| — \| 1 prior-generation launches excluded \|$/mu
@@ -932,7 +925,12 @@ test("token table groups by effort and persists reasoning tokens", () => {
         reasoning: 7,
       }
     );
-    const table = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const table = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(table, /### Tokens by stage/u);
     assert.match(
       table,
@@ -985,7 +983,6 @@ test("Claude per model reasoning survives the observer capture", async () => {
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [
@@ -1035,7 +1032,12 @@ test("Claude per model reasoning survives the observer capture", async () => {
       alpha: { input: 10, output: 2, reasoning: 3 },
       beta: { input: 5, output: 1, reasoning: 4 },
     });
-    const table = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const table = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(
       table,
       /^\| — \| claude \| delegate \| alpha \| high \| 10 \| — \| — \| 2 \| 3 \| 1\/1 \| — \| — \|$/mu
@@ -1094,7 +1096,12 @@ test("origin: a nonzero fix-induced count renders the column", () => {
       facts.slotYield?.find((row) => row.platform === "claude")?.fixInduced,
       2
     );
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(
       report,
       /^\| Platform \| Model \| M\/S\/C \| Fix-induced \| Accepted /mu

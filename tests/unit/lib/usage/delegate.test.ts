@@ -14,7 +14,8 @@ import type {
   DiagnosticUsage,
   HostUsageFs,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
-import { lines, memoryFs } from "./helpers/memory-fs.ts";
+import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
+import { lines, usageFs } from "../../../helpers/usage-fs.ts";
 
 type DelegateResult = ReturnType<typeof readDelegateSession>;
 
@@ -60,7 +61,7 @@ const event = (atMs: number, sequence: number) => ({
 });
 
 test("Copilot delegate windows deduplicate replayed receipts", () => {
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/sess-1/events.jsonl": lines(
       event(9000, 1),
       event(11_000, 1),
@@ -97,7 +98,7 @@ test("Copilot actor projections retain model-cap subtotals without exposing drop
     },
   }));
 
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/sess-1/events.jsonl": lines(...records),
   });
 
@@ -113,87 +114,6 @@ test("Copilot actor projections retain model-cap subtotals without exposing drop
   assert.equal(other?.effort, null);
   assert.equal(other?.copilot.billing.totalNanoAiu, 20);
 });
-
-const buildVarint = (n: number) => {
-  const bytes: number[] = [];
-  // eslint-disable-next-line no-bitwise
-  let v = n >>> 0;
-
-  while (v >= 0x80) {
-    // eslint-disable-next-line no-bitwise
-    bytes.push((v & 0x7f) | 0x80);
-    // eslint-disable-next-line no-bitwise
-    v >>>= 7;
-  }
-
-  bytes.push(v);
-
-  return bytes;
-};
-
-const buildField = (fieldNum: number, wireType: number, payload: number[]) =>
-  // eslint-disable-next-line no-bitwise
-  [...buildVarint((fieldNum << 3) | wireType), ...payload];
-
-const buildLengthDelimited = (
-  fieldNum: number,
-  data: number[] | Uint8Array
-) => [...buildField(fieldNum, 2, buildVarint(data.length)), ...data];
-
-const buildString = (fieldNum: number, s: string) =>
-  buildLengthDelimited(fieldNum, Buffer.from(s, "utf-8"));
-
-const buildGenMetadataBlob = (opts: {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  reasoning?: number;
-  modelSlug?: string;
-  displayName?: string;
-  lastStepIndex?: number;
-}) => {
-  const tag1: number[] = [];
-  const counters: number[] = [];
-
-  if (opts.input !== undefined) {
-    counters.push(...buildField(2, 0, buildVarint(opts.input)));
-  }
-
-  if (opts.output !== undefined) {
-    counters.push(...buildField(3, 0, buildVarint(opts.output)));
-  }
-
-  if (opts.cacheRead !== undefined) {
-    counters.push(...buildField(5, 0, buildVarint(opts.cacheRead)));
-  }
-
-  if (opts.reasoning !== undefined) {
-    counters.push(...buildField(9, 0, buildVarint(opts.reasoning)));
-  }
-
-  if (counters.length > 0) {
-    tag1.push(...buildLengthDelimited(4, counters));
-  }
-
-  if (opts.modelSlug !== undefined) {
-    tag1.push(...buildString(19, opts.modelSlug));
-  }
-
-  if (opts.lastStepIndex !== undefined) {
-    const kv = [
-      ...buildString(1, "last_step_index"),
-      ...buildString(2, String(opts.lastStepIndex)),
-    ];
-
-    tag1.push(...buildLengthDelimited(20, kv));
-  }
-
-  if (opts.displayName !== undefined) {
-    tag1.push(...buildString(21, opts.displayName));
-  }
-
-  return new Uint8Array(buildLengthDelimited(1, tag1));
-};
 
 const cacheMessage = (
   id: string,
@@ -228,7 +148,7 @@ test("claude delegate reads encoded cwd path, nested subagents, and window bound
   const nestedSubagent = `/home/.claude/projects/${encoded}/sess-1/subagents/deep/agent-sub1.jsonl`;
   const otherProject = "/home/.claude/projects/other-proj/sess-1.jsonl";
 
-  const baseFs = memoryFs(
+  const baseFs = usageFs(
     {
       [sessionFile]: lines(
         cacheMessage("before", 9999, 100),
@@ -346,7 +266,7 @@ test("codex delegate reads session in window, ignores unrelated concurrent rollo
   const startMs = Date.parse("2026-11-14T08:00:10.500Z");
   const endMs = Date.parse("2026-11-14T08:00:20.000Z");
 
-  const fsWithMs = memoryFs(
+  const fsWithMs = usageFs(
     {
       [mainFile]: lines(
         turnCtx("gpt-6.1-terra", "high"),
@@ -375,7 +295,7 @@ test("codex delegate reads session in window, ignores unrelated concurrent rollo
     le100k: { input: 100, output: 10, cacheRead: 20 },
   });
 
-  const fsWholeSec = memoryFs(
+  const fsWholeSec = usageFs(
     {
       [mainFile]: lines(
         turnCtx("gpt-6.1-terra", "high"),
@@ -419,7 +339,7 @@ const makeFs = (
     opts: OpencodeReadOptions
   ) => OpencodeRead
 ) => ({
-  ...memoryFs({}),
+  ...usageFs({}),
   opencodeMessages: readImpl,
 });
 
@@ -533,7 +453,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
   });
 
   const makeAgyFs = (createdAt: string) => ({
-    ...memoryFs({
+    ...usageFs({
       [transcript]: lines({
         step_index: 1,
         type: "PLANNER_RESPONSE",
@@ -582,7 +502,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
   );
 
   // Missing SQLite metadata makes an agy delegate read incomplete
-  const noDbFs: HostUsageFs = memoryFs({
+  const noDbFs: HostUsageFs = usageFs({
     [transcript]: lines({
       step_index: 1,
       type: "PLANNER_RESPONSE",
@@ -609,7 +529,7 @@ test("agy delegate reads mode-profile appDataDir and treats wholeSecond created_
 });
 
 test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and traversal id", () => {
-  const emptyFs = memoryFs({});
+  const emptyFs = usageFs({});
   assert.equal(
     readDelegateSession(baseQuery({ platform: "claude", fs: emptyFs }))
       .complete,
@@ -619,7 +539,7 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
   const encoded = "-repo-my-app";
   const sessionFile = `/home/.claude/projects/${encoded}/sess-1.jsonl`;
 
-  const noRowsFs = memoryFs({
+  const noRowsFs = usageFs({
     [sessionFile]: lines({ type: "system", text: "hi" }),
   });
 
@@ -633,7 +553,7 @@ test("incomplete reads: missing, unreadable, budget-exhausted, empty window, and
     { role: "delegate", basis: "unavailable", coverage: "unknown" },
   ]);
 
-  const validFileFs = memoryFs({
+  const validFileFs = usageFs({
     [sessionFile]: lines({
       type: "assistant",
       timestamp: new Date(15_000).toISOString(),
@@ -740,7 +660,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   const childFile = `/home/.claude/projects/${encoded}/sess-1/subagents/agent-1.jsonl`;
 
   // Shared model between delegate root and child subagent
-  const sharedFs = memoryFs(
+  const sharedFs = usageFs(
     {
       [sessionFile]: lines(
         toolMessage("d1", 12_000, "claude-sonnet-5", 2),
@@ -784,7 +704,7 @@ test("readDelegateSession keeps delegate turns and tools separate from children 
   ]);
 
   // Distinct models: root uses model A, child uses model B (gets known-zero turns/tools)
-  const splitFs = memoryFs(
+  const splitFs = usageFs(
     {
       [sessionFile]: lines(toolMessage("d1", 12_000, "model-a", 1)),
       [childFile]: lines(toolMessage("c1", 13_000, "model-b", 4)),
@@ -843,7 +763,7 @@ test("readDelegateSession omits toolCalls and toolTurns on responses when read i
     },
   };
 
-  const partialFs = memoryFs({ [sessionFile]: `${lines(msg)}\n{bad-json\n` });
+  const partialFs = usageFs({ [sessionFile]: `${lines(msg)}\n{bad-json\n` });
 
   const partial = readDelegateSession(
     baseQuery({ platform: "claude", fs: partialFs })
@@ -890,7 +810,7 @@ const delegateRead = (count: number) =>
     home: "/home",
     env: () => {},
     cwd: "p",
-    fs: memoryFs(delegateSubagentFiles(count)),
+    fs: usageFs(delegateSubagentFiles(count)),
     budget: { remaining: 1024 * 1024 },
   });
 

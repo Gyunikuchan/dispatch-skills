@@ -3,28 +3,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import type { JsonObject } from "../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
+import { hasCleanupCheckpoint } from "../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
-import {
-  foldLedger,
-  hasCleanupCheckpoint,
-} from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
 } from "../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isNumber,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
-  objectWith,
-} from "./helpers/json.ts";
+  numeric,
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import {
   DELIVER,
   captureIntegrationReview,
@@ -33,8 +31,8 @@ import {
   toolkitRepo,
 } from "./helpers/toolkit-repo.ts";
 
-const isStatuses = arrayOf(
-  objectWith({ criterion: isString, state: isString, reason: maybe(isString) })
+const isStatuses = listOf(
+  withFields({ criterion: text, state: text, reason: optional(text) })
 );
 
 const target = "tests/step.test.ts";
@@ -100,10 +98,7 @@ const integrated = async (verify = true, plan = source) => {
 
   assert.equal(made.output.ok, true, JSON.stringify(made));
 
-  const { path: writerRel } = narrow(
-    made.value,
-    objectWith({ path: isString })
-  );
+  const { path: writerRel } = narrow(made.value, withFields({ path: text }));
 
   const writer = path.join(r.session, writerRel);
 
@@ -146,10 +141,7 @@ const integrateTaskTwo = async (r: Repo) => {
 
   assert.equal(made.output.ok, true, JSON.stringify(made));
 
-  const { path: writerRel } = narrow(
-    made.value,
-    objectWith({ path: isString })
-  );
+  const { path: writerRel } = narrow(made.value, withFields({ path: text }));
 
   const writer = path.join(r.session, writerRel);
 
@@ -189,7 +181,7 @@ const commit = async (
 
 const cleanups = (r: Repo) =>
   foldLedger(r.session).records.filter(
-    (row) => row.data["phase"] === "test-cleanup"
+    (row) => row.data.phase === "test-cleanup"
   );
 
 const removal = { removed: ["SC1"], deleted: 2, merged: 1 };
@@ -278,7 +270,10 @@ test("test cleanup commit refuses missing evidence and unchanged test paths", as
 
     const check = checks(
       defined(
-        loadPlan(r.session, defined(readManifest(r.session), "manifest")),
+        loadPlan(
+          foldLedger(r.session),
+          defined(readManifest(r.session), "manifest")
+        ),
         "plan"
       )
     ).find((row) => row.criterion === "SC1");
@@ -564,7 +559,7 @@ test("verify skips criteria whose tests cleanup removed and refuses to select th
     assert.deepEqual(
       narrow(
         all.value,
-        objectWith({ checks: arrayOf(objectWith({ criterion: isString })) })
+        withFields({ checks: listOf(withFields({ criterion: text })) })
       ).checks.map((row) => row.criterion),
       ["contract"]
     );
@@ -615,7 +610,7 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
     const stale = await r.run(["status", "show"]);
 
     assert.deepEqual(
-      narrow(stale.value, objectWith({ criteria: arrayOf(isString) })).criteria,
+      narrow(stale.value, withFields({ criteria: listOf(text) })).criteria,
       ["SC2", "contract"]
     );
 
@@ -627,14 +622,14 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
 
     const statusVal = narrow(
       status.value,
-      objectWith({
-        criteria: arrayOf(isString),
-        testCleanup: objectWith({
-          from: isString,
-          trees: objectWith({ SC1: isString }),
-          removed: arrayOf(isString),
-          deleted: isNumber,
-          merged: isNumber,
+      withFields({
+        criteria: listOf(text),
+        testCleanup: withFields({
+          from: text,
+          trees: withFields({ SC1: text }),
+          removed: listOf(text),
+          deleted: numeric,
+          merged: numeric,
         }),
         criterionStatuses: isStatuses,
       })
@@ -672,7 +667,7 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
 
     const reportVal = narrow(
       report.value,
-      objectWith({ path: isString, statuses: isStatuses })
+      withFields({ path: text, statuses: isStatuses })
     );
 
     const walkthrough = fs.readFileSync(
@@ -858,13 +853,13 @@ const pinnedPlan = planSource
     "  - Changes: src/file.ts, docs/pinned.md"
   );
 
-const isClassified = objectWith({
-  skipped: isBoolean,
-  head: isString,
-  paths: arrayOf(isString),
-  required: arrayOf(isString),
-  briefPath: maybe(isString),
-  seq: maybe(isNumber),
+const isClassified = withFields({
+  skipped: flag,
+  head: text,
+  paths: listOf(text),
+  required: listOf(text),
+  briefPath: optional(text),
+  seq: optional(numeric),
 });
 
 const openedWith = async (...files: string[]) => {
@@ -908,7 +903,7 @@ const classify = async (
     integrationPath,
   ]);
 
-const isWarned = objectWith({ warnings: maybe(arrayOf(isString)) });
+const isWarned = withFields({ warnings: optional(listOf(text)) });
 
 const warningsOf = (done: Awaited<ReturnType<typeof classify>>) =>
   narrow(defined(done.value), isWarned).warnings ?? [];

@@ -1,53 +1,57 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { artifactKind } from "./artifacts.ts";
-import type { HandlerContext } from "./cli.ts";
+import { isRecord } from "../lib/json.ts";
+import { isLevel } from "../lib/level.ts";
+import { defaultReviewKind } from "./artifacts.ts";
+import { loadRejections } from "./confirmations.ts";
 import {
-  applicableReviewIds,
-  loadRejections,
+  liteNoteKeyPrefix,
+  parseLiteNoteKey,
+  REVIEW_KINDS,
   reviewId,
-} from "./confirmations.ts";
-import { assertModelPinnable, readOverrides } from "./delegate.ts";
+} from "./domain/ids.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import {
   assertHostNotSandboxed,
   parsePinsFlag,
-  resolveSlots,
+  resolveLaunch,
 } from "./fanout.ts";
 import { owedLiteRound } from "./fix-review-lite.ts";
 import type { OwedLiteResult } from "./fix-review-lite.ts";
 import { git } from "./git.ts";
+import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
-  appendRecord,
+  appendRecords,
   confirmGate,
   foldLedger,
-  latest,
   levelGate,
+  selectedLevel,
 } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
-import { isLevel, present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
-import type { HandlerResult } from "./output.ts";
+import { present } from "./narrow.ts";
+import { inStep, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
-import { CODE_TARGETS, specHashFor } from "./review-capture.ts";
+import { latest } from "./records.ts";
+import {
+  CODE_TARGETS,
+  classifyCodeTarget,
+  isGitTarget,
+  resolveSpec,
+} from "./review-capture.ts";
 import { runReviewRound } from "./review-round.ts";
 import {
-  canonical,
-  INTEGRATION_REVIEW,
+  latestArtifactRound,
+  listRounds,
+  readStoredJson,
   reviewDirectory,
   reviewFindingsFile,
   reviewPendingFile,
   reviewRoundDirectory,
-  reviewRoundEntries,
-  reviewRoundFile,
-  readStoredJson,
+  roundRecordsArtifact,
 } from "./review-state.ts";
-
-const REVIEW_KINDS = ["code", "plan", "design"] as const;
 
 // SECTION: stale saved findings
 const lacksProposedFix = (file: string) =>
@@ -58,9 +62,7 @@ const lacksProposedFix = (file: string) =>
 
 /** Read-only preflight over every completed and pending payload, so the refusal precedes each write of the handler. */
 const refuseStaleFindings = (directory: string) => {
-  const names = fs.existsSync(directory) ? fs.readdirSync(directory) : [];
-
-  for (const { name } of reviewRoundEntries(names)) {
+  for (const { name } of listRounds(directory)) {
     const round = path.join(directory, name);
 
     if (
@@ -78,59 +80,6 @@ const refuseStaleFindings = (directory: string) => {
 };
 
 // SECTION: fix-review-lite note
-/** Names the failing step; `detail` is the durable receipt and leads the message. A raw fault becomes a stepped `fault`; an already stepped error passes through. */
-export const inStep = (error: unknown, step: string, detail?: string) => {
-  if (error instanceof ToolError && error.step !== undefined) {
-    return error;
-  }
-
-  const [exit, reason, message] =
-    error instanceof ToolError
-      ? [error.exit, error.reason, error.message]
-      : [2, "fault", error instanceof Error ? error.message : String(error)];
-
-  // The receipt leads so the 1,024 B summary cap clips only the underlying message.
-  const rest =
-    error instanceof ToolError && message === reason ? "" : `; ${message}`;
-
-  return new ToolError(
-    exit,
-    reason,
-    detail === undefined ? message : detail + rest,
-    step,
-    error instanceof ToolError ? error.skeleton : undefined
-  );
-};
-
-const NOTE_KEY = /^(?<round>[1-9]\d*):(?<ordinal>[1-9]\d*)$/u;
-
-const recordsArtifact = (roundDir: string, target: string) => {
-  const recorded = readStoredJson<{ artifactPath?: unknown }>(
-    reviewRoundFile(roundDir)
-  )?.artifactPath;
-
-  return typeof recorded === "string" && canonical(recorded) === target;
-};
-
-// NOTE: same selection as `brief fix-review-lite`: the newest completed round recorded for this artifact path, so a same-basename artifact never matches.
-const latestRound = (reviewDir: string, artifact: string) => {
-  const names = fs.existsSync(reviewDir) ? fs.readdirSync(reviewDir) : [];
-  const target = canonical(artifact);
-
-  return reviewRoundEntries(names)
-    .toReversed()
-    .find(({ name }) => {
-      const dir = path.join(reviewDir, name);
-
-      return (
-        recordsArtifact(dir, target) &&
-        Array.isArray(
-          readStoredJson<{ findings?: unknown }>(reviewFindingsFile(dir))
-            ?.findings
-        )
-      );
-    })?.number;
-};
 
 /** Appends the settled batch note when it belongs to this review and its latest completed round; the append dedupes an exact retry. */
 const appendNote = async (
@@ -159,18 +108,14 @@ const appendNote = async (
     );
   }
 
-  const prefix = `fix-review-lite:${review}:`;
   const key = typeof note["key"] === "string" ? note["key"] : "";
+  const parsed = parseLiteNoteKey(key);
 
-  const parts = key.startsWith(prefix)
-    ? NOTE_KEY.exec(key.slice(prefix.length))?.groups
-    : undefined;
-
-  if (parts === undefined) {
+  if (parsed?.review !== review) {
     throw new ToolError(
       1,
       "invalid-input",
-      `--note key must be ${prefix}<round>:<n> with a positive <n>`
+      `--note key must be ${liteNoteKeyPrefix(review)}<round>:<n> with a positive <n>`
     );
   }
 
@@ -178,22 +123,22 @@ const appendNote = async (
 
   // An existing record for the key dedupes or conflicts in the append, so a retry after the next round completed still succeeds; the key's own round must still record this artifact.
   if (foldLedger(ctx.session).records.some((row) => row.key === key)) {
-    const roundDir = reviewRoundDirectory(reviewDir, parts["round"] ?? "");
+    const roundDir = reviewRoundDirectory(reviewDir, parsed.round);
 
-    if (!recordsArtifact(roundDir, canonical(artifact))) {
+    if (!roundRecordsArtifact(roundDir, artifact)) {
       throw new ToolError(
         1,
         "invalid-input",
-        `--note round ${parts["round"]} of ${review} does not record this artifact path`
+        `--note round ${parsed.round} of ${review} does not record this artifact path`
       );
     }
 
-    return await appendRecord(ctx.session, note, ctx.deps);
+    return await appendRecords(ctx.session, note, ctx.deps);
   }
 
-  const round = latestRound(reviewDir, artifact);
+  const round = latestArtifactRound(reviewDir, artifact)?.number;
 
-  if (round === undefined || Number(parts["round"]) !== round) {
+  if (round === undefined || parsed.round !== round) {
     throw new ToolError(
       1,
       "invalid-input",
@@ -201,7 +146,7 @@ const appendNote = async (
     );
   }
 
-  return await appendRecord(ctx.session, note, ctx.deps);
+  return await appendRecords(ctx.session, note, ctx.deps);
 };
 
 // NOTE: the owed round is an earlier one (the new round has no rulings yet), so the result reports it and never refuses (warn only).
@@ -256,6 +201,16 @@ interface NoteOutcome {
   appended?: { seq: number; deduped: boolean };
 }
 
+/** The review kind a call asks for: `--kind`, else the kind its target implies; `reviewRun` checks it. */
+export const requestedReviewKind = (
+  values: HandlerContext["values"],
+  args: HandlerContext["args"]
+) => {
+  const { kind } = values;
+
+  return typeof kind === "string" ? kind : defaultReviewKind(args[0] ?? "");
+};
+
 // oxlint-disable-next-line eslint/complexity -- review dispatch validates one branch per target, kind, level, and gate; refactor deferred to avoid behavior drift.
 const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const { session, manifest, deps } = ctx;
@@ -271,11 +226,8 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   }
 
   const requested = present(ctx.args[0], "the review target");
-  const inferred = artifactKind(requested);
 
-  const requestedKind: unknown =
-    ctx.values["kind"] ??
-    (inferred === "plan" || inferred === "design" ? inferred : "code");
+  const requestedKind = requestedReviewKind(ctx.values, ctx.args);
 
   const knownKind = REVIEW_KINDS.find((value) => value === requestedKind);
 
@@ -290,8 +242,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const kind: ReviewKind = knownKind;
   let fold = foldLedger(session);
 
-  const requestedLevel: unknown =
-    ctx.values["level"] ?? latest(fold, "level")?.data["level"] ?? "medium";
+  const requestedLevel = selectedLevel(fold, ctx.values["level"]);
 
   if (!isLevel(requestedLevel)) {
     throw new ToolError(1, "invalid-input", "Unknown level");
@@ -306,19 +257,14 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       : path.resolve(manifest.repositoryRoot, requested);
 
   const bound = latest(fold, "bind");
-  let taskTarget = false;
 
-  if (
-    kind === "code" &&
-    bound &&
-    requested !== "integration" &&
-    requested !== "worktree" &&
-    !requested.includes("..")
-  ) {
+  const isBoundTask = (id: string) => {
+    if (!bound) {
+      return false;
+    }
+
     try {
-      taskTarget = loadPlan(session, manifest).tasks.some(
-        (task) => task.id === requested
-      );
+      return loadPlan(fold, manifest).tasks.some((task) => task.id === id);
     } catch (error) {
       // An unusable plan cannot classify tasks, but standalone revision review still works.
       if (
@@ -329,16 +275,18 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       ) {
         throw error;
       }
-    }
-  }
 
-  const gitTarget =
-    kind === "code" && requested !== "integration" && !taskTarget;
+      return false;
+    }
+  };
+
+  const target =
+    kind === "code" ? classifyCodeTarget(requested, isBoundTask) : undefined;
 
   // Worktree rounds count per HEAD, so a commit starts a new series instead of inheriting an older change's cap.
   let series = "";
 
-  if (requested === "worktree") {
+  if (target === "worktree") {
     const head = await git(deps, manifest.repositoryRoot, [
       "rev-parse",
       "--verify",
@@ -357,7 +305,11 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     series = `@${head.stdout.trim()}`;
   }
 
-  const review = reviewId(kind, artifact, gitTarget ? series : undefined);
+  const review = reviewId(
+    kind,
+    artifact,
+    isGitTarget(target) ? series : undefined
+  );
 
   const directory = reviewDirectory(session, review);
   refuseStaleFindings(directory);
@@ -391,22 +343,11 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     throw new ToolError(4, gate.reason, gate.reason);
   }
 
-  const confirmInput: unknown =
-    ctx.values["spec"] ?? latest(fold, "bind")?.data["spec"];
-
   if (kind !== "code") {
     // Refuse before the zero-round skip so plan/design review never bypasses confirmation.
-    if (typeof confirmInput !== "string") {
-      throw new ToolError(
-        4,
-        "lint-errors",
-        "Review needs --spec or a bound spec"
-      );
-    }
-
     const confirmation = confirmGate(
       fold,
-      specHashFor(manifest.repositoryRoot, confirmInput)
+      resolveSpec(ctx.values, fold, manifest.repositoryRoot).hash
     );
 
     if (!confirmation.allowed) {
@@ -414,16 +355,14 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     }
   }
 
-  const pins = parsePinsFlag(ctx.values["pins"]);
-  const overrides = readOverrides(ctx.values);
+  const { pins, overrides, modelPlatform, roster } = resolveLaunch(
+    ctx.values,
+    kind,
+    level,
+    deps,
+    { overridesShapeRoster: false }
+  );
 
-  const modelPlatform =
-    overrides.model === undefined
-      ? undefined
-      : assertModelPinnable(pins, deps.skillRoot);
-
-  // NOTE: overrides stay out of `resolveSlots` so roster breadth is unchanged; the round maps them onto the staffed slots.
-  const roster = resolveSlots(kind, level, deps, pins);
   const cap = roster.rounds;
 
   const nativeFailures = ctx.nativeFailures ?? [];
@@ -443,12 +382,6 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   }
 
   fs.mkdirSync(directory, { recursive: true });
-
-  // Coverage applies to the integration review alone; every admission caller passes the same predicate.
-  const applies =
-    review === INTEGRATION_REVIEW
-      ? applicableReviewIds(manifest, fold).get(review)
-      : undefined;
 
   const lite: OwedLiteResult =
     kind === "code" ? {} : owedLiteRound(session, fold);
@@ -475,10 +408,8 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
         directory,
         artifact,
         requested,
-        taskTarget,
-        gitTarget,
+        target,
         series,
-        applies,
       })
   );
 

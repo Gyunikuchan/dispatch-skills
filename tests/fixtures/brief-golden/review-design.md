@@ -47,7 +47,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 
 ### Severity
 Rate each finding on two dimensions; the toolkit derives severity from them. Report `impact` and `trigger`, never `severity`.
@@ -83,11 +83,12 @@ Otherwise use status `FINDINGS`, each finding with every field:
 ```
 
 Cite existing code as `path/to/file:L<line>` inside `defect`. For an adjacent finding, use the nearest design heading as locus.
+Before you open the artifact under review or the context map, read the code that the spec's REQs touch. Then write 3-5 plain-text lines that list the changes and risks you expect; this list is not part of the JSON reply. Then read the artifact and judge it against the spec and your list: an expected change that the artifact omits, or a change that you did not expect, is a candidate finding to verify at source.
 
 ### Context
-- Design: .scratch/example/example.design.md
-- Spec Path: .scratch/example/example.spec.md
-- Spec Hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+- Design: <repo>/fixture.design.md
+- Spec Path: <repo>/fixture.spec.md
+- Spec Hash: sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b
 The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
 - Focus: General review
 - Scope: Full review

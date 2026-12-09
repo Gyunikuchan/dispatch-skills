@@ -1,6 +1,6 @@
-import { isRecord } from "../config.ts";
 import { nodeErrorCode } from "../fs-ext.ts";
-import type { JsonObject } from "../integrity.ts";
+import type { JsonObject, JsonValue } from "../json.ts";
+import { isRecord, parseJson } from "../json.ts";
 import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
   Counters,
@@ -38,52 +38,126 @@ export const note = (
   target[name] = (target[name] ?? 0) + count;
 };
 
-export const counters = (
+/** One platform's usage record field names; a counter without a name is not read. */
+export type FieldMap = { input: string; output: string } & Partial<
+  Record<(typeof BASE_OPTIONAL_COUNTER_KEYS)[number], string>
+>;
+
+type Valid = (value: unknown) => value is number;
+
+/** Reads a usage record through its field map; undefined when a mapped counter fails `valid`. */
+export const mapCounters = (
   value: unknown,
-  names: Record<string, string>,
-  provenance: string,
-  inputSemantics: DiagnosticUsage["inputSemantics"]
-): DiagnosticUsage | undefined => {
+  names: FieldMap,
+  valid: Valid = count
+): Counters | undefined => {
   const r = row(value);
+  const input = r?.[names.input];
+  const output = r?.[names.output];
 
-  const inputName = names["input"];
-  const outputName = names["output"];
-
-  if (!r || inputName === undefined || outputName === undefined) {
+  if (!r || !valid(input) || !valid(output)) {
     return undefined;
   }
 
-  const input = r[inputName];
-  const output = r[outputName];
-
-  if (!count(input) || !count(output)) {
-    return undefined;
-  }
-
-  const out: DiagnosticUsage = {
-    input,
-    output,
-    scope: "invocation",
-    provenance,
-    inputSemantics,
-  };
+  const out: Counters = { input, output };
 
   for (const key of BASE_OPTIONAL_COUNTER_KEYS) {
     const field = names[key];
+    const n = field === undefined ? undefined : r[field];
 
-    if (field !== undefined && field !== "" && r[field] !== undefined) {
-      if (!count(r[field])) {
-        return undefined;
-      }
-
-      out[key] = r[field];
+    if (n === undefined) {
+      continue;
     }
+
+    if (!valid(n)) {
+      return undefined;
+    }
+
+    out[key] = n;
   }
 
   return out;
 };
 
-// 64 MiB
+/** Stdout usage of one invocation, read through the platform field map. */
+export const counters = (
+  value: unknown,
+  names: FieldMap,
+  provenance: string,
+  inputSemantics: DiagnosticUsage["inputSemantics"]
+): DiagnosticUsage | undefined => {
+  const mapped = mapCounters(value, names);
+
+  if (!mapped) {
+    return undefined;
+  }
+
+  const { input, output, ...optional } = mapped;
+
+  return {
+    input,
+    output,
+    scope: "invocation",
+    provenance,
+    inputSemantics,
+    ...optional,
+  };
+};
+
+/** Sets the 5m/1h cache-write split; an invalid split, or one above `cacheWrite`, leaves the total alone. */
+export const cacheSplit = (
+  target: Counters,
+  short: unknown,
+  long: unknown,
+  valid: Valid = count
+) => {
+  if (
+    (short !== undefined && !valid(short)) ||
+    (long !== undefined && !valid(long)) ||
+    (short ?? 0) + (long ?? 0) > (target.cacheWrite ?? 0)
+  ) {
+    return;
+  }
+
+  if (short !== undefined) {
+    target.cacheWrite5m = short;
+  }
+
+  if (long !== undefined) {
+    target.cacheWrite1h = long;
+  }
+};
+
+/** One JSON document, or undefined when it is malformed. */
+export const tryJson = (raw: string): JsonValue | undefined => {
+  try {
+    return parseJson(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Strict JSONL: the object (or null) of each non-blank line; undefined when any line is malformed. */
+export const jsonLines = (raw: string): (Row | null)[] | undefined => {
+  const out: (Row | null)[] = [];
+
+  for (const line of raw.split(/\r?\n/u)) {
+    if (!line.trim()) {
+      continue;
+    }
+
+    const value = tryJson(line);
+
+    if (value === undefined) {
+      return undefined;
+    }
+
+    out.push(row(value));
+  }
+
+  return out;
+};
+
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 
@@ -195,6 +269,19 @@ const subagentNote = (
   return "unreadable files";
 };
 
+/** A failed host read makes usage unavailable; a failed subagent read only notes unreadable files. */
+export const readFailed = (
+  result: HostUsageResult,
+  role: HostRole,
+  reason: HostUnavailable
+) => {
+  if (role === "host") {
+    result.unavailable = reason;
+  } else {
+    note((result.notes ??= {}), role, "unreadable files");
+  }
+};
+
 export const readRoleTranscript = (
   fs: HostUsageFs,
   file: string,
@@ -222,11 +309,7 @@ export const readRoleTranscript = (
       }
     }
   } catch (error) {
-    if (role === "host") {
-      result.unavailable = readErrorReason(error);
-    } else {
-      note((result.notes ??= {}), role, "unreadable files");
-    }
+    readFailed(result, role, readErrorReason(error));
   }
 
   return text;
@@ -277,45 +360,21 @@ export const row = (v: unknown) => (isRecord(v) ? v : null);
 export const count = (v: unknown): v is number =>
   Number.isSafeInteger(v) && Number(v) >= 0;
 
+const COUNTER_FIELDS: FieldMap = {
+  input: "input",
+  output: "output",
+  cacheRead: "cacheRead",
+  cacheWrite: "cacheWrite",
+  reasoning: "reasoning",
+};
+
+/** Validates stored counters; an invalid split does not invalidate the observed total cache writes. */
 export const baseCounters = (value: unknown): Counters | undefined => {
+  const out = mapCounters(value, COUNTER_FIELDS);
   const r = row(value);
 
-  if (!r || !count(r["input"]) || !count(r["output"])) {
-    return undefined;
-  }
-
-  const out: Counters = { input: r["input"], output: r["output"] };
-
-  for (const key of BASE_OPTIONAL_COUNTER_KEYS) {
-    const n = r[key];
-
-    if (n === undefined) {
-      continue;
-    }
-
-    if (!count(n)) {
-      return undefined;
-    }
-
-    out[key] = n;
-  }
-
-  const short = r["cacheWrite5m"];
-  const long = r["cacheWrite1h"];
-
-  // An invalid split does not invalidate the observed total cache writes.
-  if (
-    (short === undefined || count(short)) &&
-    (long === undefined || count(long)) &&
-    (short ?? 0) + (long ?? 0) <= (out.cacheWrite ?? 0)
-  ) {
-    if (short !== undefined) {
-      out.cacheWrite5m = short;
-    }
-
-    if (long !== undefined) {
-      out.cacheWrite1h = long;
-    }
+  if (out && r) {
+    cacheSplit(out, r["cacheWrite5m"], r["cacheWrite1h"]);
   }
 
   return out;

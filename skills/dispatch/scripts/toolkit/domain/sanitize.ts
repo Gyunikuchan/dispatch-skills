@@ -22,6 +22,28 @@ export const stripControls = (text: string) => text.replaceAll(CONTROL, "");
 export const neutralizeComments = (text: string) =>
   text.replaceAll("<!--", "&lt;!--").replaceAll(/--!?>/gu, "--&gt;");
 
+/** One rendered Markdown line: newlines become spaces and comment markers are neutralised. */
+export const line = (value: unknown) =>
+  neutralizeComments(
+    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
+    String(value ?? "")
+      .replaceAll(/\r\n?/gu, "\n")
+      .replaceAll("\n", " ")
+      .trim()
+  );
+
+/** One Markdown table cell: a `line` that also escapes backslashes and pipes. */
+export const cell = (value: unknown) =>
+  neutralizeComments(
+    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
+    String(value ?? "")
+      .replaceAll(/\r\n?/gu, "\n")
+      .replaceAll("\n", " ")
+      .replaceAll("\\", String.raw`\\`)
+      .replaceAll("|", String.raw`\|`)
+      .trim()
+  );
+
 /**
  * One-line relay text: drops fenced blocks, tool-call lines, embedded tool markup, and control sequences;
  * keeps code-span contents without delimiters; neutralises comment markers.
@@ -30,10 +52,10 @@ export const sanitizeText = (text: string) => {
   const kept: string[] = [];
   let fence: string | null = null;
 
-  for (const line of stripControls(text)
+  for (const row of stripControls(text)
     .replaceAll(/\r\n?/gu, "\n")
     .split("\n")) {
-    const marker = /^\s*(?<cap1>`{3,}|~{3,})/u.exec(line)?.[1];
+    const marker = /^\s*(?<cap1>`{3,}|~{3,})/u.exec(row)?.[1];
 
     if (marker !== undefined) {
       // A fence closes only on a bare line of the same character with at least the opener's length (CommonMark).
@@ -42,7 +64,7 @@ export const sanitizeText = (text: string) => {
       } else if (
         marker.startsWith(fence.charAt(0)) &&
         marker.length >= fence.length &&
-        /^\s*(?<cap1>`+|~+)\s*$/u.test(line)
+        /^\s*(?<cap1>`+|~+)\s*$/u.test(row)
       ) {
         fence = null;
       }
@@ -50,11 +72,11 @@ export const sanitizeText = (text: string) => {
       continue;
     }
 
-    if (fence !== null || TOOL_CALL_LINE.test(line)) {
+    if (fence !== null || TOOL_CALL_LINE.test(row)) {
       continue;
     }
 
-    kept.push(line.replace(TOOL_MARKUP, ""));
+    kept.push(row.replace(TOOL_MARKUP, ""));
   }
 
   const collapsed = kept

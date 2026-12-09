@@ -180,3 +180,10 @@ test("meaning changes alter the canonical form", () => {
     assert.notEqual(canonicalMarkdown(before), canonicalMarkdown(after), label);
   }
 });
+
+test("a non-ASCII tag name that case-folds to a block tag starts no HTML block", () => {
+  assert.equal(
+    canonicalMarkdown(lines("<\u017Fection> x", "a  b")),
+    canonicalMarkdown(lines("<\u017Fection> x", "a b"))
+  );
+});

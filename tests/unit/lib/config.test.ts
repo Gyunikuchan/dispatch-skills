@@ -3,10 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../../skills/dispatch/scripts/lib/config.ts";
 import {
   DEFAULT_WRITE_CONCURRENCY,
   loadCandidateConfig,
@@ -16,6 +12,10 @@ import {
   stripJsonc,
   validateConfig,
 } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type {
+  JsonObject,
+  JsonValue,
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import { defined } from "../../helpers/guards.ts";
 
 const isObject = (value: JsonValue | undefined): value is JsonObject =>
@@ -537,7 +537,7 @@ test("candidate reader separates a missing config from a faulty one", () => {
   const missing = loadCandidateConfig("/s", () => null);
 
   assert.equal(missing.ok, false);
-  assert.equal(missing.ok ? null : missing.candidateSeen, false);
+  assert.equal(missing.ok ? "" : missing.path, null);
   assert.match(missing.ok ? "" : missing.message, /Config file not found/u);
 
   const unparsable = loadCandidateConfig("/s", (file) =>
@@ -545,7 +545,10 @@ test("candidate reader separates a missing config from a faulty one", () => {
   );
 
   assert.equal(unparsable.ok, false);
-  assert.equal(unparsable.ok ? null : unparsable.candidateSeen, true);
+  assert.equal(
+    unparsable.ok ? null : unparsable.path,
+    path.join("/s", "config.jsonc")
+  );
 
   const unreadable = loadCandidateConfig("/s", (file) => {
     if (file.endsWith("config.local.jsonc")) {
@@ -556,6 +559,9 @@ test("candidate reader separates a missing config from a faulty one", () => {
   });
 
   assert.equal(unreadable.ok, false);
-  assert.equal(unreadable.ok ? null : unreadable.candidateSeen, true);
+  assert.equal(
+    unreadable.ok ? null : unreadable.path,
+    path.join("/s", "config.local.jsonc")
+  );
   assert.match(unreadable.ok ? "" : unreadable.message, /EACCES/u);
 });

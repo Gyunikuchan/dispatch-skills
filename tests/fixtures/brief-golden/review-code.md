@@ -56,7 +56,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 
 ### Severity
 Rate each finding on two dimensions; the toolkit derives severity from them. Report `impact` and `trigger`, never `severity`.
@@ -94,9 +94,9 @@ Anchor every in-scope finding on a line the diff adds or changes; a finding anch
 
 ### Context
 - Task: Add a retry budget to the fetch helper
-- Spec Path: .scratch/example/example.spec.md
-- Spec Hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-- Plan: .scratch/example/example.plan.md
+- Spec Path: <repo>/fixture.spec.md
+- Spec Hash: sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b
+- Plan: <repo>/fixture.plan.md
 The Spec Hash is the canonical identity reported by lint, not a hash of the raw file bytes.
 - Focus: General review
 - Scope: Full review

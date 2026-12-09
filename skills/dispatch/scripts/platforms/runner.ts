@@ -2,18 +2,23 @@
 // credential stripping, sensitive-file guardrail, attachments, argv spill, timeout with tree kill, output cap,
 // then `spec.parse`.
 
-import path from "node:path";
-
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { readOpencodeMessages } from "../lib/opencode-db.ts";
-import { SESSION_WORKTREES } from "../lib/session-paths.ts";
+import { hasText } from "../lib/json.ts";
+import { validSessionId } from "../lib/session.ts";
+import type { SessionRead } from "../lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../lib/usage/index.ts";
 import {
   baseCounters,
   hasUsageTokens,
   MAX_TOTAL_BYTES,
 } from "../lib/usage/read.ts";
-import { addCounters, COUNTER_KEYS, emptyModelMap } from "../lib/usage/rows.ts";
+import {
+  addCounters,
+  COUNTER_KEYS,
+  emptyModelMap,
+  OPTIONAL_COUNTER_KEYS,
+  soleModelUsage,
+} from "../lib/usage/rows.ts";
 import type {
   CoverageReason,
   DelegateResponse,
@@ -23,13 +28,21 @@ import type {
 } from "../lib/usage/rows.ts";
 import {
   KILL_ESCALATION_MS,
-  killArgv,
   mustSpill,
+  startTreeKill,
   sanitizeEnv,
   waitWithin,
 } from "./process-policy.ts";
 import { failOutcome } from "./response.ts";
+import {
+  findSensitiveMatch,
+  formatSafetyPrompt,
+  sessionScope,
+} from "./sensitive-paths.ts";
+import type { SessionScope } from "./sensitive-paths.ts";
+import { launchMarksOf, MAX_RESUMES } from "./types.ts";
 import type {
+  AttemptIds,
   DelegateRequest,
   Invocation,
   Launch,
@@ -38,16 +51,15 @@ import type {
   ModeId,
   OsEnv,
   PlatformSpec,
+  PlatformUsageContext,
   Prelaunch,
   PreparePorts,
   ProcessPort,
   ProcessResult,
   RunOutcome,
+  RunnerFs,
   UsageBaseline,
 } from "./types.ts";
-
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
 
 const invocationAttribution = (
   spec: PlatformSpec,
@@ -98,6 +110,32 @@ const recordInvocation = (
     req.onInvocation?.(row);
   });
 };
+
+/** Runs one session read; a throwing reader counts as an incomplete read. With `ids`, an adapter that names its session from the attempt sets `sessionId`. */
+const readSession = (
+  spec: PlatformSpec,
+  raw: string,
+  context: PlatformUsageContext,
+  ids?: AttemptIds
+): SessionRead | undefined => {
+  try {
+    return spec.sessionUsage?.(raw, {
+      ...context,
+      ...(ids !== undefined &&
+        spec.sessionUsageFromAttempt && {
+          sessionId: spec.attemptSession?.(raw, ids) ?? undefined,
+        }),
+    });
+  } catch {
+    return { complete: false };
+  }
+};
+
+/** The read's usage as `session` usage, only when its counters are valid. */
+const sessionUsageOf = (read: SessionRead | undefined) =>
+  read?.usage !== undefined && baseCounters(read.usage) !== undefined
+    ? { ...read.usage, provenance: "session" }
+    : undefined;
 
 /* oxlint-disable eslint/complexity -- attempt loop enumerates every prepare, launch, resume, and coverage branch; refactor deferred. */
 const runAttempts = async (
@@ -293,48 +331,71 @@ const runAttempts = async (
   let resumesUsed = req.resumesUsed ?? 0;
   let stalledOutcome: Extract<RunOutcome, { status: "fail" }> | null = null;
   let stalledResult: ProcessResult | null = null;
-  const MAX_RESUMES = 3;
   // NOTE: codex reports a session before an empty exit, so a session id alone does not prove the stall is recoverable.
   const MAX_EMPTY_OUTPUT_RESUMES = 1;
   let emptyOutputStreak = 0;
   const CAPACITY_WAIT_MS = 30_000;
   const CAPACITY_WAIT_CAP_MS = 120_000;
-  const VALID_NUDGE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
+  let lastSessionId = validSessionId(req.resume);
 
-  let lastSessionId =
-    typeof req.resume === "string" && VALID_NUDGE_ID.test(req.resume)
-      ? req.resume
-      : null;
+  // A resumed launch reports the session total; its own usage is the total less the launches since the last fresh one.
+  const launchUsage = (total: DiagnosticUsage, launch: LaunchRequest) => {
+    if (!hasText(launch.resume)) {
+      return total;
+    }
+
+    const lastFresh = invocations.findLastIndex((row) => !row.nudge);
+
+    const previousUsage = sumSessionUsage([
+      ...(lastFresh === -1 ? [req.priorUsage] : []),
+      ...invocations.slice(Math.max(0, lastFresh)).map((row) => row.usage),
+    ]);
+
+    return usageDelta(
+      total,
+      previousUsage,
+      total.provenance ===
+        spec.invocationAttribution?.retainWithoutBaselineProvenance
+    );
+  };
 
   let wrapUpUsed = false;
   let pendingWrapUp = false;
   let wrapUpPrev: ProcessResult | null = null;
 
-  const wrapUpTimeout = (prev: ProcessResult | null) => {
-    const outPath = prev?.stdoutPath ?? req.logPath;
+  const finish = (outcome: RunOutcome, result: ProcessResult | null) => ({
+    outcome,
+    result,
+    attempts,
+    briefFile: current.briefFile,
+    invocations,
+  });
 
-    return {
-      outcome: failOutcome(
+  const wrapUpTimeout = (prev: ProcessResult | null) =>
+    finish(
+      failOutcome(
         "timeout",
-        `wrap-up resume did not complete; partial output at ${outPath}`
+        `wrap-up resume did not complete; partial output at ${prev?.stdoutPath ?? req.logPath}`
       ),
-      result: prev,
-      attempts,
-      briefFile: current.briefFile,
-      invocations,
-    };
+      prev
+    );
+
+  // A launch that cannot start ends a wrap-up as its timeout and a stall resume as the stall; null leaves the fault to the caller.
+  const bail = (wrapUpLaunch: boolean, resumed: boolean) => {
+    if (wrapUpLaunch) {
+      return wrapUpTimeout(wrapUpPrev);
+    }
+
+    return resumed && stalledOutcome && stalledResult
+      ? finish(stalledOutcome, stalledResult)
+      : null;
   };
 
   // The capacity wait reuses the runner clock so every test harness keeps its existing ports.
   const sleep = async (ms: number) => {
-    // oxlint-disable-next-line promise/avoid-new -- clock.every is callback-only; a deferred promise bridges it to async/await.
+    // oxlint-disable-next-line promise/avoid-new -- clock.after is callback-only; a deferred promise bridges it to async/await.
     await new Promise<void>((resolve) => {
-      let stop: (() => void) | null = null;
-      // oxlint-disable-next-line unicorn/no-array-method-this-argument -- clock.every is a timer, not Array#every; no thisArg is passed.
-      stop = ports.clock.every(ms, () => {
-        stop?.();
-        resolve();
-      });
+      ports.clock.after(ms, resolve);
     });
   };
 
@@ -346,41 +407,20 @@ const runAttempts = async (
 
   let baseline: UsageBaseline = req.usageBaseline ?? "cumulative";
 
-  const reportedSession = (
-    partial: ProcessResult,
-    launchReq: LaunchRequest
-  ) => {
-    let id: string | null;
+  // One budget per launch, shared by its stdout and session reads.
+  const transcriptsOf = () => ({
+    fs: ports.usageFs ?? nodeHostUsageFs,
+    budget: { remaining: MAX_TOTAL_BYTES },
+  });
 
-    try {
-      id = spec.attemptSession?.(partial, launchReq) ?? null;
-    } catch {
-      id = null;
-    }
+  const reportedSession = (stdout: string, ids: AttemptIds) =>
+    validSessionId(spec.attemptSession?.(stdout, ids));
 
-    return typeof id === "string" && VALID_NUDGE_ID.test(id) ? id : null;
-  };
-
-  const resolveWrapUpSession = (
-    partial: ProcessResult,
-    launchReq: LaunchRequest
-  ) => {
-    const id = reportedSession(partial, launchReq);
-
-    if (id !== null) {
-      return id;
-    }
-
-    if (
-      hasText(launchReq.resume) &&
-      (spec.presetsSession === true || spec.silentUntilExit !== true) &&
-      VALID_NUDGE_ID.test(launchReq.resume)
-    ) {
-      return launchReq.resume;
-    }
-
-    return null;
-  };
+  const resolveWrapUpSession = (stdout: string, ids: AttemptIds) =>
+    reportedSession(stdout, ids) ??
+    (spec.presetsSession === true || spec.silentUntilExit !== true
+      ? validSessionId(ids.resume)
+      : null);
 
   // SECTION: interrupted launch. An earlier process began this launch and recorded no row; its window ends where the resume window starts.
   if (
@@ -391,46 +431,30 @@ const runAttempts = async (
     const open = req.openLaunch;
     const endMs = ports.clock.now();
     const coverage: CoverageReason[] = [];
-    let usage: DiagnosticUsage | undefined;
-    let read: ReturnType<NonNullable<PlatformSpec["sessionUsage"]>> | undefined;
 
     // An empty window cannot hold a record, so the read is skipped as unusable.
-    if (endMs > open.startMs) {
-      try {
-        read = spec.sessionUsage?.("", {
-          mode,
-          osEnv: ports.osEnv,
-          env: ports.env,
-          launchStartMs: open.startMs,
-          launchEndMs: endMs,
-          readOpencodeMessages,
-          cwd: req.cwd,
-          resumed: open.nudge === true,
-          sessionId: req.resume,
-          transcripts: {
-            fs: ports.usageFs ?? nodeHostUsageFs,
-            budget: { remaining: MAX_TOTAL_BYTES },
-          },
-        });
-      } catch {
-        read = { complete: false };
-      }
+    const read =
+      endMs > open.startMs
+        ? readSession(spec, "", {
+            mode,
+            osEnv: ports.osEnv,
+            env: ports.env,
+            launchStartMs: open.startMs,
+            launchEndMs: endMs,
+            cwd: req.cwd,
+            resumed: open.nudge === true,
+            sessionId: req.resume,
+            transcripts: transcriptsOf(),
+          })
+        : undefined;
+
+    const usage = sessionUsageOf(read);
+
+    if (usage) {
+      baseline = "none";
     }
 
-    const sessionUsage = read?.usage;
-
-    if (
-      (read?.complete === true || spec.acceptPartialSessionUsage === true) &&
-      sessionUsage !== undefined &&
-      baseCounters(sessionUsage) !== undefined
-    ) {
-      usage = { ...sessionUsage, provenance: "session" };
-      baseline = "none";
-
-      if (read?.complete !== true) {
-        coverage.push("transcript unavailable");
-      }
-    } else {
+    if (!usage || read?.complete !== true) {
       coverage.push("transcript unavailable");
     }
 
@@ -451,8 +475,7 @@ const runAttempts = async (
         outcome: "timeout",
         usageBaseline: baseline,
         usageWindowEndMs: endMs,
-        ...(open.nudge === true && { nudge: true as const }),
-        ...(open.wrapUp === true && { wrapUp: true as const }),
+        ...launchMarksOf(open),
         ...(usage && { usage }),
         ...(coverage.length > 0 && { coverage }),
       });
@@ -513,39 +536,20 @@ const runAttempts = async (
         });
       }
     } catch (error) {
-      if (isWrapUpLaunch) {
-        return wrapUpTimeout(wrapUpPrev);
-      }
+      const ended = bail(isWrapUpLaunch, isResume);
 
-      if (isResume && stalledOutcome && stalledResult) {
-        return {
-          outcome: stalledOutcome,
-          result: stalledResult,
-          attempts,
-          briefFile: current.briefFile,
-          invocations,
-        };
+      if (ended) {
+        return ended;
       }
 
       throw error;
     }
 
     if (pre?.kind === "fail") {
-      if (isWrapUpLaunch) {
-        return wrapUpTimeout(wrapUpPrev);
-      }
-
-      if (isResume && stalledOutcome && stalledResult) {
-        return {
-          outcome: stalledOutcome,
-          result: stalledResult,
-          attempts,
-          briefFile: current.briefFile,
-          invocations,
-        };
-      }
-
-      return unlaunched(pre.outcome, attempts, current.briefFile, steps);
+      return (
+        bail(isWrapUpLaunch, isResume) ??
+        unlaunched(pre.outcome, attempts, current.briefFile, steps)
+      );
     }
 
     let clockBehind = false;
@@ -575,25 +579,14 @@ const runAttempts = async (
         await pre.release();
       }
 
-      if (isWrapUpLaunch) {
-        return wrapUpTimeout(wrapUpPrev);
-      }
-
-      if (isResume && stalledOutcome && stalledResult) {
-        return {
-          outcome: stalledOutcome,
-          result: stalledResult,
+      return (
+        bail(isWrapUpLaunch, isResume) ??
+        unlaunched(
+          failOutcome("timeout", "preparation exhausted delegate deadline"),
           attempts,
-          briefFile: current.briefFile,
-          invocations,
-        };
-      }
-
-      return unlaunched(
-        failOutcome("timeout", "preparation exhausted delegate deadline"),
-        attempts,
-        current.briefFile,
-        steps
+          current.briefFile,
+          steps
+        )
       );
     }
 
@@ -610,27 +603,12 @@ const runAttempts = async (
 
     // oxlint-disable-next-line eslint/no-loop-func -- the callback intentionally observes the latest `current` launch inside this sequential loop.
     const nameSession = () => {
-      let log: string;
-
-      try {
-        log = ports.fs.readText(current.logPath);
-      } catch {
-        return null;
-      }
-
-      const partial: ProcessResult = {
-        exit: null,
-        signal: null,
-        stdout: log,
-        stdoutPath: current.logPath,
+      const id = resolveWrapUpSession(ports.fs.readText(current.logPath), {
         stderrTail: "",
-        durationMs: 0,
-        timedOut: true,
-        truncated: false,
         wrapUpStop: true,
-      };
-
-      const id = resolveWrapUpSession(partial, current);
+        resume: current.resume,
+        sessionPreset: current.sessionPreset,
+      });
 
       if (hasText(id)) {
         wrapUpSessionForResume = id;
@@ -676,18 +654,10 @@ const runAttempts = async (
       previousEndMs = ports.clock.now();
       launchEndMs = previousEndMs;
     } catch (error) {
-      if (isWrapUpLaunch) {
-        return wrapUpTimeout(wrapUpPrev);
-      }
+      const ended = bail(isWrapUpLaunch, isResume);
 
-      if (isResume && stalledOutcome && stalledResult) {
-        return {
-          outcome: stalledOutcome,
-          result: stalledResult,
-          attempts,
-          briefFile: current.briefFile,
-          invocations,
-        };
+      if (ended) {
+        return ended;
       }
 
       throw error;
@@ -719,176 +689,144 @@ const runAttempts = async (
       outcome: responseOutcome,
     });
 
-    try {
-      const wantUsage =
-        (req.collectUsage === true ||
-          (spec.resumeUsage === "cumulative" &&
-            req.onInvocation !== undefined)) &&
-        !result.truncated &&
-        (!hasText(current.resume) || spec.resumeUsage !== undefined);
+    const wantUsage =
+      (req.collectUsage === true ||
+        (spec.resumeUsage === "cumulative" &&
+          req.onInvocation !== undefined)) &&
+      !result.truncated &&
+      (!hasText(current.resume) || spec.resumeUsage !== undefined);
 
-      if (wantUsage) {
-        const transcripts = {
-          fs: ports.usageFs ?? nodeHostUsageFs,
-          budget: { remaining: MAX_TOTAL_BYTES },
-        };
+    if (wantUsage) {
+      const transcripts = transcriptsOf();
 
-        let stdoutUsage: DiagnosticUsage | undefined;
+      let stdoutUsage: DiagnosticUsage | undefined;
 
-        try {
-          stdoutUsage = spec.usage?.(result.stdout, {
-            mode,
-            osEnv: ports.osEnv,
-            env: ports.env,
-            launchStartMs,
-            launchEndMs,
-            readOpencodeMessages,
-            transcripts,
-          });
-        } catch {
-          /* A stdout parse error leaves the transcript eligible. */
-        }
+      try {
+        stdoutUsage = spec.usage?.(result.stdout, {
+          mode,
+          osEnv: ports.osEnv,
+          env: ports.env,
+          launchStartMs,
+          launchEndMs,
+          transcripts,
+        });
+      } catch {
+        /* A stdout parse error leaves the transcript eligible. */
+      }
 
-        const stdoutCounters = baseCounters(stdoutUsage);
-        let sessionRead: ReturnType<NonNullable<PlatformSpec["sessionUsage"]>>;
+      const stdoutCounters = baseCounters(stdoutUsage);
 
-        if (req.collectUsage === true && spec.sessionUsage) {
-          try {
-            sessionRead = clockBehind
-              ? { complete: false }
-              : spec.sessionUsage(result.stdout, {
-                  mode,
-                  osEnv: ports.osEnv,
-                  env: ports.env,
-                  launchStartMs,
-                  launchEndMs,
-                  readOpencodeMessages,
-                  cwd: current.cwd,
-                  resumed: isResume,
-                  collectResponses: true,
-                  transcripts,
-                  ...(spec.sessionUsageFromAttempt && {
-                    sessionId:
-                      spec.attemptSession?.(result, current) ?? undefined,
-                  }),
-                });
-          } catch {
-            sessionRead = { complete: false };
-          }
-        }
+      let sessionRead: SessionRead | undefined;
 
-        responses = sessionRead?.responses;
-        const sessionUsage = sessionRead?.usage;
-        const sessionCounters = baseCounters(sessionUsage);
+      if (req.collectUsage === true && spec.sessionUsage) {
+        sessionRead = clockBehind
+          ? { complete: false }
+          : readSession(
+              spec,
+              result.stdout,
+              {
+                mode,
+                osEnv: ports.osEnv,
+                env: ports.env,
+                launchStartMs,
+                launchEndMs,
+                cwd: current.cwd,
+                resumed: isResume,
+                collectResponses: true,
+                transcripts,
+              },
+              attemptIds(result, current)
+            );
+      }
 
-        if (
-          (sessionRead?.complete === true ||
-            spec.acceptPartialSessionUsage === true) &&
-          sessionUsage !== undefined &&
-          sessionCounters !== undefined
-        ) {
-          usage = { ...sessionUsage, provenance: "session" };
-          baseline = "none";
+      responses = sessionRead?.responses;
+      const sessionUsage = sessionUsageOf(sessionRead);
 
-          if (sessionRead?.complete !== true) {
-            coverage.push("transcript unavailable");
-          }
-        } else {
-          if (sessionRead !== undefined) {
-            coverage.push("transcript unavailable");
-          }
+      if (sessionUsage) {
+        usage = sessionUsage;
+        baseline = "none";
 
-          if (
-            sessionRead?.invalidCounters ||
-            (sessionUsage && !sessionCounters) ||
-            (stdoutUsage && !stdoutCounters)
-          ) {
-            coverage.push("invalid counters");
-          }
-
-          if (!stdoutCounters) {
-            stdoutUsage = undefined;
-          }
-
-          const perLaunchStdout =
-            stdoutUsage !== undefined &&
-            stdoutUsage.provenance === spec.perLaunchUsageProvenance;
-
-          const isCumulativeStdout =
-            spec.resumeUsage === "cumulative" && !perLaunchStdout;
-
-          const observedEvent =
-            stdoutUsage !== undefined &&
-            stdoutUsage.provenance === spec.zeroUsageProvenance;
-
-          if (!isCumulativeStdout) {
-            usage = stdoutUsage
-              ? { ...stdoutUsage, provenance: "stdout" }
-              : undefined;
-            baseline = "none";
-          } else if (baseline === "cumulative" && stdoutUsage !== undefined) {
-            let resolved = stdoutUsage;
-
-            if (hasText(current.resume)) {
-              const lastFresh = invocations.findLastIndex((row) => !row.nudge);
-
-              const previousUsage = sumSessionUsage([
-                ...(lastFresh === -1 ? [req.priorUsage] : []),
-                ...invocations
-                  .slice(Math.max(0, lastFresh))
-                  .map((row) => row.usage),
-              ]);
-
-              const retainAttribution =
-                stdoutUsage.provenance ===
-                spec.invocationAttribution?.retainWithoutBaselineProvenance;
-
-              resolved = usageDelta(
-                stdoutUsage,
-                previousUsage,
-                retainAttribution
-              );
-            }
-
-            usage = { ...resolved, provenance: "stdout" };
-          } else {
-            usage = undefined;
-            baseline = "none";
-          }
-
-          const selected = baseCounters(usage);
-
-          const perLaunchReport =
-            perLaunchStdout || spec.resumeUsage === "per-launch";
-
-          if (
-            stdoutCounters &&
-            !hasUsageTokens(stdoutCounters) &&
-            !observedEvent &&
-            !(outcome.status === "ok" && perLaunchReport)
-          ) {
-            coverage.push("unverified zero");
-            usage = undefined;
-            baseline = "none";
-          } else if (
-            req.collectUsage === true &&
-            hasText(current.resume) &&
-            selected !== undefined &&
-            !hasUsageTokens(selected) &&
-            stdoutCounters &&
-            hasUsageTokens(stdoutCounters)
-          ) {
-            // A zero delta from a nonzero cumulative report preserves the baseline without proving a response.
-            coverage.push("unverified zero");
-            usage = undefined;
-          }
+        if (sessionRead?.complete !== true) {
+          coverage.push("transcript unavailable");
         }
       } else {
-        baseline = "none";
+        if (sessionRead !== undefined) {
+          coverage.push("transcript unavailable");
+        }
+
+        // Here a session usage is present only with invalid counters.
+        if (
+          sessionRead?.invalidCounters ||
+          sessionRead?.usage !== undefined ||
+          (stdoutUsage && !stdoutCounters)
+        ) {
+          coverage.push("invalid counters");
+        }
+
+        if (!stdoutCounters) {
+          stdoutUsage = undefined;
+        }
+
+        const perLaunchStdout =
+          stdoutUsage !== undefined &&
+          stdoutUsage.provenance === spec.perLaunchUsageProvenance;
+
+        const isCumulativeStdout =
+          spec.resumeUsage === "cumulative" && !perLaunchStdout;
+
+        const observedEvent =
+          stdoutUsage !== undefined &&
+          stdoutUsage.provenance === spec.zeroUsageProvenance;
+
+        if (!isCumulativeStdout) {
+          usage = stdoutUsage
+            ? { ...stdoutUsage, provenance: "stdout" }
+            : undefined;
+          baseline = "none";
+        } else if (baseline === "cumulative" && stdoutUsage !== undefined) {
+          try {
+            usage = {
+              ...launchUsage(stdoutUsage, current),
+              provenance: "stdout",
+            };
+          } catch {
+            // Malformed adapter models fail the delta; the launch keeps its outcome without usage.
+            usage = undefined;
+            baseline = "none";
+          }
+        } else {
+          usage = undefined;
+          baseline = "none";
+        }
+
+        const selected = baseCounters(usage);
+
+        const perLaunchReport =
+          perLaunchStdout || spec.resumeUsage === "per-launch";
+
+        if (
+          stdoutCounters &&
+          !hasUsageTokens(stdoutCounters) &&
+          !observedEvent &&
+          !(outcome.status === "ok" && perLaunchReport)
+        ) {
+          coverage.push("unverified zero");
+          usage = undefined;
+          baseline = "none";
+        } else if (
+          req.collectUsage === true &&
+          hasText(current.resume) &&
+          selected !== undefined &&
+          !hasUsageTokens(selected) &&
+          stdoutCounters &&
+          hasUsageTokens(stdoutCounters)
+        ) {
+          // A zero delta from a nonzero cumulative report preserves the baseline without proving a response.
+          coverage.push("unverified zero");
+          usage = undefined;
+        }
       }
-    } catch {
-      usage = undefined;
-      /* A usage parse failure cannot change platform results. */
+    } else {
       baseline = "none";
     }
 
@@ -932,13 +870,7 @@ const runAttempts = async (
 
     if (isWrapUpLaunch) {
       if (outcome.status === "ok") {
-        return {
-          outcome,
-          result,
-          attempts,
-          briefFile: current.briefFile,
-          invocations,
-        };
+        return finish(outcome, result);
       }
 
       return wrapUpTimeout(result);
@@ -962,39 +894,22 @@ const runAttempts = async (
           result.truncated ||
           outcome.cls !== "timeout"
         ) {
-          return {
-            outcome,
-            result,
-            attempts,
-            briefFile: current.briefFile,
-            invocations,
-          };
+          return finish(outcome, result);
         }
 
         const sessionId =
-          wrapUpSessionForResume ?? resolveWrapUpSession(result, current);
+          wrapUpSessionForResume ??
+          resolveWrapUpSession(result.stdout, attemptIds(result, current));
 
         if (wrapUpUsed || !hasText(sessionId)) {
-          return {
-            outcome,
-            result,
-            attempts,
-            briefFile: current.briefFile,
-            invocations,
-          };
+          return finish(outcome, result);
         }
 
         copyStalled(result, current.model);
         const remainingWrapUp = deadline - ports.clock.now();
 
         if (remainingWrapUp <= 0) {
-          return {
-            outcome,
-            result,
-            attempts,
-            briefFile: current.briefFile,
-            invocations,
-          };
+          return finish(outcome, result);
         }
 
         try {
@@ -1029,7 +944,9 @@ const runAttempts = async (
         outcome.retryWithoutEffort !== true;
 
       if (resumable) {
-        lastSessionId = reportedSession(result, current) ?? lastSessionId;
+        lastSessionId =
+          reportedSession(result.stdout, attemptIds(result, current)) ??
+          lastSessionId;
         copyStalled(result, current.model);
 
         if (
@@ -1044,13 +961,7 @@ const runAttempts = async (
             );
 
             if (deadline - ports.clock.now() <= waitMs) {
-              return {
-                outcome,
-                result,
-                attempts,
-                briefFile: current.briefFile,
-                invocations,
-              };
+              return finish(outcome, result);
             }
 
             // oxlint-disable-next-line eslint/no-await-in-loop -- nudge backoff is a bounded sequential wait.
@@ -1079,22 +990,16 @@ const runAttempts = async (
                 wrapUpAt
               );
             } catch {
-              return {
-                outcome: stalledOutcome,
-                result: stalledResult,
-                attempts,
-                briefFile: current.briefFile,
-                invocations,
-              };
+              // An unbuildable resume (spill write, argv) ends the run as the stall it would continue.
+              return finish(stalledOutcome, stalledResult);
             }
 
             resumesUsed += 1;
-
-            try {
-              req.onResume?.(lastSessionId, resumesUsed);
-            } catch {
-              // An observer failure must not stop the resume.
-            }
+            const resumedId = lastSessionId;
+            const resumeCount = resumesUsed;
+            notifyObserver(() => {
+              req.onResume?.(resumedId, resumeCount);
+            });
 
             continue;
           }
@@ -1102,16 +1007,22 @@ const runAttempts = async (
       }
     }
 
-    return {
-      outcome,
-      result,
-      attempts,
-      briefFile: current.briefFile,
-      invocations,
-    };
+    return finish(outcome, result);
   }
 };
 /* oxlint-enable eslint/complexity */
+
+/** The session evidence of an attempt beside its stdout: its stop reason, stderr and launch ids. */
+export const attemptIds = (
+  out: ProcessResult,
+  launch: LaunchRequest
+): AttemptIds => ({
+  stderrTail: out.stderrTail,
+  idleMs: out.idleMs,
+  wrapUpStop: out.wrapUpStop,
+  resume: launch.resume,
+  sessionPreset: launch.sessionPreset,
+});
 
 /** Parse, then the runner-owned classes: sandbox inactive, timeout, output cap. Partial output stays at `stdoutPath`. */
 const settle = (
@@ -1168,9 +1079,9 @@ const DEFAULT_ATTACHMENT_LIMITS = {
 /** Silence on both stdout and stderr that stops a delegate before its overall deadline. */
 export const IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
-const BETWEEN_STEPS_MS = 60_000;
+export const BETWEEN_STEPS_MS = 60_000;
 const IDLE_CHECK_MS = 10_000;
-const IN_STEP_MS = 180_000;
+export const IN_STEP_MS = 180_000;
 
 export const CONTINUE_PROMPT =
   "Your previous turn stopped before a final answer. Continue the task from where you stopped and return your final answer in the format the original prompt requires.";
@@ -1195,320 +1106,7 @@ const deadlineNotice = (
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf-8");
 
-// SECTION: Sensitive-file guardrail
-
-const DENIED_EXTENSIONS = [
-  "pem",
-  "key",
-  "pkcs12",
-  "pfx",
-  "p12",
-  "kdbx",
-  "keystore",
-  "jks",
-  "ovpn",
-] as const;
-
-const SENSITIVE_FILE_PATTERNS: readonly RegExp[] = [
-  /\.env(?<rg1>$|\..+)/iu,
-  new RegExp(`\\.(?:${DENIED_EXTENSIONS.join("|")})$`, "iu"),
-  /id_(?<rg1>rsa|dsa|ecdsa|ed25519)(?<rg2>$|\.)/iu,
-  /\.npmrc$/iu,
-  /\.pypirc$/iu,
-  /\.netrc$/iu,
-  /\.htpasswd$/iu,
-  /\.pgpass$/iu,
-  /\.my\.cnf$/iu,
-  /\.s3cfg$/iu,
-  /\.boto$/iu,
-  /\.terraformrc$/iu,
-  /terraform\.rc$/iu,
-  /wp-config\.php$/iu,
-  /\.git[/\\]credentials/iu,
-  /\.git-credentials$/iu,
-  /\.aws[/\\]credentials/iu,
-  /\.ssh[/\\]/iu,
-  /\.gnupg[/\\]/iu,
-  /\.docker[/\\]config\.json$/iu,
-  /\.vault-token$/iu,
-  /credentials\.json$/iu,
-  /service[-_]?account.*\.json$/iu,
-];
-
-// Basename only: a full-path test would flag any ancestor such as `my-token-service/`.
-// NOTE: `_` counts as a separator (`\b` treats it as a word char, so `api_token.txt` would slip through).
-// NOTE: no `u` flag; `iu` folds U+212A/U+017F into [a-z], so those separators would hide a match.
-const SENSITIVE_BASENAME_PATTERNS: readonly RegExp[] = [
-  // oxlint-disable-next-line eslint/require-unicode-regexp -- see NOTE above.
-  /(?:^|[^a-z0-9])token(?:[^a-z0-9]|$)/i,
-  // oxlint-disable-next-line eslint/require-unicode-regexp -- see NOTE above.
-  /(?:^|[^a-z0-9])secrets?(?:[^a-z0-9]|$)/i,
-];
-
-const SENSITIVE_DIR_PATTERNS: readonly RegExp[] = [
-  /[/\\]\.ssh(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.gnupg(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.gpg(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.aws(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.azure(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.docker(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.password-store(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.kube(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.helm(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.terraform\.d(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.config[/\\]gcloud(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.config[/\\]gh(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.config[/\\]op(?<rg1>[/\\]|$)/iu,
-  /[/\\]\.local[/\\]share[/\\]keyrings(?<rg1>[/\\]|$)/iu,
-  /[/\\]AppData[/\\]Roaming[/\\]gcloud(?<rg1>[/\\]|$)/iu,
-  /[/\\]AppData[/\\]Roaming[/\\]GitHub CLI(?<rg1>[/\\]|$)/iu,
-  /[/\\]Microsoft[/\\]Credentials(?<rg1>[/\\]|$)/iu,
-];
-
-const regexLiterals = (patterns: readonly RegExp[]) =>
-  patterns.map(String).join(", ");
-
-// The prompt text derives from the arrays above so it cannot drift from `findSensitiveMatch`.
-const DENYLIST_BLOCK =
-  `[DENIED FILE PATTERNS]: ${regexLiterals(SENSITIVE_FILE_PATTERNS)}\n` +
-  `[DENIED BASENAME WORDS] (tested on the file name; any character other than ASCII letters and digits separates words, e.g. api_token.txt and client-secrets.json): ${regexLiterals(SENSITIVE_BASENAME_PATTERNS)}\n` +
-  `[DENIED DIRECTORIES]: ${regexLiterals(SENSITIVE_DIR_PATTERNS)}`;
-
-/** The canonical denylist arrays and the prompt block rendered from them. */
-export const denylist = () => ({
-  block: DENYLIST_BLOCK,
-  extensions: DENIED_EXTENSIONS,
-  file: SENSITIVE_FILE_PATTERNS,
-  basename: SENSITIVE_BASENAME_PATTERNS,
-  directory: SENSITIVE_DIR_PATTERNS,
-});
-
-export const GUARDRAIL_HEADER = "[SECURITY GUARDRAIL]";
-
-/** Where the word-pattern exemption applies; worktree roots stay excluded because they hold host source. */
-interface SessionScope {
-  sessionRoot?: string;
-  sessionRealRoot?: string;
-  worktreeRealRoot?: string;
-  worktreeRoots?: readonly string[];
-}
-
-export const formatSafetyPrompt = (
-  raw: string,
-  scope: {
-    workspaceRoot?: string;
-    attachedFiles?: readonly string[];
-  } & SessionScope = {}
-) => {
-  const lines: string[] = [];
-
-  if (hasText(scope.workspaceRoot)) {
-    lines.push(`[PRIMARY WORKSPACE]: ${scope.workspaceRoot}`);
-  }
-
-  // NOTE: only the word patterns yield inside one directory; the other denied patterns still apply there, and worktrees hold host source.
-  const real =
-    hasText(scope.sessionRealRoot) &&
-    scope.sessionRealRoot !== scope.sessionRoot
-      ? ` (resolved ${scope.sessionRealRoot})`
-      : "";
-
-  const worktree = hasText(scope.sessionRoot)
-    ? `${scope.sessionRoot}/${SESSION_WORKTREES}`
-    : "";
-
-  const physicalWorktree =
-    scope.worktreeRealRoot ??
-    (hasText(scope.sessionRealRoot)
-      ? `${scope.sessionRealRoot}/${SESSION_WORKTREES}`
-      : worktree);
-
-  const worktreeReal =
-    physicalWorktree && physicalWorktree !== worktree
-      ? ` (resolved ${physicalWorktree})`
-      : "";
-
-  const checkouts =
-    scope.worktreeRoots !== undefined && scope.worktreeRoots.length > 0
-      ? ` or a resolved checkout directory (${scope.worktreeRoots.join(", ")})`
-      : "";
-
-  const sessionExemption = hasText(scope.sessionRoot)
-    ? `[SESSION ARTIFACTS]: a file under ${scope.sessionRoot}${real} whose resolved path is also under ${scope.sessionRealRoot ?? scope.sessionRoot} is exempt from the whole basename words token, secret, and secrets, except a file under ${worktree}${worktreeReal}${checkouts}; every other denied pattern applies; if the path cannot be resolved, no exemption applies.\n`
-    : "";
-
-  // Per-launch text follows the body so the guard and body keep a stable prefix.
-  const attached =
-    scope.attachedFiles !== undefined && scope.attachedFiles.length > 0
-      ? `\n\n[ATTACHED FILES]: ${scope.attachedFiles.join(", ")}`
-      : "";
-
-  return (
-    `${GUARDRAIL_HEADER}\n` +
-    `- You may read files from the workspace, attached paths, and tool/runtime directories.\n` +
-    `- You MUST NOT read files or directories matching the denied patterns below.\n${
-      lines.length ? `${lines.join("\n")}\n` : ""
-    }${DENYLIST_BLOCK}\n${sessionExemption}--------------------------------------------------\n\n${raw}${attached}`
-  );
-};
-
-const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
-
-// Windows compares paths case-insensitively, as `samePath` in lib/session.ts does.
-const pathKey = (value: string) => {
-  const resolved = path.resolve(value);
-
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-};
-
-/** Whether `file` sits at or under `root`. */
-const insidePath = (file: string, root: string) => {
-  const relative = path.relative(pathKey(root), pathKey(file));
-
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
-};
-
-const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
-
-/** 'file' | 'dir' when `file` or its realpath (symlink target) matches the denylist, else null. */
-// oxlint-disable-next-line eslint/complexity -- denylist checks enumerate every file, directory, and path-key branch; refactor deferred.
-export const findSensitiveMatch = (
-  file: string,
-  realpath: (file: string) => string | null,
-  session: SessionScope = {}
-) => {
-  const {
-    sessionRoot,
-    sessionRealRoot = sessionRoot,
-    worktreeRealRoot,
-    worktreeRoots = [],
-  } = session;
-
-  const real = realpath(file);
-  const candidates = real === null || real === file ? [file] : [file, real];
-
-  // NOTE: an unresolvable path gets no exemption: a symlink may point at a real secret outside the session.
-  const lexicalWorktree =
-    sessionRoot === undefined ? "" : worktreeRoot(sessionRoot);
-
-  const physicalWorktree =
-    sessionRealRoot === undefined
-      ? lexicalWorktree
-      : worktreeRoot(sessionRealRoot);
-
-  const resolvedWorktree =
-    worktreeRealRoot ??
-    (lexicalWorktree ? realpath(lexicalWorktree) : null) ??
-    "";
-
-  const resolvedPhysical = physicalWorktree
-    ? (realpath(physicalWorktree) ?? "")
-    : "";
-
-  const underWorktree = [
-    lexicalWorktree,
-    physicalWorktree,
-    resolvedWorktree,
-    resolvedPhysical,
-    ...worktreeRoots,
-  ]
-    .filter(Boolean)
-    .some(
-      (root) =>
-        insidePath(file, root) || (real !== null && insidePath(real, root))
-    );
-
-  const sessionExempt =
-    sessionRoot !== undefined &&
-    real !== null &&
-    insidePath(file, sessionRoot) &&
-    insidePath(real, sessionRealRoot ?? sessionRoot) &&
-    !underWorktree;
-
-  for (const candidate of candidates) {
-    const base = basename(candidate);
-
-    if (
-      SENSITIVE_FILE_PATTERNS.some(
-        (pattern) => pattern.test(candidate) || pattern.test(base)
-      )
-    ) {
-      return "file";
-    }
-
-    if (
-      !sessionExempt &&
-      SENSITIVE_BASENAME_PATTERNS.some((pattern) => pattern.test(base))
-    ) {
-      return "file";
-    }
-  }
-
-  return candidates.some((candidate) =>
-    SENSITIVE_DIR_PATTERNS.some((pattern) => pattern.test(candidate))
-  )
-    ? "dir"
-    : null;
-};
-
 // SECTION: Attachments
-
-export interface RunnerFs {
-  readText: (file: string) => string;
-  writeText: (file: string, text: string) => void;
-  /** Resolved real path, or null when missing. */
-  realpath: (file: string) => string | null;
-  /** Directory entry names; throws when the directory cannot be read. */
-  readdir: (directory: string) => readonly string[];
-  /** Regular-file size, or null when absent or not a file. */
-  size: (file: string) => number | null;
-  /** First `maxBytes` bytes decoded as UTF-8. */
-  readPrefix: (file: string, maxBytes: number) => string;
-}
-
-/** Failed checkout discovery removes the exemption rather than failing open. */
-export const sessionScope = (sessionRoot: string | undefined, fs: RunnerFs) => {
-  if (sessionRoot === undefined) {
-    return {};
-  }
-
-  const lexical = worktreeRoot(sessionRoot);
-  let worktreeRoots: string[];
-
-  try {
-    worktreeRoots = fs.readdir(lexical).flatMap((name) => {
-      const child = path.join(lexical, name);
-      const real = fs.realpath(child);
-
-      if (real === null) {
-        throw new Error("unresolved checkout");
-      }
-
-      return real !== child && !insidePath(real, lexical) ? [real] : [];
-    });
-  } catch (error) {
-    if (nodeErrorCode(error) !== "ENOENT") {
-      return {};
-    }
-
-    worktreeRoots = [];
-  }
-
-  const sessionRealRoot = fs.realpath(sessionRoot);
-  const worktreeRealRoot = fs.realpath(lexical);
-
-  return {
-    sessionRoot,
-    ...(!(sessionRealRoot === null) && { sessionRealRoot }),
-    ...(!(worktreeRealRoot === null) && { worktreeRealRoot }),
-    ...(worktreeRoots.length && { worktreeRoots }),
-  };
-};
 
 /** Caps each file and the total; wraps each in a nonce-tagged DATA block so content cannot pose as instructions. */
 export const buildAttachmentBlock = (
@@ -1586,6 +1184,22 @@ const spillPointer = (briefFile: string) =>
   "Your full task brief was written to a file to keep it off the command line. " +
   `FIRST ACTION: read this file in full, then carry out the instructions it contains. Brief file: ${briefFile.replaceAll("\\", "/")}`;
 
+/** The first row's fields with zero counters and no attribution; a counter the row reports restarts at zero, so adding the row counts it once. */
+const emptyTotalOf = (row: DiagnosticUsage) => {
+  const total: DiagnosticUsage = { ...row, input: 0, output: 0 };
+  delete total.models;
+  delete total.actualModels;
+  delete total.actualEffort;
+
+  for (const key of OPTIONAL_COUNTER_KEYS) {
+    if (total[key] !== undefined) {
+      total[key] = 0;
+    }
+  }
+
+  return total;
+};
+
 /** Combine invocation deltas for a platform session, including per-model attribution. */
 export const sumSessionUsage = (
   rows: readonly (DiagnosticUsage | undefined)[]
@@ -1600,17 +1214,7 @@ export const sumSessionUsage = (
       continue;
     }
 
-    if (!total) {
-      total = { ...row, input: 0, output: 0 };
-      delete total.models;
-      delete total.cacheRead;
-      delete total.cacheWrite;
-      delete total.cacheWrite5m;
-      delete total.cacheWrite1h;
-      delete total.reasoning;
-      delete total.actualModels;
-      delete total.actualEffort;
-    }
+    total ??= emptyTotalOf(row);
 
     if (!row.models) {
       completeModels = false;
@@ -1686,18 +1290,7 @@ const usageDelta = (
           if (modelKeys.length === 1 && onlyModel !== undefined) {
             result.models = Object.assign(
               emptyModelMap<DiagnosticModelUsage>(),
-              {
-                [onlyModel]: {
-                  input: result.input,
-                  output: result.output,
-                  ...(result.cacheRead !== undefined && {
-                    cacheRead: result.cacheRead,
-                  }),
-                  ...(result.reasoning !== undefined && {
-                    reasoning: result.reasoning,
-                  }),
-                },
-              }
+              { [onlyModel]: soleModelUsage(result) }
             );
           } else {
             delete result.models;
@@ -1764,6 +1357,8 @@ const usageDelta = (
 interface RunnerClock {
   now: () => number;
   every: (ms: number, fn: () => void) => () => void;
+  /** One-shot timer; the returned stop cancels it before it fires. */
+  after: (ms: number, fn: () => void) => () => void;
   elapsed?: () => number;
 }
 
@@ -1840,49 +1435,38 @@ const launchOnce = async (
       return;
     }
 
-    if (ports.osEnv.os === "win32") {
-      try {
-        const killer = ports.process.start(
-          {
-            argv: killArgv("win32", pid),
-            stdin: null,
-            env: launch.env,
-            cwd: launch.cwd,
-          },
-          { logPath: `${req.logPath}.kill`, capBytes: 4096 }
-        );
+    // NOTE: the stop attempt runs before the timers cancel so a failed stop keeps the deadline kill.
+    try {
+      const killer = startTreeKill(
+        ports.process,
+        ports.osEnv.os,
+        pid,
+        launch,
+        req.logPath,
+        "SIGTERM"
+      );
 
-        if (hasText(ownedTreeLabel)) {
-          taskkillDone = killer.done;
-        }
-      } catch (error) {
-        if (!hasText(ownedTreeLabel)) {
-          throw error;
-        }
-
-        taskkillStartFailed = true;
+      if (hasText(ownedTreeLabel)) {
+        taskkillDone = killer;
+      }
+    } catch (error) {
+      if (!hasText(ownedTreeLabel) || ports.osEnv.os !== "win32") {
+        throw error;
       }
 
-      stopTimeout();
-      stopIdle();
-      timedOut = true;
-      markKilled();
-
-      return;
+      taskkillStartFailed = true;
     }
 
-    // NOTE: a negative pid signals the whole group so launcher grandchildren die too.
-    // NOTE: the stop attempt runs before the timers cancel so a failed stop keeps the deadline kill.
-    ports.process.signal(-pid, "SIGTERM");
     stopTimeout();
     stopIdle();
     timedOut = true;
     markKilled();
-    // oxlint-disable-next-line unicorn/no-array-method-this-argument -- clock.every is a timer, not Array#every; no thisArg is passed.
-    escalate = ports.clock.every(KILL_ESCALATION_MS, () => {
-      escalate?.();
-      ports.process.signal(-pid, "SIGKILL");
-    });
+
+    if (ports.osEnv.os !== "win32") {
+      escalate = ports.clock.after(KILL_ESCALATION_MS, () => {
+        ports.process.signal(-pid, "SIGKILL");
+      });
+    }
   };
 
   // Settlement is measured apart from the response; budgets are the existing bounds.
@@ -1923,16 +1507,7 @@ const launchOnce = async (
     const fireIn = wrapUp.runDeadline - WRAP_UP_LEAD_MS - ports.clock.now();
 
     if (fireIn > 0) {
-      let fired = false;
-      // oxlint-disable-next-line unicorn/no-array-method-this-argument -- clock.every is a timer, not Array#every; no thisArg is passed.
-      stopWrapUp = ports.clock.every(fireIn, () => {
-        if (fired) {
-          return;
-        }
-
-        fired = true;
-        stopWrapUp();
-
+      stopWrapUp = ports.clock.after(fireIn, () => {
         if (timedOut) {
           return;
         }

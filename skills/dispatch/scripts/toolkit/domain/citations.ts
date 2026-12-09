@@ -1,20 +1,19 @@
 // Pure repo-relative line-reference validation for plan and design documents.
 
-import { safeRelativePath } from "./context.ts";
 import { defined } from "./defined.ts";
-import { RESOLUTION_HEADING } from "./document-lint.ts";
-import { commentOpenOutsideCode, FENCE } from "./markdown-structure.ts";
+import { linter, RESOLUTION_HEADING } from "./document-lint.ts";
+import type { LintDefect } from "./document-lint.ts";
+import {
+  closesFence,
+  openingFence,
+  stripComments,
+} from "./markdown-structure.ts";
+import { lineCount, LINE_REF, safeRelativePath } from "./relative-path.ts";
 
-export interface CitationDefect {
-  code: "broken-citation";
-  severity: "defect";
-  line: number;
-  message: string;
-}
+const lint = linter({ "broken-citation": "defect" });
 
 type Container = { kind: "quote" } | { kind: "list"; indent: number };
 
-const LINE_REF = /^(?<cap1>.+?):(?<cap2>\d+)(?:-(?<cap3>\d+))?$/u;
 const QUOTE_PREFIX = /^ {0,3}> ?/u;
 const LIST_PREFIX = /^(?<cap1> {0,3}(?:[-*+]|\d+[.)]) +)/u;
 const IPV4 = /^\d+(?:\.\d+){3}$/u;
@@ -36,19 +35,6 @@ const WELL_KNOWN_ROOT_FILES = new Set([
   "Rakefile",
   "Justfile",
 ]);
-
-const lineCount = (content: string) =>
-  content === "" ? 0 : content.replace(/\r?\n$/u, "").split(/\r?\n/u).length;
-
-const opensBacktickSpanOnLine = (text: string, marker: string) => {
-  if (!marker.startsWith("`")) {
-    return false;
-  }
-
-  const start = text.indexOf(marker);
-
-  return start !== -1 && text.slice(start + marker.length).includes("`");
-};
 
 const stripHeadingPrefix = (heading: string) =>
   heading.replace(/^##\s+/u, "").trim();
@@ -80,39 +66,6 @@ const peelContainers = (line: string, stack: readonly Container[]) => {
   }
 
   return { rest, matched };
-};
-
-const commentFreeText = (line: string, inComment: boolean) => {
-  let text = "";
-  let cursor = 0;
-  let active = inComment;
-
-  while (cursor < line.length) {
-    if (active) {
-      const close = line.indexOf("-->", cursor);
-
-      if (close === -1) {
-        break;
-      }
-
-      active = false;
-      cursor = close + 3;
-      continue;
-    }
-
-    const open = commentOpenOutsideCode(line, cursor);
-
-    if (open === -1) {
-      text += line.slice(cursor);
-      break;
-    }
-
-    text += line.slice(cursor, open);
-    active = true;
-    cursor = open + 4;
-  }
-
-  return { text, inComment: active };
 };
 
 const openContainers = (line: string, stack: Container[]) => {
@@ -147,11 +100,11 @@ const governedCitationLines = (source: string) => {
   const out: { line: number; text: string }[] = [];
   const stack: Container[] = [];
 
-  let fence: {
-    char: "`" | "~";
-    length: number;
-    containerDepth: number;
-  } | null = null;
+  let fence:
+    | (NonNullable<ReturnType<typeof openingFence>> & {
+        containerDepth: number;
+      })
+    | null = null;
 
   let inComment = false;
   let inExcluded = false;
@@ -168,10 +121,7 @@ const governedCitationLines = (source: string) => {
     }
 
     if (fence !== null) {
-      const closeMatch = /^ {0,3}(?<cap1>`{3,}|~{3,})[ \t]*$/u.exec(rest);
-      const closer = closeMatch?.[1];
-
-      if (closer?.[0] === fence.char && closer.length >= fence.length) {
+      if (closesFence(rest, fence)) {
         fence = null;
       }
 
@@ -181,19 +131,15 @@ const governedCitationLines = (source: string) => {
     if (!inComment) {
       rest = openContainers(rest, stack);
 
-      const marker = FENCE.exec(rest)?.[1];
+      const opener = openingFence(rest);
 
-      if (marker !== undefined && !opensBacktickSpanOnLine(rest, marker)) {
-        fence = {
-          char: marker.startsWith("`") ? "`" : "~",
-          length: marker.length,
-          containerDepth: stack.length,
-        };
+      if (opener !== null) {
+        fence = { ...opener, containerDepth: stack.length };
         continue;
       }
     }
 
-    const scanned = commentFreeText(rest, inComment);
+    const scanned = stripComments(rest, inComment);
     const { text } = scanned;
 
     ({ inComment } = scanned);
@@ -253,32 +199,9 @@ const outOfRange = (start: number, end: number, totalLines: number) =>
 /** Validates backticked exact repo-relative `path:line` and `path:start-end` citations in governed plan/design sections. */
 export const lintCitations = (
   source: string,
-  kind: "plan" | "design",
   readRepoFile: (relPath: string) => string | null
 ) => {
-  const defects: CitationDefect[] = [];
-  const fileCache = new Map<string, string | null>();
-
-  const read = (relPath: string) => {
-    const cached = fileCache.get(relPath);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    let content: string | null = null;
-
-    try {
-      content = readRepoFile(relPath);
-    } catch {
-      void 0;
-      /* A failed repository read counts as a missing file. */
-    }
-
-    fileCache.set(relPath, content);
-
-    return content;
-  };
+  const defects: LintDefect[] = [];
 
   for (const { line, text } of governedCitationLines(source)) {
     for (const match of text.matchAll(/`(?<cap1>[^`]+)`/gu)) {
@@ -298,41 +221,44 @@ export const lintCitations = (
       }
 
       const safe = safeRelativePath(prefix);
-      const existing = safe ? read(prefix) : null;
+      const existing = safe ? readRepoFile(prefix) : null;
 
       if (existing === null && skipUnreadableRef(prefix)) {
         continue;
       }
 
       if (!safe) {
-        defects.push({
-          code: "broken-citation",
-          severity: "defect",
-          line,
-          message: `Unsafe repository citation path: ${prefix}; a citation path is repo-relative`,
-        });
+        defects.push(
+          lint(
+            "broken-citation",
+            line,
+            `Unsafe repository citation path: ${prefix}; a citation path is repo-relative`
+          )
+        );
         continue;
       }
 
       if (existing === null) {
-        defects.push({
-          code: "broken-citation",
-          severity: "defect",
-          line,
-          message: `Missing or unreadable cited file: ${prefix}; a citation path is repo-relative`,
-        });
+        defects.push(
+          lint(
+            "broken-citation",
+            line,
+            `Missing or unreadable cited file: ${prefix}; a citation path is repo-relative`
+          )
+        );
         continue;
       }
 
       const totalLines = lineCount(existing);
 
       if (outOfRange(start, end, totalLines)) {
-        defects.push({
-          code: "broken-citation",
-          severity: "defect",
-          line,
-          message: `Citation line range ${start}${end === start ? "" : `-${end}`} is out of bounds for ${prefix} (${totalLines} lines)`,
-        });
+        defects.push(
+          lint(
+            "broken-citation",
+            line,
+            `Citation line range ${start}${end === start ? "" : `-${end}`} is out of bounds for ${prefix} (${totalLines} lines)`
+          )
+        );
       }
     }
   }

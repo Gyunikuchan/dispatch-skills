@@ -1,18 +1,24 @@
 import path from "node:path";
 
+import { hasText } from "../json.ts";
+import { storeEnv } from "../platform-registry.ts";
 import { boundModels } from "./bands.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
+  cacheSplit,
   count,
   counter,
   counters,
+  mapCounters,
   note,
   readErrorReason,
+  readFailed,
   readRoleTranscript,
   row,
   stageAt,
+  tryJson,
 } from "./read.ts";
-import type { Row } from "./read.ts";
+import type { FieldMap } from "./read.ts";
 import type {
   DiagnosticModelUsage,
   DiagnosticUsage,
@@ -54,6 +60,12 @@ const launchPromptOf = (text: string): string | undefined => {
   return prompt;
 };
 
+const claudeStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
+  const configDir = env(storeEnv("claude"));
+
+  return hasText(configDir) ? configDir : path.join(home, ".claude");
+};
+
 // oxlint-disable-next-line eslint/complexity -- transcript aggregation branches mirror the on-disk schema; refactor deferred to avoid behavior drift.
 export const collectClaudeUsage = (
   query: HostUsageQuery,
@@ -72,14 +84,7 @@ export const collectClaudeUsage = (
     result.response = { basis: "claude-assistant-message" };
   }
 
-  const configDir = query.env("CLAUDE_CONFIG_DIR");
-
-  const root = path.join(
-    configDir !== undefined && configDir !== ""
-      ? configDir
-      : path.join(query.home, ".claude"),
-    "projects"
-  );
+  const root = path.join(claudeStoreRoot(query.home, query.env), "projects");
 
   const hosts: {
     file: string;
@@ -164,7 +169,7 @@ export const collectClaudeUsage = (
           firstAt: number;
           model: string;
           effort: string | null;
-          usage: Row;
+          usage: Counters;
         }
       >();
 
@@ -280,7 +285,7 @@ export const collectClaudeUsage = (
           continue;
         }
 
-        const usage = row(message["usage"]);
+        const usage = claudeCounters(message["usage"], counter);
 
         const at =
           typeof entry["timestamp"] === "string"
@@ -293,12 +298,7 @@ export const collectClaudeUsage = (
           typeof message["model"] !== "string" ||
           !message["model"] ||
           !Number.isFinite(at) ||
-          !usage ||
-          !counter(usage["input_tokens"]) ||
-          !counter(usage["output_tokens"]) ||
-          ["cache_read_input_tokens", "cache_creation_input_tokens"].some(
-            (key) => usage[key] !== undefined && !counter(usage[key])
-          )
+          !usage
         ) {
           note(notes, role, "unparsed lines");
           continue;
@@ -323,15 +323,7 @@ export const collectClaudeUsage = (
           continue;
         }
 
-        const u = entry.usage;
-
-        if (
-          typeof u["input_tokens"] !== "number" ||
-          typeof u["output_tokens"] !== "number"
-        ) {
-          continue;
-        }
-
+        const { input, output, ...cache } = entry.usage;
         hits += 1;
         const tracker = toolUseById.get(id);
         const toolCalls = tracker ? tracker.ids.size + tracker.unnamed : 0;
@@ -347,20 +339,11 @@ export const collectClaudeUsage = (
           turns: 1,
           toolCalls,
           toolTurns: toolCalls > 0 ? 1 : 0,
-          input: u["input_tokens"],
-          output: u["output_tokens"],
+          input,
+          output,
           ...(dispatchRole !== undefined && { dispatchRole }),
+          ...cache,
         };
-
-        if (typeof u["cache_read_input_tokens"] === "number") {
-          hostRow.cacheRead = u["cache_read_input_tokens"];
-        }
-
-        if (typeof u["cache_creation_input_tokens"] === "number") {
-          hostRow.cacheWrite = u["cache_creation_input_tokens"];
-        }
-
-        applyCacheSplit(hostRow, u, counter);
 
         if (result.response) {
           hostRow.responseActor = file;
@@ -383,11 +366,7 @@ export const collectClaudeUsage = (
         result.unavailable = "no usage records";
       }
     } catch (error) {
-      if (role === "host") {
-        result.unavailable = readErrorReason(error);
-      } else {
-        note(notes, role, "unreadable files");
-      }
+      readFailed(result, role, readErrorReason(error));
     }
   };
 
@@ -456,42 +435,44 @@ export const collectClaudeUsage = (
   return result;
 };
 
-const applyCacheSplit = (
+/** The Claude API `usage` record, shared by transcript messages and the `result` event. */
+const CLAUDE_FIELDS: FieldMap = {
+  input: "input_tokens",
+  output: "output_tokens",
+  cacheRead: "cache_read_input_tokens",
+  cacheWrite: "cache_creation_input_tokens",
+};
+
+const claudeCacheSplit = (
   target: Counters,
-  rawUsage: unknown,
+  usage: unknown,
   valid: (v: unknown) => v is number
 ) => {
-  const cc = row(row(rawUsage)?.["cache_creation"]);
+  const split = row(row(usage)?.["cache_creation"]);
 
-  if (!cc) {
-    return;
+  if (split) {
+    cacheSplit(
+      target,
+      split["ephemeral_5m_input_tokens"],
+      split["ephemeral_1h_input_tokens"],
+      valid
+    );
+  }
+};
+
+const claudeCounters = (usage: unknown, valid: (v: unknown) => v is number) => {
+  const out = mapCounters(usage, CLAUDE_FIELDS, valid);
+
+  if (out) {
+    claudeCacheSplit(out, usage, valid);
   }
 
-  const c5m = cc["ephemeral_5m_input_tokens"];
-  const c1h = cc["ephemeral_1h_input_tokens"];
-
-  if (
-    (c5m !== undefined && !valid(c5m)) ||
-    (c1h !== undefined && !valid(c1h))
-  ) {
-    return;
-  }
-
-  if ((c5m ?? 0) + (c1h ?? 0) > (target.cacheWrite ?? 0)) {
-    return;
-  }
-
-  if (typeof c5m === "number") {
-    target.cacheWrite5m = c5m;
-  }
-
-  if (typeof c1h === "number") {
-    target.cacheWrite1h = c1h;
-  }
+  return out;
 };
 
 export const claudeCode: HostUsageAdapter = {
   sessionEnv: ["CLAUDE_CODE_SESSION_ID"],
+  storeRoot: claudeStoreRoot,
   read(query, fs, delegate) {
     if (!delegate) {
       return collectClaudeUsage(query, fs);
@@ -512,13 +493,7 @@ export const claudeCode: HostUsageAdapter = {
 export const CLAUDE_INVOCATION_USAGE = "claude.result.usage";
 
 export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
+  const parsed = tryJson(raw);
 
   const event = row(
     Array.isArray(parsed)
@@ -598,18 +573,13 @@ export const claudeUsage = (raw: string): DiagnosticUsage | undefined => {
 
   const out = counters(
     event["usage"],
-    {
-      input: "input_tokens",
-      output: "output_tokens",
-      cacheRead: "cache_read_input_tokens",
-      cacheWrite: "cache_creation_input_tokens",
-    },
+    CLAUDE_FIELDS,
     CLAUDE_INVOCATION_USAGE,
     "uncached"
   );
 
   if (out) {
-    applyCacheSplit(out, event["usage"], count);
+    claudeCacheSplit(out, event["usage"], count);
   }
 
   return out;

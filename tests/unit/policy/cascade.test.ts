@@ -3,10 +3,7 @@ import { test } from "node:test";
 
 import {
   failureDisposition,
-  hasReserve,
   next as nextVoice,
-  reservePool,
-  takeReserve,
 } from "../../../skills/dispatch/scripts/policy/cascade.ts";
 import type { Voice } from "../../../skills/dispatch/scripts/policy/cascade.ts";
 import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
@@ -110,20 +107,4 @@ test("delegates-reserves: exhausted voices prefer reserves then stop", () => {
     nextVoice("timeout", lastModel, agy, { reserveAvailable: false }).kind,
     "terminal"
   );
-});
-
-test("delegates-reserves-once: each reserve is consumed once per fan-out directory with recorded substitutions", () => {
-  const pool = reservePool(["copilot[0]", "opencode[0]"]);
-  const first = takeReserve(pool, "agy[0]", "timeout");
-  const second = takeReserve(first.pool, "codex[0]", "quota");
-  const third = takeReserve(second.pool, "claude[0]", "auth");
-  assert.deepEqual(
-    [first.reserve, second.reserve, third.reserve],
-    ["copilot[0]", "opencode[0]", null]
-  );
-  assert.equal(hasReserve(third.pool), false);
-  assert.deepEqual(third.pool.records, [
-    "agy[0] → copilot[0]: timeout",
-    "codex[0] → opencode[0]: quota",
-  ]);
 });

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { parseJsonc } from "../../../skills/dispatch/scripts/lib/config.ts";
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   formatCost,
   loadPricing,

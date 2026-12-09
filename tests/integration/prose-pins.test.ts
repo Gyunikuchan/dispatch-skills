@@ -7,6 +7,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  closesFence,
+  openingFence,
+} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { OVERLAY_ROOT } from "./scan.ts";
 
 /** Words in a doc sentence that make it a pin; shorter sentences are too generic to attribute to a doc. */
@@ -52,7 +56,7 @@ interface Block {
 const proseBlocks = (markdown: string) => {
   const blocks: Block[] = [];
   let current: string[] = [];
-  let fenced = false;
+  let fence: ReturnType<typeof openingFence> = null;
 
   const flush = () => {
     if (current.length > 0) {
@@ -64,10 +68,13 @@ const proseBlocks = (markdown: string) => {
   for (const raw of markdown.split(/\r?\n/u)) {
     const line = raw.trim();
 
-    if (/^(?:```|~~~)/u.test(line)) {
+    if (fence !== null) {
       flush();
-      fenced = !fenced;
-    } else if (fenced || line === "" || /^#{1,6}\s/u.test(line)) {
+      fence = closesFence(line, fence) ? null : fence;
+    } else if (openingFence(line) !== null) {
+      flush();
+      fence = openingFence(line);
+    } else if (line === "" || /^#{1,6}\s/u.test(line)) {
       flush();
     } else if (line.startsWith("|")) {
       flush();
@@ -600,8 +607,7 @@ test("no test literal repeats a sentence of a shipped doc without a reason note"
 });
 
 // Known overlaps at introduction; lower or drop an entry when a merge removes its windows.
-// NOTE: I04 adds `self-build.md + toolkit.md` (1 window): the self-build step runs `session controller-capture --session-dir <session> --host <platform> [--ref <rev>]`, which is the generated argument form of that session command in `toolkit.md`; the step must show the exact command that a self-build run types, so the link alone would hide the flags.
-// NOTE: the I02 prose consolidation lowers the two toolkit.md pairs with review-coverage.md (12 to 4) and review-rules.md (11 to 3) to their measured counts.
+// NOTE: `self-build.md + toolkit.md` keeps its window: the self-build step shows the exact `session controller-capture` command a self-build run types, and a link alone would hide its flags.
 const DUPLICATE_BASELINE = {
   "skills/dispatch/references/decision-frame.md + skills/dispatch/references/review-rules.md": 3,
   "skills/dispatch/references/diagnostics-format.md + skills/dispatch/references/toolkit.md": 4,

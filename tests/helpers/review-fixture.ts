@@ -4,20 +4,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type {
   JsonObject,
   JsonValue,
-} from "../../skills/dispatch/scripts/lib/integrity.ts";
-import { normalizePlatform } from "../../skills/dispatch/scripts/policy/roster.ts";
+} from "../../skills/dispatch/scripts/lib/json.ts";
+import { normalizePlatform } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
-import { appendRecord } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { jsonValue, readJson } from "../unit/toolkit/helpers/json.ts";
-import { isString } from "./guards.ts";
-import { memoryNodeFs } from "./memory-node-fs.ts";
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
+import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { defaultTestHost } from "./default-host.ts";
+import { jsonValue, readJson, text } from "./guards.ts";
+import { memoryFs } from "./memory-fs.ts";
 
 export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
 
@@ -285,7 +284,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     `review-${crypto.randomUUID()}`
   );
 
-  const cleanup = memoryNodeFs(root);
+  const cleanup = memoryFs(root);
 
   const session = path.join(
     root,
@@ -417,7 +416,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     const current = key;
     key += 1;
 
-    return await appendRecord(
+    return await appendRecords(
       f.session,
       { kind, by: "orchestrator", key: `input-${current}`, data },
       f.deps
@@ -432,7 +431,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     const current = key;
     key += 1;
 
-    return await appendRecord(
+    return await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -455,7 +454,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     f.launches.push({ platform, request, mode });
 
     return await Promise.resolve({
-      outcome: { status: "ok", text: report(), resume: null, sessionId: null },
+      outcome: { status: "ok", text: report(), sessionId: null },
       invocations: [],
     });
   };
@@ -468,7 +467,7 @@ export const fixture = async (bound = true, confirmed = true) => {
       const platform = (f.deps.orchestrator as { platform: string } | null)
         ?.platform;
 
-      if (isString(platform) && platform !== "") {
+      if (text(platform) && platform !== "") {
         return normalizePlatform(platform);
       }
 
@@ -478,7 +477,7 @@ export const fixture = async (bound = true, confirmed = true) => {
 
       if (
         isManifestHost(manifest) &&
-        isString(manifest.host) &&
+        text(manifest.host) &&
         manifest.host !== ""
       ) {
         const fromManifest = tryNormalize(manifest.host);
@@ -489,30 +488,7 @@ export const fixture = async (bound = true, confirmed = true) => {
       }
 
       /* NOTE: an unreadable manifest falls back to the config-derived host. */
-      const fileConfig: JsonValue | null = tryReadJson(
-        path.join(f.deps.skillRoot, "config.jsonc")
-      );
-
-      try {
-        assert.ok(fileConfig instanceof Object);
-
-        const delegates =
-          "reasoning" in fileConfig ? fileConfig["reasoning"] : undefined;
-
-        const present = new Set(
-          Object.keys(delegates ?? {}).map((delegateName) =>
-            normalizePlatform(delegateName)
-          )
-        );
-
-        return (
-          ["opencode", "claude", "agy", "copilot", "codex"].find(
-            (candidate) => !present.has(candidate)
-          ) ?? "opencode"
-        );
-      } catch {
-        return "opencode";
-      }
+      return defaultTestHost(f.deps.skillRoot);
     })();
 
     const exit = await main(

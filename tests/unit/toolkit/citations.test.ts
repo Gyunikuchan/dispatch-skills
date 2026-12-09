@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { lintCitations } from "../../../skills/dispatch/scripts/toolkit/domain/citations.ts";
+import {
+  sectionRanges,
+  structuralLines,
+} from "../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { defined } from "../../helpers/guards.ts";
 
 const repoReader =
@@ -74,7 +78,7 @@ test("lintCitations validates governed line references", () => {
     "Historical stale ref `src/removed-in-history.ts:99` is ignored here.",
   ].join("\n");
 
-  assert.deepEqual(lintCitations(validPlan, "plan", repoReader(baseFiles)), []);
+  assert.deepEqual(lintCitations(validPlan, repoReader(baseFiles)), []);
 
   // List-marker fence opener, quote nested inside list, and unquoted list-nested fence containing a '>' line
   const listFenceDoc = [
@@ -95,7 +99,7 @@ test("lintCitations validates governed line references", () => {
   ].join("\n");
 
   assert.deepEqual(
-    lintCitations(listFenceDoc, "plan", repoReader(baseFiles)).map((d) => ({
+    lintCitations(listFenceDoc, repoReader(baseFiles)).map((d) => ({
       line: d.line,
       code: d.code,
     })),
@@ -109,11 +113,7 @@ test("lintCitations validates governed line references", () => {
     "Two-lines fail: `src/two-lines.ts:3`.",
   ].join("\n");
 
-  const boundaryDefects = lintCitations(
-    boundaryPlan,
-    "plan",
-    repoReader(baseFiles)
-  );
+  const boundaryDefects = lintCitations(boundaryPlan, repoReader(baseFiles));
 
   assert.deepEqual(
     boundaryDefects.map((d) => ({
@@ -156,7 +156,6 @@ test("lintCitations validates governed line references", () => {
 
   const invalidDefects = lintCitations(
     invalidRefsPlan,
-    "plan",
     repoReader(removedFiles)
   );
 
@@ -195,11 +194,7 @@ test("lintCitations validates governed line references", () => {
     "Broken after resolutions: `src/broken-after-resolutions.ts:2`.",
   ].join("\n");
 
-  const designDefects = lintCitations(
-    designWithSkipped,
-    "design",
-    repoReader(baseFiles)
-  );
+  const designDefects = lintCitations(designWithSkipped, repoReader(baseFiles));
 
   assert.deepEqual(
     designDefects.map((d) => ({ line: d.line, code: d.code })),
@@ -220,11 +215,7 @@ test("lintCitations validates governed line references", () => {
     "Broken after resolutions: `src/broken-plan.ts:7`.",
   ].join("\n");
 
-  const planDefects = lintCitations(
-    planWithSkipped,
-    "plan",
-    repoReader(baseFiles)
-  );
+  const planDefects = lintCitations(planWithSkipped, repoReader(baseFiles));
 
   assert.deepEqual(
     planDefects.map((d) => d.line),
@@ -235,7 +226,6 @@ test("lintCitations validates governed line references", () => {
 test("citation refusals name the accepted form", () => {
   const defects = lintCitations(
     ["Unsafe: `../secret.ts:1`.", "Missing: `src/missing.ts:1`."].join("\n"),
-    "plan",
     repoReader({ "src/app.ts": "line1\n" })
   );
 
@@ -252,4 +242,30 @@ test("citation refusals name the accepted form", () => {
     /^Missing or unreadable cited file: src\/missing\.ts/u
   );
   assert.match(missing ?? "", /repo-relative/u);
+});
+
+test("structure and citation scans agree that a backtick info string opens no fence", () => {
+  const source = [
+    "# Plan",
+    "",
+    "```x` y",
+    "## Inside",
+    "See `src/missing.ts:1`.",
+    "```",
+    "",
+  ].join("\n");
+
+  assert.deepEqual(sectionRanges(structuralLines(source), "## Inside"), [
+    { start: 3, end: 7 },
+  ]);
+  assert.deepEqual(
+    lintCitations(source, repoReader({})).map((item) => item.line),
+    [5]
+  );
+});
+
+test("a fence opener with a stray carriage return still opens a fence", () => {
+  const source = "# Plan\r\r\n\r\r\n```ts\r\r\n## Inside\r\r\n```\r\r\n";
+
+  assert.deepEqual(sectionRanges(structuralLines(source), "## Inside"), []);
 });

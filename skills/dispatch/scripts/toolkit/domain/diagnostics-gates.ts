@@ -1,6 +1,8 @@
-import { isRecord as record } from "../../lib/config.ts";
-import type { JsonObject, JsonValue } from "../../lib/integrity.ts";
-import { pricingProblems } from "../../lib/pricing.ts";
+import { TABLES } from "../../lib/config.ts";
+import type { JsonObject, JsonValue } from "../../lib/json.ts";
+import { isNonBlank, isRecord as record } from "../../lib/json.ts";
+import { LEVELS } from "../../lib/level.ts";
+import { isIsoDate, pricingProblems } from "../../lib/pricing.ts";
 import { boundModels } from "../../lib/usage/bands.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
@@ -12,16 +14,20 @@ import {
 import {
   addCounters,
   BANDS,
+  BASE_OPTIONAL_COUNTER_KEYS,
   COVERAGE_REASONS,
   HOST_ROLES,
+  ACTIVITY_KEYS,
   HOST_RESPONSE_BASES,
   MAX_RESPONSE_AGENTS,
+  OPTIONAL_COUNTER_KEYS,
   RESPONSE_COVERAGES,
   RESPONSE_STAGES,
   HOST_NOTES,
   HOST_UNAVAILABLE,
   splitUsageKey,
   STAGE_ORDER,
+  withoutActivity,
 } from "../../lib/usage/rows.ts";
 import type {
   Bands,
@@ -32,15 +38,24 @@ import type {
   HostUsageRow,
   UsageSource,
 } from "../../lib/usage/rows.ts";
+import { LIFECYCLE_OUTCOMES, LIFECYCLE_STEPS } from "../../platforms/types.ts";
 import type { LifecycleStep } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import {
   CATEGORIES,
   COMPONENTS,
   DASH,
+  DELEGATE_AGENT,
+  DELEGATE_CHILD_PREFIX,
   DIAGNOSTIC_LIMITS,
+  isActorAgent,
+  NATIVE_STATES,
   PHASE_NAMES,
   REFUSED_REQUESTS,
+  REVIEW_KEY,
+  ROUTING_STATES,
+  SLOT_STATES,
+  SUBJECT_ID,
 } from "./diagnostics-types.ts";
 import type {
   Category,
@@ -53,6 +68,7 @@ import type {
   RunFacts,
   Usage,
 } from "./diagnostics-types.ts";
+import { REVIEW_KINDS } from "./ids.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./types.ts";
 
 const MAX_REVIEW_ROUND_CAP = 1000;
@@ -60,17 +76,6 @@ const MAX_REVIEW_ROUND_CAP = 1000;
 // SECTION: Field gates
 
 const VERBS = ["design", "plan", "review", "implement"];
-const LEVELS = ["low", "medium", "high", "xhigh", "max"];
-
-const CONFIG_KEYS = [
-  "diagnostics",
-  "write-concurrency",
-  "reasoning",
-  "coding",
-  "utility",
-  "phases",
-  "pricing",
-];
 
 const ID = /^[A-Za-z0-9_-]{1,48}$/u;
 
@@ -151,7 +156,23 @@ export const refusalMessage = (text: string) => {
 const match = (re: RegExp) => (v: unknown) =>
   typeof v === "string" && re.test(v) && locatorFree(v) ? v : undefined;
 
-const responseAgent = match(/^(?:host|subagent)-(?:[1-9]|[12][0-9]|3[0-2])$/u);
+const RESPONSE_AGENT = /^(?<role>[a-z]+)-(?<serial>[1-9]\d*)$/u;
+
+// Producer: `lib/usage/index.ts` numbers agents `<role>-<serial>` up to `MAX_RESPONSE_AGENTS`.
+const responseAgent = (v: unknown) => {
+  const text = typeof v === "string" ? v : "";
+  const { role, serial } = RESPONSE_AGENT.exec(text)?.groups ?? {};
+
+  return HOST_ROLES.some((r) => r === role) &&
+    Number(serial) <= MAX_RESPONSE_AGENTS &&
+    locatorFree(text)
+    ? text
+    : undefined;
+};
+
+const actorAgent = (v: unknown) =>
+  typeof v === "string" && isActorAgent(v) && locatorFree(v) ? v : undefined;
+
 const slotLabel = match(/^[A-Za-z0-9_.-]{1,40}(?:\[\d{1,3}\])?$/u);
 export const token = match(/^[a-z][a-z0-9-]{0,39}$/u);
 const phaseKey = match(/^[a-z0-9][a-z0-9/._-]{0,127}$/u);
@@ -173,18 +194,7 @@ const modelName = (v: unknown) =>
     ? modelNameOf(v)
     : undefined;
 
-const isoDateOf = (v: string) => {
-  const d = new Date(`${v}T00:00:00Z`);
-
-  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v)
-    ? v
-    : undefined;
-};
-
-const isoDate = (v: unknown) =>
-  typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(v)
-    ? isoDateOf(v)
-    : undefined;
+const isoDate = (v: JsonValue | undefined) => (isIsoDate(v) ? v : undefined);
 
 const responseCoverage = (v: unknown) =>
   RESPONSE_COVERAGES.find((c) => c === v) ?? "unknown";
@@ -285,10 +295,8 @@ export const opt = <K extends string, V>(key: K, value: V | undefined) => {
 };
 
 /** One-line host or validator text, or undefined when empty, oversized, or carrying a prohibited locator. */
-
 const safeText = (v: unknown) =>
-  typeof v === "string" &&
-  v.trim() !== "" &&
+  isNonBlank(v) &&
   Buffer.byteLength(v) <= DIAGNOSTIC_LIMITS.fieldBytes &&
   locatorFree(v)
     ? v.replaceAll(/\s+/gu, " ").trim()
@@ -341,17 +349,7 @@ const bandsOfValue = (v: JsonObject, expected: Counters): Bands | null => {
     return null;
   }
 
-  if (
-    (
-      [
-        "cacheRead",
-        "cacheWrite",
-        "cacheWrite5m",
-        "cacheWrite1h",
-        "reasoning",
-      ] as const
-    ).some((k) => summed[k] !== expected[k])
-  ) {
+  if (OPTIONAL_COUNTER_KEYS.some((k) => summed[k] !== expected[k])) {
     return null;
   }
 
@@ -383,18 +381,10 @@ const counters = (v: unknown) => {
 };
 
 const mergeModelUsage = (a: ModelUsage, b: ModelUsage) => {
-  const {
-    turns: aTurns,
-    toolCalls: aToolCalls,
-    toolTurns: aToolTurns,
-    ...base
-  } = a;
+  const merged: ModelUsage = addCounters(withoutActivity(a), b);
 
-  const merged: ModelUsage = addCounters(base, b);
-  const aSums = { turns: aTurns, toolCalls: aToolCalls, toolTurns: aToolTurns };
-
-  for (const key of ["turns", "toolCalls", "toolTurns"] as const) {
-    const aValue = aSums[key];
+  for (const key of ACTIVITY_KEYS) {
+    const aValue = a[key];
     const bValue = b[key];
 
     if (
@@ -456,7 +446,7 @@ const collectCopilotActors = (
       continue;
     }
 
-    const agent = match(/^actor-(?:[1-9]|[12][0-9]|3[0-2])$/u)(actor["agent"]);
+    const agent = actorAgent(actor["agent"]);
 
     actors.push({
       ...actorCounters,
@@ -467,9 +457,7 @@ const collectCopilotActors = (
       ...opt("agent", agent),
       ...opt(
         "parent",
-        agent === undefined
-          ? undefined
-          : match(/^actor-(?:[1-9]|[12][0-9]|3[0-2])$/u)(actor["parent"])
+        agent === undefined ? undefined : actorAgent(actor["parent"])
       ),
       ...opt(
         "depth",
@@ -487,9 +475,9 @@ const collectCopilotActors = (
   }
 
   return actors.length > 0 &&
-    (
-      ["input", "output", "cacheRead", "cacheWrite", "reasoning"] as const
-    ).every((k) => (total[k] ?? 0) === (base[k] ?? 0))
+    (["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const).every(
+      (k) => (total[k] ?? 0) === (base[k] ?? 0)
+    )
     ? actors
     : undefined;
 };
@@ -584,7 +572,6 @@ const usageOf = (v: unknown, subtractCache: boolean) => {
 };
 
 /** Canonical counters: `input` excludes cache reads, so platforms that count them inside input (Codex) compare equally. */
-
 export const normalizeUsage = (
   raw: unknown,
   inputSemantics: "includes-cache" | "uncached"
@@ -599,7 +586,6 @@ export const measured = (i: InvocationFacts) =>
 // SECTION: Gates
 
 /** Gates host retro items: at most `DIAGNOSTIC_LIMITS.observations`, valid id, dispatch-owned component, known category, bounded locator-free text. Each rejection counts once under the first rule it breaks. */
-
 export const retroObservations = (value: unknown) => {
   const rejectedBy: Partial<Record<RetroRejection, number>> = {};
 
@@ -722,13 +708,8 @@ const lifecycleOf = (v: unknown) => {
       continue;
     }
 
-    const step = (
-      ["debug-config", "prepare", "response", "teardown"] as const
-    ).find((x) => x === r["step"]);
-
-    const outcome = (["ok", "failed", "timeout", "unconfirmed"] as const).find(
-      (x) => x === r["outcome"]
-    );
+    const step = LIFECYCLE_STEPS.find((x) => x === r["step"]);
+    const outcome = LIFECYCLE_OUTCOMES.find((x) => x === r["outcome"]);
 
     if (
       step &&
@@ -800,7 +781,7 @@ const reportedModelsOf = (
 const usageSourceOf = (value: unknown): UsageSource | undefined =>
   value === "session" || value === "stdout" ? value : undefined;
 
-const delegateAgent = match(/^delegate-(?:child-)?[a-f0-9]{16}$/u);
+const delegateAgent = match(DELEGATE_AGENT);
 
 const responseIdentityOf = (item: JsonObject, delegate: boolean) => {
   const stage = RESPONSE_STAGES.find((x) => x === item["stage"]);
@@ -836,7 +817,7 @@ const responseAgentValidityOf = (
   const valid =
     agent !== undefined &&
     (delegate
-      ? agent.startsWith("delegate-child-") === (role === "subagent")
+      ? agent.startsWith(DELEGATE_CHILD_PREFIX) === (role === "subagent")
       : agent.startsWith(`${role}-`));
 
   return item["agent"] !== undefined && !valid ? undefined : agent;
@@ -900,7 +881,7 @@ const launchesOf = (value: unknown): LaunchRecord[] | undefined => {
     }
 
     const role = LAUNCH_ROLES.find((x) => x === item["role"]);
-    const file = match(/^[a-f0-9]{16}$/u)(item["file"]);
+    const file = match(SUBJECT_ID)(item["file"]);
 
     return role !== undefined && file !== undefined ? [{ role, file }] : [];
   });
@@ -1014,9 +995,7 @@ const invocationIdentityOf = (v: JsonObject, surface: string) => ({
   ),
   ...opt(
     "configuredEffort",
-    surface === "cli" && v["platform"] === "copilot"
-      ? token(v["configuredEffort"])
-      : undefined
+    surface === "cli" ? token(v["configuredEffort"]) : undefined
   ),
   ...opt("mode", token(v["mode"])),
 });
@@ -1024,22 +1003,18 @@ const invocationIdentityOf = (v: JsonObject, surface: string) => ({
 const invocationEnumsOf = (v: JsonObject) => ({
   ...opt(
     "routingOutcome",
-    (["next-model", "next-mode", "reserve", "stop"] as const).find(
-      (x) => x === v["routingOutcome"]
-    )
+    ROUTING_STATES.find((x) => x === v["routingOutcome"])
   ),
   ...opt(
     "slotState",
-    (["done", "native", "failed"] as const).find((x) => x === v["slotState"])
+    SLOT_STATES.find((x) => x === v["slotState"])
   ),
   ...opt("validationOutcome", token(v["validationOutcome"])),
   ...opt(
     "nativeState",
-    (["pending", "completed", "invalid", "failed"] as const).find(
-      (x) => x === v["nativeState"]
-    )
+    NATIVE_STATES.find((x) => x === v["nativeState"])
   ),
-  ...opt("subject", match(/^[a-f0-9]{16}$/u)(v["subject"])),
+  ...opt("subject", match(SUBJECT_ID)(v["subject"])),
   ...opt("attempt", count(v["attempt"])),
   ...opt(
     "targetSlot",
@@ -1139,10 +1114,7 @@ const invocationOf = (v: unknown): InvocationFacts[] => {
       ),
       ...opt("responses", delegateResponses?.responses),
       ...opt("lifecycleSteps", lifecycleOf(v["lifecycleSteps"])),
-      ...opt(
-        "slot",
-        match(/^[A-Za-z0-9_.-]{1,40}(?:\[\d{1,3}\])?$/u)(v["slot"])
-      ),
+      ...opt("slot", slotLabel(v["slot"])),
       ...invocationMarkersOf(v),
     },
   ];
@@ -1528,7 +1500,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
   if (record(savedConfig)) {
     config = {};
 
-    for (const key of CONFIG_KEYS) {
+    for (const key of TABLES) {
       const value = savedConfig[key];
 
       if (value !== undefined) {
@@ -1593,7 +1565,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
     ...opt("build", build?.slice(0, 12)),
     ...opt("os", token(r["os"])),
     ...opt("host", token(r["host"])),
-    ...opt("hostThread", match(/^[a-f0-9]{16}$/u)(r["hostThread"])),
+    ...opt("hostThread", match(SUBJECT_ID)(r["hostThread"])),
     ...opt(
       "verb",
       VERBS.find((v) => v === r["verb"])
@@ -1685,7 +1657,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
       "roundTiming",
       Array.isArray(r["roundTiming"])
         ? r["roundTiming"].filter(record).flatMap((v) => {
-            const review = match(/^review-[a-f0-9]{16}$/u)(v["review"]);
+            const review = match(REVIEW_KEY)(v["review"]);
             const round = count(v["round"]);
             const cap = count(v["cap"]);
 
@@ -1745,7 +1717,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
             .slice(0, 1000)
             .filter(record)
             .flatMap((v) => {
-              const review = match(/^review-[a-f0-9]{16}$/u)(v["review"]);
+              const review = match(REVIEW_KEY)(v["review"]);
               const round = count(v["round"]);
 
               if (review === undefined || round === undefined || round === 0) {
@@ -1774,7 +1746,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
                       })
                   : [];
 
-              const kind = (["plan", "design", "code"] as const).find(
+              const kind = REVIEW_KINDS.find(
                 (candidate) => candidate === v["kind"]
               );
 

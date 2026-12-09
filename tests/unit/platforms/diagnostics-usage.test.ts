@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { currentOs } from "../../../skills/dispatch/scripts/lib/platform.ts";
 import {
+  agyUsage,
   normalizeAgyModelEffort,
   decodeAgyGenMetadata,
   readAgySqliteGenMetadata,
@@ -19,15 +20,16 @@ import { opencode } from "../../../skills/dispatch/scripts/platforms/opencode.ts
 import type { OsEnv } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import { sessionFacts } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+import { sanitizeFacts } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import { delegateRequest } from "../../helpers/delegate-request.ts";
 import { defined } from "../../helpers/guards.ts";
-import { lines, memoryFs } from "../lib/usage/helpers/memory-fs.ts";
+import { lines, usageFs } from "../../helpers/usage-fs.ts";
 import { sessionFixture } from "../toolkit/helpers/session.ts";
 
 test("Copilot platform collection uses proven session identity", () => {
   // eslint-disable-next-line eslint/no-shadow -- fixture-local name intentionally mirrors the outer contract.
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.copilot/session-state/proven/events.jsonl": lines({
       type: "session.usage_record",
       timestamp: new Date(1000).toISOString(),
@@ -233,6 +235,7 @@ test("agy usage maps the print JSON usage block to uncached counters", () => {
     scope: "invocation",
     provenance: "agy.usage",
     inputSemantics: "uncached",
+    reasoningInOutput: false,
   });
 
   for (const raw of [
@@ -261,6 +264,7 @@ test("opencode json usage parses probe fixture", () => {
     scope: "invocation",
     provenance: "opencode.step.finish",
     inputSemantics: "uncached",
+    reasoningInOutput: false,
   });
 });
 
@@ -311,96 +315,6 @@ test("codex sums distinct turns with uncached input", () => {
   assert.equal(equalTurns?.input, 200);
   assert.equal(equalTurns?.output, 20);
 });
-
-const encodeVarint = (val: number | bigint) => {
-  const bytes: number[] = [];
-  let n = BigInt(val);
-
-  while (n > 0x7fn) {
-    // eslint-disable-next-line no-bitwise
-    bytes.push(Number((n & 0x7fn) | 0x80n));
-    // eslint-disable-next-line no-bitwise
-    n >>= 7n;
-  }
-
-  // eslint-disable-next-line no-bitwise
-  bytes.push(Number(n & 0x7fn));
-
-  return bytes;
-};
-
-const encodeTag = (fieldNum: number, wireType: number) =>
-  // eslint-disable-next-line no-bitwise
-  encodeVarint((fieldNum << 3) | wireType);
-
-const encodeLengthDelimited = (
-  fieldNum: number,
-  content: Uint8Array | number[] | string
-) => {
-  const buf =
-    typeof content === "string"
-      ? Buffer.from(content, "utf-8")
-      : Buffer.from(content);
-
-  return [...encodeTag(fieldNum, 2), ...encodeVarint(buf.length), ...buf];
-};
-
-const buildGenMetadataBlob = (options: {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  reasoning?: number;
-  modelSlug?: string;
-  displayName?: string;
-  lastStepIndex?: number;
-  unknownField?: boolean;
-}) => {
-  const tag1Fields: number[] = [];
-  const counters: number[] = [];
-
-  if (options.input !== undefined) {
-    counters.push(...encodeTag(2, 0), ...encodeVarint(options.input));
-  }
-
-  if (options.output !== undefined) {
-    counters.push(...encodeTag(3, 0), ...encodeVarint(options.output));
-  }
-
-  if (options.cacheRead !== undefined) {
-    counters.push(...encodeTag(5, 0), ...encodeVarint(options.cacheRead));
-  }
-
-  if (options.reasoning !== undefined) {
-    counters.push(...encodeTag(9, 0), ...encodeVarint(options.reasoning));
-  }
-
-  if (counters.length > 0) {
-    tag1Fields.push(...encodeLengthDelimited(4, counters));
-  }
-
-  if (options.modelSlug !== undefined) {
-    tag1Fields.push(...encodeLengthDelimited(19, options.modelSlug));
-  }
-
-  if (options.lastStepIndex !== undefined) {
-    const kv = [
-      ...encodeLengthDelimited(1, "last_step_index"),
-      ...encodeLengthDelimited(2, String(options.lastStepIndex)),
-    ];
-
-    tag1Fields.push(...encodeLengthDelimited(20, kv));
-  }
-
-  if (options.displayName !== undefined) {
-    tag1Fields.push(...encodeLengthDelimited(21, options.displayName));
-  }
-
-  if (options.unknownField === true) {
-    tag1Fields.push(...encodeTag(99, 1), 1, 2, 3, 4, 5, 6, 7, 8);
-  }
-
-  return new Uint8Array(encodeLengthDelimited(1, tag1Fields));
-};
 
 const makeOsEnv = (home: string) => ({
   os: currentOs().os,
@@ -620,6 +534,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       output: 45,
       cacheRead: 7824,
       reasoning: 39,
+      reasoningInOutput: false,
       scope: "invocation",
       provenance: "agy.usage",
       inputSemantics: "uncached",
@@ -690,6 +605,7 @@ test("agy model and effort normalization and gen_metadata attribution", () => {
       scope: "invocation",
       provenance: "agy.usage.envelope",
       inputSemantics: "uncached",
+      reasoningInOutput: false,
       actualModels: ["gemini-3.8-flash"],
       actualEffort: "high",
       models: {
@@ -800,7 +716,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
   // Claude session_id
   const claudeFile = "/home/.claude/projects/-repo/c-sess-1.jsonl";
 
-  const claudeFs = memoryFs({
+  const claudeFs = usageFs({
     [claudeFile]: lines({
       type: "assistant",
       timestamp: "2026-11-14T08:00:12.100Z",
@@ -832,7 +748,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
   const codexFile =
     "/home/.codex/sessions/2026/11/14/rollout-2026-11-14T08-00-00-x-sess-1.jsonl";
 
-  const codexFs = memoryFs(
+  const codexFs = usageFs(
     {
       [codexFile]: lines(
         {
@@ -872,7 +788,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
 
   // OpenCode sessionID
   const opencodeFs = {
-    ...memoryFs({}),
+    ...usageFs({}),
     opencodeMessages: () => ({
       messages: [
         {
@@ -923,7 +839,7 @@ test("delegate session id extraction across platforms and agy budget skip", () =
   });
 
   const agyFs = {
-    ...memoryFs({
+    ...usageFs({
       [agyTranscript]: lines({
         step_index: 1,
         type: "PLANNER_RESPONSE",
@@ -957,21 +873,18 @@ test("delegate session id extraction across platforms and agy budget skip", () =
   // agy usage skips SQLite read when budget is spent
   let sqliteCalls = 0;
 
-  const spentAgy = agy.usage?.(
+  const spentAgy = agyUsage(
     JSON.stringify({
       conversation_id: "a-sess-1",
       usage: { input_tokens: 10, output_tokens: 2 },
     }),
     {
-      mode: "cli",
-      osEnv,
-      env: {},
       readSqliteGenMetadata: () => {
         sqliteCalls += 1;
 
         return [];
       },
-      transcripts: { fs: agyFs, budget: { remaining: 0 } },
+      budget: { remaining: 0 },
     }
   );
 
@@ -980,17 +893,6 @@ test("delegate session id extraction across platforms and agy budget skip", () =
 });
 
 test("agy fallback models omits models map on mismatched sums or undecodable model row", () => {
-  const osEnv: OsEnv = {
-    os: currentOs().os,
-    arch: "x64",
-    wsl: false,
-    bubblewrap: false,
-    argvLimit: 100_000,
-    home: "/home",
-    path: [],
-    pathExt: [],
-  };
-
   const blobA = buildGenMetadataBlob({
     input: 100,
     output: 10,
@@ -1008,17 +910,12 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
   const blobNoModel = buildGenMetadataBlob({ input: 50, output: 5 });
 
   // Multi-model sums differ from envelope totals (150 != 200)
-  const mismatched = agy.usage?.(
+  const mismatched = agyUsage(
     JSON.stringify({
       conversation_id: "c-mismatch",
       usage: { input_tokens: 200, output_tokens: 15 },
     }),
-    {
-      mode: "cli",
-      osEnv,
-      env: {},
-      readSqliteGenMetadata: () => [blobA, blobB],
-    }
+    { readSqliteGenMetadata: () => [blobA, blobB] }
   );
 
   assert.deepEqual(mismatched?.actualModels, [
@@ -1028,17 +925,12 @@ test("agy fallback models omits models map on mismatched sums or undecodable mod
   assert.equal(mismatched?.models, undefined);
 
   // One known model + one undecodable model row
-  const undecodable = agy.usage?.(
+  const undecodable = agyUsage(
     JSON.stringify({
       conversation_id: "c-undecodable",
       usage: { input_tokens: 150, output_tokens: 15 },
     }),
-    {
-      mode: "cli",
-      osEnv,
-      env: {},
-      readSqliteGenMetadata: () => [blobA, blobNoModel],
-    }
+    { readSqliteGenMetadata: () => [blobA, blobNoModel] }
   );
 
   assert.deepEqual(undecodable?.actualModels, ["gemini-4-argon"]);
@@ -1077,7 +969,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
       launchEndMs: endMs,
       collectResponses: true,
       transcripts: {
-        fs: memoryFs({
+        fs: usageFs({
           [claudeFile]: lines(
             {
               type: "assistant",
@@ -1132,7 +1024,6 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
           status: "ok",
           text: "done",
           sessionId: "c-wrapup-1",
-          resume: "c-wrapup-1",
         },
         invocations: [
           {

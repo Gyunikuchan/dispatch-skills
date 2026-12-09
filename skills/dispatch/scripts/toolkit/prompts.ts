@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { RejectionRequest } from "./confirmations.ts";
 import { detailField, parseDesign } from "./domain/design.ts";
 import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
@@ -9,6 +8,7 @@ import { parentPin } from "./domain/plan.ts";
 import {
   assembleTemplate,
   extractTemplate,
+  familiesIn,
   fillTemplate,
   interRoundSection,
   qualityBar,
@@ -23,9 +23,7 @@ import { REVIEW_TAGS_BY_KIND } from "./domain/report.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
-import type { ReviewTarget } from "./review-state.ts";
-
-export { settledSection, type Settled } from "./domain/prompt.ts";
+import type { RejectionRequest, ReviewTarget } from "./review-state.ts";
 
 const managedSections = new Set([RESOLUTION_TITLE]);
 
@@ -129,6 +127,20 @@ export const designContextSection = (
     : "";
 };
 
+// SECTION: MUST rejection confirmation, shared by the full and compact prompts
+const CONFIRMATION_HEADING = "### Pending MUST rejection confirmation";
+
+const confirmationFields = (requestIdNote: string) =>
+  `Review each original claim and the host evidence. Add \`confirmations\` to the JSON report with exactly \`requestId\`${requestIdNote}, \`decision\` (\`agree|disagree\`), and a nonblank evidence-backed \`rationale\``;
+
+const CONFIRMATION_ROW =
+  '{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}';
+
+const CONFIRMATION_ONCE = "Answer every assigned request exactly once.";
+
+const CONFIRMATION_OPEN =
+  "A pending MUST rejection is open until explicit agreement; omission is not confirmation.";
+
 const ratingLines = ({ claim, rating }: RejectionRequest) =>
   rating
     ? [claim, rating].map(
@@ -193,10 +205,9 @@ export const reviewPrompt = (
     `## preregister\n\n${preregisterBody}`,
   ]);
 
+  // The quality bar checks its own slice; this check also catches a family bullet that another review template adds.
   const renderedTags = new Set([
-    ...[...template.template.matchAll(/^- \*\*(?<cap1>[^*]+)\*\* —/gmu)].map(
-      (match) => present(match[1], "the review tag")
-    ),
+    ...familiesIn(template.template),
     "standards",
     "adjacent",
   ]);
@@ -244,7 +255,7 @@ export const reviewPrompt = (
   const requests = context.requests ?? [];
 
   const confirmation = requests.length
-    ? `\n\n### Pending MUST rejection confirmation\nReview each original claim and the host evidence. Add \`confirmations\` to the JSON report with exactly \`requestId\`, \`decision\` (\`agree|disagree\`), and a nonblank evidence-backed \`rationale\`: [{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]. Answer every assigned request exactly once. Keep ordinary \`status\` and \`findings\`. A pending MUST rejection is open until explicit agreement; omission is not confirmation.\n${requests
+    ? `\n\n${CONFIRMATION_HEADING}\n${confirmationFields("")}: [${CONFIRMATION_ROW}]. ${CONFIRMATION_ONCE} Keep ordinary \`status\` and \`findings\`. ${CONFIRMATION_OPEN}\n${requests
         .map(
           (request) =>
             `\nRequest ID: \`${request.requestId}\`\nOriginal finding: ${request.finding} ${request.claim.locus}: ${request.claim.defect}\nProposed fix: ${request.claim.proposedFix}\n${[...ratingLines(request), `Host rejection: ${request.rationale}`].join("\n")}\n`
@@ -337,9 +348,9 @@ export const confirmationPrompt = (
     "### Inspection",
     "Inspect read-only: read files and run Git inspection commands in the foreground only. Do not edit or create files, write the ledger, launch subagents, or change the target, the session or the repository. Do not raise new findings; answer only the assigned requests below.",
     "",
-    "### Pending MUST rejection confirmation",
-    "Review each original claim and the host evidence. Add `confirmations` to the JSON report with exactly `requestId` (the assigned Request ID), `decision` (`agree|disagree`), and a nonblank evidence-backed `rationale`. Answer every assigned request exactly once. A pending MUST rejection is open until explicit agreement; omission is not confirmation. Reply with one JSON object and no other text:",
-    '{"status":"CLEAN","findings":[],"confirmations":[{"requestId":"<assigned ID>","decision":"agree|disagree","rationale":"<nonblank evidence-based reason>"}]}',
+    CONFIRMATION_HEADING,
+    `${confirmationFields(" (the assigned Request ID)")}. ${CONFIRMATION_ONCE} ${CONFIRMATION_OPEN} Reply with one JSON object and no other text:`,
+    `{"status":"CLEAN","findings":[],"confirmations":[${CONFIRMATION_ROW}]}`,
     "",
     ...requests,
   ]

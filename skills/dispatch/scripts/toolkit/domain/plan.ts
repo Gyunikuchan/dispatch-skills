@@ -1,42 +1,22 @@
-export {
-  LONG_PARAGRAPH_WORDS,
-  RESOLUTION_HEADING,
-  SPEC_PIN_VALUE,
-  boxValues,
-  documentTitle,
-  findPlaceholders,
-  hasBehaviour,
-  isFillerNote,
-  lint,
-  lintLongParagraphs,
-  lintSectionOrder,
-  lintSummaryBox,
-  placeholderVocabulary,
-  type PlaceholderVocabulary,
-} from "./document-lint.ts";
+export { lint } from "./plan-schema.ts";
 
-export {
-  governedPlanText,
-  isTestPath,
-  normalizePlanPath,
-} from "./plan-lint.ts";
+export { isTestPath, normalizePlanPath } from "./plan-lint.ts";
 
 export { parentPin, parseGlance, parsePlan } from "./plan-parse.ts";
 
 export {
   outsideIncrementWarnings,
-  selectTaskBrief,
-  taskExecutionSummary,
-  taskMapRows,
   validateDesignTraceability,
   validateSpecTraceability,
 } from "./plan-graph.ts";
 
 export {
-  FENCE,
-  commentOpenOutsideCode,
-  sectionRanges,
-  structuralLines,
-  withoutSections,
-  type StructuralLine,
-} from "./markdown-structure.ts";
+  selectTaskBrief,
+  taskExecutionSummary,
+  taskMapRows,
+  taskMarkdown,
+  taskParts,
+  writerPlanContext,
+} from "./plan-views.ts";
+
+export { structuralLines } from "./markdown-structure.ts";

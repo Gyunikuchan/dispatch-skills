@@ -1,12 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 
+import { errorMessage } from "../../lib/fs-ext.ts";
+import { normalizePlatform } from "../../lib/platform-registry.ts";
 import type { LaunchRole } from "../../lib/usage/dispatch-role.ts";
 import { nodeRunnerFs } from "../../platforms/node-process.ts";
-import { sessionScope, formatSafetyPrompt } from "../../platforms/runner.ts";
+import {
+  formatSafetyPrompt,
+  sessionScope,
+} from "../../platforms/sensitive-paths.ts";
 import { failureDisposition } from "../../policy/cascade.ts";
-import { normalizePlatform } from "../../policy/roster.ts";
-import type { CliDeps } from "../cli.ts";
 import {
   BLOCKED_MARKER,
   failureReasonDisplay,
@@ -15,13 +18,19 @@ import {
   parseBlockedReply,
 } from "../domain/blocker.ts";
 import type { RosterSlot } from "../domain/types.ts";
-import { atomic, mergeBlocked, nativeLaunchAs } from "./state.ts";
+import type { CliDeps, NativeFailure } from "../handler.ts";
+import type { FailureClass } from "../types.ts";
+import {
+  atomic,
+  attemptId,
+  attemptSlot,
+  mergeBlocked,
+  nativeLaunchAs,
+} from "./state.ts";
 import type {
   BlockedAttempt,
   Emit,
-  FailureClass,
   FanOutInput,
-  NativeFailure,
   SlotOutcome,
   Validation,
   slotFiles,
@@ -70,7 +79,7 @@ export const isNativeFirstPlatform = (
 
 const makeNonce = () => crypto.randomUUID().replaceAll("-", "").slice(0, 6);
 
-export const blockedEntry = (
+const blockedEntry = (
   platform: string,
   model: string | null,
   raw: string
@@ -158,11 +167,20 @@ const invalidateReply = (replyPath: string) => {
       fs.rmSync(replyPath);
     } catch {
       throw new Error(
-        `Cannot quarantine rejected reply ${replyPath}: ${error instanceof Error ? error.message : String(error)}`
+        `Cannot quarantine rejected reply ${replyPath}: ${errorMessage(error)}`
       );
     }
   }
 };
+
+// A launched reserve carries the failed voice's blocked evidence.
+const withFailedBlocked = (
+  launched: Extract<SlotOutcome, { state: "native" }>,
+  failed: SlotOutcome
+) =>
+  (failed.blocked?.length ?? 0) > 0
+    ? { ...launched, blocked: mergeBlocked(launched.blocked, failed.blocked) }
+    : launched;
 
 export const nativeVoice = (
   input: Pick<FanOutInput, "sessionRoot" | "prompt">,
@@ -247,22 +265,12 @@ export const nativeVoice = (
     };
   };
 
-  const appendNativeReply = (
-    baseFile: string,
-    baseText: string,
-    replyPath: string
-  ) => {
-    try {
-      const current = fs.readFileSync(baseFile, "utf-8");
+  // Every CLI and reserve launch rewrites the base prompt: a native-only mint appends its reply section to this file, and a CLI voice must never read it.
+  const writeBase = (slot: RosterSlot) => {
+    const baseFile = basePathOf(slot.slot);
+    fs.writeFileSync(baseFile, baseTextOf(slot), { mode: 0o600 });
 
-      if (!current.includes("## Native reply")) {
-        fs.appendFileSync(baseFile, newNativeReply(cwd, replyPath));
-      }
-    } catch {
-      fs.writeFileSync(baseFile, baseText + newNativeReply(cwd, replyPath), {
-        mode: 0o600,
-      });
-    }
+    return baseFile;
   };
 
   const publishNative = (
@@ -275,26 +283,28 @@ export const nativeVoice = (
     return outcome;
   };
 
+  // A native-only voice (the slot itself, or a native-only reserve under the
+  // logical slot) never runs the CLI: its prompt is the logical slot's base
+  // text plus the reply section naming the working directory.
   const createNativeOnly = (
-    slot: RosterSlot
+    logical: RosterSlot,
+    physical: RosterSlot = logical
   ): Extract<SlotOutcome, { state: "native" }> => {
-    const baseText = baseTextOf(slot);
-    const baseFile = basePathOf(slot.slot);
+    const baseText = baseTextOf(logical);
+    const baseFile = basePathOf(logical.slot);
+    const replyPath = oldReplyPathOf(logical.slot);
 
-    try {
-      fs.writeFileSync(baseFile, baseText, { mode: 0o600 });
-    } catch {
-      void 0;
-      // appendNativeReply below rewrites the base file when it is unreadable.
-    }
+    fs.writeFileSync(
+      baseFile,
+      baseText.includes("## Native reply")
+        ? baseText
+        : baseText + newNativeReply(cwd, replyPath),
+      { mode: 0o600 }
+    );
 
-    const replyPath = oldReplyPathOf(slot.slot);
-    const nonce = makeNonce();
-    const attempt = `${slot.slot}#${nonce}`;
-    emit(slot, { kind: "native", state: "pending" });
-    // Native-only keeps its prompt path and base text: base plus the reply section naming the working directory.
-    appendNativeReply(baseFile, baseText, replyPath);
-    const outcome = descriptor(slot, slot, baseFile, replyPath, attempt);
+    const attempt = attemptId(physical.slot, makeNonce());
+    emit(attemptOf(logical, physical), { kind: "native", state: "pending" });
+    const outcome = descriptor(logical, physical, baseFile, replyPath, attempt);
     markNativeLaunched();
 
     return outcome;
@@ -307,16 +317,12 @@ export const nativeVoice = (
     const baseText = baseTextOf(logical);
     const baseFile = basePathOf(logical.slot);
 
-    try {
-      if (!fs.existsSync(baseFile)) {
-        fs.writeFileSync(baseFile, baseText, { mode: 0o600 });
-      }
-    } catch {
+    if (!fs.existsSync(baseFile)) {
       fs.writeFileSync(baseFile, baseText, { mode: 0o600 });
     }
 
     const nonce = makeNonce();
-    const attempt = `${physical.slot}#${nonce}`;
+    const attempt = attemptId(physical.slot, nonce);
     const replyPath = replyPathFor(logical.slot, nonce);
     const nativeFile = nativePathOf(logical.slot);
     fs.writeFileSync(nativeFile, buildNativePrompt(baseText, replyPath), {
@@ -421,54 +427,26 @@ export const nativeVoice = (
 
     if (physical !== undefined && isCurrentHost(physical.platform)) {
       const failed = failedForHost();
-      const isReserveSubstitute = physical.slot !== logical.slot;
 
-      if (!isReserveSubstitute && reserveAllowed(logical.slot, failed.cls)) {
-        const launched = await takeReserveWithFreshPrompt(logical, failed);
+      const launched =
+        physical.slot === logical.slot
+          ? await reserveAfter(logical, failed)
+          : undefined;
 
-        if (launched) {
-          return await saveLaunched(logical, launched);
-        }
-      }
-
-      return await saveLogical(logical, failed);
+      return await saveLaunched(logical, launched ?? failed);
     }
 
     if (physical === undefined || physical.native) {
       return await saveLogical(logical, failedForHost());
     }
 
-    const baseFile = basePathOf(logical.slot);
+    const outcome = await cliThenReserve(logical, {
+      physical,
+      nativeFallback: true,
+      blocked: merged,
+    });
 
-    if (!fs.existsSync(baseFile)) {
-      fs.writeFileSync(baseFile, baseTextOf(logical), { mode: 0o600 });
-    }
-
-    let cliOutcome = await voiceCLI(physical, logical.slot, baseFile, true);
-
-    if (merged.length) {
-      cliOutcome = {
-        ...cliOutcome,
-        blocked: mergeBlocked(merged, cliOutcome.blocked),
-      };
-    }
-
-    if (cliOutcome.state === "failed") {
-      const isReserveSubstitute = physical.slot !== logical.slot;
-
-      if (
-        !isReserveSubstitute &&
-        reserveAllowed(logical.slot, cliOutcome.cls)
-      ) {
-        const launched = await takeReserve(logical, cliOutcome, baseFile);
-
-        if (launched) {
-          return await saveLaunched(logical, launched);
-        }
-      }
-    }
-
-    return await saveLogical(logical, { ...cliOutcome, slot: logical.slot });
+    return await saveLaunched(logical, { ...outcome, slot: logical.slot });
   };
 
   const isCurrentHost = (platform: string) => {
@@ -509,7 +487,7 @@ export const nativeVoice = (
     }
 
     if (ownerSaved.state === "native") {
-      if (ownerSaved.attempt.split("#")[0] === firstReserve.slot) {
+      if (attemptSlot(ownerSaved.attempt) === firstReserve.slot) {
         return true;
       }
 
@@ -543,8 +521,7 @@ export const nativeVoice = (
         released =
           (ownerSaved?.state === "done" && !reserveConsumedBy(ownerSaved)) ||
           (ownerSaved?.state === "failed" &&
-            // SAFETY: the state guard narrows the saved outcome to a failed outcome; the assertion only reads its optional cliOnly flag.
-            (ownerSaved as { cliOnly?: true }).cliOnly === true &&
+            ownerSaved.cliOnly === true &&
             !fs.existsSync(nativePathOf(reserveOwner)));
       } catch {
         released = false;
@@ -562,22 +539,14 @@ export const nativeVoice = (
         return true;
       }
 
-      if (
-        saved.state === "native" &&
-        // SAFETY: the state guard narrows saved to a native outcome; the assertion only reads its optional cliFallback flag.
-        (saved as { cliFallback?: true }).cliFallback
-      ) {
+      if (saved.state === "native" && saved.cliFallback) {
         return true;
       }
 
       // A saved failed outcome with a durable cliOnly marker may retake, which
       // also resumes an interrupted native reservation for its owner. A lost
       // marker fails closed to no-retake.
-      if (
-        saved.state === "failed" &&
-        // SAFETY: the state guard narrows saved to a failed outcome; the assertion only reads its optional cliOnly flag.
-        (saved as { cliOnly?: true }).cliOnly === true
-      ) {
+      if (saved.state === "failed" && saved.cliOnly === true) {
         return true;
       }
 
@@ -595,69 +564,28 @@ export const nativeVoice = (
     return reserveAvailableFor(logical);
   };
 
-  // A reserve launches only through takeReserve: an off-host native-only
-  // reserve keeps the failed outcome, so routing matches that gate instead
-  // of advertising a reserve that can never launch.
-  const reserveLaunchable = (logical: string, cls: FailureClass) => {
-    if (!reserveAllowed(logical, cls) || firstReserve === undefined) {
-      return false;
+  // The reserve's launch route: a native-only reserve mints a descriptor on
+  // the current host and keeps the failed outcome elsewhere ("none"); a
+  // native-first or current-host reserve mints a native-first descriptor
+  // (the current host never runs its CLI); any other reserve runs its CLI.
+  const reservePlan = (reserve: RosterSlot) => {
+    if (reserve.native) {
+      return isCurrentHost(reserve.platform) ? "native-only" : "none";
     }
 
-    return !(firstReserve.native && !isCurrentHost(firstReserve.platform));
-  };
-
-  // A native-only reserve never runs the CLI: mint its descriptor under the
-  // logical slot, mirroring the fallbackToCli and CLI-only reserve branches.
-  // Callers gate on isCurrentHost; an off-host native-only reserve keeps the
-  // failed outcome instead of running voiceCLI.
-  const createNativeOnlyReserve = (
-    logical: RosterSlot,
-    reserve: RosterSlot,
-    failed: SlotOutcome
-  ): SlotOutcome => {
-    const nonce = makeNonce();
-    const baseText = baseTextOf(logical);
-    const baseFile = basePathOf(logical.slot);
-
-    try {
-      if (!fs.existsSync(baseFile)) {
-        fs.writeFileSync(baseFile, baseText, { mode: 0o600 });
-      }
-    } catch {
-      fs.writeFileSync(baseFile, baseText, { mode: 0o600 });
-    }
-
-    const replyPath = oldReplyPathOf(logical.slot);
-    emit(attemptOf(logical, reserve), { kind: "native", state: "pending" });
-    appendNativeReply(baseFile, baseText, replyPath);
-
-    const created = descriptor(
-      logical,
-      reserve,
-      baseFile,
-      replyPath,
-      `${reserve.slot}#${nonce}`
-    );
-
-    const withBlocked =
-      (failed.blocked?.length ?? 0) > 0
-        ? { ...created, blocked: mergeBlocked(created.blocked, failed.blocked) }
-        : created;
-
-    markNativeLaunched();
-
-    return publishNative(logical, withBlocked);
+    return isNativeFirstPlatform(reserve.platform, nativeFirstPlatforms) ||
+      isCurrentHost(reserve.platform)
+      ? "native-first"
+      : "cli";
   };
 
   // A saved native consumes on its physical route: native-first, or a
-  // native-only attempt from the current host. The CLI-only prepass uses
-  // routeTrue/nativeOnlyAttempt to make the same distinction before fallback.
-  // ONE per-slot native resolution shared by every path: physical route
-  // BEFORE substitution (missing physical fails closed on saved evidence,
-  // no CLI under the wrong voice) and the exact BLOCKED report marker in
-  // every report and replay path.
+  // native-only attempt from the current host. ONE per-slot native resolution
+  // shared by every path: physical route BEFORE substitution (missing
+  // physical fails closed on saved evidence, no CLI under the wrong voice)
+  // and the exact BLOCKED report marker in every report and replay path.
   const routeForNative = (saved: { attempt: string; platform: string }) => {
-    const physicalSlot = saved.attempt.split("#")[0] ?? "";
+    const physicalSlot = attemptSlot(saved.attempt);
     const physical = all.find((entry) => entry.slot === physicalSlot);
 
     const first = isNativeFirstPlatform(
@@ -673,51 +601,51 @@ export const nativeVoice = (
     return { physical, routeOk, first };
   };
 
-  // One reserve gate for every path: native-first descriptor, native-only on
-  // current host, keep failed off-host, CLI only for non-native. The current
-  // host never runs its CLI: a host reserve mints a native descriptor.
+  // How `slot` consumes its saved native attempt before any fallback: a
+  // native slot or a route-ok native-only attempt consumes the native-only
+  // way, a route-ok native-first attempt on its native-first route, and
+  // anything else takes the full CLI fallback.
+  const nativeRouteOf = (
+    slot: RosterSlot,
+    saved: { attempt: string; platform: string }
+  ) => {
+    const { routeOk, first } = routeForNative(saved);
+
+    if (slot.native || (routeOk && !first)) {
+      return "native-only";
+    }
+
+    return routeOk ? "native-first" : "off-route";
+  };
+
+  // The only reserve launch. Check and claim stay adjacent with no await
+  // between, so concurrent cascades cannot double-claim the reserve.
   const takeReserve = async (
     logical: RosterSlot,
     failed: SlotOutcome,
-    promptPath: string
-  ): Promise<SlotOutcome | undefined> => {
-    if (!firstReserve) {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unreserved and reserved branches.
-      return undefined;
-    }
-
-    const first = isNativeFirstPlatform(
-      firstReserve.platform,
-      nativeFirstPlatforms
-    );
-
-    if (firstReserve.native) {
-      if (!isCurrentHost(firstReserve.platform)) {
-        // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the foreign-host and reserved branches.
-        return undefined;
-      }
-
+    promptPath: string,
+    reserve: RosterSlot,
+    plan: "native-only" | "native-first" | "cli"
+  ): Promise<SlotOutcome> => {
+    if (plan === "native-only") {
       claimReserve(logical.slot);
 
-      return createNativeOnlyReserve(logical, firstReserve, failed);
+      return publishNative(
+        logical,
+        withFailedBlocked(createNativeOnly(logical, reserve), failed)
+      );
     }
 
-    if (first || isCurrentHost(firstReserve.platform)) {
-      const native = createNativeFirst(logical, firstReserve);
-
-      const withBlocked =
-        (failed.blocked?.length ?? 0) > 0
-          ? { ...native, blocked: mergeBlocked(native.blocked, failed.blocked) }
-          : native;
-
+    if (plan === "native-first") {
+      const native = createNativeFirst(logical, reserve);
       claimReserve(logical.slot);
 
-      return publishNative(logical, withBlocked);
+      return publishNative(logical, withFailedBlocked(native, failed));
     }
 
     claimReserve(logical.slot);
-    const substitute = await voiceCLI(firstReserve, logical.slot, promptPath);
-    emit(firstReserve, {
+    const substitute = await voiceCLI(reserve, logical.slot, promptPath);
+    emit(reserve, {
       kind: "slot",
       state: substitute.state,
       targetSlot: logical.slot,
@@ -732,14 +660,82 @@ export const nativeVoice = (
     };
   };
 
-  const takeReserveWithFreshPrompt = async (
-    slot: RosterSlot,
-    failed: SlotOutcome
+  // A failed voice takes the reserve once when its class and the reserve
+  // owner allow it and the reserve can launch; `routing` records that
+  // decision. Returns the launched outcome (a native one is already
+  // published), or undefined when no reserve launched.
+  const reserveAfter = async (
+    logical: RosterSlot,
+    failed: Extract<SlotOutcome, { state: "failed" }>,
+    options: { promptPath?: string; routing?: true } = {}
   ): Promise<SlotOutcome | undefined> => {
-    const baseFile = basePathOf(slot.slot);
-    fs.writeFileSync(baseFile, baseTextOf(slot), { mode: 0o600 });
+    const plan =
+      firstReserve !== undefined && reserveAllowed(logical.slot, failed.cls)
+        ? reservePlan(firstReserve)
+        : "none";
 
-    return await takeReserve(slot, failed, baseFile);
+    if (options.routing) {
+      emit(logical, {
+        kind: "routing",
+        state: plan === "none" ? "stop" : "reserve",
+        cls: failed.cls,
+      });
+    }
+
+    if (plan === "none" || firstReserve === undefined) {
+      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unreserved and reserved branches.
+      return undefined;
+    }
+
+    return await takeReserve(
+      logical,
+      failed,
+      options.promptPath ?? writeBase(logical),
+      firstReserve,
+      plan
+    );
+  };
+
+  // Runs `physical`'s CLI cascade for `logical` from a fresh base prompt,
+  // merging carried `blocked` evidence first; a failed non-substitute then
+  // takes the reserve (reserveAfter). A substitute never takes a second
+  // reserve. The caller saves the result unless it is a launched native.
+  const cliThenReserve = async (
+    logical: RosterSlot,
+    options: {
+      physical?: RosterSlot;
+      nativeFallback?: true;
+      blocked?: readonly BlockedAttempt[];
+      routing?: true;
+    } = {}
+  ): Promise<SlotOutcome> => {
+    const physical = options.physical ?? logical;
+    const promptPath = writeBase(logical);
+
+    let outcome = await voiceCLI(
+      physical,
+      logical.slot,
+      promptPath,
+      options.nativeFallback
+    );
+
+    if (options.blocked !== undefined && options.blocked.length > 0) {
+      outcome = {
+        ...outcome,
+        blocked: mergeBlocked(options.blocked, outcome.blocked),
+      };
+    }
+
+    if (outcome.state !== "failed" || physical.slot !== logical.slot) {
+      return outcome;
+    }
+
+    return (
+      (await reserveAfter(logical, outcome, {
+        promptPath,
+        ...(options.routing && { routing: true }),
+      })) ?? outcome
+    );
   };
 
   // A reported native failure ends its attempt. External reports use the exact
@@ -756,7 +752,7 @@ export const nativeVoice = (
 
     const canSubstitute =
       isCurrentHost(native.platform) &&
-      native.attempt.split("#")[0] === slot.slot;
+      attemptSlot(native.attempt) === slot.slot;
 
     const cls = isBlockedReply(report.reason) ? "blocked" : "refusal";
 
@@ -773,15 +769,11 @@ export const nativeVoice = (
       ...(blocked !== undefined && blocked.length > 0 && { blocked }),
     };
 
-    if (canSubstitute && reserveAllowed(slot.slot, failed.cls)) {
-      const launched = await takeReserveWithFreshPrompt(slot, failed);
+    const launched = canSubstitute
+      ? await reserveAfter(slot, failed)
+      : undefined;
 
-      if (launched) {
-        return await saveLaunched(slot, launched);
-      }
-    }
-
-    return await saveLogical(slot, failed);
+    return await saveLaunched(slot, launched ?? failed);
   };
 
   // The responder records the launched voice, not the current roster: a config
@@ -834,20 +826,12 @@ export const nativeVoice = (
       blocked,
     };
 
-    if (
-      native.attempt.split("#")[0] !== slot.slot ||
-      !reserveAllowed(slot.slot, failed.cls)
-    ) {
-      return await saveLogical(slot, failed);
-    }
+    const launched =
+      attemptSlot(native.attempt) === slot.slot
+        ? await reserveAfter(slot, failed)
+        : undefined;
 
-    const launched = await takeReserveWithFreshPrompt(slot, failed);
-
-    if (launched) {
-      return await saveLaunched(slot, launched);
-    }
-
-    return await saveLogical(slot, failed);
+    return await saveLaunched(slot, launched ?? failed);
   };
 
   return {
@@ -859,10 +843,10 @@ export const nativeVoice = (
     markInvalid,
     fallbackToCli,
     isCurrentHost,
-    reserveAllowed,
-    reserveLaunchable,
+    reserveAfter,
+    cliThenReserve,
     routeForNative,
-    takeReserve,
+    nativeRouteOf,
     saveReportFailure,
     saveDoneFromNative,
     settleHostBlocked,

@@ -1,10 +1,9 @@
-import { loadCandidateConfig, validateConfig } from "../lib/config.ts";
-import type { loadConfig } from "../lib/config.ts";
-import { normalizePlatform, resolveUtility } from "../policy/roster.ts";
-import { isUtilityTable } from "./narrow.ts";
+import fs from "node:fs";
+import path from "node:path";
+
 import { ToolError } from "./output.ts";
 
-/** Shared `{{slot}}` substitution; an unknown slot name refuses instead of emitting raw braces. */
+/** `{{slot}}` substitution without the assert; an unknown slot name refuses instead of emitting raw braces. Prefer `renderTemplate`. */
 export const fillSlots = (
   label: string,
   text: string,
@@ -18,57 +17,77 @@ export const fillSlots = (
     return String(slots[name]);
   });
 
-type Config = ReturnType<typeof loadConfig>["config"];
+/** A link target with no URI scheme, anchor or angle-bracket form, which a recipient with no base path cannot follow. */
+export const isRelativeLinkTarget = (target: string) =>
+  !/^(?:#|<|[a-zA-Z][a-zA-Z0-9+.-]*:)/u.test(target);
 
-interface HostConfig {
-  config: Config | null;
-  warnings: string[];
-}
-
-/**
- * The validated config for a worker render, read once before the render's first side effect.
- * An existing file that is unreadable, unparseable or invalid refuses `config-invalid`; no file at all, or no detected host, gives a null config and (for no file) a warning that names the tried paths.
- */
-export const readHostConfig = (
-  skillRoot: string,
-  host: string | undefined
-): HostConfig => {
-  if (host === undefined || host === "") {
-    return { config: null, warnings: [] };
+/** Refuses a leftover `{{slot}}` or a relative link. */
+const assertFilled = (label: string, text: string) => {
+  if (/\{\{\w+\}\}/u.test(text)) {
+    throw new ToolError(2, "fault", `Unfilled ${label} brief placeholder`);
   }
 
-  const loaded = loadCandidateConfig(skillRoot);
-
-  if (!loaded.ok) {
-    if (loaded.candidateSeen) {
-      throw new ToolError(2, "config-invalid", loaded.message);
-    }
-
-    return { config: null, warnings: [loaded.message] };
+  if (
+    [...text.matchAll(/\[[^\]]+\]\((?<target>[^)]+)\)/gu)].some(
+      (link) =>
+        link.groups?.["target"] !== undefined &&
+        isRelativeLinkTarget(link.groups["target"])
+    )
+  ) {
+    throw new ToolError(
+      2,
+      "fault",
+      `Rendered ${label} brief contains a relative link`
+    );
   }
-
-  const problems = validateConfig(loaded.config);
-
-  if (problems.length > 0) {
-    throw new ToolError(2, "config-invalid", problems.join(" "));
-  }
-
-  return { config: loaded.config, warnings: [] };
 };
 
-/** Explorer, test-cleanup and writer utility entry; undefined when the host or config does not resolve. */
-export const utilityEntry = (
-  config: Config | null,
-  host: string | undefined
-) => {
-  if (config === null || host === undefined || host === "") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unresolved and entry branches.
-    return undefined;
+/** The first free `<base>-<n>.md` path in `directory`. */
+export const nextBriefPath = (directory: string, base: string) => {
+  let index = 1;
+
+  while (fs.existsSync(path.join(directory, `${base}-${index}.md`))) {
+    index += 1;
   }
 
-  const section = config["utility"];
+  return path.join(directory, `${base}-${index}.md`);
+};
 
-  return resolveUtility(isUtilityTable(section) ? section : {})[
-    normalizePlatform(host)
-  ];
+/** Keeps a marked block's text and drops its markers, or drops the whole block; markers sit on their own lines. */
+const selectBlock = (text: string, marker: string, keep: boolean) =>
+  keep
+    ? text.replaceAll(
+        new RegExp(`<!--\\s*/?${marker}\\s*-->\\r?\\n?`, "gu"),
+        ""
+      )
+    : text.replaceAll(
+        new RegExp(
+          `<!--\\s*${marker}\\s*-->[\\s\\S]*?<!--\\s*/${marker}\\s*-->\\r?\\n?`,
+          "gu"
+        ),
+        ""
+      );
+
+/** One marked block: its marker (a regex fragment) and whether its text stays; blocks apply in list order. */
+type Block = readonly [marker: string, keep: boolean];
+
+/** The one template pipeline: select marked blocks, fill `{{slot}}` values, then refuse an unfilled slot or a relative link. */
+export const renderTemplate = (
+  label: string,
+  text: string,
+  {
+    blocks = [],
+    slots,
+  }: { blocks?: readonly Block[]; slots: Record<string, string> }
+) => {
+  let selected = text;
+
+  for (const [marker, keep] of blocks) {
+    selected = selectBlock(selected, marker, keep);
+  }
+
+  const filled = fillSlots(label, selected, slots);
+  assertFilled(label, filled);
+
+  return filled;
 };

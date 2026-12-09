@@ -5,24 +5,23 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { measureRuns, parsePairs } from "../../scripts/measure-runs.ts";
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
-  arrayOf,
   defined,
-  isNumber,
-  isString,
-  maybe,
+  listOf,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  numeric,
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const outputGuard = objectWith({
-  summary: isString,
-  path: maybe(nullable(isString)),
-  reason: maybe(isString),
+const outputGuard = withFields({
+  summary: text,
+  path: optional(nullable(text)),
+  reason: optional(text),
 });
 
 test("diagnostics stay observational across CLI recovery and report completion", async () => {
@@ -87,14 +86,14 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const initOutput = narrow(
       parseJson(init.stdout),
-      objectWith({ path: isString })
+      withFields({ path: text })
     );
 
     const manifestRaw = parseJson(
       fs.readFileSync(path.join(initOutput.path, "manifest.json"), "utf-8")
     );
 
-    const declared = narrow(manifestRaw, objectWith({ host: isString })).host;
+    const declared = narrow(manifestRaw, withFields({ host: text })).host;
 
     assert.equal(declared, "codex");
 
@@ -136,7 +135,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const doctorValue = narrow(
       defined(doctor.value),
-      objectWith({ config: objectWith({ path: isString }) })
+      withFields({ config: withFields({ path: text }) })
     );
 
     assert.equal(doctorValue.config.path, configPath);
@@ -149,7 +148,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const pendingValue = narrow(
       defined(pending.value),
-      objectWith({ native: arrayOf(objectWith({ replyPath: isString })) })
+      withFields({ native: listOf(withFields({ replyPath: text })) })
     );
 
     assert.equal(pending.output.reason, "native-pending");
@@ -178,7 +177,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const answeredValue = narrow(
       defined(answered.value),
-      objectWith({ answers: arrayOf(objectWith({ text: isString })) })
+      withFields({ answers: listOf(withFields({ text })) })
     );
 
     assert.deepEqual(
@@ -193,7 +192,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const renderedValue = narrow(
       defined(rendered.value),
-      objectWith({ path: isString, diagnostics: isString })
+      withFields({ path: text, diagnostics: text })
     );
 
     assert.ok(fs.existsSync(path.resolve(f.session, renderedValue.path)));
@@ -214,7 +213,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const writerValue = narrow(
       defined(writer.value),
-      objectWith({ path: isString })
+      withFields({ path: text })
     );
 
     fs.writeFileSync(
@@ -250,10 +249,10 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     const completeValue = narrow(
       defined(complete.value),
-      objectWith({
-        path: isString,
-        diagnostics: isString,
-        statuses: arrayOf(objectWith({ criterion: isString })),
+      withFields({
+        path: text,
+        diagnostics: text,
+        statuses: listOf(withFields({ criterion: text })),
       })
     );
 
@@ -274,7 +273,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
       parseJson(
         fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
       ),
-      objectWith({ schemaVersion: isNumber })
+      withFields({ schemaVersion: numeric })
     );
 
     assert.equal(machineReadable.schemaVersion, 1);

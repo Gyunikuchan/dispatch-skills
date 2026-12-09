@@ -18,12 +18,12 @@ import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../../skills/dispatch/scripts/lib/usage/index.ts";
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { observeTool } from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
-  writeDiagnostics,
+  writeDiagnosticsPair,
 } from "../../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { delegateRequest } from "../helpers/delegate-request.ts";
 import { defined, errorCode } from "../helpers/guards.ts";
@@ -743,7 +743,6 @@ test("Matched comparisons disclose cost scope and basis", async () => {
               outcome: {
                 status: "ok",
                 text: "answer",
-                resume: null,
                 sessionId: null,
               },
               invocations: [
@@ -834,11 +833,11 @@ test("Matched comparisons disclose cost scope and basis", async () => {
     const right = defined(pair.sides[1]);
 
     const report = fs.readFileSync(
-      writeDiagnostics(
+      writeDiagnosticsPair(
         qualified,
         sessionFacts(qualified, foldLedger(qualified), "measured"),
         resolvePricing(table, undefined)
-      ),
+      ).path,
       "utf-8"
     );
 
@@ -1261,7 +1260,8 @@ test("comparison and report reject the same malformed host model attribution", (
     });
 
     const report = fs.readFileSync(
-      writeDiagnostics(session, run, resolvePricing(PRICING, undefined)),
+      writeDiagnosticsPair(session, run, resolvePricing(PRICING, undefined))
+        .path,
       "utf-8"
     );
 
@@ -1536,6 +1536,7 @@ test("completed reports project only criterion states and disclose mismatches", 
       defined(defined(matching.pairs[0]).sides[0]).efficiency.verification,
       {
         verified: 1,
+        inspected: 0,
         manual: 1,
         waived: 0,
         missing: 0,
@@ -1591,6 +1592,39 @@ test("completed reports project only criterion states and disclose mismatches", 
         .verification,
       null
     );
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("an inspected criterion counts as its own verification state", () => {
+  const fx = fixture();
+
+  try {
+    const session = makeSession(fx);
+
+    writeJson(path.join(session, reportResultName(1)), {
+      delivered: { source: "a".repeat(40) },
+      statuses: [status("SC1", "verified"), status("SC2", "inspected")],
+    });
+
+    const { verification } = measureOne(fx, {
+      session,
+      host: "claude",
+      reportComplete: reportResultName(1),
+    }).efficiency;
+
+    assert.deepEqual(verification, {
+      verified: 1,
+      inspected: 1,
+      manual: 0,
+      waived: 0,
+      missing: 0,
+      criteria: [
+        { id: "SC1", state: "verified" },
+        { id: "SC2", state: "inspected" },
+      ],
+    });
   } finally {
     fx.cleanup();
   }

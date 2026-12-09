@@ -3,9 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { sha256 } from "../lib/integrity.ts";
+import {
+  errorMessage,
+  isSharingRefusal,
+  nodeErrorCode,
+} from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/hash.ts";
 import { hostOsOf } from "../lib/platform.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "./output.ts";
 
 export interface GitResult {
@@ -19,7 +24,13 @@ export interface GitResult {
 export interface GitDeps {
   run: (
     argv: string[],
-    options: { cwd: string; env?: NodeJS.ProcessEnv; stdin?: string }
+    options: {
+      cwd: string;
+      env?: NodeJS.ProcessEnv;
+      stdin?: string;
+      /** Pass the arguments without Node's Windows quoting, for a command line `cmd.exe` parses itself. */
+      verbatim?: true;
+    }
   ) => Promise<GitResult>;
   /** Defaults to the running OS; tests set it to reach the Windows retry. */
   hostOs?: NodeJS.Platform;
@@ -30,9 +41,6 @@ export interface GitDeps {
 // SECTION: Fault text and retry
 // NOTE: under suite load on Windows, git.exe sometimes exits -1 (4294967295) with no output; the same read then succeeds.
 const SILENT_EXITS = new Set([-1, 4_294_967_295]);
-
-// NOTE: a spawn can also fail with a transient code while another process holds git.exe or its files.
-const TRANSIENT_SPAWN_CODES = new Set(["EPERM", "EAGAIN", "EBUSY"]);
 
 // One wait per retry; the sum stays within 250 ms.
 const RETRY_BACKOFF_MS = [50, 100] as const;
@@ -47,6 +55,7 @@ const IDEMPOTENT_READS = new Set([
   "log",
   "rev-list",
   "diff-tree",
+  "diff-files",
   "patch-id",
   "for-each-ref",
   "status",
@@ -75,9 +84,20 @@ const isIdempotentRead = (args: string[], env?: NodeJS.ProcessEnv) => {
 
   return (
     IDEMPOTENT_READS.has(subcommand) ||
+    // `symbolic-ref <name>` reads; a second operand or `-d`/`--delete` would write the ref.
+    (subcommand === "symbolic-ref" &&
+      args.filter((arg) => !arg.startsWith("-")).length === 2 &&
+      !args.some((arg) => arg === "-d" || arg === "--delete")) ||
     (TEMPORARY_INDEX_READS.has(subcommand) && Boolean(env?.["GIT_INDEX_FILE"]))
   );
 };
+
+// A spawn-time refusal means git.exe never ran, so any command may retry it; a later stdin error may follow a started Git.
+const isSpawnRefusal = (error: unknown) =>
+  error instanceof Error &&
+  "syscall" in error &&
+  typeof error.syscall === "string" &&
+  error.syscall.startsWith("spawn");
 
 const isSilentExit = (result: GitResult) =>
   SILENT_EXITS.has(result.exit) &&
@@ -85,28 +105,31 @@ const isSilentExit = (result: GitResult) =>
   !result.stderr &&
   result.signal === undefined;
 
-/** The fault for a failed Git call: Git's own text first, then the subcommand, cwd and exit code or signal. */
+/** The fault for a failed Git call: Git's own text first, then the subcommand, cwd and exit code or signal. `exit` is the tool's exit class (always 2); `gitExit` is Git's own exit code, `undefined` when a signal ended Git. */
 export const gitFault = (args: string[], cwd: string, result: GitResult) => {
   const detail = (result.stderr || result.stdout).trimEnd();
   const how = result.signal ?? result.exit;
   const where = `Git exited ${how}: git ${subcommandOf(args)} in ${cwd}`;
 
-  return new ToolError(
-    2,
-    "fault",
-    detail
-      ? `${detail}
+  return Object.assign(
+    new ToolError(
+      2,
+      "fault",
+      detail
+        ? `${detail}
 ${where}`
-      : where
+        : where
+    ),
+    { gitExit: result.signal === undefined ? result.exit : undefined }
   );
 };
 
 const spawnFault = (args: string[], cwd: string, error: unknown) => {
   const code = nodeErrorCode(error);
-  const reason = error instanceof Error ? error.message : String(error);
+  const reason = errorMessage(error);
   const message = `${reason}; Git did not start (${code ?? "no code"}): git ${subcommandOf(args)} in ${cwd}`;
 
-  // NOTE: keep the original Error (its Node `code`) and add no `exit`; callers such as worktree cleanup map `exit` to `GIT_EXIT_<n>`, which a spawn failure must not claim.
+  // NOTE: keep the original Error (its Node `code`) and add no `gitExit`; worktree cleanup maps `gitExit` to `GIT_EXIT_<n>`, which a spawn failure must not claim.
   if (error instanceof Error) {
     error.message = message;
 
@@ -123,10 +146,9 @@ export const git = async (
   env?: NodeJS.ProcessEnv,
   stdin?: string
 ) => {
-  const maxRetries =
-    hostOsOf(deps) === "win32" && isIdempotentRead(args, env)
-      ? RETRY_BACKOFF_MS.length
-      : 0;
+  const windows = hostOsOf(deps) === "win32";
+  const read = windows && isIdempotentRead(args, env);
+  const maxRetries = windows ? RETRY_BACKOFF_MS.length : 0;
 
   const wait = deps.sleep ?? delay;
 
@@ -142,15 +164,17 @@ export const git = async (
         ...(stdin !== undefined && { stdin }),
       });
     } catch (error) {
+      // NOTE: a spawn can also fail with EAGAIN while another process holds git.exe or its files.
       if (
         !canRetry ||
-        !TRANSIENT_SPAWN_CODES.has(String(nodeErrorCode(error)))
+        !isSharingRefusal(error, hostOsOf(deps), ["EAGAIN"]) ||
+        !(read || isSpawnRefusal(error))
       ) {
         throw spawnFault(args, cwd, error);
       }
     }
 
-    if (result && !(canRetry && isSilentExit(result))) {
+    if (result && !(canRetry && read && isSilentExit(result))) {
       return result;
     }
 
@@ -186,6 +210,85 @@ export const gitOk = async (
   return raw.trim();
 };
 
+/** A Git env that takes no optional lock, so a read never contends with another process's index lock; `env` entries are kept. */
+export const readOnlyEnv = (env?: NodeJS.ProcessEnv) => ({
+  GIT_OPTIONAL_LOCKS: "0",
+  ...env,
+});
+
+/** The short branch name HEAD points at, or null for a detached HEAD (Git exits 1); any other failure is a fault. */
+export const headBranch = async (
+  deps: GitDeps,
+  root: string,
+  env?: NodeJS.ProcessEnv
+) => {
+  const args = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+  const out = await git(deps, root, args, env);
+
+  if (out.exit === 1 && !out.stdout && !out.stderr) {
+    return null;
+  }
+
+  if (out.exit !== 0) {
+    throw gitFault(args, root, out);
+  }
+
+  return out.stdout.trim();
+};
+
+/** The real path of the repository's common Git directory. */
+export const gitCommonDir = async (deps: GitDeps, root: string) =>
+  fs.realpathSync(
+    path.resolve(
+      root,
+      await gitOk(deps, root, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ])
+    )
+  );
+
+/** The registered worktrees: each resolved path and, unless detached, its `refs/heads/<name>` branch. */
+export const listWorktrees = async (deps: GitDeps, root: string) => {
+  const porcelain = await gitOk(deps, root, [
+    "worktree",
+    "list",
+    "--porcelain",
+  ]);
+
+  return porcelain.split(/\r?\n\r?\n/u).flatMap((block) => {
+    const lines = block.split(/\r?\n/u);
+    const where = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+    const branch = lines.find((l) => l.startsWith("branch "))?.slice(7);
+
+    return where === undefined || where === ""
+      ? []
+      : [{ path: path.resolve(where), branch }];
+  });
+};
+
+/** Runs `fn` against a fresh temporary index at `file`; the index and its lock never outlive the call. */
+export const withTempIndex = async <T>(
+  file: string,
+  fn: (env: { GIT_INDEX_FILE: string }) => Promise<T>
+) => {
+  const remove = () => {
+    for (const f of [file, `${file}.lock`]) {
+      fs.rmSync(f, { force: true });
+    }
+  };
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  remove();
+
+  try {
+    return await fn({ GIT_INDEX_FILE: file });
+  } finally {
+    remove();
+  }
+};
+
 /** Whether `ancestor` is reachable from `descendant`; Git exits 1 for no and above 1 for a fault. */
 export const isAncestor = async (
   deps: GitDeps,
@@ -194,7 +297,7 @@ export const isAncestor = async (
   descendant: string
 ) => {
   const args = ["merge-base", "--is-ancestor", ancestor, descendant];
-  const out = await git(deps, root, args, { GIT_OPTIONAL_LOCKS: "0" });
+  const out = await git(deps, root, args, readOnlyEnv());
 
   if (out.exit > 1) {
     throw gitFault(args, root, out);
@@ -224,20 +327,14 @@ export const testedTree = async (
   session: string,
   cwd: string
 ) => {
-  const directory = path.join(session, ".state/tmp");
-  fs.mkdirSync(directory, { recursive: true });
-  const index = path.join(directory, `${randomUUID()}.index`);
-  const env = { GIT_INDEX_FILE: index };
+  const index = statePath(session, "tmp", `${randomUUID()}.index`);
 
-  try {
+  return await withTempIndex(index, async (env) => {
     await gitOk(deps, cwd, ["read-tree", "HEAD"], env);
     await gitOk(deps, cwd, ["add", "-A"], env);
 
     return await gitOk(deps, cwd, ["write-tree"], env);
-  } finally {
-    fs.rmSync(index, { force: true });
-    fs.rmSync(`${index}.lock`, { force: true });
-  }
+  });
 };
 
 export const changedPaths = async (

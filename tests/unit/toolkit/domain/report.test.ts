@@ -4,19 +4,19 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  retroObservations,
+  sanitizeFacts,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { heuristics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
+import { renderDiagnostics } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   CATEGORIES,
   Finding,
   InvocationFacts,
   RunFacts,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
-import {
-  COMPONENTS,
-  heuristics,
-  renderDiagnostics,
-  retroObservations,
-  sanitizeFacts,
-} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+} from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { COMPONENTS } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   REVIEW_TAGS_BY_KIND,
   collectFindings,
@@ -29,7 +29,7 @@ import {
   severityOf,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
 import { defined } from "../../../helpers/guards.ts";
-import type { JsonObject } from "../helpers/json.ts";
+import type { JsonObject } from "../../../helpers/guards.ts";
 
 const finding = (overrides: Record<string, string> = {}) => ({
   impact: "blocks",
@@ -1570,7 +1570,7 @@ test("review-sanitization: report text is sanitized before relay", () => {
 });
 
 test("heuristic H1 reports repeated failures with model attribution, fallback recovery and fix text", () => {
-  // merged from: H1 quota names model and fallback recoveries
+  // H1 quota names model and fallback recoveries
   {
     const quotaFailure = (
       subject: string,
@@ -1720,7 +1720,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
     assert.match(unrecovered.evidence, /0 recovered by fallback/u);
   }
 
-  // merged from: heuristic H1 fires on repeated failures and suppresses isolated failures
+  // heuristic H1 fires on repeated failures and suppresses isolated failures
   {
     const cliFinding = assertStructure(
       only(
@@ -1839,7 +1839,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
     }
   }
 
-  // merged from: diagnostics fix text for capacity and no-report
+  // diagnostics fix text for capacity and no-report
   {
     const h1 = (rows: InvocationFacts[]) =>
       assertStructure(
@@ -1878,7 +1878,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
 });
 
 test("diagnostics report: heuristic H4 fires above threshold and stays silent at boundaries", () => {
-  // merged from: diagnostics report: heuristic H4 fires for cache read share
+  // diagnostics report: heuristic H4 fires for cache read share
   {
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const finding = assertStructure(
@@ -1901,7 +1901,7 @@ test("diagnostics report: heuristic H4 fires above threshold and stays silent at
     );
   }
 
-  // merged from: diagnostics report: heuristic boundaries stay silent
+  // diagnostics report: heuristic boundaries stay silent
   {
     const even = invocation({
       usage: { input: 1000, cacheRead: 1000, output: 0 },
@@ -1948,7 +1948,7 @@ const cappedRounds = (
   }));
 
 test("diagnostics amendment convergence: cap screening, reraises, escalations and wording", () => {
-  // merged from: diagnostics amendment convergence: evaluates caps, reraises, and escalations
+  // diagnostics amendment convergence: evaluates caps, reraises, and escalations
   {
     assert.deepEqual(
       only(heuristics(facts({ reviews: acceptedRounds(3, { cap: 3 }) })), "H2"),
@@ -2091,7 +2091,7 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
     );
   }
 
-  // merged from: H2 wording separates designed continuation, cap arrival, and deadlock
+  // H2 wording separates designed continuation, cap arrival, and deadlock
   {
     const h2 = (reviews: RunFacts["reviews"]) =>
       assertStructure(
@@ -2166,7 +2166,7 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
     );
   }
 
-  // merged from: heuristic precision screens the review cap as a bounded integer
+  // heuristic precision screens the review cap as a bounded integer
   {
     const capOf = (cap: unknown) =>
       sanitizeFacts({
@@ -2183,7 +2183,7 @@ test("diagnostics amendment convergence: cap screening, reraises, escalations an
 });
 
 test("heuristic precision: sample thresholds, impacts and fix text for H1, H3, H5 and H9", () => {
-  // merged from: heuristic precision: sample thresholds for H1, H3, H5, and H9 heuristics
+  // heuristic precision: sample thresholds for H1, H3, H5, and H9 heuristics
   {
     // H3 needs three findings
     assert.deepEqual(
@@ -2331,7 +2331,7 @@ test("heuristic precision: sample thresholds, impacts and fix text for H1, H3, H
     );
   }
 
-  // merged from: H5 impact names the voice exploration and proposes no byte caps
+  // H5 impact names the voice exploration and proposes no byte caps
   {
     const big = invocation({
       usage: { input: 9000, cacheRead: 9000, output: 100 },
@@ -2356,7 +2356,7 @@ test("heuristic precision: sample thresholds, impacts and fix text for H1, H3, H
     );
   }
 
-  // merged from: H9 points at launch reports
+  // H9 points at launch reports
   {
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const finding = assertStructure(
@@ -2375,7 +2375,7 @@ test("heuristic precision: sample thresholds, impacts and fix text for H1, H3, H
 });
 
 test("per-model rows render delegate, host, subagent and edge keys with summed counters", () => {
-  // merged from: per model and effort rows: delegate keys keep their own effort and sum to invocation totals
+  // per model and effort rows: delegate keys keep their own effort and sum to invocation totals
   {
     const usage = {
       input: 300,
@@ -2426,7 +2426,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
   }
 
-  // merged from: per model and effort rows: unmatched key parts render unavailable with their counters
+  // per model and effort rows: unmatched key parts render unavailable with their counters
   {
     const text = render([
       facts({
@@ -2466,7 +2466,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     assert.equal(rows.length, 2, text);
   }
 
-  // merged from: per model and effort rows: host and subagent rows split per model and effort pair
+  // per model and effort rows: host and subagent rows split per model and effort pair
   {
     const text = render([
       facts({
@@ -2525,7 +2525,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     ]);
   }
 
-  // merged from: per model and effort rows: local model tags render and emails stay rejected
+  // per model and effort rows: local model tags render and emails stay rejected
   {
     const local = render([
       facts({
@@ -2577,7 +2577,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     );
   }
 
-  // merged from: per model and effort rows: off-pattern model keys keep their own counters beside valid keys
+  // per model and effort rows: off-pattern model keys keep their own counters beside valid keys
   {
     const text = render([
       facts({
@@ -2617,7 +2617,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     assert.equal(rows.length, 2, text);
   }
 
-  // merged from: per model and effort rows: keys rendering to the same pair merge their counters
+  // per model and effort rows: keys rendering to the same pair merge their counters
   {
     const text = render([
       facts({
@@ -2646,7 +2646,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     ]);
   }
 
-  // merged from: bracketed model id renders its name in Tokens by stage
+  // bracketed model id renders its name in Tokens by stage
   {
     const text = render([
       facts({
@@ -2677,7 +2677,7 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
 });
 
 test("grounding retro observations pass the gate and render only in the Overview Grounding table", () => {
-  // merged from: grounding phase retro observation passes gate and renders evidence in report
+  // grounding phase retro observation passes gate and renders evidence in report
   {
     const item = {
       id: "grounding-spec",
@@ -2704,7 +2704,7 @@ test("grounding retro observations pass the gate and render only in the Overview
     );
   }
 
-  // merged from: grounding retro items render only in the Overview Grounding table
+  // grounding retro items render only in the Overview Grounding table
   {
     const grounding = observation({
       id: "grounding-plan",
@@ -2747,7 +2747,7 @@ test("grounding retro observations pass the gate and render only in the Overview
 });
 
 test("origin stays valid, follows the round table and merges duplicates to fix-induced", () => {
-  // merged from: origin: a reply with a valid, absent or invalid origin stays valid and keeps only known values
+  // origin: a reply with a valid, absent or invalid origin stays valid and keeps only known values
   {
     const drafts = draftsOf(
       originReply("fix-induced", "original", "unknown", undefined, "bogus")
@@ -2759,7 +2759,7 @@ test("origin stays valid, follows the round table and merges duplicates to fix-i
     );
   }
 
-  // merged from: origin: collected origin follows the round table
+  // origin: collected origin follows the round table
   {
     const drafts = draftsOf(
       originReply("fix-induced", "original", "unknown", undefined, "bogus")
@@ -2775,7 +2775,7 @@ test("origin stays valid, follows the round table and merges duplicates to fix-i
     );
   }
 
-  // merged from: origin: duplicate findings merge to fix-induced within one reply and across replies
+  // origin: duplicate findings merge to fix-induced within one reply and across replies
   {
     const duplicate = (origin?: string) =>
       finding(origin === undefined ? {} : { origin });

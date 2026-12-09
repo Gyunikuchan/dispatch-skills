@@ -4,25 +4,24 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { UsageError } from "../../../skills/dispatch/scripts/lib/cli.ts";
 import {
   canonicalRepositoryRoot,
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   listSessions,
   seedIncrement,
 } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
-import { defined } from "../../helpers/guards.ts";
-import { toolFailure } from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+import { defined, toolFailure } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 type Row = readonly [id: string, prerequisites: string, safety: string];
@@ -150,7 +149,7 @@ const seedRepo = async (
     by: string;
     quote?: string;
     data: JsonObject;
-  }) => await appendRecord(design, record, f.deps);
+  }) => await appendRecords(design, record, f.deps);
 
   await append({
     kind: "bind",
@@ -206,7 +205,7 @@ const seedRepo = async (
       fs.mkdirSync(path.join(root, sessionDir), { recursive: true });
     }
 
-    await appendRecord(
+    await appendRecords(
       design,
       {
         kind: "increment",
@@ -255,8 +254,7 @@ const seededRecords = (r: SeedRepo) =>
   r
     .records(r.design)
     .filter(
-      (record) =>
-        record.kind === "increment" && record.data["phase"] === "seeded"
+      (record) => record.kind === "increment" && record.data.phase === "seeded"
     );
 
 const refusal = (reason: string) => (error: unknown) =>
@@ -358,7 +356,11 @@ test("each refused seed writes nothing", async () => {
             error.message
           ),
       ],
-      [gated, "I09", (error) => error instanceof UsageError],
+      [
+        gated,
+        "I09",
+        (error) => error instanceof ToolError && error.reason === "usage",
+      ],
     ];
 
     for (const [r, increment, matches] of cases) {
@@ -517,7 +519,7 @@ const listRepo = () => {
     });
 
     if (ledgerAt !== undefined) {
-      await appendRecord(
+      await appendRecords(
         dir,
         { kind: "note", key: "n", by: "tool", data: { text: id } },
         { ...f.deps, clock: () => ledgerAt }

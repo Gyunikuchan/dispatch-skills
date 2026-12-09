@@ -3,7 +3,9 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
+import { hasText } from "../json.ts";
 import { getSqlite } from "../opencode-db.ts";
+import { storeEnv } from "../platform-registry.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   MAX_FILE_BYTES,
@@ -15,7 +17,9 @@ import {
   readRoleTranscript,
   row,
   stageAt,
+  tryJson,
 } from "./read.ts";
+import type { FieldMap } from "./read.ts";
 import type {
   DiagnosticModelUsage,
   DiagnosticUsage,
@@ -30,13 +34,31 @@ import type {
   ReadBudget,
   UsageRow,
 } from "./rows.ts";
-import { addCounters, emptyModelMap } from "./rows.ts";
+import { addCounters, emptyModelMap, soleModelUsage } from "./rows.ts";
 
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
+/** Agy counts thinking tokens apart from output. */
+const REASONING_IN_OUTPUT = false;
+
+const ID_REGEX = /^[A-Za-z0-9-]+$/u;
+
+/** The generated-files directory of one Agy conversation. */
+const conversationDir = (root: string, id: string) =>
+  path.join(root, "brain", id, ".system_generated");
+
+const transcriptPath = (root: string, id: string) =>
+  path.join(conversationDir(root, id), "logs", "transcript.jsonl");
+
+const conversationDb = (root: string, id: string) =>
+  path.join(root, "conversations", `${id}.db`);
+
+const agyStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
+  const envData = env(storeEnv("agy"));
+
+  return hasText(envData) ? envData : path.join(home, ".gemini", "antigravity");
+};
 
 /* oxlint-disable eslint/complexity -- Agy JSONL folding mirrors the on-disk transcript schema; refactor deferred to avoid behavior drift. */
-export const collectAgyUsage: (
+const collectAgyUsage: (
   query: HostUsageQuery,
   fsPort: HostUsageFs,
   options?: { appDataDir?: string; rootRole?: "host" | "delegate" }
@@ -53,27 +75,10 @@ export const collectAgyUsage: (
     return { ...result, unavailable: "invalid host id" };
   }
 
-  let root = path.join(query.home, ".gemini", "antigravity");
   const appData = options?.appDataDir;
+  const root = hasText(appData) ? appData : agyStoreRoot(query.home, query.env);
 
-  if (hasText(appData)) {
-    root = appData;
-  } else {
-    const envData = query.env("ANTIGRAVITY_APP_DATA_DIR");
-
-    if (hasText(envData)) {
-      root = envData;
-    }
-  }
-
-  const hostTranscriptFile = path.join(
-    root,
-    "brain",
-    query.sessionId,
-    ".system_generated",
-    "logs",
-    "transcript.jsonl"
-  );
+  const hostTranscriptFile = transcriptPath(root, query.sessionId);
 
   let hostStat: { size: number; mtimeMs: number } | null = null;
 
@@ -97,13 +102,7 @@ export const collectAgyUsage: (
   const userTurnsByStage: Partial<Record<HostStage, number>> = {};
 
   const getDescriptorChildren = (parentId: string) => {
-    const subDir = path.join(
-      root,
-      "brain",
-      parentId,
-      ".system_generated",
-      "subagents"
-    );
+    const subDir = path.join(conversationDir(root, parentId), "subagents");
 
     let names: string[];
 
@@ -181,14 +180,7 @@ export const collectAgyUsage: (
   ) => {
     const discoveredChildren: string[] = [];
 
-    const transcriptFile = path.join(
-      root,
-      "brain",
-      id,
-      ".system_generated",
-      "logs",
-      "transcript.jsonl"
-    );
+    const transcriptFile = transcriptPath(root, id);
 
     const text = readRoleTranscript(
       fsPort,
@@ -343,7 +335,7 @@ export const collectAgyUsage: (
       }
     }
 
-    const dbFile = path.join(root, "conversations", `${id}.db`);
+    const dbFile = conversationDb(root, id);
     let blobs: readonly Uint8Array[] | null = null;
 
     try {
@@ -476,7 +468,7 @@ export const collectAgyUsage: (
         depth,
         atMs: s.atMs,
         ...(s.wholeSecond && { wholeSecond: true as const }),
-        reasoningInOutput: false,
+        reasoningInOutput: REASONING_IN_OUTPUT,
         ...(repeated
           ? { skipResponse: true as const }
           : {
@@ -554,31 +546,23 @@ export const collectAgyUsage: (
     result.userTurnsByStage = userTurnsByStage;
   }
 
-  let currentQueue: string[];
-  {
-    const hostDescChildren = getDescriptorChildren(query.sessionId);
-    const level1Set = new Set<string>();
+  // Each level takes the unvisited children, sorted, and marks them visited.
+  const unvisitedSorted = (candidates: readonly string[]) => {
+    const level = [...new Set(candidates)]
+      .filter((id) => !visited.has(id))
+      .toSorted((a, b) => a.localeCompare(b));
 
-    for (const cid of hostDescChildren) {
-      if (!visited.has(cid)) {
-        level1Set.add(cid);
-      }
-    }
-
-    for (const cid of hostResult.discoveredChildren) {
-      if (!visited.has(cid)) {
-        level1Set.add(cid);
-      }
-    }
-
-    const sorted = [...level1Set].toSorted((a, b) => a.localeCompare(b));
-
-    for (const id of sorted) {
+    for (const id of level) {
       visited.add(id);
     }
 
-    currentQueue = sorted;
-  }
+    return level;
+  };
+
+  let currentQueue = unvisitedSorted([
+    ...getDescriptorChildren(query.sessionId),
+    ...hostResult.discoveredChildren,
+  ]);
 
   let liveCount = 0;
   let excess = 0;
@@ -592,14 +576,7 @@ export const collectAgyUsage: (
     const eligibleThisLevel: string[] = [];
 
     for (const childId of currentQueue) {
-      const transcriptFile = path.join(
-        root,
-        "brain",
-        childId,
-        ".system_generated",
-        "logs",
-        "transcript.jsonl"
-      );
+      const transcriptFile = transcriptPath(root, childId);
 
       let stat: { size: number; mtimeMs: number } | null;
 
@@ -627,7 +604,7 @@ export const collectAgyUsage: (
       }
     }
 
-    const nextLevelSet = new Set<string>();
+    const candidates: string[] = [];
 
     for (const childId of eligibleThisLevel) {
       if (notes.subagent?.["read budget reached"] !== undefined) {
@@ -647,28 +624,13 @@ export const collectAgyUsage: (
         break;
       }
 
-      const descChildren = getDescriptorChildren(childId);
-
-      for (const cid of descChildren) {
-        if (!visited.has(cid)) {
-          nextLevelSet.add(cid);
-        }
-      }
-
-      for (const cid of childRes.discoveredChildren) {
-        if (!visited.has(cid)) {
-          nextLevelSet.add(cid);
-        }
-      }
+      candidates.push(
+        ...getDescriptorChildren(childId),
+        ...childRes.discoveredChildren
+      );
     }
 
-    const nextSorted = [...nextLevelSet].toSorted((a, b) => a.localeCompare(b));
-
-    for (const id of nextSorted) {
-      visited.add(id);
-    }
-
-    currentQueue = nextSorted;
+    currentQueue = unvisitedSorted(candidates);
     depth += 1;
   }
 
@@ -902,8 +864,6 @@ export const decodeAgyGenMetadata = (data: Uint8Array) => {
   }
 };
 
-const ID_REGEX = /^[A-Za-z0-9-]+$/u;
-
 interface ParsedStep {
   step_index: number;
   atMs: number;
@@ -916,6 +876,7 @@ interface ParsedStep {
 
 export const agy: HostUsageAdapter = {
   sessionEnv: ["ANTIGRAVITY_CONVERSATION_ID"],
+  storeRoot: agyStoreRoot,
   read(query, fsPort, delegate) {
     return collectAgyUsage(
       query,
@@ -1134,6 +1095,14 @@ const hasTurnCounters = (
 ): turn is AgyTurnMetadata & Counters =>
   turn.input !== undefined && turn.output !== undefined;
 
+/** agy reports cache reads beside input_tokens, so input is uncached; agy has no cache-write counter. */
+const AGY_FIELDS: FieldMap = {
+  input: "input_tokens",
+  output: "output_tokens",
+  cacheRead: "cache_read_tokens",
+  reasoning: "thinking_tokens",
+};
+
 export const AGY_ENVELOPE_USAGE = "agy.usage.envelope";
 
 // oxlint-disable-next-line eslint/complexity -- Agy envelope usage combines transcript, env, and sqlite evidence; refactor deferred.
@@ -1141,25 +1110,11 @@ export const agyUsage = (
   raw: string,
   context?: UsageContext
 ): DiagnosticUsage | undefined => {
-  let parsed: unknown;
+  const envelope = row(tryJson(raw));
 
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-
-  const envelope = row(parsed);
-
-  // agy reports cache reads beside input_tokens, so input is uncached; agy has no cache-write counter.
   const out = counters(
     envelope?.["usage"],
-    {
-      input: "input_tokens",
-      output: "output_tokens",
-      cacheRead: "cache_read_tokens",
-      reasoning: "thinking_tokens",
-    },
+    AGY_FIELDS,
     "agy.usage",
     "uncached"
   );
@@ -1168,6 +1123,7 @@ export const agyUsage = (
     return undefined;
   }
 
+  out.reasoningInOutput = REASONING_IN_OUTPUT;
   const usageRow = row(envelope?.["usage"]);
 
   let rawModel: string | null = null;
@@ -1190,7 +1146,7 @@ export const agyUsage = (
     envelope?.["conversation_id"] ?? envelope?.["conversationId"];
 
   const convId =
-    typeof convIdRaw === "string" && /^[A-Za-z0-9-]+$/u.test(convIdRaw)
+    typeof convIdRaw === "string" && ID_REGEX.test(convIdRaw)
       ? convIdRaw
       : null;
 
@@ -1209,7 +1165,7 @@ export const agyUsage = (
       context?.readSqliteGenMetadata !== undefined)
   ) {
     const dbPath = hasText(context.appDataDir)
-      ? path.join(context.appDataDir, "conversations", `${convId}.db`)
+      ? conversationDb(context.appDataDir, convId)
       : "";
 
     try {
@@ -1252,14 +1208,7 @@ export const agyUsage = (
         const [onlyModel] = modelsList;
 
         if (modelsList.length === 1 && onlyModel !== undefined) {
-          out.models = {
-            [onlyModel]: {
-              input: out.input,
-              output: out.output,
-              ...(out.cacheRead !== undefined && { cacheRead: out.cacheRead }),
-              ...(out.reasoning !== undefined && { reasoning: out.reasoning }),
-            },
-          };
+          out.models = { [onlyModel]: soleModelUsage(out) };
         } else {
           const perModel = emptyModelMap<DiagnosticModelUsage>();
           const sum: Counters = { input: 0, output: 0 };
@@ -1325,17 +1274,7 @@ export const agyUsage = (
       const modelEffort = normalizeAgyModelEffort(mName);
       const normalizedName = modelEffort.model ?? mName.toLowerCase();
 
-      const mCounters = counters(
-        mRow,
-        {
-          input: "input_tokens",
-          output: "output_tokens",
-          cacheRead: "cache_read_tokens",
-          reasoning: "thinking_tokens",
-        },
-        "agy.usage",
-        "uncached"
-      );
+      const mCounters = counters(mRow, AGY_FIELDS, "agy.usage", "uncached");
 
       if (mCounters) {
         if (
@@ -1390,14 +1329,7 @@ export const agyUsage = (
 
     if (hasText(norm.model)) {
       out.actualModels = [norm.model];
-      out.models = {
-        [norm.model]: {
-          input: out.input,
-          output: out.output,
-          ...(out.cacheRead !== undefined && { cacheRead: out.cacheRead }),
-          ...(out.reasoning !== undefined && { reasoning: out.reasoning }),
-        },
-      };
+      out.models = { [norm.model]: soleModelUsage(out) };
     }
 
     out.actualEffort = norm.effort;

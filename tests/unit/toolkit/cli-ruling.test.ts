@@ -6,8 +6,8 @@ import { describe, test } from "node:test";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { criterionStatuses } from "../../../skills/dispatch/scripts/toolkit/evidence.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
 import {
+  defined,
   flag,
   jsonObject,
   listOf,
@@ -16,8 +16,8 @@ import {
   readJson,
   text,
   withFields,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
 
 describe("toolkit CLI rulings contract", () => {

@@ -1,5 +1,5 @@
+import { isRecord } from "../lib/json.ts";
 // Narrowing for values the toolkit reads from the open ledger, saved state and config shapes.
-import { isRecord } from "../lib/config.ts";
 import type {
   PhasePolicy,
   ReasoningEntry,
@@ -7,11 +7,6 @@ import type {
   SubagentEntry,
   UtilityEntry,
 } from "../policy/roster.ts";
-import { LEVELS } from "./types.ts";
-import type { Level } from "./types.ts";
-
-export const isLevel = (value: unknown): value is Level =>
-  LEVELS.some((level) => level === value);
 
 /** A value its writer already validated as a string; a violation is a fault, never coerced. */
 export const textValue = (value: unknown) => {

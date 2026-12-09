@@ -49,11 +49,11 @@
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "check:terms": "node scripts/check-terms.ts",
-    "test": "vp check --continue-on-error && node scripts/maintain.ts --check && node scripts/generate-hashes.ts --check && npm run check:terms && node scripts/validate-configs.ts && node scripts/path-bytes.ts && node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts --test-concurrency=8 \"tests/{unit,integration,tooling}/**/*.test.ts\"",
+    "test": "vp check --continue-on-error && node scripts/maintain.ts --check && node scripts/generate-hashes.ts --check && npm run check:terms && node scripts/validate-configs.ts && node scripts/path-bytes.ts && node scripts/run-tests.ts",
     "validate:configs": "node scripts/validate-configs.ts",
     "commitlint": "commitlint --from=HEAD~1",
-    "test:e2e": "node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts --test-concurrency=4 \"tests/e2e/**/*.test.ts\"",
-    "test:file": "node --test --import=./tests/helpers/isolated-temp.ts --import=./tests/helpers/block-spawn.ts --test-reporter=./scripts/test-reporter.ts",
+    "test:e2e": "node scripts/run-tests.ts --e2e",
+    "test:file": "node scripts/run-tests.ts --file",
     "test:all": "npm test && npm run test:e2e"
   },
   "devDependencies": {

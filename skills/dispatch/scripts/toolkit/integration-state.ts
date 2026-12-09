@@ -1,16 +1,50 @@
+import { containedSessionPath } from "./contained-path.ts";
+import {
+  LATE_FIX_SUBJECT,
+  lateFixSubject,
+  SYNC_REVIEW_KEY,
+  VERIFICATION_SUBJECT,
+} from "./domain/ids.ts";
 import type { ParsedPlan } from "./domain/types.ts";
-import type { Fold } from "./ledger.ts";
 import { stringList, textValue } from "./narrow.ts";
-import { VERIFICATION_SUBJECT } from "./records.ts";
-import type { LedgerRecord } from "./records.ts";
+import { isPhase } from "./records.ts";
+import type { Fold, LedgerRecord, PhaseOf } from "./records.ts";
 
 export const integrationRecord = (fold: Fold) =>
-  fold.records.findLast(
-    (r) => r.kind === "integrate" && r.data["phase"] === "opened"
-  );
+  fold.records.findLast((r) => isPhase(r, "integrate", "opened"));
 
-const integratePhase = (row: LedgerRecord, ...phases: string[]) =>
-  row.kind === "integrate" && phases.includes(textValue(row.data["phase"]));
+/** The seq of the opening record; 0 without an opening. */
+/** The open integration's checkout inside the session; null when none is open or its recorded path no longer resolves. */
+export const integrationCheckout = (session: string, fold: Fold) => {
+  const opened = integrationRecord(fold);
+
+  if (!opened) {
+    return null;
+  }
+
+  try {
+    return containedSessionPath(session, textValue(opened.data["path"]));
+  } catch {
+    return null;
+  }
+};
+
+export const openingSeq = (fold: Fold) => integrationRecord(fold)?.seq ?? 0;
+
+const afterOpening = (fold: Fold, ...phases: PhaseOf<"integrate">[]) => {
+  const opening = openingSeq(fold);
+
+  return fold.records.some(
+    (row) => row.seq > opening && isPhase(row, "integrate", ...phases)
+  );
+};
+
+/** A `closed` record follows the opening. */
+export const integrationClosed = (fold: Fold) => afterOpening(fold, "closed");
+
+/** A `closed` or `delivered` record follows the opening: the checkout takes no more cleanup checkpoints. */
+export const integrationClosedOrDelivered = (fold: Fold) =>
+  afterOpening(fold, "closed", "delivered");
 
 interface LandedDelivery {
   record: LedgerRecord;
@@ -21,10 +55,10 @@ interface LandedDelivery {
 
 /** The latest `delivered` record of the opening when it landed: a no-op, or a `committed` record for its source. */
 export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
-  const opened = integrationRecord(fold);
+  const opening = openingSeq(fold);
 
   const record = fold.records.findLast(
-    (row) => row.seq > (opened?.seq ?? 0) && integratePhase(row, "delivered")
+    (row) => row.seq > opening && isPhase(row, "integrate", "delivered")
   );
 
   if (!record) {
@@ -38,7 +72,7 @@ export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
   const committed = fold.records.findLast(
     (row) =>
       row.seq > record.seq &&
-      integratePhase(row, "committed") &&
+      isPhase(row, "integrate", "committed") &&
       row.data["source"] === record.data["source"]
   );
 
@@ -49,28 +83,26 @@ export const landedDelivery = (fold: Fold): LandedDelivery | undefined => {
 
 /** The write of this opening that no `committed` record or `withdrawn` record has ended: the latest `deliver-started` or `delivered` record after the latest `withdrawn` record. */
 export const unlandedWrite = (fold: Fold) => {
-  const opened = integrationRecord(fold);
+  const opening = openingSeq(fold);
 
   const ended = fold.records.findLast(
-    (row) => row.seq > (opened?.seq ?? 0) && integratePhase(row, "withdrawn")
+    (row) => row.seq > opening && isPhase(row, "integrate", "withdrawn")
   );
 
   const write = fold.records.findLast(
     (row) =>
-      row.seq > Math.max(opened?.seq ?? 0, ended?.seq ?? 0) &&
-      integratePhase(row, "deliver-started", "delivered")
+      row.seq > Math.max(opening, ended?.seq ?? 0) &&
+      isPhase(row, "integrate", "deliver-started", "delivered")
   );
 
   return write && !landedDelivery(fold) ? write : undefined;
 };
 
 // SECTION: Caller sync
-const openedSeq = (fold: Fold) => integrationRecord(fold)?.seq ?? 0;
-
 /** The `synced` records of the opening, oldest first. */
 export const syncedRecords = (fold: Fold) =>
   fold.records.filter(
-    (row) => row.seq > openedSeq(fold) && integratePhase(row, "synced")
+    (row) => row.seq > openingSeq(fold) && isPhase(row, "integrate", "synced")
   );
 
 /** The caller commit that the integration holds: `to` of the latest `synced` record, else the opening base. */
@@ -103,11 +135,9 @@ interface OwedSyncReview {
   repairs: string[];
 }
 
-const SYNC_REVIEW_NOTE = /^sync-review:(?<merge>[^:\s]+):\d+$/u;
-
 /** A fix commit without review-fix metadata, made after a sync: it repairs the merged content. */
 export const isSyncRepair = (row: LedgerRecord) =>
-  integratePhase(row, "fix") && !Object.hasOwn(row.data, "reviewFix");
+  isPhase(row, "integrate", "fix") && !Object.hasOwn(row.data, "reviewFix");
 
 /** The oldest sync whose lite review is owed: a hand-resolved path or a repair commit has no later `sync-review:<merge>:<n>` note. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set (no readable plan) owes every resolved path. */
 export const owedSyncReview = (
@@ -140,7 +170,7 @@ export const owedSyncReview = (
       (row) =>
         row.seq > latestOwed &&
         row.kind === "note" &&
-        SYNC_REVIEW_NOTE.exec(row.key)?.groups?.["merge"] === merge
+        SYNC_REVIEW_KEY.parse(row.key)?.["merge"] === merge
     );
 
     if (latestOwed > 0 && !reviewed) {
@@ -159,14 +189,15 @@ export const owedSyncReview = (
 /** The latest `sync-started` record that no later `synced` record of the same `to` and `head` ended. */
 export const pendingSync = (fold: Fold) => {
   const started = fold.records.findLast(
-    (row) => row.seq > openedSeq(fold) && integratePhase(row, "sync-started")
+    (row) =>
+      row.seq > openingSeq(fold) && isPhase(row, "integrate", "sync-started")
   );
 
   const ended = fold.records.some(
     (row) =>
       started !== undefined &&
       row.seq > started.seq &&
-      integratePhase(row, "synced") &&
+      isPhase(row, "integrate", "synced") &&
       row.data["to"] === started.data["to"] &&
       row.data["head"] === started.data["head"]
   );
@@ -177,21 +208,37 @@ export const pendingSync = (fold: Fold) => {
 export const integrationEnded = (fold: Fold, task: string, after: number) =>
   fold.records.some(
     (row) =>
-      row.kind === "integrate" &&
       row.seq > after &&
-      row.data["task"] === task &&
-      (row.data["phase"] === "done" || row.data["phase"] === "abandoned")
+      isPhase(row, "integrate", "done", "abandoned") &&
+      row.data["task"] === task
   );
+
+/** The latest `done` record of `task` after seq `after`. */
+export const taskIntegrated = (fold: Fold, task: string, after = 0) =>
+  fold.records.findLast(
+    (row) =>
+      row.seq > after &&
+      isPhase(row, "integrate", "done") &&
+      row.data["task"] === task
+  );
+
+/** The tasks with a `done` record, in first-integration order. */
+export const integratedTasks = (fold: Fold) => [
+  ...new Set(
+    fold.records
+      .filter((row) => isPhase(row, "integrate", "done"))
+      .map((row) => textValue(row.data["task"]))
+  ),
+];
 
 export const pendingIntegration = (fold: Fold) =>
   fold.records.findLast(
     (row) =>
-      row.kind === "integrate" &&
-      row.data["phase"] === "started" &&
+      isPhase(row, "integrate", "started") &&
       !integrationEnded(fold, textValue(row.data["task"]), row.seq)
   );
 
-// A record without a target reads as integration, so earlier sessions behave as before.
+// `target` is optional on append; an absent target means the integration checkout.
 export const isIntegrationTarget = (row: LedgerRecord) =>
   row.data["target"] !== "other";
 
@@ -200,8 +247,7 @@ const concernsOtherTargetOnly = (
   ruling: LedgerRecord,
   verifications: LedgerRecord[]
 ) => {
-  const cycle = VERIFICATION_SUBJECT.exec(textValue(ruling.data["subject"]))
-    ?.groups?.["cycle"];
+  const cycle = VERIFICATION_SUBJECT.parse(ruling.data["subject"])?.["cycle"];
 
   const ofCycle = verifications.filter(
     (row) => cycle !== undefined && row.data["cycle"] === Number(cycle)
@@ -210,12 +256,9 @@ const concernsOtherTargetOnly = (
   return ofCycle.length > 0 && !ofCycle.some((row) => isIntegrationTarget(row));
 };
 
-export const currentRuntimeVerification = (fold: Fold, openingSeq: number) => {
+export const currentRuntimeVerification = (fold: Fold, opening: number) => {
   const verifications = fold.records.filter(
-    (row) =>
-      row.seq > openingSeq &&
-      row.kind === "integrate" &&
-      row.data["phase"] === "verification"
+    (row) => row.seq > opening && isPhase(row, "integrate", "verification")
   );
 
   const integration = verifications.filter((row) => isIntegrationTarget(row));
@@ -236,7 +279,7 @@ export const currentRuntimeVerification = (fold: Fold, openingSeq: number) => {
     (row) =>
       row.seq > proof.seq &&
       row.kind === "ruling" &&
-      textValue(row.data["subject"]).startsWith("verification:") &&
+      VERIFICATION_SUBJECT.has(row.data["subject"]) &&
       row.data["ruling"] === "accepted" &&
       !concernsOtherTargetOnly(row, verifications)
   );
@@ -244,9 +287,9 @@ export const currentRuntimeVerification = (fold: Fold, openingSeq: number) => {
   // A re-check after the proof asks for a newer proof until `isRecheckClosed` holds.
   const rechecking = fold.records.some(
     (row) =>
-      row.seq > Math.max(proof.seq, openingSeq) &&
-      integratePhase(row, "verification-recheck") &&
-      !isRecheckClosed(fold, openingSeq, row)
+      row.seq > Math.max(proof.seq, opening) &&
+      isPhase(row, "integrate", "verification-recheck") &&
+      !isRecheckClosed(fold, opening, row)
   );
 
   return invalidated || rechecking ? undefined : proof;
@@ -262,13 +305,10 @@ export interface LateFix {
   rationale?: string;
 }
 
-export interface LateFixes {
+interface LateFixes {
   fixes: LateFix[];
   warnings: { integration: string[]; other: string[] };
 }
-
-const isVerification = (row: LedgerRecord) =>
-  row.kind === "integrate" && row.data["phase"] === "verification";
 
 const emptyOpen = (row: LedgerRecord) => {
   const { open } = row.data;
@@ -284,7 +324,19 @@ const coversOf = (row: LedgerRecord) => {
     : [];
 };
 
-const LATE_FIX_PREFIX = "late-fix:";
+/** The latest `unaffected` ruling on the late fix `commit` after `seq`. */
+const unaffectedRuling = (
+  rows: readonly LedgerRecord[],
+  commit: string,
+  seq: number
+) =>
+  rows.findLast(
+    (row) =>
+      row.seq > seq &&
+      row.kind === "ruling" &&
+      row.data["subject"] === lateFixSubject(commit) &&
+      row.data["ruling"] === "unaffected"
+  );
 
 /** Fix commits after the first proof of the integration, each with its state; the proof gate never reads them. */
 export const lateFixes = (fold: Fold): LateFixes => {
@@ -292,7 +344,8 @@ export const lateFixes = (fold: Fold): LateFixes => {
   const otherWarnings: string[] = [];
 
   const latestOther = fold.records.findLast(
-    (row) => isVerification(row) && !isIntegrationTarget(row)
+    (row) =>
+      isPhase(row, "integrate", "verification") && !isIntegrationTarget(row)
   );
 
   if (latestOther && coversOf(latestOther).length > 0) {
@@ -310,7 +363,8 @@ export const lateFixes = (fold: Fold): LateFixes => {
   const rows = fold.records.filter((row) => row.seq > opening.seq);
 
   const verifications = rows.filter(
-    (row) => isVerification(row) && isIntegrationTarget(row)
+    (row) =>
+      isPhase(row, "integrate", "verification") && isIntegrationTarget(row)
   );
 
   // The window opens like the proof gate reads: a no-op record counts only when no other record has an empty open list.
@@ -324,8 +378,7 @@ export const lateFixes = (fold: Fold): LateFixes => {
       (row) =>
         start !== undefined &&
         row.seq > start.seq &&
-        row.kind === "integrate" &&
-        row.data["phase"] === "fix"
+        isPhase(row, "integrate", "fix")
     )
     .map((fix): LateFix => {
       const commit = textValue(fix.data["commit"]);
@@ -351,13 +404,7 @@ export const lateFixes = (fold: Fold): LateFixes => {
         };
       }
 
-      const unaffected = rows.findLast(
-        (row) =>
-          row.seq > fix.seq &&
-          row.kind === "ruling" &&
-          row.data["subject"] === `${LATE_FIX_PREFIX}${commit}` &&
-          row.data["ruling"] === "unaffected"
-      );
+      const unaffected = unaffectedRuling(rows, commit, fix.seq);
 
       return unaffected
         ? {
@@ -394,11 +441,11 @@ export const lateFixes = (fold: Fold): LateFixes => {
   for (const row of rows) {
     const subject = row.kind === "ruling" ? textValue(row.data["subject"]) : "";
 
-    if (!subject.startsWith(LATE_FIX_PREFIX)) {
+    if (!LATE_FIX_SUBJECT.has(subject)) {
       continue;
     }
 
-    if (!isLate(subject.slice(LATE_FIX_PREFIX.length), row.seq)) {
+    if (!isLate(subject.slice(LATE_FIX_SUBJECT.prefix.length), row.seq)) {
       warnings.add(`late-fix subject ${subject} matches no late fix`);
     }
 
@@ -430,14 +477,14 @@ const advancedHeads = (fold: Fold, recheck: LedgerRecord) =>
   fold.records.flatMap((row) => {
     const field =
       row.seq > recheck.seq && row.kind === "integrate"
-        ? HEAD_FIELDS.get(textValue(row.data["phase"]))
+        ? HEAD_FIELDS.get(textValue(row.data.phase))
         : undefined;
 
     return field === undefined ? [] : [textValue(row.data[field])];
   });
 
 /** The commit that a closing verification must name: the latest head that a record after the re-check advanced, else the re-check head. */
-export const expectedHead = (fold: Fold, recheck: LedgerRecord): string =>
+const expectedHead = (fold: Fold, recheck: LedgerRecord): string =>
   advancedHeads(fold, recheck).at(-1) ?? textValue(recheck.data["head"]);
 
 const prefixFold = (fold: Fold, seq: number): Fold => ({
@@ -448,7 +495,7 @@ const prefixFold = (fold: Fold, seq: number): Fold => ({
 /** A re-check is closed by a later integration verification at the expected head that proves with empty `open` and covers every fix still unaddressed before it, among those owed at the re-check or made after it, or by unaffected rulings after it for every fix that was unaddressed at the re-check when no record advanced the head since. An empty set of unaddressed fixes closes nothing through rulings. */
 export const isRecheckClosed = (
   fold: Fold,
-  openingSeq: number,
+  opening: number,
   recheck: LedgerRecord
 ): boolean => {
   const head = expectedHead(fold, recheck);
@@ -461,8 +508,8 @@ export const isRecheckClosed = (
 
   const closing = fold.records.find(
     (row) =>
-      row.seq > Math.max(recheck.seq, openingSeq) &&
-      isVerification(row) &&
+      row.seq > Math.max(recheck.seq, opening) &&
+      isPhase(row, "integrate", "verification") &&
       isIntegrationTarget(row) &&
       row.data["outcome"] !== "no-op" &&
       emptyOpen(row) &&
@@ -479,14 +526,9 @@ export const isRecheckClosed = (
   return (
     owed.size > 0 &&
     head === textValue(recheck.data["head"]) &&
-    [...owed].every((commit) =>
-      fold.records.some(
-        (row) =>
-          row.seq > recheck.seq &&
-          row.kind === "ruling" &&
-          row.data["subject"] === `${LATE_FIX_PREFIX}${commit}` &&
-          row.data["ruling"] === "unaffected"
-      )
+    [...owed].every(
+      (commit) =>
+        unaffectedRuling(fold.records, commit, recheck.seq) !== undefined
     )
   );
 };
@@ -512,10 +554,8 @@ export interface VerificationCycle {
   start?: LedgerRecord;
 }
 
-const phaseRows = (fold: Fold, phase: string) =>
-  fold.records.filter(
-    (row) => row.kind === "integrate" && row.data["phase"] === phase
-  );
+const phaseRows = (fold: Fold, phase: PhaseOf<"integrate">) =>
+  fold.records.filter((row) => isPhase(row, "integrate", phase));
 
 const listLength = (value: unknown) =>
   Array.isArray(value) ? value.length : 0;
@@ -525,7 +565,7 @@ export const verificationCycles = (fold: Fold): VerificationCycle[] => {
   const verifications = phaseRows(fold, "verification");
   const briefRows = phaseRows(fold, "verification-brief");
   const rechecks = phaseRows(fold, "verification-recheck");
-  const openingSeq = integrationRecord(fold)?.seq ?? 0;
+  const opening = openingSeq(fold);
 
   const cycles = [
     ...new Set(
@@ -553,7 +593,7 @@ export const verificationCycles = (fold: Fold): VerificationCycle[] => {
 
     // An unclosed re-check after the latest record is itself the launch boundary: the run after it has no brief yet.
     const reopens = ofCycle(rechecks).some(
-      (row) => row.seq > record.seq && !isRecheckClosed(fold, openingSeq, row)
+      (row) => row.seq > record.seq && !isRecheckClosed(fold, opening, row)
     );
 
     const start = reopens

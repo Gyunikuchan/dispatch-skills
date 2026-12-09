@@ -2,16 +2,19 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { nodeErrorCode } from "../lib/fs-ext.ts";
-import type { CliDeps } from "./cli.ts";
-import { atomic } from "./fanout/state.ts";
-import type { RepositoryChange, RepositoryCheckState } from "./findings.ts";
+import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
+import { atomic, readFanoutState } from "./fanout/state.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
-import { reviewGenerationDirectory } from "./review-state.ts";
+import type { CodeTarget } from "./review-capture.ts";
+import {
+  checkoutReportFile,
+  reviewGenerationDirectory,
+} from "./review-state.ts";
+import type { RepositoryChange, RepositoryCheckState } from "./review-state.ts";
 import { launches } from "./writers.ts";
 
 type CheckoutEntryMap = Record<string, string>;
@@ -31,7 +34,7 @@ interface UnavailableBaseline {
   reason: string;
 }
 
-export type CheckoutBaselineFile = CheckoutBaseline | UnavailableBaseline;
+type CheckoutBaselineFile = CheckoutBaseline | UnavailableBaseline;
 
 interface CheckoutReport {
   repositoryChanges?: RepositoryChange[];
@@ -178,14 +181,15 @@ const realOrResolved = (target: string) => {
 // The prefix covers the whole session root, so a sibling session's files never
 // count as repository changes.
 const sessionPrefix = (cwd: string, sessionRoot: string) => {
-  const rel = path.relative(realOrResolved(cwd), realOrResolved(sessionRoot));
+  const from = realOrResolved(cwd);
+  const to = realOrResolved(sessionRoot);
 
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!strictlyWithin(from, to)) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the outside-session and prefix branches.
     return undefined;
   }
 
-  return rel.split(path.sep).join("/");
+  return path.relative(from, to).split(path.sep).join("/");
 };
 
 const excludedBySession = (relPath: string, prefix: string | undefined) => {
@@ -289,7 +293,7 @@ const isGitlinkDirty = (statusRaw: string, fingerprint: string) => {
   return subm.includes("M") || subm.includes("U");
 };
 
-export const captureCheckouts = async (
+const captureCheckouts = async (
   deps: GitDeps,
   dirs: readonly string[],
   sessionDir: string
@@ -402,7 +406,7 @@ const splitStored = (stored: string | undefined): StoredEntry => {
   return { raw, fingerprint };
 };
 
-export const compareCheckouts = async (
+const compareCheckouts = async (
   deps: GitDeps,
   baseline: CheckoutBaselineFile,
   dirs: readonly string[],
@@ -422,9 +426,7 @@ export const compareCheckouts = async (
     current = await captureCheckouts(deps, dirs, sessionDir);
   } catch (error) {
     return {
-      repositoryCheck: UNAVAILABLE(
-        error instanceof Error ? error.message : String(error)
-      ),
+      repositoryCheck: UNAVAILABLE(errorMessage(error)),
     };
   }
 
@@ -544,37 +546,16 @@ const baselineFileFor = (dir: string, generation: number) =>
     "checkout-baseline.json"
   );
 
-const checkoutReportFileFor = (dir: string, generation: number) =>
-  path.join(reviewGenerationDirectory(dir, generation), "checkout-report.json");
-
-// Retries never overwrite an unacknowledged report: the first write of a
-// generation lands in checkout-report.json and every later write in the next
-// free checkout-report-<k>.json, so a restored path or a clean comparison
-// cannot erase an earlier report before a closing note exists.
+// A retry never overwrites an unacknowledged report, so a restored path or a clean comparison cannot erase an earlier report before a closing note exists.
 const checkoutReportAttemptFor = (dir: string, generation: number) => {
-  const canonical = checkoutReportFileFor(dir, generation);
+  const generationDir = reviewGenerationDirectory(dir, generation);
+  let attempt = 1;
 
-  if (!fs.existsSync(canonical)) {
-    return canonical;
-  }
-
-  let attempt = 2;
-
-  while (
-    fs.existsSync(
-      path.join(
-        reviewGenerationDirectory(dir, generation),
-        `checkout-report-${attempt}.json`
-      )
-    )
-  ) {
+  while (fs.existsSync(checkoutReportFile(generationDir, attempt))) {
     attempt += 1;
   }
 
-  return path.join(
-    reviewGenerationDirectory(dir, generation),
-    `checkout-report-${attempt}.json`
-  );
+  return checkoutReportFile(generationDir, attempt);
 };
 
 export const writeCheckoutReport = (
@@ -589,46 +570,41 @@ export const writeCheckoutReport = (
 // Durable per-generation evidence that a native voice launched, covering
 // every native descriptor (native-first, native-only, reserve substitutes).
 // fanout.json carries it; only nativeFirst selects the wave path.
-export const generationLaunchedNative = (dir: string, generation: number) => {
-  try {
-    const fanout: unknown = JSON.parse(
-      fs.readFileSync(
-        path.join(reviewGenerationDirectory(dir, generation), "fanout.json"),
-        "utf-8"
-      )
-    );
+const generationLaunchedNative = (dir: string, generation: number) => {
+  let read: ReturnType<typeof readFanoutState>;
 
-    // A null document is unreadable evidence, which counts as launched.
-    return (
-      fanout === null ||
-      (isRecord(fanout) &&
-        (fanout["nativeFirst"] === true || fanout["nativeLaunched"] === true))
-    );
-  } catch (error) {
-    return nodeErrorCode(error) !== "ENOENT";
+  try {
+    read = readFanoutState(reviewGenerationDirectory(dir, generation));
+  } catch {
+    return true;
   }
+
+  // Unreadable evidence counts as launched.
+  return (
+    read.state === "unreadable" ||
+    (read.state === "ok" &&
+      (read.value.nativeFirst === true || read.value.nativeLaunched === true))
+  );
 };
 
 const taskWorktreeOf = (session: string, task: string) => {
-  try {
-    const fold = foldLedger(session);
-    const launch = launches(fold, task).findLast((entry) => entry.finished);
+  const launch = launches(foldLedger(session), task).findLast(
+    (entry) => entry.finished
+  );
 
-    return launch?.finished ? textValue(launch.record.data["path"]) : undefined;
-  } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the resolved and unreadable branches.
-    return undefined;
-  }
+  return launch?.finished ? textValue(launch.record.data["path"]) : undefined;
 };
 
 export const comparedDirsFor = (
   session: string,
   repositoryRoot: string,
   cwd: string,
-  taskTarget: boolean,
+  target: CodeTarget | undefined,
   requested: string
 ): ComparedDirs => {
-  const worktree = taskTarget ? taskWorktreeOf(session, requested) : undefined;
+  const worktree =
+    target === "task" ? taskWorktreeOf(session, requested) : undefined;
+
   const dirs = comparedDirs(session, repositoryRoot, cwd, worktree);
 
   const absentWorktree =
@@ -644,7 +620,7 @@ export const writeBaselineIfMissing = async (
   generation: number,
   dirs: readonly string[],
   sessionDir: string,
-  deps: CliDeps
+  deps: GitDeps
 ) => {
   const file = baselineFileFor(dir, generation);
 
@@ -660,7 +636,7 @@ export const writeBaselineIfMissing = async (
   } catch (error) {
     atomic(file, {
       state: "unavailable",
-      reason: error instanceof Error ? error.message : String(error),
+      reason: errorMessage(error),
     });
   }
 };
@@ -671,7 +647,7 @@ export const compareForRound = async (
   dirs: readonly string[],
   sessionDir: string,
   absentWorktree: boolean,
-  deps: CliDeps
+  deps: GitDeps
 ): Promise<CheckoutReport> => {
   // A round with no native voice runs no check: no baseline file means no Git
   // commands without a launch flag. A missing baseline after a native launch
@@ -688,9 +664,7 @@ export const compareForRound = async (
       return {
         repositoryCheck: {
           state: "unavailable",
-          reason: `checkout baseline unreadable: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          reason: `checkout baseline unreadable: ${errorMessage(error)}`,
         },
       };
     }
@@ -715,9 +689,7 @@ export const compareForRound = async (
     return {
       repositoryCheck: {
         state: "unavailable",
-        reason: `checkout baseline malformed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        reason: `checkout baseline malformed: ${errorMessage(error)}`,
       },
     };
   }
@@ -766,7 +738,7 @@ export const compareForRound = async (
     return {
       repositoryCheck: {
         state: "unavailable",
-        reason: error instanceof Error ? error.message : String(error),
+        reason: errorMessage(error),
       },
     };
   }
@@ -825,9 +797,7 @@ export const carryCheckoutBaseline = (
         } else {
           atomic(nextBaseline, {
             state: "unavailable",
-            reason: `baseline carry-over failed: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
+            reason: `baseline carry-over failed: ${errorMessage(error)}`,
           });
         }
       }
@@ -839,9 +809,7 @@ export const carryCheckoutBaseline = (
         } catch (error) {
           atomic(nextBaseline, {
             state: "unavailable",
-            reason: `baseline carry-over failed: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
+            reason: `baseline carry-over failed: ${errorMessage(error)}`,
           });
         }
       }
@@ -855,9 +823,7 @@ export const carryCheckoutBaseline = (
       if (!fs.existsSync(nextBaseline)) {
         atomic(nextBaseline, {
           state: "unavailable",
-          reason: `baseline carry-over failed: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          reason: `baseline carry-over failed: ${errorMessage(error)}`,
         });
       }
     } catch {

@@ -6,30 +6,28 @@ import { test } from "node:test";
 import type {
   JsonObject,
   JsonValue,
-} from "../../../skills/dispatch/scripts/lib/config.ts";
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
+import {
+  assembleTable,
+  deriveOutcome,
+  storedTable,
+} from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
+import type {
+  ClaimDocument,
+  ClaimRow,
+  ClaimTable,
+} from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import {
   currentRuntimeVerification,
   lateFixes,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
 import {
-  appendRecord,
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import {
-  assembleTable,
-  deriveOutcome,
-  storedTable,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import type {
-  ClaimDocument,
-  ClaimRow,
-  ClaimTable,
-} from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined } from "../../helpers/guards.ts";
-import { narrow, refusal } from "./helpers/json.ts";
+import { defined, narrow, refusal } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
@@ -122,11 +120,11 @@ const verification = (data: JsonObject = {}) => ({
 });
 
 const append = async (f: Fixture, data: JsonObject = {}) =>
-  await appendRecord(f.session, verification(data), f.deps);
+  await appendRecords(f.session, verification(data), f.deps);
 
 const verifications = (f: Fixture) =>
   foldLedger(f.session).records.filter(
-    (row) => row.kind === "integrate" && row.data["phase"] === "verification"
+    (row) => row.kind === "integrate" && row.data.phase === "verification"
   );
 
 const lastRecord = (f: Fixture) => defined(verifications(f).at(-1));
@@ -1347,9 +1345,9 @@ test("an explicit-key retry with a different explicit outcome is a key conflict"
 
     const key = "verification:1";
 
-    await appendRecord(f.session, { ...verification(), key }, f.deps);
+    await appendRecords(f.session, { ...verification(), key }, f.deps);
     await assert.rejects(
-      appendRecord(
+      appendRecords(
         f.session,
         { ...verification({ outcome: "proved" }), key },
         f.deps
@@ -2106,7 +2104,7 @@ const FIX_A = "1".repeat(40);
 const FIX_B = "2".repeat(40);
 
 const appendOpened = async (f: Fixture) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -2123,7 +2121,7 @@ const appendOpened = async (f: Fixture) =>
   );
 
 const appendFix = async (f: Fixture, commit: string) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -2146,7 +2144,7 @@ const appendCycle = async (
     });
   }
 
-  return await appendRecord(
+  return await appendRecords(
     f.session,
     verification({
       cycle,
@@ -2810,7 +2808,7 @@ const bindIncrement = async (f: Fixture, increment: string) => {
     path.join(f.session, "manifest.json"),
     JSON.stringify({ ...readManifest(f.session), increment })
   );
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -3031,7 +3029,7 @@ test("verification-recheck and helper-cleanup append with their own fields and n
     assert.equal(cleanup.warnings, undefined);
 
     assert.deepEqual(
-      foldLedger(f.session).records.map(({ data }) => data["phase"]),
+      foldLedger(f.session).records.map(({ data }) => data.phase),
       ["verification-recheck", "helper-cleanup"]
     );
   });
@@ -3064,7 +3062,7 @@ test("verification-recheck and helper-cleanup refuse a report, a missing field a
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await assert.rejects(
-        appendRecord(f.session, phaseRecord(data), f.deps),
+        appendRecords(f.session, phaseRecord(data), f.deps),
         (error) => assertRefusal(error, "invalid-record", [/data\./u])
       );
     }

@@ -2,25 +2,66 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { renameRetrying } from "../lib/node-fs-ext.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { artifactHash } from "./artifacts.ts";
-import { taskMarkdown } from "./brief.ts";
-import type { HandlerContext } from "./cli.ts";
-import { governedDesignText } from "./domain/design.ts";
-import { governedPlanText, parsePlan, selectTaskBrief } from "./domain/plan.ts";
+import { governedText } from "./domain/document-lint.ts";
+import { isArtifactReviewKind } from "./domain/ids.ts";
+import { parsePlan, selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
 import type { ReviewKind } from "./domain/types.ts";
-import { git, gitOk, gitPaths } from "./git.ts";
-import { currentBase, integrationRecord } from "./integration-state.ts";
-import { currentHashes, foldLedger, latest } from "./ledger.ts";
+import { git, gitOk, gitPaths, withTempIndex } from "./git.ts";
+import type { SessionScope } from "./handler.ts";
+import {
+  currentBase,
+  integratedTasks,
+  integrationRecord,
+} from "./integration-state.ts";
+import { currentHashes, foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { artifactSections } from "./prompts.ts";
+import { latest } from "./records.ts";
+import type { Fold } from "./records.ts";
+import {
+  reviewerInputPath,
+  specSnapshotFile,
+  targetSnapshotFile,
+} from "./review-state.ts";
 import type { ReviewSnapshot } from "./review-state.ts";
 import { launchBase, launches } from "./writers.ts";
 
 // NOTE: shared by every target rejection so the host can correct its target in one turn.
 export const CODE_TARGETS =
   "code targets are integration, a bound-plan task ID, worktree, <a>..<b> or <rev>";
+
+/** The code-review target form; plan and design reviews have none. */
+export type CodeTarget =
+  | "integration"
+  | "task"
+  | "worktree"
+  | "range"
+  | "revision";
+
+/** Classifies a code-review target; `isTask` runs only for a name that no other form claims. */
+export const classifyCodeTarget = (
+  requested: string,
+  isTask: (id: string) => boolean
+): CodeTarget => {
+  if (requested === "integration" || requested === "worktree") {
+    return requested;
+  }
+
+  if (requested.includes("..")) {
+    return "range";
+  }
+
+  return isTask(requested) ? "task" : "revision";
+};
+
+/** Git targets (worktree, range, revision) review bare commits, not bound-plan work. */
+export const isGitTarget = (target: CodeTarget | undefined) =>
+  target === "worktree" || target === "range" || target === "revision";
 
 export type Capture = ReviewSnapshot & {
   specSource?: string;
@@ -32,49 +73,29 @@ export type Capture = ReviewSnapshot & {
 
 // NOTE: fix-review-lite reads the reviewed spec text from this snapshot; a failed write only leaves that text unavailable, so it never refuses the round.
 const writeSpecSnapshot = (file: string, text: string) => {
-  const temp = `${file}.${crypto.randomUUID()}.tmp`;
-
   try {
-    fs.writeFileSync(temp, text);
-    renameRetrying(temp, file);
+    writeAtomic(file, text);
   } catch {
     void 0;
     /* advisory evidence only */
-  } finally {
-    try {
-      fs.rmSync(temp, { force: true });
-    } catch {
-      void 0;
-      /* advisory evidence only */
-    }
   }
 };
-
-// Reviewer input holds governed plan/design text; code reviews read the working tree directly.
-export const reviewerInputPath = (reviewDir: string, roundNumber: number) =>
-  path.join(reviewDir, `round-${roundNumber}.input.md`);
-
-const governedInputFor = (reviewKind: ReviewKind, source: string) =>
-  reviewKind === "plan" ? governedPlanText(source) : governedDesignText(source);
 
 export const writeReviewerInput = (
   reviewDir: string,
   roundNumber: number,
-  reviewKind: ReviewKind,
   source: string
 ) => {
   // A write failure refuses the round before any launch.
   const file = reviewerInputPath(reviewDir, roundNumber);
 
   try {
-    fs.writeFileSync(file, governedInputFor(reviewKind, source));
+    fs.writeFileSync(file, governedText(source));
   } catch (error) {
     throw new ToolError(
       2,
       "review-failed",
-      `Cannot write reviewer input ${file}: ${
-        error instanceof Error ? error.message : String(error)
-      }`
+      `Cannot write reviewer input ${file}: ${errorMessage(error)}`
     );
   }
 };
@@ -85,46 +106,23 @@ export const writeRoundSnapshots = (
   captured: Capture
 ) => {
   if (captured.source !== undefined) {
-    fs.writeFileSync(path.join(dir, "target.snapshot.md"), captured.source);
+    fs.writeFileSync(targetSnapshotFile(dir), captured.source);
   }
 
-  if (
-    (kind === "plan" || kind === "design") &&
-    captured.specSource !== undefined
-  ) {
-    writeSpecSnapshot(path.join(dir, "spec.snapshot.md"), captured.specSource);
+  if (isArtifactReviewKind(kind) && captured.specSource !== undefined) {
+    writeSpecSnapshot(specSnapshotFile(dir), captured.specSource);
   }
 };
 
-// NOTE: an unreadable spec reports the same invalid-input as capture, which keeps the refusal reason stable.
-export const specHashFor = (root: string, input: string) => {
-  const specPath = path.resolve(root, input);
-  let text: string;
-
-  try {
-    text = fs.readFileSync(fs.realpathSync.native(specPath), "utf-8");
-  } catch {
-    throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
-  }
-
-  return artifactHash("spec", text);
-};
-
-// oxlint-disable-next-line eslint/complexity -- capture branches per spec-input shape, review kind, and revision state.
-export const captureReviewTarget = async (
-  { session, manifest, deps, values }: HandlerContext,
-  kind: ReviewKind,
-  artifact: string,
-  requested: string,
-  taskTarget: boolean,
-  gitTarget: boolean
+/** The review spec named by `--spec` or the bind: its real path, text and hash. No spec refuses `lint-errors`; an unreadable one refuses `invalid-input`. */
+export const resolveSpec = (
+  values: SessionScope["values"],
+  fold: Fold,
+  root: string
 ) => {
-  const current = foldLedger(session);
-  const bind = latest(current, "bind");
+  const input: unknown = values?.["spec"] ?? latest(fold, "bind")?.data["spec"];
 
-  const specInput: unknown = values["spec"] ?? bind?.data["spec"];
-
-  if (typeof specInput !== "string") {
+  if (typeof input !== "string") {
     throw new ToolError(
       4,
       "lint-errors",
@@ -132,17 +130,35 @@ export const captureReviewTarget = async (
     );
   }
 
-  let specPath = path.resolve(manifest.repositoryRoot, specInput);
-  let specText: string;
+  let specPath = path.resolve(root, input);
+  let text: string;
 
   try {
     specPath = fs.realpathSync.native(specPath);
-    specText = fs.readFileSync(specPath, "utf-8");
+    text = fs.readFileSync(specPath, "utf-8");
   } catch {
     throw new ToolError(1, "invalid-input", `Cannot read spec ${specPath}`);
   }
 
-  const spec = { path: specPath, hash: artifactHash("spec", specText) };
+  return { path: specPath, text, hash: artifactHash("spec", text) };
+};
+
+// oxlint-disable-next-line eslint/complexity -- capture branches per spec-input shape, review kind, and revision state.
+export const captureReviewTarget = async (
+  { session, manifest, deps, values = {} }: SessionScope,
+  kind: ReviewKind,
+  artifact: string,
+  requested: string,
+  target: CodeTarget | undefined
+) => {
+  const current = foldLedger(session);
+  const bind = latest(current, "bind");
+
+  const { text: specText, ...spec } = resolveSpec(
+    values,
+    current,
+    manifest.repositoryRoot
+  );
 
   const intent =
     // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- an empty Intent section falls back to the default review text.
@@ -188,7 +204,7 @@ export const captureReviewTarget = async (
     return result.stdout.trim();
   };
 
-  if (requested === "integration") {
+  if (target === "integration") {
     if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
       throw new ToolError(
         4,
@@ -199,12 +215,9 @@ export const captureReviewTarget = async (
 
     const integration = integrationRecord(current);
 
-    if (
-      !integration ||
-      !current.records.some(
-        (row) => row.kind === "integrate" && row.data["phase"] === "done"
-      )
-    ) {
+    const tasks = integratedTasks(current);
+
+    if (!integration || tasks.length === 0) {
       throw new ToolError(
         4,
         "nothing-to-review",
@@ -215,19 +228,8 @@ export const captureReviewTarget = async (
     cwd = path.resolve(session, textValue(integration.data["path"]));
     base = currentBase(current);
     head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
-
-    const tasks = [
-      ...new Set(
-        current.records
-          .filter(
-            (row) => row.kind === "integrate" && row.data["phase"] === "done"
-          )
-          .map((row) => textValue(row.data["task"]))
-      ),
-    ];
-
     summary = `Integrated tasks: ${tasks.join(", ")}`;
-  } else if (taskTarget) {
+  } else if (target === "task") {
     if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
       throw new ToolError(
         4,
@@ -271,7 +273,7 @@ export const captureReviewTarget = async (
 
     summary = taskMarkdown(planText, brief);
   } else {
-    if (requested === "worktree") {
+    if (target === "worktree") {
       base = await revision("HEAD");
 
       const relative = path
@@ -284,12 +286,9 @@ export const captureReviewTarget = async (
         !relative.startsWith("../") &&
         !path.isAbsolute(relative);
 
-      const directory = path.join(session, ".state/tmp");
-      fs.mkdirSync(directory, { recursive: true });
-      const index = path.join(directory, `${crypto.randomUUID()}.index`);
-      const env = { GIT_INDEX_FILE: index };
+      const index = statePath(session, "tmp", `${crypto.randomUUID()}.index`);
 
-      try {
+      head = await withTempIndex(index, async (env) => {
         await gitOk(deps, cwd, ["read-tree", base], env);
 
         if (!inside || relative) {
@@ -307,7 +306,8 @@ export const captureReviewTarget = async (
         }
 
         const tree = await gitOk(deps, cwd, ["write-tree"], env);
-        head = await gitOk(
+
+        return await gitOk(
           deps,
           cwd,
           ["commit-tree", tree, "-p", base, "-m", "dispatch review snapshot"],
@@ -320,11 +320,8 @@ export const captureReviewTarget = async (
             GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z",
           }
         );
-      } finally {
-        fs.rmSync(index, { force: true });
-        fs.rmSync(`${index}.lock`, { force: true });
-      }
-    } else if (requested.includes("..")) {
+      });
+    } else if (target === "range") {
       if (requested.includes("...")) {
         throw new ToolError(
           1,
@@ -383,7 +380,7 @@ export const captureReviewTarget = async (
   }
 
   return {
-    ...(!gitTarget &&
+    ...(!isGitTarget(target) &&
       bind && {
         artifacts: {
           ...currentHashes(manifest.repositoryRoot, bind),

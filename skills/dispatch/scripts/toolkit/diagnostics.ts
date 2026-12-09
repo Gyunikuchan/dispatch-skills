@@ -1,23 +1,26 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import type { JsonObject, JsonValue } from "../lib/config.ts";
 import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
-import type { PlatformKey } from "../lib/platform.ts";
+import { isRecord } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
+import { statePath, stateRel } from "../lib/session-paths.ts";
+import { MANIFEST } from "../lib/session.ts";
 import type { LaunchRecord } from "../lib/usage/dispatch-role.ts";
 import { readHostUsage, nodeHostUsageFs } from "../lib/usage/index.ts";
 import { readErrorReason, stageAt } from "../lib/usage/read.ts";
+import { STAGE_ORDER } from "../lib/usage/rows.ts";
 import type {
+  HostStage,
   HostUsageFacts,
   Milestone,
   PhaseMilestone,
 } from "../lib/usage/rows.ts";
-import type { CliDeps, HandlerContext } from "./cli.ts";
 import {
   CAPTURE_FAILURE_SUFFIX,
   captureDirectory,
@@ -25,52 +28,55 @@ import {
   diagnosticsEnabled,
   hostThreadId,
 } from "./diagnostics-capture.ts";
-import { recoveryRef } from "./domain/diagnostics-gates.ts";
-import { completeDelegateResponses } from "./domain/diagnostics-types.ts";
-import type { ReviewChoiceFacts } from "./domain/diagnostics-types.ts";
 import {
-  addYield,
-  billedTokens,
-  renderDiagnostics,
+  recoveryRef,
   retroObservations,
   sanitizeFacts,
-  serializeDiagnostics,
-} from "./domain/diagnostics.ts";
+} from "./domain/diagnostics-gates.ts";
+import { serializeDiagnostics } from "./domain/diagnostics-json.ts";
+import { billedTokens } from "./domain/diagnostics-model.ts";
+import { renderDiagnostics } from "./domain/diagnostics-render.ts";
+import {
+  completeDelegateResponses,
+  addYield,
+  reviewKey,
+} from "./domain/diagnostics-types.ts";
 import type {
   InvocationFacts,
+  ReviewChoiceFacts,
   RoundWorkload,
   RunFacts,
   SlotYieldFacts,
-} from "./domain/diagnostics.ts";
+} from "./domain/diagnostics-types.ts";
+import {
+  liteNoteKeyPrefix,
+  reviewKindOf,
+  reviewSubject,
+  reviewSubjectPrefix,
+} from "./domain/ids.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { ROUND_CAUSES, STEP_BACK_OUTCOMES } from "./domain/types.ts";
+import type { SlotOutcome } from "./fanout/state.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import { verificationCycles } from "./integration-state.ts";
-import { foldLedger, latest } from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
+import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
-import { ToolError } from "./output.ts";
-import { isAlternativeFix } from "./records.ts";
-import {
-  reviewDirectory,
-  reviewFindingsFile,
-  reviewGenerationDirectory,
-  reviewRoot,
-  reviewRoundDirectory,
-  reviewRoundFile,
-} from "./review-state.ts";
+import { resultFilePattern, ToolError } from "./output.ts";
+import { isAlternativeFix, isPhase, latest } from "./records.ts";
+import type { Fold } from "./records.ts";
 import {
   entriesOrEmpty,
-  readReviewJson,
-  reviewDirectories,
-  reviewSlotEntries,
-  reviewSlotsDirectory,
-} from "./review-storage.ts";
-import type {
-  FindingsFile,
-  ReviewRound,
-  RoundFile,
-  SlotOutcome,
-} from "./review-storage.ts";
+  isFindingsFile,
+  isRoundFile,
+  isSlotOutcome,
+  readStored,
+  readStoredJson,
+  reviewDirectory,
+  reviewGenerationDirectory,
+  reviewRoundDirectory,
+  scanReviews,
+} from "./review-state.ts";
+import type { ReviewRound, StoredJson } from "./review-state.ts";
 import { launches } from "./writers.ts";
 
 // oxlint-disable-next-line eslint/complexity -- responder/model fallback chain spans slot state, roster entry, and configured model.
@@ -184,7 +190,7 @@ const reviewFacts = (round: ReviewRound, fold: Fold) => {
     fold.records.findLast(
       (record) =>
         record.kind === "ruling" &&
-        record.data["subject"] === `review:${round.review}:${id}`
+        record.data["subject"] === reviewSubject(round.review, id)
     )?.data["ruling"];
 
   for (const finding of findings) {
@@ -457,8 +463,7 @@ const slotYieldFacts = (
         }
 
         tokens =
-          (tokens ?? 0) +
-          billedTokens(row.usage, row.platform, row.usage.reasoningInOutput);
+          (tokens ?? 0) + billedTokens(row.usage, row.usage.reasoningInOutput);
       }
 
       if (tokens !== undefined) {
@@ -482,7 +487,7 @@ const slotYieldFacts = (
           fixInduced += 1;
         }
 
-        tally(value, `review:${round.review}:${item.id}`);
+        tally(value, reviewSubject(round.review, item.id));
       }
 
       if (fixInduced) {
@@ -505,7 +510,7 @@ const slotYieldFacts = (
         tool.raised[item.severity] += 1;
       }
 
-      tally(tool, `review:${round.review}:${item.id}`);
+      tally(tool, reviewSubject(round.review, item.id));
     }
   }
 
@@ -535,14 +540,11 @@ const slotYieldFacts = (
   );
 };
 
-const REVIEW_STAGES = [
-  "delegate",
-  "design review",
-  "plan review",
-  "code review",
-] as const;
+const REVIEW_STAGES = STAGE_ORDER.filter(
+  (stage) => stage === "delegate" || stage.endsWith(" review")
+);
 
-const isReviewStage = (name: string): name is (typeof REVIEW_STAGES)[number] =>
+const isReviewStage = (name: string): name is HostStage =>
   REVIEW_STAGES.some((stage) => stage === name);
 
 const captureStart = (run: RunFacts) =>
@@ -616,11 +618,7 @@ const baseMilestones = (
   }
 
   const [implementation] = fold.records
-    .filter(
-      (r) =>
-        r.kind === "approval" ||
-        (r.kind === "writer" && r.data["phase"] === "launched")
-    )
+    .filter((r) => r.kind === "approval" || isPhase(r, "writer", "launched"))
     .map((r) => Date.parse(r.at))
     .filter(Number.isFinite)
     .toSorted((a, b) => a - b);
@@ -803,11 +801,9 @@ const roundTimeline = (
       if (
         (record.kind === "ruling" &&
           typeof subject === "string" &&
-          subject.startsWith(`review:${round.review}:`)) ||
+          subject.startsWith(reviewSubjectPrefix(round.review))) ||
         (record.kind === "note" &&
-          record.key.startsWith(
-            `fix-review-lite:${round.review}:${round.round}:`
-          ))
+          record.key.startsWith(liteNoteKeyPrefix(round.review, round.round)))
       ) {
         close = Math.max(close, at);
       }
@@ -921,9 +917,7 @@ const roundTimeline = (
       (t) => t.key === review && t.round === round.round
     );
 
-    const kind = (["plan", "design", "code"] as const).find((name) =>
-      round.review.startsWith(`${name}-`)
-    );
+    const kind = reviewKindOf(round.review);
 
     const row: RoundWorkload = {
       review,
@@ -971,7 +965,7 @@ const roundTimeline = (
 
 const hostUsageRead = (
   deps: CliDeps,
-  platform: PlatformKey | null,
+  platform: PlatformId | null,
   input: {
     startMs: number;
     endMs: number;
@@ -1022,40 +1016,8 @@ const readRetro = (file: string): RetroRead => {
   }
 };
 
-// SECTION: Saved review shapes; a failed guard counts the file as corrupt
-
 const isPositiveInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
-
-const isSlotEntry = (row: unknown) =>
-  isRecord(row) && typeof row["slot"] === "string";
-
-const isRoundFile = (
-  value: JsonValue | undefined
-): value is JsonObject & RoundFile =>
-  isRecord(value) &&
-  isPositiveInteger(value["round"]) &&
-  isPositiveInteger(value["generation"]) &&
-  Number.isSafeInteger(value["cap"]) &&
-  Array.isArray(value["roster"]) &&
-  value["roster"].every(isSlotEntry);
-
-const isSavedSlot = (
-  value: JsonValue | undefined
-): value is JsonObject & SlotOutcome =>
-  isRecord(value) &&
-  (value["state"] === "done" ||
-    value["state"] === "native" ||
-    value["state"] === "failed");
-
-const isFindingsFile = (
-  value: JsonValue | undefined
-): value is JsonObject & FindingsFile =>
-  isRecord(value) &&
-  Array.isArray(value["findings"]) &&
-  value["findings"].every(
-    (finding) => isRecord(finding) && typeof finding["id"] === "string"
-  );
 
 const aggregateOutcome = (values: (string | undefined)[]) => {
   const known = [
@@ -1144,6 +1106,16 @@ const captureSpanOf = (
     : { start, end, ...(open && { lowerBound: true as const }) };
 };
 
+/** The shape a parsed capture file needs before any fact is read from it; others count as corrupt. */
+export const isCaptureShape = (
+  raw: unknown
+): raw is JsonObject &
+  Record<"phases" | "invocations" | "reviews", unknown[]> =>
+  isRecord(raw) &&
+  Array.isArray(raw["phases"]) &&
+  Array.isArray(raw["invocations"]) &&
+  Array.isArray(raw["reviews"]);
+
 /** Builds optional facts independently of the strict walkthrough reader. */
 // oxlint-disable-next-line eslint/complexity -- collection branches per review-directory walk, read failure class, and host-context presence.
 export const sessionFacts = (
@@ -1177,103 +1149,88 @@ export const sessionFacts = (
     }
   };
 
-  const read = (file: string) => {
-    try {
-      return readReviewJson<JsonValue>(file);
-    } catch (error) {
-      issue(
-        error instanceof ToolError && error.reason === "review-corrupt"
-          ? "corrupt"
-          : "unreadable"
-      );
-
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the parsed and unreadable branches.
-      return undefined;
+  // A missing file reads as null, which no stored-shape guard accepts.
+  const counted = (stored: StoredJson) => {
+    if (stored.state === "ok") {
+      return stored.value;
     }
+
+    if (stored.state === "missing") {
+      return null;
+    }
+
+    issue(stored.state === "malformed" ? "corrupt" : "unreadable");
+
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the parsed and unreadable branches.
+    return undefined;
   };
 
+  const read = (file: string) => counted(readStored(file));
+  const scan = scanReviews(session);
+
+  for (const _ of scan.unreadable) {
+    issue("unreadable");
+  }
+
   const rounds: YieldRound[] = [];
-  const root = reviewRoot(session);
 
-  for (const review of reviewDirectories(root, entries)) {
-    const reviewDir = reviewDirectory(session, review.name);
+  for (const scanned of scan.rounds) {
+    const round = counted(scanned.round);
 
-    for (const entry of reviewDirectories(reviewDir, entries)) {
-      const roundRoot = path.join(reviewDir, entry.name);
-      const value = read(reviewRoundFile(roundRoot));
+    if (round === undefined) {
+      continue;
+    }
 
-      if (value === undefined) {
+    if (!isRoundFile(round)) {
+      issue("corrupt");
+      continue;
+    }
+
+    const slots: SlotOutcome[] = [];
+
+    for (const file of scanned.slots) {
+      const slot = counted(file);
+
+      if (slot === undefined) {
         continue;
       }
-
-      if (!isRoundFile(value)) {
-        issue("corrupt");
-        continue;
-      }
-
-      const round = value;
-      const slots: SlotOutcome[] = [];
-
-      const slotDir = reviewSlotsDirectory(roundRoot, round.generation);
-
-      for (const file of reviewSlotEntries(slotDir, entries)) {
-        const slot = read(path.join(slotDir, file.name));
-
-        if (slot === undefined) {
-          continue;
-        }
-
-        if (
-          !isSavedSlot(slot) ||
-          !round.roster.some((r) => r.slot === slot.slot)
-        ) {
-          issue("corrupt");
-          continue;
-        }
-
-        slots.push(slot);
-      }
-
-      const findings = read(reviewFindingsFile(roundRoot));
 
       if (
-        findings !== undefined &&
-        findings !== null &&
-        !isFindingsFile(findings)
+        !isSlotOutcome(slot) ||
+        !round.roster.some((r) => r.slot === slot.slot)
       ) {
         issue("corrupt");
+        continue;
       }
 
-      const generations = [
-        ...new Set(
-          reviewDirectories(roundRoot, entries)
-            .filter((e) => /^gen-\d+$/u.test(e.name))
-            .map((e) => Number(e.name.slice(4)))
-        ),
-      ];
-
-      if (!generations.includes(round.generation)) {
-        generations.push(round.generation);
-      }
-
-      rounds.push({
-        review: review.name,
-        round: round.round,
-        cap: round.cap,
-        generation: round.generation,
-        roster: round.roster,
-        slots,
-        findings: isFindingsFile(findings) ? findings : null,
-        generations: generations
-          .toSorted((a, b) => a - b)
-          .map((generation) => ({
-            generation,
-            subject: diagnosticSubject(
-              reviewGenerationDirectory(roundRoot, generation)
-            ),
-          })),
-      });
+      slots.push(slot);
     }
+
+    const findings = counted(scanned.findings);
+
+    if (
+      findings !== undefined &&
+      findings !== null &&
+      !isFindingsFile(findings)
+    ) {
+      issue("corrupt");
+    }
+
+    rounds.push({
+      review: scanned.review,
+      round: round.round,
+      cap: round.cap,
+      generation: round.generation,
+      roster: round.roster,
+      slots,
+      findings: isFindingsFile(findings) ? findings : null,
+      generations: scanned.generations.map((generation) => ({
+        generation,
+        subject: diagnosticSubject(
+          reviewGenerationDirectory(scanned.dir, generation)
+        ),
+      })),
+    });
   }
 
   rounds.sort((a, b) => a.review.localeCompare(b.review) || a.round - b.round);
@@ -1315,12 +1272,7 @@ export const sessionFacts = (
       continue;
     }
 
-    if (
-      !isRecord(raw) ||
-      !Array.isArray(raw["phases"]) ||
-      !Array.isArray(raw["invocations"]) ||
-      !Array.isArray(raw["reviews"])
-    ) {
+    if (!isCaptureShape(raw)) {
       issue("corrupt");
       continue;
     }
@@ -1376,7 +1328,7 @@ export const sessionFacts = (
   for (const round of rounds) {
     const key =
       reviewKeys.get(round.review) ??
-      `review-${diagnosticSubject(reviewDirectory(session, round.review))}`;
+      reviewKey(diagnosticSubject(reviewDirectory(session, round.review)));
 
     reviewKeys.set(round.review, key);
 
@@ -1388,13 +1340,7 @@ export const sessionFacts = (
       }
     }
 
-    let name = "code review";
-
-    if (round.review.startsWith("plan-")) {
-      name = "plan review";
-    } else if (round.review.startsWith("design-")) {
-      name = "design review";
-    }
+    const name = `${reviewKindOf(round.review) ?? "code"} review`;
 
     if (!phases.has(key)) {
       phases.set(key, { key, name });
@@ -1620,7 +1566,7 @@ export const sessionFacts = (
   }
 
   invocations.push(...[...native.values()].map((value) => value.row));
-  const retro = readRetro(path.join(session, ".state", "retro.json"));
+  const retro = readRetro(statePath(session, "retro.json"));
 
   const provenance = new Map<
     string,
@@ -1696,8 +1642,8 @@ export const sessionFacts = (
 
   if (createdAt === undefined) {
     try {
-      createdAt = readReviewJson<{ createdAt?: unknown }>(
-        path.join(session, "manifest.json")
+      createdAt = readStoredJson<{ createdAt?: unknown }>(
+        path.join(session, MANIFEST)
       )?.createdAt;
     } catch {
       void 0;
@@ -1886,7 +1832,7 @@ export const sessionFacts = (
         tokens.set(
           row.phase,
           (tokens.get(row.phase) ?? 0) +
-            billedTokens(row, windowRead.platform ?? "", row.reasoningInOutput)
+            billedTokens(row, row.reasoningInOutput)
         );
 
         if (row.turns === undefined) {
@@ -1935,7 +1881,7 @@ export const sessionFacts = (
     fold,
     (review) =>
       reviewKeys.get(review) ??
-      `review-${diagnosticSubject(reviewDirectory(session, review))}`
+      reviewKey(diagnosticSubject(reviewDirectory(session, review)))
   );
 
   const captureSpan = captureSpanOf(measured);
@@ -1989,18 +1935,6 @@ export interface DiagnosticsWritten {
   jsonWarning?: string;
 }
 
-/** Writes through a private temporary file and a rename so readers never see a partial file. */
-const writePrivate = (target: string, content: string) => {
-  const temp = `${target}.${crypto.randomUUID()}.tmp`;
-
-  try {
-    fs.writeFileSync(temp, content, { mode: 0o600 });
-    fs.renameSync(temp, target);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-};
-
 // NOTE: The warning names only the error code, never the path, and the 64-byte cap keeps it short in the result summary.
 const jsonWarningOf = (error: unknown) => {
   const code = nodeErrorCode(error);
@@ -2021,10 +1955,10 @@ export const writeDiagnosticsPair = (
   fs.rmSync(json, { force: true });
   const rendered = renderDiagnostics([facts], pricer);
 
-  writePrivate(output, rendered.text);
+  writeAtomic(output, rendered.text);
 
   try {
-    writePrivate(
+    writeAtomic(
       json,
       `${JSON.stringify(serializeDiagnostics(rendered.model))}\n`
     );
@@ -2034,13 +1968,6 @@ export const writeDiagnosticsPair = (
     return { path: output, jsonWarning: jsonWarningOf(error) };
   }
 };
-
-/** The report path of `writeDiagnosticsPair`; a caller that reports the JSON warning uses the pair. */
-export const writeDiagnostics = (
-  session: string,
-  facts: RunFacts,
-  pricer?: Pricer
-) => writeDiagnosticsPair(session, facts, pricer).path;
 
 export const optionalDiagnostics = (
   session: string,
@@ -2067,8 +1994,10 @@ export const joinWarnings = (...parts: readonly (string | undefined)[]) => {
   return kept.length ? kept.join("; ") : undefined;
 };
 
+const EXPLORER_RESULT = resultFilePattern("brief", "explorer");
+
 export const retroWarning = (session: string) => {
-  const file = path.join(session, ".state", "retro.json");
+  const file = statePath(session, "retro.json");
   const { retroState, observations } = readRetro(file);
 
   if (retroState === "missing") {
@@ -2076,7 +2005,7 @@ export const retroWarning = (session: string) => {
   }
 
   if (!Array.isArray(observations)) {
-    return "Host retro uncollected. Write a JSON array [{id,component,category,evidence,impact,proposedFix}] to .state/retro.json, then run diagnostics render.";
+    return `Host retro uncollected. Write a JSON array [{id,component,category,evidence,impact,proposedFix}] to ${stateRel("retro.json")}, then run diagnostics render.`;
   }
 
   if (
@@ -2088,7 +2017,7 @@ export const retroWarning = (session: string) => {
     return undefined;
   }
 
-  const results = path.join(session, ".state", "results");
+  const results = statePath(session, "results");
   let entries: fs.Dirent[];
 
   try {
@@ -2099,14 +2028,14 @@ export const retroWarning = (session: string) => {
   }
 
   for (const entry of entries) {
-    if (!entry.isFile() || !/^brief-explorer-.*\.json$/u.test(entry.name)) {
+    if (!entry.isFile() || !EXPLORER_RESULT.test(entry.name)) {
       continue;
     }
 
     let result: { kind?: unknown } | null;
 
     try {
-      result = readReviewJson<{ kind?: unknown }>(
+      result = readStoredJson<{ kind?: unknown }>(
         path.join(results, entry.name)
       );
     } catch {
@@ -2114,7 +2043,7 @@ export const retroWarning = (session: string) => {
     }
 
     if (result?.kind === "map") {
-      return "Map explorer brief recorded. Add a valid grounding-<phase> item to .state/retro.json, then run diagnostics render.";
+      return `Map explorer brief recorded. Add a valid grounding-<phase> item to ${stateRel("retro.json")}, then run diagnostics render.`;
     }
   }
 

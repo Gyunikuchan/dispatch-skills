@@ -4,6 +4,7 @@ import { publishExclusive } from "../../lib/fs-ext.ts";
 import { nodeLinkFs } from "../../lib/node-fs-ext.ts";
 import { parseBlockedReply } from "../domain/blocker.ts";
 import type { RosterSlot } from "../domain/types.ts";
+import type { NativeFailure } from "../handler.ts";
 import {
   attemptOf,
   blockedEntryOf,
@@ -16,7 +17,7 @@ import {
   atomic,
   mergeBlocked,
   persistDeferredMarker,
-  savedOrphanTargets,
+  savedOrphans,
   throwRejected,
 } from "./state.ts";
 import type {
@@ -24,36 +25,19 @@ import type {
   Emit,
   FanOutInput,
   FanoutState,
-  NativeFailure,
   SlotOutcome,
   Validation,
   slotFiles,
 } from "./state.ts";
-import type { cliVoice } from "./voice.ts";
 
 const isOnly = (slot: RosterSlot) => slot.native;
 
-// Drops slots that have no outcome yet.
 const settled = (outcomes: readonly (SlotOutcome | undefined)[]) =>
   outcomes.flatMap((outcome) => (outcome ? [outcome] : []));
 
-// NOTE: An unwritable marker falls back to this process-wide set, so another process can repeat the replay emit.
-const replayClaimedInMemory = new Set<string>();
-
 // Claims the once-per-slot replay emit; the marker file keeps the claim across processes.
-const claimReplayEmit = (marker: string) => {
-  if (replayClaimedInMemory.has(marker)) {
-    return false;
-  }
-
-  replayClaimedInMemory.add(marker);
-
-  try {
-    return publishExclusive(nodeLinkFs, marker, "");
-  } catch {
-    return true;
-  }
-};
+const claimReplayEmit = (marker: string) =>
+  publishExclusive(nodeLinkFs, marker, "");
 
 // oxlint-disable-next-line eslint/complexity -- wave fold branches per failure report, attempt match, and pending state.
 export const runNativeWave = async (
@@ -65,15 +49,10 @@ export const runNativeWave = async (
     nativeFailures: readonly NativeFailure[];
     files: Pick<
       ReturnType<typeof slotFiles>,
-      | "basePathOf"
-      | "fileOfLogical"
-      | "readSaved"
-      | "replayMarkerOf"
-      | "saveLogical"
+      "fileOfLogical" | "readSaved" | "replayMarkerOf" | "saveLogical"
     >;
     native: ReturnType<typeof nativeVoice>;
     emit: Emit;
-    voiceCLI: ReturnType<typeof cliVoice>;
     stateOf: () => Readonly<FanoutState>;
     patchState: (patch: Pick<FanoutState, "nativeFirst">) => void;
     finishCliWave: () => void;
@@ -84,15 +63,8 @@ export const runNativeWave = async (
     targets,
     nativeFirstPlatforms,
     nativeFailures,
-    files: {
-      basePathOf,
-      fileOfLogical,
-      readSaved,
-      replayMarkerOf,
-      saveLogical,
-    },
+    files: { fileOfLogical, readSaved, replayMarkerOf, saveLogical },
     native: {
-      baseTextOf,
       createNativeOnly,
       createNativeFirst,
       invalidateReply,
@@ -100,17 +72,16 @@ export const runNativeWave = async (
       fallbackToCli,
       isCurrentHost,
       publishNative,
-      reserveAllowed,
-      reserveLaunchable,
+      reserveAfter,
+      cliThenReserve,
       routeForNative,
-      takeReserve,
+      nativeRouteOf,
       saveReportFailure,
       saveDoneFromNative,
       settleHostBlocked,
       emitNativeValidation,
     },
     emit,
-    voiceCLI,
     stateOf,
     patchState,
     finishCliWave,
@@ -201,11 +172,10 @@ export const runNativeWave = async (
       const stillPending = targets.some((slot) => {
         const saved = readSaved(slot.slot);
 
-        // SAFETY: the state guard narrows saved to a native outcome; the assertions only read its optional persisted attempt and cliFallback fields.
         return (
           saved?.state === "native" &&
-          (saved as { attempt?: string }).attempt === report.attempt &&
-          !(saved as { cliFallback?: true }).cliFallback
+          saved.attempt === report.attempt &&
+          !saved.cliFallback
         );
       });
 
@@ -304,11 +274,7 @@ export const runNativeWave = async (
       if (isFirst(slot)) {
         const existing = readSaved(slot.slot);
 
-        if (
-          existing?.state === "native" &&
-          // SAFETY: the state guard narrows existing to a native outcome; the assertion only reads its optional cliFallback flag.
-          !(existing as { cliFallback?: true }).cliFallback
-        ) {
+        if (existing?.state === "native" && !existing.cliFallback) {
           // A host change can make the logical slot native-first while the
           // saved attempt belongs to another platform: check the physical
           // route before replaying, or the old-host attempt stays pending.
@@ -374,11 +340,7 @@ export const runNativeWave = async (
         continue;
       }
 
-      if (
-        existing.state === "native" &&
-        // SAFETY: the state guard narrows existing to a native outcome; the assertion only reads its optional cliFallback flag.
-        !(existing as { cliFallback?: true }).cliFallback
-      ) {
+      if (existing.state === "native" && !existing.cliFallback) {
         if (!routeForNative(existing).routeOk) {
           deferUnroutable(slot, existing);
           continue;
@@ -402,8 +364,8 @@ export const runNativeWave = async (
       nativeFailures.length === 0 &&
       outcomes.length === targets.length &&
       targets.every((slot) => isOnly(slot) || isFirst(slot)) &&
-      !savedOrphanTargets(dir).some(
-        (orphan) => !targets.some((slot) => slot.slot === orphan.slot)
+      !savedOrphans(dir).some(
+        ({ target }) => !targets.some((slot) => slot.slot === target.slot)
       );
 
     patchState({ nativeFirst: true });
@@ -488,12 +450,7 @@ export const runNativeWave = async (
 
         // A fallback already in flight stays with the deferred next call, which
         // resumes it with its recorded reason.
-        if (
-          !saved ||
-          saved.state !== "native" ||
-          // SAFETY: the state guards narrow saved to a native outcome; the assertion only reads its optional cliFallback flag.
-          (saved as { cliFallback?: true }).cliFallback
-        ) {
+        if (!saved || saved.state !== "native" || saved.cliFallback) {
           continue;
         }
 
@@ -506,11 +463,8 @@ export const runNativeWave = async (
         }
 
         matchedReportAttempts.add(report.attempt);
-        const route = routeForNative(saved);
-        const routeTrue = !slot.native && route.routeOk && route.first;
-        const nativeOnlyAttempt = !slot.native && !routeTrue && route.routeOk;
 
-        if (slot.native || nativeOnlyAttempt) {
+        if (nativeRouteOf(slot, saved) === "native-only") {
           invalidateReply(saved.replyPath);
           // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
           outcomes.set(slot.slot, await saveReportFailure(slot, saved, report));
@@ -548,9 +502,7 @@ export const runNativeWave = async (
         if (
           !saved ||
           deferredFallbacks.has(slot.slot) ||
-          (saved.state === "native" &&
-            // SAFETY: the state guard narrows saved to a native outcome; the assertion only reads its optional cliFallback flag.
-            (saved as { cliFallback?: true }).cliFallback)
+          (saved.state === "native" && saved.cliFallback)
         ) {
           continue;
         }
@@ -574,14 +526,12 @@ export const runNativeWave = async (
           // must not replay the old attempt as pending when its BLOCKED
           // report arrived with the resume.
           const report = nativeFailures.find(
-            // SAFETY: the state guard narrows saved to a native outcome; the assertion only reads its persisted attempt field.
-            (entry) => entry.attempt === (saved as { attempt: string }).attempt
+            (entry) => entry.attempt === saved.attempt
           );
 
           if (report) {
             matchedReportAttempts.add(report.attempt);
-            // SAFETY: the state guard narrows saved to a native outcome; the assertion only reads its persisted replyPath field.
-            invalidateReply((saved as { replyPath: string }).replyPath);
+            invalidateReply(saved.replyPath);
             outcomes.set(
               slot.slot,
               // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
@@ -591,12 +541,7 @@ export const runNativeWave = async (
           }
         }
 
-        // SAFETY: the state guards narrow saved to a native outcome; the assertion only reads its optional cliFallback flag.
-        if (
-          !saved ||
-          (saved.state === "native" &&
-            (saved as { cliFallback?: true }).cliFallback)
-        ) {
+        if (!saved || (saved.state === "native" && saved.cliFallback)) {
           continue;
         }
 
@@ -637,21 +582,11 @@ export const runNativeWave = async (
 
       const saved = readSaved(slot.slot);
 
-      if (
-        !saved ||
-        saved.state !== "native" ||
-        // SAFETY: the state guards narrow saved to a native outcome; the assertion only reads its optional cliFallback flag.
-        !(saved as { cliFallback?: true }).cliFallback
-      ) {
+      if (!saved || saved.state !== "native" || !saved.cliFallback) {
         continue;
       }
 
-      queueFallback(
-        slot,
-        saved,
-        // SAFETY: the state guards narrow saved to a native outcome; the assertion only reads its optional nativeError field.
-        (saved as { nativeError?: string }).nativeError ?? "failed"
-      );
+      queueFallback(slot, saved, saved.nativeError ?? "failed");
     }
 
     // Route false takes the fallback even with a reply present, before any report handling.
@@ -662,12 +597,7 @@ export const runNativeWave = async (
 
       const saved = readSaved(slot.slot);
 
-      if (
-        !saved ||
-        saved.state !== "native" ||
-        // SAFETY: the state guards narrow saved to a native outcome; the assertion only reads its optional cliFallback flag.
-        (saved as { cliFallback?: true }).cliFallback
-      ) {
+      if (!saved || saved.state !== "native" || saved.cliFallback) {
         continue;
       }
 
@@ -695,12 +625,7 @@ export const runNativeWave = async (
 
       const saved = readSaved(slot.slot);
 
-      if (
-        !saved ||
-        saved.state !== "native" ||
-        // SAFETY: the state guards narrow saved to a native outcome; the assertion only reads its optional cliFallback flag.
-        (saved as { cliFallback?: true }).cliFallback
-      ) {
+      if (!saved || saved.state !== "native" || saved.cliFallback) {
         continue;
       }
 
@@ -753,35 +678,12 @@ export const runNativeWave = async (
           }
 
           // If saved failed from previous interrupted wave, rerun below.
-          const promptPath = basePathOf(slot.slot);
+          let outcome = await cliThenReserve(slot, { routing: true });
 
-          if (!fs.existsSync(promptPath)) {
-            fs.writeFileSync(promptPath, baseTextOf(slot), { mode: 0o600 });
-          }
+          if (outcome.state === "native") {
+            outcomes.set(slot.slot, outcome);
 
-          let outcome = await voiceCLI(slot, slot.slot, promptPath);
-
-          if (outcome.state === "failed") {
-            const canReserve = reserveLaunchable(slot.slot, outcome.cls);
-            emit(slot, {
-              kind: "routing",
-              state: canReserve ? "reserve" : "stop",
-              cls: outcome.cls,
-            });
-
-            if (canReserve) {
-              const launched = await takeReserve(slot, outcome, promptPath);
-
-              if (launched) {
-                if (launched.state === "native") {
-                  outcomes.set(slot.slot, launched);
-
-                  return launched;
-                }
-
-                outcome = launched;
-              }
-            }
+            return outcome;
           }
 
           const savedBlockedFor = readSaved(slot.slot)?.blocked;
@@ -802,7 +704,6 @@ export const runNativeWave = async (
     throwRejected(await Promise.allSettled(waveTasks));
     // finishCliWave reads no reply file and sets cliWaveDone after all settle; the settle pass below reads only valid ready native replies.
     finishCliWave();
-    // Reports that matched nothing are ignored; others were consumed above.
     notifyUnmatchedReports(matchedReportAttempts);
 
     // Native voices run beside the CLI wave, so their replies may already be
@@ -825,13 +726,8 @@ export const runNativeWave = async (
     for (const slot of targets) {
       const saved = readSaved(slot.slot);
 
-      if (
-        saved?.state === "native" &&
-        // SAFETY: the state guard narrows saved to a native outcome; the assertion only reads its optional cliFallback flag.
-        !(saved as { cliFallback?: true }).cliFallback
-      ) {
-        // SAFETY: the state guard above narrows saved to a native outcome; the assertion only reads its persisted attempt field.
-        startAttempts.add((saved as { attempt: string }).attempt);
+      if (saved?.state === "native" && !saved.cliFallback) {
+        startAttempts.add(saved.attempt);
       }
     }
 
@@ -861,41 +757,95 @@ export const runNativeWave = async (
 
           outcomes.set(slot.slot, outcome);
 
-          if (
-            outcome.state === "native" &&
-            // SAFETY: the state guard narrows outcome to a native outcome; the assertion only reads its optional cliFallback flag.
-            !(outcome as { cliFallback?: true }).cliFallback
-          ) {
+          if (outcome.state === "native" && !outcome.cliFallback) {
             pendingRemains = true;
           }
         })()
       );
     };
 
-    const runPlainCli = (slot: RosterSlot, promptPath: string) => {
+    /** Consumes a native-only reply file; true while the slot stays pending. A BLOCKED reply from another platform is recorded as blocked only with `recordBlocked`; otherwise it fails validation. */
+    const consumeNativeOnlyReply = async (
+      slot: RosterSlot,
+      nativeSaved: Extract<SlotOutcome, { state: "native" }>,
+      recordBlocked: boolean
+    ) => {
+      const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
+      const { isBlocked, raw } = parseBlockedReply(text);
+
+      if (isBlocked && isCurrentHost(nativeSaved.platform)) {
+        const outcome = await settleHostBlocked(
+          slot,
+          nativeSaved,
+          raw,
+          attemptOf(slot, nativeSaved)
+        );
+
+        outcomes.set(slot.slot, outcome);
+
+        return outcome.state === "native";
+      }
+
+      if (isBlocked && recordBlocked) {
+        const entry = blockedEntryOf(nativeSaved, raw);
+
+        emit(attemptOf(slot, nativeSaved), {
+          kind: "validation",
+          surface: "native",
+          outcome: "blocked",
+        });
+        emit(attemptOf(slot, nativeSaved), {
+          kind: "native",
+          state: "invalid",
+          replay: true,
+        });
+        invalidateReply(nativeSaved.replyPath);
+        const blocked = mergeBlocked(nativeSaved.blocked, [entry]);
+
+        const pending = {
+          ...nativeSaved,
+          error: `blocked: ${entry.reason}`,
+          ...(blocked.length && { blocked }),
+        };
+
+        atomic(fileOfLogical(slot.slot), pending);
+        outcomes.set(slot.slot, pending);
+
+        return true;
+      }
+
+      const checked = input.validate(text, slot.slot);
+
+      if (checked.ok) {
+        outcomes.set(
+          slot.slot,
+          settleAccepted(slot, nativeSaved, checked, text, true)
+        );
+
+        return false;
+      }
+
+      emitNativeValidation(slot, nativeSaved, checked);
+      emit(attemptOf(slot, nativeSaved), {
+        kind: "native",
+        state: "invalid",
+        replay: true,
+      });
+      outcomes.set(slot.slot, markInvalid(slot, nativeSaved, checked));
+
+      return true;
+    };
+
+    const runPlainCli = (slot: RosterSlot) => {
       consumeTasks.push(
         (async () => {
-          let outcome = await voiceCLI(slot, slot.slot, promptPath);
+          const outcome = await cliThenReserve(slot);
 
-          if (
-            outcome.state === "failed" &&
-            reserveAllowed(slot.slot, outcome.cls)
-          ) {
-            const launched = await takeReserve(slot, outcome, promptPath);
+          if (outcome.state === "native") {
+            outcomes.set(slot.slot, outcome);
+            pendingRemains = true;
 
-            if (launched) {
-              outcomes.set(slot.slot, launched);
-
-              if (launched.state === "native") {
-                pendingRemains = true;
-              }
-
-              if (launched.state === "native") {
-                return;
-              }
-
-              outcome = launched;
-            }
+            return;
           }
 
           await saveLogical(slot, outcome);
@@ -927,11 +877,7 @@ export const runNativeWave = async (
           const reported = await saveReportFailure(slot, nativeSaved, report);
           outcomes.set(slot.slot, reported);
 
-          if (
-            reported.state === "native" &&
-            // SAFETY: the state guard narrows reported to a native outcome; the assertion only reads its optional cliFallback flag.
-            !(reported as { cliFallback?: true }).cliFallback
-          ) {
+          if (reported.state === "native" && !reported.cliFallback) {
             pendingRemains = true;
           }
 
@@ -939,45 +885,11 @@ export const runNativeWave = async (
         }
 
         if (fs.existsSync(nativeSaved.replyPath)) {
-          const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
-          const { isBlocked, raw } = parseBlockedReply(text);
-
-          if (isBlocked && isCurrentHost(nativeSaved.platform)) {
-            // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-            const outcome = await settleHostBlocked(
-              slot,
-              nativeSaved,
-              raw,
-              attemptOf(slot, nativeSaved)
-            );
-
-            outcomes.set(slot.slot, outcome);
-
-            if (outcome.state === "native") {
-              pendingRemains = true;
-            }
-
-            continue;
+          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+          if (await consumeNativeOnlyReply(slot, nativeSaved, false)) {
+            pendingRemains = true;
           }
 
-          const checked = input.validate(text, slot.slot);
-
-          if (checked.ok) {
-            outcomes.set(
-              slot.slot,
-              settleAccepted(slot, nativeSaved, checked, text, true)
-            );
-            continue;
-          }
-
-          emitNativeValidation(slot, nativeSaved, checked);
-          emit(attemptOf(slot, nativeSaved), {
-            kind: "native",
-            state: "invalid",
-            replay: true,
-          });
-          outcomes.set(slot.slot, markInvalid(slot, nativeSaved, checked));
-          pendingRemains = true;
           continue;
         }
 
@@ -1016,16 +928,10 @@ export const runNativeWave = async (
           continue;
         }
 
-        // SAFETY: nativeSaved is a native outcome parameter; the assertion only reads its optional cliFallback flag.
-        if ((nativeSaved as { cliFallback?: true }).cliFallback) {
+        if (nativeSaved.cliFallback) {
           // Rerun steps 2-3, never read reply. A substitute never takes a
           // second reserve here either.
-          runFallback(
-            slot,
-            nativeSaved,
-            // SAFETY: nativeSaved is a native outcome parameter; the assertion only reads its optional nativeError field.
-            (nativeSaved as { nativeError?: string }).nativeError ?? "failed"
-          );
+          runFallback(slot, nativeSaved, nativeSaved.nativeError ?? "failed");
           continue;
         }
 
@@ -1062,73 +968,11 @@ export const runNativeWave = async (
           !route.first && (route.physical?.native ?? false);
 
         if (nativeOnlyPhysical && fs.existsSync(nativeSaved.replyPath)) {
-          const text = fs.readFileSync(nativeSaved.replyPath, "utf-8");
-          const { isBlocked, raw } = parseBlockedReply(text);
-
-          if (isBlocked) {
-            if (isCurrentHost(nativeSaved.platform)) {
-              // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-              const outcome = await settleHostBlocked(
-                slot,
-                nativeSaved,
-                raw,
-                attemptOf(slot, nativeSaved)
-              );
-
-              outcomes.set(slot.slot, outcome);
-
-              if (outcome.state === "native") {
-                pendingRemains = true;
-              }
-
-              continue;
-            }
-
-            const entry = blockedEntryOf(nativeSaved, raw);
-
-            emit(attemptOf(slot, nativeSaved), {
-              kind: "validation",
-              surface: "native",
-              outcome: "blocked",
-            });
-            emit(attemptOf(slot, nativeSaved), {
-              kind: "native",
-              state: "invalid",
-              replay: true,
-            });
-            invalidateReply(nativeSaved.replyPath);
-            const blocked = mergeBlocked(nativeSaved.blocked, [entry]);
-
-            const pending = {
-              ...nativeSaved,
-              error: `blocked: ${entry.reason}`,
-              ...(blocked.length && { blocked }),
-            };
-
-            atomic(fileOfLogical(slot.slot), pending);
-            outcomes.set(slot.slot, pending);
+          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+          if (await consumeNativeOnlyReply(slot, nativeSaved, true)) {
             pendingRemains = true;
-            continue;
           }
 
-          const checked = input.validate(text, slot.slot);
-
-          if (checked.ok) {
-            outcomes.set(
-              slot.slot,
-              settleAccepted(slot, nativeSaved, checked, text, true)
-            );
-            continue;
-          }
-
-          emitNativeValidation(slot, nativeSaved, checked);
-          emit(attemptOf(slot, nativeSaved), {
-            kind: "native",
-            state: "invalid",
-            replay: true,
-          });
-          outcomes.set(slot.slot, markInvalid(slot, nativeSaved, checked));
-          pendingRemains = true;
           continue;
         }
 
@@ -1176,14 +1020,7 @@ export const runNativeWave = async (
               ? [
                   {
                     platform: nativeSaved.platform,
-                    model: firstModelOf({
-                      // SAFETY: nativeSaved is a native outcome parameter; the assertion only reads its optional model field.
-                      model: (
-                        nativeSaved as {
-                          model?: string | readonly string[];
-                        }
-                      ).model,
-                    }),
+                    model: firstModelOf(nativeSaved),
                     ...checked.blocked,
                   },
                 ]
@@ -1223,13 +1060,7 @@ export const runNativeWave = async (
       }
 
       // Unsaved CLI in consume (should not happen after wave, but run now).
-      const promptPath = basePathOf(slot.slot);
-
-      if (!fs.existsSync(promptPath)) {
-        fs.writeFileSync(promptPath, baseTextOf(slot), { mode: 0o600 });
-      }
-
-      runPlainCli(slot, promptPath);
+      runPlainCli(slot);
     }
 
     throwRejected(await Promise.allSettled(consumeTasks));
@@ -1254,15 +1085,10 @@ export const runNativeWave = async (
               emit(slot, { kind: "slot", state: "failed", replay: true });
             }
 
-            // A native-only reserve mint appends its reply section to this same
-            // file: rewrite the base prompt unconditionally, as the CLI-only
-            // path does, so the retry never reads a native reply section.
-            const baseFile = basePathOf(slot.slot);
-            fs.writeFileSync(baseFile, baseTextOf(slot), { mode: 0o600 });
             let retryOutcome: SlotOutcome;
 
             if (isCurrentHost(slot.platform)) {
-              retryOutcome =
+              const failed: Extract<SlotOutcome, { state: "failed" }> =
                 savedFailed?.state === "failed"
                   ? savedFailed
                   : {
@@ -1273,29 +1099,19 @@ export const runNativeWave = async (
                       ...(priorBlocked !== undefined &&
                         priorBlocked.length > 0 && { blocked: priorBlocked }),
                     };
+
+              retryOutcome = (await reserveAfter(slot, failed)) ?? failed;
             } else {
-              retryOutcome = await voiceCLI(slot, slot.slot, baseFile);
-
-              if (priorBlocked !== undefined && priorBlocked.length > 0) {
-                retryOutcome = {
-                  ...retryOutcome,
-                  blocked: mergeBlocked(priorBlocked, retryOutcome.blocked),
-                };
-              }
+              retryOutcome = await cliThenReserve(slot, {
+                ...(priorBlocked !== undefined && { blocked: priorBlocked }),
+              });
             }
 
-            if (
-              retryOutcome.state === "failed" &&
-              reserveAllowed(slot.slot, retryOutcome.cls)
-            ) {
-              const launched = await takeReserve(slot, retryOutcome, baseFile);
-
-              if (launched) {
-                retryOutcome = launched;
-              }
+            // A launched native reserve is already published.
+            if (retryOutcome.state !== "native") {
+              await saveLogical(slot, retryOutcome);
             }
 
-            await saveLogical(slot, retryOutcome);
             outcomes.set(slot.slot, retryOutcome);
           })()
         );

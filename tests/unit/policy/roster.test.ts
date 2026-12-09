@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { normalizePlatform as registryNormalize } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   nativeFirstRoute,
-  normalizePlatform,
   parsePins,
   resolveLevel,
   resolveRoster,
@@ -601,8 +600,4 @@ test("normalizePlatform canonicalizes every alias and keeps an unknown key uncha
   for (const key of ["Unknown-Key", "constructor", "toString", ""]) {
     assert.equal(normalizePlatform(key), key);
   }
-});
-
-test("roster normalization is the registry normalization", () => {
-  assert.equal(normalizePlatform, registryNormalize);
 });

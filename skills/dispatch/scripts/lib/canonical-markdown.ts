@@ -253,7 +253,6 @@ const finish = (blocks: Block[]) => {
     }
   }
 
-  // Collapse runs of blank lines at the same blockquote level into one.
   const items: Block[] = [];
 
   for (const b of blocks) {
@@ -335,7 +334,7 @@ const HTML_SPECIAL = /^<(?:!--|\?|![A-Za-z]|!\[CDATA\[)/u;
 
 const HTML_BLOCK_TAG =
   // oxlint-disable-next-line eslint/require-unicode-regexp -- see NOTE above HTML_RAW.
-  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s>]|\/>|$)/iu;
+  /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s>]|\/>|$)/i;
 
 const HTML_LONE_TAG =
   /^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>)[ \t]*$/u;
@@ -474,7 +473,7 @@ const trailingBreak = (text: string) => {
   return null;
 };
 
-const fenceOpener = (content: string) => {
+export const fenceOpener = (content: string) => {
   const m = FENCE.exec(content);
   const run = m?.[1] ?? "";
   const info = m?.[2] ?? "";

@@ -5,18 +5,18 @@ import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
-import { CLEAN, fixture } from "../../helpers/review-fixture.ts";
 import {
   anything,
+  defined,
   jsonObject,
   listOf,
   narrow,
   numeric,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import { CLEAN, fixture } from "../../helpers/review-fixture.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
@@ -143,7 +143,6 @@ test("review recurrence recovers durable boundaries without recurrence escalatio
             outcome: {
               status: "ok",
               text: CLEAN,
-              resume: null,
               sessionId: null,
             },
             invocations: [],

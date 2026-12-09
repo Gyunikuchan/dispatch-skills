@@ -1,20 +1,26 @@
 import path from "node:path";
 
+import { GRADES } from "./claim-table.ts";
+import type { ClaimRow } from "./claim-table.ts";
 import type { CoverageState } from "./coverage.ts";
-import { formatDuration } from "./domain/diagnostics.ts";
+import { formatDuration } from "./domain/diagnostics-types.ts";
 import {
   RESOLUTION_HEADING,
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
-import { neutralizeComments, stripControls } from "./domain/sanitize.ts";
+import { headingSlug } from "./domain/markdown-structure.ts";
+import {
+  cell,
+  line,
+  neutralizeComments,
+  stripControls,
+} from "./domain/sanitize.ts";
 import { criterionStatusCounts } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
-import type { LateFix, VerificationCycle } from "./integration-state.ts";
-import { GRADES } from "./records.ts";
-import type { ClaimRow, LimitEntry } from "./records.ts";
-import type { ReviewFixReport } from "./report.ts";
+import type { ProofView } from "./proof-view.ts";
+import type { ReviewFix } from "./records.ts";
 import { renderFindingsSection } from "./review-findings.ts";
-import type { RoundLink } from "./review-findings.ts";
+import type { ReviewRow, RoundLink } from "./review-findings.ts";
 
 type Status = CriterionStatus;
 
@@ -23,47 +29,17 @@ interface Owner {
   title: string;
 }
 
-export interface ProofConcern {
-  id: string;
-  cycle: number;
-  questions: string;
-  evidence: string;
-  alternative: string;
-  disposition?: { ruling: string; rationale: string };
-}
-
-/** The selected verification record of one target kind, as ledger records give it; the renderer reads no file. */
-export interface ProofView {
-  outcome: string;
-  cycle: number;
-  head: string;
+export interface ReviewFixReport {
+  commit: string;
   reason: string;
-  dirty?: boolean;
-  spec?: { path: string; hash?: string };
-  report?: string;
-  /** The other cycle and lane reports of the selected records. */
-  reports: string[];
-  /** Re-checks that no verification or ruling has closed yet. */
-  rechecks: { cycle: number; head: string; reason: string }[];
-  artifacts: string[];
-  rows: ClaimRow[];
-  limits: LimitEntry[];
-  concerns: ProofConcern[];
-  warnings: string[];
-  cycles: {
-    cycle: number;
-    span: VerificationCycle["span"];
-    verifiers: number;
-    briefs: number;
-  }[];
-  laterNoOps: { cycle: number; reason: string }[];
-  fixes: {
-    commit: string;
-    reason: string;
-    state: LateFix["state"];
-    cycle?: number;
-    rationale?: string;
-  }[];
+  metadata: ReviewFix;
+  status: "re-reviewed" | "verified but not re-reviewed" | "not verified";
+  paths: string[];
+  verification?: {
+    tree: string;
+    criteria: string[];
+    contract: string[];
+  };
 }
 
 export interface WalkthroughView {
@@ -123,21 +99,7 @@ export interface WalkthroughView {
     summary: string;
     quote: string;
   }[];
-  reviewRows: readonly {
-    review: string;
-    id: string;
-    round: number;
-    severity: string;
-    /** The reviewer's severity when a ruling correction lowered it. */
-    downgradedFrom?: string;
-    /** `model/effort` of each source slot, or the slot id when the roster lacks it. */
-    sources?: readonly string[];
-    ruling: "accepted" | "rejected" | "duplicate" | "deferred" | null;
-    rationale: string;
-    recurrence?: string;
-    unresolved?: string;
-    origin?: string;
-  }[];
+  reviewRows: readonly ReviewRow[];
   reviewRounds: readonly RoundLink[];
   reviewFixes?: readonly ReviewFixReport[];
   coverage?: CoverageState | "unreadable";
@@ -152,26 +114,6 @@ export interface WalkthroughView {
     merged: number;
   };
 }
-
-const line = (value: unknown) =>
-  neutralizeComments(
-    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
-    String(value ?? "")
-      .replaceAll(/\r\n?/gu, "\n")
-      .replaceAll("\n", " ")
-      .trim()
-  );
-
-const cell = (value: unknown) =>
-  neutralizeComments(
-    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
-    String(value ?? "")
-      .replaceAll(/\r\n?/gu, "\n")
-      .replaceAll("\n", " ")
-      .replaceAll("\\", String.raw`\\`)
-      .replaceAll("|", String.raw`\|`)
-      .trim()
-  );
 
 const code = (value: string) => {
   const text = line(value);
@@ -255,6 +197,15 @@ const destination = (entry: string) =>
 
 const link = (entry: string, label: string, image = false) =>
   `${image ? "!" : ""}[${plain(label)}](${destination(entry)})`;
+
+// A relative focus path may end in a `#fragment`, which stays a fragment; only the path part encodes per segment.
+const focusLink = (entry: string) => {
+  const hash = HTTPS_ENTRY.test(entry) ? -1 : entry.indexOf("#");
+
+  return hash < 0
+    ? link(entry, entry)
+    : `[${plain(entry)}](${destination(entry.slice(0, hash))}#${percentEncode(entry.slice(hash + 1), HTTPS_UNSAFE)})`;
+};
 
 // Only a session path embeds as an image; an HTTPS entry stays a link.
 const embedsImage = (entry: string) =>
@@ -481,7 +432,7 @@ const statusTable = (statuses: readonly Status[], state: Status["state"]) => {
         (row.reason?.endsWith("tests removed in cleanup") === true &&
         row.evidence !== undefined &&
         row.evidence !== ""
-          ? `[source evidence](${row.evidence})`
+          ? link(row.evidence, "source evidence")
           : (row.evidence ?? "verified evidence")) +
         (row.reason !== undefined && row.reason !== ""
           ? `; ${row.reason}`
@@ -639,8 +590,9 @@ const reviewFocus = (view: WalkthroughView) => {
   lines.push(...inspections);
 
   for (const bullet of view.focus?.bullets ?? []) {
-    const evidence = line(bullet.evidence);
-    lines.push(`- ${line(bullet.text)} — Evidence: [${evidence}](${evidence})`);
+    lines.push(
+      `- ${line(bullet.text)} — Evidence: ${focusLink(bullet.evidence)}`
+    );
   }
 
   return lines;
@@ -799,10 +751,7 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   for (const task of tasks) {
     out.push(`### ${line(task.id)} — ${line(task.title)}`, "");
 
-    const fragment = `${line(task.id)} — ${line(task.title)}`
-      .toLowerCase()
-      .replaceAll(/[^\p{L}\p{N} _-]/gu, "")
-      .replaceAll(" ", "-");
+    const fragment = headingSlug(`${line(task.id)} — ${line(task.title)}`);
 
     out.push(
       `- ${line(task.outcome)} ([plan task](${planHref}#${fragment}))`,

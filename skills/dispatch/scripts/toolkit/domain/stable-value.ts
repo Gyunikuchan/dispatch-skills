@@ -1,4 +1,4 @@
-import { isRecord } from "../../lib/config.ts";
+import { isRecord } from "../../lib/json.ts";
 
 /** Canonical JSON value encoding makes protocol comparisons independent of object key order. */
 export const stableValue = (value: unknown): string => {

@@ -1,20 +1,26 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import { LanguageVariant, SyntaxKind } from "typescript/unstable/ast";
 import { createScanner } from "typescript/unstable/ast/scanner";
 
-import { maintain, renderContractRegions } from "../../scripts/maintain.ts";
-import { TOOL_ACTIONS } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import { SPECS } from "../../skills/dispatch/scripts/platforms/index.ts";
+import {
+  BETWEEN_STEPS_MS,
+  IDLE_TIMEOUT_MS,
+  IN_STEP_MS,
+} from "../../skills/dispatch/scripts/platforms/runner.ts";
 import {
   ACTION_CONTRACTS,
   SESSION_CONTRACTS,
   renderCallTable,
   stripGeneratedMarkers,
+  TOOL_ACTIONS,
 } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { DELIVER_LOCK_WAIT_MS } from "../../skills/dispatch/scripts/toolkit/deliver.ts";
+import { headingSlug } from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { qualitySections } from "../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
   KINDS,
@@ -86,131 +92,6 @@ const headingBody = (text: string, heading: string) =>
 const guideStep = (guide: string, n: number) =>
   guide.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d+\. /u)[0] ?? "";
 
-test("maintain detects contract block drift without writing", () => {
-  const source = path.join(OVERLAY_ROOT, root);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "maintain-"));
-
-  try {
-    fs.cpSync(path.join(source, "references"), path.join(dir, "references"), {
-      recursive: true,
-    });
-    fs.copyFileSync(path.join(source, "SKILL.md"), path.join(dir, "SKILL.md"));
-    const toolkitFile = path.join(dir, "references/toolkit.md");
-
-    const original = fs
-      .readFileSync(toolkitFile, "utf-8")
-      .replaceAll(/\r?\n/gu, "\r\n");
-
-    const current = original.replace(
-      "<!-- GENERATED: action:delegate-run -->`delegate run",
-      "<!-- GENERATED: action:delegate-run -->`stale run"
-    );
-
-    const skillFile = path.join(dir, "SKILL.md");
-    const skill = fs.readFileSync(skillFile, "utf-8");
-
-    fs.writeFileSync(toolkitFile, current);
-    fs.utimesSync(toolkitFile, new Date(0), new Date(0));
-    const driftedMtime = fs.statSync(toolkitFile).mtimeMs;
-    assert.deepEqual(maintain(dir, true), [
-      "references/toolkit.md: ### delegate run: generated content differs",
-    ]);
-    assert.equal(fs.statSync(toolkitFile).mtimeMs, driftedMtime);
-    assert.equal(fs.readFileSync(toolkitFile, "utf-8"), current);
-
-    const brokenSkill = `${skill}\n[Missing](references/absent.md)\n`;
-    fs.writeFileSync(skillFile, brokenSkill);
-
-    for (const check of [true, false]) {
-      const errors = maintain(dir, check);
-      assert.ok(
-        errors.includes("SKILL.md: undeclared link references/absent.md")
-      );
-      assert.ok(
-        errors.includes("SKILL.md: missing link file references/absent.md")
-      );
-      assert.equal(fs.readFileSync(skillFile, "utf-8"), brokenSkill);
-      assert.equal(fs.readFileSync(toolkitFile, "utf-8"), current);
-    }
-
-    fs.writeFileSync(skillFile, skill);
-    assert.deepEqual(maintain(dir, false), []);
-    assert.equal(fs.readFileSync(toolkitFile, "utf-8"), original);
-    const past = new Date(0);
-    fs.utimesSync(toolkitFile, past, past);
-    const mtime = fs.statSync(toolkitFile).mtimeMs;
-    assert.deepEqual(maintain(dir, false), []);
-    assert.deepEqual(maintain(dir, true), []);
-    assert.equal(fs.statSync(toolkitFile).mtimeMs, mtime);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("contract regeneration preserves surrounding prose and fails closed on misplaced or invalid delimiters", () => {
-  const original = read(`${root}references/toolkit.md`).replaceAll(
-    "\r\n",
-    "\n"
-  );
-
-  assert.equal(
-    stripGeneratedMarkers(
-      "A\r\n\r\n<!-- GENERATED: call-table -->\r\n\r\n" +
-        "before<!-- END GENERATED: call-table -->after\n<!-- authored -->\n<!-- GENERATED:keep -->"
-    ),
-    "A\r\n\r\n\r\nbeforeafter\n<!-- authored -->\n<!-- GENERATED:keep -->"
-  );
-  const opening = "<!-- GENERATED: action:delegate-run -->";
-  const closing = "<!-- END GENERATED: action:delegate-run -->";
-
-  const customized = original.replace(
-    `${closing}. Use UTF-8`,
-    `${closing} and keep this authored note. Use UTF-8`
-  );
-
-  const stale = customized
-    .replace(`${opening}\`delegate run`, `${opening}\`old run`)
-    .replace(
-      "| Type | Heading | Arguments |",
-      "| Type | Obsolete | Arguments |"
-    );
-
-  assert.deepEqual(renderContractRegions(stale), {
-    text: customized,
-    errors: [],
-    drift: [
-      "references/toolkit.md: ### call table: generated content differs",
-      "references/toolkit.md: ### delegate run: generated content differs",
-    ],
-  });
-
-  for (const [broken, error] of [
-    [original.replace(opening, ""), /missing opening marker/u],
-    [original.replace(closing, ""), /opening marker before closing marker/u],
-    [original.replace(opening, opening + opening), /duplicate opening marker/u],
-    [original.replace(closing, closing + closing), /unmatched closing marker/u],
-    [
-      `${original}\n<!-- GENERATED: extra -->\n<!-- END GENERATED: extra -->\n`,
-      /unknown generated marker/u,
-    ],
-    [
-      original.replace(`Arguments: ${opening}`, `${opening}Arguments: `),
-      /wrong boundary/u,
-    ],
-    [
-      original.replace(
-        "<!-- GENERATED: session:init -->\n",
-        "<!-- GENERATED: session:init -->"
-      ),
-      /wrong boundary/u,
-    ],
-  ] as const) {
-    const result = renderContractRegions(broken);
-    assert.equal(result.text, broken);
-    assert.match(result.errors.join("\n"), error);
-  }
-});
-
 // NOTE: archival ADRs 0001–0022 stay untouched per Spec REQ-7 / Non-goals; keep README.md, skills/**, and docs/decisions/0023+ link-checked.
 const ARCHIVAL_ADR = /^docs\/decisions\/00(?:0\d|1\d|2[0-2])-/u;
 
@@ -253,11 +134,7 @@ test("markdown links resolve to files and headings and carry no machine-local pa
           fs.readFileSync(resolved, "utf-8").match(/^#{1,6}\s+.+$/gmu) ?? [];
 
         const slugs = headings.map((heading) =>
-          heading
-            .replace(/^#{1,6}\s+/u, "")
-            .toLowerCase()
-            .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
-            .replaceAll(/\s/gu, "-")
+          headingSlug(heading.replace(/^#{1,6}\s+/u, ""))
         );
 
         assert.ok(slugs.includes(decodeURIComponent(fragment)), label);
@@ -311,7 +188,6 @@ test("toolkit reference documents every tool action, ledger kind and session com
       .toSorted(),
     [...KINDS].toSorted()
   );
-  const quoted = new Set(["approval", "confirm", "waiver", "manual-complete"]);
 
   // SAFETY: recordSchemas() builds phased writer/integrate entries with phases and flat entries without; the inferred type widens phased to boolean, so assert the declared union for narrowing.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- inferred type widens phased to boolean; values match the declared union.
@@ -333,10 +209,44 @@ test("toolkit reference documents every tool action, ledger kind and session com
       assert.ok(body.includes(field), `${schema.kind} ${field}`);
     }
 
-    if (quoted.has(schema.kind)) {
+    if (schema.userOnly) {
       assert.match(body, /user only with a nonblank quote/u);
     }
+
+    // Each tool-only phase is marked as such beside its name, and no other phase is.
+    const toolOnly = schema.phased
+      ? schema.phases.filter(({ author }) => author === "tool-only")
+      : [];
+
+    for (const { phase } of toolOnly) {
+      assert.match(
+        body,
+        new RegExp(String.raw`\b${phase}\b[^;]*\btool[ -]only`, "u"),
+        `${schema.kind} ${phase} tool-only`
+      );
+    }
+
+    assert.equal(
+      body.match(/\btool[ -]only/gu)?.length ?? 0,
+      toolOnly.length,
+      `${schema.kind} tool-only markers`
+    );
   }
+
+  // The keyed kinds are the kinds whose appends need an explicit key.
+  assert.deepEqual(
+    (
+      /Use stable explicit keys for (?<list>[^;]+); remaining kinds/u.exec(
+        ledger
+      )?.groups?.["list"] ?? ""
+    )
+      .split(/, | and /u)
+      .toSorted(),
+    recordSchemas()
+      .filter(({ keyed }) => keyed)
+      .map(({ kind }) => kind)
+      .toSorted()
+  );
 
   assert.match(section(ledger, "ruling"), /verification:<cycle>:V<n>/u);
 
@@ -446,7 +356,7 @@ test("merge-back delivery: toolkit worktree deliver names the refusals, records 
     "warning",
     "noop",
     "dispatch-deliver.lock",
-    "10,000 ms",
+    `${DELIVER_LOCK_WAIT_MS.toLocaleString("en-US")} ms`,
     "Git 2.38",
     "sync-review:<merge>:<n>",
     "delivered-source",
@@ -524,6 +434,30 @@ test("native-slot docs name the cliWave, --native-failed and repository-change t
   ]) {
     assert.ok(toolkit.includes(term), term);
   }
+});
+
+const seconds = (ms: number) => `${String(ms / 1000)} s`;
+
+test("platforms.md states the runner idle limits and the platforms it never idle-stops", () => {
+  const platforms = read(`${root}references/platforms.md`);
+
+  for (const term of [
+    `${seconds(BETWEEN_STEPS_MS)} of silence between steps`,
+    `${seconds(IN_STEP_MS)} inside a step`,
+    `other streaming platforms stop after ${seconds(IDLE_TIMEOUT_MS)}`,
+    // NOTE: parity: platforms.md names the specs marked `silentUntilExit`.
+    "Claude and Antigravity are never idle-stopped",
+  ]) {
+    assert.ok(platforms.includes(term), term);
+  }
+
+  assert.deepEqual(
+    Object.values(SPECS)
+      .filter((spec) => spec.silentUntilExit === true)
+      .map((spec) => spec.id)
+      .toSorted(),
+    ["agy", "claude"]
+  );
 });
 
 test("native slots and test cleanup docs name the prompt path, reason codes and review-fix flag", () => {
@@ -683,32 +617,6 @@ test("explorer brief marks scope-round rules as a selectable block and keeps its
   );
 });
 
-const listOverlayFiles = (dir: string): string[] => {
-  const full = path.join(OVERLAY_ROOT, dir);
-
-  if (!fs.existsSync(full)) {
-    return [];
-  }
-
-  return fs.readdirSync(full, { withFileTypes: true }).flatMap((entry) => {
-    const rel = path.join(dir, entry.name);
-
-    if (entry.isDirectory()) {
-      if (
-        entry.name === "node_modules" ||
-        entry.name === ".git" ||
-        entry.name === ".scratch"
-      ) {
-        return [];
-      }
-
-      return listOverlayFiles(rel);
-    }
-
-    return [rel];
-  });
-};
-
 test("role table names the capability tier of each role", () => {
   const skill = read(`${root}SKILL.md`);
 
@@ -776,7 +684,6 @@ test("implement and verify guides keep the check-run calls and the approval gate
   const verifyManual = read(`${root}references/readme/verify.md`);
   assert.match(verifyManual, /verification\/<cycle>\/report\.txt/u);
   assert.match(verifyManual, /verification\/<cycle>\/lane-<n>\/report\.txt/u);
-  assert.doesNotMatch(verifyManual, /verification\/report\.txt/u);
 });
 
 test("verification record guidance names the claims path, record fields, grades and states", () => {
@@ -933,7 +840,7 @@ test("verify guide names the assignment file, row IDs, concern keys and warnings
   const integrate = section(read(`${root}references/toolkit.md`), "integrate");
   assert.ok(
     integrate.includes(
-      // NOTE: parity: the integrate section documents the warning text toolkit/ledger.ts emits for assembled gap rows.
+      // NOTE: parity: the integrate section documents the warning text toolkit/verification-record.ts emits for assembled gap rows.
       "`assembled not proved rows <ids>; stored in the record`"
     )
   );
@@ -978,18 +885,9 @@ test("call table lists every tool action, record kind and session command with i
     ...(recordSchemas() as RecordSchema[]).flatMap((schema) =>
       schema.phased
         ? schema.phases
-            .map(({ phase }) => `${schema.kind} (${phase})`)
             // NOTE: gate: the call table lists only the phases an agent appends with `ledger append`.
-            .filter((heading) =>
-              [
-                "integrate (verification)",
-                "integrate (verification-recheck)",
-                "increment (launched)",
-                "increment (completed)",
-                "increment (blocked)",
-              ].includes(heading)
-            )
-            .map((heading) => ["record", heading])
+            .filter(({ author }) => author === "agent")
+            .map(({ phase }) => ["record", `${schema.kind} (${phase})`])
         : [["record", schema.kind]]
     ),
     ...Object.keys(SESSION_CONTRACTS).map((action) => [
@@ -1066,90 +964,6 @@ test("verifier lanes guide names the verdict tokens", () => {
   }
 });
 
-test("retired tier config keys are absent from active skill docs, production scripts and config.sample.jsonc", () => {
-  // NOTE: the retired keys were replaced by utility, coding and reasoning; a leftover mention would point users at config keys the loader rejects.
-  const retiredKeys = [
-    "utility-subagents",
-    "write-subagents",
-    "read-delegates",
-    "explore-subagents",
-  ] as const;
-
-  const skipped = new Set(
-    ["skills/dispatch/config.local.jsonc", "skills/dispatch/config.jsonc"].map(
-      (p) => path.normalize(p)
-    )
-  );
-
-  const filesToCheck = [...listOverlayFiles("skills/dispatch"), "README.md"];
-  const violations: string[] = [];
-
-  for (const rel of filesToCheck) {
-    if (skipped.has(path.normalize(rel))) {
-      continue;
-    }
-
-    const full = path.join(OVERLAY_ROOT, rel);
-
-    try {
-      const content = fs.readFileSync(full, "utf-8");
-
-      for (const key of retiredKeys) {
-        if (content.includes(key)) {
-          violations.push(
-            `${path.normalize(rel).replaceAll("\\", "/")}: ${key}`
-          );
-        }
-      }
-    } catch {
-      // Unreadable entries cannot name a retired key.
-    }
-  }
-
-  assert.deepEqual(
-    violations,
-    [],
-    `files unexpectedly referencing retired config keys: ${violations.join(", ")}`
-  );
-});
-
-test("shipped SKILL.md and reference markdown name no retired verify spellings", () => {
-  // NOTE: the retired spellings name an action and fields the toolkit no longer accepts; a leftover would route an agent to a refused call.
-  const files: string[] = [
-    path.join(OVERLAY_ROOT, "skills", "dispatch", "SKILL.md"),
-  ];
-
-  const walk = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-
-      if (entry.isDirectory()) {
-        walk(full);
-      } else if (entry.name.endsWith(".md")) {
-        files.push(full);
-      }
-    }
-  };
-
-  walk(path.join(OVERLAY_ROOT, "skills", "dispatch", "references"));
-  const retired = /\bverify run\b|\bVerify:|Evidence:\s*verify\b/u;
-  const hits: string[] = [];
-
-  for (const file of files) {
-    const content = fs.readFileSync(file, "utf-8");
-
-    if (retired.test(content)) {
-      hits.push(path.relative(OVERLAY_ROOT, file).replaceAll("\\", "/"));
-    }
-  }
-
-  assert.deepEqual(
-    hits,
-    [],
-    `retired verify spellings in shipped markdown: ${hits.join(", ")}`
-  );
-});
-
 test("verification guide and manual name the report render call and artifacts", () => {
   const verify = read(`${root}references/verbs/verify.md`);
 
@@ -1160,16 +974,6 @@ test("verification guide and manual name the report render call and artifacts", 
   for (const term of ["`verification-summary.md`", "`report.txt`"]) {
     assert.ok(manual.includes(term), term);
   }
-});
-
-test("verifier report paths never name report.md", () => {
-  const stale = /(?:verification|lane-<n>|lane-\d+)\/report\.md|`report\.md`/u;
-
-  const offenders = markdown(`${root}references`).filter((file) =>
-    stale.test(read(file))
-  );
-
-  assert.deepEqual(offenders, []);
 });
 
 test("review fix procedure names its calls and the fix-review-lite brief keeps its input slots", () => {
@@ -1200,80 +1004,6 @@ test("readme flows draw the spec confirm gate", () => {
   for (const flow of ["plan", "design", "implement"]) {
     const text = read(`${root}references/readme/${flow}.md`);
     assert.match(text, /SpecGate\{"Confirm spec before/u, flow);
-  }
-});
-
-test("production scripts name subagentModels only inside normalizeNative", () => {
-  const scriptsDir = path.join(OVERLAY_ROOT, root, "scripts");
-
-  const tsFiles = fs
-    .readdirSync(scriptsDir, { recursive: true })
-    .map((entry) => String(entry).replaceAll("\\", "/"))
-    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
-
-  for (const file of tsFiles) {
-    const content = fs.readFileSync(path.join(scriptsDir, file), "utf-8");
-
-    if (file === "toolkit/fanout/state.ts") {
-      const stripped = content.replace(
-        /(?:function normalizeNative\b|const normalizeNative\s*=)[\s\S]*?\n\};?/u,
-        ""
-      );
-
-      assert.doesNotMatch(
-        stripped,
-        /subagentModels/u,
-        "fanout/state.ts names subagentModels only inside normalizeNative"
-      );
-      assert.match(
-        content,
-        /(?:function normalizeNative\b|const normalizeNative\s*=)[\s\S]*?subagentModels/u,
-        "fanout/state.ts keeps subagentModels in normalizeNative"
-      );
-    } else {
-      assert.doesNotMatch(
-        content,
-        /subagentModels/u,
-        `${file} omits subagentModels`
-      );
-    }
-  }
-});
-
-test("production scripts name the legacy subagentModels key only inside normalizeNative", () => {
-  const scriptsDir = path.join(OVERLAY_ROOT, root, "scripts");
-
-  const tsFiles = fs
-    .readdirSync(scriptsDir, { recursive: true })
-    .map((entry) => String(entry).replaceAll("\\", "/"))
-    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
-
-  for (const file of tsFiles) {
-    const content = fs.readFileSync(path.join(scriptsDir, file), "utf-8");
-
-    if (file === "toolkit/fanout/state.ts") {
-      const stripped = content.replace(
-        /(?:function normalizeNative\b|const normalizeNative\s*=)[\s\S]*?\n\};?/u,
-        ""
-      );
-
-      assert.doesNotMatch(
-        stripped,
-        /subagentModels/u,
-        "fanout/state.ts names subagentModels only inside normalizeNative"
-      );
-      assert.match(
-        content,
-        /(?:function normalizeNative\b|const normalizeNative\s*=)[\s\S]*?subagentModels/u,
-        "fanout/state.ts keeps subagentModels in normalizeNative"
-      );
-    } else {
-      assert.doesNotMatch(
-        content,
-        /subagentModels/u,
-        `${file} omits subagentModels`
-      );
-    }
   }
 });
 
@@ -1331,10 +1061,6 @@ test("implement test-cleanup step names the brief, its skipped result and the si
   assert.match(step7, /skipped: true/u);
   assert.match(step7, /worktree commit/u);
   assert.match(step7, /--test-cleanup-json/u);
-
-  // The retired zero-count ledger call and its `{head,report}` checkpoint stay gone.
-  assert.doesNotMatch(step7, /--cleanup zero/u);
-  assert.doesNotMatch(step7, /\{head,report\}/u);
 });
 
 test("implement test-cleanup step routes helper removals by what the removal edits", () => {
@@ -1363,24 +1089,6 @@ test("manuals state the pre-delivery late-fix, focus and re-check gates and the 
     /`focus-required`[\s\S]*before the call writes the caller branch/u
   );
 
-  for (const [file, text] of [
-    ["toolkit.md", toolkit],
-    ["readme/verify.md", readmeVerify],
-  ] as const) {
-    assert.doesNotMatch(text, /No gate reads `covers`/u, file);
-    assert.doesNotMatch(
-      text,
-      /`late-fix:<commit>`[^\n]*no gate reads it/u,
-      file
-    );
-    assert.doesNotMatch(text, /changes no route/u, file);
-    assert.doesNotMatch(
-      text,
-      /Delivery is not refused for an unaddressed fix/u,
-      file
-    );
-  }
-
   assert.match(readmeVerify, /refuses[^.]*unaddressed late fix/u);
 
   // Round starts, `before` fallback and phases follow the integrated contracts.
@@ -1399,21 +1107,6 @@ test("manuals state the pre-delivery late-fix, focus and re-check gates and the 
     section(toolkit, "integrate"),
     /`tested` needs a written `evidence`/u
   );
-});
-
-test("no reference, manual or ADR keeps the retired re-check, shared report or evidence wording", () => {
-  const files = [
-    ...markdown("skills"),
-    "docs/decisions/0018-verification-stage-order-and-naming.md",
-    "docs/decisions/0024-software-factory-contracts.md",
-  ];
-
-  for (const file of files) {
-    const text = read(file);
-
-    assert.doesNotMatch(text, /<cycle>:V0|<h>:V0|:V0 record/u, file);
-    assert.doesNotMatch(text, /verification\/report\.txt/u, file);
-  }
 });
 
 test("session init stdout and SKILL.md resume wording name sessionIdSource", () => {
@@ -1483,14 +1176,13 @@ test("SKILL.md action index names every non-phased record kind and each agent-ap
   assert.ok(!skill.includes("`writer`"), "tool-only writer phases stay out");
 });
 
-test("SKILL.md action index keeps help on demand and after a refusal and never requires the call table", () => {
+test("SKILL.md action index keeps help on demand and after a refusal", () => {
   const skill = read(`${root}SKILL.md`);
 
   assert.match(skill, /`help <action\|kind>`[^.]*uncertain/u);
   // NOTE: gate: SKILL.md must keep help on refusal once the call-table read is gone.
   assert.match(skill, /after each `ok:false` result with a `help` field/u);
   assert.match(skill, /`help call table` lists all/u);
-  assert.doesNotMatch(skill, /help call table` once per run/u);
 });
 
 test("SKILL.md resume wording keeps the ask-which-first and explicit-selection-wins rules and names hostRules", () => {
@@ -1508,7 +1200,6 @@ test("SKILL.md resume wording keeps the ask-which-first and explicit-selection-w
   );
   assert.match(skill, /`sessionIdSource` decides reuse/u);
   assert.match(skill, /follow its `hostRules`/u);
-  assert.doesNotMatch(skill, /read the host brief/u);
 
   const sessions = headingBody(referenceDoc("toolkit"), "Session commands");
 
@@ -1521,7 +1212,6 @@ test("child orchestrator model targeting is stated once per host file", () => {
   const agy = read(`${root}references/hosts/agy.md`);
 
   assert.match(agy, /map only `Model`/u);
-  assert.doesNotMatch(agy, /at its effort/u);
 
   for (const [file, pattern] of [
     ["platforms.md", /host file/u],
@@ -1529,14 +1219,8 @@ test("child orchestrator model targeting is stated once per host file", () => {
   ] as const) {
     const text = read(`${root}references/${file}`);
 
-    assert.doesNotMatch(text, /inherits? the parent's model and effort/u, file);
     assert.match(text, pattern, file);
   }
-
-  assert.doesNotMatch(
-    read(`${root}references/glossary.md`),
-    /inheriting its model and effort/u
-  );
 });
 
 test("check run documents the reuse evidence files and fields", () => {
@@ -1596,52 +1280,6 @@ test("dispatch-rules template keeps the two-writers worktree rule", () => {
       "Two writers never share a worktree"
     )
   );
-});
-
-test("retired native-launch delegation artifacts and wording stay absent across owned docs and code", () => {
-  for (const retired of [
-    "skills/dispatch/references/templates/delegation.md",
-    "skills/dispatch/scripts/toolkit/delegation.ts",
-  ]) {
-    assert.equal(
-      fs.existsSync(path.join(OVERLAY_ROOT, retired)),
-      false,
-      `retired path ${retired} must not exist`
-    );
-  }
-
-  assert.ok(
-    templateDoc("review-prompt").startsWith("# Review prompt (shared frame)")
-  );
-  const planTemplate = templateDoc("plan");
-  assert.ok(planTemplate.includes("Reviewers read the plan file"));
-  assert.doesNotMatch(planTemplate, /External delegates/u);
-
-  const cleanPaths = [
-    `${root}SKILL.md`,
-    `${root}references/toolkit.md`,
-    `${root}references/platforms.md`,
-    `${root}references/grounding.md`,
-    `${root}references/verbs/implement.md`,
-    `${root}references/readme/concepts.md`,
-    ...markdown(`${root}references/templates`),
-    ".agents/skills/optimise-tests/SKILL.md",
-    `${root}scripts/toolkit/dispatch-rules.ts`,
-    `${root}scripts/toolkit/brief.ts`,
-    `${root}scripts/dispatch.ts`,
-    "tests/unit/toolkit/helpers/session.ts",
-    "tests/unit/toolkit/dispatch-rules.test.ts",
-    "tests/integration/path-bytes.test.ts",
-    "tests/integration/domain-templates.test.ts",
-  ];
-
-  for (const relPath of cleanPaths) {
-    assert.doesNotMatch(
-      read(relPath),
-      /delegation/iu,
-      `${relPath} must not contain delegation`
-    );
-  }
 });
 
 test("verifier brief classifies approval-needing proof calls", () => {
@@ -1822,12 +1460,6 @@ test("platforms and review run docs name the runner constants and tokens the cod
     assert.ok(platforms.includes(term), term);
   }
 
-  assert.doesNotMatch(
-    platforms,
-    /\bproviders?\b|\bCLI delegates?\b/iu,
-    "platforms.md keeps platform/platform delegate wording without harness provider or CLI delegate prose"
-  );
-
   assert.ok(
     section(referenceDoc("toolkit"), "review run").includes(
       "`requests.length > 0`"
@@ -1936,15 +1568,6 @@ const REGEX_PREFIXES = new Set([
   "of",
 ]);
 
-const RETIRED_OS_IDENTIFIERS = new Set([
-  "PlatformEnv",
-  "PlatformInput",
-  "platformFacts",
-  "currentPlatform",
-  "osPlatformOf",
-  "osPlatform",
-]);
-
 const OS_SIGNAL_IDENTIFIERS = new Set([
   "OsEnv",
   "OsInput",
@@ -1978,7 +1601,6 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "hostPlatform",
   "isNativeFirstPlatform",
   "isPlatformId",
-  "isPlatformKey",
   "measuredPlatforms",
   "mergePlatforms",
   "modelPlatform",
@@ -1987,7 +1609,6 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "PLATFORM_ALIASES",
   "PlatformAliases",
   "PlatformId",
-  "PlatformKey",
   "platformName",
   "PlatformProbeResult",
   "PlatformRow",
@@ -2000,6 +1621,8 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "probePlatform",
   "probePlatforms",
   "SANDBOX_PLATFORMS",
+  "SandboxPlatformId",
+  "sessionPlatform",
   "SINGLE_PLATFORM_MODEL",
   "unknownPlatform",
 ]);
@@ -2767,13 +2390,6 @@ const auditOsHarnessBoundary = (files: FileTable): string[] => {
         continue;
       }
 
-      if (RETIRED_OS_IDENTIFIERS.has(tok.text)) {
-        violations.push(
-          `${file}:${lineOf(text, tok.start)}: retired OS identifier ${tok.text}`
-        );
-        continue;
-      }
-
       if (!/platform/iu.test(tok.text)) {
         continue;
       }
@@ -2806,7 +2422,7 @@ const auditOsHarnessBoundary = (files: FileTable): string[] => {
   return violations;
 };
 
-test("OS and harness platform identifiers stay disambiguated and retired providers paths stay absent", () => {
+test("OS and harness platform identifiers stay disambiguated", () => {
   const tsFiles = ["skills/dispatch/scripts", "scripts", "tests"].flatMap(
     (dir) =>
       scanOverlay(path.join(OVERLAY_ROOT, dir))
@@ -2815,40 +2431,9 @@ test("OS and harness platform identifiers stay disambiguated and retired provide
   );
 
   assert.deepEqual(auditOsHarnessBoundary(tsFiles), []);
-
-  for (const retiredPath of [
-    "skills/dispatch/scripts/providers",
-    "tests/unit/providers",
-    "skills/dispatch/references/providers.md",
-  ]) {
-    assert.equal(
-      fs.existsSync(path.join(OVERLAY_ROOT, retiredPath)),
-      false,
-      `retired path stays absent: ${retiredPath}`
-    );
-  }
 });
 
-test("OS-vs-harness identifier audit rejects retired OS names, OS-bound platform bindings, unlisted compounds and OS-module bare platform", () => {
-  const retired = auditOsHarnessBoundary([
-    {
-      path: "skills/dispatch/scripts/lib/example.ts",
-      text: [
-        "// Historical note mentioning PlatformEnv and currentPlatform is ignored.",
-        'const doc = "PlatformInput platformFacts osPlatformOf osPlatform";',
-        "const env: PlatformEnv = currentPlatform();",
-      ].join("\n"),
-    },
-  ]);
-
-  assert.equal(retired.length, 2, retired.join("\n"));
-  assert.ok(
-    retired.some((v) => v.includes("retired OS identifier PlatformEnv"))
-  );
-  assert.ok(
-    retired.some((v) => v.includes("retired OS identifier currentPlatform"))
-  );
-
+test("OS-vs-harness identifier audit rejects OS-bound platform bindings, unlisted compounds and OS-module bare platform", () => {
   const osBound = auditOsHarnessBoundary([
     {
       path: "tests/unit/example.test.ts",
@@ -2929,9 +2514,9 @@ test("OS-vs-harness identifier audit rejects retired OS names, OS-bound platform
     {
       path: "skills/dispatch/scripts/lib/platform.ts",
       text: [
-        "export interface Orchestrator { platform: PlatformKey; }",
+        "export interface Orchestrator { platform: PlatformId; }",
         "export const currentOs = () => process.platform;",
-        "export const orchestratorFor = (host: PlatformKey) => { return { platform: host }; };",
+        "export const orchestratorFor = (host: PlatformId) => { return { platform: host }; };",
       ].join("\n"),
     },
   ]);

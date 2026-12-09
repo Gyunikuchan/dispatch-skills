@@ -1,22 +1,22 @@
 // Codex (spec §6.1): `exec --json` with approvals disabled; `sandbox: true` limits writes to the workspace
 // (`workspace-write`); sandbox rejection → `sandbox-unsupported`; only `sandbox: false` selects `danger-full-access`.
 
-import { isRecord } from "../lib/config.ts";
-import { parseJson } from "../lib/integrity.ts";
-import type { JsonValue } from "../lib/integrity.ts";
+import { isRecord, parseJson } from "../lib/json.ts";
+import type { JsonValue } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import { CODEX_COMPLETION_USAGE, codexUsage } from "../lib/usage/codex.ts";
-import { classifyFailure, failOutcome } from "./response.ts";
+import { osJoin } from "./os-path.ts";
+import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
-import type { OsEnv, PlatformSpec, ProcessResult } from "./types.ts";
+import type { OsEnv, SpecOf } from "./types.ts";
+
+const SANDBOX_INACTIVE =
+  /sandbox[^\n]*(?:unavailable|unsupported|initialization failed|not supported)|(?:failed to initialize|failed to create)[^\n]*sandbox/iu;
 
 const REJECTED = [
   /(?:unrecognized|unknown|unexpected|invalid) (?:option|argument|value)[^\n]*--sandbox/iu,
-  /sandbox[^\n]*(?:unavailable|unsupported|initialization failed|not supported)|(?:failed to initialize|failed to create)[^\n]*sandbox/iu,
+  SANDBOX_INACTIVE,
 ];
-
-const join = (env: OsEnv, ...parts: string[]) =>
-  parts.join(env.os === "win32" ? "\\" : "/");
 
 const codexDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
@@ -28,7 +28,7 @@ const codexDesktopCandidates = (env: OsEnv) => {
   }
 
   return [
-    join(
+    osJoin(
       env,
       env.home,
       "AppData",
@@ -39,7 +39,7 @@ const codexDesktopCandidates = (env: OsEnv) => {
       "bin",
       "codex.exe"
     ),
-    join(
+    osJoin(
       env,
       env.home,
       "AppData",
@@ -49,7 +49,15 @@ const codexDesktopCandidates = (env: OsEnv) => {
       "bin",
       "codex.exe"
     ),
-    join(env, "C:", "Program Files", "Codex", "resources", "bin", "codex.exe"),
+    osJoin(
+      env,
+      "C:",
+      "Program Files",
+      "Codex",
+      "resources",
+      "bin",
+      "codex.exe"
+    ),
   ];
 };
 
@@ -111,7 +119,7 @@ const parseCodexEvents = (raw: string) => {
   return { answer, threadId, error };
 };
 
-export const codex: PlatformSpec = {
+export const codex: SpecOf<"codex"> = {
   usage: codexUsage,
   sessionUsage: sessionUsageReader(
     "codex",
@@ -127,7 +135,7 @@ export const codex: PlatformSpec = {
         env.os === "win32" ? "codex.cmd" : "codex",
         env.os === "win32"
           ? "codex.exe"
-          : join(env, env.home, ".local", "bin", "codex"),
+          : osJoin(env, env.home, ".local", "bin", "codex"),
       ],
     },
     {
@@ -137,7 +145,7 @@ export const codex: PlatformSpec = {
     {
       id: "vscode",
       candidates: (env) => [
-        join(
+        osJoin(
           env,
           env.home,
           ".vscode",
@@ -151,14 +159,11 @@ export const codex: PlatformSpec = {
     },
   ],
   sandbox: {
-    flags: ["--sandbox", "workspace-write"],
-    inactive: REJECTED[1] ?? /$^/u,
+    inactive: SANDBOX_INACTIVE,
     supported: () => true,
   },
   modeCascadeOn: [],
-  resumeCommand: (id) => `codex exec resume ${id}`,
-  attemptSession: (out: ProcessResult) =>
-    validSessionId(parseCodexEvents(out.stdout).threadId),
+  attemptSession: (stdout) => validSessionId(parseCodexEvents(stdout).threadId),
   argv(req) {
     // `exec resume` takes no --cd or --sandbox, so the sandbox mode and approval ride on -c keys with cwd from launch.
     // NOTE: 0.172.0 restores a resumed thread's saved sandbox; the -c override follows the CLI's config-override docs
@@ -254,16 +259,12 @@ export const codex: PlatformSpec = {
         status: "ok",
         text: events.answer.trim(),
         sessionId: id,
-        resume:
-          id !== undefined && id !== null && id !== ""
-            ? `codex exec resume ${id}`
-            : null,
       };
     }
 
     return failOutcome(
       classifyFailure(diagnostics) ?? "empty-output",
-      `codex exit ${String(out.exit)}: ${diagnostics.trim().slice(0, 300)}`
+      exitDetail("codex", out.exit, diagnostics)
     );
   },
 };

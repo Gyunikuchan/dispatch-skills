@@ -2,13 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { nodeErrorCode } from "../skills/dispatch/scripts/lib/fs-ext.ts";
 import {
   checkIntegrity,
   generateSkillHashes,
   hashSkillFile,
   MANIFEST_NAME,
 } from "../skills/dispatch/scripts/lib/integrity.ts";
-import { toolingRoot } from "./check-terms.ts";
+import { toolingRoot } from "./cli-args.ts";
 
 const DIAGNOSTIC_TYPES = "scripts/toolkit/domain/diagnostics-types.ts";
 
@@ -77,7 +78,7 @@ const refreshComponents = (skill: string, entries: Record<string, string>) => {
   }
 };
 
-/** `$version` from the repository package.json; omitted when it is absent or unreadable. */
+/** `$version` from the repository package.json; omitted when it is absent. */
 const packageVersion = (root: string) => {
   try {
     const manifest: unknown = JSON.parse(
@@ -90,8 +91,13 @@ const packageVersion = (root: string) => {
         : null;
 
     return typeof version === "string" ? { $version: version } : {};
-  } catch {
-    return {};
+  } catch (error) {
+    // A missing package.json means a bare skill root; a corrupt one must not drop `$version` silently.
+    if (nodeErrorCode(error) === "ENOENT") {
+      return {};
+    }
+
+    throw error;
   }
 };
 

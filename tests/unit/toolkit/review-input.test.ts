@@ -4,14 +4,19 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
-import { defined } from "../../helpers/guards.ts";
+import {
+  defined,
+  narrow,
+  numeric,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import {
   CONTEXT_MAP,
   designSource,
   fixture,
   planSource,
 } from "../../helpers/review-fixture.ts";
-import { narrow, numeric, withFields, text } from "./helpers/json.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 

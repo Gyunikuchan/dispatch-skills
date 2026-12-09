@@ -1,21 +1,11 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
-import type { JsonObject } from "../lib/integrity.ts";
-import type { Fold } from "./ledger.ts";
-import type { RecoverySelection } from "./review-state.ts";
-
-export interface HandlerResult {
-  ok: boolean;
-  summary: string;
-  value: unknown;
-  exit: number;
-  reason?: string;
-  step?: string;
-  postFold?: Fold;
-  recoverySelection?: RecoverySelection;
-}
+import { errorMessage } from "../lib/fs-ext.ts";
+import type { JsonObject } from "../lib/json.ts";
+import { isRecord } from "../lib/json.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { statePath } from "../lib/session-paths.ts";
 
 export interface ToolResult {
   ok: boolean;
@@ -50,13 +40,51 @@ export class ToolError extends Error {
   }
 }
 
-export const result = (value: unknown, postFold?: Fold) => ({
+/** The refusal a caught value maps to: a `ToolError` keeps its fields; any other error takes the caller's phase class (`usage` while parsing, `fault` after). */
+export const toolFailure = (error: unknown, exit: number, reason: string) =>
+  error instanceof ToolError
+    ? error
+    : new ToolError(exit, reason, errorMessage(error));
+
+/** Prints one JSON reply line; a top-level `summary` is capped at the summary limit. */
+export const printReply = (stdout: (line: string) => void, reply: unknown) => {
+  stdout(
+    `${JSON.stringify(
+      isRecord(reply) && typeof reply["summary"] === "string"
+        ? { ...reply, summary: capSummary(reply["summary"]) }
+        : reply
+    )}
+`
+  );
+};
+
+export const result = (value: unknown) => ({
   ok: true,
   value,
   exit: 0,
   summary: JSON.stringify(value),
-  ...(postFold && { postFold }),
 });
+
+/** Names the failing step; `detail` is the durable receipt and leads the message. A raw fault becomes a stepped `fault`; an already stepped error passes through. */
+export const inStep = (error: unknown, step: string, detail?: string) => {
+  if (error instanceof ToolError && error.step !== undefined) {
+    return error;
+  }
+
+  const { exit, reason, message } = toolFailure(error, 2, "fault");
+
+  // The receipt leads so the 1,024 B summary cap clips only the underlying message.
+  const rest =
+    error instanceof ToolError && message === reason ? "" : `; ${message}`;
+
+  return new ToolError(
+    exit,
+    reason,
+    detail === undefined ? message : detail + rest,
+    step,
+    error instanceof ToolError ? error.skeleton : undefined
+  );
+};
 
 export function refuse(
   reason: string,
@@ -65,28 +93,6 @@ export function refuse(
 ): never {
   throw new ToolError(4, reason, message, undefined, skeleton);
 }
-
-export const capSummary = (text: string) => {
-  if (Buffer.byteLength(text, "utf-8") <= 1024) {
-    return text;
-  }
-
-  let clipped = "";
-  let bytes = 3;
-
-  for (const point of text) {
-    const size = Buffer.byteLength(point, "utf-8");
-
-    if (bytes + size > 1024) {
-      break;
-    }
-
-    clipped += point;
-    bytes += size;
-  }
-
-  return `${clipped}…`;
-};
 
 // Counts stay in `head` so a truncated list never hides totals; the omission notice is budgeted before any item.
 const SUMMARY_ITEM_LIMIT = 5;
@@ -114,6 +120,10 @@ export const clipBytes = (text: string, max: number) => {
   return `${clipped}…`;
 };
 
+export const SUMMARY_MAX_BYTES = 1024;
+
+export const capSummary = (text: string) => clipBytes(text, SUMMARY_MAX_BYTES);
+
 /** Ends `message` with `; skeleton <JSON>` and clips only the message so the record stays whole; `reserve` leaves room for a step prefix. */
 export const skeletonSummary = (
   message: string,
@@ -121,7 +131,7 @@ export const skeletonSummary = (
   reserve = 0
 ) => {
   const tail = `; skeleton ${JSON.stringify(skeleton)}`;
-  const room = 1024 - reserve - Buffer.byteLength(tail, "utf-8");
+  const room = SUMMARY_MAX_BYTES - reserve - Buffer.byteLength(tail, "utf-8");
   const head = clipBytes(message, room);
 
   // A record too long for the summary alone falls back to the plain cap; the result file keeps it whole.
@@ -156,7 +166,7 @@ export const summaryWithItems = (
       .slice(0, shown)
       .join("; ")}${omitted > 0 ? `; +${omitted} more in result` : ""}`;
 
-    if (Buffer.byteLength(text, "utf-8") + reserve <= 1024) {
+    if (Buffer.byteLength(text, "utf-8") + reserve <= SUMMARY_MAX_BYTES) {
       return text;
     }
   }
@@ -164,20 +174,12 @@ export const summaryWithItems = (
   return head;
 };
 
-export const writePrivateOutput = (
-  target: string,
-  text: string,
-  flag: "w" | "wx" = "w"
-) => {
-  const temp = `${target}.${crypto.randomUUID()}.tmp`;
-
-  try {
-    fs.writeFileSync(temp, text, { flag, mode: 0o600 });
-    fs.renameSync(temp, target);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-};
+/** Matches the result file names that `writeResult` gives one action. */
+export const resultFilePattern = (tool: string, action: string) =>
+  new RegExp(
+    String.raw`^${tool}-${action}-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$`,
+    "iu"
+  );
 
 export const writeResult = (
   session: string,
@@ -185,15 +187,14 @@ export const writeResult = (
   action: string,
   value: unknown
 ) => {
-  const directory = path.join(path.resolve(session), ".state", "results");
-  fs.mkdirSync(directory, { recursive: true });
+  const directory = statePath(path.resolve(session), "results");
 
   const target = path.join(
     directory,
     `${tool}-${action}-${crypto.randomUUID()}.json`
   );
 
-  writePrivateOutput(target, `${JSON.stringify(value, null, 2)}\n`, "wx");
+  writeAtomic(target, `${JSON.stringify(value, null, 2)}\n`);
 
   return target;
 };

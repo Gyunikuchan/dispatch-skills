@@ -5,20 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
-  arrayOf,
   defined,
-  isNumber,
-  isString,
-  maybe,
+  listOf,
   narrow,
-  objectWith,
+  numeric,
+  optional,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../helpers/guards.ts";
 import { toolkitRepo, planSource } from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
@@ -49,7 +47,7 @@ describe("summary byte cap", () => {
 
       const { path: wtPath } = narrow(
         created.value,
-        objectWith({ path: isString })
+        withFields({ path: text })
       );
 
       for (const p of paths) {
@@ -84,7 +82,7 @@ describe("summary byte cap", () => {
       assert.deepEqual(
         narrow(
           result.value,
-          objectWith({ paths: arrayOf(isString) })
+          withFields({ paths: listOf(text) })
         ).paths.toSorted(),
         paths.toSorted()
       );
@@ -135,7 +133,7 @@ describe("summary byte cap", () => {
         .map((line) =>
           narrow(
             parseJson(line),
-            objectWith({ seq: isNumber, data: maybe(isRecord) })
+            withFields({ seq: numeric, data: optional(isRecord) })
           )
         );
 
@@ -144,7 +142,7 @@ describe("summary byte cap", () => {
           (r) =>
             rows.find(
               (row) =>
-                row.seq === narrow(r.value, objectWith({ seq: isNumber })).seq
+                row.seq === narrow(r.value, withFields({ seq: numeric })).seq
             )?.data?.["text"]
         ),
         ["first", "second"]
@@ -181,9 +179,9 @@ describe("summary byte cap", () => {
 
       const { checks } = narrow(
         r.value,
-        objectWith({
-          checks: arrayOf(
-            objectWith({ criterion: isString, logPath: maybe(isString) })
+        withFields({
+          checks: listOf(
+            withFields({ criterion: text, logPath: optional(text) })
           ),
         })
       );
@@ -191,7 +189,9 @@ describe("summary byte cap", () => {
       assert.equal(checks.length, 6);
 
       for (const check of checks.filter((c) => c.criterion !== "contract")) {
-        assert.ok(fs.statSync(text(defined(check.logPath))).size >= 200_000);
+        assert.ok(
+          fs.statSync(narrow(defined(check.logPath), text)).size >= 200_000
+        );
       }
     } finally {
       f.cleanup();

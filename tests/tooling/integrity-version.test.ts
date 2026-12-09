@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -10,7 +11,8 @@ import {
   MANIFEST_NAME,
   readVersion,
 } from "../../skills/dispatch/scripts/lib/integrity.ts";
-import { tempDir } from "../helpers/fake-ports.ts";
+
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "tooling-"));
 
 test("integrity ignores version key in skill manifest", () => {
   const root = tempDir();

@@ -6,25 +6,25 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import { consumerSearchArgs } from "../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
-  isBoolean,
-  isNumber,
-  isString,
-  maybe,
+  flag,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  numeric,
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import { setupTestSkill, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
@@ -91,7 +91,7 @@ const startRepo = async () => {
   f.deps.modes = () => ["cli"];
   f.deps.delegate = async () =>
     await Promise.resolve({
-      outcome: { status: "ok", text: REPORT, resume: null, sessionId: null },
+      outcome: { status: "ok", text: REPORT, sessionId: null },
       invocations: [],
     });
   // The second session lives under the sessions root, which the brief excludes from search.
@@ -114,7 +114,7 @@ const reviewAndAccept = async (f: Repo, g: Second) => {
 
   assert.equal(reviewed.exit, 0, JSON.stringify(reviewed.output));
 
-  await appendRecord(
+  await appendRecords(
     g.session,
     {
       kind: "ruling",
@@ -169,12 +169,12 @@ test("brief fix-review-lite on a real repository lists, diffs and searches liter
 
     const briefVal = narrow(
       brief.value,
-      objectWith({
-        briefPath: isString,
-        diffPath: isString,
-        citations: isNumber,
-        unresolved: isNumber,
-        withheld: isNumber,
+      withFields({
+        briefPath: text,
+        diffPath: text,
+        citations: numeric,
+        unresolved: numeric,
+        withheld: numeric,
       })
     );
 
@@ -283,7 +283,7 @@ test("brief fix-review-lite keeps a listed unrenderable citation out of the cons
     assert.equal(brief.exit, 0, JSON.stringify(brief.output));
 
     const briefText = fs.readFileSync(
-      narrow(brief.value, objectWith({ briefPath: isString })).briefPath,
+      narrow(brief.value, withFields({ briefPath: text })).briefPath,
       "utf-8"
     );
 
@@ -331,7 +331,7 @@ test("brief fix-review-lite scans per render: a new untracked or staged sensitiv
       assert.equal(brief.exit, 0, JSON.stringify(brief.output));
 
       return fs.readFileSync(
-        narrow(brief.value, objectWith({ briefPath: isString })).briefPath,
+        narrow(brief.value, withFields({ briefPath: text })).briefPath,
         "utf-8"
       );
     };
@@ -400,7 +400,7 @@ test("brief fix-review-lite withholds a symlink that resolves outside the reposi
     assert.equal(brief.exit, 0, JSON.stringify(brief.output));
 
     const briefText = fs.readFileSync(
-      narrow(brief.value, objectWith({ briefPath: isString })).briefPath,
+      narrow(brief.value, withFields({ briefPath: text })).briefPath,
       "utf-8"
     );
 
@@ -413,13 +413,13 @@ test("brief fix-review-lite withholds a symlink that resolves outside the reposi
 });
 
 // SECTION: bookkeeping flags
-const envelopeShape = objectWith({
-  ok: isBoolean,
-  summary: isString,
-  path: maybe(nullable(isString)),
-  reason: maybe(isString),
-  step: maybe(isString),
-  help: maybe(isString),
+const envelopeShape = withFields({
+  ok: flag,
+  summary: text,
+  path: optional(nullable(text)),
+  reason: optional(text),
+  step: optional(text),
+  help: optional(text),
 });
 
 // The shared test helper drops `step` and `help`, so this call reads the raw envelope.
@@ -449,10 +449,10 @@ const call = async (f: Repo, g: Second, args: string[]) => {
   return { exit, envelope, value };
 };
 
-const briefValue = objectWith({
-  briefPath: isString,
-  noteKey: isString,
-  launchAs: isString,
+const briefValue = withFields({
+  briefPath: text,
+  noteKey: text,
+  launchAs: text,
 });
 
 // Everything the ledger holds except write times, so two sessions that ran different call forms compare equal.
@@ -571,7 +571,7 @@ test("lint run --fix-review-lite appends the edit and renders the brief in one c
     assert.equal(one.envelope.help, undefined);
 
     const [edit] = rowsOf(g.session, "edit");
-    const value = narrow(defined(one.value), objectWith({ brief: briefValue }));
+    const value = narrow(defined(one.value), withFields({ brief: briefValue }));
 
     assert.match(
       one.envelope.summary,
@@ -631,7 +631,7 @@ test("lint run --fix-review-lite from a repository subdirectory renders the cano
 
     const envelope = narrow(
       parseJson(defined(run.stdout, "stdout")),
-      objectWith({ ok: isBoolean, summary: isString })
+      withFields({ ok: flag, summary: text })
     );
 
     assert.equal(run.status, 0, run.stdout);

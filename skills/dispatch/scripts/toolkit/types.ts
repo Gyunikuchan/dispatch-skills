@@ -1,30 +1,25 @@
-export const LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const FAILURE_CLASSES = [
+  "quota",
+  "context-overflow",
+  "auth",
+  "model-not-found",
+  "cli-outdated",
+  "model-not-loaded",
+  "sandbox-unsupported",
+  "not-found",
+  "timeout",
+  "buffer",
+  "empty-output",
+  "capacity",
+  "refusal",
+  "no-report",
+  "blocked",
+  "truncated",
+  "integrity",
+  "config",
+] as const;
 
-export type Level = (typeof LEVELS)[number];
-
-export type FindingId = string;
-
-export type SlotId = string;
-
-export type FailureClass =
-  | "quota"
-  | "context-overflow"
-  | "auth"
-  | "model-not-found"
-  | "cli-outdated"
-  | "model-not-loaded"
-  | "sandbox-unsupported"
-  | "not-found"
-  | "timeout"
-  | "buffer"
-  | "empty-output"
-  | "capacity"
-  | "refusal"
-  | "no-report"
-  | "blocked"
-  | "truncated"
-  | "integrity"
-  | "config";
+export type FailureClass = (typeof FAILURE_CLASSES)[number];
 
 export interface QuotaKey {
   platform: string;
@@ -82,19 +77,3 @@ export type DeadCliEntry =
 
 export type DeadCliRecord = DeadCliKey &
   DeadCliEntry & { schemaVersion: 2; seq: number; observedAt: number };
-
-interface QuotaDecision {
-  key: QuotaKey;
-  generation: string | null;
-  skipped: boolean;
-  reason: "quota-cooldown" | null;
-  observedAt?: number;
-  expiresAt?: number;
-}
-
-export interface QuotaSnapshot {
-  schemaVersion: 1;
-  policyVersion: 1;
-  decidedAt: number;
-  decisions: QuotaDecision[];
-}

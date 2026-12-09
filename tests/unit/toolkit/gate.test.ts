@@ -5,22 +5,23 @@ import {
   designApprovalCurrent,
   levelGate,
   gate,
-  verificationCarrySource,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import type { JsonObject } from "./helpers/json.ts";
+import { verificationCarrySource } from "../../../skills/dispatch/scripts/toolkit/verification-record.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 
 const levelFold = (level?: string, by = "user") => ({
   records:
     (level ?? "").length > 0
       ? [
-          {
+          ledgerRow({
             seq: 1,
             kind: "level",
-            data: { level },
+            data: { level: level ?? "" },
             by,
             key: "level",
             at: "now",
-          },
+          }),
         ]
       : [],
   lastSeq: (level ?? "").length > 0 ? 1 : 0,

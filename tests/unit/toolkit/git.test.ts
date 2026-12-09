@@ -6,6 +6,7 @@ import {
   git,
   gitOk,
   gitRaw,
+  headBranch,
   isAncestor,
   testedTree,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
@@ -22,6 +23,10 @@ const CWD = "/work/tree";
 
 const spawnError = (code: string) =>
   Object.assign(new Error(`spawn git ${code}`), { code });
+
+/** A refusal from Node's spawn itself, before git.exe ran: it carries `syscall`, as Node's own does. */
+const refusedSpawn = (code: string) =>
+  Object.assign(spawnError(code), { syscall: "spawn git" });
 
 /** Replays `results` in order, the last repeating; an `Error` entry rejects the spawn. */
 const scripted = (
@@ -77,6 +82,7 @@ const spawnFailure = async (action: Promise<unknown>) => {
     assert.ok(error instanceof Error);
     assert.ok(!(error instanceof ToolError));
     assert.ok(!("exit" in error));
+    assert.ok(!("gitExit" in error));
 
     return error;
   }
@@ -202,6 +208,29 @@ describe("Git fault text", () => {
     assert.match(message, /Git exited SIGTERM: git status in /u);
   });
 
+  test("a fault keeps Git's own exit apart from the tool exit class; a signal kill has no Git exit", async () => {
+    for (const [result, gitExit] of [
+      [{ exit: 1, stdout: "", stderr: "fatal: x" }, 1],
+      [{ exit: 128, stdout: "", stderr: "" }, 128],
+      [{ exit: 1, stdout: "", stderr: "", signal: "SIGTERM" }, undefined],
+    ] as const) {
+      const f = scripted("linux", [result]);
+      let error: unknown;
+
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own fake
+        await gitOk(f.deps, CWD, ["rev-parse", "HEAD"]);
+      } catch (error_) {
+        error = error_;
+      }
+
+      assert.ok(error instanceof ToolError);
+      assert.equal(error.exit, 2);
+      assert.ok("gitExit" in error);
+      assert.equal(error.gitExit, gitExit);
+    }
+  });
+
   test("a non-Windows host never retries", async () => {
     const f = scripted("linux", [silent]);
     await fault(gitRaw(f.deps, CWD, ["rev-parse", "HEAD"]));
@@ -318,7 +347,16 @@ describe("Git spawn failure", () => {
     assert.equal(f.calls.length, 1);
   });
 
-  test("a write never retries a spawn EPERM or a silent exit", async () => {
+  test("a write retries a spawn-time EPERM, since Git never started", async () => {
+    const f = scripted("win32", [refusedSpawn("EPERM"), ok("")]);
+
+    await gitRaw(f.deps, CWD, ["worktree", "add", "--detach", "x", "HEAD"]);
+
+    assert.equal(f.calls.length, 2);
+    assert.equal(f.sleeps.length, 1);
+  });
+
+  test("a write never retries a silent exit or an EPERM that is not from the spawn", async () => {
     for (const first of [spawnError("EPERM"), silent]) {
       const f = scripted("win32", [first]);
       // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
@@ -337,6 +375,8 @@ describe("Git idempotent reads added for contention", () => {
     ["rev-list", "--count", "HEAD"],
     ["diff-tree", "--no-commit-id", "-r", "HEAD"],
     ["patch-id", "--stable"],
+    ["diff-files", "--quiet"],
+    ["symbolic-ref", "--quiet", "--short", "HEAD"],
   ]) {
     test(`${args[0]} retries a silent exit and a spawn EPERM with backoff`, async () => {
       const silentRead = scripted("win32", [silent, ok("x\n")]);
@@ -359,5 +399,44 @@ describe("Git idempotent reads added for contention", () => {
     assert.equal(f.calls.length, 3);
     assert.equal(f.sleeps.length, 2);
     assert.ok(f.sleeps.reduce((a, b) => a + b, 0) <= 250);
+  });
+});
+
+describe("headBranch", () => {
+  test("names the branch, or null for a detached HEAD", async () => {
+    assert.equal(
+      await headBranch(scripted("linux", [ok("main\n")]).deps, CWD),
+      "main"
+    );
+    assert.equal(
+      await headBranch(
+        scripted("linux", [{ exit: 1, stdout: "", stderr: "" }]).deps,
+        CWD
+      ),
+      null
+    );
+  });
+
+  test("a silent exit retries, then faults instead of reading as detached", async () => {
+    const f = scripted("win32", [silent]);
+
+    const message = await fault(headBranch(f.deps, CWD));
+
+    assert.equal(f.calls.length, 3);
+    assert.match(message, /git symbolic-ref in \/work\/tree/u);
+  });
+
+  test("a symbolic-ref that would write or delete the ref never retries", async () => {
+    for (const args of [
+      ["symbolic-ref", "HEAD", "refs/heads/x"],
+      ["symbolic-ref", "-d", "HEAD"],
+      ["symbolic-ref", "--delete", "--quiet", "HEAD"],
+    ]) {
+      const f = scripted("win32", [silent]);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each case needs its own call count
+      await fault(gitRaw(f.deps, CWD, args));
+
+      assert.equal(f.calls.length, 1, args.join(" "));
+    }
   });
 });

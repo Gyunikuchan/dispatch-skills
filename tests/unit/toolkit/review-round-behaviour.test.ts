@@ -6,8 +6,18 @@ import { test } from "node:test";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  anything,
+  defined,
+  flag,
+  listOf,
+  narrow,
+  numeric,
+  readJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -16,16 +26,6 @@ import {
   report,
   taskPlan,
 } from "../../helpers/review-fixture.ts";
-import {
-  anything,
-  flag,
-  listOf,
-  narrow,
-  numeric,
-  readJson,
-  withFields,
-  text,
-} from "./helpers/json.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
@@ -358,7 +358,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
       );
 
       return {
-        outcome: { status: "ok", text, resume: null, sessionId: null },
+        outcome: { status: "ok", text, sessionId: null },
         invocations: [],
       };
     };
@@ -406,7 +406,6 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
             outcome: {
               status: "ok",
               text: CLEAN,
-              resume: null,
               sessionId: null,
             },
             invocations: [],
@@ -435,7 +434,7 @@ test("review rounds code review prompt uses intent and raw task markdown and ref
       }
 
       return {
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       };
     };
@@ -501,7 +500,7 @@ test("review voices receive prompts rotated by roster position", async () => {
       f.launches.push({ platform, request, mode });
 
       return {
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       };
     };
@@ -589,7 +588,7 @@ test("review rounds exclusive claim and late native replies stay isolated", asyn
       await held;
 
       return {
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       };
     };
@@ -801,7 +800,7 @@ test("review run summary lists first findings by severity", async () => {
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     f.deps.delegate = () =>
       Promise.resolve({
-        outcome: { status: "ok", text, resume: null, sessionId: null },
+        outcome: { status: "ok", text, sessionId: null },
         invocations: [],
       });
     const first = await f.call();
@@ -884,7 +883,7 @@ test("review run forwards round 2 on repository-rerun with empty settled", async
       f.launches.push({ platform, request, mode });
 
       return {
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       };
     };
@@ -908,7 +907,7 @@ test("review run forwards round 2 on repository-rerun with empty settled", async
         asOfSeq: 0,
       })
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -1043,7 +1042,6 @@ test("findings file: long review IDs and trailing notices retain both paths in t
           outcome: {
             status: "ok",
             text: report("§ Work", `Defect ${round}`, "MUST"),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -1199,7 +1197,6 @@ test("review round resumes a finalizing round after a deferred ruling but not af
           outcome: {
             status: "ok",
             text: report("§ Work", "Writes overlap", "MUST"),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -1279,7 +1276,6 @@ test("code review without a bound plan names no literal undefined plan path", as
         outcome: {
           status: "ok",
           text: report("src.ts:L1", "missing-red: SC1 has no failing test"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1355,7 +1351,7 @@ const designContextOf = async (pinned: boolean, bindDesign: boolean) => {
       f.launches.push({ platform, request, mode });
 
       return Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       });
     };

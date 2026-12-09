@@ -4,16 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 
+import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { defined } from "../../helpers/guards.ts";
 import {
+  defined,
   listOf,
   numeric,
   optional,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
@@ -67,6 +68,7 @@ const lint = async (name: string, source: string) => {
     const result = readJson(
       defined(output.path),
       withFields({
+        hash: text,
         errors: listOf(
           withFields({ code: text, message: text, line: optional(numeric) })
         ),
@@ -97,6 +99,8 @@ describe("lint severity", () => {
       const result = await lint(`valid-${index}.context.md`, source);
       assert.equal(result.exit, 0, result.output.summary);
       assert.deepEqual(result.result.errors, []);
+      // A formatter-only rewrite keeps the map hash, as for the governed artifacts.
+      assert.equal(result.result.hash, artifactHash("context", source));
     }
 
     const result = await lint(

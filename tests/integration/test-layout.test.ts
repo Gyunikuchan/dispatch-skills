@@ -1,18 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { TIERS } from "../../scripts/run-tests.ts";
 import { scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
-
-export const TIERS = [
-  "tests/unit/policy/",
-  "tests/unit/platforms/",
-  "tests/unit/lib/",
-  "tests/unit/toolkit/",
-  "tests/integration/",
-  "tests/tooling/",
-  "tests/e2e/",
-] as const;
 
 export const checkTestLayout = (files: FileTable) =>
   files

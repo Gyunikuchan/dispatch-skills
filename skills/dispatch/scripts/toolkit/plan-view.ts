@@ -1,14 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { sha256 } from "../lib/integrity.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import type { ParsedPlan } from "./domain/types.ts";
-import { foldLedger, latest } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { isKind } from "./records.ts";
+import type { Fold } from "./records.ts";
 
 type CheckEvidenceClass =
   | ParsedPlan["criteria"][number]["evidence"]
@@ -31,26 +32,70 @@ export const commandDigest = (check: {
     stableValue({ criterion: check.criterion, commands: check.commands })
   )}`;
 
-export const loadPlan = (session: string, manifest: Manifest) => {
-  const bind = latest(foldLedger(session), "bind");
+/** The plan path of the latest `bind` record; undefined when it names none. */
+export const boundPlanPath = (fold: Fold) => {
+  const plan = fold.records.findLast((row) => isKind(row, "bind"))?.data[
+    "plan"
+  ];
 
-  // oxlint-disable-next-line typescript/strict-boolean-expressions -- bound plan path is a string when present; falsy covers absent and empty identically.
-  if (!bind?.data["plan"]) {
-    throw new ToolError(4, "lint-errors", "No bound plan");
+  return typeof plan === "string" && plan !== "" ? plan : undefined;
+};
+
+const UNBOUND = "No bound plan";
+
+/** Refuses unless the latest `bind` record names a plan; reads no file. */
+export const requireBoundPlan = (fold: Fold) => {
+  if (boundPlanPath(fold) === undefined) {
+    throw new ToolError(4, "lint-errors", UNBOUND);
+  }
+};
+
+type BoundPlan =
+  | { state: "ok"; plan: ParsedPlan }
+  | { state: "unbound"; reason: string }
+  | { state: "unreadable"; path: string; error: unknown; reason: string }
+  | { state: "defects"; path: string; reason: string };
+
+/** Reads and parses the bound plan without throwing; `reason` words a failure for display, and callers may word their own. */
+export const boundPlan = (fold: Fold, repositoryRoot: string): BoundPlan => {
+  const relative = boundPlanPath(fold);
+
+  if (relative === undefined) {
+    return { state: "unbound", reason: UNBOUND };
   }
 
-  const planPath = path.resolve(
-    manifest.repositoryRoot,
-    textValue(bind.data["plan"])
-  );
+  let source: string;
 
-  const parsed = parsePlan(fs.readFileSync(planPath, "utf-8"));
+  try {
+    source = fs.readFileSync(path.resolve(repositoryRoot, relative), "utf-8");
+  } catch (error) {
+    const detail = errorMessage(error);
+    const reason = `Bound plan unreadable: ${detail}`;
 
-  if (!parsed.ok) {
-    throw new ToolError(4, "lint-errors", JSON.stringify(parsed.defects));
+    return { state: "unreadable", path: relative, error, reason };
   }
 
-  return parsed.plan;
+  const parsed = parsePlan(source);
+
+  return parsed.ok
+    ? { state: "ok", plan: parsed.plan }
+    : {
+        state: "defects",
+        path: relative,
+        reason: JSON.stringify(parsed.defects),
+      };
+};
+
+export const loadPlan = (fold: Fold, manifest: Manifest) => {
+  const read = boundPlan(fold, manifest.repositoryRoot);
+
+  if (read.state === "ok") {
+    return read.plan;
+  }
+
+  throw read.state === "unreadable"
+    ? read.error
+    : new ToolError(4, "lint-errors", read.reason);
 };
 
 const selection = (plan: ParsedPlan, id: string) => {

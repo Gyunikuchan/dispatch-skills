@@ -1,13 +1,13 @@
-import { isCriterionId } from "./criterion-id.ts";
 import { defined } from "./defined.ts";
-import { hasBehaviour, isFillerNote, lint } from "./document-lint.ts";
-import { PROSE_PLACEHOLDER } from "./plan-lint.ts";
-import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-parse.ts";
+import { hasBehaviour, isFillerNote } from "./document-lint.ts";
+import { CRITERION_ID_SOURCE, isCriterionId } from "./ids.ts";
+import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
+import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
+import { lint } from "./plan-schema.ts";
 import type {
   LintDefect,
   ParsedPlan,
   PlanChange,
-  PlanTask,
   PlanWarning,
 } from "./types.ts";
 
@@ -174,7 +174,7 @@ export const lintTasks = (
           changes.some(
             (change) =>
               change.action === "DELETE" &&
-              change.path.toLowerCase() === input.toLowerCase()
+              planPathKey(change.path) === planPathKey(input)
           )
         ) {
           out.push(
@@ -189,9 +189,7 @@ export const lintTasks = (
 
         // An input no task owns is a pre-existing file; a self-owned input needs no ordering.
         const producer = tasks.find((other) =>
-          other.paths.some(
-            (owned) => owned.toLowerCase() === input.toLowerCase()
-          )
+          other.paths.some((owned) => planPathKey(owned) === planPathKey(input))
         );
 
         if (
@@ -222,7 +220,7 @@ const lintUnjustifiedOverlaps = (
 ) => {
   for (const [index, task] of tasks.entries()) {
     for (const [entry, { path }] of task.overlaps.entries()) {
-      if (owned[index]?.has(path.toLowerCase()) !== true) {
+      if (owned[index]?.has(planPathKey(path)) !== true) {
         out.push(
           lint(
             "task-overlap",
@@ -287,14 +285,13 @@ const lintOverlaps = (
   ancestors: ReadonlyMap<string, ReadonlySet<string>>,
   out: LintDefect[]
 ) => {
-  // NOTE: case-insensitive filesystems make case variants one file.
   const owned = tasks.map(
     (task) =>
-      new Map(task.paths.map((path) => [path.toLowerCase(), path] as const))
+      new Map(task.paths.map((path) => [planPathKey(path), path] as const))
   );
 
   const justified = tasks.map(
-    (task) => new Set(task.overlaps.map(({ path }) => path.toLowerCase()))
+    (task) => new Set(task.overlaps.map(({ path }) => planPathKey(path)))
   );
 
   lintUnjustifiedOverlaps(tasks, owned, out);
@@ -388,7 +385,7 @@ const lintTaskCriteria = (
           lint(
             "task-criteria",
             line,
-            `Task ${task.id} names invalid criterion ${label}; use SC[1-9][0-9]*.`
+            `Task ${task.id} names invalid criterion ${label}; use ${CRITERION_ID_SOURCE}.`
           )
         );
         continue;
@@ -443,7 +440,8 @@ const lintTaskCriteria = (
       }
 
       const foreign = criterion.changes.filter(
-        (path) => !task.paths.includes(path)
+        (path) =>
+          !task.paths.some((owned) => planPathKey(owned) === planPathKey(path))
       );
 
       if (foreign.length) {
@@ -485,80 +483,6 @@ const lintTaskCriteria = (
       );
     }
   }
-};
-
-// SECTION: Derived task views
-
-/** One row per task in Task Map order; Overlap names each written path that other tasks also write. */
-export const taskMapRows = (plan: Pick<ParsedPlan, "tasks">) =>
-  plan.tasks.map((task) => ({
-    id: task.id,
-    outcome: task.summary ? `${task.title} — ${task.summary}` : task.title,
-    prerequisites: task.prerequisites,
-    criteria: task.criteria,
-    paths: task.paths,
-    // NOTE: case-insensitive filesystems make case variants one file, as in the overlap lint.
-    overlap: task.paths.flatMap((path) => {
-      const tasks = plan.tasks
-        .filter(
-          (other) =>
-            other !== task &&
-            other.paths.some(
-              (owned) => owned.toLowerCase() === path.toLowerCase()
-            )
-        )
-        .map((other) => other.id);
-
-      return tasks.length ? [{ path, tasks }] : [];
-    }),
-  }));
-
-/** One human line per task in plan order: `T2 — title (after T1)` or `(start)`. */
-export const taskExecutionSummary = (tasks: readonly PlanTask[]) =>
-  tasks.map(
-    (task) =>
-      `${task.id} — ${task.title} (${task.prerequisites.length ? `after ${task.prerequisites.join(", ")}` : "start"})`
-  );
-
-const graphTask = (item: PlanTask) => ({ ...item, constraints: [] });
-
-/** The focused selection a task writer receives; the full plan stays read-only context. */
-export const selectTaskBrief = (plan: ParsedPlan, id: string) => {
-  const task = plan.tasks.find((item) => item.id === id);
-
-  if (!task) {
-    return null;
-  }
-
-  // An overlapped path has one change entry per owning task; prefer the entry under this task's own heading.
-  const next = Math.min(
-    ...plan.tasks.map((item) => item.line).filter((line) => line > task.line)
-  );
-
-  const inTask = (change: PlanChange) =>
-    change.line > task.line && change.line < next;
-
-  return {
-    task,
-    changes: plan.changes.filter(
-      (change) =>
-        task.paths.includes(change.path) &&
-        (inTask(change) ||
-          !plan.changes.some(
-            (other) => other.path === change.path && inTask(other)
-          ))
-    ),
-    criteria: plan.criteria.filter((criterion) =>
-      task.criteria.includes(criterion.id)
-    ),
-    prerequisites: plan.tasks
-      .filter((item) => task.prerequisites.includes(item.id))
-      .map(graphTask),
-    dependents: plan.tasks
-      .filter((item) => item.prerequisites.includes(task.id))
-      .map(graphTask),
-    summary: taskExecutionSummary(plan.tasks),
-  };
 };
 
 const normalizeScopePath = (value: string) =>

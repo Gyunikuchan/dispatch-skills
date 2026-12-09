@@ -5,15 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { safePathId } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { coverageState } from "../../../skills/dispatch/scripts/toolkit/coverage.ts";
 import {
   admission,
   renderBudget,
 } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { memoryNodeFs } from "../../helpers/memory-node-fs.ts";
-import { narrow, withFields, text } from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { memoryFs } from "../../helpers/memory-fs.ts";
 
 // SECTION: In-memory review tree
 
@@ -59,7 +59,7 @@ const tree = () => {
     `coverage-${crypto.randomUUID()}`
   );
 
-  const cleanup = memoryNodeFs(root);
+  const cleanup = memoryFs(root);
 
   const session = path.join(
     root,
@@ -67,6 +67,14 @@ const tree = () => {
   );
 
   fs.mkdirSync(session, { recursive: true });
+  // The manifest roots the bound spec path when a test binds one.
+  writeJson(path.join(session, "manifest.json"), {
+    schemaVersion: 1,
+    folderName: path.basename(session),
+    sessionId: "test",
+    safeSessionId: safePathId("test"),
+    repositoryRoot: root,
+  });
 
   // oxlint-disable-next-line eslint/complexity -- put helper branches over every coverage input shape; splitting would scatter the fixture
   const put = (input: Put) => {
@@ -189,7 +197,11 @@ const tree = () => {
   return { session, put, write: writeJson, cleanup };
 };
 
-const user = (seq: number, summary: string, extra: JsonObject = {}) => ({
+const user = (
+  seq: number,
+  summary: string,
+  extra: JsonObject = {}
+): LedgerRecord => ({
   seq,
   key: `coverage:${REVIEW}:${seq}`,
   at: "t",
@@ -199,6 +211,26 @@ const user = (seq: number, summary: string, extra: JsonObject = {}) => ({
   data: { id: `coverage:${REVIEW}:${seq}`, state: "resolved", summary },
   ...extra,
 });
+
+// A bound spec and an integration opened on `base`: only rounds of that spec and base apply.
+const bound: LedgerRecord[] = [
+  {
+    seq: 1,
+    key: "bind",
+    at: "t",
+    kind: "bind",
+    by: "orchestrator",
+    data: { spec: SPEC.path },
+  },
+  {
+    seq: 2,
+    key: "integrate:opened",
+    at: "t",
+    kind: "integrate",
+    by: "tool",
+    data: { phase: "opened", base: "base" },
+  },
+];
 
 const fold = (...records: LedgerRecord[]) => ({
   records,
@@ -368,13 +400,13 @@ test("slot stays open until whole-target completion; a round in flight is incomp
     });
     t.put({ n: 3, roster: [C], failed: [C], base: "other" });
 
-    const scoped = coverageState(
-      t.session,
-      fold(),
-      REVIEW,
-      (metadata) =>
-        narrow(metadata.target, withFields({ base: text })).base === "base"
-    );
+    assert.deepEqual(coverageState(t.session, fold(), REVIEW).targets, [
+      A,
+      B,
+      C,
+    ]);
+
+    const scoped = coverageState(t.session, fold(...bound), REVIEW);
 
     assert.deepEqual(
       [scoped.targets, scoped.open, scoped.incomplete],
@@ -957,7 +989,9 @@ test("coverage admission grants, reuses grants and reports state problems", () =
 
             t.write(path.join(dir, "round.json"), {
               round: 1,
+              generation: 1,
               cap: 1,
+              roster: [],
               startSeq: 0,
             });
             t.write(path.join(dir, "gen-1/attempts.json"), [

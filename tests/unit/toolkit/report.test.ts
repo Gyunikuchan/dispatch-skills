@@ -7,20 +7,19 @@ import type { TestContext } from "node:test";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { reviewFixIdentity } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
-import { defined } from "../../helpers/guards.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { reviewFixTrailers } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   anything,
+  defined,
   flag,
   jsonObject,
   listOf,
@@ -29,10 +28,11 @@ import {
   optional,
   parseJson,
   readJson,
-  withFields,
   text as jsonText,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { fakeGit } from "./helpers/fake-git.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const gitOutput = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
@@ -101,7 +101,7 @@ const fixture = async (count = 4, source = planSource(count)) => {
   f.deps.skillRoot = skillRoot;
   f.artifact("brief.spec.md", "# Brief\n");
   f.artifact("report.plan.md", source);
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -165,7 +165,7 @@ const completeFixture = async (
   };
 
   f.deps.run = fakeGit(state);
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -181,11 +181,11 @@ const completeFixture = async (
     },
     f.deps
   );
-  const plan = loadPlan(f.session, readManifest(f.session));
+  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
   for (const check of checks(plan)) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "waiver",
@@ -197,7 +197,7 @@ const completeFixture = async (
     );
   }
 
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -274,7 +274,7 @@ test("report deferral renders only the latest ceiling deferrals as follow-ups", 
         ["ceiling:plan-report.plan:3", "final", "close: proceed with fixes"],
       ]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await appendRecord(
+        await appendRecords(
           f.session,
           {
             kind: "escalation",
@@ -313,7 +313,7 @@ test("report deferral renders only the latest ceiling deferrals as follow-ups", 
 
     try {
       const id = "review-readiness";
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "escalation",
@@ -352,7 +352,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
       after: string,
       rationale: string
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "edit",
@@ -395,7 +395,7 @@ test("report edit scope: reports the bound plan and spec edits when plans share 
     );
 
     f.artifact("next.plan.md", editedPlan);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -466,7 +466,7 @@ test("report render keeps tool evidence for review criteria in the missing secti
     };
 
     f.deps.run = fakeGit(state);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -483,9 +483,11 @@ test("report render keeps tool evidence for review criteria in the missing secti
       f.deps
     );
 
-    for (const check of checks(loadPlan(f.session, readManifest(f.session)))) {
+    for (const check of checks(
+      loadPlan(foldLedger(f.session), readManifest(f.session))
+    )) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -689,6 +691,8 @@ const failJsonRename = (t: TestContext, session: string) => {
 
     rename(from, to);
   }) as typeof fs.renameSync);
+  // NOTE: Windows retries EACCES renames with real ~5 s of waits; skip the waits, keep the retries.
+  t.mock.method(Atomics, "wait", () => "timed-out");
 };
 
 // The warning lives in the result file that the output names, not in the summary line.
@@ -915,10 +919,10 @@ test("a landed delivery renders its caller commit from source with its retained 
     await completeFixture(f);
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-    const { appendRecord } =
+    const { appendRecords } =
       await import("../../../skills/dispatch/scripts/toolkit/ledger.ts");
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -932,7 +936,7 @@ test("a landed delivery renders its caller commit from source with its retained 
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -1007,7 +1011,7 @@ test("review fix status: no current verification leaves the fix not verified", a
       from: "c".repeat(40),
     };
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -1105,7 +1109,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         "",
       ].join("\n")
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -1119,7 +1123,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "focus",
@@ -1159,7 +1163,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       ],
       failed: [],
     });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -1173,7 +1177,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -1263,7 +1267,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         ],
       }),
     });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -1279,7 +1283,7 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -1289,9 +1293,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       f.deps
     );
 
-    for (const check of checks(loadPlan(f.session, readManifest(f.session)))) {
+    for (const check of checks(
+      loadPlan(foldLedger(f.session), readManifest(f.session))
+    )) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -1311,14 +1317,11 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       );
     }
 
-    const metadata = reviewFixIdentity(reviewFix);
-
     const message = [
       `fix(dispatch): ${reason}`,
       "",
       `Dispatch-Fix: ${readManifest(f.session).safeSessionId}`,
-      `Dispatch-Review-Fix: ${metadata.digest}`,
-      `Dispatch-Review-Fix-Data: ${metadata.data}`,
+      reviewFixTrailers(reviewFix),
       "",
     ].join("\n");
 
@@ -1596,7 +1599,7 @@ for (const roundKind of [
         from: "c".repeat(40),
       };
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1607,10 +1610,10 @@ for (const roundKind of [
       );
 
       for (const check of checks(
-        loadPlan(f.session, readManifest(f.session))
+        loadPlan(foldLedger(f.session), readManifest(f.session))
       )) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await appendRecord(
+        await appendRecords(
           f.session,
           {
             kind: "evidence",
@@ -1648,6 +1651,7 @@ for (const roundKind of [
           roundKind === "confirmation-only"
             ? "Re-review round 2 (confirmation-only)"
             : "Re-review round 2 (full)",
+        ...(roundKind === "confirmation-only" && { confirmationOnly: true }),
         roster,
       });
 
@@ -1724,7 +1728,7 @@ test("walkthrough reports coverage unreadable state and open slots beside review
       from: "c".repeat(40),
     };
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -1806,7 +1810,7 @@ test("report render shows runtime proof", async () => {
     await completeFixture(f);
 
     const add = async (data: JsonObject) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind: "integrate", by: "orchestrator", data },
         f.deps
@@ -1943,7 +1947,7 @@ test("report render reads integration proof past an other-target record", async 
     await completeFixture(f);
 
     const add = async (data: JsonObject) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind: "integrate", by: "orchestrator", data },
         f.deps
@@ -2034,12 +2038,12 @@ test("report carries cleanup evidence trees into the walkthrough view", async ()
     const cleanupCommit = "f".repeat(40);
 
     const check = defined(
-      checks(loadPlan(f.session, readManifest(f.session))).find(
+      checks(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
         (row) => row.criterion === "SC1"
       )
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "evidence",
@@ -2058,7 +2062,7 @@ test("report carries cleanup evidence trees into the walkthrough view", async ()
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2119,7 +2123,7 @@ test("reportFacts reports missing after a later failure on the same tree", async
     };
 
     f.deps.run = fakeGit(state);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2135,14 +2139,18 @@ test("reportFacts reports missing after a later failure on the same tree", async
       },
       f.deps
     );
-    const planChecks = checks(loadPlan(f.session, readManifest(f.session)));
+
+    const planChecks = checks(
+      loadPlan(foldLedger(f.session), readManifest(f.session))
+    );
+
     const sc1 = defined(planChecks.find((row) => row.criterion === "SC1"));
 
     const contract = defined(
       planChecks.find((row) => row.criterion === "contract")
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "evidence",
@@ -2161,7 +2169,7 @@ test("reportFacts reports missing after a later failure on the same tree", async
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "evidence",
@@ -2188,7 +2196,7 @@ test("reportFacts reports missing after a later failure on the same tree", async
       /SC verified 2, manual 0, waived 0, missing 0/u
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "evidence",
@@ -2323,7 +2331,7 @@ const addVerification = async (
     putSession(f, `verification/${cycle}/claims.json`, document);
   }
 
-  return await appendRecord(
+  return await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -2347,7 +2355,7 @@ const addVerification = async (
 };
 
 const addNoOp = async (f: Fixture, cycle: number, data: JsonObject = {}) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -2381,7 +2389,7 @@ const addRuling = async (
   value: string,
   rationale = "checked against the evidence"
 ) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "ruling",
@@ -2535,7 +2543,7 @@ test("report render proof section keeps the report link and fix lines and groups
       { rows: [observedRow("A1", "REQ-1")] },
       { outcome: "proved", artifacts: ["verification/2/a.json"] }
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2701,7 +2709,7 @@ test("report render proof warnings judge concern rulings per output and join con
 
 // SECTION: late fixes
 const addFix = async (f: Fixture, commit: string, reason: string) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -2794,7 +2802,7 @@ test("report render proof names an open re-check until a ruling on every late fi
   await withProof(async (f) => {
     await addVerification(f, 1, { rows: [inspectedRow("A1", "REQ-1")] });
     await addFix(f, lateCommit("repair"), "repair");
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -2908,7 +2916,7 @@ const addBrief = async (
     return `.state/briefs/verifier-${briefCount}.md`;
   });
 
-  return await appendRecord(
+  return await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -2992,7 +3000,7 @@ test("cycle metrics: report render names a no-op cycle, a claims file without a 
     await addVerification(f, 2, { rows: [inspectedRow("A1", "REQ-1")] });
     atSecond(f, 30);
     await addVerification(f, 3, undefined, { open: ["3:V1"] });
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -3088,7 +3096,7 @@ const unboundFixture = async (bind?: JsonObject) => {
       }
     }
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       { kind: "bind", by: "tool", key: "bind:unbound", data: bind },
       f.deps

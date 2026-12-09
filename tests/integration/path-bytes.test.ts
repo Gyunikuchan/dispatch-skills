@@ -5,12 +5,15 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { BRIEF_GOLDEN_INPUTS as FIXTURE } from "../../scripts/fixtures/brief-golden-inputs.ts";
+import { REVIEW_PROMPT_INPUTS } from "../../scripts/fixtures/review-prompt-inputs.ts";
 import {
   BASELINE,
   CALL_SEQUENCES,
   MANIFEST,
   PACK_CEILINGS,
-  PACK_FIXTURE,
+  PACK_LABELS,
+  PATH_NAMES,
   SKILL_LINKS,
   USAGE,
   checkGrowth,
@@ -21,12 +24,8 @@ import {
   main,
   measure,
   normalizeSkillLink,
-  portableText,
   renderPackRows,
   report,
-  helpHeading,
-  sectionOf,
-  slug,
   stepReadTarget,
   validatePathLinks,
 } from "../../scripts/path-bytes.ts";
@@ -37,8 +36,16 @@ import type {
   PathName,
   ReportOptions,
 } from "../../scripts/path-bytes.ts";
+import {
+  headingSlug as slug,
+  helpSection,
+  sectionOf,
+} from "../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { KINDS } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../helpers/guards.ts";
+
+const helpHeading = (text: string, heading: string) =>
+  helpSection(text.split(/\r?\n/u), heading)?.heading ?? null;
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const skillDir = path.join(root, "skills/dispatch");
@@ -173,8 +180,6 @@ const toolkitHeadings = () => {
 
   return map;
 };
-
-const GUIDES = ["design", "plan", "implement", "review", "verify"] as const;
 
 // SECTION: Manifest completeness and classes
 
@@ -319,7 +324,7 @@ test("path link classes follow the step text and the stated conditions", () => {
   assert.doesNotMatch(defined(first).clause, suffix);
   assert.match(defined(second).clause, suffix);
 
-  for (const name of GUIDES) {
+  for (const name of PATH_NAMES) {
     const { links } = MANIFEST[name];
     const occurrences = guideOccurrences(name);
 
@@ -418,7 +423,6 @@ test("declared one-hop reads count behind their linking section", () => {
   const base: PathManifest = {
     guide: "references/verbs/p.md",
     links,
-    calls: [],
   };
 
   const withHops: PathManifest = {
@@ -435,8 +439,7 @@ test("declared one-hop reads count behind their linking section", () => {
     },
   };
 
-  const figures = (manifest: PathManifest) =>
-    measure(read, "after", { p: manifest }).p;
+  const figures = (manifest: PathManifest) => measure(read, { p: manifest }).p;
 
   const plain = figures(base);
   const hopped = figures(withHops);
@@ -452,18 +455,18 @@ test("declared one-hop reads count behind their linking section", () => {
   ];
 
   for (const name of ["design", "plan"] as const) {
-    const { guide, links: guideLinks, calls, oneHop } = MANIFEST[name];
+    const { guide, links: guideLinks, oneHop } = MANIFEST[name];
     assert.deepEqual(Object.keys(oneHop?.[LIFECYCLE] ?? {}), lifecycleHops);
 
     for (const entry of Object.values(oneHop?.[LIFECYCLE] ?? {})) {
       assert.equal(entry.class, "unconditional", name);
     }
 
-    const without = measure(readFile, "after", {
-      p: { guide, links: guideLinks, calls },
+    const without = measure(readFile, {
+      p: { guide, links: guideLinks },
     }).p;
 
-    const withReal = measure(readFile, "after", { p: MANIFEST[name] }).p;
+    const withReal = measure(readFile, { p: MANIFEST[name] }).p;
 
     const revision = sectionOf(
       readFile("references/spec-stage.md"),
@@ -574,26 +577,26 @@ test("review bar sections are conditional by kind", () => {
     textBytes(defined(sectionOf(readFile(bar), anchor)));
 
   const gap =
-    measure(readFile, "after", { r: unconditionalAll }).r.workload -
-    measure(readFile, "after", { r: MANIFEST.review }).r.workload;
+    measure(readFile, { r: unconditionalAll }).r.workload -
+    measure(readFile, { r: MANIFEST.review }).r.workload;
 
   assert.equal(gap, bytesOf("spec") + bytesOf("plan") + bytesOf("design"));
 });
 
-test("path call sequences cover every toolkit anchor of their guides", () => {
-  for (const name of GUIDES) {
-    const { links, calls } = MANIFEST[name];
-    const headings = toolkitHeadings();
+test("every toolkit anchor of a guide is a tool action, a ledger record or a conditional session command", () => {
+  const headings = toolkitHeadings();
 
-    for (const [target, entry] of Object.entries(links)) {
+  for (const name of PATH_NAMES) {
+    for (const [target, entry] of Object.entries(MANIFEST[name].links)) {
       const anchor = /^references\/toolkit\.md#(?<g1>.+)$/u.exec(target)?.[1];
 
-      if (anchor === undefined || anchor === null || anchor === "") {
+      if (anchor === undefined || anchor === "") {
         continue;
       }
 
       const heading = headings.get(anchor);
       assert.ok(heading, `${name}: ${target} resolves to a toolkit heading`);
+      assert.equal(heading.level, 3, `${name}: ${target} names one call`);
 
       // NOTE: session commands run at session entry, outside the call sequence.
       if (heading.group === "Session commands") {
@@ -605,61 +608,12 @@ test("path call sequences cover every toolkit anchor of their guides", () => {
         continue;
       }
 
-      const call =
-        heading.group === "Ledger records"
-          ? calls.find(
-              (item) =>
-                item.action === "ledger append" && item.kind === heading.title
-            )
-          : calls.find(
-              (item) =>
-                item.action === heading.title &&
-                (heading.title === "ledger append" || item.kind === undefined)
-            );
-
-      assert.ok(call, `${name}: ${target} is in the call sequence`);
-
-      if (entry.class === "conditional") {
-        assert.equal(
-          call.count,
-          0,
-          `${name}: ${target} is conditional, so it counts 0`
-        );
-      } else {
-        assert.ok(
-          call.count > 0,
-          `${name}: ${target} is unconditional, so it counts at least 1`
-        );
-      }
-    }
-  }
-});
-
-test("path ledger calls name a record kind and other calls name a tool action", () => {
-  for (const name of GUIDES) {
-    const headings = toolkitHeadings();
-
-    for (const call of MANIFEST[name].calls) {
-      if (call.action === "ledger append") {
-        assert.ok(
-          // SAFETY: test fixture pins the concrete shape asserted below.
-          // eslint-disable-next-line typescript/strict-boolean-expressions -- fixture value is validated by the assertion.
-          call.kind && (KINDS as readonly string[]).includes(call.kind),
-          `${name}: ledger append names a record kind: ${call.kind}`
-        );
-        assert.equal(headings.get(slug(call.kind))?.group, "Ledger records");
-      } else {
-        assert.equal(
-          call.kind,
-          undefined,
-          `${name}: ${call.action} takes no record kind`
-        );
-        assert.equal(
-          headings.get(slug(call.action))?.group,
-          "Tool actions",
-          `${name}: ${call.action} is a tool action`
-        );
-      }
+      assert.ok(
+        heading.group === "Tool actions" ||
+          (heading.group === "Ledger records" &&
+            KINDS.some((kind) => kind === heading.title)),
+        `${name}: ${target} is a call-table action or record kind`
+      );
     }
   }
 });
@@ -672,7 +626,7 @@ const file = (...sections: [string, number][]) =>
 const sectionSize = (title: string, size: number) =>
   `### ${title}`.length + 1 + size;
 
-test("measure counts each section per call before, once per run in preload, and reads no toolkit section after", () => {
+test("measure counts each read once and reads no toolkit section", () => {
   const files = new Map(
     Object.entries({
       "SKILL.md": "S".repeat(100),
@@ -699,52 +653,15 @@ test("measure counts each section per call before, once per run in preload, and 
         "references/toolkit.md#do-it": { class: "unconditional" },
         "references/toolkit.md": { class: "owner" },
       },
-      calls: [
-        { action: "do it", count: 3 },
-        { action: "ledger append", kind: "k", count: 2 },
-        { action: "unused", count: 0 },
-      ],
     },
   };
 
   const reads = 100 + 200 + 300 + sectionSize("plan", 50);
 
-  const doIt = sectionSize("do it", 20);
-  const append = sectionSize("ledger append", 30);
-  const kind = sectionSize("k", 40);
-  const table = sectionSize("call table", 10);
-
   const read = (rel: string) =>
     files.get(rel) ?? assert.fail(`unexpected read ${rel}`);
 
-  files.set(
-    "references/toolkit.md",
-    read("references/toolkit.md").replace(
-      `### do it\n${"x".repeat(20)}`,
-      `### do it\n<!-- GENERATED: action:do-it -->${"x".repeat(20)}<!-- END GENERATED: action:do-it -->`
-    )
-  );
-  const before = measure(read, "before", manifest).p;
-  assert.equal(before.distinct, reads + doIt + append + kind);
-  assert.equal(before.workload, reads + 3 * doIt + 2 * append + 2 * kind);
-  assert.equal(
-    before.editableDistinct,
-    before.distinct - sectionSize("plan", 50)
-  );
-  assert.equal(
-    before.editableWorkload,
-    before.workload - sectionSize("plan", 50)
-  );
-
-  const preload = measure(read, "preload", manifest).p;
-  assert.equal(preload.distinct, reads + table + doIt + append + kind);
-  assert.equal(preload.workload, preload.distinct);
-  assert.equal(
-    preload.editableWorkload,
-    preload.workload - sectionSize("plan", 50)
-  );
-
-  const after = measure(read, "after", manifest).p;
+  const after = measure(read, manifest).p;
   // The call table is no mandatory read: `SKILL.md` carries the action index.
   assert.equal(after.distinct, reads);
   assert.equal(after.workload, after.distinct);
@@ -766,7 +683,6 @@ test("measure counts a section once when its whole file is already read", () => 
   const manifest = {
     p: {
       guide: "references/verbs/p.md",
-      calls: [],
       links: {
         "references/a.md": { class: "unconditional" },
         "references/a.md#one": { class: "unconditional" },
@@ -775,7 +691,7 @@ test("measure counts a section once when its whole file is already read", () => 
     },
   } satisfies Record<"p", PathManifest>;
 
-  const figures = measure(read, "before", manifest).p;
+  const figures = measure(read, manifest).p;
   assert.equal(
     figures.distinct,
     1 + 1 + Buffer.byteLength(file(["one", 5], ["two", 7]))
@@ -816,10 +732,10 @@ test("growth above the baseline fails and a smaller figure passes", () => {
 });
 
 test("the report prints distinct, workload and editable bytes with reductions for both paths", () => {
-  const result = measure(readFile, "after");
+  const result = measure(readFile);
   const renderedReport = formatReport(result);
 
-  for (const name of GUIDES) {
+  for (const name of PATH_NAMES) {
     const figures = result[name];
 
     for (const [label, key] of [
@@ -880,12 +796,10 @@ test("the report prints distinct, workload and editable bytes with reductions fo
       "plan workload: 150 bytes (baseline 200, 25.0%)",
       "plan editable distinct: 40 bytes (baseline 50, 20.0%)",
       "plan editable workload: 90 bytes (baseline 100, 10.0%)",
-      "plan workload 25% target: met (reported only)",
       "implement distinct: 110 bytes (baseline 100, -10.0%)",
       "implement workload: 151 bytes (baseline 200, 24.5%)",
       "implement editable distinct: 50 bytes (baseline 50, 0.0%)",
       "implement editable workload: 100 bytes (baseline 100, 0.0%)",
-      "implement workload 25% target: not met (reported only)",
       "",
     ].join("\n")
   );
@@ -901,19 +815,18 @@ test("SKILL_LINKS flags count only normal-path reads", () => {
   }));
 
   const fakeManifest = Object.fromEntries(
-    GUIDES.map((name) => [
+    PATH_NAMES.map((name) => [
       name,
       {
         guide: `fake/${name}`,
         links: {},
-        calls: [],
       },
     ])
   );
 
   try {
     for (const [, cells] of entries) {
-      for (const name of GUIDES) {
+      for (const name of PATH_NAMES) {
         cells[name] = false;
       }
     }
@@ -946,11 +859,11 @@ test("SKILL_LINKS flags count only normal-path reads", () => {
           : body
       );
 
-      const empty = measure(read, "after", fakeManifest);
+      const empty = measure(read, fakeManifest);
       Object.assign(cells, flags);
-      const actual = measure(read, "after", fakeManifest);
+      const actual = measure(read, fakeManifest);
 
-      for (const name of GUIDES) {
+      for (const name of PATH_NAMES) {
         const before = empty[name];
         const after = actual[name];
         assert.ok(before && after);
@@ -961,7 +874,7 @@ test("SKILL_LINKS flags count only normal-path reads", () => {
         );
       }
 
-      for (const name of GUIDES) {
+      for (const name of PATH_NAMES) {
         cells[name] = false;
       }
     }
@@ -981,26 +894,23 @@ test("a read that SKILL.md mandates counts once on each path that makes it", () 
     return name === rel ? text.replace(marker, marker + pad) : text;
   };
 
-  const base = measure(readFile, "after");
+  const base = measure(readFile);
 
   const native = measure(
-    grow("references/toolkit.md", "## Native-slot replies\n"),
-    "after"
+    grow("references/toolkit.md", "## Native-slot replies\n")
   );
 
   assert.equal(native.plan.workload - base.plan.workload, 10);
   assert.equal(native.implement.workload - base.implement.workload, 10);
   const onDiskMarker = "<!-- GENERATED: direct-read -->\n";
 
-  const direct = measure(
-    (rel) =>
-      rel === "references/toolkit.md"
-        ? readFile(rel).replace(
-            "## Native-slot replies\n",
-            `## Native-slot replies\n${onDiskMarker}`
-          )
-        : readFile(rel),
-    "after"
+  const direct = measure((rel) =>
+    rel === "references/toolkit.md"
+      ? readFile(rel).replace(
+          "## Native-slot replies\n",
+          `## Native-slot replies\n${onDiskMarker}`
+        )
+      : readFile(rel)
   );
 
   assert.equal(
@@ -1008,34 +918,27 @@ test("a read that SKILL.md mandates counts once on each path that makes it", () 
     Buffer.byteLength(onDiskMarker)
   );
 
-  const cleanup = measure(
-    grow("references/worktree-cleanup.md", "# "),
-    "after"
-  );
+  const cleanup = measure(grow("references/worktree-cleanup.md", "# "));
 
   assert.equal(cleanup.plan.workload - base.plan.workload, 0);
   assert.equal(cleanup.implement.workload - base.implement.workload, 10);
 
   const gate = measure(
-    grow("references/decision-frame.md", "## User Gate Boundaries\n"),
-    "after"
+    grow("references/decision-frame.md", "## User Gate Boundaries\n")
   );
 
   // Design and plan read the whole file as a one-hop read; implement reads only the gate section.
   assert.equal(gate.plan.workload - base.plan.workload, 10);
   assert.equal(gate.design.workload - base.design.workload, 10);
   assert.equal(gate.implement.workload - base.implement.workload, 10);
-  const outside = measure(grow("references/decision-frame.md", "# "), "after");
+  const outside = measure(grow("references/decision-frame.md", "# "));
   assert.equal(outside.implement.workload - base.implement.workload, 0);
   assert.equal(outside.plan.workload - base.plan.workload, 10);
 
   // Run level is a SKILL.md read on every path; verify also reads all of spec-stage.md, yet the section counts once.
-  const level = measure(
-    grow("references/spec-stage.md", "## Run level\n"),
-    "after"
-  );
+  const level = measure(grow("references/spec-stage.md", "## Run level\n"));
 
-  for (const name of GUIDES) {
+  for (const name of PATH_NAMES) {
     assert.equal(level[name].workload - base[name].workload, 10, name);
   }
 });
@@ -1166,37 +1069,6 @@ test("path bytes measures a commit through git show", () => {
 
 // SECTION: Report (actor packs, fixture identity and static call sequences)
 
-const FIXED_DIFF = `${[
-  "--- a/fixture.plan.md",
-  "+++ b/fixture.plan.md",
-  "@@ -1 +1,2 @@",
-  " # Fixture",
-  "+Writes are serialized.",
-].join("\n")}\n`;
-
-// Spawn-free Git port with the answers the packs need: the repository listing, the round diff, and the test-cleanup pack's HEAD and changed code path.
-const fixedGit: NonNullable<ReportOptions["run"]> = async (argv) => {
-  await Promise.resolve();
-
-  if (argv[1] === "ls-files") {
-    return { exit: 0, stdout: "", stderr: "" };
-  }
-
-  if (argv[1] === "rev-parse") {
-    return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
-  }
-
-  if (argv[1] === "diff" && argv.includes("--name-only")) {
-    return { exit: 0, stdout: "src/fixture.ts\0", stderr: "" };
-  }
-
-  if (argv[1] === "diff") {
-    return { exit: 1, stdout: FIXED_DIFF, stderr: "" };
-  }
-
-  throw new Error(`Unexpected Git argv ${argv.join(" ")}`);
-};
-
 const failingGit: NonNullable<ReportOptions["run"]> = async () => {
   await Promise.resolve();
 
@@ -1260,21 +1132,7 @@ const printedRows = (stdout: string) =>
     portable: Number(match.groups?.["portable"]),
   }));
 
-const PACK_LABELS = [
-  "host brief",
-  "writer brief (no RED capture)",
-  "increment orchestrator brief",
-  "explorer brief (pre-spec map)",
-  "explorer brief (scope map)",
-  "explorer brief (research)",
-  "test-cleanup brief",
-  "verifier brief",
-  "fix-review-lite brief",
-  "review prompt (code)",
-  "review prompt (plan)",
-  "review prompt (design)",
-  "delegate prompt",
-];
+const PACK_ROW_LABELS = [...PACK_LABELS.values()];
 
 const rowFor = (rows: PackRow[], label: string) =>
   defined(rows.find((row) => row.label === label));
@@ -1298,10 +1156,9 @@ const successfulRun = async () =>
     const exit = await cli(["--report"], {
       ...options,
       fixtureParent: parent,
-      run: fixedGit,
     });
 
-    const rows = await renderPackRows({ fixtureParent: parent, run: fixedGit });
+    const rows = await renderPackRows({ fixtureParent: parent });
 
     return {
       exit,
@@ -1318,34 +1175,39 @@ test("report renders every actor pack through its renderer", async () => {
 
   assert.deepEqual(
     rows.map((row) => row.label),
-    PACK_LABELS
+    PACK_ROW_LABELS
   );
 
   const markers: [string, string[]][] = [
     ["host brief", ["# Host brief", "## Launch", "## Claude Code"]],
-    ["writer brief (no RED capture)", ["# Writer task T1"]],
+    ["writer brief", ["# Writer task T1"]],
     ["increment orchestrator brief", ["# Increment orchestrator brief"]],
     [
       "explorer brief (pre-spec map)",
-      ["# Explorer brief", PACK_FIXTURE.explorer.mapFile],
+      ["# Explorer brief", FIXTURE.explorer.preSpecMapFile],
     ],
     [
       "explorer brief (scope map)",
-      [
-        "# Explorer brief",
-        PACK_FIXTURE.explorer.scopeMapFile,
-        "For a scope round",
-      ],
+      ["# Explorer brief", FIXTURE.explorer.mapFile, "For a scope round"],
     ],
     ["explorer brief (research)", ["# Explorer brief"]],
     ["test-cleanup brief", ["# Test cleanup brief"]],
     ["verifier brief", ["# Runtime verification brief"]],
     ["fix-review-lite brief", ["# Fix-review-lite brief"]],
-    ["review prompt (code)", [PACK_FIXTURE.review.taskSummary]],
-    ["review prompt (plan)", [PACK_FIXTURE.planFile]],
-    ["review prompt (design)", [PACK_FIXTURE.designFile]],
-    ["delegate prompt", ["# Delegate", PACK_FIXTURE.delegate.question]],
+    [
+      "review prompt (code)",
+      [defined(REVIEW_PROMPT_INPUTS.code["Task Summary"])],
+    ],
+    ["review prompt (plan)", [FIXTURE.planFile]],
+    ["review prompt (design)", [FIXTURE.designFile]],
+    ["delegate prompt", ["# Delegate", FIXTURE.delegate.question]],
   ];
+
+  assert.deepEqual(
+    markers.map(([label]) => label).toSorted(),
+    PACK_ROW_LABELS.toSorted(),
+    "every pack row has markers"
+  );
 
   for (const [label, wanted] of markers) {
     const row = rowFor(rows, label);
@@ -1360,7 +1222,7 @@ test("report renders every actor pack through its renderer", async () => {
 
   assert.ok(
     !rowFor(rows, "explorer brief (research)").text.includes(
-      PACK_FIXTURE.explorer.mapFile
+      FIXTURE.explorer.preSpecMapFile
     )
   );
 
@@ -1398,7 +1260,7 @@ test("report prints the fixture identity, per-verb reading and every pack row on
   const order = [
     header,
     "Per-verb mandatory reading (after model, bytes)",
-    formatReport(measure(readFile, "after")),
+    formatReport(measure(readFile)),
     "Actor packs (static fixture; rendered = raw UTF-8 bytes the actor receives; portable = paths and line endings normalized)",
     "Static toolkit-call sequences (static; observed counts come from diagnostics render)",
   ].map((text) => out.stdout.indexOf(text));
@@ -1407,12 +1269,6 @@ test("report prints the fixture identity, per-verb reading and every pack row on
   assert.deepEqual(
     order,
     order.toSorted((a, b) => a - b)
-  );
-
-  // NOTE: Ceiling on portable bytes (raw rendered bytes vary with temp roots and line endings); 2947 B covers the two bar slots (+341 B) and the fix-choice and Objective text (+343 B) over 2263 B; 2965 B adds 18 B because the fixture session folder is now `20260101T0000Z-path-bytes` (the verifier brief appends a record that needs the manifest folder name) instead of `session`.
-  assert.ok(
-    rowFor(rows, "fix-review-lite brief").portable <= 2965,
-    "fix-review-lite brief portable bytes stay within the ceiling"
   );
 
   assert.deepEqual(
@@ -1425,96 +1281,13 @@ test("report prints the fixture identity, per-verb reading and every pack row on
   );
 });
 
-test("pack rows are identical with and without a local config file", async () => {
-  const { rows } = await successfulRun();
-  const source = fs.mkdtempSync(path.join(os.tmpdir(), "path-bytes-skill-"));
-
-  try {
-    for (const name of ["references", "scripts"]) {
-      fs.symlinkSync(
-        path.join(skillDir, name),
-        path.join(source, name),
-        "junction"
-      );
-    }
-
-    // Both candidates name other models and limits than the fixed config does.
-    const other = JSON.stringify({
-      reasoning: {
-        claude: { targets: [{ low: { model: "other-reader" } }] },
-      },
-      coding: {
-        claude: { medium: { model: "other-writer", effort: "low" } },
-      },
-      utility: {
-        claude: { model: "other-utility", "context-limit": 1000 },
-      },
-    });
-
-    for (const name of ["config.local.jsonc", "config.jsonc"]) {
-      fs.writeFileSync(path.join(source, name), other);
-    }
-
-    const local = await withParent(
-      ["fixture"],
-      async (parent) =>
-        await renderPackRows({
-          fixtureParent: parent,
-          run: fixedGit,
-          skillRoot: source,
-        })
-    );
-
-    assert.deepEqual(
-      local.map(({ label, portable }) => [label, portable]),
-      rows.map(({ label, portable }) => [label, portable])
-    );
-
-    for (const row of local) {
-      assert.ok(!/other-(?:reader|writer|utility)/u.test(row.text), row.label);
-    }
-
-    assert.ok(
-      rowFor(local, "explorer brief (research)").text.includes(
-        "claude-haiku-5-5"
-      )
-    );
-  } finally {
-    fs.rmSync(source, { recursive: true, force: true });
-  }
-});
-
-test("report enforces the 75% actor-pack ceilings", async () => {
+test("report enforces the actor-pack ceilings", async () => {
   const { exit, rows } = await successfulRun();
   assert.equal(exit, 0);
-
-  // 75% of the portable bytes at 321d8e5c, rounded down; the explorer, writer and orchestrator briefs hold their measured bytes.
-  const ceilings: [string, number][] = [
-    ["test-cleanup brief", 7824],
-    ["verifier brief", 7890],
-    // The host brief replaces the SKILL.md launch rules and the host-file reads (Claude on win32, diagnostics off).
-    // I02 resets 5,063 -> 4,884 (measured), as in `PACK_CEILINGS`.
-    ["host brief", 4884],
-    // Each explorer ceiling sits below its base figure (nested pre-spec map 8,892, scope map 10,077, research 4,057).
-    ["explorer brief (pre-spec map)", 8744],
-    ["explorer brief (scope map)", 9569],
-    ["explorer brief (research)", 3975],
-    // The writer and orchestrator briefs embed their role's dispatch-rules, host and OS blocks (base 13,613 and 2,010).
-    ["writer brief (no RED capture)", 16_312],
-    ["increment orchestrator brief", 5875],
-  ];
-
-  for (const [label, ceiling] of ceilings) {
-    const { portable } = rowFor(rows, label);
-    assert.ok(
-      portable <= ceiling,
-      `${label} ${portable} is at most ${ceiling}`
-    );
-  }
-
-  assert.deepEqual(
-    PACK_CEILINGS.map(({ label, portable }) => [label, portable]),
-    ceilings
+  assert.deepEqual(checkPackCeilings(rows), []);
+  assert.ok(
+    PACK_CEILINGS.every(({ label }) => PACK_ROW_LABELS.includes(label)),
+    "every ceiling names a pack row"
   );
 
   const { portable } = rowFor(rows, "verifier brief");
@@ -1542,7 +1315,6 @@ test("report enforces the 75% actor-pack ceilings", async () => {
     const missedExit = await report({
       ...options,
       fixtureParent: parent,
-      run: fixedGit,
       ceilings: [
         { label: "verifier brief", portable: 1 },
         { label: "a renamed pack", portable: 1_000_000 },
@@ -1559,49 +1331,6 @@ test("report enforces the 75% actor-pack ceilings", async () => {
     /^verifier brief grew to \d+ portable bytes/u
   );
   assert.match(missed.out.stderr, /a renamed pack: no such pack row\n$/u);
-});
-
-test("report portable bytes ignore the fixture location and path separators", async () => {
-  const { rows: short } = await successfulRun();
-
-  const long = await withParent(
-    ["much", "longer", "nested", "fixture", "parent"],
-    async (parent) =>
-      await renderPackRows({ fixtureParent: parent, run: fixedGit })
-  );
-
-  assert.deepEqual(
-    short.map(({ label, portable }) => [label, portable]),
-    long.map(({ label, portable }) => [label, portable])
-  );
-
-  assert.ok(
-    short.some((row, index) => row.rendered !== defined(long[index]).rendered),
-    "rendered bytes follow the path length"
-  );
-
-  const windows = portableText(
-    "see C:\\Users\\a\\fx\\session\\.state\\x.md and `C:\\Users\\a\\fx` with \\n kept\r\nnext",
-    [{ root: "C:\\Users\\a\\fx", placeholder: "<fixture>" }]
-  );
-
-  const posix = portableText(
-    "see /home/a/fx/session/.state/x.md and `/home/a/fx` with \\n kept\nnext",
-    [{ root: "/home/a/fx", placeholder: "<fixture>" }]
-  );
-
-  assert.equal(windows, posix);
-  assert.equal(
-    windows,
-    "see <fixture>/session/.state/x.md and `<fixture>` with \\n kept\nnext"
-  );
-
-  assert.equal(
-    portableText("/home/a/fxtra/x", [
-      { root: "/home/a/fx", placeholder: "<fixture>" },
-    ]),
-    "/home/a/fxtra/x"
-  );
 });
 
 test("report fails naming the pack and removes its fixture when a render fails", async () => {
@@ -1633,15 +1362,6 @@ test("report fails naming the pack and removes its fixture when a render fails",
   assert.deepEqual(treeSnapshot(skillDir), before);
 });
 
-const SEQUENCE_LINES = [
-  "task path, normal: 2 calls — worktree create --brief, worktree land",
-  "task path, integrate conflict: 4 calls — worktree create --brief, worktree land, worktree continue, worktree land",
-  "task path, check failure: 3 calls — worktree create --brief, worktree land, check run --task",
-  "review round, no fixes: 2 calls — review run, ledger append (ruling)",
-  "review round, plan/design fix batch: 3 calls — review run --note, ledger append (ruling), lint run --edit --fix-review-lite",
-  "review round, code fix batch: 4 calls — review run, ledger append (ruling), worktree commit --review-fix, check run",
-];
-
 test("report prints static toolkit-call sequences with their flags", async () => {
   const { out } = await successfulRun();
 
@@ -1649,7 +1369,10 @@ test("report prints static toolkit-call sequences with their flags", async () =>
     .split("\n")
     .filter((line) => /^(?:task path|review round), /u.test(line));
 
-  assert.deepEqual(printed, SEQUENCE_LINES);
+  assert.deepEqual(
+    printed.map((line) => line.split(":")[0]),
+    CALL_SEQUENCES.map(({ family, path: variant }) => `${family}, ${variant}`)
+  );
 
   const actions = new Map<string, string>();
   const records = new Set<string>();
@@ -1667,10 +1390,17 @@ test("report prints static toolkit-call sequences with their flags", async () =>
     }
   }
 
-  assert.equal(CALL_SEQUENCES.length, SEQUENCE_LINES.length);
-
   for (const sequence of CALL_SEQUENCES) {
     assert.ok(sequence.sources.length > 0, `${sequence.path} cites sources`);
+
+    for (const source of sequence.sources) {
+      const [doc, anchor] = source.split("#");
+      const text = fs.readFileSync(path.join(root, defined(doc)), "utf-8");
+      assert.ok(
+        anchor === undefined || sectionOf(text, anchor) !== null,
+        source
+      );
+    }
 
     for (const call of sequence.calls) {
       const args = actions.get(call.action);
@@ -1722,135 +1452,4 @@ test("usage line lists every accepted path-bytes form", async () => {
     assert.equal(out.stderr, USAGE);
     assert.equal(out.stdout, "");
   }
-});
-
-// SECTION: Reading against the one-home consolidation (consolidated reading baseline)
-
-// NOTE: The ceilings equal the measured current-head reading of each verb (the `after` model) and `BASELINE` in `scripts/path-bytes.ts` holds the same figures. Each increment that grows a verb reading resets both, with a NOTE naming the cause.
-// NOTE: I04 resets every figure to the integrated-tree reading. Only plan rises, by 150 B over 76,575 (editable 58,022 over 57,872), within the 200 B allowance: the new `Parallel` template field with its `Optional:` clause in `templates/plan.md` and the `--affected` synopsis in the toolkit call table.
-// NOTE: I05 resets every figure to the integrated-tree reading. Every figure falls by 184 B and none rises: the call table drops the rows of the retired submit and integrate actions, and the folded refusals and the `rerun` value text sit in toolkit sections that no verb reading loads.
-// NOTE: Diagnostics findings (T1-T5) reset design, verify and implement to the integrated-tree reading, as in `BASELINE`: the T4 `report` and claims-record clauses in `verbs/implement.md` (+73 B) and `verbs/verify.md` (+114 B) raise design by 73 B, verify by 114 B and implement by 187 B, each within the 200 B allowance over the prior reading.
-// NOTE: The layered-base increment resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the per-file deltas.
-// NOTE: The streamlining reset sets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the moves; every figure falls.
-// NOTE: The path-model correction resets every figure to the integrated-tree reading, as in `BASELINE`, which itemizes the design, review and plan changes (plan rises 8,495 B because counted one-hop reads were always made).
-// NOTE: The hot-path cuts reset verify and implement to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the moves (verify 33,213 to 30,900 with editable 28,909 to 29,200 under the REQ-4 exception (DEC-14): +192 B verify.md Step reads rows; implement 82,022 to 80,000 with editable 63,838 to 61,800); design, review and plan keep their figures.
-// NOTE: Deputy autonomy resets every figure to the measured reading plus 200 B rounded up to 100 B, as in `BASELINE`, which itemizes the causes.
-// NOTE: Routing/tier refactor lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
-// NOTE: The host-reference prose move lowers every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the per-verb reductions.
-// NOTE: The quality-bar principle clauses raise design, review, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the deltas (design +346 B, review, plan and implement +431 B each, beyond the 200 B reset allowance); verify and editable figures keep their values.
-// NOTE: I02 (cold start) lowers every ceiling to measured + 200 B rounded up to 100 B, matching `BASELINE`: `SKILL.md` carries the action index, so the `help call table` read (5,442 B) leaves every verb path and the `after` model counts no toolkit section up front. Measured workload/editable: design 59,931/44,978, review 38,375/25,342, verify 23,029/21,434, plan 68,364/48,582, implement 73,358/54,791.
-// NOTE: I03 (T8 prose) resets every figure to measured + 200 B rounded up to 100 B, matching `BASELINE`: the Git-fault, review-settlement, task-setup, landing and zero-count cleanup text in `toolkit.md` and the `verbs/implement.md` steps 3, 5, 6 and 7 add 77 B to every verb reading and 100 B more to implement, and `verbs/implement.md` no longer links `toolkit.md#brief-render` because `worktree create --brief` renders the brief. Measured workload/editable: design 60,008/45,055 (59,931/44,978), review 38,452/25,419 (38,375/25,342), verify 23,106/21,511 (23,029/21,434), plan 68,441/48,659 (68,364/48,582), implement 73,535/54,968 (73,358/54,791).
-// NOTE: Canonical document UX lowers design, plan and implement distinct and workload to measured + 200 B rounded up to 100 B, matching `BASELINE`, which itemizes the move of the visual-aid bar to the on-demand `artifact-readability.md` (quality-bar.md -1,396 B). The design figures now equal `BASELINE`; they sat 300 B and 200 B above it.
-// NOTE: Diagnostics triage (T8, R1-F004) raises plan editable distinct and workload to 49,000, matching `BASELINE`, which itemizes the restored step 7 sentence (+39 B).
-const CONSOLIDATED_READING: Record<PathName, Figures> = {
-  design: {
-    distinct: 58_700,
-    workload: 58_700,
-    editableDistinct: 45_100,
-    editableWorkload: 45_100,
-  },
-  review: {
-    distinct: 38_700,
-    workload: 38_700,
-    editableDistinct: 25_700,
-    editableWorkload: 25_700,
-  },
-  verify: {
-    distinct: 23_400,
-    workload: 23_400,
-    editableDistinct: 21_800,
-    editableWorkload: 21_800,
-  },
-  plan: {
-    distinct: 67_500,
-    workload: 67_500,
-    editableDistinct: 49_000,
-    editableWorkload: 49_000,
-  },
-  implement: {
-    distinct: 72_500,
-    workload: 72_500,
-    editableDistinct: 55_200,
-    editableWorkload: 55_200,
-  },
-};
-
-// NOTE: The path-model correction gated figures (old: design 75,402, review 53,938, plan 67,433, verify and implement unchanged), measured on the integrated tree; the next reset may raise each by at most 200 B over them. The hot-path cuts lower verify workload to 30,900 and implement to 80,000 (editable 61,800) at measured plus 200 B rounded up; verify editable keeps 28,909 because its rounded figure would exceed the current value.
-// NOTE: Deputy autonomy gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them. This reset exceeded +200 B on every path because of new rules (REQ-1, REQ-2, REQ-4, REQ-5: deputy role and decision classes, ruling reports, REQ deviations, `inspect` evidence class and plan trigger guidance), so the allowance did not apply. Workload/editable growth over the old figures: design +1,249/+1,249, review +313/+313, verify +1,120/+1,520 (editable over the old 28,909 value), plan +1,737/+1,737, implement +1,179/+1,195.
-// NOTE: Routing/tier refactor lowers every gated figure on the integrated tree: design -725/-725, review -715/-715, verify -717/-717, plan -725/-725, implement -923/-923 over the prior gated figures.
-// NOTE: The host-reference prose move gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them: design -343/-343, review -68/-68, verify -68/-68, plan -133/-133, implement -105/-105 over the prior gated figures.
-// NOTE: The quality-bar principle clauses gated figures, measured on the integrated tree; the next reset may raise each by at most 200 B over them: design +346 B, review +431 B, plan +431 B, implement +431 B over the prior gated workload figures (editable figures unchanged).
-const PRIOR_READING: Record<
-  PathName,
-  Pick<Figures, "workload" | "editableWorkload">
-> = {
-  design: { workload: 68_894, editableWorkload: 53_874 },
-  review: { workload: 47_211, editableWorkload: 34_157 },
-  verify: { workload: 31_235, editableWorkload: 29_644 },
-  plan: { workload: 77_238, editableWorkload: 57_389 },
-  implement: { workload: 80_582, editableWorkload: 61_967 },
-};
-
-test("combined actions grow no verb", () => {
-  const result = measure(readFile, "after");
-
-  for (const name of GUIDES) {
-    for (const key of [
-      "distinct",
-      "workload",
-      "editableDistinct",
-      "editableWorkload",
-    ] as const) {
-      const figure = result[name][key];
-      const limit = CONSOLIDATED_READING[name][key];
-
-      assert.ok(
-        figure <= limit,
-        `${name} ${key} ${figure} is at most ${limit}`
-      );
-    }
-  }
-});
-
-test("a reset raises no gated figure more than 200 B over the prior reading", () => {
-  const result = measure(readFile, "after");
-
-  for (const name of GUIDES) {
-    for (const key of ["workload", "editableWorkload"] as const) {
-      const figure = result[name][key];
-      const limit = PRIOR_READING[name][key] + 200;
-
-      assert.ok(
-        figure <= limit,
-        `${name} ${key} ${figure} is at most ${limit}`
-      );
-    }
-  }
-});
-
-// SECTION: Retired baseline surface
-
-test("retired baseline surface leaves no archive reference and refuses its option", () => {
-  const retired = [
-    "88685174",
-    "BASELINE_COMMIT",
-    "--check-baseline",
-    "POST_BASELINE_SECTIONS",
-  ];
-
-  for (const owner of [
-    "scripts/path-bytes.ts",
-    "docs/decisions/0013-toolkit-and-ledger.md",
-  ]) {
-    const text = fs.readFileSync(path.join(root, owner), "utf-8");
-
-    for (const term of retired) {
-      assert.ok(!text.includes(term), `${owner} holds no ${term}`);
-    }
-  }
-
-  const { out, options } = sinks();
-  assert.equal(main(["--check-baseline"], undefined, undefined, options), 2);
-  assert.equal(out.stderr, USAGE);
-  assert.equal(out.stdout, "");
 });

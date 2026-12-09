@@ -1,11 +1,11 @@
-import { sha256 } from "../lib/integrity.ts";
+import { sha256 } from "../lib/hash.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { validateReviewFix } from "./records.ts";
 import type { ReviewFix } from "./records.ts";
 
-export const reviewFixIdentity = (value: ReviewFix) => {
+const reviewFixIdentity = (value: ReviewFix) => {
   const canonical = stableValue(value);
 
   return {
@@ -14,7 +14,14 @@ export const reviewFixIdentity = (value: ReviewFix) => {
   };
 };
 
+// SECTION: Commit trailers
+const REVIEW_FIX = "Dispatch-Review-Fix: ";
 const FIX_DATA = "Dispatch-Review-Fix-Data: ";
+export const TEST_CLEANUP_DATA = "Dispatch-Test-Cleanup-Data: ";
+
+/** The trailer that marks a fix commit of the session. */
+export const fixTrailer = (safeSessionId: string) =>
+  `Dispatch-Fix: ${safeSessionId}`;
 
 // NOTE: commitlint config-conventional caps body and footer lines at 100 characters, so the data trailer repeats in ordered chunks.
 export const dataTrailers = (prefix: string, data: string) =>
@@ -22,18 +29,16 @@ export const dataTrailers = (prefix: string, data: string) =>
     (chunk) => prefix + chunk
   );
 
-export const reviewFixTrailers = (
-  value: ReviewFix,
-  { digest, data } = reviewFixIdentity(value)
-) =>
-  [`Dispatch-Review-Fix: ${digest}`, ...dataTrailers(FIX_DATA, data)].join(
-    "\n"
-  );
+export const reviewFixTrailers = (value: ReviewFix) => {
+  const { digest, data } = reviewFixIdentity(value);
+
+  return [`${REVIEW_FIX}${digest}`, ...dataTrailers(FIX_DATA, data)].join("\n");
+};
 
 export const reviewFixFromCommit = (message: string) => {
   const digests = message
     .split(/\r?\n/u)
-    .filter((line) => line.startsWith("Dispatch-Review-Fix: "));
+    .filter((line) => line.startsWith(REVIEW_FIX));
 
   const values = message
     .split(/\r?\n/u)
@@ -53,7 +58,7 @@ export const reviewFixFromCommit = (message: string) => {
   }
 
   const digest = present(digests[0], "the correction digest").slice(
-    "Dispatch-Review-Fix: ".length
+    REVIEW_FIX.length
   );
 
   const encoded = values.map((line) => line.slice(FIX_DATA.length)).join("");

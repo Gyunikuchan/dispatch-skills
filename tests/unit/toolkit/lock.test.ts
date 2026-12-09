@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
-import { parseJson, withFields, text } from "./helpers/json.ts";
+import { parseJson, text, withFields } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("fan-out claim creates parents refuses a live owner and reclaims a dead owner", async () => {

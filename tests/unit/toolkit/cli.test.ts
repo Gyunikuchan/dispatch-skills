@@ -1,41 +1,43 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type {
   CliDeps,
   HandlerContext,
-} from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { ACTION_CONTRACTS } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
-import { landFailure } from "../../../skills/dispatch/scripts/toolkit/land.ts";
+} from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import {
+  stepPrefix,
+  SUMMARY_MAX_BYTES,
+  summaryWithItems,
+  ToolError,
+} from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
   checks as checkPlan,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { generationLaunchedNative } from "../../../skills/dispatch/scripts/toolkit/review-checkout.ts";
 import {
   reviewFixFromCommit,
-  reviewFixIdentity,
+  reviewFixTrailers,
 } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
-import { defined } from "../../helpers/guards.ts";
-import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
 import {
+  defined,
   jsonObject,
   narrow,
   optional,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
 import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
 
 describe("toolkit CLI contract", () => {
@@ -77,7 +79,7 @@ describe("toolkit CLI contract", () => {
           "- `node --version`",
         ].join("\n")
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -87,7 +89,7 @@ describe("toolkit CLI contract", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -104,12 +106,12 @@ describe("toolkit CLI contract", () => {
       );
 
       const check = defined(
-        checkPlan(loadPlan(f.session, readManifest(f.session))).find(
-          (row) => row.criterion === criterion
-        )
+        checkPlan(
+          loadPlan(foldLedger(f.session), readManifest(f.session))
+        ).find((row) => row.criterion === criterion)
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -210,7 +212,7 @@ describe("toolkit CLI contract", () => {
       fs.mkdirSync(directory, { recursive: true });
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact("work.plan.md", "# Work\n");
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -220,7 +222,7 @@ describe("toolkit CLI contract", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -237,13 +239,15 @@ describe("toolkit CLI contract", () => {
       );
       const prefix = `fix(dispatch): ${reason}\n\nDispatch-Fix: ${readManifest(f.session).safeSessionId}\n`;
 
-      const metadata = reviewFixIdentity({
+      const [digestLine = "", ...dataLines] = reviewFixTrailers({
         review: "code-integration",
         round: 3,
         generation: 1,
         findings: ["R3-F001"],
         from: "b".repeat(40),
-      });
+      }).split("\n");
+
+      const data = dataLines.join("\n");
 
       let message = "";
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
@@ -266,9 +270,9 @@ describe("toolkit CLI contract", () => {
       };
 
       for (const trailers of [
-        `Dispatch-Review-Fix: ${metadata.digest}\nDispatch-Review-Fix-Data: broken`,
-        `Dispatch-Review-Fix: sha256:${"0".repeat(64)}\nDispatch-Review-Fix-Data: ${metadata.data}`,
-        `Dispatch-Review-Fix: ${metadata.digest}\nDispatch-Review-Fix: ${metadata.digest}\nDispatch-Review-Fix-Data: ${metadata.data}`,
+        `${digestLine}\nDispatch-Review-Fix-Data: broken`,
+        `Dispatch-Review-Fix: sha256:${"0".repeat(64)}\n${data}`,
+        `${digestLine}\n${digestLine}\n${data}`,
       ]) {
         message = prefix + trailers;
         f.lines.length = 0;
@@ -283,13 +287,13 @@ describe("toolkit CLI contract", () => {
         assert.equal(f.output().reason, "invalid-review-fix");
         assert.equal(
           foldLedger(f.session).records.filter(
-            (row) => row.data["phase"] === "fix"
+            (row) => row.data.phase === "fix"
           ).length,
           0
         );
       }
 
-      message = `${prefix}Dispatch-Review-Fix: ${metadata.digest}\nDispatch-Review-Fix-Data: ${metadata.data}`;
+      message = `${prefix}${digestLine}\n${data}`;
       f.lines.length = 0;
       assert.equal(
         await main(
@@ -432,7 +436,7 @@ describe("toolkit CLI contract", () => {
       });
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact("work.plan.md", "# Work\n");
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -442,7 +446,7 @@ describe("toolkit CLI contract", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -534,7 +538,7 @@ describe("toolkit CLI contract", () => {
       );
       assert.deepEqual(reviewFixFromCommit(message), reviewFix);
       assert.deepEqual(
-        foldLedger(f.session).records.find((row) => row.data["phase"] === "fix")
+        foldLedger(f.session).records.find((row) => row.data.phase === "fix")
           ?.data["reviewFix"],
         reviewFix
       );
@@ -602,7 +606,7 @@ describe("toolkit CLI contract", () => {
         assert.ok(summary.includes(detail), summary);
         assert.ok(
           summary.endsWith(
-            `\nUsage: ${defined(ACTION_CONTRACTS[action]).arguments}`
+            `\nUsage: ${defined(actionContract(action)).arguments}`
           ),
           summary
         );
@@ -951,7 +955,7 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
 
     assert.equal(await lint(), 0, "an unbound plan has no governing spec");
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -1168,44 +1172,6 @@ test("host flag replaces recorded host and reroutes voices", async () => {
     assert.equal(readManifest(f.session).host, "copilot");
   } finally {
     f.cleanup();
-  }
-});
-
-test("an unreadable fanout record still counts as a native launch", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "launch-"));
-
-  try {
-    const dir = path.join(root, "round-1");
-    fs.mkdirSync(path.join(dir, "gen-1"), { recursive: true });
-    assert.equal(
-      generationLaunchedNative(dir, 1),
-      false,
-      "a missing record means no native voice"
-    );
-    fs.writeFileSync(
-      path.join(dir, "gen-1", "fanout.json"),
-      JSON.stringify({ nativeLaunched: true })
-    );
-    assert.equal(
-      generationLaunchedNative(dir, 1),
-      true,
-      "a launched record stays launched"
-    );
-    fs.writeFileSync(path.join(dir, "gen-1", "fanout.json"), "torn json{{{");
-    assert.equal(
-      generationLaunchedNative(dir, 1),
-      true,
-      "a torn record fails closed to launched"
-    );
-    fs.rmSync(path.join(dir, "gen-1", "fanout.json"));
-    fs.mkdirSync(path.join(dir, "gen-1", "fanout.json"));
-    assert.equal(
-      generationLaunchedNative(dir, 1),
-      true,
-      "an unreadable record fails closed to launched"
-    );
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -1602,7 +1568,7 @@ test("retired worktree actions refuse with the worktree action list", async () =
     "continue, commit, abort, deliver, close, cleanup, create, land, abandon";
 
   const briefActions =
-    "render, explorer, orchestrator, test-cleanup, verifier, fix-review-lite";
+    "render, explorer, fix-review-lite, orchestrator, test-cleanup, verifier";
 
   const retired = ["submit", "integrate"];
 
@@ -2130,6 +2096,52 @@ describe("stepped outcomes", () => {
     }
   });
 
+  test("a stepped summary that lists items keeps its overflow tail under the cap", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const step = "integrate";
+
+      // Five 193-byte paths fit the cap on their own but not after the step prefix, so only the reserve keeps the tail.
+      const paths = Array.from(
+        { length: 30 },
+        (_, index) => `src/${String(index).padStart(2, "0")}/${"p".repeat(186)}`
+      );
+
+      const head = `conflict; ${paths.length} paths`;
+
+      assert.ok(
+        Buffer.byteLength(
+          `${stepPrefix(step)}${summaryWithItems(head, paths)}`
+        ) > SUMMARY_MAX_BYTES
+      );
+
+      const { out } = await run(
+        f,
+        ["worktree", "land", "T1"],
+        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+        async () => ({
+          ok: false,
+          exit: 0,
+          reason: "conflict",
+          step,
+          value: { task: "T1", paths },
+          summary: summaryWithItems(
+            head,
+            paths,
+            Buffer.byteLength(stepPrefix(step))
+          ),
+        })
+      );
+
+      assert.ok(Buffer.byteLength(out.summary) <= SUMMARY_MAX_BYTES);
+      assert.match(out.summary, /^integrate: conflict; 30 paths; first 4: /u);
+      assert.match(out.summary, /; \+26 more in result$/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("a refusal that carries a step keeps its reason first in the summary", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -2238,92 +2250,6 @@ describe("stepped outcomes", () => {
         reason: "checks-required",
         message: "run check run",
       });
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("land failures keep step, reason and counts when item lists overflow 1,024 B", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const paths = Array.from(
-        { length: 30 },
-        (_, index) =>
-          `src/${String(index).padStart(2, "0")}/${"p".repeat(300)}.ts`
-      );
-
-      const conflict = await run(
-        f,
-        ["worktree", "land", "T1"],
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        async () =>
-          landFailure("integrate", {
-            ok: false,
-            exit: 0,
-            reason: "conflict",
-            summary: "",
-            value: { task: "T1", paths, reason: "conflict" },
-          })
-      );
-
-      assert.ok(Buffer.byteLength(conflict.out.summary) <= 1024);
-      assert.ok(
-        conflict.out.summary.startsWith("integrate: conflict; 30 paths; first ")
-      );
-      assert.equal(
-        /first (?<shown>\d+):/u.exec(conflict.out.summary)?.groups?.["shown"],
-        "4"
-      );
-      assert.match(conflict.out.summary, /; \+26 more in result$/u);
-      assert.equal(conflict.out.step, "integrate");
-
-      const criteria = Array.from(
-        { length: 12 },
-        (_, index) => `SC${index + 1}`
-      );
-
-      const failed = await run(
-        f,
-        ["worktree", "land", "T1"],
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        async () =>
-          landFailure("check", {
-            ok: false,
-            exit: 0,
-            reason: "checks-failed",
-            summary: "",
-            value: {
-              checks: criteria.map((criterion) => ({
-                criterion,
-                path: `.state/evidence/${"e".repeat(300)}.json`,
-              })),
-              failed: criteria,
-              mutated: [],
-              dirty: [],
-            },
-          })
-      );
-
-      assert.ok(Buffer.byteLength(failed.out.summary) <= 1024);
-      assert.ok(
-        failed.out.summary.startsWith(
-          "check: checks-failed; 12 checks, 12 failed, 0 mutated, 0 dirty; first "
-        )
-      );
-      assert.match(failed.out.summary, /; \+\d+ more in result$/u);
-      assert.equal(failed.out.step, "check");
-      assert.equal(failed.out.help, "check run");
-
-      const few = landFailure("integrate", {
-        ok: false,
-        exit: 0,
-        reason: "conflict",
-        summary: "",
-        value: { paths: ["a.ts", "b.ts"] },
-      });
-
-      assert.equal(few.summary, "conflict; 2 paths; first 2: a.ts; b.ts");
     } finally {
       f.cleanup();
     }

@@ -11,26 +11,26 @@ import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/sta
 import {
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { defined } from "../../helpers/guards.ts";
-import { fakeGit } from "./helpers/fake-git.ts";
-import type { FakeGitState } from "./helpers/fake-git.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
+  defined,
   flag,
   jsonObject,
   nullable,
   optional,
   parseJson,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { fakeGit } from "./helpers/fake-git.ts";
+import type { FakeGitState } from "./helpers/fake-git.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const HEAD_A = "a".repeat(40);
@@ -234,7 +234,7 @@ const evidenceForPlan = async (
   tree: string,
   criteria?: string[]
 ) => {
-  const plan = loadPlan(f.session, readManifest(f.session));
+  const plan = loadPlan(foldLedger(f.session), readManifest(f.session));
 
   const rows = checks(plan).filter(
     (check) => !criteria || criteria.includes(check.criterion)
@@ -899,7 +899,10 @@ test("a completion note append fault after publishing leaves resume at delivered
       data: unknown,
       ...rest: unknown[]
     ) => {
-      if (typeof data === "string" && data.includes("report-complete:")) {
+      if (
+        (typeof data === "string" || Buffer.isBuffer(data)) &&
+        String(data).includes("report-complete:")
+      ) {
         throw new Error("ledger append failed");
       }
 

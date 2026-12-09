@@ -5,23 +5,23 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { main as entryMain } from "../../skills/dispatch/scripts/dispatch.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
-import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import { storedTable } from "../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { storedTable } from "../../skills/dispatch/scripts/toolkit/records.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
-  isString,
-  maybe,
   narrow,
-  objectWith,
-} from "./helpers/json.ts";
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
@@ -32,13 +32,13 @@ const exitOf = async (r: Repo, args: string[]) => {
   return result.exit;
 };
 
-const resumeGuard = objectWith({
-  next: isString,
-  reason: isString,
-  action: isString,
-  cleanup: maybe(isString),
-  round: maybe(isString),
-  evidence: maybe(isString),
+const resumeGuard = withFields({
+  next: text,
+  reason: text,
+  action: text,
+  cleanup: optional(text),
+  round: optional(text),
+  evidence: optional(text),
 });
 
 const resume = async (r: Repo) => {
@@ -84,7 +84,7 @@ const dependentPlan = [
 ].join("\n");
 
 const createdPath = (value: JsonValue | null) =>
-  narrow(defined(value), objectWith({ path: isString })).path;
+  narrow(defined(value), withFields({ path: text })).path;
 
 describe("status show --resume across implementation phases", () => {
   it("routes every open-integration writer, check, verification, and cleanup phase with its action", async () => {
@@ -325,7 +325,7 @@ describe("status show --resume across implementation phases", () => {
 
       for (const cycle of [1, 2]) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- cycle two carries the stored table of cycle one
-        await appendRecord(
+        await appendRecords(
           r.session,
           {
             kind: "integrate",
@@ -347,7 +347,7 @@ describe("status show --resume across implementation phases", () => {
 
       const stored = defined(
         foldLedger(r.session).records.findLast(
-          (row) => row.data["phase"] === "verification"
+          (row) => row.data.phase === "verification"
         )
       );
 
@@ -658,7 +658,7 @@ describe("status show --resume on a design session", () => {
         exit,
         output: narrow(
           parseJsonValue(defined(lines.at(-1))),
-          objectWith({ path: maybe(isString) })
+          withFields({ path: optional(text) })
         ),
       };
     };
@@ -677,8 +677,8 @@ describe("status show --resume on a design session", () => {
 
       const design = defined(init.output.path);
 
-      const append = async (record: Parameters<typeof appendRecord>[1]) =>
-        await appendRecord(design, record, deps);
+      const append = async (record: Parameters<typeof appendRecords>[1]) =>
+        await appendRecords(design, record, deps);
 
       await append({
         kind: "bind",

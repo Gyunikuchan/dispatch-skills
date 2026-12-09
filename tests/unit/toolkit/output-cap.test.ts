@@ -6,33 +6,33 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   capSummary,
   skeletonSummary,
   summaryWithItems,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { defined } from "../../helpers/guards.ts";
-import { memoryNodeFs } from "../../helpers/memory-node-fs.ts";
-import { planSource } from "../../helpers/review-fixture.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   anything,
+  defined,
   flag,
   listOf,
   nullable,
   optional,
   parseJson,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { memoryFs } from "../../helpers/memory-fs.ts";
+import { planSource } from "../../helpers/review-fixture.ts";
 import { copyDispatchRulesSources } from "./helpers/session.ts";
 
 const sessionFixture = () => {
@@ -42,7 +42,7 @@ const sessionFixture = () => {
     `output-cap-${crypto.randomUUID()}`
   );
 
-  const cleanup = memoryNodeFs(root);
+  const cleanup = memoryFs(root);
 
   const session = path.join(
     root,
@@ -78,7 +78,7 @@ const sessionFixture = () => {
       }
 
       return {
-        outcome: { status: "ok", text, resume: null, sessionId: null },
+        outcome: { status: "ok", text, sessionId: null },
         invocations: [],
       };
     },
@@ -221,7 +221,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
         "# Mission\n## Intent & Problem\nPreserve results.\n## Requirements\n### REQ-1 — Works\n- Acceptance: results are preserved.\n"
       );
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -233,7 +233,7 @@ test("summary byte cap preserves large delegate answers review findings and nati
       );
       f.artifact("work.plan.context.md", "# Context map: work\n");
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "confirm",
@@ -398,7 +398,7 @@ test("summary byte cap keeps the full gated multibyte brief for two hundred crit
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, by: "orchestrator", key: kind, data, ...extra },
         f.deps
@@ -594,7 +594,7 @@ test("summary byte cap keeps all report rows in its result file", async () => {
 
     f.artifact("report.spec.md", "# Mission\n");
     f.artifact("report.plan.md", source);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",

@@ -1,18 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { SPECS } from "../../../skills/dispatch/scripts/platforms/index.ts";
 import { runDelegate } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../../skills/dispatch/scripts/platforms/runner.ts";
 import { MODE_IDS } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import type {
   OsEnv,
-  PlatformId,
   ProcessResult,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
-
-const isPlatformId = (key: string): key is PlatformId =>
-  Object.hasOwn(SPECS, key);
 
 const env = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
@@ -93,7 +91,7 @@ const valueAfter = (argv: readonly string[], flag: string) => {
 };
 
 test("every platform x mode x sandbox x fresh/resume argv has no read-only, plan, approval-judge or subagent-deny flag", () => {
-  for (const id of Object.keys(SPECS).filter(isPlatformId)) {
+  for (const id of PLATFORMS) {
     for (const mode of MODE_IDS) {
       for (const sandbox of [true, false]) {
         for (const resume of [false, true]) {
@@ -316,7 +314,7 @@ function ports(
       },
       signal: () => {},
     },
-    clock: { now: () => 0, every: () => () => {} },
+    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {
       readText: (f: string) => files.get(f) ?? "",
       writeText: (f: string, t: string) => {

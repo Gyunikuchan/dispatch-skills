@@ -3,23 +3,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { JsonObject } from "../../skills/dispatch/scripts/lib/config.ts";
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { fixture, CLEAN } from "../helpers/e2e.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
+  optional,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../helpers/guards.ts";
+import { fixture, CLEAN } from "./helpers/e2e.ts";
 import {
   DELIVER,
   contextMapSource,
@@ -27,25 +25,24 @@ import {
 } from "./helpers/toolkit-repo.ts";
 
 // The fields this run reads from toolkit result files.
-const replyGuard = objectWith({
-  path: maybe(isString),
-  source: maybe(isString),
-  from: maybe(isString),
-  ref: maybe(isString),
-  commit: maybe(isString),
-  committed: maybe(isBoolean),
-  delivered: maybe(
-    (value): value is boolean | JsonObject =>
-      isBoolean(value) || isRecord(value)
+const replyGuard = withFields({
+  path: optional(text),
+  source: optional(text),
+  from: optional(text),
+  ref: optional(text),
+  commit: optional(text),
+  committed: optional(flag),
+  delivered: optional(
+    (value): value is boolean | JsonObject => flag(value) || isRecord(value)
   ),
-  skipped: maybe(isBoolean),
-  findings: maybe(arrayOf(isRecord)),
+  skipped: optional(flag),
+  findings: optional(listOf(isRecord)),
 });
 
-const outputGuard = objectWith({
-  summary: isString,
-  path: maybe(nullable(isString)),
-  reason: maybe(isString),
+const outputGuard = withFields({
+  summary: text,
+  path: optional(nullable(text)),
+  reason: optional(text),
 });
 
 const readReply = (file: string) =>
@@ -114,12 +111,12 @@ test("one caller commit through public entry preserves standalone review", async
       "claude",
     ]);
 
-    const session = text(defined(sessionInit.path));
+    const session = narrow(defined(sessionInit.path), text);
 
     const tool = async (args: string[]) => {
       const output = await run([...args, "--session", session]);
 
-      return readReply(text(defined(output.path)));
+      return readReply(narrow(defined(output.path), text));
     };
 
     const bindFile = path.join(f.dir, "bind.json");
@@ -176,7 +173,7 @@ test("one caller commit through public entry preserves standalone review", async
 
       assert.equal(result.skipped, undefined);
 
-      return readReply(text(defined(result.path)));
+      return readReply(narrow(defined(result.path), text));
     };
 
     const reviewed = await review(["work.plan.md", "--kind", "plan"]);
@@ -189,11 +186,13 @@ test("one caller commit through public entry preserves standalone review", async
     const brief = await tool(["brief", "render", "T1", "--host", "codex"]);
 
     assert.ok(
-      fs.readFileSync(text(defined(brief.path)), "utf-8").includes("src/a.ts")
+      fs
+        .readFileSync(narrow(defined(brief.path), text), "utf-8")
+        .includes("src/a.ts")
     );
 
     fs.writeFileSync(
-      path.resolve(session, text(defined(writer.path)), "src/a.ts"),
+      path.resolve(session, narrow(defined(writer.path), text), "src/a.ts"),
       "export const value = 2;\n"
     );
 
@@ -220,7 +219,9 @@ test("one caller commit through public entry preserves standalone review", async
     );
 
     assert.deepEqual(
-      toolEvidence.map((record) => text(defined(record.data["criterion"]))),
+      toolEvidence.map((record) =>
+        narrow(defined(record.data["criterion"]), text)
+      ),
       // The land check step records SC1 first; the plan-wide run records SC1 and the contract.
       ["SC1", "SC1", "contract"]
     );
@@ -232,7 +233,7 @@ test("one caller commit through public entry preserves standalone review", async
     const proofFile = path.join(f.dir, "proof.json");
 
     const openedRecord = defined(
-      foldLedger(session).records.find((r) => r.data["phase"] === "opened"),
+      foldLedger(session).records.find((r) => r.data.phase === "opened"),
       "opened integrate record"
     );
 
@@ -257,7 +258,7 @@ test("one caller commit through public entry preserves standalone review", async
     const callerHead = f.git("rev-parse", "HEAD").trim();
     const delivered = await tool(DELIVER);
 
-    assert.ok(isString(delivered.source));
+    assert.ok(text(delivered.source));
     assert.equal(delivered.committed, true);
     assert.equal(f.git("rev-parse", "HEAD").trim(), delivered.commit);
     assert.equal(f.git("rev-parse", "HEAD^").trim(), callerHead);
@@ -292,7 +293,7 @@ test("one caller commit through public entry preserves standalone review", async
     const report = await tool(["report", "complete"]);
 
     const walkthrough = fs.readFileSync(
-      path.resolve(session, text(defined(report.path))),
+      path.resolve(session, narrow(defined(report.path), text)),
       "utf-8"
     );
 
@@ -302,7 +303,7 @@ test("one caller commit through public entry preserves standalone review", async
     await tool(["worktree", "cleanup"]);
 
     assert.equal(
-      fs.existsSync(path.resolve(session, text(defined(writer.path)))),
+      fs.existsSync(path.resolve(session, narrow(defined(writer.path), text))),
       false
     );
     assert.equal(
@@ -316,7 +317,7 @@ test("one caller commit through public entry preserves standalone review", async
     assert.equal(retried.commit, delivered.commit);
     assert.equal(retried.source, delivered.source);
     assert.equal(
-      f.git("rev-parse", text(defined(delivered.ref))).trim(),
+      f.git("rev-parse", narrow(defined(delivered.ref), text)).trim(),
       delivered.source
     );
 

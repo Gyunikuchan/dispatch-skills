@@ -4,23 +4,23 @@ import { describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
-  parseCommand,
-  SESSION_ACTIONS,
-} from "../../../skills/dispatch/scripts/lib/cli.ts";
-import { TOOL_ACTIONS } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
   ACTION_CONTRACTS,
-  ACTION_FLAGS,
+  actionContract,
   CALL_TABLE_MAX_BYTES,
+  FLAG_GRAMMAR,
+  HOST_SCOPE,
+  parseSessionCommand,
   renderCallTable,
+  SESSION_ACTIONS,
   SESSION_CONTRACTS,
+  TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   KINDS,
   recordSchemas,
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import type { JsonValue } from "./helpers/json.ts";
+import type { JsonValue } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const HASH = `sha256:${"a".repeat(64)}`;
@@ -220,6 +220,16 @@ const AGENT_APPENDED = [
   "increment (completed)",
   "increment (blocked)",
 ];
+
+const flagsWhere = (match: (type: string, multiple: boolean) => boolean) =>
+  [...FLAG_GRAMMAR]
+    .flatMap(([flag, { type, multiple }]) =>
+      match(type, multiple) ? [flag] : []
+    )
+    .toSorted();
+
+const actionsWith = (has: (action: string) => boolean) =>
+  TOOL_ACTIONS.filter(has).toSorted();
 
 describe("contracts and help call table", () => {
   test("the ruling record schema and call table list fix as an optional field", () => {
@@ -486,16 +496,12 @@ describe("contracts and help call table", () => {
     );
   });
 
-  test("ACTION_CONTRACTS and SESSION_CONTRACTS match CLI action registries", () => {
-    assert.deepEqual(
-      Object.keys(ACTION_CONTRACTS).toSorted(),
-      [...TOOL_ACTIONS].toSorted()
-    );
-
+  test("ACTION_CONTRACTS and SESSION_CONTRACTS name each action with its grammar and handler", () => {
     for (const action of TOOL_ACTIONS) {
-      const contract = ACTION_CONTRACTS[action];
+      const contract = actionContract(action);
       assert.ok(
-        contract && contract.arguments.startsWith(action),
+        contract?.arguments.startsWith(action) === true &&
+          typeof contract.handler === "function",
         `action contract for ${action}`
       );
     }
@@ -511,17 +517,10 @@ describe("contracts and help call table", () => {
         "controller-capture",
       ]
     );
-    assert.deepEqual(
-      Object.keys(SESSION_CONTRACTS).toSorted(),
-      [...SESSION_ACTIONS].toSorted()
-    );
 
     for (const action of SESSION_ACTIONS) {
-      const contract = SESSION_CONTRACTS[action];
       assert.ok(
-        contract !== undefined &&
-          contract !== null &&
-          contract.arguments.startsWith(`session ${action}`),
+        SESSION_CONTRACTS[action].arguments.startsWith(`session ${action}`),
         `session contract for ${action}`
       );
     }
@@ -536,14 +535,83 @@ describe("contracts and help call table", () => {
     );
 
     assert.throws(
-      () => parseCommand(["session", "bogus"]),
+      () => parseSessionCommand(["session", "bogus"]),
       /session requires init, reactivate, quota-reprobe, list, seed-increment, or controller-capture/u
+    );
+  });
+
+  test("the flag grammar derives each flag's type and repetition from the contracts", () => {
+    assert.deepEqual(
+      flagsWhere((type) => type === "boolean"),
+      [
+        "affected",
+        "brief",
+        "fix",
+        "fix-review-lite",
+        "fresh",
+        "helper-cleanup",
+        "init-assignment",
+        "no-check",
+        "probe",
+        "relaunch",
+        "resume",
+        "reuse",
+      ]
+    );
+    assert.deepEqual(
+      flagsWhere((_, multiple) => multiple),
+      ["native-failed"]
+    );
+  });
+
+  test("routing options name the actions they apply to", () => {
+    assert.deepEqual(
+      actionsWith((action) => actionContract(action)?.hint === false),
+      ["delegate run", "diagnostics render", "worktree cleanup"]
+    );
+    assert.deepEqual(
+      actionsWith((action) => actionContract(action)?.observe === false),
+      ["diagnostics render", "report complete", "report render"]
+    );
+    assert.deepEqual(
+      actionsWith((action) => actionContract(action)?.okReason === "complete"),
+      ["delegate run", "review run"]
+    );
+    assert.deepEqual(
+      TOOL_ACTIONS.flatMap((action) => {
+        const step = actionContract(action)?.step;
+
+        return step === undefined ? [] : [`${step}=${action}`];
+      }).toSorted(),
+      [
+        "check=check run",
+        "edit=lint run",
+        "fix-review-lite=brief fix-review-lite",
+        "note=ledger append",
+        "review=review run",
+      ]
+    );
+    assert.deepEqual(FLAG_GRAMMAR.get("spec")?.actions, [
+      "review run",
+      "status show",
+    ]);
+    assert.doesNotMatch(
+      String(actionContract("status show")?.arguments),
+      /--spec/u
+    );
+    assert.equal(
+      HOST_SCOPE,
+      "--host is only for delegate run, review run, brief render, brief explorer, brief fix-review-lite, brief orchestrator, brief test-cleanup, worktree create --brief, brief verifier and doctor run"
     );
   });
 
   test("worktree commit is the only owner of the cleanup flags, including --helper-cleanup", () => {
     for (const flag of ["helper-cleanup", "test-cleanup", "review-fix"]) {
-      assert.deepEqual(ACTION_FLAGS.get(flag), ["worktree commit"], flag);
+      assert.deepEqual(
+        FLAG_GRAMMAR.get(flag)?.actions,
+        ["worktree commit"],
+        flag
+      );
     }
 
     assert.equal(
@@ -560,9 +628,12 @@ describe("contracts and help call table", () => {
       "worktree land <task>[,<task>...] --session <session> [--no-check | --reuse] [--ack-stale <rationale>]";
 
     assert.equal(ACTION_CONTRACTS["worktree land"]?.arguments, grammar);
-    assert.deepEqual(ACTION_FLAGS.get("ack-stale"), ["worktree land"]);
-    assert.deepEqual(ACTION_FLAGS.get("no-check"), ["worktree land"]);
-    assert.equal(ACTION_FLAGS.get("reuse")?.includes("worktree land"), true);
+    assert.deepEqual(FLAG_GRAMMAR.get("ack-stale")?.actions, ["worktree land"]);
+    assert.deepEqual(FLAG_GRAMMAR.get("no-check")?.actions, ["worktree land"]);
+    assert.equal(
+      FLAG_GRAMMAR.get("reuse")?.actions.includes("worktree land"),
+      true
+    );
     assert.ok(
       renderCallTable().includes(
         `| action | worktree land | \`${grammar.replaceAll("|", "\\|")}\` |`
@@ -576,8 +647,11 @@ describe("contracts and help call table", () => {
       "worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]";
 
     assert.equal(ACTION_CONTRACTS["worktree create"]?.arguments, grammar);
-    assert.deepEqual(ACTION_FLAGS.get("brief"), ["worktree create"]);
-    assert.equal(ACTION_FLAGS.get("host")?.includes("worktree create"), true);
+    assert.deepEqual(FLAG_GRAMMAR.get("brief")?.actions, ["worktree create"]);
+    assert.equal(
+      FLAG_GRAMMAR.get("host")?.actions.includes("worktree create"),
+      true
+    );
     assert.ok(
       renderCallTable().includes(
         `| action | worktree create | \`${grammar}\` |`
@@ -592,11 +666,11 @@ describe("contracts and help call table", () => {
       "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)"
     );
     assert.equal(
-      ACTION_FLAGS.get("commit")?.includes("worktree deliver"),
+      FLAG_GRAMMAR.get("commit")?.actions.includes("worktree deliver"),
       true
     );
     assert.equal(
-      ACTION_FLAGS.get("message")?.includes("worktree deliver"),
+      FLAG_GRAMMAR.get("message")?.actions.includes("worktree deliver"),
       true
     );
   });

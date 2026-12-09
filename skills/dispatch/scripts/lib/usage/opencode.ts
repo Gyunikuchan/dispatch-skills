@@ -1,8 +1,14 @@
-import { opencodeDbPath } from "../opencode-db.ts";
+import { opencodeDataDir, opencodeDbPath } from "../opencode-db.ts";
 import type { OpencodeMessage, OpencodeRead } from "../opencode-db.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
-import { count, note, readErrorReason, row, stageAt } from "./read.ts";
-import type { Row } from "./read.ts";
+import {
+  count,
+  jsonLines,
+  note,
+  readErrorReason,
+  row,
+  stageAt,
+} from "./read.ts";
 import type {
   DiagnosticUsage,
   HostNotes,
@@ -14,6 +20,9 @@ import type {
   UsageRow,
 } from "./rows.ts";
 import { addCounters } from "./rows.ts";
+
+/** OpenCode counts reasoning tokens apart from output. */
+const REASONING_IN_OUTPUT = false;
 
 const buildRow = (
   message: OpencodeMessage,
@@ -31,7 +40,7 @@ const buildRow = (
     effort: message.effort,
     depth: message.depth,
     atMs: message.createdMs,
-    reasoningInOutput: false,
+    reasoningInOutput: REASONING_IN_OUTPUT,
     turns: 1,
     ...(message.toolCalls !== undefined && {
       toolCalls: message.toolCalls,
@@ -106,7 +115,7 @@ const recordUserTurns = (
   result.userTurnsByStage = userTurnsByStage;
 };
 
-export const collectOpencodeUsage: (
+const collectOpencodeUsage: (
   query: HostUsageQuery,
   fs: HostUsageFs,
   options?: { rootRole?: "host" | "delegate" }
@@ -183,6 +192,7 @@ export const collectOpencodeUsage: (
 
 export const opencode: HostUsageAdapter = {
   sessionEnv: ["OPENCODE_SESSION_ID"],
+  storeRoot: opencodeDataDir,
   read: (query, fs, delegate) =>
     collectOpencodeUsage(
       query,
@@ -196,16 +206,13 @@ export const OPENCODE_COMPLETION_USAGE = "opencode.step.finish";
 /** OpenCode `run --format json`: one `step_finish` per turn carries usage; `tokens.input` already excludes cache reads. */
 export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
   let total: DiagnosticUsage | undefined;
+  const events = jsonLines(raw);
 
-  for (const line of raw.split(/\r?\n/u).filter((v) => v.trim())) {
-    let event: Row | null;
+  if (!events) {
+    return undefined;
+  }
 
-    try {
-      event = row(JSON.parse(line));
-    } catch {
-      return undefined;
-    }
-
+  for (const event of events) {
     if (event?.["type"] !== "step_finish") {
       continue;
     }
@@ -227,6 +234,7 @@ export const opencodeUsage = (raw: string): DiagnosticUsage | undefined => {
       scope: "invocation",
       provenance: OPENCODE_COMPLETION_USAGE,
       inputSemantics: "uncached",
+      reasoningInOutput: REASONING_IN_OUTPUT,
     };
 
     for (const [key, value] of [

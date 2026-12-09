@@ -1,18 +1,19 @@
 // Matched measurement: reads finished session folders and host transcripts, then writes a per-pair comparison.
 // Reads only; the sole writes are comparison.json and comparison.md in --out.
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { isRecord } from "../skills/dispatch/scripts/lib/config.ts";
 import {
   nodeErrorCode,
   stripBom,
+  within,
 } from "../skills/dispatch/scripts/lib/fs-ext.ts";
+import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
+import { isPlatformId } from "../skills/dispatch/scripts/lib/platform-registry.ts";
 import { orchestratorFor } from "../skills/dispatch/scripts/lib/platform.ts";
 import {
   formatCost,
@@ -23,26 +24,47 @@ import type {
   Pricer,
 } from "../skills/dispatch/scripts/lib/pricing.ts";
 import {
+  statePath,
+  stateRel,
+} from "../skills/dispatch/scripts/lib/session-paths.ts";
+import {
   readManifest,
   validSessionId,
 } from "../skills/dispatch/scripts/lib/session.ts";
-import { agy } from "../skills/dispatch/scripts/lib/usage/agy.ts";
-import { claudeCode } from "../skills/dispatch/scripts/lib/usage/claude.ts";
-import { codex } from "../skills/dispatch/scripts/lib/usage/codex.ts";
+import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
-import { opencode } from "../skills/dispatch/scripts/lib/usage/opencode.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
-import type { CliDeps } from "../skills/dispatch/scripts/toolkit/cli.ts";
-import { CAPTURE_FAILURE_SUFFIX } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { sessionFacts } from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import {
+  CAPTURE_FAILURE_SUFFIX,
+  diagnosticSubject,
+} from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import {
+  isCaptureShape,
+  sessionFacts,
+} from "../skills/dispatch/scripts/toolkit/diagnostics.ts";
+import { sanitizeFacts } from "../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import {
   billedTokens,
   costCoverage,
   efficiencyOf,
+} from "../skills/dispatch/scripts/toolkit/domain/diagnostics-model.ts";
+import {
   formatDuration,
-  sanitizeFacts,
-} from "../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+  reviewKey,
+} from "../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import {
+  isCriterionId,
+  isGitObjectId,
+} from "../skills/dispatch/scripts/toolkit/domain/ids.ts";
+import { CRITERION_STATES } from "../skills/dispatch/scripts/toolkit/evidence.ts";
+import type { CliDeps } from "../skills/dispatch/scripts/toolkit/handler.ts";
 import { foldLedger } from "../skills/dispatch/scripts/toolkit/ledger.ts";
+import { resultFilePattern } from "../skills/dispatch/scripts/toolkit/output.ts";
+import {
+  reviewDirectory,
+  reviewRoot,
+  reviewRoundEntries,
+} from "../skills/dispatch/scripts/toolkit/review-state.ts";
 
 // SECTION: Types
 export interface PairSide {
@@ -93,14 +115,7 @@ export interface PerRound {
 
 type CostCoverage = ReturnType<typeof costCoverage>;
 
-const VERIFICATION_STATES = [
-  "verified",
-  "manual",
-  "waived",
-  "missing",
-] as const;
-
-type VerificationState = (typeof VERIFICATION_STATES)[number];
+type VerificationState = (typeof CRITERION_STATES)[number];
 
 type Verification = Record<VerificationState, number> & {
   criteria: { id: string; state: VerificationState }[];
@@ -161,19 +176,8 @@ const DEFAULT_PRICING = "skills/dispatch/references/pricing.json";
 const OUTCOME = "measured";
 const USAGE = "Usage: node scripts/measure-runs.ts <pairs.json> --out <dir>\n";
 
-// NOTE: each adapter's env names receive the side's host id, so the adapter's first match is that id.
-const HOST_SESSION_ENV: ReadonlyMap<string, readonly string[]> = new Map([
-  ["claude", claudeCode.sessionEnv],
-  ["agy", agy.sessionEnv],
-  ["codex", codex.sessionEnv],
-  ["opencode", opencode.sessionEnv],
-]);
-
 const isStringValue = (value: unknown): value is string =>
   typeof value === "string";
-
-const isNumberValue = (value: unknown): value is number =>
-  typeof value === "number";
 
 const isMissing = (error: unknown) =>
   ["ENOENT", "ENOTDIR"].includes(nodeErrorCode(error) ?? "");
@@ -279,22 +283,21 @@ export const parsePairs = (input: unknown) => {
 
 // SECTION: Session facts
 
-const REPORT_PATH =
-  /^\.state\/results\/report-complete-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$/iu;
+const RESULTS_PREFIX = `${stateRel("results")}/`;
+const REPORT_RESULT = resultFilePattern("report", "complete");
+const CLEANUP_RESULT = resultFilePattern("worktree", "cleanup");
 
 const MAX_REPORT_BYTES = 1024 * 1024;
 
 const readReportResult = (session: string, relative: string) => {
-  const results = fs.realpathSync.native(
-    path.join(session, ".state", "results")
-  );
+  const results = fs.realpathSync.native(statePath(session, "results"));
 
   const file = fs.realpathSync.native(path.join(session, relative));
 
   if (
     results === session ||
-    !isWithin(results, session) ||
-    !isWithin(file, results) ||
+    !within(session, results) ||
+    !within(results, file) ||
     !fs.statSync(file).isFile()
   ) {
     return null;
@@ -343,8 +346,7 @@ const tallyVerification = (
 
   if (
     !isRecord(delivered) ||
-    !isStringValue(delivered["source"]) ||
-    !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(delivered["source"]) ||
+    !isGitObjectId(delivered["source"]) ||
     !Array.isArray(statuses)
   ) {
     return null;
@@ -352,6 +354,7 @@ const tallyVerification = (
 
   const verification: Verification = {
     verified: 0,
+    inspected: 0,
     manual: 0,
     waived: 0,
     missing: 0,
@@ -367,7 +370,7 @@ const tallyVerification = (
 
     const id = status["criterion"];
 
-    const state = VERIFICATION_STATES.find(
+    const state = CRITERION_STATES.find(
       (candidate) => candidate === status["state"]
     );
 
@@ -375,7 +378,7 @@ const tallyVerification = (
       state === undefined ||
       id === "" ||
       seen.has(id) ||
-      (id !== "contract" && !/^SC[1-9]\d*$/u.test(id))
+      (id !== "contract" && !isCriterionId(id))
     ) {
       return null;
     }
@@ -399,7 +402,8 @@ const verificationOf = (session: string, relative: string | undefined) => {
   if (
     relative === undefined ||
     relative === "" ||
-    !REPORT_PATH.test(relative) ||
+    !relative.startsWith(RESULTS_PREFIX) ||
+    !REPORT_RESULT.test(relative.slice(RESULTS_PREFIX.length)) ||
     relative.includes("\n") ||
     relative.includes("\r")
   ) {
@@ -485,53 +489,10 @@ const statOrNull = (file: string) => {
   }
 };
 
-/** Latest `capture.end` across the session's diagnostics; an empty window when none exists. */
-const latestCaptureEnd = (folder: string) => {
-  let latest: number | undefined;
-
-  try {
-    for (const name of listDir(path.join(folder, ".state", "diagnostics"))) {
-      if (!name.endsWith(".json")) {
-        continue;
-      }
-
-      let raw: unknown;
-
-      try {
-        raw = JSON.parse(
-          stripBom(
-            fs.readFileSync(
-              path.join(folder, ".state", "diagnostics", name),
-              "utf-8"
-            )
-          )
-        );
-      } catch {
-        continue;
-      }
-
-      const capture = isRecord(raw) ? raw["capture"] : undefined;
-      const end = isRecord(capture) ? capture["end"] : undefined;
-
-      if (isNumberValue(end) && Number.isFinite(end)) {
-        latest = Math.max(latest ?? end, end);
-      }
-    }
-  } catch {
-    // NOTE: an unreadable diagnostics folder is reported by sessionFacts as a partial collection.
-    latest = undefined;
-  }
-
-  return latest;
-};
-
 // SECTION: Wall clock
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
-
-const TERMINAL_RESULT =
-  /^(?<tool>report-complete|worktree-cleanup)-[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$/iu;
 
 const captureEndOf = (start: unknown, end: unknown) => {
   if (isFiniteNumber(end)) {
@@ -566,7 +527,7 @@ const scanCaptures = (folder: string) => {
     untimed: 0,
   };
 
-  const directory = path.join(folder, ".state", "diagnostics");
+  const directory = statePath(folder, "diagnostics");
   let names: string[];
 
   try {
@@ -597,13 +558,7 @@ const scanCaptures = (folder: string) => {
       continue;
     }
 
-    // NOTE: same shape gate as sessionFacts, so a capture it rejects gives no timing evidence here.
-    if (
-      !isRecord(raw) ||
-      !Array.isArray(raw["phases"]) ||
-      !Array.isArray(raw["invocations"]) ||
-      !Array.isArray(raw["reviews"])
-    ) {
+    if (!isCaptureShape(raw)) {
       scan.malformed += 1;
       scan.untimed += 1;
       continue;
@@ -613,7 +568,7 @@ const scanCaptures = (folder: string) => {
     const start = isRecord(capture) ? capture["start"] : undefined;
     const end = isRecord(capture) ? capture["end"] : undefined;
 
-    const phases: unknown[] = raw["phases"];
+    const phases: unknown[] = raw.phases;
 
     // An opened capture has no end yet; its start is the latest time it proves.
     const endMs = captureEndOf(start, end);
@@ -680,7 +635,7 @@ const scanResults = (session: string) => {
     failedReportMs: [],
   };
 
-  const directory = path.join(session, ".state", "results");
+  const directory = statePath(session, "results");
   let results: string;
   let names: string[];
 
@@ -695,16 +650,16 @@ const scanResults = (session: string) => {
     return scan;
   }
 
-  if (results === session || !isWithin(results, session)) {
+  if (results === session || !within(session, results)) {
     scan.outside = true;
 
     return scan;
   }
 
   for (const name of names) {
-    const tool = TERMINAL_RESULT.exec(name)?.groups?.["tool"];
+    const cleanup = CLEANUP_RESULT.test(name);
 
-    if (tool === undefined) {
+    if (!cleanup && !REPORT_RESULT.test(name)) {
       continue;
     }
 
@@ -714,7 +669,7 @@ const scanResults = (session: string) => {
     try {
       const stat = fs.lstatSync(file);
 
-      if (!stat.isFile() || !isWithin(fs.realpathSync.native(file), results)) {
+      if (!stat.isFile() || !within(results, fs.realpathSync.native(file))) {
         scan.skipped += 1;
         continue;
       }
@@ -727,7 +682,7 @@ const scanResults = (session: string) => {
 
     scan.entries += 1;
 
-    if (tool === "worktree-cleanup") {
+    if (cleanup) {
       scan.cleanupMs.push(modifiedMs);
       continue;
     }
@@ -735,7 +690,7 @@ const scanResults = (session: string) => {
     let report: ReturnType<typeof readReportResult> = null;
 
     try {
-      report = readReportResult(session, `.state/results/${name}`);
+      report = readReportResult(session, `${RESULTS_PREFIX}${name}`);
     } catch {
       report = null;
     }
@@ -886,7 +841,7 @@ const hasCalls = (run: { roundWorkload?: { calls?: unknown }[] }) =>
 
 /** Round folders `<session>/.state/reviews/<review>/round-<n>`, keyed as sessionFacts keys them; the number comes from the folder name because round.json may be unreadable. */
 const roundFolders = (session: string, unavailable: string[]) => {
-  const root = path.join(session, ".state", "reviews");
+  const root = reviewRoot(session);
 
   try {
     return listDir(root)
@@ -894,19 +849,15 @@ const roundFolders = (session: string, unavailable: string[]) => {
         (review) => statOrNull(path.join(root, review))?.isDirectory() === true
       )
       .flatMap((review) => {
-        const reviewRoot = path.join(root, review);
-        const key = `review-${crypto.createHash("sha256").update(reviewRoot).digest("hex").slice(0, 16)}`;
+        const directory = reviewDirectory(session, review);
+        const key = reviewKey(diagnosticSubject(directory));
 
-        return listDir(reviewRoot)
+        return reviewRoundEntries(listDir(directory))
           .filter(
-            (name) =>
-              /^round-\d+$/u.test(name) &&
-              statOrNull(path.join(reviewRoot, name))?.isDirectory() === true
+            ({ name }) =>
+              statOrNull(path.join(directory, name))?.isDirectory() === true
           )
-          .map((name) => ({
-            review: key,
-            round: Number(name.slice("round-".length)),
-          }));
+          .map(({ number }) => ({ review: key, round: number }));
       });
   } catch (error) {
     unavailable.push(`rounds: ${readErrorReason(error)}`);
@@ -924,7 +875,9 @@ const hostEnvOf = (options: MeasureOptions, host: string, hostId: string) => {
     USERPROFILE: options.home,
   };
 
-  for (const name of HOST_SESSION_ENV.get(host) ?? []) {
+  for (const name of isPlatformId(host)
+    ? USAGE_ADAPTERS[host].sessionEnv
+    : []) {
     env[name] = hostId;
   }
 
@@ -935,8 +888,7 @@ const hostTokensOf = (host: HostUsageFacts) =>
   host.rows
     .filter((row) => row.role === "host")
     .reduce(
-      (total, row) =>
-        total + billedTokens(row, host.platform ?? "", row.reasoningInOutput),
+      (total, row) => total + billedTokens(row, row.reasoningInOutput),
       0
     );
 
@@ -950,12 +902,8 @@ const claudeTranscript = (
   env: NodeJS.ProcessEnv,
   home: string
 ) => {
-  const configured = env["CLAUDE_CONFIG_DIR"];
-
   const root = path.join(
-    configured !== undefined && configured !== ""
-      ? configured
-      : path.join(home, ".claude"),
+    USAGE_ADAPTERS.claude.storeRoot(home, (name) => env[name]),
     "projects"
   );
 
@@ -1102,7 +1050,13 @@ const measureSide = (
   const manifest = manifestOf(folder, where);
   const nativeId = side.nativeId ?? manifest.sessionId;
   const startMs = Date.parse(manifest.createdAt);
-  const endMs = latestCaptureEnd(folder) ?? startMs;
+  const captures = scanCaptures(folder);
+
+  const ends = captures.times.flatMap(({ opened, endMs: end }) =>
+    opened ? [] : [end]
+  );
+
+  const endMs = ends.length ? Math.max(...ends) : startMs;
   const unavailable: string[] = [];
   const fold = foldOf(folder, unavailable);
   const env = hostEnvOf(options, side.host, nativeId);
@@ -1166,7 +1120,6 @@ const measureSide = (
   }
 
   const facts = sanitizeFacts(run);
-  const captures = scanCaptures(folder);
 
   const wallClock = wallClockOf(
     manifest.createdAt,
@@ -1682,7 +1635,7 @@ export const renderComparison = (comparison: Comparison) => {
       metric("Verification", ({ efficiency: { verification } }) =>
         verification
           ? [
-              ...VERIFICATION_STATES.map(
+              ...CRITERION_STATES.map(
                 (state) => `${verification[state]} ${state}`
               ),
               ...verification.criteria.map(({ id, state }) => `${id} ${state}`),
@@ -1803,36 +1756,6 @@ const canonicalPath = (target: string) => {
   return path.join(fs.realpathSync.native(existing), ...missing);
 };
 
-const isWithin = (child: string, parent: string) => {
-  const rel = path.relative(parent, child);
-
-  return (
-    rel === "" ||
-    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
-  );
-};
-
-const envOr = (env: NodeJS.ProcessEnv, name: string, fallback: string) => {
-  const value = env[name];
-
-  return value === undefined || value === "" ? fallback : value;
-};
-
-// NOTE: each root repeats its usage adapter's rule (claude.ts, codex.ts, agy.ts, opencode-db.ts); a new store needs a row here.
-const hostStoreRoots = (home: string, env: NodeJS.ProcessEnv) => [
-  envOr(env, "CLAUDE_CONFIG_DIR", path.join(home, ".claude")),
-  envOr(env, "CODEX_HOME", path.join(home, ".codex")),
-  envOr(
-    env,
-    "ANTIGRAVITY_APP_DATA_DIR",
-    path.join(home, ".gemini", "antigravity")
-  ),
-  path.join(
-    envOr(env, "XDG_DATA_HOME", path.join(home, ".local", "share")),
-    "opencode"
-  ),
-];
-
 /** Refuses an --out folder inside, or equal to, a measured session folder or a host store; runs before any write. */
 const assertOutside = (
   dir: string,
@@ -1849,11 +1772,14 @@ const assertOutside = (
         root: side.session,
       }))
     ),
-    ...hostStoreRoots(home, env).map((root) => ({ kind: "host store", root })),
+    ...Object.values(USAGE_ADAPTERS).map((adapter) => ({
+      kind: "host store",
+      root: adapter.storeRoot(home, (name) => env[name]),
+    })),
   ];
 
   for (const { kind, root } of guarded) {
-    if (isWithin(target, canonicalPath(root))) {
+    if (within(canonicalPath(root), target)) {
       throw new Error(`--out must not be inside or equal a ${kind}: ${root}`);
     }
   }

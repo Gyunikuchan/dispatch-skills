@@ -1,6 +1,7 @@
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
+import { strictlyWithin } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
 import { skipsCheckEvidence, strictEvidence } from "./evidence.ts";
 import {
@@ -9,12 +10,12 @@ import {
   pendingIntegration,
   pendingSync,
 } from "./integration-state.ts";
-import { confirmGate, gate, latest, levelGate } from "./ledger.ts";
-import type { Fold, Hashes } from "./ledger.ts";
+import { confirmGate, gate, levelGate } from "./ledger.ts";
 import { present } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { checks, loadPlan, taskCriteria, taskSection } from "./plan-view.ts";
-import type { LedgerRecord } from "./records.ts";
+import { isPhase, latest, openEscalations } from "./records.ts";
+import type { Fold, Hashes, LedgerRecord } from "./records.ts";
 import { candidate, isStale } from "./writers.ts";
 
 export const HINT_MAX_BYTES = 240;
@@ -27,15 +28,6 @@ export interface StepHintInput {
   session?: string;
   manifest?: Manifest;
 }
-
-const EXCLUDED_ACTIONS = new Set([
-  "delegate run",
-  "diagnostics render",
-  "worktree cleanup",
-]);
-
-export const isHintExcludedAction = (action: string) =>
-  EXCLUDED_ACTIONS.has(action);
 
 const formatHint = (text: string) =>
   clipBytes(text.replaceAll(/[\r\n]+/gu, " "), HINT_MAX_BYTES);
@@ -64,25 +56,6 @@ const verifiedLiveTree = (value: unknown) => {
     )
     ? first
     : undefined;
-};
-
-const hasOpenEscalation = (fold: Fold) => {
-  const states = new Map<string, unknown>();
-
-  for (const record of fold.records) {
-    if (record.kind === "escalation") {
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      states.set(String(record.data["id"]), record.data["state"]);
-    }
-  }
-
-  for (const state of states.values()) {
-    if (state === "open") {
-      return true;
-    }
-  }
-
-  return false;
 };
 
 const renderReview = (targetArg: string) =>
@@ -115,14 +88,10 @@ export const sessionInitHint = (reused: boolean) =>
     : SCOPE_ROUND;
 
 // A brief outside the session or beyond the hint bound renders as its placeholder.
-const briefInSession = (session: string | undefined, briefPath: string) => {
-  const relative =
-    session === undefined
-      ? ""
-      : path.relative(session, briefPath).replaceAll("\\", "/");
-
-  return relative.startsWith("..") ? "" : relative;
-};
+const briefInSession = (session: string | undefined, briefPath: string) =>
+  session !== undefined && strictlyWithin(session, briefPath)
+    ? path.relative(session, briefPath).replaceAll("\\", "/")
+    : "";
 
 const worktreeCreateHint = (value: unknown, session: string | undefined) => {
   const task = isRecord(value) ? value["task"] : undefined;
@@ -262,14 +231,9 @@ export const stepHint = ({
     return undefined;
   }
 
-  // Row 2: standalone, terminal, and review-adjudication actions omit hints.
-  if (isHintExcludedAction(action)) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
-    return undefined;
-  }
-
+  // Row 2: actions whose contract sets `hint: false` never reach this pass.
   // Row 3: open escalations block downstream guidance until resolved.
-  if (hasOpenEscalation(fold)) {
+  if (openEscalations(fold).length > 0) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }
@@ -365,7 +329,7 @@ export const stepHint = ({
   }
 
   // Row 10: closed integration emits no hint.
-  const integratePhase: unknown = latest(fold, "integrate")?.data?.["phase"];
+  const integratePhase: unknown = latest(fold, "integrate")?.data?.phase;
 
   if (integratePhase === "closed") {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
@@ -425,13 +389,11 @@ export const stepHint = ({
     }
 
     try {
-      const plan = loadPlan(session, manifest);
+      const plan = loadPlan(fold, manifest);
 
       const lastDone = fold.records.findLast(
         (record) =>
-          record.kind === "integrate" &&
-          record.seq > integration.seq &&
-          record.data["phase"] === "done"
+          record.seq > integration.seq && isPhase(record, "integrate", "done")
       );
 
       if (lastDone) {
@@ -465,10 +427,8 @@ export const stepHint = ({
 
           const lastFix = fold.records.findLast(
             (record) =>
-              record.kind === "integrate" &&
               record.seq > lastDone.seq &&
-              (record.data["phase"] === "fix" ||
-                record.data["phase"] === "test-cleanup")
+              isPhase(record, "integrate", "fix", "test-cleanup")
           );
 
           const minSeq = lastFix?.seq ?? lastDone.seq;

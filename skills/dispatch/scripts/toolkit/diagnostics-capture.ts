@@ -2,15 +2,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord, loadCandidateConfig } from "../lib/config.ts";
+import { loadCandidateConfig } from "../lib/config.ts";
+import { sha256 } from "../lib/hash.ts";
 import {
   generateSkillHashes,
   readVersion,
   skillFingerprint,
-  sha256,
 } from "../lib/integrity.ts";
-import { nodeLinkFs } from "../lib/node-fs-ext.ts";
-import type { PlatformKey } from "../lib/platform.ts";
+import { isRecord } from "../lib/json.ts";
+import { nodeLinkFs, writeAtomic } from "../lib/node-fs-ext.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
+import { statePath, stateRel } from "../lib/session-paths.ts";
 import {
   delegateAgentsDropped,
   delegateResponseActor,
@@ -23,35 +25,51 @@ import type {
 import { launchDigest } from "../lib/usage/dispatch-role.ts";
 import { hostSessionId } from "../lib/usage/index.ts";
 import type { HostStage } from "../lib/usage/rows.ts";
+import { SPECS } from "../platforms/index.ts";
+import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
-import type { CliDeps, HandlerResult } from "./cli.ts";
+import { containedSessionPath } from "./contained-path.ts";
 import {
   opt,
   recoveryRef,
   refusalMessage,
   token,
+  normalizeUsage,
+  sanitizeFacts,
 } from "./domain/diagnostics-gates.ts";
-import { REFUSED_REQUESTS } from "./domain/diagnostics-types.ts";
-import { normalizeUsage, sanitizeFacts } from "./domain/diagnostics.ts";
-import type { RunFacts } from "./domain/diagnostics.ts";
-import { containedSessionPath } from "./ledger.ts";
+import {
+  delegateAgentId,
+  REFUSED_REQUESTS,
+} from "./domain/diagnostics-types.ts";
+import type { RunFacts } from "./domain/diagnostics-types.ts";
+import { SLOT_LABEL_SOURCE } from "./domain/ids.ts";
+import type { CliDeps, HandlerResult } from "./handler.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { recoveryTargetHash } from "./review-state.ts";
 
-const CAPTURE_DIRECTORY = ".state/diagnostics";
 export const CAPTURE_FAILURE_SUFFIX = ".failure.json";
 
 export const captureDirectory = (session: string) =>
-  path.join(session, CAPTURE_DIRECTORY);
+  statePath(session, "diagnostics");
 
-const capturePointer = (ref: string) => `${CAPTURE_DIRECTORY}/${ref}.json`;
+const capturePointer = (ref: string) => stateRel("diagnostics", `${ref}.json`);
+
+// Diagnostics are optional evidence: a capture failure never changes a workflow outcome.
+const contained = <T>(body: () => T | undefined): T | undefined => {
+  try {
+    return body();
+  } catch {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the body and failed branches.
+    return undefined;
+  }
+};
 
 export const diagnosticSubject = (directory: string) =>
   sha256(directory).slice(0, 16);
 
 export const hostThreadId = (
-  platform: PlatformKey | null,
+  platform: PlatformId | null,
   env: Record<string, string | undefined>,
   sessionPath: string
 ) => {
@@ -79,7 +97,7 @@ const readDiagnosticsConfig = (skillRoot: string) => {
   const loaded = loadCandidateConfig(skillRoot);
 
   if (!loaded.ok) {
-    if (!loaded.candidateSeen) {
+    if (loaded.path === null) {
       return { enabled: false, config: {} };
     }
 
@@ -98,47 +116,40 @@ const readDiagnosticsConfig = (skillRoot: string) => {
 export const diagnosticsEnabled = (skillRoot: string) =>
   readDiagnosticsConfig(skillRoot).enabled;
 
-const BUILD_CACHE_FILE = ".state/build-cache.json";
-
 // `generateSkillHashes` already returns its entries sorted by path.
 const computeBuild = (skillRoot: string) =>
   sha256(JSON.stringify(Object.entries(generateSkillHashes(skillRoot))));
 
 // The build hash reads every skill file; reuse it while the stat fingerprint of the hashed set is unchanged.
 const cachedBuild = (session: string, skillRoot: string) => {
-  const file = path.join(session, BUILD_CACHE_FILE);
-  let fingerprint: string | undefined;
+  const file = statePath(session, "build-cache.json");
+  const fingerprint = contained(() => skillFingerprint(skillRoot));
 
-  try {
-    fingerprint = skillFingerprint(skillRoot);
-    const cached: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+  // A missing, corrupt, or unreadable cache falls through to a fresh hash.
+  const cached = contained(() => {
+    const value: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
 
-    if (
-      isRecord(cached) &&
-      cached["schemaVersion"] === 1 &&
-      cached["skillRoot"] === skillRoot &&
-      cached["fingerprint"] === fingerprint &&
-      typeof cached["build"] === "string"
-    ) {
-      return cached["build"];
-    }
-  } catch {
-    void 0;
-    // A missing, corrupt, or unreadable cache falls through to a fresh hash.
+    return isRecord(value) &&
+      value["schemaVersion"] === 1 &&
+      value["skillRoot"] === skillRoot &&
+      value["fingerprint"] === fingerprint
+      ? value["build"]
+      : undefined;
+  });
+
+  if (fingerprint !== undefined && typeof cached === "string") {
+    return cached;
   }
 
   const build = computeBuild(skillRoot);
 
   if (fingerprint !== undefined) {
-    try {
+    contained(() => {
       nodeLinkFs.writeAtomic(
         file,
         `${JSON.stringify({ schemaVersion: 1, skillRoot, fingerprint, build })}\n`
       );
-    } catch {
-      void 0;
-      // The cache is best-effort; the computed build still serves this call.
-    }
+    });
   }
 
   return build;
@@ -149,13 +160,8 @@ const isInvocationRow = (value: unknown): value is Invocation =>
   Boolean(value) && typeof value === "object";
 
 /** Diagnostics state for the host pointer; an unreadable or invalid config reads as off, since `doctor` reports it as `config-invalid`. */
-export const diagnosticsOn = (skillRoot: string) => {
-  try {
-    return diagnosticsEnabled(skillRoot);
-  } catch {
-    return false;
-  }
-};
+export const diagnosticsOn = (skillRoot: string) =>
+  contained(() => diagnosticsEnabled(skillRoot)) ?? false;
 
 // The host stage a runner call reports; review calls map by their review kind.
 const hostStageOf = (
@@ -191,8 +197,8 @@ export const observeTool = (
   deps: CliDeps
 ):
   | { deps: CliDeps; finish: (outcome: HandlerResult) => string | undefined }
-  | undefined => {
-  try {
+  | undefined =>
+  contained(() => {
     const { enabled, config } = readDiagnosticsConfig(deps.skillRoot);
 
     if (!enabled) {
@@ -221,13 +227,12 @@ export const observeTool = (
       reviews: [],
     };
 
-    const directory = captureDirectory(session);
     const ref = crypto.randomUUID();
     const file = path.join(session, capturePointer(ref));
     facts.capture = { state: "opened", start: started };
     facts.config = config;
 
-    try {
+    contained(() => {
       const version = readVersion(deps.skillRoot);
 
       if (version !== undefined && version !== "") {
@@ -235,22 +240,13 @@ export const observeTool = (
       }
 
       facts.build = cachedBuild(session, deps.skillRoot);
-    } catch {
-      void 0;
-      // Version and build identity are optional capture facts.
-    }
+    });
 
     let pendingPersistence = false;
 
     const persist = () => {
-      const temp = `${file}.tmp`;
-
       try {
-        fs.mkdirSync(directory, { recursive: true });
-        fs.writeFileSync(temp, `${JSON.stringify(sanitizeFacts(facts))}\n`, {
-          mode: 0o600,
-        });
-        fs.renameSync(temp, file);
+        writeAtomic(file, `${JSON.stringify(sanitizeFacts(facts))}\n`);
         pendingPersistence = false;
       } catch {
         pendingPersistence = true;
@@ -260,38 +256,16 @@ export const observeTool = (
           (capture.storageFailed ?? 0) + 1
         );
 
-        // Preserve the previous capture when an optional update fails.
-        const marker = file + CAPTURE_FAILURE_SUFFIX;
-        const markerTemp = `${marker}.tmp`;
-
-        try {
-          fs.writeFileSync(
-            markerTemp,
+        // Preserve the previous capture when an optional update fails; `pendingPersistence` still records the loss when the marker fails too.
+        contained(() => {
+          writeAtomic(
+            file + CAPTURE_FAILURE_SUFFIX,
             `${JSON.stringify({
               kind: "storage-failure",
               count: capture.storageFailed,
-            })}\n`,
-            { mode: 0o600 }
+            })}\n`
           );
-          fs.renameSync(markerTemp, marker);
-        } catch {
-          void 0;
-          // The failure marker is itself best-effort; `pendingPersistence` still records the loss.
-        } finally {
-          try {
-            fs.rmSync(markerTemp, { force: true });
-          } catch {
-            void 0;
-            // A leftover temp file is harmless.
-          }
-        }
-      } finally {
-        try {
-          fs.rmSync(temp, { force: true });
-        } catch {
-          void 0;
-          // A leftover temp file is harmless.
-        }
+        });
       }
     };
 
@@ -320,17 +294,17 @@ export const observeTool = (
       persist();
     };
 
-    // oxlint-disable-next-line eslint/complexity -- row collection branches per row shape, seen set, and usage-scope class.
     const collect = (
       rows: unknown,
       request: Parameters<CliDeps["delegate"]>[1]
     ) => {
-      try {
+      // oxlint-disable-next-line eslint/complexity -- row collection branches per row shape, seen set, and usage-scope class.
+      contained(() => {
         if (!Array.isArray(rows)) {
           return;
         }
 
-        const slot = /^(?<cap1>[A-Za-z0-9_-]+\[\d+\])\.log$/u.exec(
+        const slot = new RegExp(`^(${SLOT_LABEL_SOURCE})\\.log$`, "u").exec(
           path.basename(request.logPath)
         )?.[1];
 
@@ -369,11 +343,14 @@ export const observeTool = (
                   const agent =
                     actor === undefined
                       ? undefined
-                      : `delegate-${role === "subagent" ? "child-" : ""}${crypto
-                          .createHmac("sha256", path.resolve(session))
-                          .update(JSON.stringify([i.platform, role, actor]))
-                          .digest("hex")
-                          .slice(0, 16)}`;
+                      : delegateAgentId(
+                          role === "subagent",
+                          crypto
+                            .createHmac("sha256", path.resolve(session))
+                            .update(JSON.stringify([i.platform, role, actor]))
+                            .digest("hex")
+                            .slice(0, 16)
+                        );
 
                   const dispatchRole: DispatchRole =
                     role === "delegate"
@@ -395,7 +372,11 @@ export const observeTool = (
             attempt,
             platform: i.platform,
             model:
-              i.model ?? (i.platform === "copilot" ? "unavailable" : "default"),
+              i.model ??
+              (SPECS[i.platform].invocationAttribution?.measured ===
+              "measured-only"
+                ? "unavailable"
+                : "default"),
             mode: i.mode,
             surface: "cli",
             launched: i.launched,
@@ -428,8 +409,7 @@ export const observeTool = (
               Object.keys(i.usage.models).length &&
               !usage?.models && { reportedModelAmbiguous: true as const }),
             ...(i.lifecycleSteps && { lifecycleSteps: i.lifecycleSteps }),
-            ...(i.nudge === true && { nudge: true as const }),
-            ...(i.wrapUp === true && { wrapUp: true as const }),
+            ...launchMarksOf(i),
           });
           const logical = request.targetSlot ?? slot;
 
@@ -449,10 +429,7 @@ export const observeTool = (
         if (added || pendingPersistence) {
           persist();
         }
-      } catch {
-        void 0;
-        /* Malformed optional runner metadata cannot change its outcome. */
-      }
+      });
     };
 
     persist();
@@ -467,7 +444,7 @@ export const observeTool = (
             return undefined;
           }
 
-          try {
+          return contained(() => {
             const relative = capturePointer(candidate);
             const stat = fs.lstatSync(path.join(session, relative));
 
@@ -524,14 +501,11 @@ export const observeTool = (
                   .map((reply) => reply.slot)
               ).size;
             };
-          } catch {
-            // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the handler and failed branches.
-            return undefined;
-          }
+          });
         },
-        // oxlint-disable-next-line eslint/complexity -- event fold branches per slot/native state, validation outcome, and routing update.
         diagnostics(event) {
-          try {
+          // oxlint-disable-next-line eslint/complexity -- event fold branches per slot/native state, validation outcome, and routing update.
+          contained(() => {
             if (
               event.subject === recoverySubject &&
               ((event.kind === "slot" && event.state === "done") ||
@@ -614,10 +588,7 @@ export const observeTool = (
             }
 
             persist();
-          } catch {
-            void 0;
-            // Diagnostic events never change a workflow outcome.
-          }
+          });
         },
         async delegate(platform, request, mode) {
           try {
@@ -626,16 +597,11 @@ export const observeTool = (
               {
                 ...request,
                 collectUsage: true,
-                ...(platform === "opencode" && { collectLifecycle: true }),
+                collectLifecycle: true,
                 onInvocation(row) {
                   collect([row], request);
 
-                  try {
-                    request.onInvocation?.(row);
-                  } catch {
-                    void 0;
-                    // An observer failure must not change the delegate outcome.
-                  }
+                  contained(() => request.onInvocation?.(row));
                 },
               },
               mode
@@ -645,26 +611,22 @@ export const observeTool = (
 
             return result;
           } catch (error) {
-            try {
-              collect(
-                typeof error === "object" &&
-                  error !== null &&
-                  "invocations" in error
-                  ? error.invocations
-                  : undefined,
-                request
-              );
-            } catch {
-              void 0;
-              // Capture failure must not mask the delegate error rethrown below.
-            }
+            collect(
+              typeof error === "object" &&
+                error !== null &&
+                "invocations" in error
+                ? error.invocations
+                : undefined,
+              request
+            );
 
             throw error;
           }
         },
       },
       finish(outcome) {
-        try {
+        // A capture that cannot be finished offers no resume reference.
+        return contained(() => {
           facts.phases = [
             {
               key: phase,
@@ -733,15 +695,7 @@ export const observeTool = (
 
           // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the persisted and skipped branches.
           return undefined;
-        } catch {
-          // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the finished and failed branches.
-          return undefined;
-          // A capture that cannot be finished offers no resume reference.
-        }
+        });
       },
     };
-  } catch {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the observer and failed branches.
-    return undefined;
-  }
-};
+  });

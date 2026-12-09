@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type {
   OpencodeMessage,
   OpencodeRead,
@@ -133,7 +133,7 @@ const ports = (results: ProcessResult[], prepare?: RunnerPorts["prepare"]) => {
       },
       signal: () => {},
     },
-    clock: { now: () => 0, every: () => () => {} },
+    clock: { now: () => 0, every: () => () => {}, after: () => () => {} },
     fs: {
       readText: () => "body",
       writeText: () => {},
@@ -467,7 +467,6 @@ test("opencode json text extraction", () => {
     status: "ok",
     text: "Hello world",
     sessionId: "ses",
-    resume: "opencode:lmstudio/qwen",
   });
 });
 
@@ -716,6 +715,7 @@ test("opencode large tool events keep usage", () => {
     scope: "invocation",
     provenance: "opencode.step.finish",
     inputSemantics: "uncached",
+    reasoningInOutput: false,
   });
 });
 
@@ -741,13 +741,13 @@ const sessionContext = (read: UsageReader) => ({
   launchStartMs: 100,
   launchEndMs: 200,
   resumed: true,
-  readOpencodeMessages: read,
   transcripts: {
     fs: {
       list: () => [],
       stat: () => null,
       read: () => Buffer.alloc(0),
       decompress: null,
+      opencodeMessages: read,
     },
     budget: { remaining: 1024 * 1024 },
   },
@@ -910,6 +910,7 @@ test("opencode sessionUsage reports incomplete when DB attribution is unavailabl
     scope: "invocation" as const,
     provenance: "opencode.step.finish",
     inputSemantics: "uncached" as const,
+    reasoningInOutput: false,
   };
 
   const partial: OpencodeMessage[] = [

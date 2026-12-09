@@ -1,72 +1,73 @@
 // Design parse + lint + governed text. Increment selection by
 // graph priority belongs to the design machine, not here.
 
-import { isRecord } from "../../lib/config.ts";
 import {
   SPEC_PIN_VALUE,
   boxValues,
   documentTitle,
-  findPlaceholders,
+  governedText,
   hasBehaviour,
   isFillerNote,
-  lintLongParagraphs,
-  LONG_PARAGRAPH_WORDS,
-  lintMermaidSummaries,
-  lintSectionOrder,
-  lintSummaryBox,
+  linter,
+  lintDocumentShell,
   RESOLUTION_HEADING,
 } from "./document-lint.ts";
-import type { PlaceholderVocabulary } from "./document-lint.ts";
+import { INCREMENT_ID_SOURCE, namesIncrement, REQ_ID_SOURCE } from "./ids.ts";
 import {
   sectionRanges,
+  splitRow,
   structuralLines,
-  withoutSections,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import type { DesignIncrement, LintDefect, ParsedDesign } from "./types.ts";
 
-// NOTE: only these presentation notices stay warnings; every other design code blocks, so a new code fails closed.
-const NOTICE_CODES: ReadonlySet<LintDefect["code"]> = new Set([
-  "increment-behaviour",
-  "section-order",
-  "leftover-placeholder",
-  "long-paragraph",
-  "filler-note",
-  "diagram-missing-summary",
-]);
+const REQUIREMENT_REF = new RegExp(String.raw`\b${REQ_ID_SOURCE}\b`, "gu");
 
-const severityOf = (code: LintDefect["code"]) =>
-  NOTICE_CODES.has(code) ? "warning" : "defect";
-
-const lint = (code: LintDefect["code"], line: number | null, message: string) =>
-  ({
-    code,
-    severity: severityOf(code),
-    line,
-    message,
-  }) satisfies LintDefect;
+// NOTE: every design code blocks except these presentation notices, so a bad design is withheld.
+const lint = linter({
+  "missing-section": "defect",
+  "missing-requirement-ref": "defect",
+  "missing-increment-details": "defect",
+  "missing-increment-field": "defect",
+  "missing-summary-box": "defect",
+  "summary-label": "defect",
+  "graph-header": "defect",
+  "invalid-priority": "defect",
+  "duplicate-id": "defect",
+  "missing-increments": "defect",
+  "invalid-id-sequence": "defect",
+  "invalid-priority-order": "defect",
+  "missing-prerequisite": "defect",
+  cycle: "defect",
+  "unknown-requirement": "defect",
+  "unsatisfied-requirement": "defect",
+  "increment-behaviour": "warning",
+  "section-order": "warning",
+  "long-paragraph": "warning",
+  "filler-note": "warning",
+  "diagram-missing-summary": "warning",
+});
 
 const BOX_LABELS = ["Parent", "Decide", "Risk", "Increments"];
 
-const REQUIRED_SECTIONS = [
-  "At a Glance",
-  "Approach",
-  "Architecture & Boundaries",
-  "Alternatives & Decisions",
-  "Risks, Security & Operations",
-  "Increment Dependency Graph",
-  "Increment Details",
-  "Final Integration",
-];
+/** The design's required `##` sections in template order. */
+const DESIGN_HEADINGS = {
+  glance: "## At a Glance",
+  approach: "## Approach",
+  architecture: "## Architecture & Boundaries",
+  decisions: "## Alternatives & Decisions",
+  risks: "## Risks, Security & Operations",
+  graph: "## Increment Dependency Graph",
+  details: "## Increment Details",
+  integration: "## Final Integration",
+} as const;
 
-/** Design section order after the title and summary box: approach and architecture before decisions, risks and increment detail. */
-const DESIGN_SECTION_ORDER = [
-  "## At a Glance",
-  ...REQUIRED_SECTIONS.flatMap((heading) =>
-    heading === "At a Glance" ? [] : [`## ${heading}`]
-  ),
-  RESOLUTION_HEADING,
-] as const;
+const DESIGN_SCHEMA = {
+  sectionOrder: [...Object.values(DESIGN_HEADINGS), RESOLUTION_HEADING],
+  lint,
+};
+
+const GRAPH_COLUMNS = ["ID", "Priority", "Summary", "Prerequisites", "Paths"];
 
 // NOTE: visible behaviour bullets above `<details>` are the single home for an increment's outcome and observable behaviour.
 const INCREMENT_FIELDS = [
@@ -77,14 +78,6 @@ const INCREMENT_FIELDS = [
   "Rollback boundary",
   "Parallel safety",
 ];
-
-const splitColumns = (line: string) =>
-  line
-    .trim()
-    .replace(/^\|/u, "")
-    .replace(/\|$/u, "")
-    .split("|")
-    .map((column) => column.trim());
 
 const sectionBody = (lines: readonly StructuralLine[], heading: string) => {
   const [range] = sectionRanges(lines, heading);
@@ -118,26 +111,53 @@ const splitTopLevel = (value: string) => {
   return parts;
 };
 
+const GRAPH_ROW = new RegExp(
+  String.raw`^\|\s*${INCREMENT_ID_SOURCE}\s*\|`,
+  "u"
+);
+
+const GRAPH_PRIORITY = new RegExp(
+  String.raw`^\|\s*${INCREMENT_ID_SOURCE}\s*\|\s*(?<cap1>\d+)\s*\|`,
+  "u"
+);
+
+const DETAIL_HEADING = new RegExp(
+  String.raw`^###\s+(?<cap1>${INCREMENT_ID_SOURCE})\b`,
+  "u"
+);
+
+/** The graph header must name GRAPH_COLUMNS in order, so no column is read from the wrong cell. */
+const graphHeaderDefects = (header: { text: string; line: number } | null) =>
+  splitRow(header?.text ?? "").join("|") === GRAPH_COLUMNS.join("|")
+    ? []
+    : [
+        lint(
+          "graph-header",
+          header?.line ?? null,
+          `Increment Dependency Graph columns must be ${GRAPH_COLUMNS.join(", ")} in that order.`
+        ),
+      ];
+
 /** `| I<nn> | <priority> | <summary> | <prerequisites> | <paths> |` rows of the graph section only. */
 export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   const defects: LintDefect[] = [];
   const increments: DesignIncrement[] = [];
   const ids = new Set<string>();
+  let header: { text: string; line: number } | null = null;
 
-  for (const { text, line } of sectionBody(
-    lines,
-    "## Increment Dependency Graph"
-  ) ?? []) {
-    if (!/^\|\s*I\d{2}\s*\|/u.test(text)) {
+  for (const { text, line } of sectionBody(lines, DESIGN_HEADINGS.graph) ??
+    []) {
+    if (!GRAPH_ROW.test(text)) {
+      if (header === null && text.trimStart().startsWith("|")) {
+        header = { text, line };
+      }
+
       continue;
     }
 
-    const columns = splitColumns(text);
+    const columns = splitRow(text);
     const id = columns[0] ?? "";
-
-    const priority = Number(
-      /^\|\s*I\d{2}\s*\|\s*(?<cap1>\d+)\s*\|/u.exec(text)?.[1]
-    );
+    const priority = Number(GRAPH_PRIORITY.exec(text)?.[1]);
 
     if (Number.isNaN(priority)) {
       defects.push(
@@ -179,7 +199,9 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
     });
   }
 
-  if (!increments.length) {
+  if (increments.length) {
+    defects.push(...graphHeaderDefects(header));
+  } else {
     defects.push(
       lint(
         "missing-increments",
@@ -282,8 +304,8 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
   let current: IncrementBlock | null = null;
   let afterDetails = false;
 
-  for (const entry of sectionBody(lines, "## Increment Details") ?? []) {
-    const heading = /^###\s+(?<cap1>I\d{2})\b/u.exec(entry.text)?.[1];
+  for (const entry of sectionBody(lines, DESIGN_HEADINGS.details) ?? []) {
+    const heading = DETAIL_HEADING.exec(entry.text)?.[1];
 
     if (heading !== undefined) {
       current = { line: entry.line, behaviour: [], fields: [] };
@@ -322,11 +344,7 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
 
     const bullet = /^ {0,3}[-*+]\s+(?<cap1>.+)$/u.exec(entry.text)?.[1]?.trim();
 
-    if (
-      bullet === undefined ||
-      bullet === "" ||
-      /^(?:Constraints|Overlap|Field):/iu.test(bullet)
-    ) {
+    if (bullet === undefined || bullet === "") {
       continue;
     }
 
@@ -338,113 +356,6 @@ const incrementDetails = (lines: readonly StructuralLine[]) => {
 
 // SECTION: Public API
 
-/** Field shapes of a stored design; `asParsedDesign` checks graph consistency. */
-const isParsedDesign = (value: unknown): value is ParsedDesign => {
-  if (
-    !isRecord(value) ||
-    !isRecord(value["box"]) ||
-    !Object.values(value["box"]).every((v) => typeof v === "string") ||
-    !isRecord(value["details"]) ||
-    typeof value["governedText"] !== "string" ||
-    !Array.isArray(value["increments"]) ||
-    !value["increments"].length
-  ) {
-    return false;
-  }
-
-  const { details } = value;
-
-  if (
-    !Object.values(details).every(
-      (row) =>
-        isRecord(row) && Object.values(row).every((v) => typeof v === "string")
-    )
-  ) {
-    return false;
-  }
-
-  return value["increments"].every(
-    (row) =>
-      isRecord(row) &&
-      typeof row["id"] === "string" &&
-      /^I\d{2}$/u.test(row["id"]) &&
-      Number.isInteger(row["priority"]) &&
-      typeof row["summary"] === "string" &&
-      Array.isArray(row["behaviour"]) &&
-      row["behaviour"].every((v) => typeof v === "string") &&
-      isRecord(details[row["id"]]) &&
-      Array.isArray(row["prerequisites"]) &&
-      row["prerequisites"].every((v) => typeof v === "string") &&
-      Array.isArray(row["paths"]) &&
-      row["paths"].length > 0 &&
-      row["paths"].every((v) => typeof v === "string" && v.trim() !== "")
-  );
-};
-
-/** Concrete design guard at journal-consuming machine boundaries. */
-export const asParsedDesign = (design: unknown) => {
-  if (!isParsedDesign(design)) {
-    return null;
-  }
-
-  const ids = new Set(design.increments.map((row) => row.id));
-
-  const priorities = design.increments
-    .map((row) => row.priority)
-    .toSorted((a, b) => a - b);
-
-  if (
-    ids.size !== design.increments.length ||
-    priorities.some((n, i) => n !== i + 1) ||
-    [...ids]
-      .toSorted()
-      .some((id, i) => id !== `I${String(i + 1).padStart(2, "0")}`)
-  ) {
-    return null;
-  }
-
-  if (
-    design.increments.some((row) =>
-      row.prerequisites.some((id) => !ids.has(id))
-    )
-  ) {
-    return null;
-  }
-
-  const graph = new Map(
-    design.increments.map((row) => [row.id, row.prerequisites])
-  );
-
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
-
-  const acyclic = (id: string) => {
-    if (visiting.has(id)) {
-      return false;
-    }
-
-    if (visited.has(id)) {
-      return true;
-    }
-
-    visiting.add(id);
-
-    if (!(graph.get(id) ?? []).every(acyclic)) {
-      return false;
-    }
-
-    visiting.delete(id);
-    visited.add(id);
-
-    return true;
-  };
-
-  return [...ids].every(acyclic) ? design : null;
-};
-
-export const governedDesignText = (source: string) =>
-  withoutSections(source, [RESOLUTION_HEADING]);
-
 export const detailField = (
   details: Record<string, string> | undefined,
   field: string
@@ -452,54 +363,6 @@ export const detailField = (
   Object.entries(details ?? {}).find(
     ([k]) => k.toLowerCase() === field.toLowerCase()
   )?.[1] ?? "";
-
-export const designScopeGrew = (before: ParsedDesign, after: ParsedDesign) => {
-  const beforePaths = new Set(before.increments.flatMap((row) => row.paths));
-
-  for (const afterRow of after.increments) {
-    for (const p of afterRow.paths) {
-      if (!beforePaths.has(p)) {
-        return true;
-      }
-    }
-
-    const beforeRow = before.increments.find((row) => row.id === afterRow.id);
-
-    if (!beforeRow) {
-      return true;
-    }
-
-    const beforeVal = detailField(before.details[afterRow.id], "Validation");
-    const afterVal = detailField(after.details[afterRow.id], "Validation");
-
-    if (afterVal !== beforeVal) {
-      return true;
-    }
-  }
-
-  const beforeLines = structuralLines(before.governedText);
-  const afterLines = structuralLines(after.governedText);
-
-  const beforeIntegration = (
-    sectionBody(beforeLines, "## Final Integration") ?? []
-  )
-    .map((l) => l.text.trim())
-    .filter(Boolean)
-    .join("\n");
-
-  const afterIntegration = (
-    sectionBody(afterLines, "## Final Integration") ?? []
-  )
-    .map((l) => l.text.trim())
-    .filter(Boolean)
-    .join("\n");
-
-  if (beforeIntegration !== afterIntegration) {
-    return true;
-  }
-
-  return false;
-};
 
 const incrementCountNote = (value: string, count: number) => {
   if (!/^[1-9]\d*$/u.test(value)) {
@@ -544,43 +407,23 @@ const detailFields = (
 };
 
 /** Parses and lints a design; any defect-severity diagnostic fails the parse and withholds the design. */
-export const parseDesign = (
-  source: string,
-  options: { placeholders?: PlaceholderVocabulary } = {}
-) => {
+export const parseDesign = (source: string) => {
   const lines = structuralLines(source);
   const defects: LintDefect[] = [];
 
-  for (const heading of REQUIRED_SECTIONS) {
-    if (!sectionRanges(lines, `## ${heading}`).length) {
+  for (const heading of Object.values(DESIGN_HEADINGS)) {
+    if (!sectionRanges(lines, heading).length) {
       defects.push(
-        lint("missing-section", null, `Design requires ## ${heading}.`)
+        lint("missing-section", null, `Design requires ${heading}.`)
       );
     }
   }
 
-  defects.push(
-    ...lintSectionOrder(lines, DESIGN_SECTION_ORDER),
-    ...lintMermaidSummaries(lines)
-  );
-
-  for (const { line, words } of lintLongParagraphs(lines)) {
-    defects.push(
-      lint(
-        "long-paragraph",
-        line,
-        `Prose paragraph has ${words} words; use bullets or shorten it to ${LONG_PARAGRAPH_WORDS} words.`
-      )
-    );
-  }
-
-  const approach = (sectionBody(lines, "## Approach") ?? [])
+  const approach = (sectionBody(lines, DESIGN_HEADINGS.approach) ?? [])
     .map((entry) => entry.text)
     .join("\n");
 
-  const approachRequirements = [
-    ...new Set(approach.match(/\bREQ-[1-9]\d*\b/gu)),
-  ];
+  const approachRequirements = [...new Set(approach.match(REQUIREMENT_REF))];
 
   if (!approachRequirements.length) {
     defects.push(
@@ -646,38 +489,23 @@ export const parseDesign = (
 
   const count = graph.increments.length;
 
-  defects.push(
-    ...lintSummaryBox(source, BOX_LABELS, {
-      Parent: SPEC_PIN_VALUE,
-      Increments: (value) => incrementCountNote(value, count),
-    })
-  );
-
-  if (options.placeholders) {
-    for (const { token, line } of findPlaceholders(
-      source,
-      options.placeholders
-    )) {
-      defects.push(
-        lint(
-          "leftover-placeholder",
-          line,
-          `Leftover template placeholder ${token}.`
-        )
-      );
-    }
-  }
-
   defects.push(...graph.defects);
 
-  // NOTE: helpers stamp their own table severity; classify by code so the partition stays total.
-  const classified = defects.map((item) => ({
-    ...item,
-    severity: severityOf(item.code),
-  }));
-
-  const blocking = classified.filter((item) => item.severity === "defect");
-  const warnings = classified.filter((item) => item.severity === "warning");
+  const { defects: blocking, warnings } = lintDocumentShell(
+    source,
+    lines,
+    {
+      ...DESIGN_SCHEMA,
+      box: {
+        labels: BOX_LABELS,
+        rules: {
+          Parent: SPEC_PIN_VALUE,
+          Increments: (value: string) => incrementCountNote(value, count),
+        },
+      },
+    },
+    defects
+  );
 
   if (blocking.length) {
     return { ok: false as const, defects: blocking, warnings };
@@ -697,7 +525,7 @@ export const parseDesign = (
       box: boxValues(source),
       increments: designIncrements,
       details,
-      governedText: governedDesignText(source),
+      governedText: governedText(source),
     },
   };
 };
@@ -737,15 +565,13 @@ export const validateApproachRequirements = (
 
 // SECTION: Increment scope
 
-const REQUIREMENT_REF = /\bREQ-[1-9]\d*\b/gu;
-
 // Approach bullets read `REQ-<n> → <strategy> in `I01`` or `... in `I01`–`I04``; the arrow splits owned REQs from the increment refs.
-const approachBullets = (governedText: string) => {
+const approachBullets = (source: string) => {
   const bullets: string[] = [];
 
   for (const { text } of sectionBody(
-    structuralLines(governedText),
-    "## Approach"
+    structuralLines(source),
+    DESIGN_HEADINGS.approach
   ) ?? []) {
     if (/^ {0,3}[-*+]\s+/u.test(text)) {
       bullets.push(text.replace(/^ {0,3}[-*+]\s+/u, ""));
@@ -755,23 +581,6 @@ const approachBullets = (governedText: string) => {
   }
 
   return bullets;
-};
-
-export const namesIncrement = (refs: string, id: string) => {
-  const target = Number(id.slice(1));
-
-  for (const match of refs
-    .replaceAll("`", "")
-    .matchAll(/\bI(?<cap1>\d{2})(?:\s*[–—-]\s*I(?<cap2>\d{2}))?\b/gu)) {
-    const from = Number(match[1]);
-    const to = match[2] === undefined ? from : Number(match[2]);
-
-    if (from <= target && target <= to) {
-      return true;
-    }
-  }
-
-  return false;
 };
 
 /** REQs scoped to one increment: bullets whose increment refs (single `I01` or range `I01`–`I04`) include it, unioned with the increment's `Scope` REQ refs. */
@@ -801,4 +610,107 @@ export const incrementRequirements = (
   return [...scoped].toSorted(
     (a, b) => Number(a.slice(4)) - Number(b.slice(4))
   );
+};
+
+/** The design row and scoped REQs of one increment; `problem` finishes "Governing design <path> ...". Plan lint and the verification scope share it. */
+export const resolveIncrement = (designText: string, increment: string) => {
+  const design = parseDesign(designText);
+
+  const row = design.ok
+    ? design.design.increments.find((entry) => entry.id === increment)
+    : undefined;
+
+  if (!design.ok || !row) {
+    return {
+      problem: design.ok
+        ? `has no increment ${increment}`
+        : "has blocking defects",
+    };
+  }
+
+  return {
+    design: design.design,
+    row,
+    reqs: incrementRequirements(design.design, increment),
+  };
+};
+
+// SECTION: Parallel safety
+
+const INCREMENT_IN = new RegExp(String.raw`\b${INCREMENT_ID_SOURCE}\b`, "iu");
+
+const SPELLED_RANGE = new RegExp(
+  String.raw`(?<cap1>\b${INCREMENT_ID_SOURCE})\s*(?:\s(?:to|through)\s|[\u2010-\u2012])\s*(?<cap2>${INCREMENT_ID_SOURCE}\b)`,
+  "giu"
+);
+
+/** The `Parallel safety` text that clauses and ids are read from: parenthetical spans go first (an unclosed `(` removes nothing); backticked spans without an id go next, so a file name never ends a clause; ids take one case; `to`, `through` and U+2010–U+2012 between two ids become the range dash. */
+const safetyText = (field: string) => {
+  let text = field;
+
+  for (let next = ""; next !== text;) {
+    next = text;
+    text = text.replaceAll(/\([^()]*\)/gu, " ");
+  }
+
+  return text
+    .replaceAll(/`[^`]*`/gu, (span) => (INCREMENT_IN.test(span) ? span : " "))
+    .replaceAll("`", "")
+    .replaceAll(/\bi(?=\d{2,}\b)/gu, "I")
+    .replaceAll(SPELLED_RANGE, "$1–$2");
+};
+
+/** The text of each `unsafe` clause of a `Parallel safety` field. A clause runs to the next `;` or word `safe` or `unaffected`, never to `.`, so an abbreviation cannot hide a later id. */
+const unsafeClauses = (field: string) =>
+  [
+    ...safetyText(field).matchAll(
+      /\bunsafe\b(?<cap1>[^;]*?)(?=;|\bsafe\b|\bunaffected\b|$)/giu
+    ),
+  ].map((match) => match[1] ?? "");
+
+/** Increment ids that the `unsafe` clauses of a `Parallel safety` field name. */
+export const unsafeNamedIncrements = (field: string, ids: readonly string[]) =>
+  new Set(
+    ids.filter((id) =>
+      unsafeClauses(field).some((clause) => namesIncrement(clause, id))
+    )
+  );
+
+export const startsSafe = (field: string) => /^\s*safe\b/iu.test(field);
+
+/** The `others` that cannot run beside `id`: either field names the other in an unsafe clause, holds an unsafe clause that names no increment, or names none and is not safe. An increment is never incompatible with itself. */
+export const incompatibleIncrements = (
+  design: Pick<ParsedDesign, "increments" | "details">,
+  id: string,
+  others: readonly string[]
+) => {
+  const ids = design.increments.map((row) => row.id);
+
+  const profile = (target: string) => {
+    const field = detailField(design.details[target], "Parallel safety");
+    const named = unsafeNamedIncrements(field, ids);
+
+    return {
+      named,
+      open:
+        unsafeClauses(field).some(
+          (clause) => !ids.some((other) => namesIncrement(clause, other))
+        ) ||
+        (named.size === 0 && !startsSafe(field)),
+    };
+  };
+
+  const mine = profile(id);
+
+  return others.filter((other) => {
+    const theirs = profile(other);
+
+    return (
+      other !== id &&
+      (mine.open ||
+        theirs.open ||
+        mine.named.has(other) ||
+        theirs.named.has(id))
+    );
+  });
 };

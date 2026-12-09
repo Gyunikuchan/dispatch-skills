@@ -5,13 +5,29 @@ import path from "node:path";
 import { mock, test } from "node:test";
 
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
+import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { atomic } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
+import {
+  both,
+  defined,
+  dictionaryOf,
+  flag,
+  jsonObject,
+  jsonValue,
+  listOf,
+  narrow,
+  numeric,
+  optional,
+  readJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject, JsonValue } from "../../helpers/guards.ts";
 import {
   CLEAN,
   designSource,
@@ -22,21 +38,6 @@ import {
   taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
-import {
-  both,
-  dictionaryOf,
-  flag,
-  jsonObject,
-  jsonValue,
-  listOf,
-  narrow,
-  numeric,
-  optional,
-  readJson,
-  withFields,
-  text,
-} from "./helpers/json.ts";
-import type { JsonObject, JsonValue } from "./helpers/json.ts";
 
 const blockedReport = (reason: string) =>
   JSON.stringify({ status: "BLOCKED", reason });
@@ -47,7 +48,6 @@ const reply = (replyText: string) =>
     outcome: {
       status: "ok" as const,
       text: replyText,
-      resume: null,
       sessionId: null,
     },
     invocations: [],
@@ -863,7 +863,7 @@ const PLAN_CEILING_OPTIONS = "re-author|model-effort|relax-split|close|defer";
 const CODE_CEILING_OPTIONS = "re-author|model-effort|relax-split";
 
 const addRecord = async (f: ReviewFixture, record: JsonObject) =>
-  await appendRecord(f.session, record, f.deps);
+  await appendRecords(f.session, record, f.deps);
 
 const openCeiling = async (f: ReviewFixture, review: string, ceiling: number) =>
   await addRecord(f, {
@@ -899,7 +899,7 @@ const planDelegate = (f: ReviewFixture, text: string) => {
     f.launches.push({ platform, request, mode });
 
     return {
-      outcome: { status: "ok", text, resume: null, sessionId: null },
+      outcome: { status: "ok", text, sessionId: null },
       invocations: [],
     };
   };
@@ -1208,7 +1208,6 @@ const codeAccepted = async (
       outcome: {
         status: "ok",
         text: report("src.ts:L1", `Defect ${step}`, "MUST"),
-        resume: null,
         sessionId: null,
       },
       invocations: [],
@@ -2007,10 +2006,15 @@ test("zero-round ceiling resolutions run required review for pending rejections"
 
       const round = narrow(
         f.read(5, "round.json"),
-        withFields({ scope: text, requests: listOf(jsonObject) })
+        withFields({
+          scope: text,
+          requests: listOf(jsonObject),
+          confirmationOnly: flag,
+        })
       );
 
       assert.match(round.scope, /^Re-review round 5 \(confirmation-only\)/u);
+      assert.equal(round.confirmationOnly, true);
       assert.equal(round.requests.length, 1);
       assert.equal(
         narrow(
@@ -2042,10 +2046,15 @@ test("zero-round ceiling resolutions run required review for pending rejections"
 
       const round = narrow(
         f.read(5, "round.json"),
-        withFields({ scope: text, requests: listOf(jsonObject) })
+        withFields({
+          scope: text,
+          requests: listOf(jsonObject),
+          confirmationOnly: flag,
+        })
       );
 
       assert.match(round.scope, /^Re-review round 5 \(confirmation-only\)/u);
+      assert.equal(round.confirmationOnly, true);
       assert.equal(round.requests.length, 1);
       assert.equal(
         narrow(
@@ -2136,10 +2145,15 @@ test("zero-round ceiling resolutions run required review for pending rejections"
 
       const round = narrow(
         f.read(5, "round.json"),
-        withFields({ scope: text, requests: listOf(jsonObject) })
+        withFields({
+          scope: text,
+          requests: listOf(jsonObject),
+          confirmationOnly: flag,
+        })
       );
 
       assert.match(round.scope, /^Re-review round 5 \(confirmation-only\)/u);
+      assert.equal(round.confirmationOnly, true);
       assert.equal(round.requests.length, 1);
       assert.equal(
         narrow(
@@ -2451,7 +2465,7 @@ const rejectedMustRound = async (
         : CLEAN;
 
     return {
-      outcome: { status: "ok", text, resume: null, sessionId: null },
+      outcome: { status: "ok", text, sessionId: null },
       invocations: [],
     };
   };
@@ -2493,7 +2507,7 @@ const answerConfirmation = (f: ReviewFixture) => {
       : CLEAN;
 
     return {
-      outcome: { status: "ok", text, resume: null, sessionId: null },
+      outcome: { status: "ok", text, sessionId: null },
       invocations: [],
     };
   };
@@ -2842,6 +2856,10 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
       assert.match(round.scope, /^Re-review round 2 \(full\)/u);
       assert.deepEqual(targetSlotIds(round), ["claude[0]", "agy[0]"]);
       assert.doesNotMatch(round.scope, /confirmation-only/u);
+      assert.equal(
+        narrow(f.read(2, "round.json"), jsonObject)["confirmationOnly"],
+        undefined
+      );
       assert.match(defined(reads[0]).prompt, /### Review against/u);
       assert.match(
         defined(reads[0]).prompt,
@@ -2871,6 +2889,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+        confirmationOnly: true,
       });
       await f.add("ruling", {
         subject: `review:${PLAN_REVIEW}:R1-F001`,
@@ -2940,6 +2959,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
           },
         ],
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+        confirmationOnly: true,
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -2950,7 +2970,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
           repositoryCheck: { state: "unavailable", reason: "fixture" },
         })
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -3154,6 +3174,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+        confirmationOnly: true,
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -3164,7 +3185,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
           repositoryCheck: { state: "unavailable", reason: "fixture" },
         })
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -3222,6 +3243,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         ...first,
         generation: 1,
         scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+        confirmationOnly: true,
       });
       const second = narrow(f.read(2, "findings.json"), jsonObject);
       fs.writeFileSync(
@@ -3233,7 +3255,7 @@ test("non-code rerun scope names changed headings only with a prior snapshot", a
         })
       );
       fs.rmSync(path.join(f.directory, "round-2", "target.snapshot.md"));
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -3490,6 +3512,7 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
       ...first,
       generation: 1,
       scope: `Re-review round 2 (confirmation-only) — comparison: ${first.target}..${first.target}`,
+      confirmationOnly: true,
     });
     const second = narrow(f.read(2, "findings.json"), jsonObject);
     fs.writeFileSync(
@@ -3500,7 +3523,7 @@ test("explicit pins override saved roster on an admitted repository rerun", asyn
         repositoryCheck: { state: "unavailable", reason: "fixture" },
       })
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -3730,25 +3753,56 @@ const recordReviewNoop = async (f: ReviewFixture, cycle: number) => {
   });
 };
 
+// A clean integration checkout at `head()`: a commit's tree id is the commit id, and the diff holds one path.
+const integrationGit =
+  (head: () => string): ReviewFixture["deps"]["run"] =>
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  (argv) => {
+    const [, command] = argv;
+    const last = argv.at(-1) ?? "";
+    let stdout = "";
+
+    if (command === "rev-parse") {
+      stdout = last.endsWith("^{tree}")
+        ? last.slice(0, -"^{tree}".length)
+        : head();
+    } else if (command === "diff") {
+      stdout = "src/file.ts\0";
+    }
+
+    return Promise.resolve({ exit: 0, stderr: "", stdout });
+  };
+
 const recordCleanupSkip = async (f: ReviewFixture) => {
-  await addRecord(f, {
-    kind: "note",
-    by: "orchestrator",
-    key: "test-cleanup:skip",
-    data: { text: "Reviewed src/file.ts" },
-  });
+  const { run } = f.deps;
+  f.deps.run = integrationGit(() => INTEGRATION_HEAD);
+
+  try {
+    await appendCleanupCheckpoint(
+      f.session,
+      "skip",
+      { head: INTEGRATION_HEAD },
+      f.deps
+    );
+  } finally {
+    f.deps.run = run;
+  }
 };
 
-const recordZeroCleanup = async (f: ReviewFixture) => {
-  await f.add("integrate", {
-    phase: "test-cleanup",
-    from: INTEGRATION_HEAD,
-    fromTree: INTEGRATION_HEAD,
-    to: INTEGRATION_HEAD,
-    removed: [],
-    deleted: 0,
-    merged: 0,
-    trees: {},
+const recordToolCleanup = async (f: ReviewFixture, to: string) => {
+  await addRecord(f, {
+    kind: "integrate",
+    by: "tool",
+    data: {
+      phase: "test-cleanup",
+      from: INTEGRATION_HEAD,
+      fromTree: INTEGRATION_HEAD,
+      to,
+      removed: [],
+      deleted: to === INTEGRATION_HEAD ? 0 : 1,
+      merged: 0,
+      trees: {},
+    },
   });
 };
 
@@ -3865,26 +3919,30 @@ const integrationWarningCases: {
     warning: NO_TEST_CLEANUP,
   },
   {
+    name: "unbound cleanup skip note",
+    arrange: async (f) => {
+      await recordReviewVerification(f);
+      await addRecord(f, {
+        kind: "note",
+        by: "orchestrator",
+        key: "test-cleanup:skip",
+        data: { text: "Reviewed src/file.ts" },
+      });
+    },
+    warning: NO_TEST_CLEANUP,
+  },
+  {
     name: "zero-count cleanup record",
     arrange: async (f) => {
       await recordReviewVerification(f);
-      await recordZeroCleanup(f);
+      await recordToolCleanup(f, INTEGRATION_HEAD);
     },
   },
   {
     name: "verification followed by recorded cleanup commit",
     arrange: async (f) => {
       await recordReviewVerification(f);
-      await f.add("integrate", {
-        phase: "test-cleanup",
-        from: INTEGRATION_HEAD,
-        fromTree: INTEGRATION_HEAD,
-        to: CLEANUP_HEAD,
-        removed: [],
-        deleted: 1,
-        merged: 0,
-        trees: {},
-      });
+      await recordToolCleanup(f, CLEANUP_HEAD);
     },
     cleanupCommit: true,
   },
@@ -3951,25 +4009,7 @@ for (const item of reviewWarningCases) {
         await recordReviewVerification(f);
         await recordCleanupSkip(f);
         let head = INTEGRATION_HEAD;
-        // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-        f.deps.run = (argv) => {
-          const [, command] = argv;
-          let stdout: string;
-
-          if (command === "rev-parse") {
-            stdout = head;
-          } else if (command === "diff") {
-            stdout = "src/file.ts\0";
-          } else {
-            stdout = "";
-          }
-
-          return Promise.resolve({
-            exit: 0,
-            stderr: "",
-            stdout,
-          });
-        };
+        f.deps.run = integrationGit(() => head);
 
         const first = await f.call("code", "integration", "low");
         assert.equal(first.exit, 0, JSON.stringify(first));
@@ -4032,26 +4072,9 @@ for (const item of reviewWarningCases) {
         await item.prepare?.(f);
         await openReviewIntegration(f);
         await item.arrange?.(f);
-        // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-        f.deps.run = (argv) => {
-          const [, command] = argv;
-          let stdout: string;
-
-          if (command === "rev-parse") {
-            stdout =
-              item.cleanupCommit === true ? CLEANUP_HEAD : INTEGRATION_HEAD;
-          } else if (command === "diff") {
-            stdout = "src/file.ts\0";
-          } else {
-            stdout = "";
-          }
-
-          return Promise.resolve({
-            exit: 0,
-            stderr: "",
-            stdout,
-          });
-        };
+        f.deps.run = integrationGit(() =>
+          item.cleanupCommit === true ? CLEANUP_HEAD : INTEGRATION_HEAD
+        );
 
         const result = await f.call("code", "integration", "low");
         assertReviewWarning(f, result, item.warning);
@@ -4151,7 +4174,7 @@ test("reviewRun refuses broken-citation on new and superseded rounds but not nat
       fs.writeFileSync(f3.plan, planSource("See `src/missing.ts:1`."));
 
       return {
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       };
     };
@@ -4898,7 +4921,6 @@ test("review run continuing a saved round keeps its roster and warns naming the 
         outcome: {
           status: "ok",
           text: blockedReport("fixture"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],

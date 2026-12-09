@@ -3,22 +3,30 @@
 // endpoint gets a `/models` preflight, the GPU lock, and a WAN proxy trap; a remote endpoint skips all three.
 // Bubblewrap sandbox on Linux only; elsewhere `sandbox: true` is `sandbox-unsupported`.
 
-import { isRecord } from "../lib/config.ts";
-import type { JsonObject } from "../lib/integrity.ts";
-import { opencodeModelValue } from "../lib/platform.ts";
+import type { JsonObject } from "../lib/json.ts";
+import { hasText, isRecord } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import {
   OPENCODE_COMPLETION_USAGE,
   opencodeUsage,
 } from "../lib/usage/opencode.ts";
-import { classifyFailure, failOutcome } from "./response.ts";
+import {
+  nativeOpencodeIntrospection,
+  resolveEffectiveOpencodeLaunch,
+  STANDALONE_UPGRADE,
+  STANDALONE_DEBUG,
+  unsupportedStandaloneDiagnostic,
+} from "./opencode-runtime.ts";
+import { osJoin } from "./os-path.ts";
+import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
 import type {
   LaunchRequest,
   OsEnv,
-  PlatformSpec,
   Prelaunch,
   PreparePorts,
+  ProbeOutput,
+  SpecOf,
 } from "./types.ts";
 
 interface ProxyEnv {
@@ -38,13 +46,13 @@ const PROXY_KEYS = [
 
 const VARIANT_UNAVAILABLE = /Variant unavailable/iu;
 
-const STANDALONE_UNSUPPORTED =
-  /(?:--standalone[\s\S]{0,100}(?:unknown|unrecognized|unsupported|invalid|unexpected|not supported|not recognized|not available)|(?:unknown|unrecognized|unsupported|invalid|unexpected|not supported|not recognized|not available)[\s\S]{0,100}--standalone)/iu;
+/** OpenCode model value: `P/M#E` with effort, otherwise `P/M`. */
+const modelValue = (model: string, effort?: string | null) =>
+  effort !== undefined && effort !== null && effort !== ""
+    ? `${model}#${effort}`
+    : model;
 
 const row = (v: unknown) => (isRecord(v) ? v : null);
-
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
 
 const NOOP_RELEASE = () => {
   /* no resources held */
@@ -57,7 +65,14 @@ const opencodeDesktopCandidates = (env: OsEnv) => {
 
   if (env.os === "win32") {
     return [
-      join(env, env.home, "AppData", "Local", "OpenCode", "opencode-cli-*.exe"),
+      osJoin(
+        env,
+        env.home,
+        "AppData",
+        "Local",
+        "OpenCode",
+        "opencode-cli-*.exe"
+      ),
     ];
   }
 
@@ -135,15 +150,6 @@ const parseEvents = (raw: string) => {
   };
 };
 
-export const unsupportedStandaloneDiagnostic = (text: string) =>
-  STANDALONE_UNSUPPORTED.test(text) ||
-  /(?:unknown|unrecognized|unsupported|invalid|unexpected)\s+arguments?:?\s+['"`]*(?:--)?standalone\b/iu.test(
-    text
-  );
-
-const join = (env: OsEnv, ...parts: string[]) =>
-  parts.join(env.os === "win32" ? "\\" : "/");
-
 /** Loopback hosts only: a LAN or remote host is not "local" for the WAN trap. */
 const isLocalHost = (host: string) => {
   const bare = host.replaceAll(/^\[|\]$/gu, "").toLowerCase();
@@ -174,15 +180,19 @@ export const bwrapArgv = (
 
   // OpenCode's writable dirs are XDG data/cache/state, each with an `opencode` leaf.
   const state = [
-    join(
+    osJoin(
       req.osEnv,
-      xdg.data ?? join(req.osEnv, home, ".local", "share"),
+      xdg.data ?? osJoin(req.osEnv, home, ".local", "share"),
       "opencode"
     ),
-    join(req.osEnv, xdg.cache ?? join(req.osEnv, home, ".cache"), "opencode"),
-    join(
+    osJoin(
       req.osEnv,
-      xdg.state ?? join(req.osEnv, home, ".local", "state"),
+      xdg.cache ?? osJoin(req.osEnv, home, ".cache"),
+      "opencode"
+    ),
+    osJoin(
+      req.osEnv,
+      xdg.state ?? osJoin(req.osEnv, home, ".local", "state"),
       "opencode"
     ),
   ];
@@ -279,10 +289,58 @@ export const prepareOpencode: (
   return { kind: "launch", env, release };
 };
 
-export const opencode: PlatformSpec = {
+const standaloneFailure = (output: ProbeOutput) => {
+  if (hasText(output.errorCode)) {
+    return "probe-error";
+  }
+
+  if (unsupportedStandaloneDiagnostic(`${output.stderr}\n${output.stdout}`)) {
+    return "unsupported-version";
+  }
+
+  if (output.exit !== 0 || output.stdoutTruncated === true) {
+    return "config-error";
+  }
+
+  try {
+    return Array.isArray(JSON.parse(output.stdout)) ? null : "config-error";
+  } catch {
+    return "config-error";
+  }
+};
+
+const hasAllBindSources = (
+  args: readonly string[],
+  exists: (path: string) => boolean
+) => {
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--bind" || args[index] === "--ro-bind") {
+      const source = args[index + 1];
+
+      if (source === undefined || !exists(source)) {
+        return false;
+      }
+
+      index += 2;
+    }
+
+    if (args[index] === "--") {
+      break;
+    }
+  }
+
+  return true;
+};
+
+export const opencode: SpecOf<"opencode"> = {
   id: "opencode",
   invocationAttribution: { measured: "prefer-measured" },
   ownedTreeLabel: "OpenCode",
+  resolveLaunch: async (binary, req, env, steps) =>
+    await resolveEffectiveOpencodeLaunch(
+      req,
+      nativeOpencodeIntrospection(binary, req, env, req.timeoutMs, steps)
+    ),
   stepEvent(line) {
     try {
       const type = row(JSON.parse(line))?.["type"];
@@ -307,7 +365,7 @@ export const opencode: PlatformSpec = {
         env.os === "win32" ? "opencode.cmd" : "opencode",
         env.os === "win32"
           ? "opencode.exe"
-          : join(env, env.home, ".opencode", "bin", "opencode"),
+          : osJoin(env, env.home, ".opencode", "bin", "opencode"),
       ],
     },
     {
@@ -317,7 +375,7 @@ export const opencode: PlatformSpec = {
     {
       id: "vscode",
       candidates: (env) => [
-        join(
+        osJoin(
           env,
           env.home,
           ".vscode",
@@ -330,27 +388,32 @@ export const opencode: PlatformSpec = {
     },
   ],
   sandbox: {
-    flags: ["bwrap"],
     inactive:
       /bwrap: [^\n]*(?:No permissions|Operation not permitted|setting up uid map)/iu,
     supported: (env) => env.os === "linux" && env.bubblewrap,
+    unavailable: (env) => env.os === "linux",
+    verify(cwd, osEnv, exists) {
+      // The launch binds `cwd` writable, so a missing `cwd` fails the check.
+      const argv = bwrapArgv({ cwd, osEnv, briefFile: null }, ["true"]);
+
+      return hasAllBindSources(argv.slice(1), exists) ? argv : null;
+    },
   },
-  native: "opencode",
+  probe: {
+    commands: ["config", "agents"].map((c) => [...STANDALONE_DEBUG, c]),
+    stdoutCapBytes: 1024 * 1024,
+    failure: standaloneFailure,
+  },
   modeCascadeOn: [],
   usage: opencodeUsage,
   sessionUsage: sessionUsageReader(
     "opencode",
-    (raw) => parseEvents(raw).sessionId,
-    (context, fs) =>
-      !fs.opencodeMessages && context.readOpencodeMessages
-        ? { fs: { ...fs, opencodeMessages: context.readOpencodeMessages } }
-        : {}
+    (raw) => parseEvents(raw).sessionId
   ),
   zeroUsageProvenance: OPENCODE_COMPLETION_USAGE,
   resumeUsage: "per-launch",
   outputCapBytes: 64 * 1024 * 1024,
-  resumeCommand: (id) => id,
-  attemptSession: (out) => validSessionId(parseEvents(out.stdout).sessionId),
+  attemptSession: (stdout) => validSessionId(parseEvents(stdout).sessionId),
   argv(req) {
     // Standalone owns the server lifecycle; `--pure` and `--variant` are v1-only and never emitted.
     const inner = [
@@ -363,7 +426,7 @@ export const opencode: PlatformSpec = {
     ];
 
     if (hasText(req.model)) {
-      inner.push("-m", opencodeModelValue(req.model, req.effort));
+      inner.push("-m", modelValue(req.model, req.effort));
     }
 
     if (hasText(req.resume)) {
@@ -384,20 +447,19 @@ export const opencode: PlatformSpec = {
     const diagnostics = [out.stderrTail, ...events.errors].join("\n").trim();
 
     if (out.exit === 0 && !events.errors.length && events.text) {
-      const handle =
-        req.endpoint ?? (hasText(req.model) ? `opencode:${req.model}` : null);
-
-      const id = validSessionId(events.sessionId);
-
-      return { status: "ok", text: events.text, sessionId: id, resume: handle };
+      return {
+        status: "ok",
+        text: events.text,
+        sessionId: validSessionId(events.sessionId),
+      };
     }
 
-    const detail = `opencode exit ${String(out.exit)}: ${diagnostics.slice(0, 300)}`;
+    const detail = exitDetail("opencode", out.exit, diagnostics);
 
     if (unsupportedStandaloneDiagnostic(diagnostics)) {
       return failOutcome(
         "config",
-        "OpenCode binary does not support --standalone; upgrade to a supported v2 binary. Shared-service fallback is disabled."
+        `${STANDALONE_UPGRADE}. Shared-service fallback is disabled.`
       );
     }
 

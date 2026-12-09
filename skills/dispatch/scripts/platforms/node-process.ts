@@ -2,18 +2,18 @@
 // the cap, stderr tail kept in memory. Deadline/idleness tree kills stay in the runner; OpenCode run and inspection
 // request bounded POSIX group settlement after normal completion and timeout/failure.
 
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import {
-  batchInvocation,
-  isBatchLauncher,
-  resolveComSpec,
+  KILL_ESCALATION_MS,
+  killChildTree,
+  signalGroup,
+  spawnTree,
 } from "./process-policy.ts";
-import type { RunnerFs } from "./runner.ts";
-import type { Launch, ProcessPort, ProcessResult } from "./types.ts";
+import type { Launch, ProcessPort, ProcessResult, RunnerFs } from "./types.ts";
 
 export const nodeRunnerFs: RunnerFs = {
   readText: (file) => fs.readFileSync(file, "utf-8"),
@@ -125,29 +125,16 @@ export const nodeProcess: ProcessPort = {
       throw new Error("nodeProcess.start: empty argv");
     }
 
-    // ComSpec is the host's own cmd.exe location; shell stays off and batchInvocation escapes every argument.
-    const batch = isBatchLauncher(process.platform, command)
-      ? batchInvocation(command, args, resolveComSpec(process.env))
-      : null;
-
     // Open the log first so a failure cannot orphan a running child.
     const log = fs.openSync(io.logPath, "w", 0o600);
-    let child: ReturnType<typeof spawn>;
+    let child: ChildProcess;
 
     try {
-      child = spawn(
-        batch ? batch.command : command,
-        batch ? batch.args : args,
-        {
-          cwd: launch.cwd,
-          env: launch.env,
-          detached: process.platform !== "win32",
-          stdio: [launch.stdin === null ? "ignore" : "pipe", "pipe", "pipe"],
-          windowsHide: true,
-          shell: false,
-          windowsVerbatimArguments: batch !== null,
-        }
-      );
+      child = spawnTree(command, args, {
+        cwd: launch.cwd,
+        env: launch.env,
+        stdin: launch.stdin === null ? "ignore" : "pipe",
+      });
     } catch (error) {
       fs.closeSync(log);
       throw error;
@@ -169,34 +156,12 @@ export const nodeProcess: ProcessPort = {
         return;
       }
 
-      if (child.pid !== undefined && child.pid > 0) {
-        if (process.platform === "win32") {
-          const killer = spawn(
-            "taskkill",
-            ["/PID", String(child.pid), "/T", "/F"],
-            {
-              windowsHide: true,
-              stdio: "ignore",
-            }
-          );
-
-          killer.on("error", () => {
-            child.kill("SIGKILL");
-          });
-        } else {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch {
-            child.kill("SIGKILL");
-          }
-        }
-      }
-
+      killChildTree(child);
       capTimer = setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();
         child.kill("SIGKILL");
-      }, 1000);
+      }, KILL_ESCALATION_MS);
     };
 
     child.stdout?.on("data", (chunk: Buffer) => {
@@ -293,15 +258,7 @@ export const nodeProcess: ProcessPort = {
       }
     };
 
-    const signal = (value: "SIGTERM" | "SIGKILL") => {
-      try {
-        process.kill(-pid, value);
-
-        return true;
-      } catch (error) {
-        return nodeErrorCode(error) === "ESRCH";
-      }
-    };
+    const signal = (value: "SIGTERM" | "SIGKILL") => signalGroup(pid, value);
 
     const initial = state();
 

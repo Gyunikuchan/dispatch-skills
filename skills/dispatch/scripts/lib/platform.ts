@@ -5,6 +5,7 @@ import fs from "node:fs";
 import nodeOs from "node:os";
 import path from "node:path";
 
+import { isPlatformId, modelEnv, sandboxedEnv } from "./platform-registry.ts";
 import type { PlatformId } from "./platform-registry.ts";
 
 /** XDG base-dir overrides that are set; omitted entirely when none are. */
@@ -19,8 +20,6 @@ const xdgOverrides = (env: EnvGet) => {
 
   return Object.keys(xdg).length ? { xdg } : {};
 };
-
-export type PlatformKey = PlatformId;
 
 export type OsId = "win32" | "darwin" | "linux";
 
@@ -120,27 +119,12 @@ export const currentOs: () => OsEnv = () => {
 
 // SECTION: Orchestrator
 
-// The host platform comes only from the session record; env supplies the model.
-const MODEL_ENV: Readonly<Record<PlatformKey, readonly string[]>> = {
-  agy: ["ANTIGRAVITY_MODEL", "GEMINI_MODEL"],
-  claude: ["CLAUDE_MODEL", "ANTHROPIC_MODEL"],
-  copilot: ["COPILOT_MODEL", "GITHUB_COPILOT_MODEL"],
-  opencode: ["OPENCODE_MODEL"],
-  codex: ["CODEX_MODEL"],
-};
-
 export interface Orchestrator {
-  platform: PlatformKey;
+  platform: PlatformId;
   model: string | null;
 }
 
-/** OpenCode `subagent` model value: `P/M#E` with effort, otherwise `P/M`. */
-export const opencodeModelValue = (model: string, effort?: string | null) =>
-  effort !== undefined && effort !== null && effort !== ""
-    ? `${model}#${effort}`
-    : model;
-
-/** The OS a brief renders for; tests set `hostOs` so a render never depends on the machine that runs it. Lives here, not in `cli.ts`: `cli.ts` imports `brief.ts`, so `brief.ts` cannot value-import it. */
+/** The OS a brief renders for and Windows-only retries follow; tests set `hostOs` so neither depends on the machine that runs it. Lives here, not in `cli.ts`: `contracts.ts` imports `brief.ts`, so `brief.ts` cannot value-import the CLI. */
 export const hostOsOf = (deps: { hostOs?: NodeJS.Platform }) =>
   deps.hostOs ?? process.platform;
 
@@ -170,21 +154,23 @@ export const summaryLaunch = (
     ? launchLine(models, effort)
     : `${launchLine(models.slice(0, 1), effort)} (+${models.length - 1} fallbacks in result)`;
 
-const isPlatformKey = (host: string): host is PlatformKey =>
-  Object.hasOwn(MODEL_ENV, host);
-
-/** The orchestrator for a recorded host, or null when the value is not a PlatformKey. */
+/** The orchestrator for a recorded host, or null when the value is not a PlatformId; env supplies only the model. */
 export const orchestratorFor = (host: unknown, env: EnvGet) => {
-  if (typeof host !== "string" || !isPlatformKey(host)) {
+  if (typeof host !== "string" || !isPlatformId(host)) {
     return null;
   }
 
   return {
     platform: host,
-    model: MODEL_ENV[host].map((name) => env(name)).find(Boolean) ?? null,
+    model:
+      modelEnv(host)
+        .map((name) => env(name))
+        .find(Boolean) ?? null,
   };
 };
 
-/** True when Claude Code's sandboxed Bash environment variables are present. */
-export const claudeHostSandboxed = (env: EnvGet) =>
-  Boolean(env("SANDBOX_RUNTIME")) || env("SANDBOX") === "1";
+/** True when the host's environment marks a sandbox that blocks platform delegates. */
+export const hostSandboxed = (host: PlatformId, env: EnvGet) =>
+  sandboxedEnv(host).some(([name, value]) =>
+    value === null ? Boolean(env(name)) : env(name) === value
+  );

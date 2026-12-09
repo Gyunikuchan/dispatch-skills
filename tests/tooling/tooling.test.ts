@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import {
   checkGlossaryMeanings,
   checkTerms,
-  toolingRoot,
 } from "../../scripts/check-terms.ts";
+import { toolingRoot } from "../../scripts/cli-args.ts";
 import { hashes } from "../../scripts/generate-hashes.ts";
 import { validateConfigs } from "../../scripts/validate-configs.ts";
-import { tempDir } from "../helpers/fake-ports.ts";
 import { defined } from "../helpers/guards.ts";
+
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "tooling-"));
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
@@ -68,6 +70,17 @@ test("root-aware hash fixture recognizes contract and catches drift", () => {
     ),
     ["SKILL.md"]
   );
+});
+
+test("a corrupt package.json fails hash generation instead of dropping the version", () => {
+  const root = tempDir();
+  const skill = path.join(root, "skills/dispatch");
+
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "contract");
+  fs.writeFileSync(path.join(root, "package.json"), "{");
+  assert.throws(() => hashes(root), SyntaxError);
+  assert.equal(fs.existsSync(path.join(skill, "skill-hashes.json")), false);
 });
 
 // SECTION: Root resolution

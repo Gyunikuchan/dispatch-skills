@@ -8,8 +8,8 @@ import path from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   publishQuotaFailure,
   readEmptyOutputBreaker,
@@ -29,12 +29,13 @@ import type {
 } from "../../skills/dispatch/scripts/toolkit/types.ts";
 import {
   defined,
-  isBoolean,
-  isNumber,
-  isString,
+  flag,
   narrow,
-  objectWith,
-} from "./helpers/json.ts";
+  nullable,
+  numeric,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 
 const execute = async (
   file: string,
@@ -93,7 +94,7 @@ const execFailureOf = (cause: unknown) => {
 
   const stderr: unknown = fields.get("stderr");
 
-  if (isNumber(code) && isString(stdout) && isString(stderr)) {
+  if (numeric(code) && text(stdout) && text(stderr)) {
     return { code, stdout, stderr };
   }
 
@@ -266,10 +267,7 @@ describe("quota state survives sessions and reprobe races", () => {
         { options: f.options, key: jsonKey(key), now: now + 1 }
       );
 
-      assert.equal(
-        narrow(state, objectWith({ skipped: isBoolean })).skipped,
-        true
-      );
+      assert.equal(narrow(state, withFields({ skipped: flag })).skipped, true);
 
       const other = initSession({
         repositoryRoot: f.repo,
@@ -329,8 +327,7 @@ describe("quota state survives sessions and reprobe races", () => {
 
       assert.equal(
         coalesced.every(
-          (result) =>
-            !narrow(result, objectWith({ published: isBoolean })).published
+          (result) => !narrow(result, withFields({ published: flag })).published
         ),
         true
       );
@@ -419,8 +416,8 @@ describe("quota state survives sessions and reprobe races", () => {
       assert.ok(
         results.some(
           (result) =>
-            narrow(result, objectWith({ generation: isString })).generation ===
-            active
+            narrow(result, withFields({ generation: nullable(text) }))
+              .generation === active
         )
       );
       assert.notEqual(active, old);
@@ -447,7 +444,7 @@ describe("quota state survives sessions and reprobe races", () => {
 
       assert.equal(result.exit, 0, result.stderr);
       assert.equal(
-        narrow(parseJson(result.stdout), objectWith({ appliesTo: isString }))
+        narrow(parseJson(result.stdout), withFields({ appliesTo: text }))
           .appliesTo,
         "future-waves"
       );
@@ -585,8 +582,7 @@ describe("empty-output breaker survives sessions and reprobes", () => {
 
       assert.equal(
         published.every(
-          (result) =>
-            narrow(result, objectWith({ published: isBoolean })).published
+          (result) => narrow(result, withFields({ published: flag })).published
         ),
         true
       );

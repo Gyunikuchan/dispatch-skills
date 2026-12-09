@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import { roundCause } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
-import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import type { FindingsValue } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 
 type Saved = FindingsValue["findings"][number];
 

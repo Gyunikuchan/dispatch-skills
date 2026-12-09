@@ -6,20 +6,21 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { main as entryMain } from "../../skills/dispatch/scripts/dispatch.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
 import { generateSkillHashes } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
-import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
+import { initRepo } from "./helpers/toolkit-repo.ts";
 
 const parseJsonValue: (text: string) => JsonValue = JSON.parse;
 
@@ -38,20 +39,20 @@ const CONFIG = JSON.stringify({
 
 const LOCAL_CONFIG = CONFIG.replace('"reader"', '"local-reader"');
 
-const reply = objectWith({
-  ok: isBoolean,
-  summary: isString,
-  path: maybe(nullable(isString)),
-  commit: maybe(isString),
-  inventory: maybe(isString),
-  reason: maybe(isString),
+const reply = withFields({
+  ok: flag,
+  summary: text,
+  path: optional(nullable(text)),
+  commit: optional(text),
+  inventory: optional(text),
+  reason: optional(text),
 });
 
-const doctorReply = objectWith({
-  doctor: objectWith({
-    ok: isBoolean,
-    integrity: objectWith({ status: isString }),
-    config: objectWith({ path: isString, problems: arrayOf(isString) }),
+const doctorReply = withFields({
+  doctor: withFields({
+    ok: flag,
+    integrity: withFields({ status: text }),
+    config: withFields({ path: text, problems: listOf(text) }),
   }),
 });
 
@@ -66,10 +67,10 @@ const git = (cwd: string, args: string[], input?: string) =>
 const gitBytes = (cwd: string, args: string[]) =>
   execFileSync("git", args, { cwd, windowsHide: true });
 
-const write = (root: string, relative: string, text: string) => {
+const write = (root: string, relative: string, body: string) => {
   const file = path.join(root, relative);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
+  fs.writeFileSync(file, body);
 };
 
 /** Commits a minimal skill whose manifest matches its files, unless `stale` leaves the manifest behind. */
@@ -104,12 +105,7 @@ const makeRepo = (prefix: string) => {
     fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   );
 
-  git(repo, ["init", "-q"]);
-  git(repo, ["config", "user.name", "Fixture"]);
-  git(repo, ["config", "user.email", "fixture@example.invalid"]);
-  git(repo, ["config", "core.autocrlf", "false"]);
-
-  write(repo, ".gitignore", `.scratch/\n${SKILL}/config.local.jsonc\n`);
+  initRepo(repo, { ".gitignore": `.scratch/\n${SKILL}/config.local.jsonc\n` });
 
   return repo;
 };

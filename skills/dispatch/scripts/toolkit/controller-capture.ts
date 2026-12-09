@@ -5,14 +5,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CONFIG_CANDIDATES, parseJsonc } from "../lib/config.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
 import { generateSkillHashes } from "../lib/integrity.ts";
 import { renameRetrying } from "../lib/node-fs-ext.ts";
-import type { PlatformKey } from "../lib/platform.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { reactivateSession, readManifest } from "../lib/session.ts";
-import type { CliDeps } from "./cli.ts";
+import { containedSessionPath } from "./contained-path.ts";
 import { doctorReport } from "./doctor.ts";
+import { isGitObjectId } from "./domain/ids.ts";
 import { git, gitFault, gitOk, gitRaw } from "./git.ts";
-import { containedSessionPath, gitObjectId } from "./ledger.ts";
+import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 
 const SKILL_TREE = "skills/dispatch";
@@ -24,7 +26,7 @@ const refusal = (message: string) => new ToolError(2, "fault", message);
 
 const asPosix = (file: string) => file.split(path.sep).join("/");
 
-const resolveCommit = async (deps: CliDeps, root: string, ref: string) => {
+const resolveCommit = async (deps: GitDeps, root: string, ref: string) => {
   // NOTE: a leading `-` would read as a Git option.
   const unresolved = new ToolError(
     1,
@@ -44,7 +46,7 @@ const resolveCommit = async (deps: CliDeps, root: string, ref: string) => {
     throw gitFault(args, root, found);
   }
 
-  if (found.exit === 1 || !gitObjectId(commit)) {
+  if (found.exit === 1 || !isGitObjectId(commit)) {
     throw unresolved;
   }
 
@@ -52,7 +54,7 @@ const resolveCommit = async (deps: CliDeps, root: string, ref: string) => {
 };
 
 const assertRegularFiles = async (
-  deps: CliDeps,
+  deps: GitDeps,
   root: string,
   tree: string
 ) => {
@@ -102,7 +104,7 @@ const assertDestinationFree = (destination: string) => {
 };
 
 /** The first existing config of the checkout when Git ignores it; a tracked config stays as committed. */
-const ignoredActiveConfig = async (deps: CliDeps, root: string) => {
+const ignoredActiveConfig = async (deps: GitDeps, root: string) => {
   const name = CONFIG_CANDIDATES.find((candidate) =>
     fs.existsSync(path.join(root, SKILL_TREE, candidate))
   );
@@ -135,7 +137,7 @@ const ignoredActiveConfig = async (deps: CliDeps, root: string) => {
     return { name, bytes };
   } catch (error) {
     throw refusal(
-      `Active config ${file} is unreadable or invalid: ${error instanceof Error ? error.message : String(error)}`
+      `Active config ${file} is unreadable or invalid: ${errorMessage(error)}`
     );
   }
 };
@@ -143,9 +145,9 @@ const ignoredActiveConfig = async (deps: CliDeps, root: string) => {
 export interface CaptureOptions {
   sessionDir: string;
   repositoryRoot: string;
-  host: PlatformKey;
+  host: PlatformId;
   ref: string | undefined;
-  deps: CliDeps;
+  deps: GitDeps;
 }
 
 /** Writes `<session>/controller/<commit>/` and its inventory; any refusal removes every partial write. */
@@ -221,7 +223,11 @@ export const captureController = async ({
     published = true;
     containedSessionPath(session, destinationRelative);
 
-    const doctor = doctorReport(session, destination, undefined, host);
+    const doctor = doctorReport({
+      session,
+      skillRoot: destination,
+      host,
+    });
 
     if (!doctor.ok || doctor.integrity.status !== "ok") {
       const problems = doctor.config.problems.join("; ");

@@ -4,33 +4,31 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { agyUsage } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
-import { agy } from "../../../skills/dispatch/scripts/platforms/agy.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
-import type {
-  DelegateRequest,
-  PlatformUsageContext,
-} from "../../../skills/dispatch/scripts/platforms/types.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
-  writeDiagnostics,
+  writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
-import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
+import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
+import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { recoveryTargetHash } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
-import { defined } from "../../helpers/guards.ts";
-import { memoryFs } from "../lib/usage/helpers/memory-fs.ts";
-import { flag, narrow, withFields, text } from "./helpers/json.ts";
-import type { JsonValue } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
-
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
-};
+import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
+import {
+  defined,
+  flag,
+  narrow,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonValue } from "../../helpers/guards.ts";
+import { usageFs } from "../../helpers/usage-fs.ts";
+import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
 
 const rosterSlot = (
   slot: string,
@@ -79,15 +77,6 @@ const roundSubject = (
     )
     .digest("hex")
     .slice(0, 16);
-
-const captureRuns = (session: string, invocations: unknown[]) => {
-  writeJson(path.join(session, ".state", "diagnostics", "run-1.json"), {
-    capture: { state: "completed", start: 0, end: 1 },
-    phases: [],
-    invocations,
-    reviews: [],
-  });
-};
 
 const attempt = (
   subject: string,
@@ -192,91 +181,6 @@ const saveRound = (input: {
   }
 };
 
-const encodeVarint = (val: number | bigint) => {
-  const bytes: number[] = [];
-  let n = BigInt(val);
-
-  while (n > 0x7fn) {
-    // oxlint-disable-next-line eslint/no-bitwise -- wire-format varint encoding requires bitwise operations
-    bytes.push(Number((n & 0x7fn) | 0x80n));
-    // oxlint-disable-next-line eslint/no-bitwise -- wire-format varint encoding requires bitwise operations
-    n >>= 7n;
-  }
-
-  // oxlint-disable-next-line eslint/no-bitwise -- wire-format varint encoding requires bitwise operations
-  bytes.push(Number(n & 0x7fn));
-
-  return bytes;
-};
-
-const encodeTag = (fieldNum: number, wireType: number) =>
-  // oxlint-disable-next-line eslint/no-bitwise -- wire-format varint encoding requires bitwise operations
-  encodeVarint((fieldNum << 3) | wireType);
-
-const encodeLengthDelimited = (
-  fieldNum: number,
-  content: Uint8Array | number[] | string
-) => {
-  const buf =
-    typeof content === "string"
-      ? Buffer.from(content, "utf-8")
-      : Buffer.from(content);
-
-  return [...encodeTag(fieldNum, 2), ...encodeVarint(buf.length), ...buf];
-};
-
-const buildGenMetadataBlob = (options: {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  reasoning?: number;
-  modelSlug?: string;
-  displayName?: string;
-  lastStepIndex?: number;
-}) => {
-  const tag1Fields: number[] = [];
-  const counters: number[] = [];
-
-  if (options.input !== undefined) {
-    counters.push(...encodeTag(2, 0), ...encodeVarint(options.input));
-  }
-
-  if (options.output !== undefined) {
-    counters.push(...encodeTag(3, 0), ...encodeVarint(options.output));
-  }
-
-  if (options.cacheRead !== undefined) {
-    counters.push(...encodeTag(5, 0), ...encodeVarint(options.cacheRead));
-  }
-
-  if (options.reasoning !== undefined) {
-    counters.push(...encodeTag(9, 0), ...encodeVarint(options.reasoning));
-  }
-
-  if (counters.length > 0) {
-    tag1Fields.push(...encodeLengthDelimited(4, counters));
-  }
-
-  if (options.modelSlug !== undefined) {
-    tag1Fields.push(...encodeLengthDelimited(19, options.modelSlug));
-  }
-
-  if (options.lastStepIndex !== undefined) {
-    const kv = [
-      ...encodeLengthDelimited(1, "last_step_index"),
-      ...encodeLengthDelimited(2, String(options.lastStepIndex)),
-    ];
-
-    tag1Fields.push(...encodeLengthDelimited(20, kv));
-  }
-
-  if (options.displayName !== undefined) {
-    tag1Fields.push(...encodeLengthDelimited(21, options.displayName));
-  }
-
-  return new Uint8Array(encodeLengthDelimited(1, tag1Fields));
-};
-
 const step = (
   name: string,
   elapsedMs: number,
@@ -353,8 +257,8 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
 
     assert.deepEqual(
       Object.fromEntries(seen),
-      { opencode: true, claude: undefined },
-      "only OpenCode collects lifecycle steps"
+      { opencode: true, claude: true },
+      "the observer asks every delegate for lifecycle steps; the runner keeps them only for specs that own a process tree"
     );
 
     const facts = sessionFacts(
@@ -395,7 +299,6 @@ test("nudge marker persists only for boolean resume launches", async () => {
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [
@@ -444,7 +347,12 @@ test("nudge marker persists only for boolean resume launches", async () => {
       narrow(facts.invocations[1], withFields({ nudge: flag })).nudge,
       true
     );
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /ok · nudge/u);
   } finally {
     f.cleanup();
@@ -489,7 +397,12 @@ test("nudge marker persists only for boolean resume launches", async () => {
     );
 
     assert.ok(facts.invocations.every((i) => !("nudge" in i)));
-    const report = fs.readFileSync(writeDiagnostics(g.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(g.session, facts).path,
+      "utf-8"
+    );
+
     assert.doesNotMatch(report, /ok · nudge/u);
   } finally {
     g.cleanup();
@@ -787,7 +700,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
       );
 
       const report = fs.readFileSync(
-        writeDiagnostics(f.session, facts),
+        writeDiagnosticsPair(f.session, facts).path,
         "utf-8"
       );
 
@@ -891,7 +804,6 @@ test("attempt rows persist once across callback and launch failure", async () =>
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [row],
@@ -976,7 +888,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
     f.deps.skillRoot = skill;
 
     const { nodeDeps } =
-      await import("../../../skills/dispatch/scripts/toolkit/cli.ts");
+      await import("../../../skills/dispatch/scripts/toolkit/node-deps.ts");
 
     t.mock.method(fs, "existsSync", () => true);
     const stat = fs.statSync;
@@ -1100,7 +1012,6 @@ test("attempt persistence retries a failed write without repeating successful wr
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [row],
@@ -1131,7 +1042,6 @@ test("attempt persistence retries a failed write without repeating successful wr
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [second],
@@ -1207,7 +1117,6 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: rows,
@@ -1295,7 +1204,7 @@ test("response evidence retains verified aliases across captures and distinguish
     const first = "private-session-one";
     const second = "private-session-two";
 
-    const files = memoryFs({
+    const files = usageFs({
       [`/home/.claude/projects/-repo/${first}.jsonl`]: [
         event("private-event", 12),
         event("private-event", 22),
@@ -1312,9 +1221,9 @@ test("response evidence retains verified aliases across captures and distinguish
       [second, 0, 20, false, "other"],
     ] as const) {
       // Read the first capture before its streaming update is available.
-      const usageFs =
+      const hostFs =
         model === "first"
-          ? memoryFs({
+          ? usageFs({
               [`/home/.claude/projects/-repo/${first}.jsonl`]: event(
                 "private-event",
                 12
@@ -1332,7 +1241,7 @@ test("response evidence retains verified aliases across captures and distinguish
         home: "/home",
         env: () => {},
         cwd: "/repo",
-        fs: usageFs,
+        fs: hostFs,
         budget: { remaining: 1024 },
       });
 
@@ -1342,7 +1251,6 @@ test("response evidence retains verified aliases across captures and distinguish
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [
@@ -1482,19 +1390,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
       lastStepIndex: 5,
     });
 
-    const context: PlatformUsageContext = {
-      mode: "cli",
-      osEnv: {
-        os: "linux",
-        arch: "x64",
-        wsl: false,
-        bubblewrap: false,
-        argvLimit: 120_000,
-        home: "/home",
-        path: [],
-        pathExt: [],
-      },
-      env: {},
+    const context = {
       appDataDir: "/home/.gemini/antigravity-cli",
       readSqliteGenMetadata: (file: string) =>
         file.includes("conv-init") ? [turnInit] : [turnInit, turnResume],
@@ -1520,8 +1416,8 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
       },
     });
 
-    const usageInit = agy.usage?.(stdoutInit, context);
-    const usageResume = agy.usage?.(stdoutResume, context);
+    const usageInit = agyUsage(stdoutInit, context);
+    const usageResume = agyUsage(stdoutResume, context);
 
     f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
@@ -1548,7 +1444,6 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [row],
@@ -1603,7 +1498,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 2);
 
-    const reportPath = writeDiagnostics(f.session, facts);
+    const reportPath = writeDiagnosticsPair(f.session, facts).path;
     const report = fs.readFileSync(reportPath, "utf-8");
 
     // Tokens by stage should render resolved models without (configured)
@@ -1650,7 +1545,7 @@ test("coverage list: observeTool preserves coverage list for copilot", async () 
       request.onInvocation?.(row);
 
       return {
-        outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
+        outcome: { status: "ok", text: "ok", sessionId: null },
         invocations: [row],
       };
     };
@@ -1722,7 +1617,7 @@ test("review timing joins current generation and reserve attempts", async () => 
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
-      outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
+      outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
           platform: "claude",
@@ -1907,7 +1802,7 @@ test("review timing drops a reserve responder once the target retries", async ()
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
-      outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
+      outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
           platform: "claude",
@@ -2008,7 +1903,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
-      outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
+      outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
           platform: "claude",
@@ -2101,7 +1996,7 @@ test("review timing takes the responder from a saved done outcome without a rese
     });
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async () => ({
-      outcome: { status: "ok", text: "ok", resume: null, sessionId: null },
+      outcome: { status: "ok", text: "ok", sessionId: null },
       invocations: [
         {
           platform: "codex",
@@ -2217,7 +2112,11 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
       ]);
     }
 
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /codex\[0\] \| — \| —/u);
     assert.doesNotMatch(report, /✓/u);
     assert.match(
@@ -2308,7 +2207,12 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
       { surface: "cli", startMs: 0, endMs: 1000 },
       { surface: "native" },
     ]);
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /codex\[0\] \| — \| —/u);
     assert.doesNotMatch(report, /✓/u);
     assert.match(
@@ -2367,7 +2271,6 @@ test("links a completed explicit selection to observed logical slot work", async
           outcome: {
             status: "ok",
             text: "complete",
-            resume: null,
             sessionId: null,
           },
           invocations: [

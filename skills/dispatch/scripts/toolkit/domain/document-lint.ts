@@ -1,113 +1,68 @@
-import { isDetailWrapper, structuralLines } from "./markdown-structure.ts";
+import { FINDING_ID_SOURCE } from "./ids.ts";
+import {
+  closesFence,
+  isDetailWrapper,
+  openingFence,
+  withoutSections,
+} from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
 export const RESOLUTION_HEADING = `## ${RESOLUTION_TITLE}`;
+
+/** Plan and design hashing input: the source without review history. */
+export const governedText = (source: string) =>
+  withoutSections(source, [RESOLUTION_HEADING]);
 
 export const SPEC_PIN_VALUE =
   /^`(?<cap1>[^`\s]+\.spec\.md)` · sha256:(?<cap2>[0-9a-f]{64})$/u;
 
 // SECTION: Lint severity
 
-const LINT_SEVERITIES = {
-  "missing-success-criteria": "defect",
-  "proposed-changes": "defect",
-  "change-heading": "defect",
-  "unknown-change-marker": "defect",
-  "invalid-change-path": "defect",
-  "duplicate-change-path": "defect",
-  "verification-plan": "defect",
-  "automated-tests": "defect",
-  "automated-tests-owner": "defect",
-  "automated-command": "defect",
-  "success-criteria": "defect",
-  "criterion-format": "defect",
-  "criterion-id": "defect",
-  "criterion-mapping": "defect",
-  "criterion-change-path": "defect",
-  "criterion-check": "defect",
-  "criterion-evidence": "defect",
-  "duplicate-id": "defect",
-  "task-heading": "defect",
-  "task-ownership": "defect",
-  "task-criteria": "defect",
-  "criterion-task-changes": "defect",
-  "task-map": "defect",
-  "design-traceability": "defect",
-  "governing-missing": "defect",
-  "scoped-requirement-missing": "defect",
-  "long-paragraph": "warning",
-  placeholder: "warning",
-  "ambiguous-command": "warning",
-  "automated-tests-unavailable": "warning",
-  "unsatisfied-requirement": "warning",
-  "criterion-red-test-path": "warning",
-  overlap: "warning",
-  "missing-seams": "warning",
-  "red-downgraded": "warning",
-  "undeclared-test-path": "warning",
-  "missing-summary-box": "warning",
-  "summary-label": "warning",
-  "leftover-placeholder": "warning",
-  "filler-note": "warning",
-  "section-order": "warning",
-  "missing-satisfies": "warning",
-  "missing-requirement-ref": "warning",
-  "unknown-requirement": "warning",
-  "plan-id-in-test-name": "warning",
-  "outside-increment": "warning",
-  "task-summary": "warning",
-  "task-behaviour": "warning",
-  "increment-behaviour": "warning",
-  "task-overlap": "warning",
-  "automated-test-duplicates-check": "warning",
-  "criterion-critical-review": "warning",
-  "change-path-excluded": "warning",
-  "generated-command": "warning",
-  "criterion-red-exception": "warning",
-  "criterion-tests-path": "warning",
-  "criterion-check-tests": "warning",
-  "criterion-red-command": "warning",
-  "criterion-review": "warning",
-  "missing-section": "warning",
-  "missing-increment-details": "warning",
-  "missing-increment-field": "warning",
-  "invalid-priority": "warning",
-  "missing-increments": "warning",
-  "invalid-id-sequence": "warning",
-  "invalid-priority-order": "warning",
-  "missing-prerequisite": "warning",
-  cycle: "warning",
-  "generated-inputs": "warning",
-  "glance-restates-task-map": "warning",
-  "diagram-missing-summary": "warning",
-} as const;
-
-export type LintDefectCode = keyof typeof LINT_SEVERITIES;
+type LintSeverity = "defect" | "warning";
 
 export interface LintDefect {
-  code: LintDefectCode;
-  severity: "defect" | "warning";
+  code: string;
+  severity: LintSeverity;
   line: number | null;
   message: string;
 }
 
-export const lint = (
-  code: LintDefectCode,
+export type Linter<Code extends string> = (
+  code: Code,
   line: number | null,
   message: string
-) => {
-  if (!Object.hasOwn(LINT_SEVERITIES, code)) {
-    throw new Error(`unhandled lint code: ${code}`);
-  }
+) => LintDefect;
 
-  return { code, severity: LINT_SEVERITIES[code], line, message };
-};
+/** A document kind's `lint(code, line, message)`: its own table rates each code, so one code has one severity per kind. */
+export const linter =
+  <Table extends Readonly<Record<string, LintSeverity>>>(
+    table: Table
+  ): Linter<Extract<keyof Table, string>> =>
+  (code, line, message) => {
+    const severity = Object.hasOwn(table, code) ? table[code] : undefined;
 
-export const LONG_PARAGRAPH_WORDS = 60;
+    if (severity === undefined) {
+      throw new Error(`unhandled lint code: ${code}`);
+    }
+
+    return { code, severity, line, message };
+  };
+
+/** Defects block the parse; warnings only report. */
+const partitionFindings = (found: readonly LintDefect[]) => ({
+  defects: found.filter((item) => item.severity === "defect"),
+  warnings: found.filter((item) => item.severity === "warning"),
+});
+
+type ProseCode = "long-paragraph" | "section-order" | "diagram-missing-summary";
+
+type BoxCode = "missing-summary-box" | "summary-label";
+
+const LONG_PARAGRAPH_WORDS = 60;
 
 /** Count prose only; structural boundaries also stop a preceding paragraph. */
-export const lintLongParagraphs = (lines: readonly StructuralLine[]) => {
+const lintLongParagraphs = (lines: readonly StructuralLine[]) => {
   const out: { line: number; words: number }[] = [];
   let paragraph: { line: number; words: number } | null = null;
 
@@ -146,9 +101,10 @@ export const lintLongParagraphs = (lines: readonly StructuralLine[]) => {
 };
 
 /** Each present `order` heading must follow every earlier-listed present heading; absent and unlisted `##` sections are ignored. */
-export const lintSectionOrder = (
+const lintSectionOrder = (
   lines: readonly StructuralLine[],
-  order: readonly string[]
+  order: readonly string[],
+  lint: Linter<ProseCode>
 ) => {
   const out: LintDefect[] = [];
   let latest: { rank: number; heading: string } | null = null;
@@ -177,31 +133,18 @@ export const lintSectionOrder = (
   return out;
 };
 
-const OUTER_FENCE = /^ {0,3}(?<cap1>`{3,}|~{3,})(?<cap2>.*)$/u;
-const BARE_FENCE = /^ {0,3}(?<cap1>`+|~+)\s*$/u;
 const MERMAID_INFO = /^mermaid(?:\s|$)/iu;
 const TEXT_SUMMARY = /^Text summary:\s*\S/iu;
 
-/** A closer is bare, uses the opener's character and is at least as long (CommonMark), as in `structuralLines`. */
-const closesFence = (original: string, opener: string) => {
-  const run = BARE_FENCE.exec(original)?.[1];
-
-  return (
-    run !== undefined &&
-    run.startsWith(opener.charAt(0)) &&
-    run.length >= opener.length
-  );
-};
-
-/** Index of the fence line that closes `marker`, or -1. */
+/** Index of the fence line that closes `fence`, or -1. */
 const findCloser = (
   lines: readonly StructuralLine[],
   from: number,
-  marker: string
+  fence: Parameters<typeof closesFence>[1]
 ) =>
   lines.findIndex(
     (entry, offset) =>
-      offset >= from && entry.fenced && closesFence(entry.original, marker)
+      offset >= from && entry.fenced && closesFence(entry.original, fence)
   );
 
 /** True when the first non-blank line after `closer` is a non-empty `Text summary:`. */
@@ -220,7 +163,10 @@ const hasTextSummary = (lines: readonly StructuralLine[], closer: number) => {
 };
 
 /** Warns on each outer `mermaid` fence lacking a `Text summary:` line next; other outer fences are skipped whole, so nested examples never count. */
-export const lintMermaidSummaries = (lines: readonly StructuralLine[]) => {
+const lintMermaidSummaries = (
+  lines: readonly StructuralLine[],
+  lint: Linter<ProseCode>
+) => {
   const out: LintDefect[] = [];
   let index = 0;
 
@@ -228,19 +174,17 @@ export const lintMermaidSummaries = (lines: readonly StructuralLine[]) => {
     const opener = lines[index];
 
     const fence =
-      opener?.fenced === true ? OUTER_FENCE.exec(opener.original) : null;
+      opener?.fenced === true ? openingFence(opener.original) : null;
 
     index += 1;
 
-    const [, marker = "", info = ""] = fence ?? [];
-
-    if (opener === undefined || marker === "") {
+    if (opener === undefined || fence === null) {
       continue;
     }
 
-    const closer = findCloser(lines, index, marker);
+    const closer = findCloser(lines, index, fence);
 
-    if (MERMAID_INFO.test(info.trim()) && !hasTextSummary(lines, closer)) {
+    if (MERMAID_INFO.test(fence.info) && !hasTextSummary(lines, closer)) {
       out.push(
         lint(
           "diagram-missing-summary",
@@ -280,8 +224,6 @@ interface BoxValues {
 
 const BOX_VALUE_RULES: ValueRules = {
   Risk: /^(?<cap1>low|med|high) — \S/u,
-  Increments: /^[1-9]\d*$/u,
-  Status: /^(?:\d+\/\d+ SC passing|n\/a)$/u,
 };
 
 /** Lines after optional `---` frontmatter and their 1-based line offset. */
@@ -428,10 +370,16 @@ const lintBoxEntry = (
   }
 };
 
-export const lintSummaryBox = (
+/** The summary box a document template fixes: its labels in order and the value rules beyond the shared ones. */
+interface BoxSchema {
+  labels: readonly string[];
+  rules: Readonly<Record<string, ValueRule>>;
+}
+
+const lintSummaryBox = (
   source: string,
-  labels: readonly string[],
-  valueRules: Readonly<Record<string, ValueRule>> = {}
+  { labels, rules: valueRules }: BoxSchema,
+  lint: Linter<BoxCode>
 ) => {
   const box = parseSummaryBox(source);
 
@@ -484,68 +432,56 @@ export const lintSummaryBox = (
   return out;
 };
 
-// SECTION: Template placeholders
+// SECTION: Document shell
 
-export interface PlaceholderVocabulary {
-  all: ReadonlySet<string>;
-  code: ReadonlySet<string>;
-}
-
-// CommonMark spans close on a backtick run of the opener's exact length.
-const CODE_SPAN = /(?<!`)(?<cap1>`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
-const TOKEN = /<[A-Za-z][^<>\n]*>/gu;
-
-/** Innermost `<...>` tokens of the templates' fenced bodies; `code` holds those the templates put in inline code. */
-export const placeholderVocabulary = (templates: readonly string[]) => {
-  const all = new Set<string>();
-  const code = new Set<string>();
-
-  for (const text of templates) {
-    const body =
-      /^(?<cap1>`{3,})markdown\s*\n(?<cap2>[\s\S]*?)\n\1\s*$/mu.exec(
-        text.replaceAll("\r\n", "\n")
-      )?.[2] ?? "";
-
-    for (const token of body.match(TOKEN) ?? []) {
-      if (!/^<\/?(?:details|summary)>$/u.test(token)) {
-        all.add(token);
-      }
+/** What a document template fixes for every kind: its `##` order and, except for a spec, its summary box. */
+export type DocumentSchema =
+  | {
+      sectionOrder: readonly string[];
+      lint: Linter<ProseCode>;
+      box?: undefined;
     }
+  | {
+      sectionOrder: readonly string[];
+      lint: Linter<ProseCode | BoxCode>;
+      box: BoxSchema;
+    };
 
-    for (const span of body.match(CODE_SPAN) ?? []) {
-      for (const token of span.match(TOKEN) ?? []) {
-        if (!/^<\/?(?:details|summary)>$/u.test(token)) {
-          code.add(token);
-        }
-      }
-    }
+/** Appends the checks every document kind shares to the kind's own findings, then splits defects from warnings. */
+export const lintDocumentShell = (
+  source: string,
+  lines: readonly StructuralLine[],
+  schema: DocumentSchema,
+  found: readonly LintDefect[]
+) => {
+  const out = [...found];
+
+  for (const { line, words } of lintLongParagraphs(lines)) {
+    out.push(
+      schema.lint(
+        "long-paragraph",
+        line,
+        `Prose paragraph has ${words} words; use bullets or shorten it to ${LONG_PARAGRAPH_WORDS} words.`
+      )
+    );
   }
 
-  return { all, code };
-};
+  out.push(
+    ...lintSectionOrder(lines, schema.sectionOrder, schema.lint),
+    ...lintMermaidSummaries(lines, schema.lint)
+  );
 
-/** Vocabulary tokens left in prose or inline code, outside frontmatter, fences, and comments. */
-export const findPlaceholders = (
-  source: string,
-  vocabulary: PlaceholderVocabulary
-) => {
-  const { lines, offset } = bodyLines(source);
-  const structural = structuralLines(lines.join("\n"));
+  if (schema.box) {
+    out.push(...lintSummaryBox(source, schema.box, schema.lint));
+  }
 
-  return structural.flatMap(({ text, line }) => {
-    const code = (text.match(CODE_SPAN) ?? [])
-      .flatMap((span) => span.match(TOKEN) ?? [])
-      .filter((token) => vocabulary.code.has(token));
-
-    const prose = (text.replaceAll(CODE_SPAN, "").match(TOKEN) ?? []).filter(
-      (token) => vocabulary.all.has(token)
-    );
-
-    return [...prose, ...code].map((token) => ({ token, line: line + offset }));
-  });
+  return partitionFindings(out);
 };
 
 // SECTION: Filler notes
+
+// CommonMark spans close on a backtick run of the opener's exact length.
+const CODE_SPAN = /(?<!`)(?<cap1>`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
 
 const FILLER = new Set([
   "same",
@@ -557,7 +493,11 @@ const FILLER = new Set([
 ]);
 
 const DELTA = /^\+\d+ −\d+$/u;
-const FIXES_SUFFIX = /(?:^|; )fixes (?<cap1>R\d+-F\d{3,}(?:, R\d+-F\d{3,})*)$/u;
+
+const FIXES_SUFFIX = new RegExp(
+  `(?:^|; )fixes (?<cap1>${FINDING_ID_SOURCE}(?:, ${FINDING_ID_SOURCE})*)$`,
+  "u"
+);
 
 const normalizeNote = (note: string) =>
   note.replaceAll(/\s+/gu, " ").trim().toLowerCase().replace(/\.$/u, "");

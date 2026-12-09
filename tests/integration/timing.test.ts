@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+import { isE2eFile } from "../../scripts/run-tests.ts";
 import { isTestSource, OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 /** Justified exceptions as `<overlay path>: <reason>`; raising it is an explicit, reviewed edit. */
 export const ALLOW_TIMING: readonly string[] = [
-  "tests/helpers/e2e.ts: E2E-only real CLI deadlines and detached-worker polling.",
-  "tests/helpers/stub-provider.ts: E2E-only provider delay keeps a real worker live for sender-kill recovery.",
   "tests/unit/toolkit/domain/report.test.ts: adversarial parser bounds need a measured elapsed time.",
   "tests/unit/toolkit/hints.test.ts: measures and reports 500-record fold+hash latency.",
 ];
@@ -32,11 +31,7 @@ export const checkTiming = (
   const errors: string[] = [];
 
   for (const { path: file, text } of files) {
-    if (
-      !isTestSource(file) ||
-      file.startsWith("tests/e2e/") ||
-      allowed.has(file)
-    ) {
+    if (!isTestSource(file) || isE2eFile(file) || allowed.has(file)) {
       continue;
     }
 

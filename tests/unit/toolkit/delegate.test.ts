@@ -3,29 +3,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { normalizePlatform } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { hasCliSlot } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
+import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   anything,
-  dictionaryOf,
+  defined,
   flag,
   listOf,
   literal,
   narrow,
   optional,
-  parseJson,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const answerCheck = withFields({
@@ -95,24 +94,7 @@ const fixture = (native = false) => {
       return normalizePlatform(platform);
     }
 
-    try {
-      const config = parseJson(
-        fs.readFileSync(path.join(f.deps.skillRoot, "config.jsonc"), "utf-8"),
-        withFields({ reasoning: optional(dictionaryOf(anything)) })
-      );
-
-      const present = new Set(
-        Object.keys(config.reasoning ?? {}).map((key) => normalizePlatform(key))
-      );
-
-      return (
-        ["opencode", "claude", "agy", "copilot", "codex"].find(
-          (candidate) => !present.has(candidate)
-        ) ?? "opencode"
-      );
-    } catch {
-      return "opencode";
-    }
+    return defaultTestHost(f.deps.skillRoot);
   };
 
   const call = async (...options: string[]) => {
@@ -267,7 +249,7 @@ test("delegate run holds an exclusive claim while a delegate is active", async (
       await waiting;
 
       return {
-        outcome: { status: "ok", text: "done", resume: null, sessionId: null },
+        outcome: { status: "ok", text: "done", sessionId: null },
         invocations: [],
       };
     };
@@ -1427,7 +1409,7 @@ test("delegate run applies --model and --effort on the folded session level", as
 
   try {
     writeConfig(recorded, { codex: levelTargets });
-    await appendRecord(
+    await appendRecords(
       recorded.session,
       {
         kind: "level",

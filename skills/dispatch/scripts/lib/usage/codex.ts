@@ -1,16 +1,22 @@
 import path from "node:path";
 
+import { hasText } from "../json.ts";
+import { storeEnv } from "../platform-registry.ts";
 import {
   counter,
   counters,
+  jsonLines,
+  mapCounters,
   note,
   readErrorReason,
+  readFailed,
   readRoleTranscript,
   row,
   stageAt,
 } from "./read.ts";
-import type { Row } from "./read.ts";
+import type { FieldMap } from "./read.ts";
 import type {
+  Counters,
   DiagnosticUsage,
   HostNotes,
   HostRole,
@@ -23,8 +29,14 @@ import type {
 } from "./rows.ts";
 import { addCounters } from "./rows.ts";
 
+const codexStoreRoot: HostUsageAdapter["storeRoot"] = (home, env) => {
+  const codexHome = env(storeEnv("codex"));
+
+  return hasText(codexHome) ? codexHome : path.join(home, ".codex");
+};
+
 // oxlint-disable-next-line eslint/complexity -- temporal session replay mirrors the JSONL schema; refactor deferred to avoid behavior drift.
-export const collectCodexUsage = (
+const collectCodexUsage = (
   query: HostUsageQuery,
   fs: HostUsageFs,
   options?: { rootRole?: "host" | "delegate" }
@@ -37,14 +49,7 @@ export const collectCodexUsage = (
     result.response = { basis: "codex-token-count", limited: true };
   }
 
-  const codexHome = query.env("CODEX_HOME");
-
-  const root = path.join(
-    codexHome !== undefined && codexHome !== ""
-      ? codexHome
-      : path.join(query.home, ".codex"),
-    "sessions"
-  );
+  const root = path.join(codexStoreRoot(query.home, query.env), "sessions");
 
   const dirs: { dir: string; date: string }[] = [];
   const failedLists = new Set<string>();
@@ -54,12 +59,7 @@ export const collectCodexUsage = (
       return fs.list(dir);
     } catch (error) {
       failedLists.add(dir);
-
-      if (role === "host") {
-        result.unavailable = readErrorReason(error);
-      } else {
-        note(notes, role, "unreadable files");
-      }
+      readFailed(result, role, readErrorReason(error));
 
       return [];
     }
@@ -70,20 +70,12 @@ export const collectCodexUsage = (
       const info = fs.stat(file);
 
       if (!info) {
-        if (role === "host") {
-          result.unavailable = "read-error:ENOENT";
-        } else {
-          note(notes, role, "unreadable files");
-        }
+        readFailed(result, role, "read-error:ENOENT");
       }
 
       return info;
     } catch (error) {
-      if (role === "host") {
-        result.unavailable = readErrorReason(error);
-      } else {
-        note(notes, role, "unreadable files");
-      }
+      readFailed(result, role, readErrorReason(error));
 
       return null;
     }
@@ -239,7 +231,12 @@ export const collectCodexUsage = (
 
       const info = row(payload["info"]);
       const total = row(info?.["total_token_usage"])?.["total_tokens"];
-      const u = row(info?.["last_token_usage"]);
+
+      const counts = mapCounters(
+        info?.["last_token_usage"],
+        CODEX_FIELDS,
+        counter
+      );
 
       const timestamp =
         typeof entry["timestamp"] === "string" ? entry["timestamp"] : "";
@@ -248,14 +245,8 @@ export const collectCodexUsage = (
 
       if (
         !counter(total) ||
-        !u ||
-        !counter(u["input_tokens"]) ||
-        !counter(u["output_tokens"]) ||
-        (u["cached_input_tokens"] !== undefined &&
-          (!counter(u["cached_input_tokens"]) ||
-            u["cached_input_tokens"] > u["input_tokens"])) ||
-        (u["reasoning_output_tokens"] !== undefined &&
-          !counter(u["reasoning_output_tokens"])) ||
+        !counts ||
+        (counts.cacheRead ?? 0) > counts.input ||
         !Number.isFinite(at) ||
         !model
       ) {
@@ -275,6 +266,8 @@ export const collectCodexUsage = (
         continue;
       }
 
+      const { cacheRead, reasoning, ...base } = uncachedInput(counts);
+
       const hostRow: UsageRow & { stage: HostStage } = {
         stage: stageAt(query.stages, at),
         role: role === "host" ? rootRole : role,
@@ -286,12 +279,7 @@ export const collectCodexUsage = (
         turns: 1,
         toolCalls,
         toolTurns: toolCalls > 0 ? 1 : 0,
-        input:
-          u["input_tokens"] -
-          (typeof u["cached_input_tokens"] === "number"
-            ? u["cached_input_tokens"]
-            : 0),
-        output: u["output_tokens"],
+        ...base,
       };
 
       if (result.response) {
@@ -302,12 +290,12 @@ export const collectCodexUsage = (
         hostRow.wholeSecond = true;
       }
 
-      if (typeof u["cached_input_tokens"] === "number") {
-        hostRow.cacheRead = u["cached_input_tokens"];
+      if (cacheRead !== undefined) {
+        hostRow.cacheRead = cacheRead;
       }
 
-      if (typeof u["reasoning_output_tokens"] === "number") {
-        hostRow.reasoning = u["reasoning_output_tokens"];
+      if (reasoning !== undefined) {
+        hostRow.reasoning = reasoning;
       }
 
       fileRows.push(hostRow);
@@ -403,11 +391,7 @@ export const collectCodexUsage = (
 
       return false;
     } catch (error) {
-      if (role === "host") {
-        result.unavailable = readErrorReason(error);
-      } else {
-        note(notes, role, "unreadable files");
-      }
+      readFailed(result, role, readErrorReason(error));
 
       return false;
     }
@@ -572,6 +556,7 @@ interface File {
 
 export const codex: HostUsageAdapter = {
   sessionEnv: ["CODEX_THREAD_ID"],
+  storeRoot: codexStoreRoot,
   read: (query, fs, delegate) =>
     collectCodexUsage(
       query,
@@ -580,22 +565,36 @@ export const codex: HostUsageAdapter = {
     ),
 };
 
+/** The Codex token-usage record, shared by rollout `token_count` events and `turn.completed`. */
+const CODEX_FIELDS: FieldMap = {
+  input: "input_tokens",
+  output: "output_tokens",
+  cacheRead: "cached_input_tokens",
+  reasoning: "reasoning_output_tokens",
+};
+
+/** Codex counts cached reads inside `input_tokens`; usage rows carry uncached input. */
+const uncachedInput = <T extends Counters>(counts: T) => {
+  if (counts.cacheRead !== undefined) {
+    counts.input = Math.max(0, counts.input - counts.cacheRead);
+  }
+
+  return counts;
+};
+
 export const CODEX_COMPLETION_USAGE = "codex.turn.completed";
 
 export const codexUsage = (raw: string): DiagnosticUsage | undefined => {
   let total: DiagnosticUsage | undefined;
   let completed = false;
   let started = false;
+  const events = jsonLines(raw);
 
-  for (const line of raw.split(/\r?\n/u).filter((v) => v.trim())) {
-    let event: Row | null;
+  if (!events) {
+    return undefined;
+  }
 
-    try {
-      event = row(JSON.parse(line));
-    } catch {
-      return undefined;
-    }
-
+  for (const event of events) {
     if (event?.["type"] === "turn.started") {
       started = true;
       continue;
@@ -607,13 +606,7 @@ export const codexUsage = (raw: string): DiagnosticUsage | undefined => {
 
     const usage = counters(
       event["usage"],
-      {
-        input: "input_tokens",
-        output: "output_tokens",
-        cacheRead: "cached_input_tokens",
-        cacheWrite: "cache_write_input_tokens",
-        reasoning: "reasoning_output_tokens",
-      },
+      { ...CODEX_FIELDS, cacheWrite: "cache_write_input_tokens" },
       CODEX_COMPLETION_USAGE,
       "uncached"
     );
@@ -622,9 +615,7 @@ export const codexUsage = (raw: string): DiagnosticUsage | undefined => {
       return undefined;
     }
 
-    if (usage.cacheRead !== undefined) {
-      usage.input = Math.max(0, usage.input - usage.cacheRead);
-    }
+    uncachedInput(usage);
 
     // The first completion counts; a later turn counts only when its own `turn.started` arrived after the prior one.
     if (!completed || started) {

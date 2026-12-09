@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../../lib/config.ts";
 import { nodeErrorCode } from "../../lib/fs-ext.ts";
-import { currentOs } from "../../lib/platform.ts";
+import { isRecord } from "../../lib/json.ts";
+import { configEnv, isPlatformId } from "../../lib/platform-registry.ts";
+import type { PlatformId } from "../../lib/platform-registry.ts";
 import {
   readDeadCliBreaker,
   readEmptyOutputBreaker,
@@ -15,14 +16,17 @@ import {
 } from "../../lib/quota-store.ts";
 import { validSessionId } from "../../lib/session.ts";
 import type { DiagnosticUsage } from "../../lib/usage/rows.ts";
-import { SPECS, isPlatformId } from "../../platforms/index.ts";
-import { sumSessionUsage, CONTINUE_PROMPT } from "../../platforms/runner.ts";
+import { SPECS } from "../../platforms/index.ts";
+import { CONTINUE_PROMPT, sumSessionUsage } from "../../platforms/runner.ts";
+import {
+  DEFAULT_OUTPUT_CAP_BYTES,
+  LAUNCH_MARKS,
+  launchMarksOf,
+  MAX_RESUMES,
+} from "../../platforms/types.ts";
 import type {
-  PlatformId,
   Invocation,
-  LaunchRequest,
   LaunchStart,
-  ProcessResult,
   UsageBaseline,
 } from "../../platforms/types.ts";
 import { next as nextCascade } from "../../policy/cascade.ts";
@@ -31,8 +35,8 @@ import {
   emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../policy/quota.ts";
-import type { CliDeps } from "../cli.ts";
 import type { RosterSlot } from "../domain/types.ts";
+import type { CliDeps } from "../handler.ts";
 import { present } from "../narrow.ts";
 import type { FailureClass } from "../types.ts";
 import { atomic, mergeBlocked } from "./state.ts";
@@ -112,23 +116,20 @@ const validOpenLaunch = (value: unknown): LaunchStart | undefined => {
     return undefined;
   }
 
-  const { startMs, nudge, wrapUp } = value;
+  const { startMs } = value;
 
   if (
     typeof startMs !== "number" ||
     !Number.isSafeInteger(startMs) ||
     startMs < 0 ||
-    (nudge !== undefined && nudge !== true) ||
-    (wrapUp !== undefined && wrapUp !== true)
+    LAUNCH_MARKS.some(
+      (mark) => value[mark] !== undefined && value[mark] !== true
+    )
   ) {
     return undefined;
   }
 
-  return {
-    startMs,
-    ...(nudge === true && { nudge: true as const }),
-    ...(wrapUp === true && { wrapUp: true as const }),
-  };
+  return { startMs, ...launchMarksOf(value) };
 };
 
 const MAX_REPORT_RESUMES = 3;
@@ -259,7 +260,6 @@ export const cliVoice = (
     // A deadline that passes before the first launch says nothing about the CLI.
     let attemptBegun = false;
 
-    // Read once: the open check and the reset skip share it.
     const deadRecords =
       round === undefined ? [] : readDeadCliBreaker(store, deadKey).records;
 
@@ -353,6 +353,17 @@ export const cliVoice = (
     // The open launch stays in the state file until its row is recorded; a continuation passes its saved start once.
     let openLaunch: LaunchStart | undefined;
     let pendingOpenLaunch: LaunchStart | undefined;
+
+    // A fresh provider session starts with no resumes, usage window or pending report.
+    const resetSession = () => {
+      resumesUsed = 0;
+      reportResumes = 0;
+      resumeSessionId = null;
+      sessionUsage = undefined;
+      usageBaseline = "cumulative";
+      usageWindowEndMs = undefined;
+      pending = "stall";
+    };
 
     interface SlotState {
       physicalSlot: string;
@@ -455,7 +466,7 @@ export const cliVoice = (
         typeof saved.reportResumes !== "number" ||
         !Number.isInteger(saved.resumesUsed) ||
         saved.resumesUsed < 0 ||
-        saved.resumesUsed >= 3 ||
+        saved.resumesUsed >= MAX_RESUMES ||
         !Number.isInteger(saved.reportResumes) ||
         saved.reportResumes < 0 ||
         saved.reportResumes > MAX_REPORT_RESUMES ||
@@ -465,46 +476,8 @@ export const cliVoice = (
       } else {
         let id = validSessionId(saved.sessionId);
 
-        if (id === null && leftover && SPECS[platform].attemptSession) {
-          try {
-            const output: ProcessResult = {
-              exit: null,
-              signal: null,
-              stdout: leftover,
-              stdoutPath: logPath,
-              stderrTail: "",
-              durationMs: 0,
-              timedOut: false,
-              truncated: false,
-            };
-
-            const request: LaunchRequest = {
-              binary: "",
-              prompt: "",
-              briefFile: null,
-              schemaText: null,
-              osEnv: currentOs(),
-              promptPath,
-              model: models[pos.model] ?? null,
-              effort: physical.effort ?? null,
-              sandbox: physical.sandbox ?? true,
-              schemaPath: null,
-              resume: null,
-              cwd,
-              timeoutMs: 0,
-              outputCapBytes: 0,
-              attachments: [],
-              logPath,
-              briefPath: `${logPath}.spill.md`,
-            };
-
-            id = validSessionId(
-              SPECS[platform].attemptSession(output, request)
-            );
-          } catch {
-            void 0;
-            // No attempt session is recoverable; the state is stale below.
-          }
+        if (id === null && leftover) {
+          id = validSessionId(SPECS[platform].attemptSession?.(leftover, {}));
         }
 
         if (id === null) {
@@ -536,6 +509,17 @@ export const cliVoice = (
 
     let stateEnabled = logPreserved;
 
+    const disableState = () => {
+      stateEnabled = false;
+
+      try {
+        fs.rmSync(statePath, { force: true });
+      } catch {
+        void 0;
+        // State writes stay disabled; a leftover file is rejected as stale.
+      }
+    };
+
     const checkpoint = (model: string | null) => {
       if (!stateEnabled) {
         return;
@@ -559,14 +543,7 @@ export const cliVoice = (
             SPECS[platform].resumeUsage === "cumulative" && { sessionUsage }),
         });
       } catch {
-        stateEnabled = false;
-
-        try {
-          fs.rmSync(statePath, { force: true });
-        } catch {
-          void 0;
-          // State writes stay disabled; a leftover file is rejected as stale.
-        }
+        disableState();
       }
     };
 
@@ -657,14 +634,7 @@ export const cliVoice = (
                 fs.writeFileSync(logPath, "");
               }
             } catch {
-              stateEnabled = false;
-
-              try {
-                fs.rmSync(statePath, { force: true });
-              } catch {
-                void 0;
-                // State writes stay disabled; a leftover file is rejected as stale.
-              }
+              disableState();
             }
           }
 
@@ -749,7 +719,7 @@ export const cliVoice = (
                 ...(usageWindowEndMs !== undefined && { usageWindowEndMs }),
                 timeoutMs: budget,
                 outputCapBytes:
-                  SPECS[platform].outputCapBytes ?? 10 * 1024 * 1024,
+                  SPECS[platform].outputCapBytes ?? DEFAULT_OUTPUT_CAP_BYTES,
                 attachments: [],
                 logPath,
                 briefPath: `${logPath}.spill.md`,
@@ -783,7 +753,7 @@ export const cliVoice = (
                   }
                 },
                 configSelectors: Object.fromEntries(
-                  ["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"].flatMap((key) =>
+                  configEnv("opencode").flatMap((key) =>
                     deps.env[key] === undefined ? [] : [[key, deps.env[key]]]
                   )
                 ),
@@ -804,13 +774,7 @@ export const cliVoice = (
             crossRun = false;
             restart = "failed cross-run resume: launch error";
             openLaunch = undefined;
-            resumesUsed = 0;
-            reportResumes = 0;
-            resumeSessionId = null;
-            sessionUsage = undefined;
-            usageBaseline = "cumulative";
-            usageWindowEndMs = undefined;
-            pending = "stall";
+            resetSession();
             continue;
           }
 
@@ -841,13 +805,7 @@ export const cliVoice = (
             crossRun = false;
             restart = `failed cross-run resume: ${result.outcome.cls}`;
             openLaunch = undefined;
-            resumesUsed = 0;
-            reportResumes = 0;
-            resumeSessionId = null;
-            sessionUsage = undefined;
-            usageBaseline = "cumulative";
-            usageWindowEndMs = undefined;
-            pending = "stall";
+            resetSession();
             continue;
           }
 
@@ -957,13 +915,7 @@ export const cliVoice = (
 
       if (cascade.kind === "next-model" || cascade.kind === "next-mode") {
         ({ position } = cascade);
-        resumesUsed = 0;
-        reportResumes = 0;
-        resumeSessionId = null;
-        sessionUsage = undefined;
-        usageBaseline = "cumulative";
-        usageWindowEndMs = undefined;
-        pending = "stall";
+        resetSession();
         continue;
       }
 

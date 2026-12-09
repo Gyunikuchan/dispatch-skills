@@ -1,18 +1,18 @@
 import fs from "node:fs";
 
-import type { RosterSlot, StepBack } from "./domain/types.ts";
+import type { StepBack } from "./domain/types.ts";
 import type { BlockedAttempt, SlotOutcome } from "./fanout.ts";
+import { slotFile } from "./fanout/state.ts";
 import { present } from "./narrow.ts";
-import { clipBytes } from "./output.ts";
+import { clipBytes, SUMMARY_MAX_BYTES } from "./output.ts";
 import type { LedgerRecord } from "./records.ts";
 import {
+  readRound,
   readStoredJson,
   reviewRoundDirectory,
-  reviewRoundFile,
   reviewFindingsFile,
   reviewGenerationDirectory,
   reviewRoundEntries,
-  reviewSlotFile,
 } from "./review-state.ts";
 
 type BlockedEntry = { slot: string } & BlockedAttempt;
@@ -35,10 +35,7 @@ const BLOCKED_NOTICE_BYTES = 400;
 const blockedEntries = (directory: string, number: number) => {
   const root = reviewRoundDirectory(directory, number);
 
-  const metadata = readStoredJson<{
-    generation: number;
-    roster: RosterSlot[];
-  }>(reviewRoundFile(root));
+  const metadata = readRound(root);
 
   if (!metadata) {
     return [];
@@ -48,8 +45,8 @@ const blockedEntries = (directory: string, number: number) => {
 
   return metadata.roster.flatMap((slot) =>
     (
-      readStoredJson<SlotOutcome>(reviewSlotFile(generation, slot.slot))
-        ?.blocked ?? []
+      readStoredJson<SlotOutcome>(slotFile(generation, slot.slot))?.blocked ??
+      []
     ).map((entry) => ({
       slot: slot.slot,
       ...entry,
@@ -193,7 +190,7 @@ export const hotUnitsNotice = (
         : []),
     ].join("; ")}`;
 
-  const room = 1024 - restBytes;
+  const room = SUMMARY_MAX_BYTES - restBytes;
   // The hot-unit list yields to the clause: reserve the clause at its shortest.
   const hotRoom = stepBack ? room - Buffer.byteLength(dueText(0)) : room;
   const hotPart = hot.length ? fitNames(names.length, hotText, hotRoom) : "";

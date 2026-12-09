@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  ACTIVITY_KEYS,
   addCounters,
   splitUsageKey,
   tokenTotal,
   usageKey,
   mergeCopilot,
+  withoutActivity,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import type {
+  ActivityKey,
   CopilotEvidence,
   Counters,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
@@ -117,4 +120,21 @@ test("splitUsageKey separates model and optional effort on the first hash", () =
     model: "model",
     effort: "a#b",
   });
+});
+
+test("withoutActivity drops every activity key and keeps the counters", () => {
+  // A new activity key fails this `satisfies` until the fixture names it.
+  const usage = {
+    input: 1,
+    output: 2,
+    turns: 3,
+    toolCalls: 4,
+    toolTurns: 5,
+  } satisfies { input: number; output: number } & Record<ActivityKey, number>;
+
+  assert.deepEqual(withoutActivity(usage), { input: 1, output: 2 });
+  assert.deepEqual(
+    ACTIVITY_KEYS.filter((key) => key in withoutActivity(usage)),
+    []
+  );
 });

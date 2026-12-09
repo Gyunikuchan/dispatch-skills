@@ -8,10 +8,16 @@ import {
   SESSION_CONTRACTS,
   renderCallTable,
 } from "../skills/dispatch/scripts/toolkit/contracts.ts";
+import { headingSlug } from "../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import { briefGolden } from "./brief-golden.ts";
-import { slug, validatePathLinks } from "./path-bytes.ts";
+import { validatePathLinks } from "./path-bytes.ts";
 
 const TOOLKIT = "references/toolkit.md";
+const HEURISTICS = "scripts/toolkit/domain/diagnostics-heuristics.ts";
+
+const TOOL_MODULE_REGION =
+  /(?<start> {2}\/\/ BEGIN GENERATED: tool modules)(?<eol>\r?\n)[\s\S]*?(?<end> {2}\/\/ END GENERATED: tool modules)/u;
+
 const TABLE_HEADING = "### call table";
 const COMMAND_PREFIX = /^(?:\r?\n)*/u;
 
@@ -36,7 +42,7 @@ const contractRegions = () => {
   for (const [heading, { arguments: args }] of Object.entries(
     ACTION_CONTRACTS
   )) {
-    regions.set(`action:${slug(heading)}`, {
+    regions.set(`action:${headingSlug(heading)}`, {
       heading: `### ${heading}`,
       text: `\`${args}\``,
       prefix: "Arguments: ",
@@ -210,6 +216,84 @@ const resolvePlacement = (
   return { bodyStart, current, expected, correct };
 };
 
+/** Each toolkit action's handler module, found by export identity so the map follows `ACTION_CONTRACTS` and its imports. */
+export const toolModules = async (toolkitDir: string) => {
+  const modules = await Promise.all(
+    fs
+      .readdirSync(toolkitDir)
+      .filter((name) => name.endsWith(".ts"))
+      .map(async (name) => {
+        const namespace: unknown = await import(
+          pathToFileURL(path.join(toolkitDir, name)).href
+        );
+
+        return {
+          name: path.basename(name, ".ts"),
+          exports: Object.values(namespace ?? {}),
+        };
+      })
+  );
+
+  const errors: string[] = [];
+  const map = new Map<string, string>();
+
+  for (const [action, { handler }] of Object.entries(ACTION_CONTRACTS)) {
+    const owners = modules.filter(({ exports }) => exports.includes(handler));
+    const [owner] = owners;
+
+    if (owners.length === 1 && owner !== undefined) {
+      map.set(action, owner.name);
+    } else {
+      errors.push(
+        `${action}: handler must be exported by exactly one toolkit module (found ${owners.length})`
+      );
+    }
+  }
+
+  return { map, errors };
+};
+
+/** Regenerates the H8 tool-module map; check mode reports drift instead of writing. */
+export const refreshToolModules = async (skillDir: string, check: boolean) => {
+  const file = path.join(skillDir, HEURISTICS);
+  const source = fs.readFileSync(file, "utf-8");
+
+  if (!TOOL_MODULE_REGION.test(source)) {
+    return [`${HEURISTICS}: missing generated tool module markers`];
+  }
+
+  const { map, errors } = await toolModules(
+    path.join(skillDir, "scripts/toolkit")
+  );
+
+  if (errors.length) {
+    return errors.map((error) => `${HEURISTICS}: ${error}`);
+  }
+
+  const lines = [...map].map(
+    ([action, module]) =>
+      `  ${JSON.stringify(action)}: ${JSON.stringify(module)},`
+  );
+
+  const generated = source.replace(
+    TOOL_MODULE_REGION,
+    (_match, start: string, eol: string, end: string) =>
+      [start, ...lines, end].join(eol)
+  );
+
+  if (generated === source) {
+    return [];
+  }
+
+  if (check) {
+    return [`${HEURISTICS}: generated tool modules differ`];
+  }
+
+  fs.writeFileSync(file, generated);
+
+  return [];
+};
+
 /** Checks the checkout, writing only an updated contract in generation mode. */
 export const maintain = (skillDir: string, check: boolean) => {
   const read = (relative: string) =>
@@ -244,7 +328,11 @@ const main = async (args: readonly string[]) => {
     );
 
     const check = args[0] === "--check";
-    const errors = maintain(skillDir, check);
+
+    const errors = [
+      ...maintain(skillDir, check),
+      ...(await refreshToolModules(skillDir, check)),
+    ];
 
     // NOTE: goldens embed contract-governed text, so they regenerate only from contracts that validate.
     if (errors.length === 0) {

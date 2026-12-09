@@ -1,35 +1,29 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { goodName, loadConfig } from "../lib/config.ts";
-import { sha256 } from "../lib/integrity.ts";
-import { normalizePlatform } from "../policy/roster.ts";
+import { sha256 } from "../lib/hash.ts";
+import type { Level } from "../lib/level.ts";
+import { isLevel } from "../lib/level.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { statePath } from "../lib/session-paths.ts";
 import type { Pins } from "../policy/roster.ts";
-import type { HandlerContext } from "./cli.ts";
 import { delegatePrompt } from "./domain/prompt.ts";
 import { sanitizeText } from "./domain/sanitize.ts";
 import {
   assertHostNotSandboxed,
   fanOutComplete,
   nativeSummaryItems,
-  parsePinsFlag,
-  resolveSlots,
+  resolveLaunch,
   underfillNote,
   cliWaveState,
   nativePendingNote,
 } from "./fanout.ts";
-import type { SlotOutcome } from "./fanout.ts";
+import type { Overrides, SlotOutcome } from "./fanout.ts";
+import type { HandlerContext } from "./handler.ts";
 import { readTextPayload } from "./input.ts";
-import { foldLedger, latest, levelGate } from "./ledger.ts";
+import { foldLedger, levelGate, selectedLevel } from "./ledger.ts";
 import { withLockFile } from "./lock.ts";
-import { isLevel, isReasoningTable, present } from "./narrow.ts";
-import { summaryWithItems, ToolError, writePrivateOutput } from "./output.ts";
-import type { Level } from "./types.ts";
-
-export interface Overrides {
-  model?: string;
-  effort?: string;
-}
+import { summaryWithItems, ToolError } from "./output.ts";
 
 interface DelegateKeyInput extends Overrides {
   host: string | null;
@@ -57,54 +51,6 @@ export const delegateStateKey = (input: DelegateKeyInput) => {
   ).slice(0, 16);
 };
 
-export const readOverrides = (values: HandlerContext["values"]) => {
-  const overrides: Overrides = {};
-
-  for (const flag of ["model", "effort"] as const) {
-    const raw = values[flag];
-
-    if (raw === undefined) {
-      continue;
-    }
-
-    if (!goodName(raw) || raw.trim().startsWith("-")) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `--${flag} must be a nonblank name without a trailing ':' or a leading '-'`
-      );
-    }
-
-    overrides[flag] = raw.trim();
-  }
-
-  return overrides;
-};
-
-const SINGLE_PLATFORM_MODEL =
-  "--model needs --pins naming one platform, or reasoning with one platform";
-
-// A platform-specific model ID must never reach another platform or a fallback reserve; returns the one platform that may take it.
-export const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
-  if (pins?.kind === "platforms" && pins.keys.length === 1) {
-    return present(pins.keys[0], "the pinned platform");
-  }
-
-  const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
-
-  const platforms = isReasoningTable(reasoning)
-    ? new Set(Object.keys(reasoning).map(normalizePlatform))
-    : new Set<string>();
-
-  const [only] = platforms;
-
-  if (platforms.size !== 1 || only === undefined) {
-    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
-  }
-
-  return only;
-};
-
 export const delegateRun = async (ctx: HandlerContext) => {
   const { session, manifest, values, deps } = ctx;
 
@@ -114,12 +60,10 @@ export const delegateRun = async (ctx: HandlerContext) => {
     label: "delegate question",
   });
 
-  const overrides = readOverrides(values);
   const fold = foldLedger(session);
   const explicitLevel = values["level"];
 
-  const selected: unknown =
-    explicitLevel ?? latest(fold, "level")?.data["level"] ?? "medium";
+  const selected = selectedLevel(fold, explicitLevel);
 
   if (!isLevel(selected)) {
     throw new ToolError(1, "invalid-input", "invalid delegate level");
@@ -134,13 +78,13 @@ export const delegateRun = async (ctx: HandlerContext) => {
     );
   }
 
-  const pins = parsePinsFlag(values["pins"]);
-
-  if (overrides.model !== undefined) {
-    assertModelPinnable(pins, deps.skillRoot);
-  }
-
-  const slots = resolveSlots("delegate", selected, deps, pins, overrides);
+  const {
+    pins,
+    overrides,
+    roster: slots,
+  } = resolveLaunch(values, "delegate", selected, deps, {
+    overridesShapeRoster: true,
+  });
 
   if (!slots.targets.length) {
     throw new ToolError(
@@ -148,14 +92,6 @@ export const delegateRun = async (ctx: HandlerContext) => {
       "invalid-input",
       `delegate run requires a reasoning delegate${underfillNote(slots)}`
     );
-  }
-
-  if (
-    overrides.model !== undefined &&
-    new Set([...slots.targets, ...slots.reserves].map((slot) => slot.platform))
-      .size > 1
-  ) {
-    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
   }
 
   const nativeFailures = ctx.nativeFailures ?? [];
@@ -169,7 +105,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
     ...overrides,
   });
 
-  const directory = path.join(session, ".state", "delegates", digest);
+  const directory = statePath(session, "delegates", digest);
 
   return await withLockFile(
     path.join(directory, "claim"),
@@ -292,10 +228,7 @@ export const delegateRun = async (ctx: HandlerContext) => {
         };
       }
 
-      writePrivateOutput(
-        path.join(dir, "answers.json"),
-        `${JSON.stringify(value)}\n`
-      );
+      writeAtomic(path.join(dir, "answers.json"), `${JSON.stringify(value)}\n`);
 
       return { ok: true, exit: 0, summary, value };
     }

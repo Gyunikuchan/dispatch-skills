@@ -3,25 +3,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendCleanupCheckpoint,
-  appendRecord,
   appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined } from "../../helpers/guards.ts";
+import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
+  defined,
   isError,
   narrow,
   numeric,
   parseJson,
   refusal,
   withFields,
-} from "./helpers/json.ts";
+} from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const ledgerFile = (session: string) => path.join(session, "ledger.jsonl");
@@ -517,7 +516,7 @@ test("ledger append processes record arrays atomically", async (t) => {
   const w = sessionFixture({ memory: true });
 
   try {
-    await appendRecord(w.session, note("base"), w.deps);
+    await appendRecords(w.session, note("base"), w.deps);
     const base = fs.readFileSync(ledgerFile(w.session), "utf-8");
     let mid: { records: number; torn: string | null } | undefined;
     let first = true;
@@ -587,10 +586,13 @@ test("ledger append processes record arrays atomically", async (t) => {
       ["base"]
     );
     assert.equal(hidden.torn?.toString(), first);
-    assert.deepEqual(await appendRecord(c.session, note("recovered"), c.deps), {
-      seq: 2,
-      deduped: false,
-    });
+    assert.deepEqual(
+      await appendRecords(c.session, note("recovered"), c.deps),
+      {
+        seq: 2,
+        deduped: false,
+      }
+    );
     assert.equal(
       fs.readFileSync(path.join(c.session, "ledger.torn-1.jsonl"), "utf-8"),
       first
@@ -692,7 +694,7 @@ test("severity correction and missing-bind approval rejections include current s
     }).spec;
 
     await assert.rejects(
-      appendRecord(
+      appendRecords(
         f.session,
         {
           kind: "approval",
@@ -783,15 +785,18 @@ test("severity correction and missing-bind approval rejections include current s
 
     for (const [record, pattern] of cases) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await assert.rejects(appendRecord(f.session, record, f.deps), (error) => {
-        const { message } = narrow(error, isError);
+      await assert.rejects(
+        appendRecords(f.session, record, f.deps),
+        (error) => {
+          const { message } = narrow(error, isError);
 
-        return (
-          reasonOf(error) === "invalid-record" &&
-          pattern.test(message) &&
-          Buffer.byteLength(message, "utf-8") <= 1024
-        );
-      });
+          return (
+            reasonOf(error) === "invalid-record" &&
+            pattern.test(message) &&
+            Buffer.byteLength(message, "utf-8") <= 1024
+          );
+        }
+      );
     }
   } finally {
     f.cleanup();

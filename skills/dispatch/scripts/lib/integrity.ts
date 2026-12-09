@@ -1,42 +1,18 @@
 // Skill-hash integrity check before dispatch. A drifted, missing, or extra
 // hashed file is a violation; a missing manifest disables the check with a warning.
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { canonicalMarkdown } from "./canonical-markdown.ts";
+import { sha256 } from "./hash.ts";
+import { isRecord } from "./json.ts";
 
 export const MANIFEST_NAME = "skill-hashes.json";
 const SCRIPT_EXTENSION = /\.ts$/u;
 const REFERENCE_EXTENSION = /\.(?:md|json)$/u;
 
-/** Hex SHA-256 of text or bytes. */
-export const sha256 = (data: string | Uint8Array) =>
-  crypto.createHash("sha256").update(data).digest("hex");
-
-// SECTION: JSON shapes
-
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | JsonObject;
-
-/** A parsed JSON object; absent keys read as undefined. */
-export interface JsonObject {
-  [key: string]: JsonValue | undefined;
-}
-
-/** `JSON.parse` without a reviver produces exactly a JsonValue. */
-export const parseJson: (text: string) => JsonValue = JSON.parse;
-
 // SECTION: skill file hashing
-
-const isObjectValue = (value: unknown): value is JsonObject =>
-  value !== null && typeof value === "object";
 
 // Key-sorted re-serialization so JSON key order and whitespace do not change the hash.
 export const sortedJson: (value: unknown) => string = (value) => {
@@ -44,7 +20,7 @@ export const sortedJson: (value: unknown) => string = (value) => {
     return `[${value.map(sortedJson).join(",")}]`;
   }
 
-  if (isObjectValue(value)) {
+  if (isRecord(value)) {
     return `{${Object.keys(value)
       .toSorted()
       .map((key) => `${JSON.stringify(key)}:${sortedJson(value[key])}`)
@@ -149,13 +125,6 @@ export const skillFingerprint = (skillDir: string) =>
     ].join("\n")
   );
 
-// `fault` comes only from a caller that caught a throwing check; `checkIntegrity` never returns it.
-type IntegrityResult =
-  | { status: "ok" }
-  | { status: "missing-manifest"; warning: string }
-  | { status: "drift"; violations: string[] }
-  | { status: "fault"; error: string };
-
 /** Compares the manifest with a fresh hash of the skill; run before any dispatch. */
 export const checkIntegrity = (skillDir: string) => {
   const manifestPath = path.join(skillDir, MANIFEST_NAME);
@@ -208,34 +177,10 @@ export const readVersion = (skillDir: string) => {
       fs.readFileSync(path.join(skillDir, MANIFEST_NAME), "utf-8")
     );
 
-    version = isObjectValue(manifest) ? manifest["$version"] : undefined;
+    version = isRecord(manifest) ? manifest["$version"] : undefined;
   } catch {
     version = undefined;
   }
 
   return typeof version === "string" ? version : undefined;
-};
-
-/** One-line INTEGRITY_VIOLATION or INTEGRITY_FAULT diagnostic, or null when clean or unmanifested. */
-export const integrityDiagnostic = (result: IntegrityResult) => {
-  switch (result.status) {
-    case "drift": {
-      return `INTEGRITY_VIOLATION: skill integrity check failed for ${result.violations.join(", ")}; reinstall the skills, or for intended edits in the Dispatch repository run npm run hashes.`;
-    }
-
-    case "fault": {
-      return `INTEGRITY_FAULT: skill integrity check failed: ${result.error}`;
-    }
-
-    case "ok":
-    case "missing-manifest": {
-      return null;
-    }
-
-    default: {
-      throw new Error(
-        `unhandled integrity status: ${String(result satisfies never)}`
-      );
-    }
-  }
 };

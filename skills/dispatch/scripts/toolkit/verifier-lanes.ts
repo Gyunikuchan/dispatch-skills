@@ -1,5 +1,37 @@
-// Pure lane rules for `brief verifier`: parse, shared-resource refusal, launch waves, warnings and lane focus.
-import { isRecord } from "../lib/config.ts";
+import { isNonBlank, isRecord } from "../lib/json.ts";
+// Pure lane rules for `brief verifier`: cycle layout, parse, shared-resource refusal, launch waves, warnings and lane focus.
+
+// SECTION: Cycle layout
+// `brief verifier` writes this layout and `verification-record.ts`, `claim-table.ts` and `proof-view.ts` read it back, so all share these names.
+
+/** The session-relative directory that holds every verification cycle. */
+export const VERIFICATION_DIR = "verification";
+
+/** The session-relative directory of one verification cycle, `verification/<cycle>`. */
+export const cycleRel = (cycle: number | string) =>
+  `${VERIFICATION_DIR}/${cycle}`;
+
+/** The session-relative directory of lane `number` (from 1) inside a cycle directory. */
+export const laneRel = (cycleDir: string, number: number) =>
+  `${cycleDir}/lane-${number}`;
+
+/** The verifier notes file of a cycle or lane directory, `<dir>/report.txt`. */
+export const reportRel = (dir: string) => `${dir}/report.txt`;
+
+/** The session-relative assignment file of a cycle directory. */
+export const assignmentRel = (cycleDir: string) =>
+  `${cycleDir}/assignment.json`;
+
+const LANE_GROUP = new RegExp(
+  `^(?:.*/)?${VERIFICATION_DIR}/[^/]+/lane-[^/]+(?=/)`,
+  "u"
+);
+
+/** The lane directory of a claims file, `verification/<cycle>/lane-<n>`; every other path belongs to the single-brief group (empty string). */
+export const laneGroup = (file: string) =>
+  LANE_GROUP.exec(file.replaceAll("\\", "/"))?.[0] ?? "";
+
+// SECTION: Lane rules
 
 export interface Lane {
   readonly claims: readonly string[];
@@ -10,11 +42,8 @@ export interface Lane {
 
 const LANE_KEYS = new Set(["claims", "resources", "testEdits"]);
 
-const isNonblankText = (item: unknown): item is string =>
-  typeof item === "string" && item.trim() !== "";
-
 const isTextList = (value: unknown): value is readonly string[] =>
-  Array.isArray(value) && value.every(isNonblankText);
+  Array.isArray(value) && value.every(isNonBlank);
 
 const parseLane = (entry: unknown, number: number) => {
   if (!isRecord(entry)) {

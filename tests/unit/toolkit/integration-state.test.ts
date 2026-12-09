@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   currentRuntimeVerification,
-  expectedHead,
   isRecheckClosed,
   lateFixes,
   verificationCycles,
 } from "../../../skills/dispatch/scripts/toolkit/integration-state.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 
 // SECTION: in-memory ledger builders
 type Row = [kind: string, data: JsonObject, key?: string];
@@ -20,14 +20,16 @@ const B = "b".repeat(40);
 const C = "c".repeat(40);
 
 const ledger = (...rows: Row[]): Fold => ({
-  records: rows.map(([kind, data, key], index) => ({
-    seq: index + 1,
-    key: key ?? `k${index + 1}`,
-    at: "2026-11-29T00:00:00.000Z",
-    kind,
-    by: "orchestrator",
-    data,
-  })),
+  records: rows.map(([kind, data, key], index) =>
+    ledgerRow({
+      seq: index + 1,
+      key: key ?? `k${index + 1}`,
+      at: "2026-11-29T00:00:00.000Z",
+      kind,
+      by: "orchestrator",
+      data,
+    })
+  ),
   lastSeq: rows.length,
   torn: null,
 });
@@ -418,7 +420,7 @@ const recheckRow = (fold: Fold) =>
   defined(
     fold.records.findLast(
       (row) =>
-        row.kind === "integrate" && row.data["phase"] === "verification-recheck"
+        row.kind === "integrate" && row.data.phase === "verification-recheck"
     )
   );
 
@@ -823,49 +825,77 @@ test("re-check never closes vacuously: no unaddressed fix, one ruled before it o
   );
 });
 
-test("expected head is the latest commit that any later record advanced, else the re-check head", () => {
-  const head = (...rows: Row[]) => {
-    const fold = ledger(opened(), proofAt(1, A), recheck(2, B), ...rows);
+test("re-check closes only at the latest head that a later record advanced, else at the re-check head", () => {
+  // The closing record covers every commit, so only its head decides.
+  const closesAt = (head: string, ...rows: Row[]) =>
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        recheck(2, B),
+        ...rows,
+        proofAt(2, head, { covers: [B, C, D, E] })
+      )
+    );
 
-    return expectedHead(fold, recheckRow(fold));
-  };
+  const cases: [Row[], string][] = [
+    [[], B],
+    [[fix(C)], C],
+    [[["integrate", { phase: "done", task: "T1", commit: C }]], C],
+    [
+      [
+        [
+          "integrate",
+          { phase: "synced", from: A, to: C, head: B, merge: D, resolved: [] },
+        ],
+      ],
+      D,
+    ],
+    [
+      [
+        [
+          "integrate",
+          {
+            phase: "test-cleanup",
+            from: B,
+            fromTree: B,
+            to: E,
+            removed: [],
+            deleted: 0,
+            merged: 0,
+            trees: {},
+          },
+        ],
+      ],
+      E,
+    ],
+    [[helperCleanup(D)], D],
+    [[fix(C), helperCleanup(D)], D],
+    [[ruling(`late-fix:${C}`, "unaffected")], B],
+  ];
 
-  assert.equal(head(), B);
-  assert.equal(head(fix(C)), C);
-  assert.equal(
-    head(["integrate", { phase: "done", task: "T1", commit: C }]),
-    C
-  );
-  assert.equal(
-    head([
-      "integrate",
-      { phase: "synced", from: A, to: C, head: B, merge: D, resolved: [] },
-    ]),
-    D
-  );
-  assert.equal(
-    head([
-      "integrate",
-      {
-        phase: "test-cleanup",
-        from: B,
-        fromTree: B,
-        to: E,
-        removed: [],
-        deleted: 0,
-        merged: 0,
-        trees: {},
-      },
-    ]),
-    E
-  );
-  assert.equal(head(helperCleanup(D)), D);
-  assert.equal(head(fix(C), helperCleanup(D)), D);
-  assert.equal(head(ruling(`late-fix:${C}`, "unaffected")), B);
+  for (const [rows, head] of cases) {
+    assert.equal(closesAt(head, ...rows), true, `closes at ${head}`);
+
+    if (head !== B) {
+      assert.equal(closesAt(B, ...rows), false, `stale head with ${head}`);
+    }
+  }
 
   // a record before the re-check does not move the head
-  const fold = ledger(opened(), proofAt(1, A), fix(C), recheck(3, B));
-  assert.equal(expectedHead(fold, recheckRow(fold)), B);
+  const early = (head: string) =>
+    closed(
+      ledger(
+        opened(),
+        proofAt(1, A),
+        fix(C),
+        recheck(3, B),
+        proofAt(3, head, { covers: [C] })
+      )
+    );
+
+  assert.equal(early(B), true);
+  assert.equal(early(C), false);
 });
 
 // SECTION: current proof and re-check

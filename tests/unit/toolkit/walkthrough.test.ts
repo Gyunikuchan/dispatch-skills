@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/claim-table.ts";
 import type { CoverageState } from "../../../skills/dispatch/scripts/toolkit/coverage.ts";
-import type { ClaimRow } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import type { ProofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import {
   renderVerificationSummary,
   renderWalkthrough,
 } from "../../../skills/dispatch/scripts/toolkit/walkthrough.ts";
-import type {
-  ProofView,
-  WalkthroughView,
-} from "../../../skills/dispatch/scripts/toolkit/walkthrough.ts";
+import type { WalkthroughView } from "../../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import { defined } from "../../helpers/guards.ts";
 
 const view = (overrides: Partial<WalkthroughView> = {}) => ({
@@ -877,6 +875,39 @@ test("walkthrough names the evidence tree of removed criteria", () => {
   assert.ok(!verification.includes("111111111111"));
 });
 
+test("walkthrough encodes focus and cleanup evidence link destinations", () => {
+  const rendered = renderWalkthrough(
+    view({
+      focus: {
+        bullets: [
+          { text: "Check the edge.", evidence: "notes/edge(1).md" },
+          { text: "Check the line.", evidence: "src/edge(2).ts#L10-(x)" },
+        ],
+      },
+      statuses: [
+        {
+          criterion: "SC1",
+          state: "verified" as const,
+          evidence: "evidence/first run).json",
+          reason: "verified at fedcba6543210987; tests removed in cleanup",
+        },
+      ],
+    })
+  );
+
+  assert.ok(
+    rendered.includes("— Evidence: [notes/edge(1).md](notes/edge%281%29.md)")
+  );
+  assert.ok(
+    rendered.includes(
+      "— Evidence: [src/edge(2).ts#L10-(x)](src/edge%282%29.ts#L10-%28x%29)"
+    )
+  );
+  assert.ok(
+    rendered.includes("[source evidence](evidence/first%20run%29.json)")
+  );
+});
+
 test("downgraded finding: a downgraded row appears in attention and in the findings table, whatever the ruling", () => {
   for (const ruling of ["accepted", "deferred"] as const) {
     const rendered = renderWalkthrough(
@@ -1097,7 +1128,6 @@ test("walkthrough fixture render stays below its pre-link byte size", () => {
     renderWalkthrough(linkFixture(), "/sessions/run")
   );
 
-  // 1,707 B before adding the visible summaries and collapsed counts. The pre-link cap still holds.
   assert.ok(bytes < 2910, `render bytes: ${bytes}`);
 });
 

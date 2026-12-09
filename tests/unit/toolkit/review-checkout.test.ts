@@ -4,27 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { checkoutReportsFor } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
+import { fanoutStateFile } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
+import { contentReports } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
 import {
-  captureCheckouts,
-  compareCheckouts,
+  compareForRound,
+  comparedDirsFor,
+  writeBaselineIfMissing,
+  writeCheckoutReport,
 } from "../../../skills/dispatch/scripts/toolkit/review-checkout.ts";
-
-test("checkout report reads treat a missing generation as closed but surface other read faults", () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "checkout-reports-"));
-
-  try {
-    assert.deepEqual(
-      checkoutReportsFor(path.join(root, "round-1"), "gen-1"),
-      []
-    );
-    fs.writeFileSync(path.join(root, "blocker"), "not a directory");
-    assert.throws(() => checkoutReportsFor(root, "blocker"), /ENOTDIR/u);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+import {
+  reviewDirectory,
+  reviewGenerationDirectory,
+  reviewRoundDirectory,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 
 // A fake Git answers only the reads the checkout capture issues; tiers 1-5 spawn nothing.
 interface FakeRepo {
@@ -51,6 +44,13 @@ const fakeGit = (repo: FakeRepo): GitDeps => ({
   },
 });
 
+const noGit: GitDeps = {
+  // oxlint-disable-next-line eslint/require-await -- GitDeps requires a Promise return; this fake fails every call
+  run: async () => {
+    throw new Error("no Git call expected");
+  },
+};
+
 const SIBLING_PLAN = ".scratch/dispatch-skills/sibling/plan.md";
 
 const sessionFixture = () => {
@@ -68,24 +68,75 @@ const sessionFixture = () => {
     fs.writeFileSync(file, "x");
   }
 
-  return { root, checkout, own };
+  return { root, checkout, own, round: path.join(root, "round-1") };
 };
 
+/** Captures the generation-1 baseline, applies the change, then compares the round as review recovery does. */
+const roundReport = async (
+  round: string,
+  repo: FakeRepo,
+  dirs: readonly string[],
+  sessionDir: string,
+  change: () => void
+) => {
+  await writeBaselineIfMissing(round, 1, dirs, sessionDir, fakeGit(repo));
+  change();
+
+  return await compareForRound(
+    round,
+    1,
+    dirs,
+    sessionDir,
+    false,
+    fakeGit(repo)
+  );
+};
+
+test("a round without a baseline reports nothing unless a native voice launched", async () => {
+  const { root, own, round } = sessionFixture();
+  const fanout = fanoutStateFile(reviewGenerationDirectory(round, 1));
+
+  const compare = async () =>
+    await compareForRound(round, 1, [root], own, false, noGit);
+
+  const missing = {
+    repositoryCheck: {
+      state: "unavailable",
+      reason: "checkout baseline missing after native launch",
+    },
+  };
+
+  try {
+    fs.mkdirSync(path.dirname(fanout), { recursive: true });
+    assert.deepEqual(await compare(), {}, "no fanout record: no native voice");
+
+    fs.writeFileSync(fanout, JSON.stringify({ nativeLaunched: true }));
+    assert.deepEqual(await compare(), missing, "a launched record");
+
+    fs.writeFileSync(fanout, "torn json{{{");
+    assert.deepEqual(await compare(), missing, "a torn record fails closed");
+
+    fs.rmSync(fanout);
+    fs.mkdirSync(fanout);
+    assert.deepEqual(
+      await compare(),
+      missing,
+      "an unreadable record fails closed"
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a sibling session's changed file is no repository change, by status", async () => {
-  const { root, checkout, own } = sessionFixture();
+  const { root, checkout, own, round } = sessionFixture();
 
   try {
     const repo: FakeRepo = { head: "h1", untracked: [], diffNames: [] };
-    const baseline = await captureCheckouts(fakeGit(repo), [checkout], own);
 
-    repo.untracked = [SIBLING_PLAN, "src/a.ts"];
-
-    const report = await compareCheckouts(
-      fakeGit(repo),
-      baseline,
-      [checkout],
-      own
-    );
+    const report = await roundReport(round, repo, [checkout], own, () => {
+      repo.untracked = [SIBLING_PLAN, "src/a.ts"];
+    });
 
     assert.deepEqual(
       report.repositoryChanges?.map((change) => change.paths),
@@ -97,21 +148,15 @@ test("a sibling session's changed file is no repository change, by status", asyn
 });
 
 test("a sibling session's file in a moved HEAD diff is no repository change", async () => {
-  const { root, checkout, own } = sessionFixture();
+  const { root, checkout, own, round } = sessionFixture();
 
   try {
     const repo: FakeRepo = { head: "h1", untracked: [], diffNames: [] };
-    const baseline = await captureCheckouts(fakeGit(repo), [checkout], own);
 
-    repo.head = "h2";
-    repo.diffNames = [SIBLING_PLAN, "src/a.ts"];
-
-    const report = await compareCheckouts(
-      fakeGit(repo),
-      baseline,
-      [checkout],
-      own
-    );
+    const report = await roundReport(round, repo, [checkout], own, () => {
+      repo.head = "h2";
+      repo.diffNames = [SIBLING_PLAN, "src/a.ts"];
+    });
 
     assert.deepEqual(
       report.repositoryChanges?.map((change) => change.paths),
@@ -123,17 +168,16 @@ test("a sibling session's file in a moved HEAD diff is no repository change", as
 });
 
 test("a sibling session's change is excluded when the checkout is reached through a symlink", async () => {
-  const { root, checkout, own } = sessionFixture();
+  const { root, checkout, own, round } = sessionFixture();
   const link = path.join(root, "link");
   fs.symlinkSync(checkout, link, "junction");
 
   try {
     const repo: FakeRepo = { head: "h1", untracked: [], diffNames: [] };
-    const baseline = await captureCheckouts(fakeGit(repo), [link], own);
 
-    repo.untracked = [SIBLING_PLAN];
-
-    const report = await compareCheckouts(fakeGit(repo), baseline, [link], own);
+    const report = await roundReport(round, repo, [link], own, () => {
+      repo.untracked = [SIBLING_PLAN];
+    });
 
     assert.deepEqual(report, {});
   } finally {
@@ -142,59 +186,86 @@ test("a sibling session's change is excluded when the checkout is reached throug
 });
 
 test("a baseline stored with session-root entries reports no change for them", async () => {
-  const { root, checkout, own } = sessionFixture();
+  const { root, checkout, own, round } = sessionFixture();
+  const elsewhere = path.join(root, "elsewhere", "own");
 
   try {
-    const repo: FakeRepo = { head: "h1", untracked: [], diffNames: [] };
-
-    const baseline = {
-      checkouts: [
-        {
-          cwd: path.resolve(checkout),
-          head: "h1",
-          entries: { [SIBLING_PLAN]: "? sibling - stale" },
-        },
-      ],
+    // The stored baseline holds the sibling entry: it was captured with no session-root exclusion.
+    const repo: FakeRepo = {
+      head: "h1",
+      untracked: [SIBLING_PLAN],
+      diffNames: [],
     };
 
-    const report = await compareCheckouts(
-      fakeGit(repo),
-      baseline,
+    await writeBaselineIfMissing(
+      round,
+      1,
       [checkout],
-      own
+      elsewhere,
+      fakeGit(repo)
     );
+    repo.untracked = [];
 
-    assert.deepEqual(report, {});
+    assert.deepEqual(
+      await compareForRound(round, 1, [checkout], own, false, fakeGit(repo)),
+      {}
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
 test("a session root outside the checkout excludes nothing", async () => {
-  const { root, checkout } = sessionFixture();
+  const { root, checkout, round } = sessionFixture();
   const elsewhere = path.join(root, "elsewhere", "own");
 
   try {
     const repo: FakeRepo = { head: "h1", untracked: [], diffNames: [] };
 
-    const baseline = await captureCheckouts(
-      fakeGit(repo),
-      [checkout],
-      elsewhere
-    );
-
-    repo.untracked = [SIBLING_PLAN];
-
-    const report = await compareCheckouts(
-      fakeGit(repo),
-      baseline,
-      [checkout],
-      elsewhere
-    );
+    const report = await roundReport(round, repo, [checkout], elsewhere, () => {
+      repo.untracked = [SIBLING_PLAN];
+    });
 
     assert.deepEqual(
       report.repositoryChanges?.map((change) => change.paths),
       [[SIBLING_PLAN]]
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("round content reports read each generation's checkout reports but surface other read faults", () => {
+  const session = fs.mkdtempSync(path.join(os.tmpdir(), "checkout-reports-"));
+  const round = reviewRoundDirectory(reviewDirectory(session, "code"), 1);
+
+  try {
+    assert.deepEqual(contentReports(session, "code", 1), []);
+
+    const check = { state: "unavailable", reason: "lost" } as const;
+    writeCheckoutReport(round, 1, { repositoryCheck: check });
+    assert.deepEqual(contentReports(session, "code", 1), [
+      { seq: 0, repositoryCheck: check },
+    ]);
+
+    fs.writeFileSync(reviewGenerationDirectory(round, 2), "not a directory");
+    assert.throws(() => contentReports(session, "code", 1), /ENOTDIR/u);
+  } finally {
+    fs.rmSync(session, { recursive: true, force: true });
+  }
+});
+
+test("a task target's worktree lookup surfaces a corrupt ledger instead of comparing the checkout only", () => {
+  const { root, checkout, own } = sessionFixture();
+
+  try {
+    fs.writeFileSync(path.join(own, "ledger.jsonl"), "{\n{}\n");
+
+    assert.throws(
+      () => comparedDirsFor(own, checkout, checkout, "task", "T1"),
+      {
+        reason: "ledger-corrupt",
+      }
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

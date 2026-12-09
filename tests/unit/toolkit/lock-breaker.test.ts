@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { numeric, parseJson, withFields, text } from "./helpers/json.ts";
+import { numeric, parseJson, text, withFields } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 test("session lock skips dead breaker slots without displacing a live breaker", async () => {

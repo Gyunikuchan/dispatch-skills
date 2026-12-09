@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { PlatformKey } from "../../../skills/dispatch/scripts/lib/platform.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { renderDispatchRules } from "../../../skills/dispatch/scripts/toolkit/dispatch-rules.ts";
 import type {
   DispatchRulesInput,
@@ -128,7 +128,7 @@ test("the child orchestrator gets no generic no-launch-tool fallback", () => {
 });
 
 test("a platform adds its host file after the template blocks and null adds none", () => {
-  const platforms: PlatformKey[] = [
+  const platforms: PlatformId[] = [
     "claude",
     "opencode",
     "codex",

@@ -4,8 +4,9 @@
 // placeholders (`<file>:L<line>`, `<tag>`) pass through and a value's own text is never re-scanned.
 
 import { defined } from "./defined.ts";
+import { FINDING_ID_SOURCE } from "./ids.ts";
 
-export const extractDocumentLayers = (specStageMarkdown: string) => {
+const extractDocumentLayers = (specStageMarkdown: string) => {
   const lines = specStageMarkdown.replaceAll("\r\n", "\n").split("\n");
 
   const headingIndex = lines.findIndex((line) =>
@@ -78,6 +79,13 @@ const clip = (value: string, limit: number) =>
 
 const head = (value: string) => value.split(/\r\n|\n|\r/u)[0] ?? "";
 
+const DUPLICATE_OF = new RegExp(
+  String.raw`duplicate\s+of\s+(?<cap1>${FINDING_ID_SOURCE})`,
+  "iu"
+);
+
+const CITED_FINDING = new RegExp(String.raw`\b${FINDING_ID_SOURCE}\b`, "gu");
+
 export const settledSection = (
   settled: readonly SettledEntry[],
   revisions = false,
@@ -115,9 +123,9 @@ export const settledSection = (
 
     if (entry.ruling === "duplicate") {
       const reason = entry.reason || "no reason recorded";
-      const labeled = /duplicate\s+of\s+(?<cap1>R\d+-F\d+)/iu.exec(reason)?.[1];
+      const labeled = DUPLICATE_OF.exec(reason)?.[1];
 
-      const cited = [...reason.matchAll(/\bR\d+-F\d+\b/gu)].flatMap(([id]) =>
+      const cited = [...reason.matchAll(CITED_FINDING)].flatMap(([id]) =>
         id === entry.id ? [] : [id]
       );
 
@@ -175,7 +183,7 @@ export const delegatePrompt = (question: string, context: string) =>
     "Read the workspace; edit no files and launch no subagents. Cite each claim with `<file>:L<line>` or a command you ran.",
     "",
     "### Stop condition",
-    "Stop once the objective is answered or evidence is exhausted; say what remains unknown. Platform delegates receive a `[DEADLINE]` line: return your final answer before it, and if a wrap-up prompt arrives (~5m before the run deadline), stop tool calls and answer from work completed so far.",
+    "Stop once the objective is answered or evidence is exhausted; say what remains unknown. Platform delegates receive a `[DEADLINE]` line: return your final answer before it, and if a wrap-up prompt arrives before the run deadline, stop tool calls and answer from work completed so far.",
     "",
     "### Output",
     "Plain text: a short answer first, then the supporting claims, one per line.",
@@ -342,8 +350,17 @@ const SHARED_FAMILIES = [
   "usability",
 ] as const;
 
-/** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a tag edit that moves one throws. */
-const REQUIRED_RULES_BY_CONSUMER = {
+/** One quality-family bullet, `- **family** —`. */
+const FAMILY_LINE = /^- \*\*(?<family>[^*]+)\*\* —/u;
+
+/** The family name of every quality-family bullet in `text`, in order. */
+export const familiesIn = (text: string) =>
+  text
+    .split("\n")
+    .flatMap((line) => FAMILY_LINE.exec(line)?.groups?.["family"] ?? []);
+
+/** Bold `**family** —` bullets each consumer's rendered slice holds exactly once; a tag edit that moves one throws. Review tags derive from it. */
+export const REQUIRED_RULES_BY_CONSUMER = {
   code: [...SHARED_FAMILIES, "spec", "testing"],
   // NOTE: a writer owns no runtime surface; review slices hold operability.
   writer: [
@@ -495,14 +512,12 @@ export const qualityCriteria = (
       }
 
       return rotateLines(out.trim(), rotation, (line) =>
-        /^- \*\*[^*]+\*\* —/u.test(line)
+        FAMILY_LINE.test(line)
       );
     })
     .join("\n\n");
 
-  const families = [...rendered.matchAll(/^- \*\*(?<cap1>[^*]+)\*\* —/gmu)].map(
-    (match) => match[1] ?? ""
-  );
+  const families = familiesIn(rendered);
 
   const expected: readonly string[] = readOnly
     ? ["correctness"]

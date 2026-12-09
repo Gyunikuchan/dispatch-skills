@@ -3,7 +3,10 @@ import { describe, test } from "node:test";
 
 import {
   currentRating,
+  currentSeverity,
   effectiveSeverity,
+  findingRulings,
+  isSeverity,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
 
 const ruling = (
@@ -132,6 +135,38 @@ describe("effectiveSeverity", () => {
         ruling("accepted", { impact: "blocks", trigger: "realistic" }),
       ]),
       "MUST"
+    );
+  });
+});
+
+describe("currentSeverity", () => {
+  test("corrects a stored severity and keeps a value outside the vocabulary", () => {
+    assert.equal(
+      currentSeverity(SHOULD, [ruling("accepted", { impact: "blocks" })]),
+      "MUST"
+    );
+    assert.equal(currentSeverity({ severity: "HIGH" }, []), "HIGH");
+    assert.equal(currentSeverity({}, []), "unknown");
+  });
+
+  test("isSeverity accepts only the vocabulary", () => {
+    assert.ok(isSeverity("CONSIDER"));
+    assert.ok(!isSeverity("constructor"));
+  });
+});
+
+describe("findingRulings", () => {
+  test("selects the rulings of one finding of one review in ledger order", () => {
+    const rows = [
+      { kind: "ruling", data: { subject: "review:plan-a:R1-F001", n: 1 } },
+      { kind: "note", data: { subject: "review:plan-a:R1-F001", n: 2 } },
+      { kind: "ruling", data: { subject: "review:plan-a:R1-F002", n: 3 } },
+      { kind: "ruling", data: { subject: "review:plan-a:R1-F001", n: 4 } },
+    ];
+
+    assert.deepEqual(
+      findingRulings(rows, "plan-a", "R1-F001").map(({ data }) => data.n),
+      [1, 4]
     );
   });
 });

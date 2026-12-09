@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { isSharingRefusal, nodeErrorCode } from "../lib/fs-ext.ts";
+import { isNonBlank, isRecord } from "../lib/json.ts";
+import { hostOsOf } from "../lib/platform.ts";
+import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "./output.ts";
 
 interface LockOwner {
@@ -18,18 +20,15 @@ export interface LockDeps {
   clock: () => number;
   sleep: (ms: number) => Promise<void>;
   isAlive: (pid: number) => boolean;
+  hostOs?: NodeJS.Platform;
 }
-
-// NOTE: Windows refuses a read or exclusive create while another process unlinks or briefly holds the file (EPERM/EACCES/EBUSY),
-// so the contender polls again instead of faulting. The codes mirror TRANSIENT_RENAME in lib/node-fs-ext.ts, which keeps its set private.
-const TRANSIENT_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
 // The session lock bound; release also waits this long, whatever the acquisition `waitMs`.
 const LOCK_WAIT_MS = 10_000;
 
-const transient = (error: unknown) =>
-  process.platform === "win32" &&
-  TRANSIENT_CODES.has(String(nodeErrorCode(error)));
+// A Windows sharing refusal on read or exclusive create means another process holds the file, so the contender polls again.
+const transient = (error: unknown, deps: LockDeps) =>
+  isSharingRefusal(error, hostOsOf(deps));
 
 const readExact = (file: string) => {
   try {
@@ -44,11 +43,11 @@ const readExact = (file: string) => {
 };
 
 /** A transient refusal reads as not-yet-readable (`null`) so the wait loop polls again. */
-const read = (file: string) => {
+const read = (file: string, deps: LockDeps) => {
   try {
     return readExact(file);
   } catch (error) {
-    if (transient(error)) {
+    if (transient(error, deps)) {
       return null;
     }
 
@@ -66,7 +65,7 @@ const release = async (file: string, bytes: string, deps: LockDeps) => {
 
       return;
     } catch (error) {
-      if (!transient(error) || waited >= LOCK_WAIT_MS) {
+      if (!transient(error, deps) || waited >= LOCK_WAIT_MS) {
         throw error;
       }
     }
@@ -81,10 +80,8 @@ const isLockOwner = (value: unknown): value is LockOwner =>
   typeof value["pid"] === "number" &&
   Number.isSafeInteger(value["pid"]) &&
   value["pid"] > 0 &&
-  typeof value["host"] === "string" &&
-  !!value["host"].trim() &&
-  typeof value["at"] === "string" &&
-  !!value["at"].trim();
+  isNonBlank(value["host"]) &&
+  isNonBlank(value["at"]);
 
 const owner = (bytes: string) => {
   try {
@@ -96,13 +93,13 @@ const owner = (bytes: string) => {
   }
 };
 
-const create = (file: string, bytes: string) => {
+const create = (file: string, bytes: string, deps: LockDeps) => {
   try {
     fs.writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
 
     return true;
   } catch (error) {
-    if (nodeErrorCode(error) === "EEXIST" || transient(error)) {
+    if (nodeErrorCode(error) === "EEXIST" || transient(error, deps)) {
       return false;
     }
 
@@ -115,7 +112,7 @@ const create = (file: string, bytes: string) => {
 const activeBreaker = (breaker: string, deps: LockDeps) => {
   for (let n = 0; ; n += 1) {
     const file = n === 0 ? breaker : `${breaker}.${n}`;
-    const bytes = read(file);
+    const bytes = read(file, deps);
     const dead = bytes === null ? null : owner(bytes);
 
     if (dead && dead.host === deps.host && !deps.isAlive(dead.pid)) {
@@ -132,13 +129,7 @@ export const withLock = async <T>(
   deps: LockDeps,
   fn: (broken: LockOwner | null) => Promise<T>
 ) =>
-  await withLockFile(
-    path.join(session, ".state", "lock"),
-    tool,
-    deps,
-    LOCK_WAIT_MS,
-    fn
-  );
+  await withLockFile(statePath(session, "lock"), tool, deps, LOCK_WAIT_MS, fn);
 
 // oxlint-disable-next-line eslint/complexity -- acquisition branches per breaker slot, stale-owner liveness, and deadline retry.
 export const withLockFile = async <T>(
@@ -164,9 +155,9 @@ export const withLockFile = async <T>(
 
   while (true) {
     const slot = activeBreaker(breaker, deps);
-    let held = slot.bytes ?? read(lock);
+    let held = slot.bytes ?? read(lock, deps);
 
-    if (slot.bytes === null && held === null && create(lock, ours)) {
+    if (slot.bytes === null && held === null && create(lock, ours, deps)) {
       break;
     }
 
@@ -177,13 +168,13 @@ export const withLockFile = async <T>(
         stale &&
         stale.host === deps.host &&
         !deps.isAlive(stale.pid) &&
-        create(slot.file, ours)
+        create(slot.file, ours, deps)
       ) {
         try {
-          if (read(lock) === held) {
+          if (read(lock, deps) === held) {
             fs.unlinkSync(lock);
 
-            if (create(lock, ours)) {
+            if (create(lock, ours, deps)) {
               broken = stale;
               break;
             }
@@ -196,7 +187,7 @@ export const withLockFile = async <T>(
     }
 
     const current = activeBreaker(breaker, deps);
-    held = current.bytes ?? read(lock) ?? held;
+    held = current.bytes ?? read(lock, deps) ?? held;
 
     if (waited >= waitMs || deps.clock() - start >= waitMs) {
       const holder = owner(held ?? "");

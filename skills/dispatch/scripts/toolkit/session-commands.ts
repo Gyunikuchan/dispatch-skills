@@ -1,47 +1,65 @@
-// Session-scoped commands that read or write several sessions: `session seed-increment` and `session list`.
+// The `session` command handlers, including those that read or write several sessions (`session seed-increment` and `session list`).
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { UsageError } from "../lib/cli.ts";
-import { renameRetrying } from "../lib/node-fs-ext.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { renameRetrying, writeAtomic } from "../lib/node-fs-ext.ts";
+import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
+import { hostOsOf } from "../lib/platform.ts";
 import {
-  FOLDER_NAME,
+  isQuotaScopeError,
+  reprobeDeadCliBreaker,
+  reprobeEmptyOutputBreaker,
+  reprobeQuota,
+} from "../lib/quota-store.ts";
+import { statePath } from "../lib/session-paths.ts";
+import {
   canonicalRepositoryRoot,
+  CLAIM_WAIT_MS,
   folderName,
+  initSession,
+  isManifestError,
+  platformSessionId,
   reactivateSession,
   readManifest,
+  recordHost,
   safePathId,
   safeTitle,
+  SESSION_ROOT,
+  sessionFolders,
   sessionRootPath,
   withSessionClaim,
+  writeManifest,
   workspaceSessionRoot,
 } from "../lib/session.ts";
 import type { Manifest } from "../lib/session.ts";
-import type { CliDeps } from "./cli.ts";
-import { parseDesign } from "./domain/design.ts";
+import { H } from "../policy/quota.ts";
+import { captureController } from "./controller-capture.ts";
+import { diagnosticsOn } from "./diagnostics-capture.ts";
+import { renderDispatchRules } from "./dispatch-rules.ts";
+import { doctorFault, doctorReport } from "./doctor.ts";
+import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { stableValue } from "./domain/stable-value.ts";
+import type { CliDeps } from "./handler.ts";
+import { sessionInitHint } from "./hints.ts";
+import { incrementStates } from "./increments.ts";
 import {
-  appendRecord,
+  appendRecords,
   confirmGate,
   currentSnapshot,
   designApprovalCurrent,
   foldLedger,
-  latest,
+  ledgerPath,
   levelGate,
   stampRecords,
 } from "./ledger.ts";
 import { ToolError } from "./output.ts";
+import { isPhase, latest } from "./records.ts";
 import type { RecordInput } from "./records.ts";
-import {
-  incompatibleIncrements,
-  incrementStates,
-  resumeStatus,
-} from "./status.ts";
-
-const SESSION_ROOT = ".scratch/dispatch-skills";
-const CLAIM_WAIT_MS = 5000;
+import { resumeStatus } from "./status.ts";
 
 interface SeedOptions {
   repositoryRoot: string;
@@ -74,7 +92,7 @@ const verifySeededSession = (
   try {
     ({ records } = foldLedger(dir));
   } catch (error) {
-    throw mismatch(error instanceof Error ? error.message : String(error));
+    throw mismatch(errorMessage(error));
   }
 
   for (const seed of expected.seeds) {
@@ -108,12 +126,9 @@ const stageSession = (
 
   try {
     fs.mkdirSync(stage, { mode: 0o700 });
+    writeManifest(stage, { ...manifest, folderName: name });
     fs.writeFileSync(
-      path.join(stage, "manifest.json"),
-      `${JSON.stringify({ ...manifest, folderName: name }, null, 2)}\n`
-    );
-    fs.writeFileSync(
-      path.join(stage, "ledger.jsonl"),
+      ledgerPath(stage),
       stampRecords(seeds, 1, now.toISOString())
         .map((record) => `${JSON.stringify(record)}\n`)
         .join("")
@@ -155,7 +170,9 @@ const readSeedSource = (designSession: string, repositoryRoot: string) => {
     level === undefined ||
     !levelGate(fold).allowed
   ) {
-    throw new UsageError(
+    throw new ToolError(
+      1,
+      "usage",
       "session seed-increment needs a design session with a spec and design bind and a valid level"
     );
   }
@@ -166,7 +183,9 @@ const readSeedSource = (designSession: string, repositoryRoot: string) => {
   );
 
   if (confirm?.by !== "user" || !confirmGate(fold, hashes.spec).allowed) {
-    throw new UsageError(
+    throw new ToolError(
+      1,
+      "usage",
       "session seed-increment needs a user confirmation of the current spec"
     );
   }
@@ -189,7 +208,11 @@ const readSeedSource = (designSession: string, repositoryRoot: string) => {
         : undefined;
 
     if (parsed === null || !parsed.ok || row === undefined) {
-      throw new UsageError(`${increment} is not an increment of ${designPath}`);
+      throw new ToolError(
+        1,
+        "usage",
+        `${increment} is not an increment of ${designPath}`
+      );
     }
 
     const states = incrementStates(
@@ -322,13 +345,12 @@ export const seedIncrement = async ({
 
   const recorded = foldLedger(design).records.some(
     (item) =>
-      item.kind === "increment" &&
-      item.data["phase"] === "seeded" &&
+      isPhase(item, "increment", "seeded") &&
       item.data["sessionDir"] === sessionDir
   );
 
   if (!recorded) {
-    await appendRecord(
+    await appendRecords(
       design,
       {
         kind: "increment",
@@ -352,9 +374,6 @@ interface SessionRow {
   error?: string;
 }
 
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
 /** One listing row from a session folder; `manifest` is set only when the row can still ask for its resume status. */
 const describeSession = (dir: string) => {
   const name = path.basename(dir);
@@ -369,7 +388,7 @@ const describeSession = (dir: string) => {
       lastUsedAt: null,
       status: null,
       unreadable: true,
-      error: messageOf(error),
+      error: errorMessage(error),
     };
 
     return { row, manifest: undefined };
@@ -392,7 +411,7 @@ const describeSession = (dir: string) => {
     };
   } catch (error) {
     return {
-      row: { ...row, unreadable: true as const, error: messageOf(error) },
+      row: { ...row, unreadable: true as const, error: errorMessage(error) },
       manifest: undefined,
     };
   }
@@ -409,17 +428,9 @@ export const listSessions = async ({
   deps: CliDeps;
 }) => {
   const root = sessionRootPath(repositoryRoot);
-  let names: string[];
 
-  try {
-    names = fs.readdirSync(root);
-  } catch {
-    return [];
-  }
-
-  const rows = names
-    .filter((name) => FOLDER_NAME.test(name))
-    .map((name) => describeSession(path.join(root, name)))
+  const rows = sessionFolders(root)
+    .map((dir) => describeSession(dir))
     .toSorted(
       (a, b) =>
         (b.row.lastUsedAt ?? "").localeCompare(a.row.lastUsedAt ?? "") ||
@@ -427,7 +438,6 @@ export const listSessions = async ({
     )
     .slice(0, limit);
 
-  // Rows resolve in parallel; Promise.all keeps the sorted order.
   return await Promise.all(
     rows.map(async ({ row, manifest }): Promise<SessionRow> => {
       if (manifest === undefined) {
@@ -438,8 +448,6 @@ export const listSessions = async ({
         const { value } = await resumeStatus({
           session: path.join(root, row.folderName),
           manifest,
-          args: [],
-          values: {},
           deps,
         });
 
@@ -453,8 +461,287 @@ export const listSessions = async ({
           },
         };
       } catch (error) {
-        return { ...row, unreadable: true, error: messageOf(error) };
+        return { ...row, unreadable: true, error: errorMessage(error) };
       }
     })
   );
+};
+
+// SECTION: Session command handlers
+
+export interface SessionCommand {
+  action: string;
+  flags: Record<string, string>;
+}
+
+/** A flag the session parser already required. */
+export const sessionFlag = (command: SessionCommand, name: string) => {
+  const value = command.flags[name];
+
+  if (value === undefined) {
+    throw new TypeError(`session ${command.action} parsed without --${name}`);
+  }
+
+  return value;
+};
+
+/** A `--host` or `--platform` value the session parser already checked. */
+const sessionPlatform = (
+  command: SessionCommand,
+  name: "host" | "platform"
+) => {
+  const platform = normalizePlatform(sessionFlag(command, name));
+
+  if (!isPlatformId(platform)) {
+    throw new TypeError(
+      `session ${command.action} parsed an unknown --${name}`
+    );
+  }
+
+  return platform;
+};
+
+const DEFAULT_LIST_LIMIT = 20;
+
+const GENERATED_ID_WARNING =
+  "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
+
+/** The host-scoped doctor without a liveness probe; a throw becomes a fallback report so the session path still returns. */
+const sessionDoctor = (session: string, host: PlatformId, deps: CliDeps) => {
+  try {
+    return doctorReport({
+      session,
+      skillRoot: deps.skillRoot,
+      host,
+      ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
+    });
+  } catch (error) {
+    return doctorFault(error);
+  }
+};
+
+/** The host's dispatch rules for its platform; an undetected utility entry never matters, since the host role ignores it. */
+const renderHostRules = (
+  host: PlatformId,
+  deps: Pick<CliDeps, "skillRoot" | "hostOs">
+) =>
+  renderDispatchRules({
+    skillRoot: deps.skillRoot,
+    role: "host",
+    platform: host,
+    hostOs: hostOsOf(deps),
+    diagnostics: diagnosticsOn(deps.skillRoot),
+    utility: null,
+  });
+
+const hostBriefText = (rules: string) => `# Host brief\n\n${rules}`;
+
+/** The `host.md` text of a host: the printed `hostRules` under a title. */
+export const renderHostBrief = (
+  host: PlatformId,
+  deps: Pick<CliDeps, "skillRoot" | "hostOs">
+) => hostBriefText(renderHostRules(host, deps));
+
+/** Rewrites `<session>/.state/briefs/host.md` with the rules through a unique temp file, so concurrent reactivates never share one; returns the path. */
+const writeHostBrief = (session: string, rules: string) => {
+  const file = statePath(session, "briefs", "host.md");
+
+  try {
+    writeAtomic(file, hostBriefText(rules));
+  } catch (error) {
+    throw new ToolError(
+      2,
+      "fault",
+      `Host brief ${file} cannot be written: ${errorMessage(error)}`
+    );
+  }
+
+  return file;
+};
+
+export type SessionReply =
+  | { ok: true; summary: string; sessions: readonly object[] }
+  | {
+      v: 1;
+      action: "quota-reprobe";
+      key: ReturnType<typeof reprobeQuota>["key"];
+      appliesTo: "future-waves";
+      warning?: string;
+    }
+  | {
+      ok: boolean;
+      summary: string;
+      path: string | null;
+      reused?: boolean;
+      increment?: string;
+      commit?: string;
+      inventory?: string;
+      hostRules?: string;
+      instructions?: string;
+      sessionIdSource?: "env" | "generated";
+      hint?: string;
+      warning?: string;
+      doctor?: object;
+      reason?: string;
+      help?: string;
+      candidates?: string[];
+      candidateCount?: number;
+      omitted?: number;
+    };
+
+export interface SessionInput {
+  command: SessionCommand;
+  repo: string;
+  deps: CliDeps;
+}
+
+// Only these store and manifest refusals name a caller mistake; any other reprobe error is a fault.
+const reprobeUsage = (error: unknown) =>
+  isQuotaScopeError(error) || isManifestError(error)
+    ? new ToolError(1, "usage", error.message)
+    : error;
+
+export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
+  const platform = sessionPlatform(command, "platform");
+  const mode = sessionFlag(command, "mode");
+  const key = { platform, model: command.flags["model"] ?? null, mode };
+  let result;
+
+  const store = {
+    sessionDir: path.resolve(sessionFlag(command, "session-dir")),
+    repositoryRoot: repo,
+    bucketWidth: H,
+  };
+
+  try {
+    const now = Date.now();
+    result = reprobeQuota(store, key);
+    reprobeEmptyOutputBreaker(store, { platform, model: key.model }, now);
+    reprobeDeadCliBreaker(store, platform, now);
+  } catch (error) {
+    throw reprobeUsage(error);
+  }
+
+  return {
+    v: 1,
+    action: "quota-reprobe",
+    key: result.key,
+    appliesTo: "future-waves",
+    ...(result.warning !== undefined && { warning: result.warning }),
+  };
+};
+
+export const listCommand = async ({
+  command,
+  repo,
+  deps,
+}: SessionInput): Promise<SessionReply> => {
+  const sessions = await listSessions({
+    repositoryRoot: repo,
+    limit: Number(command.flags["limit"] ?? DEFAULT_LIST_LIMIT),
+    deps,
+  });
+
+  return { ok: true, summary: `${sessions.length} sessions`, sessions };
+};
+
+export const seedCommand = async ({
+  command,
+  repo,
+  deps,
+}: SessionInput): Promise<SessionReply> => {
+  const seeded = await seedIncrement({
+    repositoryRoot: repo,
+    designSession: sessionFlag(command, "design-session"),
+    increment: sessionFlag(command, "increment"),
+    host: sessionPlatform(command, "host"),
+    now: new Date(deps.clock()),
+    deps,
+  });
+
+  return {
+    ok: true,
+    summary: `Increment ${seeded.increment} ${seeded.reused ? "reused" : "seeded"}`,
+    path: seeded.path,
+    reused: seeded.reused,
+    increment: seeded.increment,
+  };
+};
+
+export const captureCommand = async ({
+  command,
+  repo,
+  deps,
+}: SessionInput): Promise<SessionReply> => {
+  const captured = await captureController({
+    sessionDir: sessionFlag(command, "session-dir"),
+    repositoryRoot: repo,
+    host: sessionPlatform(command, "host"),
+    ref: command.flags["ref"],
+    deps,
+  });
+
+  return {
+    ok: true,
+    summary: `Controller ${captured.commit.slice(0, 12)} captured`,
+    path: captured.path,
+    commit: captured.commit,
+    inventory: captured.inventory,
+    doctor: captured.doctor,
+  };
+};
+
+/** `session init` and `session reactivate`: both bind a host to the session and return its rules. */
+export const hostSession = ({
+  command,
+  repo,
+  deps,
+}: SessionInput): SessionReply => {
+  const host = sessionPlatform(command, "host");
+  const init = command.action === "init";
+
+  const suppliedId = init
+    ? (command.flags["session-id"] ??
+      platformSessionId((name) => deps.env[name]))
+    : null;
+
+  const session = init
+    ? initSession({
+        repositoryRoot: repo,
+        sessionId: suppliedId ?? crypto.randomUUID(),
+        sessionTitle: sessionFlag(command, "objective"),
+        objective: sessionFlag(command, "objective"),
+        now: new Date(deps.clock()),
+      })
+    : {
+        path: reactivateSession(
+          path.resolve(sessionFlag(command, "session-dir")),
+          repo
+        ),
+        reused: true,
+      };
+
+  // NOTE: the rules render before `recordHost`, so a render fault records no host and a retried init reuses the session.
+  const hostRules = renderHostRules(host, deps);
+  recordHost(session.path, host);
+
+  const copyPath = writeHostBrief(session.path, hostRules);
+
+  const doctor = sessionDoctor(session.path, host, deps);
+  const complete = `Session ${command.action} complete`;
+
+  return {
+    ok: true,
+    summary: doctor.ok ? complete : `${complete}; doctor ${doctor.reason}`,
+    path: session.path,
+    reused: session.reused,
+    hostRules,
+    instructions: `Follow hostRules. ${copyPath} keeps a copy for recovery after compaction.`,
+    doctor,
+    ...(init && {
+      hint: sessionInitHint(session.reused),
+      sessionIdSource: suppliedId === null ? "generated" : "env",
+      ...(suppliedId === null && { warning: GENERATED_ID_WARNING }),
+    }),
+  };
 };

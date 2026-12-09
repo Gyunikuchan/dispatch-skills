@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   currentHashes,
@@ -11,12 +11,12 @@ import {
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
-  arrayOf,
   defined,
-  isString,
+  listOf,
   narrow,
-  objectWith,
-} from "./helpers/json.ts";
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const twoTasks = planSource
@@ -39,7 +39,7 @@ type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
 const rows = (r: Repo, phase: string) =>
   foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data["phase"] === phase
+    (record) => record.kind === "integrate" && record.data.phase === phase
   );
 
 const candidate = async (
@@ -52,13 +52,13 @@ const candidate = async (
 
   assert.equal(made.exit, 0);
 
-  const { path: wtPath } = narrow(made.value, objectWith({ path: isString }));
+  const { path: wtPath } = narrow(made.value, withFields({ path: text }));
 
   // NOTE: `written` replaces the default src/file.ts write for a plan that declares other paths.
-  for (const [file, text] of Object.entries(
+  for (const [file, body] of Object.entries(
     written ?? { "src/file.ts": content }
   )) {
-    fs.writeFileSync(path.join(r.session, wtPath, file), text);
+    fs.writeFileSync(path.join(r.session, wtPath, file), body);
   }
 
   // Only the submit step of `worktree land` runs, so each case drives the integrate step itself.
@@ -72,7 +72,7 @@ const candidate = async (
 
   assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
 
-  return narrow(submitted.value, objectWith({ candidate: isString })).candidate;
+  return narrow(submitted.value, withFields({ candidate: text })).candidate;
 };
 
 // Runs only the integrate step of `worktree land`, the same function the retired integrate action ran, so a conflict it leaves is the state an older version left for continue and abort.
@@ -258,7 +258,7 @@ describe("toolkit integrate step", () => {
       assert.equal(conflict.exit, 0);
       assert.equal(conflict.output.reason, "conflict");
       assert.deepEqual(
-        narrow(conflict.value, objectWith({ paths: arrayOf(isString) })).paths,
+        narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
         ["src/file.ts"]
       );
 
@@ -467,10 +467,7 @@ describe("toolkit integrate step", () => {
 
       assert.equal(made.exit, 0);
 
-      const { path: wtPath } = narrow(
-        made.value,
-        objectWith({ path: isString })
-      );
+      const { path: wtPath } = narrow(made.value, withFields({ path: text }));
 
       assert.equal(
         r.git(["rev-parse", "HEAD"], path.join(r.session, wtPath)),
@@ -589,8 +586,8 @@ describe("toolkit integrate step", () => {
       ];
 
       for (const [label, writes, removes] of attempts) {
-        for (const [file, text] of Object.entries(writes)) {
-          fs.writeFileSync(path.join(r.integration, file), text);
+        for (const [file, body] of Object.entries(writes)) {
+          fs.writeFileSync(path.join(r.integration, file), body);
         }
 
         for (const file of removes) {
@@ -757,7 +754,7 @@ describe("toolkit integrate step", () => {
 
       assert.equal(conflict.output.reason, "conflict");
       assert.deepEqual(
-        narrow(conflict.value, objectWith({ paths: arrayOf(isString) })).paths,
+        narrow(conflict.value, withFields({ paths: listOf(text) })).paths,
         [SPECIAL]
       );
 

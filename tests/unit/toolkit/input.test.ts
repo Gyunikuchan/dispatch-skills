@@ -7,19 +7,19 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
   renderExplorerBrief,
   renderTestCleanupBrief,
-  renderVerifierBrief,
-} from "../../../skills/dispatch/scripts/toolkit/brief.ts";
+} from "../../../skills/dispatch/scripts/toolkit/brief-utility.ts";
+import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateRun } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { deliver } from "../../../skills/dispatch/scripts/toolkit/deliver.ts";
+import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   readJsonPayload,
   readTextPayload,
 } from "../../../skills/dispatch/scripts/toolkit/input.ts";
 import { commit } from "../../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -27,8 +27,7 @@ import {
   checks as checkPlan,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { defined } from "../../helpers/guards.ts";
-import { narrow, withFields, text } from "./helpers/json.ts";
+import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const MINIMAL_PLAN = [
@@ -516,7 +515,7 @@ describe("unified payload input reader and handlers", () => {
     try {
       f.artifact("mission.spec.md", "# Mission\n");
       f.artifact("work.plan.md", MINIMAL_PLAN);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -533,7 +532,7 @@ describe("unified payload input reader and handlers", () => {
         recursive: true,
       });
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -752,7 +751,7 @@ describe("unified payload input reader and handlers", () => {
           "- `node --version`",
         ].join("\n")
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -762,7 +761,7 @@ describe("unified payload input reader and handlers", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -780,12 +779,12 @@ describe("unified payload input reader and handlers", () => {
       );
 
       const check = defined(
-        checkPlan(loadPlan(f.session, readManifest(f.session))).find(
-          (row) => row.criterion === "SC1"
-        )
+        checkPlan(
+          loadPlan(foldLedger(f.session), readManifest(f.session))
+        ).find((row) => row.criterion === "SC1")
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -867,9 +866,8 @@ describe("unified payload input reader and handlers", () => {
       assert.equal(inlineFix.ok, true);
       assert.equal(
         narrow(
-          foldLedger(f.session).records.findLast(
-            (r) => r.data["phase"] === "fix"
-          )?.data["reviewFix"],
+          foldLedger(f.session).records.findLast((r) => r.data.phase === "fix")
+            ?.data["reviewFix"],
           withFields({ review: text })
         ).review,
         "code-integration"
@@ -885,7 +883,7 @@ describe("unified payload input reader and handlers", () => {
       assert.equal(stdinCleanup.ok, true);
       assert.equal(
         foldLedger(f.session).records.findLast(
-          (r) => r.data["phase"] === "test-cleanup"
+          (r) => r.data.phase === "test-cleanup"
         )?.data["deleted"],
         1
       );

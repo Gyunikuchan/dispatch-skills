@@ -1139,7 +1139,110 @@ test("a refused fallback read retries the replace once", ({ mock }) => {
   }
 });
 
-test("exhausted replaces keep the prior generation with a warning", ({
+test("a marker that refuses every replace is deleted and republished", ({
+  mock,
+}) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    for (const code of TRANSIENT_CODES) {
+      const old = storedGeneration(f);
+      publishQuotaFailure(f.options, key, old, now);
+
+      const replace = mock.method(nodeLinkFs, "writeAtomic", () => {
+        throw withCode(code);
+      });
+
+      const result = reprobeQuota(f.options, key);
+      assert.equal(replace.mock.callCount(), 2, code);
+      assert.equal(result.warning, undefined, code);
+      assert.notEqual(result.generation, old, code);
+      assert.equal(storedGeneration(f), result.generation, code);
+      assert.equal(
+        defined(f.capture([key], now).snapshot.decisions[0]).skipped,
+        false,
+        code
+      );
+      replace.mock.restore();
+    }
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("a marker a reader recreates after the delete wins over the republish", ({
+  mock,
+}) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    const old = storedGeneration(f);
+    const racing = crypto.randomUUID();
+    const { unlinkSync } = fs;
+
+    mock.method(nodeLinkFs, "writeAtomic", () => {
+      throw withCode("EPERM");
+    });
+    mock.method(fs, "unlinkSync", (file: fs.PathLike) => {
+      unlinkSync(file);
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ schemaVersion: 2, key, generation: racing })
+      );
+    });
+
+    const result = reprobeQuota(f.options, key);
+    assert.equal(result.generation, racing);
+    assert.notEqual(result.generation, old);
+    assert.equal(result.warning, undefined);
+    assert.equal(storedGeneration(f), racing);
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("a deleted marker whose republish is refused reports no generation and never revives", ({
+  mock,
+}) => {
+  const f = setup();
+  const restoreOs = asOs("win32");
+
+  try {
+    const old = storedGeneration(f);
+    publishQuotaFailure(f.options, key, old, now);
+
+    mock.method(nodeLinkFs, "writeAtomic", () => {
+      throw withCode("EPERM");
+    });
+
+    const link = mock.method(nodeLinkFs, "link", () => {
+      throw withCode("EPERM");
+    });
+
+    const result = reprobeQuota(f.options, key);
+    assert.equal(result.generation, null);
+    assert.match(String(result.warning), /\S/u);
+    assert.equal(
+      fs.existsSync(path.join(f.quotaDir(), "generation.json")),
+      false
+    );
+    link.mock.restore();
+    assert.notEqual(storedGeneration(f), old);
+    assert.equal(
+      defined(f.capture([key], now).snapshot.decisions[0]).skipped,
+      false
+    );
+  } finally {
+    restoreOs();
+    f.cleanup();
+  }
+});
+
+test("exhausted replaces and a refused delete keep the prior generation with a warning", ({
   mock,
 }) => {
   const f = setup();
@@ -1154,6 +1257,10 @@ test("exhausted replaces keep the prior generation with a warning", ({
         throw withCode(code);
       });
 
+      const remove = mock.method(fs, "unlinkSync", () => {
+        throw withCode(code);
+      });
+
       const result = reprobeQuota(f.options, key);
       assert.equal(replace.mock.callCount(), 2, code);
       assert.equal(result.generation, old, code);
@@ -1161,6 +1268,7 @@ test("exhausted replaces keep the prior generation with a warning", ({
       assert.equal(storedGeneration(f), old, code);
       assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
       replace.mock.restore();
+      remove.mock.restore();
     }
   } finally {
     restoreOs();
@@ -1176,6 +1284,9 @@ test("a refused reprobe with no prior generation warns without inventing one", (
 
   try {
     mock.method(nodeLinkFs, "writeAtomic", () => {
+      throw withCode("EPERM");
+    });
+    mock.method(nodeLinkFs, "link", () => {
       throw withCode("EPERM");
     });
 

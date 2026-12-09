@@ -4,8 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { isRecord } from "../../../skills/dispatch/scripts/lib/config.ts";
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import {
+  BRIEF_GOLDEN_INPUTS,
+  goldenDesignRecords,
+  goldenIncrementFolder,
+  incrementDesignSource,
+} from "../../../scripts/fixtures/brief-golden-inputs.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
@@ -17,18 +23,18 @@ import {
 import {
   sessionFacts,
   stageMilestones,
-  writeDiagnostics,
+  writeDiagnosticsPair,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import {
-  heuristics,
   normalizeUsage,
-  renderDiagnostics,
   sanitizeFacts,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { heuristics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-heuristics.ts";
+import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type {
   RunFacts,
   Usage,
-} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+} from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import { fanOut } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
 import type { SlotOutcome } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
@@ -40,19 +46,20 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
-import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-storage.ts";
+import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import {
-  BRIEF_GOLDEN_INPUTS,
-  goldenDesignRecords,
-  goldenIncrementFolder,
-  incrementDesignSource,
-} from "../../fixtures/brief-golden-inputs.ts";
-import { defined } from "../../helpers/guards.ts";
-import { memoryFs } from "../lib/usage/helpers/memory-fs.ts";
-import { listOf, narrow, optional, text, withFields } from "./helpers/json.ts";
-import { sessionFixture } from "./helpers/session.ts";
+  defined,
+  listOf,
+  narrow,
+  optional,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
+import { usageFs } from "../../helpers/usage-fs.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
+import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
 
 const requestForLog = (logPath: string) => {
   const cwd = path.dirname(path.dirname(logPath));
@@ -71,11 +78,6 @@ const requestForLog = (logPath: string) => {
     timeoutMs: 1000,
     outputCapBytes: 1024,
   };
-};
-
-const writeJson = (file: string, value: unknown) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
 };
 
 const readCapture = (file: string) => {
@@ -113,12 +115,12 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
         JSON.stringify({ diagnostics: enabled })
       );
       f.deps.skillRoot = skill;
-      const usageFs = memoryFs({});
-      usageFs.stat = () => {
+      const hostFs = usageFs({});
+      hostFs.stat = () => {
         throw new Error("disabled collection must not read");
       };
 
-      f.deps.hostUsageFs = usageFs;
+      f.deps.hostUsageFs = hostFs;
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
       f.deps.delegate = () =>
         Promise.resolve({
@@ -126,7 +128,6 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
             status: "ok",
             text: "answer",
             sessionId: null,
-            resume: null,
           },
           invocations: [
             {
@@ -201,7 +202,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
           observeTool(f.session, "delegate", "run", undefined, f.deps),
           undefined
         );
-        assert.deepEqual(usageFs.reads, []);
+        assert.deepEqual(hostFs.reads, []);
       }
     } finally {
       f.cleanup();
@@ -1056,15 +1057,6 @@ const roundSubject = (
     .digest("hex")
     .slice(0, 16);
 
-const captureRuns = (session: string, invocations: unknown[]) => {
-  writeJson(path.join(session, ".state", "diagnostics", "run-1.json"), {
-    capture: { state: "completed", start: 0, end: 1 },
-    phases: [],
-    invocations,
-    reviews: [],
-  });
-};
-
 test("diagnostic storage failure preserves durable attempts and reports one bounded failure", async (t) => {
   const f = sessionFixture({ memory: true });
 
@@ -1079,7 +1071,6 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [
@@ -1302,7 +1293,12 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
     const cli = facts.invocations.find((i) => i.launched);
     assert.equal(cli?.routingOutcome, "stop");
     assert.equal(cli?.slotState, "failed");
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /not-found.*routing stop.*slot failed.*not launched/u);
     assert.match(report, /auth.*routing stop.*slot failed/u);
   } finally {
@@ -1318,7 +1314,10 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
 
     const render = () =>
       fs.readFileSync(
-        writeDiagnostics(f.session, sessionFacts(f.session, fold, "complete")),
+        writeDiagnosticsPair(
+          f.session,
+          sessionFacts(f.session, fold, "complete")
+        ).path,
         "utf-8"
       );
 
@@ -1625,7 +1624,12 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       facts.invocations.find((i) => i.surface === "native")?.nativeState,
       "completed"
     );
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /code review/u);
     assert.match(report, /plan review/u);
     assert.match(report, /review-[a-f0-9]{16}/u);
@@ -1677,23 +1681,25 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
       ["A", "launched", "one"],
       ["B", "launched", "two"],
       ["A", "launched", "three"],
-    ].map(([task, phase, key], n) => ({
-      seq: n + 1,
-      key: defined(key),
-      at: "2026-01-01T00:00:00Z",
-      kind: "writer",
-      by: "tool",
-      data: {
-        task,
-        phase,
-        path: key,
-        base: {
-          commit: "a".repeat(40),
-          seq: 0,
-          taskSection: `sha256:${"b".repeat(64)}`,
+    ].map(([task, phase, key], n) =>
+      ledgerRow({
+        seq: n + 1,
+        key: defined(key),
+        at: "2026-01-01T00:00:00Z",
+        kind: "writer",
+        by: "tool",
+        data: {
+          task: defined(task),
+          phase: defined(phase),
+          path: defined(key),
+          base: {
+            commit: "a".repeat(40),
+            seq: 0,
+            taskSection: `sha256:${"b".repeat(64)}`,
+          },
         },
-      },
-    }));
+      })
+    );
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const fold = {
@@ -1711,7 +1717,12 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
       { tool: "record", action: "append", cls: "invalid-record" },
       { tool: "record", action: "append", cls: "invalid-record" },
     ]);
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /toolkit operation.*rejected/u);
     assert.doesNotMatch(report, /- Source: H9/u);
     assert.match(report, /writer relaunches 1/u);
@@ -1991,7 +2002,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     );
     assert.equal(invocations[0]?.platform, "codex");
 
-    const outputPath = writeDiagnostics(fixture.session, facts);
+    const outputPath = writeDiagnosticsPair(fixture.session, facts).path;
     assert.equal(path.basename(outputPath), "diagnostics.md");
     const report = fs.readFileSync(outputPath, "utf-8");
     assert.ok(report.startsWith("# Dispatch diagnostics"));
@@ -2007,10 +2018,10 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     const malformedRetroFacts = sessionFacts(fixture.session, fold, "pass");
     assert.equal("observations" in malformedRetroFacts, false);
 
-    const malformedRetroPath = writeDiagnostics(
+    const malformedRetroPath = writeDiagnosticsPair(
       fixture.session,
       malformedRetroFacts
-    );
+    ).path;
 
     assert.match(
       fs.readFileSync(malformedRetroPath, "utf-8"),
@@ -2028,7 +2039,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
     assert.deepEqual(emptyRounds, []);
     assert.deepEqual(emptyFacts.reviews, []);
     assert.deepEqual(emptyFacts.invocations, []);
-    const emptyPath = writeDiagnostics(empty.session, emptyFacts);
+    const emptyPath = writeDiagnosticsPair(empty.session, emptyFacts).path;
     assert.match(fs.readFileSync(emptyPath, "utf-8"), /Host retro: missing/u);
   } finally {
     empty.cleanup();
@@ -2194,7 +2205,7 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
     );
 
     const report = fs.readFileSync(
-      writeDiagnostics(fixture.session, facts),
+      writeDiagnosticsPair(fixture.session, facts).path,
       "utf-8"
     );
 
@@ -2292,7 +2303,10 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
 
     assert.deepEqual(
       pastCapLines(
-        fs.readFileSync(writeDiagnostics(fixture.session, facts), "utf-8")
+        fs.readFileSync(
+          writeDiagnosticsPair(fixture.session, facts).path,
+          "utf-8"
+        )
       ),
       [
         `- Rounds past cap: review-${key.slice(7)} (cap 1): R2 unrecorded, R3 unrecorded`,
@@ -2402,7 +2416,6 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
               status: "ok" as const,
               text: "private answer",
               sessionId: null,
-              resume: null,
             };
 
       return Promise.resolve({
@@ -2579,7 +2592,6 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
         outcome: {
           status: "ok",
           text: "answer",
-          resume: null,
           sessionId: null,
         },
         invocations: [
@@ -2687,7 +2699,12 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     );
     assert.equal(facts.phases[0]?.name, "plan review");
     assert.equal(facts.phases[0]?.outcome, "fault");
-    const report = fs.readFileSync(writeDiagnostics(f.session, facts), "utf-8");
+
+    const report = fs.readFileSync(
+      writeDiagnosticsPair(f.session, facts).path,
+      "utf-8"
+    );
+
     assert.match(report, /delegates 0\/1/u);
     assert.match(report, /Timing scope: summed tool-call durations/u);
   } finally {
@@ -3090,7 +3107,12 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
             launched: true,
             outcome: "ok",
             slot: "opencode[0]",
-            usage: { input: 100, output: 20, reasoning: 30 },
+            usage: {
+              input: 100,
+              output: 20,
+              reasoning: 30,
+              reasoningInOutput: false,
+            },
           },
         ],
       });
@@ -3578,7 +3600,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         seq: 1,
         key: "ruling",
         by: "orchestrator",
-        kind: "ruling",
+        kind: "ruling" as const,
         data: { subject: "review:plan-a:earlier-finding" },
         at: isoTime(1250),
       };
@@ -3586,7 +3608,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       const note = {
         seq: 2,
         by: "tool",
-        kind: "note",
+        kind: "note" as const,
         key: "fix-review-lite:plan-a:2:1",
         at: isoTime(1500),
         data: {},
@@ -3595,7 +3617,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       const unrelated = {
         seq: 3,
         by: "tool",
-        kind: "note",
+        kind: "note" as const,
         key: "unrelated",
         at: isoTime(1800),
         data: {},
@@ -3694,7 +3716,6 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
           status: "ok",
           text: "done",
           sessionId: "secret-session-1",
-          resume: null,
         },
         invocations: [
           {
@@ -5008,7 +5029,7 @@ const choiceRuling = (
   seq,
   key: `ruling-${seq}`,
   at: "2026-01-01T00:00:00Z",
-  kind: "ruling",
+  kind: "ruling" as const,
   by: "orchestrator",
   data: { subject, ruling, rationale: "Checked against the source.", ...extra },
 });
@@ -5152,7 +5173,10 @@ test("review choices count the latest fix choice per finding and list every step
     ]);
 
     assert.match(
-      fs.readFileSync(writeDiagnostics(fixture.session, facts), "utf-8"),
+      fs.readFileSync(
+        writeDiagnosticsPair(fixture.session, facts).path,
+        "utf-8"
+      ),
       /- Fix choices: review-.*: 1 proposed, 2 alternative\n- Step-backs: review-.*: R2 patch, R1 rewrite, R2 patch/u
     );
   } finally {
@@ -5267,14 +5291,15 @@ const stageRecord = (
   kind: string,
   minutes: number,
   data: JsonObject
-): Fold["records"][number] => ({
-  seq,
-  key: `${kind}-${seq}`,
-  by: "tool",
-  kind,
-  at: isoTime(stageMin(minutes)),
-  data,
-});
+) =>
+  ledgerRow({
+    seq,
+    key: `${kind}-${seq}`,
+    by: "tool",
+    kind,
+    at: isoTime(stageMin(minutes)),
+    data,
+  });
 
 const cycleBrief = (seq: number, minutes: number, cycle: number) =>
   stageRecord(seq, "integrate", minutes, {
@@ -5607,7 +5632,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
 
       assert.equal(
         foldLedger(f.session).records.filter(
-          (row) => row.data["phase"] === "verification-brief"
+          (row) => row.data.phase === "verification-brief"
         ).length,
         1
       );
@@ -5829,11 +5854,11 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
 
     const wasteLineOf = (session: string) => {
       const report = fs.readFileSync(
-        writeDiagnostics(
+        writeDiagnosticsPair(
           session,
           sessionFacts(session, emptyFold, "complete"),
           pricer
-        ),
+        ).path,
         "utf-8"
       );
 
@@ -5960,7 +5985,7 @@ test("launch record: review run and delegate run invocations hold the reviewer d
       fs.mkdirSync(skill);
       writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
       f.deps.skillRoot = skill;
-      f.deps.hostUsageFs = memoryFs({});
+      f.deps.hostUsageFs = usageFs({});
       // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
       f.deps.delegate = () =>
         Promise.resolve({
@@ -5968,7 +5993,6 @@ test("launch record: review run and delegate run invocations hold the reviewer d
             status: "ok",
             text: "answer",
             sessionId: null,
-            resume: null,
           },
           invocations: [
             {

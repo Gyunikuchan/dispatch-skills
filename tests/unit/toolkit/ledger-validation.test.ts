@@ -4,10 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
   appendRecords,
   foldLedger,
-  parseRepositoryNoteKey,
   stampRecords,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
@@ -15,9 +15,9 @@ import {
   validateRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { RecordInput } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { defined } from "../../helpers/guards.ts";
-import type { JsonObject } from "./helpers/json.ts";
-import { isError, narrow, toolFailure } from "./helpers/json.ts";
+import { defined, isError, narrow, toolFailure } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { recordInput } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const record = (kind: string, data: JsonObject) => ({
@@ -75,12 +75,12 @@ const keyPart = (value: unknown) => (typeof value === "string" ? value : "?");
 
 // The tool seeds keyless; an orchestrator keys every other phase by its attempt.
 const incrementRecord = (data: RecordInput["data"], attempt = 1) =>
-  data["phase"] === "seeded"
+  data.phase === "seeded"
     ? { kind: "increment", by: "tool", data }
     : {
         kind: "increment",
         by: "orchestrator",
-        key: `increment:${keyPart(data["increment"])}:${keyPart(data["phase"])}:${attempt}`,
+        key: `increment:${keyPart(data["increment"])}:${keyPart(data.phase)}:${attempt}`,
         data,
       };
 
@@ -300,7 +300,7 @@ test("stamped records carry consecutive seqs, a shared batch end and fold back f
     const inputs: RecordInput[] = [
       { kind: "note", by: "tool", key: "n1", data: { text: "one" } },
       { kind: "note", by: "tool", key: "n2", data: { text: "two" } },
-      incrementRecord(INCREMENT_PHASES.seeded),
+      recordInput(incrementRecord(INCREMENT_PHASES.seeded)),
     ];
 
     const stamped = stampRecords(inputs, 1, at);
@@ -349,7 +349,7 @@ test("stamping validates every record before it assigns a seq", () => {
       stampRecords(
         [
           { kind: "note", by: "tool", key: "n1", data: { text: "ok" } },
-          incrementRecord({ phase: "seeded", increment: "I1" }),
+          recordInput(incrementRecord({ phase: "seeded", increment: "I1" })),
         ],
         1,
         "2026-12-08T00:00:00.000Z"
@@ -1895,14 +1895,14 @@ test("a fix choice on any other ruling is refused unless it is empty", () => {
   }
 });
 
-test("a stored accepted review ruling without a fix choice stays valid", () => {
+test("a stored accepted review ruling without a fix choice is invalid", () => {
   const stored = {
     ...fixChoice(),
     seq: 1,
     at: "2026-01-01T00:00:00.000Z",
   };
 
-  assert.doesNotThrow(() => validateRecord(stored, true));
+  assert.throws(() => validateRecord(stored, true), /data\.fix/u);
   assert.doesNotThrow(() =>
     validateRecord(
       { ...stored, data: { ...stored.data, fix: "proposed" } },

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { nodeErrorCode } from "../../skills/dispatch/scripts/lib/fs-ext.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { currentOs } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
 import { nativeOpencodeIntrospection } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
@@ -18,16 +18,14 @@ import {
   probePlatforms,
 } from "../../skills/dispatch/scripts/platforms/probe.ts";
 import { runDelegate } from "../../skills/dispatch/scripts/platforms/runner.ts";
-import type {
-  RunnerFs,
-  RunnerPorts,
-} from "../../skills/dispatch/scripts/platforms/runner.ts";
+import type { RunnerPorts } from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
   DelegateRequest,
   LifecycleStep,
+  RunnerFs,
 } from "../../skills/dispatch/scripts/platforms/types.ts";
-import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
-import { arrayOf, defined, isString, narrow } from "./helpers/json.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import { defined, listOf, narrow, text } from "../helpers/guards.ts";
 
 type Scenario =
   | "inspect"
@@ -45,30 +43,88 @@ const pause = (ms: number) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
-// A cold Windows start (cmd shim, then node, then the fixture's own spawn) can take several hundred ms, so a budget below this races the fixture's PID file.
+// Deadline of a fixture whose timeout is the stimulus; it counts only once the fixture has started (see `held` and `untilStarted`).
 const FIXTURE_TIMEOUT_MS = 1500;
+
+// A loaded Windows host can take seconds for the cmd shim and node to start, so a fixture that settles on its own exit gets this hang ceiling, not a tight budget.
+const SETTLE_CEILING_MS = 30_000;
 
 // Slack that teardown may add after a fixture's own timeout.
 const TEARDOWN_SLACK_MS = 2100;
 
 const PID_FILE_WAIT_MS = 5000;
 
+// Windows releases a killed tree's directory handles after it reports exit, and load stretches that gap past a second; removal retries for about 20 s, which a leaked live process still never passes.
+const RELEASED_TREE_RM = {
+  recursive: true,
+  force: true,
+  maxRetries: 20,
+  retryDelay: 100,
+};
+
+const pidWritten = (pidPath: string) =>
+  fs.existsSync(pidPath) && fs.readFileSync(pidPath, "utf-8") !== "";
+
+// Holds the runner's interval timers (its deadline) until the fixture writes its PID file, so a slow start cannot expire the deadline first.
+interface Hold {
+  pidPath: string;
+  armedAt: number | null;
+}
+
+const held = (pidPath: string): Hold => ({ pidPath, armedAt: null });
+
+const whenStarted = async (
+  hold: Hold,
+  stopped: () => boolean,
+  deadline = Date.now() + SETTLE_CEILING_MS
+): Promise<void> => {
+  if (stopped() || pidWritten(hold.pidPath) || Date.now() >= deadline) {
+    return;
+  }
+
+  await delay(25);
+
+  await whenStarted(hold, stopped, deadline);
+};
+
+// Introspection and probe deadlines start at spawn and take no clock port, so an attempt whose fixture never started retries with a doubled budget; each attempt keeps its own bound.
+const START_BUDGETS_MS = [FIXTURE_TIMEOUT_MS, 3000, 6000, 12_000];
+
+const untilStarted = async <T>(
+  attempt: (budgetMs: number) => Promise<T | null>,
+  budgets: readonly number[] = START_BUDGETS_MS
+): Promise<T> => {
+  const [budgetMs, ...rest] = budgets;
+
+  if (budgetMs === undefined) {
+    assert.fail(
+      `fixture never started within ${String(START_BUDGETS_MS.at(-1))} ms`
+    );
+  }
+
+  return (await attempt(budgetMs)) ?? (await untilStarted(attempt, rest));
+};
+
 // The fixture writes its PID file after a process spawn, so the file can trail the call that started it; an empty file is a write in progress.
 const readChildPid = async (
   pidPath: string,
+  settled = "",
   deadline = Date.now() + PID_FILE_WAIT_MS
 ): Promise<number> => {
-  const text = fs.existsSync(pidPath) ? fs.readFileSync(pidPath, "utf-8") : "";
+  const body = fs.existsSync(pidPath) ? fs.readFileSync(pidPath, "utf-8") : "";
 
-  if (text === "") {
-    assert.ok(Date.now() < deadline, `fixture never wrote ${pidPath}`);
+  if (body === "") {
+    assert.ok(
+      Date.now() < deadline,
+      `fixture never wrote ${pidPath}${settled === "" ? "" : `; the call settled as ${settled}`}`
+    );
 
     await delay(25);
 
-    return await readChildPid(pidPath, deadline);
+    return await readChildPid(pidPath, settled, deadline);
   }
 
-  const pid = Number(text);
+  const pid = Number(body);
 
   assert.ok(
     Number.isSafeInteger(pid) && pid > 0,
@@ -106,7 +162,7 @@ const ownedProcessAlive = (pid: number) => {
 // A detached descendant is not our child, so no exit event exists: only its PID shows the exit.
 const assertOwnedProcessExited = async (
   pid: number,
-  deadline = Date.now() + 2000
+  deadline = Date.now() + 10_000
 ) => {
   assert.ok(
     Date.now() < deadline,
@@ -223,7 +279,7 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
     timeoutMs:
       scenario === "timeout" || scenario === "exit-with-descendant"
         ? FIXTURE_TIMEOUT_MS
-        : 2500,
+        : SETTLE_CEILING_MS,
     outputCapBytes: scenario === "cap" ? 64 : 1024,
     attachments: [],
     logPath: path.join(worktree, "delegate.log"),
@@ -257,12 +313,7 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   const cleanup = async () => {
     await stopDescendant();
 
-    fs.rmSync(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
+    fs.rmSync(root, RELEASED_TREE_RM);
   };
 
   return {
@@ -277,13 +328,9 @@ if (args.includes('debug') && ${JSON.stringify(scenario)} === 'hang') {
   };
 };
 
-const runnerPorts = (
-  binary: string,
-  promptPath: string,
-  body = "OpenCode lifecycle probe"
-) => {
+const runnerPorts = (binary: string, promptPath: string, hold?: Hold) => {
   const runnerFs: RunnerFs = {
-    readText: (file) => (file === promptPath ? body : ""),
+    readText: (file) => (file === promptPath ? "OpenCode lifecycle probe" : ""),
     writeText: (file, content) => {
       fs.writeFileSync(file, content);
     },
@@ -316,12 +363,40 @@ const runnerPorts = (
     clock: {
       now: () => Date.now(),
       every: (ms, fn) => {
-        const timer = setInterval(fn, ms);
+        let stopped = false;
+        let timer: ReturnType<typeof setInterval> | undefined;
+
+        const arm = () => {
+          if (stopped) {
+            return;
+          }
+
+          if (hold) {
+            hold.armedAt ??= Date.now();
+          }
+
+          timer = setInterval(fn, ms);
+          timer.unref();
+        };
+
+        if (hold) {
+          void whenStarted(hold, () => stopped).then(arm);
+        } else {
+          arm();
+        }
+
+        return () => {
+          stopped = true;
+          clearInterval(timer);
+        };
+      },
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
 
         timer.unref();
 
         return () => {
-          clearInterval(timer);
+          clearTimeout(timer);
         };
       },
     },
@@ -374,7 +449,7 @@ test("OpenCode inspection uses a private server and releases its directory", asy
           OPENCODE_CONFIG_DIR: configDir,
           OPENAI_API_KEY: "must-not-reach-the-child",
         },
-        4000
+        SETTLE_CEILING_MS
       );
 
       const inspected = (command: string) => ({
@@ -388,7 +463,7 @@ test("OpenCode inspection uses a private server and releases its directory", asy
         fs.existsSync(`${fixture.request.logPath}.introspect-config`),
         false
       );
-      fs.rmSync(fixture.worktree, { recursive: true });
+      fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
       assert.equal(fs.existsSync(fixture.worktree), false);
     } finally {
       await fixture.cleanup();
@@ -398,40 +473,46 @@ test("OpenCode inspection uses a private server and releases its directory", asy
 
 test("OpenCode inspection timeout settles its owned descendant and rejects unsupported standalone", async () => {
   await withServiceSentinel(async () => {
-    const hanging = makeFixture("hang");
-
-    try {
-      const startedAt = Date.now();
-
-      const inspect = nativeOpencodeIntrospection(
-        hanging.binary,
-        hanging.request,
-        process.env,
-        FIXTURE_TIMEOUT_MS
-      );
+    await untilStarted(async (budgetMs) => {
+      const hanging = makeFixture("hang");
 
       try {
-        await inspect("config");
+        const startedAt = Date.now();
 
-        assert.fail("expected introspection timeout");
-      } catch (error) {
-        assert.match(
-          String(error),
-          /effective-config-unverified: opencode-lifecycle-timeout/u
+        const inspect = nativeOpencodeIntrospection(
+          hanging.binary,
+          hanging.request,
+          process.env,
+          budgetMs
         );
+
+        try {
+          await inspect("config");
+
+          assert.fail("expected introspection timeout");
+        } catch (error) {
+          assert.match(
+            String(error),
+            /effective-config-unverified: opencode-lifecycle-timeout/u
+          );
+        }
+
+        assert.ok(Date.now() - startedAt < budgetMs + TEARDOWN_SLACK_MS);
+
+        if (!pidWritten(hanging.childPidPath)) {
+          return null;
+        }
+
+        const childPid = await readChildPid(hanging.childPidPath);
+
+        await assertOwnedProcessExited(childPid);
+        fs.rmSync(hanging.worktree, RELEASED_TREE_RM);
+
+        return true;
+      } finally {
+        await hanging.cleanup();
       }
-
-      assert.ok(
-        Date.now() - startedAt < FIXTURE_TIMEOUT_MS + TEARDOWN_SLACK_MS
-      );
-
-      const childPid = await readChildPid(hanging.childPidPath);
-
-      await assertOwnedProcessExited(childPid);
-      fs.rmSync(hanging.worktree, { recursive: true });
-    } finally {
-      await hanging.cleanup();
-    }
+    });
 
     const unsupported = makeFixture("unsupported");
 
@@ -440,7 +521,7 @@ test("OpenCode inspection timeout settles its owned descendant and rejects unsup
         unsupported.binary,
         unsupported.request,
         process.env,
-        1500
+        SETTLE_CEILING_MS
       );
 
       await assert.rejects(
@@ -451,7 +532,7 @@ test("OpenCode inspection timeout settles its owned descendant and rejects unsup
         fs.existsSync(`${unsupported.request.logPath}.introspect-config`),
         false
       );
-      fs.rmSync(unsupported.worktree, { recursive: true });
+      fs.rmSync(unsupported.worktree, RELEASED_TREE_RM);
     } finally {
       await unsupported.cleanup();
     }
@@ -473,9 +554,18 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
         const fixture = makeFixture(scenario);
 
         try {
-          const startedAt = Date.now();
+          const hold =
+            fixture.request.timeoutMs === FIXTURE_TIMEOUT_MS
+              ? held(fixture.childPidPath)
+              : undefined;
 
-          const ports = runnerPorts(fixture.binary, fixture.request.promptPath);
+          const ports = runnerPorts(
+            fixture.binary,
+            fixture.request.promptPath,
+            hold
+          );
+
+          const startedAt = Date.now();
 
           const result = await runDelegate(
             opencode,
@@ -484,9 +574,18 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
             ports
           );
 
+          // A missing args file is either a start slower than the ceiling or a launch fault; the outcome and elapsed time tell them apart.
+          assert.ok(
+            fs.existsSync(fixture.argsPath),
+            `${scenario} fixture never started: ${JSON.stringify({
+              elapsedMs: Date.now() - startedAt,
+              outcome: result.outcome,
+            })}`
+          );
+
           const args = narrow(
             parseJson(fs.readFileSync(fixture.argsPath, "utf-8")),
-            arrayOf(isString)
+            listOf(text)
           );
 
           assert.ok(
@@ -530,7 +629,8 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
 
           if (scenario === "exit-with-descendant") {
             assert.ok(
-              Date.now() - startedAt < FIXTURE_TIMEOUT_MS + 2600,
+              Date.now() - defined(hold?.armedAt, "armed deadline") <
+                FIXTURE_TIMEOUT_MS + 2600,
               "private CLI descendant teardown exceeded its bound"
             );
 
@@ -579,7 +679,7 @@ test("OpenCode private runs settle success, failure, timeout, and output cap", a
           }
 
           try {
-            fs.rmSync(fixture.worktree, { recursive: true });
+            fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
           } catch (error) {
             assert.fail(
               `${scenario} worktree removal failed after the run settled: ${String(error)}`
@@ -617,6 +717,8 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
 
         try {
           let lifecycleFailure = false;
+          let settled = "";
+          const startedAt = Date.now();
 
           if (family === "run") {
             const result = await runDelegate(
@@ -627,6 +729,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
             );
 
             lifecycleFailure = result.result?.lifecycleError !== undefined;
+            settled = JSON.stringify(result.outcome);
 
             if (process.platform === "win32") {
               assert.equal(
@@ -640,12 +743,11 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
                 fixture.binary,
                 fixture.request,
                 process.env,
-                2500
+                SETTLE_CEILING_MS
               )(family);
             } catch (error) {
-              lifecycleFailure = /opencode-lifecycle-timeout/u.test(
-                String(error)
-              );
+              settled = String(error);
+              lifecycleFailure = /opencode-lifecycle-timeout/u.test(settled);
 
               if (!lifecycleFailure) {
                 assert.equal(scenario, "closed-stdio-failure");
@@ -653,7 +755,10 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
             }
           }
 
-          const pid = await readChildPid(fixture.childPidPath);
+          const pid = await readChildPid(
+            fixture.childPidPath,
+            `${settled} after ${String(Date.now() - startedAt)} ms`
+          );
 
           const alive = ownedProcessAlive(pid);
 
@@ -672,7 +777,7 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
               false,
               "a confirmed POSIX process group exit must preserve the CLI result"
             );
-            fs.rmSync(fixture.worktree, { recursive: true });
+            fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
             assert.equal(fs.existsSync(fixture.worktree), false);
           }
         } finally {
@@ -685,51 +790,59 @@ test("OpenCode closed-stdio descendants expose the accepted Windows limit and se
 
 test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", async () => {
   await withServiceSentinel(async () => {
-    const hanging = makeFixture("hang");
+    await untilStarted(async (budgetMs) => {
+      const hanging = makeFixture("hang");
 
-    try {
-      const steps: LifecycleStep[] = [];
+      try {
+        const steps: LifecycleStep[] = [];
 
-      const startedAt = Date.now();
+        const startedAt = Date.now();
 
-      await assert.rejects(
-        nativeOpencodeIntrospection(
-          hanging.binary,
-          hanging.request,
-          process.env,
-          FIXTURE_TIMEOUT_MS,
-          steps
-        )("config"),
-        /opencode-lifecycle-timeout/u
-      );
-      assert.ok(
-        Date.now() - startedAt < FIXTURE_TIMEOUT_MS + TEARDOWN_SLACK_MS,
-        "collection must not extend the introspection bound"
-      );
-      assert.deepEqual(
-        steps.map(({ step, outcome, budgetMs }) => ({
-          step,
-          outcome,
-          budgetMs,
-        })),
-        [
-          {
-            step: "debug-config",
-            outcome: "timeout",
-            budgetMs: defined(steps[0], "step").budgetMs,
-          },
-        ]
-      );
-      assert.ok(
-        defined(steps[0], "step").budgetMs > 0 &&
-          defined(steps[0], "step").budgetMs <= FIXTURE_TIMEOUT_MS,
-        "budget is the remaining request deadline, not a storage ceiling"
-      );
-      await assertOwnedProcessExited(await readChildPid(hanging.childPidPath));
-      fs.rmSync(hanging.worktree, { recursive: true });
-    } finally {
-      await hanging.cleanup();
-    }
+        await assert.rejects(
+          nativeOpencodeIntrospection(
+            hanging.binary,
+            hanging.request,
+            process.env,
+            budgetMs,
+            steps
+          )("config"),
+          /opencode-lifecycle-timeout/u
+        );
+        assert.ok(
+          Date.now() - startedAt < budgetMs + TEARDOWN_SLACK_MS,
+          "collection must not extend the introspection bound"
+        );
+        assert.deepEqual(
+          steps.map(({ step }) => step),
+          ["debug-config"]
+        );
+        // A loaded host can take longer than the bounded teardown to confirm the kill; that is the reported exit uncertainty, not a missed deadline.
+        assert.ok(
+          ["timeout", "unconfirmed"].includes(
+            defined(steps[0], "step").outcome
+          ),
+          `debug-config outcome ${defined(steps[0], "step").outcome}`
+        );
+        assert.ok(
+          defined(steps[0], "step").budgetMs > 0 &&
+            defined(steps[0], "step").budgetMs <= budgetMs,
+          "budget is the remaining request deadline, not a storage ceiling"
+        );
+
+        if (!pidWritten(hanging.childPidPath)) {
+          return null;
+        }
+
+        await assertOwnedProcessExited(
+          await readChildPid(hanging.childPidPath)
+        );
+        fs.rmSync(hanging.worktree, RELEASED_TREE_RM);
+
+        return true;
+      } finally {
+        await hanging.cleanup();
+      }
+    });
 
     // Preflight steps ride on the unlaunched row of the same delegate call, and only when requested.
     const unsupported = makeFixture("unsupported");
@@ -790,7 +903,11 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             opencode,
             request,
             "cli",
-            runnerPorts(fixture.binary, fixture.request.promptPath)
+            runnerPorts(
+              fixture.binary,
+              fixture.request.promptPath,
+              held(fixture.childPidPath)
+            )
           );
 
           const steps = run.invocations.flatMap(
@@ -846,7 +963,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             assert.equal(ownedProcessAlive(childPid), true);
           } else {
             await assertOwnedProcessExited(childPid);
-            fs.rmSync(fixture.worktree, { recursive: true });
+            fs.rmSync(fixture.worktree, RELEASED_TREE_RM);
           }
         } finally {
           await fixture.cleanup();
@@ -913,7 +1030,7 @@ test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leav
 
     const capped = await nodeProbeSpawn(process.execPath, output, {
       cwd: probeCwd,
-      timeoutMs: 2500,
+      timeoutMs: SETTLE_CEILING_MS,
     });
 
     assert.deepEqual(
@@ -1022,16 +1139,20 @@ test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leav
       require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(descendant.pid));
     `;
 
-    const timedOut = await nodeProbeSpawn(
-      process.execPath,
-      ["-e", `${source}setInterval(() => {}, 1000);`],
-      {
-        cwd: probeCwd,
-        timeoutMs: 1100,
-      }
-    );
+    await untilStarted(async (budgetMs) => {
+      const timedOut = await nodeProbeSpawn(
+        process.execPath,
+        ["-e", `${source}setInterval(() => {}, 1000);`],
+        {
+          cwd: probeCwd,
+          timeoutMs: budgetMs,
+        }
+      );
 
-    assert.equal(timedOut.timedOut, true);
+      assert.equal(timedOut.timedOut, true);
+
+      return pidWritten(pidFile) ? true : null;
+    });
     await assertOwnedProcessExited(Number(fs.readFileSync(pidFile, "utf-8")));
     assert.deepEqual(fs.readdirSync(probeCwd), before);
   } finally {
@@ -1043,12 +1164,7 @@ test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leav
       }
     }
 
-    fs.rmSync(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 50,
-    });
+    fs.rmSync(root, RELEASED_TREE_RM);
   }
 });
 
@@ -1071,17 +1187,12 @@ test(
 
       const output = await nodeProbeSpawn(shim, ["version label"], {
         cwd: root,
-        timeoutMs: 2500,
+        timeoutMs: SETTLE_CEILING_MS,
       });
 
       assert.deepEqual([output.exit, output.stdout], [0, "version label"]);
     } finally {
-      fs.rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 50,
-      });
+      fs.rmSync(root, RELEASED_TREE_RM);
     }
   }
 );
@@ -1103,7 +1214,7 @@ test(
 
       const output = await nodeProbeSpawn(process.execPath, ["-e", source], {
         cwd: root,
-        timeoutMs: 2500,
+        timeoutMs: SETTLE_CEILING_MS,
       });
 
       assert.equal(output.exit, 0);
@@ -1117,12 +1228,7 @@ test(
         }
       }
 
-      fs.rmSync(root, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 50,
-      });
+      fs.rmSync(root, RELEASED_TREE_RM);
     }
   }
 );

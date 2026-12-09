@@ -1,33 +1,36 @@
-import { criterionHeading } from "./criterion-id.ts";
 import { defined } from "./defined.ts";
 import {
   boxValues,
   documentTitle,
-  findPlaceholders,
-  lint,
-  lintLongParagraphs,
-  lintMermaidSummaries,
-  lintSectionOrder,
-  lintSummaryBox,
-  LONG_PARAGRAPH_WORDS,
+  governedText,
+  lintDocumentShell,
   parseSummaryBox,
   RESOLUTION_HEADING,
   SPEC_PIN_VALUE,
 } from "./document-lint.ts";
-import type { PlaceholderVocabulary } from "./document-lint.ts";
+import {
+  criterionHeading,
+  CRITERION_ID_SOURCE,
+  FINDING_ID_SOURCE,
+  isCriterionId,
+  isRequirementId,
+  isTaskId,
+  TASK_ID_SOURCE,
+} from "./ids.ts";
 import {
   isDetailWrapper,
   sectionRanges,
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
+import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
 import { joinTaskMap, lintTaskSections, lintTasks } from "./plan-graph.ts";
 import {
   ACTION_HEADING,
+  AUTOMATED_ENTRY,
   TASK_HEADING,
   PROSE_PLACEHOLDER,
   checkPathTokens,
-  governedPlanText,
   headingPaths,
   isTestPath,
   isTestSupportPath,
@@ -35,9 +38,21 @@ import {
   lintGlanceRestatesTaskMap,
   lintNotes,
   normalizePlanPath,
+  planPathKey,
   splitTaskMapRow,
+  taskIdCell,
+  taskMapEntries,
   taskStructuralView,
 } from "./plan-lint.ts";
+import {
+  AUTOMATED_TESTS_HEADING,
+  CHANGE_NOTE,
+  DESIGN_PIN_VALUE,
+  lint,
+  MANUAL_VERIFICATION_HEADING,
+  PLAN_HEADINGS,
+  PLAN_SCHEMA,
+} from "./plan-schema.ts";
 import { skipsToolEvidence } from "./types.ts";
 import type {
   ChangeAction,
@@ -45,11 +60,7 @@ import type {
   LintDefect,
   ParsedPlan,
   PlanChange,
-  PlanCriterion,
-  PlanTask,
 } from "./types.ts";
-
-const TASK_MAP_HEADING = "## Task Map";
 
 const CHANGE_ACTIONS: readonly ChangeAction[] = [
   "NEW",
@@ -58,38 +69,7 @@ const CHANGE_ACTIONS: readonly ChangeAction[] = [
   "GENERATED",
 ];
 
-/** Plan section order after the title and summary box; every section is optional to this lint. */
-const PLAN_SECTION_ORDER = [
-  "## At a Glance",
-  "## Background",
-  TASK_MAP_HEADING,
-  "## Key Interfaces & Data",
-  "## Proposed Changes",
-  "## Key Decisions & Assumptions",
-  "## Out of Scope",
-  "## Rollback & Blast Radius",
-  "## Success Criteria",
-  "## Constraints",
-  "## Verification Plan",
-  "## Technical-Design Traceability",
-  RESOLUTION_HEADING,
-] as const;
-
 // SECTION: Plan parse
-
-const BOX_LABELS = ["Parent", "Decide", "Risk", "Scope"];
-
-/** Parent forms: a governing spec pinned by checksum or a design increment. */
-const DESIGN_PIN_VALUE = /^`(?<cap1>[^`\s]+\.design\.md)` · (?<cap2>I\d{2})$/u;
-
-// NOTE: names are stripped because Node 22 (V8 12.4) rejects duplicate named groups, even across alternatives.
-const unnamed = (pattern: RegExp) =>
-  pattern.source.replaceAll(/\(\?<[A-Za-z]\w*>/gu, "(");
-
-const PARENT_VALUE = new RegExp(
-  `(?:${unnamed(SPEC_PIN_VALUE)})|(?:${unnamed(DESIGN_PIN_VALUE)})`,
-  "u"
-);
 
 const TASK_FIELD =
   /^[-*+]\s+(?<cap1>Outcome|Prerequisites|Criteria):\s*(?<cap2>.*?)\s*$/iu;
@@ -124,38 +104,15 @@ const planIdPattern = (ids: readonly string[]) => {
   );
 };
 
-const FINDING_ID = /\bR\d+-F\d+\b/giu;
+const FINDING_ID = new RegExp(String.raw`\b${FINDING_ID_SOURCE}\b`, "giu");
 const CRITICAL = /\b(?:correctness|safety|recovery|durability|protocol)\b/iu;
-
-export type Criterion = PlanCriterion & {
-  satisfies: readonly string[];
-  verifyLines: number[];
-  testsLine: number | null;
-  redCommandLine: number | null;
-  integration: string | null;
-  mapped: boolean;
-  evidenceRaw: string | null;
-  evidenceLine: number;
-  parallelLine: number;
-  redLine: number;
-  reviewLine: number;
-  critical: boolean;
-  valid: boolean;
-};
-
-interface PlanOptions {
-  placeholders?: PlaceholderVocabulary;
-}
 
 type PlanResult =
   | { ok: true; plan: ParsedPlan; warnings: LintDefect[] }
   | { ok: false; defects: LintDefect[]; warnings: LintDefect[] };
 
 /** Parses and lints a plan; any defect-severity diagnostic fails the parse. */
-export const parsePlan = (
-  source: string,
-  options: PlanOptions = {}
-): PlanResult => {
+export const parsePlan = (source: string): PlanResult => {
   const lines = structuralLines(source);
   const out: LintDefect[] = [];
   const { changes, tasks: sections } = parseChanges(lines, out);
@@ -171,7 +128,7 @@ export const parsePlan = (
     !seams.length &&
     !seamDeclarations.some(({ value }) => /^none$/iu.test(value))
   ) {
-    const [range] = sectionRanges(lines, "## Verification Plan");
+    const [range] = sectionRanges(lines, PLAN_HEADINGS.verification);
     out.push(
       lint(
         "missing-seams",
@@ -186,31 +143,16 @@ export const parsePlan = (
   lintPlanIdNames(criteria, changes, planIds, out);
   lintTaskSections(sections, out);
   const overlapWarnings = lintTasks(tasks, changes, criteria, out);
-  lintAutomatedDuplicates(verification.automated, criteria, lines, out);
+  lintAutomatedDuplicates(verification, criteria, out);
   lintNotes(lines, out);
 
-  if (!sectionRanges(lines, "## At a Glance").length) {
+  if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
     out.push(
       lint("missing-section", null, "Plan has no ## At a Glance section.")
     );
   }
 
   lintGlanceRestatesTaskMap(lines, taskRows, out);
-
-  for (const { line, words } of lintLongParagraphs(lines)) {
-    out.push(
-      lint(
-        "long-paragraph",
-        line,
-        `Prose paragraph has ${words} words; use bullets or shorten it to ${LONG_PARAGRAPH_WORDS} words.`
-      )
-    );
-  }
-
-  out.push(
-    ...lintSectionOrder(lines, PLAN_SECTION_ORDER),
-    ...lintMermaidSummaries(lines)
-  );
 
   for (const entry of lines) {
     if (PROSE_PLACEHOLDER.test(entry.text.replaceAll(/`[^`]*`/gu, ""))) {
@@ -220,25 +162,12 @@ export const parsePlan = (
     }
   }
 
-  out.push(...lintSummaryBox(source, BOX_LABELS, { Parent: PARENT_VALUE }));
-
-  if (options.placeholders) {
-    for (const { token, line } of findPlaceholders(
-      source,
-      options.placeholders
-    )) {
-      out.push(
-        lint(
-          "leftover-placeholder",
-          line,
-          `Leftover template placeholder ${token}.`
-        )
-      );
-    }
-  }
-
-  const defects = out.filter((item) => item.severity === "defect");
-  const warnings = out.filter((item) => item.severity === "warning");
+  const { defects, warnings } = lintDocumentShell(
+    source,
+    lines,
+    PLAN_SCHEMA,
+    out
+  );
 
   if (defects.length) {
     return { ok: false, defects, warnings };
@@ -248,7 +177,7 @@ export const parsePlan = (
     title: documentTitle(source),
     box: boxValues(source),
     glance: parseGlance(lines),
-    keyDecisions: bullets(lines, "## Key Decisions & Assumptions"),
+    keyDecisions: bullets(lines, PLAN_HEADINGS.decisions),
     criteria: criteria.map(
       ({
         id,
@@ -313,8 +242,8 @@ export const parsePlan = (
     verification,
     seams,
     warnings: overlapWarnings,
-    traceability: keyValues(lines, "## Technical-Design Traceability"),
-    governedText: governedPlanText(source),
+    traceability: keyValues(lines, PLAN_HEADINGS.traceability),
+    governedText: governedText(source),
     planIds,
     sharedContext: "",
   };
@@ -328,9 +257,9 @@ export const parsePlan = (
 
 // NOTE: Background, Key Decisions & Assumptions and Out of Scope stay out: they hold rationale for planners, not rules for writers.
 const SHARED_CONTEXT_HEADINGS = [
-  "## At a Glance",
-  "## Key Interfaces & Data",
-  "## Constraints",
+  PLAN_HEADINGS.glance,
+  PLAN_HEADINGS.interfaces,
+  PLAN_HEADINGS.constraints,
 ];
 
 /** Shared writer context: the sections that bind every task, as authored (heading through the last non-blank line). */
@@ -351,39 +280,6 @@ const sharedPlanContext = (text: string) => {
     .join("\n\n");
 };
 
-/** Shared context plus the authored Task Map header and the rows of task `id`, its direct prerequisites and its direct dependents, in authored order. */
-export const writerPlanContext = (plan: ParsedPlan, id: string) => {
-  const lines = structuralLines(plan.governedText);
-  // A parsed plan has exactly one Task Map; `parseTaskMap` refuses any other count.
-  const map = defined(sectionRanges(lines, TASK_MAP_HEADING)[0]);
-
-  const near = new Set([
-    id,
-    ...(plan.tasks.find((task) => task.id === id)?.prerequisites ?? []),
-    ...plan.tasks
-      .filter((task) => task.prerequisites.includes(id))
-      .map((task) => task.id),
-  ]);
-
-  const entries = lines
-    .slice(map.start + 1, map.end)
-    .filter((entry) => entry.text.trim());
-
-  const rows = entries.slice(2).filter((entry) => {
-    const cell = splitTaskMapRow(entry.text)?.[0] ?? "";
-
-    return near.has(cell.replaceAll(/^`|`$/gu, "").trim().toUpperCase());
-  });
-
-  const table = [...entries.slice(0, 2), ...rows].map(
-    (entry) => entry.original
-  );
-
-  return [plan.sharedContext, [TASK_MAP_HEADING, "", ...table].join("\n")]
-    .filter(Boolean)
-    .join("\n\n");
-};
-
 const bullets = (lines: readonly StructuralLine[], heading: string) => {
   const [range] = sectionRanges(lines, heading);
 
@@ -399,7 +295,7 @@ const bullets = (lines: readonly StructuralLine[], heading: string) => {
 };
 
 export const parseGlance = (lines: readonly StructuralLine[]) => {
-  const [range] = sectionRanges(lines, "## At a Glance");
+  const [range] = sectionRanges(lines, PLAN_HEADINGS.glance);
 
   if (!range) {
     return null;
@@ -514,24 +410,6 @@ export const parentPin = (source: string) => {
 
 // SECTION: Proposed changes and authored tasks
 
-export type DraftTask = Omit<PlanTask, "constraints" | "behaviour"> & {
-  constraints: string[];
-  behaviour: string[];
-  prerequisitesLine: number | null;
-  criteriaLine: number | null;
-  summaryLine: number;
-  overlapLines: number[];
-};
-
-export interface AuthoredTaskRow {
-  id: string;
-  title: string;
-  outcome: string;
-  prerequisites: string[];
-  criteria: string[];
-  line: number;
-}
-
 const lintNonActionEntry = (
   entry: StructuralLine,
   current: DraftTask | null,
@@ -589,7 +467,7 @@ const resolvedPaths = (
     }
 
     // NOTE: case-insensitive filesystems make case variants one file, so they count as duplicate ownership.
-    const folded = normalized.path.toLowerCase();
+    const folded = planPathKey(normalized.path);
     const owned = seen.get(current) ?? new Map<string, string>();
 
     seen.set(current, owned);
@@ -748,7 +626,7 @@ const needsActionHeading = (
   );
 
 const parseChanges = (lines: readonly StructuralLine[], out: LintDefect[]) => {
-  const ranges = sectionRanges(lines, "## Proposed Changes");
+  const ranges = sectionRanges(lines, PLAN_HEADINGS.changes);
   const [range] = ranges;
 
   if (ranges.length !== 1 || !range) {
@@ -949,20 +827,20 @@ const taskMapList = (
     );
   }
 
-  const pattern = label === "Prerequisites" ? /^T[1-9]\d*$/u : /^SC[1-9]\d*$/u;
+  const [isId, kind] =
+    label === "Prerequisites"
+      ? [isTaskId, `task IDs ${TASK_ID_SOURCE}`]
+      : [isCriterionId, `criterion IDs ${CRITERION_ID_SOURCE}`];
 
-  if (values.some((item) => !pattern.test(item))) {
-    failRow(
-      line,
-      `Task ${id || "(blank)"} ${label} must contain ${label === "Prerequisites" ? "task IDs T[1-9][0-9]*" : "criterion IDs SC[1-9][0-9]*"}.`
-    );
+  if (values.some((item) => !isId(item))) {
+    failRow(line, `Task ${id || "(blank)"} ${label} must contain ${kind}.`);
   }
 
-  return [...new Set(values.filter((item) => pattern.test(item)))];
+  return [...new Set(values.filter((item) => isId(item)))];
 };
 
 const parseTaskMap = (lines: readonly StructuralLine[], out: LintDefect[]) => {
-  const ranges = sectionRanges(lines, TASK_MAP_HEADING);
+  const ranges = sectionRanges(lines, PLAN_HEADINGS.taskMap);
 
   if (ranges.length !== 1 || !ranges[0]) {
     out.push(
@@ -977,10 +855,7 @@ const parseTaskMap = (lines: readonly StructuralLine[], out: LintDefect[]) => {
   }
 
   const [range] = ranges;
-
-  const entries = lines
-    .slice(range.start + 1, range.end)
-    .filter((entry) => entry.text.trim());
+  const entries = taskMapEntries(lines);
 
   const failRow: FailRow = (line, detail): void => {
     out.push(lint("task-map", line, detail));
@@ -1024,12 +899,12 @@ const parseTaskMap = (lines: readonly StructuralLine[], out: LintDefect[]) => {
       continue;
     }
 
-    const id = defined(cells[0]).replaceAll(/^`|`$/gu, "").trim().toUpperCase();
+    const id = taskIdCell(defined(cells[0]));
     const title = defined(cells[1]).trim();
     const outcome = defined(cells[2]).trim();
 
-    if (!/^T[1-9]\d*$/u.test(id)) {
-      failRow(entry.line, "Task Map ID must use T[1-9][0-9]*.");
+    if (!isTaskId(id)) {
+      failRow(entry.line, `Task Map ID must use ${TASK_ID_SOURCE}.`);
     }
 
     if (!title) {
@@ -1256,9 +1131,7 @@ const generatedInputs = (
 
 /** Keep primary change detail and explicitly labelled file invariants in the owned brief. */
 const changeNote = (block: readonly string[]) => {
-  const labelled = block.findIndex((text) =>
-    /^[-*+]\s+(?:Changes|Purpose):/u.test(text)
-  );
+  const labelled = block.findIndex((text) => CHANGE_NOTE.test(text));
 
   const continuations = (index: number) => {
     const result: string[] = [];
@@ -1279,8 +1152,7 @@ const changeNote = (block: readonly string[]) => {
   const detail =
     labelled === -1
       ? ""
-      : (block[labelled] ?? "")
-          .replace(/^[-*+]\s+(?:Changes|Purpose):\s*/u, "")
+      : (CHANGE_NOTE.exec(block[labelled] ?? "")?.[1] ?? "")
           .trim()
           .replace(/;$/u, "");
 
@@ -1318,8 +1190,8 @@ const parseVerification = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
 ) => {
-  const empty = { automated: [], none: null, manual: [] };
-  const ranges = sectionRanges(lines, "## Verification Plan");
+  const empty = { automated: [], automatedLines: [], none: null, manual: [] };
+  const ranges = sectionRanges(lines, PLAN_HEADINGS.verification);
   const [range] = ranges;
 
   if (ranges.length !== 1 || !range) {
@@ -1335,7 +1207,7 @@ const parseVerification = (
   }
 
   const headings = lines.flatMap((entry, index) =>
-    entry.text.trimEnd() === "### Automated Tests" ? [index] : []
+    entry.text.trimEnd() === AUTOMATED_TESTS_HEADING ? [index] : []
   );
 
   const owned = headings.filter(
@@ -1386,12 +1258,14 @@ const parseVerification = (
 
   const section = subsection(start);
   const automated: string[] = [];
+  const automatedLines: number[] = [];
 
   for (const entry of section) {
-    const direct = /^-\s+`(?<cap1>[^`]+)`\s*$/u.exec(entry.text)?.[1];
+    const direct = AUTOMATED_ENTRY.exec(entry.text)?.[1];
 
     if (direct !== undefined) {
       automated.push(direct.trim());
+      automatedLines.push(entry.line);
     }
 
     if (/^-\s+.*`[^`]+`.*`[^`]+`/u.test(entry.text)) {
@@ -1438,7 +1312,7 @@ const parseVerification = (
     (entry, index) =>
       index > range.start &&
       index < range.end &&
-      entry.text.trimEnd() === "### Manual Verification"
+      entry.text.trimEnd() === MANUAL_VERIFICATION_HEADING
   );
 
   const manual =
@@ -1448,7 +1322,7 @@ const parseVerification = (
           ({ text }) => /^[-*+]\s+(?<cap1>.+)$/u.exec(text)?.[1]?.trim() ?? []
         );
 
-  return { automated, none, manual };
+  return { automated, automatedLines, none, manual };
 };
 
 const parseCriteria = (
@@ -1456,7 +1330,7 @@ const parseCriteria = (
   changes: readonly PlanChange[],
   out: LintDefect[]
 ) => {
-  const ranges = sectionRanges(lines, "## Success Criteria");
+  const ranges = sectionRanges(lines, PLAN_HEADINGS.criteria);
 
   if (!ranges.length) {
     out.push(
@@ -1612,7 +1486,7 @@ const readSatisfies = (
 
   const ids = raw.split(",").map((value) => value.trim());
 
-  if (ids.some((id) => !/^REQ-[1-9]\d*$/u.test(id))) {
+  if (ids.some((id) => !isRequirementId(id))) {
     if (
       !out.some(
         (defect) =>
@@ -1985,7 +1859,7 @@ const lintPlanIdNames = (
 
 /** `- Seams: <entry>[, <entry>...]` bullets under Verification Plan outside `### Manual Verification` (its visible steps end at `<details>`), up to the next other subsection. */
 const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
-  const [range] = sectionRanges(lines, "## Verification Plan");
+  const [range] = sectionRanges(lines, PLAN_HEADINGS.verification);
 
   if (!range) {
     return [];
@@ -1996,7 +1870,7 @@ const parseSeamDeclarations = (lines: readonly StructuralLine[]) => {
 
   for (const { text } of lines.slice(range.start + 1, range.end)) {
     if (/^###\s/u.test(text)) {
-      if (text.trimEnd() !== "### Manual Verification") {
+      if (text.trimEnd() !== MANUAL_VERIFICATION_HEADING) {
         break;
       }
 

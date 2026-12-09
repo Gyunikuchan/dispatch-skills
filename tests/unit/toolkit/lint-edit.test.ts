@@ -6,22 +6,22 @@ import { test } from "node:test";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
   gate,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
 import {
+  defined,
   flag,
   listOf,
   narrow,
   numeric,
   optional,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const PLAN = [
@@ -117,7 +117,7 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
   f.artifact("s.spec.md", SPEC);
 
   const add = async (record: JsonObject) =>
-    await appendRecord(f.session, record, f.deps);
+    await appendRecords(f.session, record, f.deps);
 
   await add({
     kind: "bind",
@@ -206,7 +206,14 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(
       path.join(directory, "round.json"),
-      JSON.stringify({ round, target, spec: { path: "s.spec.md", hash: spec } })
+      JSON.stringify({
+        round,
+        generation: 1,
+        cap: 1,
+        roster: [],
+        target,
+        spec: { path: "s.spec.md", hash: spec },
+      })
     );
 
     if (complete) {

@@ -5,26 +5,31 @@ import { performance } from "node:perf_hooks";
 import { describe, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
+  actionContract,
+  FLAG_GRAMMAR,
+} from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import {
   HINT_MAX_BYTES,
-  isHintExcludedAction,
   stepHint,
 } from "../../../skills/dispatch/scripts/toolkit/hints.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import type { Hashes } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   taskSection,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import type {
+  Hashes,
+  LedgerRecord,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -128,6 +133,40 @@ const openedIntegrate = (seq: number) =>
     },
     "tool"
   );
+
+test("every hint command names flags its action's grammar accepts", () => {
+  const source = fs.readFileSync(
+    path.join(
+      import.meta.dirname,
+      "../../../skills/dispatch/scripts/toolkit/hints.ts"
+    ),
+    "utf-8"
+  );
+
+  const commands = [
+    ...source.matchAll(
+      /— help [^—`'"]+ — (?<command>[a-z]+ [a-z]+ [^`'"\n]*)/gu
+    ),
+  ].flatMap((match) => {
+    const command = String(match.groups?.["command"]);
+    const action = command.split(" ").slice(0, 2).join(" ");
+
+    return actionContract(action) === undefined ? [] : [{ action, command }];
+  });
+
+  assert.ok(commands.length >= 8, `found ${commands.length} hint commands`);
+
+  for (const { action, command } of commands) {
+    for (const match of command.matchAll(/--(?<flag>[a-z][a-z-]*)/gu)) {
+      const flag = String(match.groups?.["flag"]);
+
+      assert.ok(
+        FLAG_GRAMMAR.get(flag)?.actions.includes(action) === true,
+        `${action} does not accept --${flag}: ${command}`
+      );
+    }
+  }
+});
 
 describe("stepHint review run rows", () => {
   const ROUND_DIRECTORY = ".state/reviews/plan-work.plan/round-1";
@@ -466,24 +505,6 @@ describe("stepHint state machine and router hint envelope", () => {
       }),
       undefined
     );
-
-    // Row 2: excluded actions
-    for (const action of [
-      "delegate run",
-      "diagnostics render",
-      "worktree cleanup",
-    ]) {
-      assert.equal(
-        stepHint({
-          fold: makeFold(validBind, confirmed, approved, opened, delivered),
-          current: baseHashes,
-          action,
-          result: okResult(),
-        }),
-        undefined,
-        action
-      );
-    }
 
     // Row 3: open escalation blocks; resolved escalation allows downstream hint
     const openEsc = rec(6, "escalation", {
@@ -1029,7 +1050,7 @@ describe("stepHint state machine and router hint envelope", () => {
       f.artifact("s.spec.md", SPEC_SOURCE);
       f.artifact("p.plan.md", PLAN_SOURCE);
       const manifest = readManifest(f.session);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -1045,7 +1066,7 @@ describe("stepHint state machine and router hint envelope", () => {
         plan: "p.plan.md",
       });
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "confirm",
@@ -1056,7 +1077,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "approval",
@@ -1067,7 +1088,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "level",
@@ -1077,7 +1098,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1125,7 +1146,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Active launch -> undefined
-      const loadedPlan = loadPlan(f.session, manifest);
+      const loadedPlan = loadPlan(foldLedger(f.session), manifest);
       const planChecks = checks(loadedPlan);
 
       const digestFor = (criterion: string) =>
@@ -1134,7 +1155,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
       const t1Section = taskSection(loadedPlan, "T1");
       const t2Section = taskSection(loadedPlan, "T2");
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1169,7 +1190,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Superseded launch followed by active launch -> undefined
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1204,7 +1225,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Two non-stale candidates -> picks lowest finished.seq (T2 finished before T1)
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1223,7 +1244,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1238,7 +1259,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1269,7 +1290,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Integrate T2 without later passing clean evidence for T2's SC2 omits the T1 land hint
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1295,7 +1316,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Once passing clean non-mutating evidence for SC2 is recorded after T2 integration, check run on COMMIT_C emits T1 candidate hint
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -1336,7 +1357,7 @@ describe("stepHint state machine and router hint envelope", () => {
         fDone.artifact("s.spec.md", SPEC_SOURCE);
         fDone.artifact("p.plan.md", PLAN_SOURCE);
         const mDone = readManifest(fDone.session);
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "bind",
@@ -1352,7 +1373,7 @@ describe("stepHint state machine and router hint envelope", () => {
           plan: "p.plan.md",
         });
 
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "confirm",
@@ -1363,7 +1384,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "approval",
@@ -1374,7 +1395,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "integrate",
@@ -1390,7 +1411,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "writer",
@@ -1405,7 +1426,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "writer",
@@ -1420,7 +1441,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "writer",
@@ -1435,7 +1456,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "writer",
@@ -1450,7 +1471,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fDone.deps
         );
-        await appendRecord(
+        await appendRecords(
           fDone.session,
           {
             kind: "integrate",
@@ -1608,7 +1629,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
       // Shared-context plan edit not naming the candidate task still suppresses Row 14
       f.artifact("p.plan.md", PLAN_SOURCE);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "edit",
@@ -1642,7 +1663,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Restore plan, then record plan edit affecting T1 -> stale -> undefined!
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "edit",
@@ -1691,7 +1712,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
       // Passing checks after all tasks integrated -> undefined
       f.artifact("p.plan.md", PLAN_SOURCE);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1722,7 +1743,7 @@ describe("stepHint state machine and router hint envelope", () => {
       try {
         f2.artifact("s.spec.md", SPEC_SOURCE);
         f2.artifact("p.plan.md", PLAN_SOURCE);
-        await appendRecord(
+        await appendRecords(
           f2.session,
           {
             kind: "bind",
@@ -1738,7 +1759,7 @@ describe("stepHint state machine and router hint envelope", () => {
           plan: "p.plan.md",
         });
 
-        await appendRecord(
+        await appendRecords(
           f2.session,
           {
             kind: "confirm",
@@ -1749,7 +1770,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           f2.deps
         );
-        await appendRecord(
+        await appendRecords(
           f2.session,
           {
             kind: "approval",
@@ -1760,7 +1781,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           f2.deps
         );
-        await appendRecord(
+        await appendRecords(
           f2.session,
           {
             kind: "integrate",
@@ -1776,7 +1797,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           f2.deps
         );
-        await appendRecord(
+        await appendRecords(
           f2.session,
           {
             kind: "writer",
@@ -1791,7 +1812,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           f2.deps
         );
-        await appendRecord(
+        await appendRecords(
           f2.session,
           {
             kind: "writer",
@@ -1870,7 +1891,7 @@ describe("stepHint state machine and router hint envelope", () => {
       f.artifact("s.spec.md", SPEC_SOURCE);
       f.artifact("p.plan.md", multiPlan);
       const manifest = readManifest(f.session);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -1886,7 +1907,7 @@ describe("stepHint state machine and router hint envelope", () => {
         plan: "p.plan.md",
       });
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "confirm",
@@ -1897,7 +1918,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "approval",
@@ -1908,7 +1929,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "level",
@@ -1918,7 +1939,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1935,7 +1956,7 @@ describe("stepHint state machine and router hint envelope", () => {
         f.deps
       );
 
-      const loaded = loadPlan(f.session, manifest);
+      const loaded = loadPlan(foldLedger(f.session), manifest);
       const planChecks = checks(loaded);
 
       const digest = (id: string) =>
@@ -1943,7 +1964,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
       const t1Sec = taskSection(loaded, "T1");
       const t2Sec = taskSection(loaded, "T2");
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1958,7 +1979,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1973,7 +1994,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -1988,7 +2009,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "writer",
@@ -2003,7 +2024,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -2015,7 +2036,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Multi-criterion done task with one criterion passing and the other missing -> undefined
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -2047,7 +2068,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Partial failure followed by repair fix record and subset rerun -> undefined (stale pre-fix SC1 and mismatched live tree)
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -2066,7 +2087,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -2080,7 +2101,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -2113,7 +2134,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
       // Rerun SC1 on a different tree than SC2 -> undefined
       const treeD = "d".repeat(40);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -2145,7 +2166,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Rerun SC1 on the same post-fix tree as SC2 -> emits Land T2
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "evidence",
@@ -2225,7 +2246,7 @@ describe("stepHint state machine and router hint envelope", () => {
         fPostFix.artifact("s.spec.md", SPEC_SOURCE);
         fPostFix.artifact("p.plan.md", multiPlan);
         const mPF = readManifest(fPostFix.session);
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "bind",
@@ -2241,7 +2262,7 @@ describe("stepHint state machine and router hint envelope", () => {
           plan: "p.plan.md",
         });
 
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "confirm",
@@ -2252,7 +2273,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "approval",
@@ -2263,7 +2284,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "integrate",
@@ -2279,7 +2300,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "writer",
@@ -2294,7 +2315,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "writer",
@@ -2309,7 +2330,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "writer",
@@ -2324,7 +2345,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "writer",
@@ -2339,7 +2360,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "integrate",
@@ -2349,7 +2370,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "evidence",
@@ -2368,7 +2389,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "evidence",
@@ -2387,7 +2408,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "integrate",
@@ -2411,7 +2432,7 @@ describe("stepHint state machine and router hint envelope", () => {
           undefined
         );
 
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "evidence",
@@ -2430,7 +2451,7 @@ describe("stepHint state machine and router hint envelope", () => {
           },
           fPostFix.deps
         );
-        await appendRecord(
+        await appendRecords(
           fPostFix.session,
           {
             kind: "evidence",
@@ -2478,7 +2499,7 @@ describe("stepHint state machine and router hint envelope", () => {
         plan: "p.plan.md",
       });
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "approval",
@@ -2544,7 +2565,7 @@ describe("stepHint state machine and router hint envelope", () => {
       fRev.artifact("s.spec.md", SPEC_SOURCE);
       fRev.artifact("p.plan.md", reviewOnlyPlan);
       const mRev = readManifest(fRev.session);
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "bind",
@@ -2560,7 +2581,7 @@ describe("stepHint state machine and router hint envelope", () => {
         plan: "p.plan.md",
       });
 
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "confirm",
@@ -2571,7 +2592,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "approval",
@@ -2582,7 +2603,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "integrate",
@@ -2598,8 +2619,8 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      const pRev = loadPlan(fRev.session, mRev);
-      await appendRecord(
+      const pRev = loadPlan(foldLedger(fRev.session), mRev);
+      await appendRecords(
         fRev.session,
         {
           kind: "writer",
@@ -2618,7 +2639,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "writer",
@@ -2633,7 +2654,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "writer",
@@ -2652,7 +2673,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "writer",
@@ -2667,7 +2688,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fRev.deps
       );
-      await appendRecord(
+      await appendRecords(
         fRev.session,
         {
           kind: "integrate",
@@ -2702,7 +2723,7 @@ describe("stepHint state machine and router hint envelope", () => {
       const longPlan = PLAN_SOURCE.replaceAll("T1", longTask);
       fCap.artifact("p.plan.md", longPlan);
       const capManifest = readManifest(fCap.session);
-      await appendRecord(
+      await appendRecords(
         fCap.session,
         {
           kind: "bind",
@@ -2718,7 +2739,7 @@ describe("stepHint state machine and router hint envelope", () => {
         plan: "p.plan.md",
       });
 
-      await appendRecord(
+      await appendRecords(
         fCap.session,
         {
           kind: "confirm",
@@ -2729,7 +2750,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fCap.deps
       );
-      await appendRecord(
+      await appendRecords(
         fCap.session,
         {
           kind: "approval",
@@ -2740,7 +2761,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fCap.deps
       );
-      await appendRecord(
+      await appendRecords(
         fCap.session,
         {
           kind: "integrate",
@@ -2758,11 +2779,11 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       const longSection = taskSection(
-        loadPlan(fCap.session, capManifest),
+        loadPlan(foldLedger(fCap.session), capManifest),
         longTask
       );
 
-      await appendRecord(
+      await appendRecords(
         fCap.session,
         {
           kind: "writer",
@@ -2781,7 +2802,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         fCap.deps
       );
-      await appendRecord(
+      await appendRecords(
         fCap.session,
         {
           kind: "writer",
@@ -2838,8 +2859,8 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Successful review run via router (no handler-supplied reason -> router sets complete) omits hint
-      assert.equal(isHintExcludedAction("review run"), false);
-      assert.equal(isHintExcludedAction("status show"), false);
+      assert.equal(actionContract("review run")?.hint, undefined);
+      assert.equal(actionContract("status show")?.hint, undefined);
       f.lines.length = 0;
       assert.equal(
         await main(
@@ -2877,7 +2898,7 @@ describe("stepHint state machine and router hint envelope", () => {
         currentHashes(f.root, { spec: "s.spec.md" }).spec
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "level",
@@ -2887,7 +2908,7 @@ describe("stepHint state machine and router hint envelope", () => {
         },
         f.deps
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "confirm",
@@ -3162,6 +3183,16 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     );
   });
 
+  test("a brief under a session directory named ..x is inside the session", () => {
+    assert.equal(
+      createHint(
+        { task: "T1", briefPath: path.join(sessionPath, "..x", "writer.md") },
+        sessionPath
+      ),
+      "Launch writer — help worktree create — launch the writer on ..x/writer.md under <session>"
+    );
+  });
+
   test("a task or brief path that is unsafe or outside the session renders its placeholder within the byte bound", () => {
     assert.equal(
       createHint({ task: "T 1; rm" }),
@@ -3178,6 +3209,20 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
       ),
       "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
     );
+
+    // A path on another Windows drive is outside the session, not a drive-qualified relative path.
+    if (process.platform === "win32") {
+      assert.equal(
+        createHint(
+          {
+            task: "T1",
+            briefPath: `${sessionPath.startsWith("Z") ? "Y" : "Z"}:\\writer.md`,
+          },
+          sessionPath
+        ),
+        "Launch writer — help worktree create — launch the writer on <briefPath> under <session>"
+      );
+    }
 
     for (const hint of [
       createHint({ task: "T".repeat(400) }),

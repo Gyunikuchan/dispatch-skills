@@ -91,19 +91,25 @@ const cap = (value: number | undefined, fallback: number) =>
     ? fallback
     : Math.max(0, Math.floor(value));
 
-export const opencodeDbPath = (
+/** OpenCode's data directory, which holds its session database. */
+export const opencodeDataDir = (
   home: string,
   env: (name: string) => string | undefined
 ) => {
   const dataHome = env("XDG_DATA_HOME");
 
-  const dataDir =
+  return path.join(
     dataHome !== undefined && dataHome !== ""
       ? dataHome
-      : path.join(home, ".local", "share");
-
-  return path.join(dataDir, "opencode", "opencode.db");
+      : path.join(home, ".local", "share"),
+    "opencode"
+  );
 };
+
+export const opencodeDbPath = (
+  home: string,
+  env: (name: string) => string | undefined
+) => path.join(opencodeDataDir(home, env), "opencode.db");
 
 interface DepthWalk {
   ids: string[];

@@ -1,159 +1,558 @@
-import { SESSION_ACTIONS } from "../lib/cli.ts";
+import {
+  isPlatformId,
+  normalizePlatform,
+  PLATFORMS,
+} from "../lib/platform-registry.ts";
+import { SPECS } from "../platforms/index.ts";
+import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
+import {
+  renderExplorerBrief,
+  renderTestCleanupBrief,
+} from "./brief-utility.ts";
+import { renderVerifierBrief } from "./brief-verifier.ts";
+import { createWorktree, renderBrief } from "./brief.ts";
+import { checkRun } from "./check.ts";
+import { delegateRun } from "./delegate.ts";
+import { close, deliver } from "./deliver.ts";
+import { diagnosticsRender } from "./diagnostics.ts";
+import { doctorRun } from "./doctor.ts";
+import { isIncrementId } from "./domain/ids.ts";
+import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
+import type { Handler, HandlerContext } from "./handler.ts";
+import { HINT_MAX_BYTES } from "./hints.ts";
+import { abort, commit, continueIntegration } from "./integrate.ts";
+import { land } from "./land.ts";
+import { ledgerAppend, ledgerQuery } from "./ledger-command.ts";
+import { LINT_RUN_ARGUMENTS, lintRun } from "./lint-command.ts";
+import { SUMMARY_MAX_BYTES, ToolError } from "./output.ts";
 import { recordSchemas } from "./records.ts";
+import { reportComplete, reportRender } from "./report.ts";
+import { requestedReviewKind, reviewRun } from "./review.ts";
+import {
+  captureCommand,
+  hostSession,
+  listCommand,
+  quotaReprobe,
+  seedCommand,
+} from "./session-commands.ts";
+import type {
+  SessionCommand,
+  SessionInput,
+  SessionReply,
+} from "./session-commands.ts";
+import { statusShow } from "./status.ts";
+import { cleanup } from "./worktree-cleanup.ts";
+import { abandon } from "./writers.ts";
 
 export const CALL_TABLE_MAX_BYTES = 12_288;
 
+/** One toolkit action: its grammar drives generated help, flag parsing and flag scope; the rest is how the CLI routes its result. */
 export interface ActionContract {
   readonly arguments: string;
+  readonly handler: Handler;
+  /** The boolean flag that alone makes `--host` required; without it the action refuses `--host`. */
+  readonly hostWith?: string;
+  /** Standalone, terminal and review-adjudication actions omit the step hint. */
+  readonly hint?: false;
+  /** The report and diagnostics actions read what observation writes, so they are not observed. */
+  readonly observe?: false;
+  /** The reason an `ok` result carries when its handler names none. */
+  readonly okReason?: string;
+  /** The step whose refusal points `help` at this action. */
+  readonly step?: string;
+  /** The boolean flag under which the observation's resume reference joins the result. */
+  readonly resumeRef?: string;
+  /** Flags another action's grammar defines that this handler also reads; help omits them, the scope check accepts them. */
+  readonly alsoReads?: readonly string[];
+  /** The kind that names this action's diagnostics phase and stage. */
+  readonly observedKind?: (
+    values: HandlerContext["values"],
+    args: HandlerContext["args"]
+  ) => string;
 }
-
-export type SessionAction = (typeof SESSION_ACTIONS)[number];
 
 export const CALL_TABLE_INTRO: readonly string[] = [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
-  "Stdout is `{ok, summary, path, reason?}` (`hint` <=240 B on `ok: true`); `summary` <=1024 B; `path` is session JSON or null on usage/write failure. Items: counts, `first <k>:` (<=5), `+<n> more in result`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or `native-pending`.",
+  `Stdout is \`{ok, summary, path, reason?}\` (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B; \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=5), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
   "`\\|` separates alternatives; `?` marks optional record fields. `<...|->` reads a UTF-8 file or stdin (`-`, BOM ignored); prefer `-` or a file above 4,096 B. `ledger append <record.json|-> --session <session>` reads an object or array. `help <kind>` lists fields. Phased records list only the phases an agent appends with `ledger append`; `help writer`, `help integrate` and `help increment` list every phase.",
 ];
 
-export interface ActionContracts {
-  readonly [action: string]: ActionContract;
-}
-
-export const ACTION_CONTRACTS: ActionContracts = {
+export const ACTION_CONTRACTS = {
   "delegate run": {
     arguments:
       "delegate run [<question-file|->|--text <text>] --session <session> --host <platform> [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...]",
+    handler: delegateRun,
+    hint: false,
+    okReason: "complete",
   },
   "review run": {
     arguments:
       "review run <target> --session <session> --host <platform> [--kind plan|design|code] [--spec <path>] [--level <level>] [--pins <pins>] [--model <id>] [--effort <level>] [--native-failed '<attempt>=<reason>' ...] [--resume-ref <ref>] [--note <file|->]",
+    handler: reviewRun,
+    okReason: "complete",
+    step: "review",
+    observedKind: requestedReviewKind,
   },
-  "report render": { arguments: "report render --session <session>" },
-  "report complete": { arguments: "report complete --session <session>" },
+  "report render": {
+    arguments: "report render --session <session>",
+    handler: reportRender,
+    observe: false,
+  },
+  "report complete": {
+    arguments: "report complete --session <session>",
+    handler: reportComplete,
+    observe: false,
+  },
   "brief render": {
     arguments: "brief render <task> --session <session> --host <platform>",
+    handler: renderBrief,
   },
   "brief explorer": {
     arguments:
       "brief explorer [<values.json|->] [--json <json>] [--objective <text> --questions <text> [--output-path <path>]] --session <session> --host <platform>",
+    handler: renderExplorerBrief,
   },
   "brief fix-review-lite": {
     arguments:
       "brief fix-review-lite <artifact> --session <session> --host <platform>",
+    handler: renderFixReviewLiteBrief,
+    step: "fix-review-lite",
   },
   "brief orchestrator": {
     arguments:
       "brief orchestrator --increment <id> --parent-model-effort <text> --session <session> --host <platform>",
+    handler: renderOrchestratorBrief,
   },
   "brief test-cleanup": {
     arguments:
       "brief test-cleanup [<values.json|->] [--json <json>] [--base <ref> --integration-path <path>] --session <session> --host <platform>",
+    handler: renderTestCleanupBrief,
   },
   "worktree continue": {
     arguments: "worktree continue <task> --session <session>",
+    handler: continueIntegration,
   },
   "worktree commit": {
     arguments:
       "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json> | --test-cleanup <json-file|-> | --test-cleanup-json <json> | --helper-cleanup]",
+    handler: commit,
   },
   "worktree abort": {
     arguments: "worktree abort <task> --session <session> --reason <reason>",
+    handler: abort,
   },
   "worktree deliver": {
     arguments:
       "worktree deliver --session <session> (--commit <message-file|-> | --message <text>)",
+    handler: deliver,
   },
   "worktree close": {
     arguments: "worktree close --session <session> --reason <reason>",
+    handler: close,
   },
-  "worktree cleanup": { arguments: "worktree cleanup --session <session>" },
+  "worktree cleanup": {
+    arguments: "worktree cleanup --session <session>",
+    handler: cleanup,
+    hint: false,
+  },
   "worktree create": {
     arguments:
       "worktree create <task> --session <session> [--relaunch] [--brief --host <platform>]",
+    handler: createWorktree,
+    hostWith: "brief",
   },
   "worktree land": {
     arguments:
       "worktree land <task>[,<task>...] --session <session> [--no-check | --reuse] [--ack-stale <rationale>]",
+    handler: land,
   },
   "worktree abandon": {
     arguments: "worktree abandon <task> --session <session> --reason <reason>",
+    handler: abandon,
   },
   "check run": {
     arguments:
       "check run --session <session> [--criteria SC1,SC2,contract | --task T<n> | --affected] [--reuse | --fresh]",
+    handler: checkRun,
+    step: "check",
   },
   "brief verifier": {
     arguments:
       "brief verifier [<values.json|->] [--json <json>] [--init-assignment] --session <session> --host <platform>",
+    handler: renderVerifierBrief,
   },
   "ledger append": {
     arguments:
       "ledger append <record.json|-> --session <session> | ledger append - --cleanup skip --session <session>",
+    handler: ledgerAppend,
+    step: "note",
   },
   "ledger query": {
     arguments:
       "ledger query --session <session> [--kind <kind>] [--key <key>] [--since <seq>]",
+    handler: ledgerQuery,
   },
   "doctor run": {
     arguments:
       "doctor run --session <session> --host <platform> [--level <level>] [--probe]",
+    handler: doctorRun,
   },
-  "status show": { arguments: "status show --session <session> [--resume]" },
+  "status show": {
+    arguments: "status show --session <session> [--resume]",
+    handler: statusShow,
+    resumeRef: "resume",
+    alsoReads: ["spec"],
+  },
   "lint run": {
-    arguments:
-      "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json>] [--fix-review-lite] [--fix] [--cycle <n>]",
+    arguments: LINT_RUN_ARGUMENTS,
+    handler: lintRun,
+    step: "edit",
   },
-  "diagnostics render": { arguments: "diagnostics render --session <session>" },
-};
+  "diagnostics render": {
+    arguments: "diagnostics render --session <session>",
+    handler: diagnosticsRender,
+    hint: false,
+    observe: false,
+  },
+} as const satisfies Readonly<Record<string, ActionContract>>;
 
-// The action grammar governs both generated help and CLI flag registration.
-const actionFlags = (contracts: Readonly<Record<string, ActionContract>>) => {
-  const result = new Map<string, string[]>();
+export type ToolAction = keyof typeof ACTION_CONTRACTS;
+
+export const isToolAction = (action: string): action is ToolAction =>
+  Object.hasOwn(ACTION_CONTRACTS, action);
+
+export const TOOL_ACTIONS: readonly string[] = Object.keys(ACTION_CONTRACTS);
+
+/** The contract of `action`, or undefined for an unknown action. */
+export const actionContract = (action: string): ActionContract | undefined =>
+  isToolAction(action) ? ACTION_CONTRACTS[action] : undefined;
+
+// SECTION: Flag grammar
+// The action grammar governs both generated help and CLI flag registration: a flag followed by a value token takes a string, a trailing `...` repeats it, and any other flag is boolean.
+export interface FlagGrammar {
+  readonly type: "boolean" | "string";
+  readonly multiple: boolean;
+  readonly actions: readonly string[];
+}
+
+const flagGrammar = (
+  contracts: Readonly<
+    Record<
+      string,
+      { readonly arguments: string; readonly alsoReads?: readonly string[] }
+    >
+  >
+): ReadonlyMap<string, FlagGrammar> => {
+  const result = new Map<
+    string,
+    { type: FlagGrammar["type"]; multiple: boolean; actions: string[] }
+  >();
 
   for (const [action, contract] of Object.entries(contracts)) {
-    const flags = new Set(
-      Array.from(
-        contract.arguments.matchAll(/--(?<cap1>[a-z][a-z-]*)\b/gu),
-        (match) => String(match[1])
-      )
-    );
+    for (const match of contract.arguments.matchAll(
+      /--(?<flag>[a-z][a-z-]*)\b(?=(?<rest>.*))/gu
+    )) {
+      const flag = String(match.groups?.["flag"]);
+      const rest = String(match.groups?.["rest"]).trimStart();
+      const value = /^(?![\])|]|--|$)\S+/u.exec(rest)?.[0];
+      const type = value === undefined ? "boolean" : "string";
 
-    for (const flag of flags) {
-      const actions = result.get(flag) ?? [];
-      actions.push(action);
-      result.set(flag, actions);
+      const multiple =
+        value !== undefined &&
+        rest.slice(value.length).trimStart().startsWith("...");
+
+      const known = result.get(flag);
+
+      if (known === undefined) {
+        result.set(flag, { type, multiple, actions: [action] });
+      } else if (known.type !== type || known.multiple !== multiple) {
+        throw new Error(`--${flag} has two grammars in the action contracts`);
+      } else if (!known.actions.includes(action)) {
+        known.actions.push(action);
+      }
+    }
+  }
+
+  for (const [action, { alsoReads = [] }] of Object.entries(contracts)) {
+    for (const flag of alsoReads) {
+      const known = result.get(flag);
+
+      if (known === undefined) {
+        throw new Error(
+          `--${flag} is read by ${action} but no grammar defines it`
+        );
+      }
+
+      known.actions.push(action);
     }
   }
 
   return result;
 };
 
-export const ACTION_FLAGS = actionFlags(ACTION_CONTRACTS);
+export const FLAG_GRAMMAR = flagGrammar(ACTION_CONTRACTS);
 
-export const SESSION_CONTRACTS: Readonly<
-  Record<SessionAction, ActionContract>
-> = {
+/** `a`, `a and b`, `a, b and c`. */
+const actionList = (actions: readonly string[]) =>
+  actions.length === 1
+    ? String(actions[0])
+    : `${actions.slice(0, -1).join(", ")} and ${String(actions.at(-1))}`;
+
+// `--session` names every action and `--host` has its own rule, so scope checks skip both.
+const UNSCOPED_FLAGS = new Set(["session", "host"]);
+
+/** Refuses the first given flag that `action`'s contract does not name. */
+export const checkFlagScope = (
+  values: HandlerContext["values"],
+  action: string
+) => {
+  for (const [flag, { actions }] of FLAG_GRAMMAR) {
+    if (
+      values[flag] !== undefined &&
+      !UNSCOPED_FLAGS.has(flag) &&
+      !actions.includes(action)
+    ) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `--${flag} is only for ${actionList(actions)}`
+      );
+    }
+  }
+};
+
+const HOST_ACTIONS: readonly string[] = FLAG_GRAMMAR.get("host")?.actions ?? [];
+
+/** Whether `action` with these flags needs `--host`; it refuses `--host` otherwise. */
+export const hostRequired = (
+  action: string,
+  values: HandlerContext["values"]
+) => {
+  const hostWith = actionContract(action)?.hostWith;
+
+  return (
+    HOST_ACTIONS.includes(action) &&
+    (hostWith === undefined || values[hostWith] === true)
+  );
+};
+
+export const HOST_SCOPE = `--host is only for ${actionList(
+  HOST_ACTIONS.map((action) => {
+    const hostWith = actionContract(action)?.hostWith;
+
+    return hostWith === undefined ? action : `${action} --${hostWith}`;
+  })
+)}`;
+
+/** The platform a `--host` value names. */
+export const parseHost = (raw: string) => {
+  const host = normalizePlatform(raw);
+
+  if (!isPlatformId(host)) {
+    throw new ToolError(
+      1,
+      "usage",
+      `Unknown --host; use ${PLATFORMS.join(", ")}`
+    );
+  }
+
+  return host;
+};
+
+// SECTION: Session commands
+/** One `session` action: its grammar drives help and flag parsing; `run` handles the parsed command. */
+interface SessionContract {
+  readonly arguments: string;
+  /** `--` before the objective is an `init` and `reactivate` habit; no other action takes a positional. */
+  readonly positional?: true;
+  readonly run: (input: SessionInput) => SessionReply | Promise<SessionReply>;
+}
+
+export const SESSION_CONTRACTS = {
   init: {
     arguments:
       'session init --objective "<objective>" --host <platform> [--session-id <id>]',
+    positional: true,
+    run: hostSession,
   },
   reactivate: {
     arguments: "session reactivate --session-dir <session> --host <platform>",
+    positional: true,
+    run: hostSession,
   },
   "quota-reprobe": {
     arguments:
       "session quota-reprobe --session-dir <session> --platform <id> --mode <mode> [--model <alias>]",
+    run: quotaReprobe,
   },
-  list: { arguments: "session list [--limit <n>]" },
+  list: { arguments: "session list [--limit <n>]", run: listCommand },
   "seed-increment": {
     arguments:
       "session seed-increment --design-session <dir> --increment <id> --host <platform>",
+    run: seedCommand,
   },
   "controller-capture": {
     arguments:
       "session controller-capture --session-dir <session> --host <platform> [--ref <rev>]",
+    run: captureCommand,
   },
+} as const satisfies Readonly<Record<string, SessionContract>>;
+
+export type SessionAction = keyof typeof SESSION_CONTRACTS;
+
+export const isSessionAction = (action: string): action is SessionAction =>
+  Object.hasOwn(SESSION_CONTRACTS, action);
+
+export const SESSION_ACTIONS =
+  Object.keys(SESSION_CONTRACTS).filter(isSessionAction);
+
+// Each action requires the flags outside brackets and takes the bracketed ones; every other flag is refused.
+const sessionFlags = (grammar: string) => {
+  const required: string[] = [];
+  const optional: string[] = [];
+
+  for (const match of grammar.matchAll(/--(?<flag>[a-z][a-z-]*)\b/gu)) {
+    const before = grammar.slice(0, match.index);
+    const depth = before.split("[").length - before.split("]").length;
+
+    (depth > 0 ? optional : required).push(String(match.groups?.["flag"]));
+  }
+
+  return { required, optional };
+};
+
+const ALL_SESSION_FLAGS = new Set(
+  SESSION_ACTIONS.flatMap((action) => {
+    const { required, optional } = sessionFlags(
+      SESSION_CONTRACTS[action].arguments
+    );
+
+    return [...required, ...optional];
+  })
+);
+
+const usage = (message: string) => new ToolError(1, "usage", message);
+
+// Value rules per session flag, run in this order after the grammar check; each throws the flag's usage refusal.
+const SESSION_FLAG_RULES = {
+  limit: (value) => {
+    if (!/^[1-9]\d*$/u.test(value)) {
+      throw usage("--limit must be a positive integer");
+    }
+  },
+  increment: (value) => {
+    if (!isIncrementId(value)) {
+      throw usage("--increment must be an increment ID such as I01");
+    }
+  },
+  host: (value) => {
+    parseHost(value);
+  },
+  platform: (value) => {
+    if (!isPlatformId(value)) {
+      throw usage("Unknown --platform");
+    }
+  },
+  mode: (value, { platform }) => {
+    if (
+      platform !== undefined &&
+      isPlatformId(platform) &&
+      !SPECS[platform].modes.some((entry) => entry.id === value)
+    ) {
+      throw usage("Unknown --mode for platform");
+    }
+  },
+} satisfies Readonly<
+  Record<
+    string,
+    (value: string, flags: Readonly<Record<string, string>>) => void
+  >
+>;
+
+/** Fills `flags` from `--name value` tokens; returns whether a `--` positional marker ended them. */
+const readSessionFlags = (args: string[], flags: Record<string, string>) => {
+  for (let token = args.shift(); token !== undefined; token = args.shift()) {
+    if (token === "--") {
+      return true;
+    }
+
+    if (!token.startsWith("--")) {
+      throw usage(`Unexpected argument ${token}; use -- before the objective`);
+    }
+
+    const name = token.slice(2);
+
+    if (!ALL_SESSION_FLAGS.has(name) || Object.hasOwn(flags, name)) {
+      throw usage(`Invalid or repeated flag ${token} for session`);
+    }
+
+    const value = args.shift();
+
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw usage(`${token} requires a value`);
+    }
+
+    flags[name] = value;
+  }
+
+  return false;
+};
+
+/** Parses `session <action> ...` against its contract; every refusal is `usage`. */
+export const parseSessionCommand = (
+  argv: readonly string[]
+): SessionCommand & { action: SessionAction } => {
+  const args = [...argv];
+
+  if (args.shift() !== "session") {
+    throw usage("Expected session");
+  }
+
+  const action = args.shift() ?? "";
+
+  if (!isSessionAction(action)) {
+    throw usage(
+      `session requires ${SESSION_ACTIONS.slice(0, -1).join(
+        ", "
+      )}, or ${String(SESSION_ACTIONS.at(-1))}`
+    );
+  }
+
+  const flags: Record<string, string> = {};
+  const positional = readSessionFlags(args, flags);
+  const contract: SessionContract = SESSION_CONTRACTS[action];
+  const { required, optional } = sessionFlags(contract.arguments);
+  const allowed = [...required, ...optional];
+
+  for (const name of required) {
+    if (typeof flags[name] !== "string") {
+      throw usage(`--${name} is required`);
+    }
+  }
+
+  if (
+    Object.keys(flags).some((name) => !allowed.includes(name)) ||
+    (positional && contract.positional === undefined)
+  ) {
+    throw usage(`session ${action} accepts only ${allowed.join(", ")}`);
+  }
+
+  for (const name of ["platform", "model", "mode"]) {
+    if (flags[name]?.trim() === "") {
+      throw usage(`--${name} requires a nonempty value`);
+    }
+  }
+
+  for (const [name, rule] of Object.entries(SESSION_FLAG_RULES)) {
+    const value = flags[name];
+
+    if (value !== undefined) {
+      rule(value, flags);
+    }
+  }
+
+  return { action, flags };
 };
 
 const escapePipes = (text: string) => text.replaceAll("|", String.raw`\|`);
@@ -162,12 +561,6 @@ const formatFields = (
   required: readonly string[],
   optional: readonly string[]
 ) => [...required, ...optional.map((field) => `${field}?`)].join(", ");
-
-/** The phases an agent appends with `ledger append`; every other phase is tool-only, so the call table omits it while `help writer`, `help integrate` and `help increment` list all. */
-const AGENT_APPENDED_PHASES = new Map([
-  ["integrate", ["verification", "verification-recheck"]],
-  ["increment", ["launched", "completed", "blocked"]],
-]);
 
 /** Renders the bounded `### call table` help section from canonical action, record, and session contracts. */
 export const renderCallTable = () => {
@@ -182,10 +575,9 @@ export const renderCallTable = () => {
 
   for (const schema of recordSchemas()) {
     if (schema.phased) {
-      const appended = AGENT_APPENDED_PHASES.get(schema.kind);
-
+      // Only the phases an agent appends with `ledger append`; `help writer`, `help integrate` and `help increment` list all.
       for (const phase of schema.phases.filter(
-        ({ phase: name }) => appended?.includes(name) === true
+        ({ author }) => author === "agent"
       )) {
         rows.push(
           `| record | ${schema.kind} (${phase.phase}) | ${formatFields(phase.required, phase.optional)} |`

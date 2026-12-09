@@ -6,7 +6,6 @@ import path from "node:path";
 
 /** Absolute path of the shipped repository root. */
 export const OVERLAY_ROOT = path.resolve(import.meta.dirname, "..", "..");
-export const REPO_ROOT = OVERLAY_ROOT;
 
 /** One overlay file: `path` is relative to the repository root with forward slashes. */
 export interface FileEntry {

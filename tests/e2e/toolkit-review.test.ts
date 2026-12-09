@@ -6,32 +6,30 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { admission } from "../../skills/dispatch/scripts/toolkit/findings.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
-import { CLEAN } from "../helpers/e2e.ts";
-import { dropProposedFix, treeSnapshot } from "../helpers/review-fixture.ts";
-import type { Guard } from "./helpers/json.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isNumber,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
+  numeric,
+  optional,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../helpers/guards.ts";
+import type { Check } from "../helpers/guards.ts";
+import { dropProposedFix, treeSnapshot } from "../helpers/review-fixture.ts";
+import { CLEAN } from "./helpers/e2e.ts";
 import {
   planSource,
   setupTestSkill,
@@ -64,109 +62,107 @@ const MUST_FINDING = {
   ],
 };
 
-const RepoChangeEntryGuard = objectWith({
-  cwd: isString,
-  paths: arrayOf(isString),
+const RepoChangeEntryGuard = withFields({
+  cwd: text,
+  paths: listOf(text),
 });
 
-const PendingSlotGuard = objectWith({ slot: isString, replyPath: isString });
+const PendingSlotGuard = withFields({ slot: text, replyPath: text });
 
-const SlotRosterGuard = objectWith({
-  slot: isString,
-  reserve: maybe(isBoolean),
+const SlotRosterGuard = withFields({
+  slot: text,
+  reserve: optional(flag),
 });
 
-const RoundFileGuard = objectWith({
-  scope: isString,
-  roster: arrayOf(SlotRosterGuard),
-  target: objectWith({ base: isString, head: isString }),
-  coverage: maybe(isString),
-  coverageUse: maybe(isString),
-  generation: maybe(isNumber),
-  pins: maybe(nullable(isString)),
-  level: maybe(isString),
+const RoundFileGuard = withFields({
+  scope: text,
+  roster: listOf(SlotRosterGuard),
+  target: withFields({ base: text, head: text }),
+  coverage: optional(text),
+  coverageUse: optional(text),
+  generation: optional(numeric),
+  pins: optional(nullable(text)),
+  level: optional(text),
 });
 
-const FindingGuard = objectWith({
-  id: isString,
-  defect: isString,
-  category: maybe(isString),
-  locus: maybe(isString),
-  severity: maybe(isString),
-  impact: maybe(isString),
-  trigger: maybe(isString),
-  unresolved: maybe(objectWith({ of: isString })),
-  recurrence: maybe(objectWith({ of: isString })),
+const FindingGuard = withFields({
+  id: text,
+  defect: text,
+  category: optional(text),
+  locus: optional(text),
+  severity: optional(text),
+  impact: optional(text),
+  trigger: optional(text),
+  unresolved: optional(withFields({ of: text })),
+  recurrence: optional(withFields({ of: text })),
 });
 
-const FailedSlotGuard = objectWith({ slot: isString, cls: maybe(isString) });
+const FailedSlotGuard = withFields({ slot: text, cls: optional(text) });
 
-const RoundCauseGuard = objectWith({
-  primary: isString,
-  counts: objectWith({
-    fixInduced: isNumber,
-    recurring: isNumber,
-    unknownOrigin: isNumber,
-    new: isNumber,
-    failed: isNumber,
+const RoundCauseGuard = withFields({
+  primary: text,
+  counts: withFields({
+    fixInduced: numeric,
+    recurring: numeric,
+    unknownOrigin: numeric,
+    new: numeric,
+    failed: numeric,
   }),
 });
 
-const FindingsFileGuard = objectWith({
-  review: maybe(isString),
-  cause: maybe(RoundCauseGuard),
-  stepBack: maybe(objectWith({ units: arrayOf(isString) })),
-  asOfSeq: maybe(isNumber),
-  findings: arrayOf(FindingGuard),
-  failed: arrayOf(FailedSlotGuard),
-  escalations: maybe(arrayOf(objectWith({ key: isString }))),
-  confirmations: maybe(arrayOf(objectWith({ sourceSlot: isString }))),
-  units: maybe(
-    arrayOf(objectWith({ unit: isString, findings: arrayOf(isString) }))
-  ),
+const FindingsFileGuard = withFields({
+  review: optional(text),
+  cause: optional(RoundCauseGuard),
+  stepBack: optional(withFields({ units: listOf(text) })),
+  asOfSeq: optional(numeric),
+  findings: listOf(FindingGuard),
+  failed: listOf(FailedSlotGuard),
+  escalations: optional(listOf(withFields({ key: text }))),
+  confirmations: optional(listOf(withFields({ sourceSlot: text }))),
+  units: optional(listOf(withFields({ unit: text, findings: listOf(text) }))),
 });
 
-const CheckoutReportGuard = objectWith({
-  asOfSeq: maybe(isNumber),
-  repositoryChanges: maybe(arrayOf(RepoChangeEntryGuard)),
+const CheckoutReportGuard = withFields({
+  asOfSeq: optional(numeric),
+  repositoryChanges: optional(listOf(RepoChangeEntryGuard)),
 });
 
-const AttemptGuard = objectWith({
-  slot: isString,
-  seq: isNumber,
-  wholeTarget: isBoolean,
+const AttemptGuard = withFields({
+  slot: text,
+  seq: numeric,
+  wholeTarget: flag,
 });
 
-const CreatedGuard = objectWith({ path: isString });
+const CreatedGuard = withFields({ path: text });
 
-const PendingSlotDetailGuard = objectWith({
-  slot: isString,
-  replyPath: isString,
-  promptPath: maybe(isString),
-  attempt: maybe(isString),
+const PendingSlotDetailGuard = withFields({
+  slot: text,
+  replyPath: text,
+  promptPath: optional(text),
+  attempt: optional(text),
 });
 
-const PendingRunGuard = objectWith({
-  cliWave: maybe(isString),
-  review: maybe(isString),
-  pending: arrayOf(PendingSlotDetailGuard),
+const PendingRunGuard = withFields({
+  cliWave: optional(text),
+  review: optional(text),
+  pending: listOf(PendingSlotDetailGuard),
 });
 
-const RepositoryCheckGuard = objectWith({
-  state: isString,
-  reason: maybe(isString),
+const RepositoryCheckGuard = withFields({
+  state: text,
+  reason: optional(text),
 });
 
-const ReviewResultGuard = objectWith({
-  path: maybe(isString),
-  review: maybe(isString),
-  round: maybe(isNumber),
-  repositoryChanges: maybe(arrayOf(RepoChangeEntryGuard)),
-  repositoryCheck: maybe(RepositoryCheckGuard),
+const ReviewResultGuard = withFields({
+  path: optional(text),
+  review: optional(text),
+  round: optional(numeric),
+  repositoryChanges: optional(listOf(RepoChangeEntryGuard)),
+  repositoryCheck: optional(RepositoryCheckGuard),
 });
 
-const StatusShowGuard = objectWith({
-  openRepositoryChanges: maybe(arrayOf(isRecord)),
+const StatusShowGuard = withFields({
+  openRepositoryChanges: optional(listOf(isRecord)),
 });
 
 const createdPath = (result: { value: JsonValue }) =>
@@ -181,7 +177,7 @@ const reviewResult = (result: { value: JsonValue }) =>
 const statusChanges = (result: { value: JsonValue }) =>
   narrow(result.value, StatusShowGuard).openRepositoryChanges;
 
-const readJson = <T>(filePath: string, guard: Guard<T>) => {
+const readJson = <T>(filePath: string, guard: Check<T>) => {
   const parsed = parseJson(fs.readFileSync(filePath, "utf-8"));
 
   return narrow(parsed, guard);
@@ -196,13 +192,13 @@ const saveJson = (file: string, value: JsonValue) => {
 };
 
 const repositoryPaths = (value: JsonValue) =>
-  narrow(value, arrayOf(RepoChangeEntryGuard)).flatMap((entry) => entry.paths);
+  narrow(value, listOf(RepoChangeEntryGuard)).flatMap((entry) => entry.paths);
 
 const openChanges = (value: JsonValue) =>
-  narrow(value, arrayOf(isRecord)).map((row) => {
-    const review = text(defined(row["review"], "review"));
+  narrow(value, listOf(isRecord)).map((row) => {
+    const review = narrow(defined(row["review"], "review"), text);
 
-    const round = narrow(defined(row["round"], "round"), isNumber);
+    const round = narrow(defined(row["round"], "round"), numeric);
 
     const check = row["repositoryCheck"];
 
@@ -280,7 +276,6 @@ const coverageRepo = async (rounds: number) => {
       outcome: {
         status: "ok",
         text: JSON.stringify(replies.get(platform) ?? CLEAN),
-        resume: null,
         sessionId: null,
       },
       invocations: [],
@@ -315,7 +310,7 @@ const coverageRepo = async (rounds: number) => {
     readJson(path.join(dir(n), "findings.json"), FindingsFileGuard);
 
   const attempts = (n: number) =>
-    readJson(path.join(dir(n), "gen-1/attempts.json"), arrayOf(AttemptGuard));
+    readJson(path.join(dir(n), "gen-1/attempts.json"), listOf(AttemptGuard));
 
   const targets = (n: number) =>
     round(n)
@@ -324,7 +319,7 @@ const coverageRepo = async (rounds: number) => {
       .toSorted();
 
   const accept = async (id: string) =>
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -379,7 +374,6 @@ test("native-first round runs native beside the cli wave", async () => {
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -450,7 +444,6 @@ const nativeBesideCli = async () => {
       outcome: {
         status: "ok",
         text: JSON.stringify(CLEAN),
-        resume: null,
         sessionId: null,
       },
       invocations: [],
@@ -605,10 +598,10 @@ test("a completed review round carries findingsCount, stepBackDue and the ruling
 
     const value = narrow(
       done.value ?? null,
-      objectWith({
-        findingsCount: isNumber,
-        stepBackDue: isBoolean,
-        rulingsFile: isString,
+      withFields({
+        findingsCount: numeric,
+        stepBackDue: flag,
+        rulingsFile: text,
       })
     );
 
@@ -686,14 +679,14 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
     const saved = narrow(
       parseJson(
         fs.readFileSync(
-          text(defined(reviewResult(finding).path, "path")),
+          narrow(defined(reviewResult(finding).path, "path"), text),
           "utf-8"
         )
       ),
-      objectWith({ review: isString })
+      withFields({ review: text })
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -713,11 +706,12 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
     assert.equal(second.output.reason, "native-pending");
 
     const oldPrompt = fs.readFileSync(
-      text(
+      narrow(
         defined(
           defined(pendingRun(second).pending[0], "pending").promptPath,
           "prompt"
-        )
+        ),
+        text
       ),
       "utf-8"
     );
@@ -748,11 +742,12 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
     assert.equal(moved.output.reason, "native-pending");
 
     const freshPrompt = fs.readFileSync(
-      text(
+      narrow(
         defined(
           defined(pendingRun(moved).pending[0], "pending").promptPath,
           "prompt"
-        )
+        ),
+        text
       ),
       "utf-8"
     );
@@ -766,7 +761,9 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
     assert.equal(
       fs.existsSync(
         path.join(
-          path.dirname(text(defined(reviewResult(finding).path, "path"))),
+          path.dirname(
+            narrow(defined(reviewResult(finding).path, "path"), text)
+          ),
           "../round-2/findings.json"
         )
       ),
@@ -794,13 +791,13 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
       narrow(
         parseJson(
           fs.readFileSync(
-            text(defined(reviewResult(confirmed).path, "path")),
+            narrow(defined(reviewResult(confirmed).path, "path"), text),
             "utf-8"
           )
         ),
-        objectWith({
-          confirmations: arrayOf(
-            objectWith({ responder: objectWith({ native: isBoolean }) })
+        withFields({
+          confirmations: listOf(
+            withFields({ responder: withFields({ native: flag }) })
           ),
         })
       ).confirmations[0]?.responder.native,
@@ -869,7 +866,6 @@ test("unchanged target with a pending MUST rejection runs a confirmation-only ro
           outcome: {
             status: "ok",
             text: response,
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -920,7 +916,7 @@ test("unchanged target with a pending MUST rejection runs a confirmation-only ro
 
     assert.equal(first.exit, 0, JSON.stringify(first));
 
-    const review = text(defined(reviewResult(first).review, "review"));
+    const review = narrow(defined(reviewResult(first).review, "review"), text);
 
     const dir = path.join(f.session, ".state/reviews", review);
 
@@ -936,7 +932,7 @@ test("unchanged target with a pending MUST rejection runs a confirmation-only ro
       ["claude[0]", "agy[0]"]
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -1096,11 +1092,11 @@ test("toolkit worktree review excludes unignored session state and preserves com
       narrow(
         parseJson(
           fs.readFileSync(
-            text(defined(reviewResult(clean).path, "path")),
+            narrow(defined(reviewResult(clean).path, "path"), text),
             "utf-8"
           )
         ),
-        objectWith({ findings: arrayOf(isString) })
+        withFields({ findings: listOf(text) })
       ).findings,
       []
     );
@@ -1288,7 +1284,6 @@ test("toolkit code review reports missing evidence without admission gates and t
         outcome: {
           status: "ok",
           text: JSON.stringify({ status: "CLEAN", findings: [] }),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1335,16 +1330,17 @@ test("toolkit code review reports missing evidence without admission gates and t
 
       assert.equal(submitted.exit, 0);
 
-      return text(
+      return narrow(
         defined(
           defined(
             foldLedger(f.session).records.findLast(
-              (row) => row.kind === "writer" && row.data["phase"] === "finished"
+              (row) => row.kind === "writer" && row.data.phase === "finished"
             ),
             "writer"
           ).data["candidate"],
           "candidate"
-        )
+        ),
+        text
       );
     };
 
@@ -1360,7 +1356,7 @@ test("toolkit code review reports missing evidence without admission gates and t
       assert.equal(result.exit, 0, JSON.stringify(result.output));
 
       return readJson(
-        text(defined(reviewResult(result).path, "path")),
+        narrow(defined(reviewResult(result).path, "path"), text),
         FindingsFileGuard
       );
     };
@@ -1581,14 +1577,14 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
           assert.equal(result.exit, 0, JSON.stringify(result.output));
 
           return readJson(
-            text(defined(reviewResult(result).path, "path")),
+            narrow(defined(reviewResult(result).path, "path"), text),
             FindingsFileGuard
           );
         };
 
         const first = await review();
 
-        await appendRecord(
+        await appendRecords(
           f.session,
           {
             kind: "ruling",
@@ -1711,7 +1707,6 @@ test("rejected missing-red ruling settles later rounds after the target moves", 
         outcome: {
           status: "ok",
           text: JSON.stringify({ status: "CLEAN", findings: [] }),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1741,7 +1736,7 @@ test("rejected missing-red ruling settles later rounds after the target moves", 
       assert.equal(result.exit, 0, JSON.stringify(result.output));
 
       return readJson(
-        text(defined(reviewResult(result).path, "path")),
+        narrow(defined(reviewResult(result).path, "path"), text),
         FindingsFileGuard
       );
     };
@@ -1759,7 +1754,7 @@ test("rejected missing-red ruling settles later rounds after the target moves", 
       "gap"
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -1834,7 +1829,6 @@ test("wrapper RED exit suppresses missing-red without a report section", async (
         outcome: {
           status: "ok",
           text: JSON.stringify({ status: "CLEAN", findings: [] }),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1860,13 +1854,13 @@ test("wrapper RED exit suppresses missing-red without a report section", async (
       defined(
         defined(
           foldLedger(f.session).records.findLast(
-            (row) => row.kind === "writer" && row.data["phase"] === "finished"
+            (row) => row.kind === "writer" && row.data.phase === "finished"
           ),
           "launch"
         ).data["launch"],
         "launch"
       ),
-      isNumber
+      numeric
     );
 
     const redDir = path.join(f.session, ".state", "briefs", `T1-${launch}.red`);
@@ -1887,7 +1881,7 @@ test("wrapper RED exit suppresses missing-red without a report section", async (
     );
 
     const findings = readJson(
-      text(defined(reviewResult(result).path, "path")),
+      narrow(defined(reviewResult(result).path, "path"), text),
       FindingsFileGuard
     );
 
@@ -1929,7 +1923,6 @@ test("toolkit code review refuses an empty worktree diff before launching voices
         outcome: {
           status: "ok",
           text: JSON.stringify({ status: "CLEAN", findings: [] }),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -2245,7 +2238,7 @@ test("coverage round past the cap counts an all-failed open-only round as used a
     assert.equal(fs.existsSync(path.join(t.dir(3), "round.json")), false);
     t.failing.clear();
 
-    await appendRecord(
+    await appendRecords(
       t.f.session,
       {
         kind: "escalation",
@@ -2391,7 +2384,6 @@ test("repository changes list a tracked edit and rename made during a native rou
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -2464,9 +2456,12 @@ test("repository changes list a tracked edit and rename made during a native rou
 
     const persisted = narrow(
       parseJson(
-        fs.readFileSync(text(defined(reviewResult(done).path, "path")), "utf-8")
+        fs.readFileSync(
+          narrow(defined(reviewResult(done).path, "path"), text),
+          "utf-8"
+        )
       ),
-      objectWith({ repositoryChanges: arrayOf(RepoChangeEntryGuard) })
+      withFields({ repositoryChanges: listOf(RepoChangeEntryGuard) })
     );
 
     assert.deepEqual(
@@ -2480,7 +2475,8 @@ test("repository changes list a tracked edit and rename made during a native rou
     assert.ok(
       openChanges(defined(statusChanges(status), "changes")).some(
         (entry) =>
-          entry.review === text(defined(reviewResult(done).review, "review"))
+          entry.review ===
+          narrow(defined(reviewResult(done).review, "review"), text)
       )
     );
   } finally {
@@ -2507,7 +2503,6 @@ test("repository changes skip ignored and session files while listing untracked 
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -2620,7 +2615,6 @@ test("repository changes report an unavailable check and keep replies when the t
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -2684,9 +2678,12 @@ test("repository changes report an unavailable check and keep replies when the t
 
     const persisted = narrow(
       parseJson(
-        fs.readFileSync(text(defined(reviewResult(done).path, "path")), "utf-8")
+        fs.readFileSync(
+          narrow(defined(reviewResult(done).path, "path"), text),
+          "utf-8"
+        )
       ),
-      objectWith({ repositoryCheck: RepositoryCheckGuard })
+      withFields({ repositoryCheck: RepositoryCheckGuard })
     );
 
     assert.equal(persisted.repositoryCheck.state, "unavailable");
@@ -2715,7 +2712,6 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -2793,7 +2789,6 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -2913,7 +2908,6 @@ test("repository changes list a mode change and an assume-unchanged edit", async
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -3031,7 +3025,6 @@ test("repository changes close with a keep note and admit one rerun round at the
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -3089,7 +3082,7 @@ test("repository changes close with a keep note and admit one rerun round at the
       JSON.stringify(done.value)
     );
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const checkout = narrow(
       parseJson(
@@ -3114,7 +3107,7 @@ test("repository changes close with a keep note and admit one rerun round at the
       )
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -3160,7 +3153,7 @@ test("repository changes close with a keep note and admit one rerun round at the
     assert.equal(rerunDone.exit, 0, JSON.stringify(rerunDone.output));
     assert.equal(reviewResult(rerunDone).round, 2);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -3203,7 +3196,6 @@ test("repository changes detect a second edit of an already dirty path", async (
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -3293,7 +3285,6 @@ test("repository changes list task worktree and nested integration changes from 
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -3305,7 +3296,7 @@ test("repository changes list task worktree and nested integration changes from 
 
       const made = await f.run(["worktree", "create", "T1"]);
 
-      assert.equal(made.exit, 0);
+      assert.equal(made.exit, 0, JSON.stringify(made));
       fs.writeFileSync(
         path.resolve(f.session, createdPath(made), "src/file.ts"),
         "candidate\n"
@@ -3354,7 +3345,7 @@ test("repository changes list task worktree and nested integration changes from 
 
       const entry = narrow(
         defined(reviewResult(done).repositoryChanges, "changes"),
-        arrayOf(RepoChangeEntryGuard)
+        listOf(RepoChangeEntryGuard)
       ).find((row) => path.resolve(row.cwd) === path.resolve(f.integration));
 
       const resolved = defined(entry, "entry");
@@ -3387,7 +3378,6 @@ test("repository changes list task worktree and nested integration changes from 
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -3444,7 +3434,7 @@ test("repository changes list task worktree and nested integration changes from 
 
       const entry = narrow(
         defined(reviewResult(done).repositoryChanges, "changes"),
-        arrayOf(RepoChangeEntryGuard)
+        listOf(RepoChangeEntryGuard)
       ).find((row) => path.resolve(row.cwd) === worktree);
 
       const resolved = defined(entry, "entry");
@@ -3483,7 +3473,6 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -3529,7 +3518,7 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
 
     for (const slot of narrow(
       pendingRun(waved).pending,
-      arrayOf(PendingSlotGuard)
+      listOf(PendingSlotGuard)
     )) {
       if (slot.slot.startsWith("claude")) {
         fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
@@ -3544,7 +3533,7 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
       JSON.stringify(done.value)
     );
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const checkout = readJson(
       path.join(
@@ -3556,7 +3545,7 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -3592,7 +3581,7 @@ test("repository changes rerun a mixed round at whole-target scope and settle la
 
     for (const slot of narrow(
       pendingRun(waved2).pending,
-      arrayOf(PendingSlotGuard)
+      listOf(PendingSlotGuard)
     )) {
       if (slot.slot.startsWith("claude")) {
         fs.writeFileSync(slot.replyPath, JSON.stringify(CLEAN));
@@ -3831,7 +3820,6 @@ test("repository changes report unavailable when baseline capture fails and keep
             outcome: {
               status: "ok",
               text: JSON.stringify(CLEAN),
-              resume: null,
               sessionId: null,
             },
             invocations: [],
@@ -3878,7 +3866,10 @@ test("repository changes report unavailable when baseline capture fails and keep
 
         assert.equal(waved.output.reason, "native-pending");
 
-        const review = text(defined(reviewResult(waved).review, "review"));
+        const review = narrow(
+          defined(reviewResult(waved).review, "review"),
+          text
+        );
 
         if (mode === "corrupt-baseline") {
           fs.writeFileSync(
@@ -3942,7 +3933,6 @@ test("repository changes return target-moved when the review target itself chang
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -4017,7 +4007,6 @@ test("repository changes list a moved HEAD diff in a plan review including both 
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -4094,7 +4083,6 @@ test("repository changes stay open after an interruption between findings and th
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -4156,7 +4144,8 @@ test("repository changes stay open after an interruption between findings and th
     assert.ok(
       openChanges(defined(statusChanges(status), "changes")).some(
         (entry) =>
-          entry.review === text(defined(reviewResult(done).review, "review"))
+          entry.review ===
+          narrow(defined(reviewResult(done).review, "review"), text)
       ),
       "interrupted change stays open"
     );
@@ -4167,7 +4156,7 @@ test("repository changes stay open after an interruption between findings and th
           path.join(
             f.session,
             ".state/reviews",
-            text(defined(reviewResult(done).review, "review")),
+            narrow(defined(reviewResult(done).review, "review"), text),
             "round-1/gen-1/checkout-report.json"
           ),
           "utf-8"
@@ -4176,12 +4165,12 @@ test("repository changes stay open after an interruption between findings and th
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
         by: "orchestrator",
-        key: `repository-changes:${text(defined(reviewResult(done).review, "review"))}:1:${defined(checkout.asOfSeq, "asOfSeq")}`,
+        key: `repository-changes:${narrow(defined(reviewResult(done).review, "review"), text)}:1:${defined(checkout.asOfSeq, "asOfSeq")}`,
         data: { text: "explained" },
       },
       f.deps
@@ -4192,7 +4181,8 @@ test("repository changes stay open after an interruption between findings and th
     assert.ok(
       !openChanges(statusChanges(closed) ?? []).some(
         (entry) =>
-          entry.review === text(defined(reviewResult(done).review, "review"))
+          entry.review ===
+          narrow(defined(reviewResult(done).review, "review"), text)
       ),
       JSON.stringify(closed.value)
     );
@@ -4220,7 +4210,6 @@ test("repository changes stay open after an interrupted failed check until a clo
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -4309,7 +4298,6 @@ test("repository changes keep rerunPending through an interrupted rerun round", 
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -4364,7 +4352,7 @@ test("repository changes keep rerunPending through an interrupted rerun round", 
 
     assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const checkout = narrow(
       parseJson(
@@ -4381,7 +4369,7 @@ test("repository changes keep rerunPending through an interrupted rerun round", 
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -4469,7 +4457,6 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -4522,10 +4509,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
 
       assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-      return narrow(
-        done.value,
-        objectWith({ review: isString, round: isNumber })
-      );
+      return narrow(done.value, withFields({ review: text, round: numeric }));
     };
 
     const first = await completeRound("ceiling edit one\n");
@@ -4545,7 +4529,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -4576,7 +4560,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -4592,7 +4576,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
 
     assert.equal(third.round, 3);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "ruling",
@@ -4623,7 +4607,7 @@ test("repository changes refuse a rerun at the ceiling but keep the report open"
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -4788,7 +4772,6 @@ test("repository changes report unavailable for a dirty submodule re-edit with i
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -4875,7 +4858,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
           (...args: Parameters<typeof orig>) => {
             const [targetPath] = args;
 
-            if (isString(targetPath) && path.resolve(targetPath) === target) {
+            if (text(targetPath) && path.resolve(targetPath) === target) {
               denied();
             }
 
@@ -4901,7 +4884,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
           (...args: Parameters<typeof orig>) => {
             const [targetPath] = args;
 
-            if (isString(targetPath) && path.resolve(targetPath) === target) {
+            if (text(targetPath) && path.resolve(targetPath) === target) {
               denied();
             }
 
@@ -4917,7 +4900,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
           (...args: Parameters<typeof origOpen>) => {
             const [targetPath] = args;
 
-            if (isString(targetPath) && path.resolve(targetPath) === target) {
+            if (text(targetPath) && path.resolve(targetPath) === target) {
               denied();
             }
 
@@ -4944,7 +4927,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
           (...args: Parameters<typeof origLstat>) => {
             const [targetPath] = args;
 
-            if (isString(targetPath) && path.resolve(targetPath) === target) {
+            if (text(targetPath) && path.resolve(targetPath) === target) {
               return {
                 isSymbolicLink: () => true,
                 isDirectory: () => false,
@@ -4966,7 +4949,7 @@ test("repository changes report unavailable when checkout reads fail", async (t)
           (...args: Parameters<typeof origLink>) => {
             const [targetPath] = args;
 
-            if (isString(targetPath) && path.resolve(targetPath) === target) {
+            if (text(targetPath) && path.resolve(targetPath) === target) {
               denied();
             }
 
@@ -5003,7 +4986,6 @@ test("repository changes report unavailable when checkout reads fail", async (t)
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -5100,7 +5082,6 @@ test("repository changes carry the baseline across a superseded round", async ()
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -5141,7 +5122,10 @@ test("repository changes carry the baseline across a superseded round", async ()
     // A native-first-only roster has no CLI work: one wait, one consume call.
     assert.equal(pendingRun(launched).cliWave, "done");
 
-    const review = text(defined(reviewResult(launched).review, "review"));
+    const review = narrow(
+      defined(reviewResult(launched).review, "review"),
+      text
+    );
 
     fs.writeFileSync(
       path.join(f.root, "src/file.ts"),
@@ -5220,7 +5204,6 @@ test("repository changes carry the baseline across a superseded round", async ()
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -5259,7 +5242,10 @@ test("repository changes carry the baseline across a superseded round", async ()
 
     assert.equal(launched.output.reason, "native-pending");
 
-    const review = text(defined(reviewResult(launched).review, "review"));
+    const review = narrow(
+      defined(reviewResult(launched).review, "review"),
+      text
+    );
 
     fs.rmSync(
       path.join(
@@ -5294,7 +5280,7 @@ test("repository changes carry the baseline across a superseded round", async ()
           "utf-8"
         )
       ),
-      objectWith({ state: isString, reason: maybe(isString) })
+      withFields({ state: text, reason: optional(text) })
     );
 
     assert.equal(
@@ -5346,7 +5332,6 @@ test("reused round number keeps a later report open and admits a whole-target re
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -5402,7 +5387,7 @@ test("reused round number keeps a later report open and admits a whole-target re
       JSON.stringify(done.value)
     );
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const roundDir = path.join(f.session, ".state/reviews", review, "round-1");
 
@@ -5413,7 +5398,7 @@ test("reused round number keeps a later report open and admits a whole-target re
 
     const firstSeq = defined(firstCheckout.asOfSeq, "asOfSeq");
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -5456,7 +5441,7 @@ test("reused round number keeps a later report open and admits a whole-target re
       })
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -5529,7 +5514,6 @@ test("reused round number keeps a later report open and admits a whole-target re
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -5585,7 +5569,7 @@ test("reused round number keeps a later report open and admits a whole-target re
       JSON.stringify(done.value)
     );
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const roundDir = path.join(g.session, ".state/reviews", review, "round-1");
 
@@ -5596,7 +5580,7 @@ test("reused round number keeps a later report open and admits a whole-target re
 
     const firstSeq = defined(firstCheckout.asOfSeq, "asOfSeq");
 
-    await appendRecord(
+    await appendRecords(
       g.session,
       {
         kind: "note",
@@ -5638,7 +5622,7 @@ test("reused round number keeps a later report open and admits a whole-target re
       `an equal-seq later report stays open: ${JSON.stringify(statusChanges(status))}`
     );
 
-    await appendRecord(
+    await appendRecords(
       g.session,
       {
         kind: "note",
@@ -5733,7 +5717,7 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
 
     assert.equal(waved.output.reason, "native-pending");
 
-    const review = text(defined(reviewResult(waved).review, "review"));
+    const review = narrow(defined(reviewResult(waved).review, "review"), text);
 
     fs.writeFileSync(
       path.join(f.root, "src/file.ts"),
@@ -5797,7 +5781,6 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -5821,7 +5804,7 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
       `the failed report stays open after a clean success: ${JSON.stringify(statusChanges(status))}`
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -5902,7 +5885,7 @@ test("quoted rerun for an all-failed report starts a fresh whole-target round", 
 
     assert.equal(waved.output.reason, "native-pending");
 
-    const review = text(defined(reviewResult(waved).review, "review"));
+    const review = narrow(defined(reviewResult(waved).review, "review"), text);
 
     fs.writeFileSync(
       path.join(f.root, "src/file.ts"),
@@ -5927,7 +5910,7 @@ test("quoted rerun for an all-failed report starts a fresh whole-target round", 
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -5983,7 +5966,6 @@ test("quoted rerun for an all-failed report starts a fresh whole-target round", 
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -6034,7 +6016,6 @@ test("one per-report note closes a report from normal finalization", async () =>
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -6090,7 +6071,7 @@ test("one per-report note closes a report from normal finalization", async () =>
       JSON.stringify(done.value)
     );
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const roundDir = path.join(f.session, ".state/reviews", review, "round-1");
 
@@ -6101,9 +6082,12 @@ test("one per-report note closes a report from normal finalization", async () =>
 
     const finalized = narrow(
       parseJson(
-        fs.readFileSync(text(defined(reviewResult(done).path, "path")), "utf-8")
+        fs.readFileSync(
+          narrow(defined(reviewResult(done).path, "path"), text),
+          "utf-8"
+        )
       ),
-      objectWith({ asOfSeq: maybe(isNumber) })
+      withFields({ asOfSeq: optional(numeric) })
     );
 
     assert.equal(
@@ -6121,7 +6105,7 @@ test("one per-report note closes a report from normal finalization", async () =>
       `the finalized report starts open: ${JSON.stringify(statusChanges(status))}`
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6164,7 +6148,6 @@ test("a suffixed rerun decision admits the next round above the cap", async () =
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -6220,7 +6203,7 @@ test("a suffixed rerun decision admits the next round above the cap", async () =
       JSON.stringify(done.value)
     );
 
-    const review = text(defined(reviewResult(done).review, "review"));
+    const review = narrow(defined(reviewResult(done).review, "review"), text);
 
     const checkout = readJson(
       path.join(
@@ -6232,7 +6215,7 @@ test("a suffixed rerun decision admits the next round above the cap", async () =
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6325,7 +6308,7 @@ test("a suffixed rerun decision restarts an all-failed round at whole-target sco
 
     assert.equal(waved.output.reason, "native-pending");
 
-    const review = text(defined(reviewResult(waved).review, "review"));
+    const review = narrow(defined(reviewResult(waved).review, "review"), text);
 
     fs.writeFileSync(
       path.join(f.root, "src/file.ts"),
@@ -6350,7 +6333,7 @@ test("a suffixed rerun decision restarts an all-failed round at whole-target sco
       CheckoutReportGuard
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6410,7 +6393,6 @@ test("repository changes list a changed root path named __proto__", async () => 
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -6497,7 +6479,6 @@ test("repository changes hash a multi-chunk file without a full-file read", asyn
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -6601,7 +6582,7 @@ test("checkout reports gate sequences on content and order generations numerical
       })
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6612,7 +6593,7 @@ test("checkout reports gate sequences on content and order generations numerical
       f.deps
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6710,7 +6691,7 @@ test("two separately closed reports in one reused round stay closed", async () =
 
     assert.equal(firstOpen.reportSeq, seqA);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6743,7 +6724,7 @@ test("two separately closed reports in one reused round stay closed", async () =
       ["b-path"]
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",
@@ -6990,7 +6971,6 @@ test("quoted and stale rerun notes bind only the open report", async () => {
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -7042,7 +7022,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
 
       assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-      const review = text(defined(reviewResult(done).review, "review"));
+      const review = narrow(defined(reviewResult(done).review, "review"), text);
 
       const roundDir = path.join(
         f.session,
@@ -7076,7 +7056,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
         })
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7087,7 +7067,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
         f.deps
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7158,7 +7138,6 @@ test("quoted and stale rerun notes bind only the open report", async () => {
           outcome: {
             status: "ok",
             text: JSON.stringify(CLEAN),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -7210,7 +7189,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
 
       assert.equal(done.exit, 0, JSON.stringify(done.output));
 
-      const review = text(defined(reviewResult(done).review, "review"));
+      const review = narrow(defined(reviewResult(done).review, "review"), text);
 
       const roundDir = path.join(
         f.session,
@@ -7243,7 +7222,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
         })
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7254,7 +7233,7 @@ test("quoted and stale rerun notes bind only the open report", async () => {
         f.deps
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7345,7 +7324,6 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -7387,7 +7365,7 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
     const reservePending = defined(
       narrow(
         pendingRun(launched).pending,
-        arrayOf(objectWith({ slot: isString, attempt: isString }))
+        listOf(withFields({ slot: text, attempt: text }))
       ).find((slot) => slot.slot === "codex[0]"),
       "reserve"
     );
@@ -7421,7 +7399,7 @@ test("a host change past a pending reserve finalizes with a reply a fallback and
     );
 
     const finalized = readJson(
-      text(defined(reviewResult(resumed).path, "path")),
+      narrow(defined(reviewResult(resumed).path, "path"), text),
       FindingsFileGuard
     );
 
@@ -7482,7 +7460,6 @@ test("an interrupted cli voice resumes with its saved reserve after a host chang
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -7523,7 +7500,7 @@ test("an interrupted cli voice resumes with its saved reserve after a host chang
     assert.ok(
       narrow(
         pendingRun(launched).pending,
-        arrayOf(objectWith({ slot: isString }))
+        listOf(withFields({ slot: text }))
       ).some((slot) => slot.slot === "codex[0]"),
       `codex holds the host reserve: ${JSON.stringify(pendingRun(launched).pending)}`
     );
@@ -7552,7 +7529,7 @@ test("an interrupted cli voice resumes with its saved reserve after a host chang
     );
 
     const finalized = readJson(
-      text(defined(reviewResult(resumed).path, "path")),
+      narrow(defined(reviewResult(resumed).path, "path"), text),
       FindingsFileGuard
     );
 
@@ -7604,7 +7581,6 @@ test("a partial cli-only round resumed on a new host keeps every voice", async (
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -7675,7 +7651,7 @@ test("a partial cli-only round resumed on a new host keeps every voice", async (
     );
 
     const finalized = readJson(
-      text(defined(reviewResult(resumed).path, "path")),
+      narrow(defined(reviewResult(resumed).path, "path"), text),
       FindingsFileGuard
     );
 
@@ -7750,7 +7726,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
 
       // The user records a rerun decision for the earlier report while the
       // later one is still open.
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7798,7 +7774,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
       // Closing the sibling report leaves the remaining report open, but round
       // 2 already finalized past the executable rerun window: the entry carries
       // no rerun binding and closes with a repository-changes note.
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7827,7 +7803,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
         `a finalized round 2 leaves no rerun binding: ${JSON.stringify(open)}`
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7906,7 +7882,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
       assert.ok(seqB > seqA, "the two reports carry distinct identities");
 
       // The rerun for the later report finalizes round 2 at whole-target scope.
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7970,7 +7946,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
 
       // A rerun decision recorded after round 2 finalized cannot execute, so it
       // adds no binding; only a repository-changes note closes the report.
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -7995,7 +7971,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
         `a late rerun note offers only the changes-note close: ${JSON.stringify(reopened)}`
       );
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -8073,7 +8049,7 @@ test("sibling reports stay open with correct rerun bindings", async () => {
       );
       assert.ok(seqB > seqA, "the two reports carry distinct identities");
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -8209,19 +8185,19 @@ test("an all-failed round surfaces a checkout write failure instead of a quiet r
 
     // A persistence failure must stay explicit: the thrown review-failed names
     // the unwritten report instead of implying durable repository evidence.
-    const realWrite = fs.writeFileSync;
+    const realOpen = fs.openSync;
 
     const write = t.mock.method(
       fs,
-      "writeFileSync",
-      (...args: Parameters<typeof realWrite>) => {
+      "openSync",
+      (...args: Parameters<typeof realOpen>) => {
         const [targetPath] = args;
 
-        if (isString(targetPath) && targetPath.includes("checkout-report")) {
+        if (text(targetPath) && targetPath.includes("checkout-report")) {
           throw new Error("injected checkout-report write failure");
         }
 
-        realWrite(...args);
+        return realOpen(...args);
       }
     );
 
@@ -8376,7 +8352,6 @@ test("inter-round diff holds governed text from real Git", async () => {
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -8421,7 +8396,7 @@ test("inter-round diff holds governed text from real Git", async () => {
 
     const roundDir = path.join(
       path.dirname(
-        path.dirname(text(defined(reviewResult(second).path, "path")))
+        path.dirname(narrow(defined(reviewResult(second).path, "path"), text))
       ),
       "round-2"
     );
@@ -8436,7 +8411,7 @@ test("inter-round diff holds governed text from real Git", async () => {
 
     const roundJson = narrow(
       parseJson(fs.readFileSync(path.join(roundDir, "round.json"), "utf-8")),
-      objectWith({ interRound: objectWith({ diff: isString }) })
+      withFields({ interRound: withFields({ diff: text }) })
     );
 
     assert.equal(
@@ -8478,7 +8453,6 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
         outcome: {
           status: "ok",
           text: JSON.stringify(CLEAN),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -8507,13 +8481,13 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
 
       return narrow(
         status.value,
-        objectWith({
-          next: isString,
-          reason: isString,
-          action: isString,
-          cleanup: isString,
-          round: maybe(isString),
-          evidence: maybe(isString),
+        withFields({
+          next: text,
+          reason: text,
+          action: text,
+          cleanup: text,
+          round: optional(text),
+          evidence: optional(text),
         })
       );
     };
@@ -8548,8 +8522,7 @@ export const stoppedIntegrationReview = async (historicalRounds = 0) => {
         base: defined(
           defined(
             fold.records.findLast(
-              (row) =>
-                row.kind === "integrate" && row.data["phase"] === "opened"
+              (row) => row.kind === "integrate" && row.data.phase === "opened"
             ),
             "integrate"
           ).data["base"],
@@ -8663,7 +8636,7 @@ test("implementation review recovery reuses saved work", async () => {
 
     const slot = readJson(
       path.join(f.session, defined(view.evidence, "view.evidence")),
-      objectWith({ attempt: isString, replyPath: isString })
+      withFields({ attempt: text, replyPath: text })
     );
 
     assert.equal(
@@ -8761,7 +8734,7 @@ test("implementation review recovery reuses saved work", async () => {
     });
     const stray = "f".repeat(40);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -8780,7 +8753,7 @@ test("implementation review recovery reuses saved work", async () => {
       f.deps
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "note",

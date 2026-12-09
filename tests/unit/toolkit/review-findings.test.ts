@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { parseJson } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -20,9 +20,8 @@ import {
   rulingReview,
   rulingsTemplate,
 } from "../../../skills/dispatch/scripts/toolkit/review-findings.ts";
-import { defined } from "../../helpers/guards.ts";
-import { narrow } from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+import { defined, narrow } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 
 const fixture = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "review-findings-"));
@@ -477,6 +476,7 @@ const DEGRADES = {
   ruling: "accepted",
   impact: "degrades",
   trigger: "realistic",
+  fix: "proposed",
   rationale: "impact: the Verify gate surfaces this gap",
 };
 
@@ -484,6 +484,7 @@ const BLOCKS = {
   ruling: "accepted",
   impact: "blocks",
   trigger: "realistic",
+  fix: "proposed",
   rationale: "impact: the promised outcome fails",
 };
 
@@ -506,7 +507,10 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
     [
       "MUST",
       "blocks",
-      [DEGRADES, { ruling: "accepted", rationale: "Applied the fix" }],
+      [
+        DEGRADES,
+        { ruling: "accepted", fix: "proposed", rationale: "Applied the fix" },
+      ],
       "SHOULD",
       "MUST",
     ],
@@ -577,7 +581,14 @@ test("corrected severity: single-dimension impact or trigger rulings fold agains
       "MUST",
       "blocks",
       "realistic",
-      [{ ruling: "accepted", trigger: "contrived", rationale: "x" }],
+      [
+        {
+          ruling: "accepted",
+          trigger: "contrived",
+          fix: "proposed",
+          rationale: "x",
+        },
+      ],
       "SHOULD",
       "MUST",
     ],
@@ -585,7 +596,14 @@ test("corrected severity: single-dimension impact or trigger rulings fold agains
       "MUST",
       "blocks",
       "realistic",
-      [{ ruling: "accepted", impact: "degrades", rationale: "x" }],
+      [
+        {
+          ruling: "accepted",
+          impact: "degrades",
+          fix: "proposed",
+          rationale: "x",
+        },
+      ],
       "SHOULD",
       "MUST",
     ],
@@ -593,7 +611,14 @@ test("corrected severity: single-dimension impact or trigger rulings fold agains
       "SHOULD",
       "degrades",
       "realistic",
-      [{ ruling: "accepted", impact: "critical", rationale: "x" }],
+      [
+        {
+          ruling: "accepted",
+          impact: "critical",
+          fix: "proposed",
+          rationale: "x",
+        },
+      ],
       "MUST",
       undefined,
     ],
@@ -601,7 +626,14 @@ test("corrected severity: single-dimension impact or trigger rulings fold agains
       "MUST",
       "critical",
       "realistic",
-      [{ ruling: "accepted", impact: "minor", rationale: "x" }],
+      [
+        {
+          ruling: "accepted",
+          impact: "minor",
+          fix: "proposed",
+          rationale: "x",
+        },
+      ],
       "CONSIDER",
       "MUST",
     ],
@@ -675,6 +707,7 @@ test("review summary refreshes budget from current ledger", () => {
         data: {
           subject: "review:plan-work.plan:R2-F001",
           ruling: "accepted",
+          fix: "proposed",
           rationale: "Fixed",
         },
       })}\n`

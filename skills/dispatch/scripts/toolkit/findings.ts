@@ -3,17 +3,15 @@ import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { loadRejections, rejectionState } from "./confirmations.ts";
-import type {
-  RejectionRequest,
-  RejectionReply,
-  ConfirmationRound,
-} from "./confirmations.ts";
+import type { ConfirmationRound } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
-import type {
-  CoverageApplies,
-  CoverageDecision,
-  CoverageState,
-} from "./coverage.ts";
+import type { CoverageDecision, CoverageState } from "./coverage.ts";
+import {
+  ceilingIdPrefix,
+  parseRepositoryNoteKey,
+  reviewSubject,
+  INTEGRATION_REVIEW,
+} from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import {
   collectFindings,
@@ -22,7 +20,7 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { effectiveSeverity } from "./domain/severity.ts";
+import { effectiveSeverity, findingRulings } from "./domain/severity.ts";
 import type {
   Finding,
   ReviewKind,
@@ -30,54 +28,31 @@ import type {
   StepBack,
 } from "./domain/types.ts";
 import type { SlotOutcome } from "./fanout.ts";
-import type { Fold } from "./ledger.ts";
-import { parseRepositoryNoteKey } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import { CEILING_GRANTS } from "./records.ts";
-import type { LedgerRecord, RecordInput } from "./records.ts";
+import { CEILING_GRANTS, latestEscalations } from "./records.ts";
+import type { Fold, LedgerRecord, RecordInput } from "./records.ts";
 import {
-  INTEGRATION_REVIEW,
-  reviewDirectory,
-  reviewRoundDirectory,
-  reviewRoundFile,
-  reviewFindingsFile,
+  checkoutReportAttempt,
+  entriesOrEmpty,
+  readRound,
   readStoredJson,
+  reviewDirectory,
+  reviewFindingsFile,
+  reviewGenerationNumber,
+  reviewRoundDirectory,
   reviewRoundEntries,
 } from "./review-state.ts";
-import type { ReviewTarget } from "./review-state.ts";
-
-type ReviewedFinding = Finding & {
-  recurrence?: { of: string };
-  unresolved?: { of: string };
-};
-
-export interface RepositoryChange {
-  cwd: string;
-  paths: string[];
-}
-
-export interface RepositoryCheckState {
-  state: "unavailable";
-  reason: string;
-}
-
-export interface FindingsValue {
-  review: string;
-  round: number;
-  cap: number;
-  level: string;
-  findings: ReviewedFinding[];
-  units: FindingUnit[];
-  clusters: { file: string; findings: string[] }[];
-  failed: Extract<SlotOutcome, { state: "failed" }>[];
-  // Set only for round 2 and later, after the missing-RED gaps join the findings.
-  cause?: RoundCause;
-  stepBack?: StepBack;
-  confirmations?: RejectionReply[];
-  repositoryChanges?: RepositoryChange[];
-  repositoryCheck?: RepositoryCheckState;
-}
+import type {
+  FindingUnit,
+  FindingsValue,
+  RejectionReply,
+  RejectionRequest,
+  RepositoryChange,
+  RepositoryCheckState,
+  ReviewTarget,
+  RoundFinding,
+} from "./review-state.ts";
 
 export type Finalized = FindingsValue & { escalations: RecordInput[] };
 
@@ -149,7 +124,7 @@ export const finalizeRound = (input: {
     return parsed.findings;
   });
 
-  const findings: ReviewedFinding[] = [
+  const findings: RoundFinding[] = [
     ...collectFindings(input.round, drafts).filter(
       (finding) => finding.dupOf === undefined || finding.dupOf === ""
     ),
@@ -238,7 +213,7 @@ export const finalizeRound = (input: {
     const ruling = input.rulings.findLast(
       (row) =>
         row.seq <= input.startSeq &&
-        row.data["subject"] === `review:${input.review}:${previous.value.id}`
+        row.data["subject"] === reviewSubject(input.review, previous.value.id)
     );
 
     const priorTarget = input.priorTargets[previous.round];
@@ -307,7 +282,7 @@ export type RoundCauseScope = "standard" | "confirmation" | "coverage";
 
 export const roundCause = (input: {
   scope: RoundCauseScope;
-  findings: readonly ReviewedFinding[];
+  findings: readonly RoundFinding[];
   replies: readonly SlotOutcome[];
 }): RoundCause => {
   const counts = {
@@ -386,16 +361,6 @@ export const stepBackMark = (input: {
     ? { units, ...(fixInduced && { fixInduced }) }
     : undefined;
 };
-
-interface FindingUnit {
-  unit: string;
-  findings: string[];
-  hot: boolean;
-  hotStreak: number;
-  bytes?: number;
-  delta?: number;
-  growthStreak?: number;
-}
 
 interface UnitFinding {
   id: string;
@@ -627,10 +592,9 @@ const ceilingState = (
   review: string,
   cap1: number
 ) => {
-  const prefix = `ceiling:${review}:`;
+  const prefix = ceilingIdPrefix(review);
 
   const opened = new Map<string, number>();
-  const state = new Map<string, string>();
   const grants = new Set<string>();
   const defers = new Set<string>();
 
@@ -644,8 +608,6 @@ const ceilingState = (
     if (typeof id !== "string" || !id.startsWith(prefix)) {
       continue;
     }
-
-    state.set(id, textValue(row.data["state"]));
 
     if (row.by === "tool" && row.data["state"] === "open" && !opened.has(id)) {
       opened.set(id, row.seq);
@@ -677,7 +639,9 @@ const ceilingState = (
     ceiling,
     deferred: defers.has(prefix + ceiling),
     // The id of the open ceiling escalation, if any.
-    open: [...state].find(([, value]) => value === "open")?.[0],
+    open: [...latestEscalations(records)].find(
+      ([id, row]) => id.startsWith(prefix) && row.data["state"] === "open"
+    )?.[0],
   };
 };
 
@@ -714,8 +678,6 @@ interface ReportContent {
   repositoryChanges?: RepositoryChange[];
   repositoryCheck?: RepositoryCheckState;
 }
-
-const genNumber = (name: string) => Number(name.slice(4));
 
 // oxlint-disable-next-line eslint/complexity -- content scan branches per generation directory, findings presence, and checkout fallback.
 export const contentReports = (
@@ -759,18 +721,16 @@ export const contentReports = (
     });
   }
 
-  let entries: string[];
+  const generations = entriesOrEmpty(dir).flatMap(({ name }) => {
+    const generation = reviewGenerationNumber(name);
 
-  try {
-    entries = fs.readdirSync(dir);
-  } catch {
-    return out;
-  }
+    return generation === undefined ? [] : [{ name, generation }];
+  });
 
-  for (const entry of entries
-    .filter((name) => /^gen-\d+$/u.test(name))
-    .toSorted((left, right) => genNumber(left) - genNumber(right))) {
-    for (const report of checkoutReportsFor(dir, entry)) {
+  for (const { name } of generations.toSorted(
+    (left, right) => left.generation - right.generation
+  )) {
+    for (const report of checkoutReportsFor(dir, name)) {
       const reportHas =
         (Array.isArray(report?.repositoryChanges) &&
           report.repositoryChanges.length > 0) ||
@@ -887,15 +847,6 @@ export const isReportsClosed = (
   return seqs.every((seq) => notes.some((note) => coversReport(note, seq)));
 };
 
-// The report a rerun decision acknowledges is its explicit suffix. A later
-// report under the same number matches no stale decision.
-export const rerunCoverSeq = (
-  session: string,
-  review: string,
-  round: number,
-  note: { seq: number; reportSeq: number }
-) => note.reportSeq;
-
 /** A rerun decision grants only the latest uncovered report of its round: a
  * quoted decision for an earlier or already-closed report grants
  * nothing for the still-open one. */
@@ -924,7 +875,7 @@ export const rerunGranted = (
   const current = Math.max(...uncovered);
 
   return rerunNotesFor(fold, review, round).some(
-    (note) => rerunCoverSeq(session, review, round, note) === current
+    (note) => note.reportSeq === current
   );
 };
 
@@ -971,12 +922,7 @@ interface CheckoutReportRead {
   asOfSeq?: number;
 }
 
-const attemptNumber = (file: string) =>
-  file === "checkout-report.json"
-    ? 1
-    : Number(file.slice("checkout-report-".length, -".json".length));
-
-export const checkoutReportsFor = (dir: string, gen: string) => {
+const checkoutReportsFor = (dir: string, gen: string) => {
   let files: string[];
 
   try {
@@ -990,9 +936,13 @@ export const checkoutReportsFor = (dir: string, gen: string) => {
   }
 
   return files
-    .filter((file) => /^checkout-report(?<cap1>-\d+)?\.json$/u.test(file))
-    .toSorted((left, right) => attemptNumber(left) - attemptNumber(right))
-    .map((file) =>
+    .flatMap((file) => {
+      const attempt = checkoutReportAttempt(file);
+
+      return attempt === undefined ? [] : [{ file, attempt }];
+    })
+    .toSorted((left, right) => left.attempt - right.attempt)
+    .map(({ file }) =>
       readStoredJson<CheckoutReportRead>(path.join(dir, gen, file))
     )
     .filter((report): report is CheckoutReportRead => report !== null);
@@ -1003,8 +953,7 @@ export const admission = (
   session: string,
   fold: Fold,
   review: string,
-  cap: number,
-  applies?: CoverageApplies
+  cap: number
 ) => {
   const directory = reviewDirectory(session, review);
   const roundDir = (round: number) => reviewRoundDirectory(directory, round);
@@ -1037,16 +986,13 @@ export const admission = (
 
   const n = completed ? last + 1 : last || 1;
 
-  const cap1 =
-    readStoredJson<{ cap: number }>(reviewRoundFile(roundDir(1)))?.cap ?? cap;
+  const cap1 = readRound(roundDir(1))?.cap ?? cap;
 
   const ceiling = ceilingState(fold.records, review, cap1);
 
   const rulings = fold.records.filter((row) => row.kind === "ruling");
 
-  const startSeq =
-    readStoredJson<{ startSeq?: number }>(reviewRoundFile(roundDir(n - 1)))
-      ?.startSeq ?? 0;
+  const startSeq = readRound(roundDir(n - 1))?.startSeq ?? 0;
 
   const rejections = loadRejections(session, fold, [review]);
   const pending = rejections.some((state) => state.state === "pending");
@@ -1056,9 +1002,7 @@ export const admission = (
       readStoredJson<FindingsValue>(
         reviewFindingsFile(roundDir(number))
       )?.findings.some((finding) => {
-        const history = rulings.filter(
-          (row) => row.data["subject"] === `review:${review}:${finding.id}`
-        );
+        const history = findingRulings(rulings, review, finding.id);
 
         const ruling = history.at(-1);
 
@@ -1112,7 +1056,7 @@ export const admission = (
 
   if (review === INTEGRATION_REVIEW) {
     try {
-      folded = coverageState(session, fold, review, applies);
+      folded = coverageState(session, fold, review);
     } catch (error) {
       if (!(
         error instanceof ToolError && error.reason === "coverage-required"
@@ -1126,11 +1070,7 @@ export const admission = (
 
   if (folded) {
     const saved =
-      folded.incomplete === n
-        ? readStoredJson<{ coverageUse?: "free" | "grant" }>(
-            reviewRoundFile(roundDir(n))
-          )?.coverageUse
-        : undefined;
+      folded.incomplete === n ? readRound(roundDir(n))?.coverageUse : undefined;
 
     if ((state === "allowed" || state === "requires-continuation") && !past) {
       if (saved) {

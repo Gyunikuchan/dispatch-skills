@@ -3,23 +3,19 @@
 
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import type { JsonObject } from "../lib/integrity.ts";
+import type { JsonObject } from "../lib/json.ts";
+import { isRecord } from "../lib/json.ts";
+import { configEnv } from "../lib/platform-registry.ts";
 import { validSessionId } from "../lib/session.ts";
 import {
   AGY_ENVELOPE_USAGE,
   agyUsage,
   normalizeAgyModelEffort,
 } from "../lib/usage/agy.ts";
-import { classifyFailure, failOutcome } from "./response.ts";
+import { osJoin } from "./os-path.ts";
+import { classifyFailure, exitDetail, failOutcome } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
-import type {
-  ModeId,
-  OsEnv,
-  PlatformSpec,
-  PlatformUsageContext,
-  ProcessResult,
-} from "./types.ts";
+import type { ModeId, OsEnv, PlatformUsageContext, SpecOf } from "./types.ts";
 
 const AGY_MODE_PROFILES: Readonly<Record<ModeId, string>> = {
   cli: "antigravity-cli",
@@ -27,24 +23,21 @@ const AGY_MODE_PROFILES: Readonly<Record<ModeId, string>> = {
   vscode: "antigravity-ide",
 };
 
+// The delegate store profile, a directory name under `~/.gemini`; `usageAppDataDir` reads the same profile.
+const [PROFILE_ENV] = configEnv("agy");
+
 const usageAppDataDir = (context: PlatformUsageContext | undefined) => {
   const home = context?.osEnv?.home;
 
   const mode = context?.mode;
 
-  return (
-    context?.appDataDir ??
-    (home !== undefined && home !== "" && mode !== undefined
-      ? path.join(home, ".gemini", AGY_MODE_PROFILES[mode])
-      : undefined)
-  );
+  return home !== undefined && home !== "" && mode !== undefined
+    ? path.join(home, ".gemini", AGY_MODE_PROFILES[mode])
+    : undefined;
 };
 
 const TOKEN_OR_SUBSCRIPTION =
   /\b(?<rg1>not signed in|no tokens?|subscription|license|selfassignlicense)/iu;
-
-const join = (env: OsEnv, ...parts: string[]) =>
-  parts.join(env.os === "win32" ? "\\" : "/");
 
 const dirname = (file: string) => file.replace(/[/\\][^/\\]*$/u, "") || file;
 
@@ -55,7 +48,7 @@ const desktopCandidates = (env: OsEnv) => {
 
   if (env.os === "win32") {
     return [
-      join(
+      osJoin(
         env,
         env.home,
         "AppData",
@@ -110,7 +103,7 @@ const parseEnvelope = (stdout: string) => {
   };
 };
 
-export const agy: PlatformSpec = {
+export const agy: SpecOf<"agy"> = {
   id: "agy",
   invocationAttribution: {
     normalize: normalizeAgyModelEffort,
@@ -124,7 +117,7 @@ export const agy: PlatformSpec = {
         env.os === "win32" ? "agy.exe" : "agy",
         env.os === "win32"
           ? "agy.cmd"
-          : join(env, env.home, ".local", "bin", "agy"),
+          : osJoin(env, env.home, ".local", "bin", "agy"),
       ],
     },
     {
@@ -134,7 +127,7 @@ export const agy: PlatformSpec = {
     {
       id: "vscode",
       candidates: (env) => [
-        join(
+        osJoin(
           env,
           env.home,
           ".vscode",
@@ -146,11 +139,9 @@ export const agy: PlatformSpec = {
       ],
     },
   ],
-  native: "agy",
 
   // token/subscription → quota or auth; execution → not-found (mode unreachable or crashed).
   modeCascadeOn: ["quota", "auth", "not-found"],
-  resumeCommand: (id) => `conversation://${id}`,
 
   // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
@@ -159,9 +150,6 @@ export const agy: PlatformSpec = {
 
     return agyUsage(raw, {
       ...(appDataDir !== undefined && appDataDir !== "" && { appDataDir }),
-      ...(context?.readSqliteGenMetadata && {
-        readSqliteGenMetadata: context.readSqliteGenMetadata,
-      }),
       ...(context?.transcripts?.budget && {
         budget: context.transcripts.budget,
       }),
@@ -179,8 +167,8 @@ export const agy: PlatformSpec = {
     }
   ),
   resumeUsage: "cumulative",
-  attemptSession: (out: ProcessResult) =>
-    validSessionId(parseEnvelope(out.stdout)?.conversationId ?? null),
+  attemptSession: (stdout) =>
+    validSessionId(parseEnvelope(stdout)?.conversationId ?? null),
   argv(req, mode) {
     const seconds = Math.max(1, Math.ceil(req.timeoutMs / 1000));
 
@@ -218,7 +206,7 @@ export const agy: PlatformSpec = {
     return {
       argv,
       stdin: null,
-      env: { JETSKI_APP_DATA_DIR: AGY_MODE_PROFILES[mode] },
+      env: { [PROFILE_ENV]: AGY_MODE_PROFILES[mode] },
       cwd: req.cwd,
     };
   },
@@ -235,15 +223,11 @@ export const agy: PlatformSpec = {
         status: "ok",
         text,
         sessionId: id,
-        resume:
-          id !== undefined && id !== null && id !== ""
-            ? `conversation://${id}`
-            : null,
       };
     }
 
     const both = `${out.stderrTail}\n${out.stdout}`;
-    const detail = `agy exit ${String(out.exit)}: ${out.stderrTail.trim().slice(0, 300)}`;
+    const detail = exitDetail("agy", out.exit, out.stderrTail);
 
     let cls = classifyFailure(both);
 

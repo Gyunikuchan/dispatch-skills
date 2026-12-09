@@ -5,10 +5,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { parseJson, sortedJson } from "./integrity.ts";
-import type { JsonObject } from "./integrity.ts";
+import { errorMessage, nodeErrorCode } from "./fs-ext.ts";
+import { sortedJson } from "./integrity.ts";
+import { isNonBlank, isRecord, parseJson } from "./json.ts";
+import type { JsonObject } from "./json.ts";
+import { isLevel, LEVELS } from "./level.ts";
 import {
   normalizePlatform,
+  isPlatformId,
   PLATFORMS,
   SANDBOX_PLATFORMS,
 } from "./platform-registry.ts";
@@ -37,11 +41,6 @@ const closesNext = (text: string, from: number) => {
   return false;
 };
 
-export const isRecord = (value: unknown): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-export type { JsonObject, JsonValue } from "./integrity.ts";
-
 const SAMPLE_NAME = "config.sample.jsonc";
 
 export const CONFIG_CANDIDATES = [
@@ -51,9 +50,7 @@ export const CONFIG_CANDIDATES = [
 
 export const HINT = `diff against ${SAMPLE_NAME}`;
 
-const LEVELS = ["low", "medium", "high", "xhigh", "max"];
-
-const TABLES = [
+export const TABLES = [
   "reasoning",
   "coding",
   "utility",
@@ -132,12 +129,6 @@ export const parseJsonc = (text: string) => parseJson(stripJsonc(text));
 
 // SECTION: Load
 
-export const hasErrorCode = (error: unknown, code: string) =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  error.code === code;
-
 export type ReadFile = (file: string) => string | null;
 
 // Only ENOENT means absent: an unreadable higher-precedence file must not silently fall through.
@@ -145,7 +136,7 @@ export const readReal: ReadFile = (file) => {
   try {
     return fs.readFileSync(file, "utf-8");
   } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) {
+    if (nodeErrorCode(error) === "ENOENT") {
       return null;
     }
 
@@ -196,26 +187,26 @@ export const loadConfig = (skillRoot: string, read: ReadFile = readReal) => {
 
 export type CandidateConfig =
   | ({ ok: true } & LoadedConfig)
-  | { ok: false; candidateSeen: boolean; message: string };
+  | { ok: false; path: string | null; message: string };
 
 /**
- * `loadConfig` that reports a fault instead of throwing, plus whether any candidate file existed:
- * no file at all means "no config", a fault after one existed means "bad config".
+ * `loadConfig` that reports a fault instead of throwing, plus the candidate file that faulted:
+ * a null path means "no config", a fault after one existed means "bad config".
  */
 export const loadCandidateConfig = (
   skillRoot: string,
   read: ReadFile = readReal
 ): CandidateConfig => {
-  let candidateSeen = false;
+  let seen: string | null = null;
 
   const tracked: ReadFile = (file) => {
     try {
       const text = read(file);
-      candidateSeen ||= text !== null;
+      seen ??= text === null ? null : file;
 
       return text;
     } catch (error) {
-      candidateSeen = true;
+      seen ??= file;
       throw error;
     }
   };
@@ -225,8 +216,8 @@ export const loadCandidateConfig = (
   } catch (error) {
     return {
       ok: false,
-      candidateSeen,
-      message: error instanceof Error ? error.message : String(error),
+      path: seen,
+      message: errorMessage(error),
     };
   }
 };
@@ -245,9 +236,7 @@ const positiveInt = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 export const goodName = (value: unknown): value is string =>
-  typeof value === "string" &&
-  value.trim() !== "" &&
-  !value.trim().endsWith(":");
+  isNonBlank(value) && !value.trim().endsWith(":");
 
 const checkLevelConfig = (
   where: string,
@@ -327,7 +316,7 @@ const checkLevelMap = (where: string, value: unknown, problems: string[]) => {
   }
 
   for (const [key, entry] of Object.entries(value)) {
-    if (LEVELS.includes(key)) {
+    if (isLevel(key)) {
       checkLevelConfig(`${where}.${key}`, entry, problems);
     } else {
       problems.push(
@@ -422,11 +411,7 @@ const checkReadPlatform = (
     }
 
     for (const [level, entry] of Object.entries(target)) {
-      if (
-        LEVELS.includes(level) &&
-        isRecord(entry) &&
-        entry["effort"] === undefined
-      ) {
+      if (isLevel(level) && isRecord(entry) && entry["effort"] === undefined) {
         problems.push(
           `${where}.targets[${index}].${level}.effort is required when nativeSubagentsOnly is true (${HINT}).`
         );
@@ -434,8 +419,6 @@ const checkReadPlatform = (
     }
   }
 };
-
-const isPlatformId = (value: string) => PLATFORMS.some((id) => id === value);
 
 const checkPlatformTable = (
   table: string,
@@ -515,7 +498,7 @@ const checkPhaseKnobs = (
     }
 
     for (const [level, entry] of Object.entries(map)) {
-      if (!LEVELS.includes(level)) {
+      if (!isLevel(level)) {
         problems.push(
           `${where}.${knob} has unrecognized level "${level}". Valid levels: ${LEVELS.join(", ")} (${HINT}).`
         );
@@ -675,6 +658,15 @@ export const validateConfig = (config: unknown) => {
 /** Active task writers and verifier lanes in one wave when `write-concurrency` is omitted or unusable. */
 export const DEFAULT_WRITE_CONCURRENCY = 5;
 
+/** A valid config's `write-concurrency`, else the default. */
+export const writeConcurrencyOf = (config: DispatchConfig) => {
+  const value = config["write-concurrency"];
+
+  return validateConfig(config).length === 0 && typeof value === "number"
+    ? value
+    : DEFAULT_WRITE_CONCURRENCY;
+};
+
 /** The validated `write-concurrency` of the loaded config, else the default; only a parse or validation fault falls back. */
 export const resolveWriteConcurrency = (
   skillRoot: string,
@@ -688,12 +680,7 @@ export const resolveWriteConcurrency = (
   }
 
   try {
-    const { config } = loadConfig(skillRoot, read);
-    const value = config["write-concurrency"];
-
-    return validateConfig(config).length === 0 && typeof value === "number"
-      ? value
-      : DEFAULT_WRITE_CONCURRENCY;
+    return writeConcurrencyOf(loadConfig(skillRoot, read).config);
   } catch {
     return DEFAULT_WRITE_CONCURRENCY;
   }

@@ -8,11 +8,23 @@ import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/se
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { appendRecord } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import { reviewRulingSnapshot } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
-import { defined } from "../../helpers/guards.ts";
+import {
+  defined,
+  flag,
+  jsonObject,
+  listOf,
+  narrow,
+  numeric,
+  optional,
+  parseJson,
+  readJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import {
   CLEAN,
   CONTEXT_MAP,
@@ -24,18 +36,6 @@ import {
   taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
-import {
-  flag,
-  jsonObject,
-  listOf,
-  narrow,
-  numeric,
-  optional,
-  parseJson,
-  readJson,
-  withFields,
-  text,
-} from "./helpers/json.ts";
 
 // SECTION: Later-round roster policy
 
@@ -160,7 +160,6 @@ test("roster: later rounds roster scoping and labeling reflect finding severity"
           outcome: {
             status: "ok",
             text: report("§ Work", "Naming could be clearer", "CONSIDER"),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -236,7 +235,6 @@ test("roster: an accepted MUST past the round cap keeps every target", async () 
         outcome: {
           status: "ok",
           text: report("§ Work", `Defect ${step}`, "MUST"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -289,7 +287,6 @@ test("roster: a Round-2 accepted SHOULD below cap1 keeps every target", async ()
           outcome: {
             status: "ok",
             text: report("§ Work", `Defect ${step}`, "SHOULD"),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -494,7 +491,6 @@ const findingsDelegate =
     outcome: {
       status: "ok" as const,
       text: report("§ Work", `Defect ${counter.step}`, severity),
-      resume: null,
       sessionId: null,
     },
     invocations: [],
@@ -655,7 +651,6 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
               outcome: {
                 status: "ok",
                 text: report("§ Work", "Retries are unbounded", "SHOULD"),
-                resume: null,
                 sessionId: null,
               },
               invocations: [],
@@ -764,7 +759,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
       };
 
       const rulings = chain.map((step, index) => ({
-        kind: "ruling",
+        kind: "ruling" as const,
         seq: index + 1,
         key: `k${index}`,
         at: "",
@@ -908,7 +903,6 @@ test("settled rows of a re-review carry the refuted rating", async () => {
           status: "ok",
           text:
             platform === "agy" ? report("§ Work", "Retries", "SHOULD") : CLEAN,
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -953,7 +947,6 @@ test("review budget keeps the saved cap when the level cap changes", async () =>
         outcome: {
           status: "ok",
           text: report("§ Work", "Defect", "MUST"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -1017,7 +1010,6 @@ const oneReviewerDelegate = (body: string) => async (platform: string) => ({
   outcome: {
     status: "ok" as const,
     text: platform === "agy" ? body : CLEAN,
-    resume: null,
     sessionId: null,
   },
   invocations: [],
@@ -1535,7 +1527,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
           asOfSeq: 0,
         })
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -1586,7 +1578,6 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
               status: "BLOCKED",
               reason: "cannot read the artifact",
             }),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -1608,7 +1599,7 @@ test("inter-round diff, rerun labels and unavailable inputs carry the accepted l
           asOfSeq: 0,
         })
       );
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "note",
@@ -2124,30 +2115,6 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
     await acceptWith(f, heavy.id, "alternative: use the long form");
     await acceptWith(f, blank.id, "proposed");
 
-    // An earlier version stored this ruling without a fix choice.
-    const ledger = path.join(f.session, "ledger.jsonl");
-
-    const rows = fs
-      .readFileSync(ledger, "utf-8")
-      .trimEnd()
-      .split("\n")
-      .map((row) => parseJson(row, jsonObject));
-
-    const target = defined(rows.findLast((row) => row["kind"] === "ruling"));
-
-    rows[rows.indexOf(target)] = {
-      ...target,
-      data: Object.fromEntries(
-        Object.entries(narrow(target["data"], jsonObject)).filter(
-          ([key]) => key !== "fix"
-        )
-      ),
-    };
-    fs.writeFileSync(
-      ledger,
-      `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`
-    );
-
     for (const finding of plain) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await acceptWith(f, finding.id, "proposed");
@@ -2189,11 +2156,13 @@ test("packet bounds: each list shows 12 entries then a count and every line and 
     const entryOf = (id: string) =>
       defined(entries.find((entry) => entry.startsWith(`- ${id}\n`)));
 
-    // The choice-less ruling renders its alternate and no `Fix choice:` line.
+    // A proposed choice renders its fix-choice line and alternate, and no defect.
     const blankLines = entryOf(blank.id).split("\n");
-    assert.equal(blankLines[0], `- ${blank.id}`);
-    assert.equal(blankLines.length, 2);
-    assert.equal(blankLines[1], "  - Alternate fix: Blank alternate");
+    assert.deepEqual(blankLines, [
+      `- ${blank.id}`,
+      "  - Fix choice: proposed",
+      "  - Alternate fix: Blank alternate",
+    ]);
 
     // An alternative choice adds its one-line defect before the alternates, and the 2,048 B clip cuts only the tail.
     const heavyLines = entryOf(heavy.id).split("\n");
@@ -2225,7 +2194,7 @@ const escalate = async (
   by: "user" | "orchestrator" | "tool",
   quote?: string
 ) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "escalation",
@@ -2644,7 +2613,6 @@ test("review run stores finding units for every round", async () => {
         outcome: {
           status: "ok",
           text: clean ? CLEAN : report("§ T1 — Task", "A defect", "SHOULD"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -2694,7 +2662,6 @@ test("review run stores finding units for every round", async () => {
         outcome: {
           status: "ok",
           text: report("§ AD-4 — Boundary"),
-          resume: null,
           sessionId: null,
         },
         invocations: [],
@@ -2748,7 +2715,7 @@ test("review run stores finding units for every round", async () => {
     // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
     g.deps.delegate = () =>
       Promise.resolve({
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       });
     const callResult42 = await g.call();
@@ -3831,7 +3798,6 @@ const timedOutClaude = (
           : {
               status: "ok",
               text: report("§ Work", `Defect ${step()}`, "SHOULD"),
-              resume: null,
               sessionId: null,
             },
       invocations: [],
@@ -4029,7 +3995,7 @@ test("review run refuses lint errors on a superseded plan round and keeps the ro
       fs.writeFileSync(f.plan, "# Work\n## Work\nNo task map.\n");
 
       return {
-        outcome: { status: "ok", text: CLEAN, resume: null, sessionId: null },
+        outcome: { status: "ok", text: CLEAN, sessionId: null },
         invocations: [],
       };
     };

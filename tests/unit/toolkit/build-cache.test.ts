@@ -7,14 +7,14 @@ import { mock, test } from "node:test";
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
-import { defined } from "../../helpers/guards.ts";
 import {
+  defined,
   numeric,
   optional,
   readJson,
   text,
   withFields,
-} from "./helpers/json.ts";
+} from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const SENTINEL = "a".repeat(64);

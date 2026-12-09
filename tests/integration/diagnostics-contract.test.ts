@@ -3,11 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { BANDS } from "../../skills/dispatch/scripts/lib/usage/rows.ts";
 import {
   CATEGORIES,
   COMPONENTS,
   DIAGNOSTIC_LIMITS,
-} from "../../skills/dispatch/scripts/toolkit/domain/diagnostics.ts";
+} from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import type { ReportModel } from "../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { OVERLAY_ROOT } from "./scan.ts";
 
 const read = (name: string) =>
@@ -92,31 +94,50 @@ test("grounding retro item names a component and category the toolkit accepts", 
   assert.ok(instruction.includes("category: information-access"));
 });
 
-// NOTE: the removed report labels must not return to the diagnostics code.
-test("diagnostics code holds no removed report label", () => {
-  const removed =
-    /Measured duration|billed tokens|observed rows|total subagent coverage unknown|reviewerTurnsPartial|subject [0-9a-f]{16}|· attempt /iu;
+// NOTE: `serializeDiagnostics` spreads the untruncated model, so the model type names the JSON keys.
+type DiagnosticsJson = Extract<ReportModel, { truncated: false }>;
 
-  const texts = {
-    "scripts/toolkit/domain/diagnostics-render.ts": read(
-      "scripts/toolkit/domain/diagnostics-render.ts"
-    ),
-    "scripts/toolkit/diagnostics.ts": read("scripts/toolkit/diagnostics.ts"),
-    "scripts/toolkit/domain/diagnostics-types.ts": read(
-      "scripts/toolkit/domain/diagnostics-types.ts"
-    ),
-    "scripts/toolkit/domain/diagnostics-gates.ts": read(
-      "scripts/toolkit/domain/diagnostics-gates.ts"
-    ),
-    "scripts/toolkit/domain/diagnostics-heuristics.ts": read(
-      "scripts/toolkit/domain/diagnostics-heuristics.ts"
-    ),
-    "scripts/toolkit/domain/diagnostics-json.ts": read(
-      "scripts/toolkit/domain/diagnostics-json.ts"
-    ),
-  };
+// `satisfies` refuses a missing or extra key, so each set lists exactly the serialized keys.
+const JSON_KEYS = {
+  summary: true,
+  roles: true,
+  stages: true,
+  costDrivers: true,
+  reviewHealth: true,
+  agents: true,
+  findings: true,
+  invocations: true,
+  omitted: true,
+} satisfies Record<Exclude<keyof DiagnosticsJson, "truncated">, true>;
 
-  for (const [name, text] of Object.entries(texts)) {
-    assert.doesNotMatch(text, removed, name);
-  }
+const AGENT_KEYS = {
+  rows: true,
+  noLabel: true,
+  responseRows: true,
+} satisfies Record<keyof DiagnosticsJson["agents"], true>;
+
+test("diagnostics-format.md lists the serialized JSON keys and the stored prompt bands", () => {
+  const format = read("references/diagnostics-format.md");
+
+  // NOTE: parity: the doc copies the key list of `serializeDiagnostics` and the `BANDS` order of the usage rows.
+  const keys = Object.keys(JSON_KEYS).map((key) =>
+    key === "agents"
+      ? `\`agents\` (${Object.keys(AGENT_KEYS)
+          .map((sub) => `\`${sub}\``)
+          .join(", ")})`
+      : `\`${key}\``
+  );
+
+  assert.ok(
+    format.includes(`When \`truncated\` is \`false\`: ${keys.join(", ")}.`),
+    "diagnostics.json key list"
+  );
+  assert.ok(
+    format.includes(
+      `prompt-size bands ${BANDS.slice(0, -1)
+        .map((band) => `\`${band}\``)
+        .join(", ")} and \`${BANDS.at(-1)}\``
+    ),
+    "prompt-size band list"
+  );
 });

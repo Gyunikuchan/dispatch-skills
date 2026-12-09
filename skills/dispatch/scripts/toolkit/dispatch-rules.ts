@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { PlatformKey } from "../lib/platform.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { ToolError } from "./output.ts";
-import { fillSlots } from "./template-blocks.ts";
+import { isRelativeLinkTarget, renderTemplate } from "./template-blocks.ts";
 
 const ROLES = ["host", "child-orchestrator", "explorer", "verifier"] as const;
 
@@ -13,7 +14,7 @@ export interface DispatchRulesInput {
   skillRoot: string;
   role: DispatchRulesRole;
   /** The orchestrator host; null renders the template blocks without host-file blocks. */
-  platform: PlatformKey | null;
+  platform: PlatformId | null;
   hostOs: NodeJS.Platform;
   diagnostics: boolean;
   /** The host's utility entry; the host role ignores it. */
@@ -43,17 +44,17 @@ const readSource = (file: string) => {
     throw new ToolError(
       2,
       "fault",
-      `Dispatch rules source ${file} cannot be read: ${error instanceof Error ? error.message : String(error)}`
+      `Dispatch rules source ${file} cannot be read: ${errorMessage(error)}`
     );
   }
 };
 
-/** Rewrites relative links to absolute angle-bracket targets, so a recipient with no skill-root base can follow them and `assertFilled` finds no relative link. */
+/** Rewrites relative links to absolute angle-bracket targets, so a recipient with no skill-root base can follow them and `renderTemplate` finds no relative link. */
 const absoluteLinks = (text: string, directory: string) =>
   text.replaceAll(
     /\[(?<label>[^\]]+)\]\((?<target>[^)\s]+)\)/gu,
     (link, label: string, target: string) => {
-      if (/^(?:#|<|[a-zA-Z][a-zA-Z0-9+.-]*:)/u.test(target)) {
+      if (!isRelativeLinkTarget(target)) {
         return link;
       }
 
@@ -117,13 +118,16 @@ export const renderDispatchRules = (input: DispatchRulesInput) => {
     role
   ).body;
 
-  const dispatchRules = absoluteLinks(
-    fillSlots("dispatch-rules", template, {
-      utilityLaunch: entry
-        ? `Utility tier for this host — ${entry.launchAs}.`
-        : UNCONFIGURED,
-    }),
-    templates
+  const dispatchRules = renderTemplate(
+    "dispatch-rules",
+    absoluteLinks(template, templates),
+    {
+      slots: {
+        utilityLaunch: entry
+          ? `Utility tier for this host — ${entry.launchAs}.`
+          : UNCONFIGURED,
+      },
+    }
   );
 
   return [

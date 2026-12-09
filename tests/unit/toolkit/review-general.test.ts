@@ -4,23 +4,23 @@ import path from "node:path";
 import { test } from "node:test";
 
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
-import { fixture, report } from "../../helpers/review-fixture.ts";
 import {
   anything,
+  defined,
   flag,
   jsonObject,
   listOf,
   narrow,
   numeric,
   optional,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { fixture, report } from "../../helpers/review-fixture.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 type ReviewFixture = Awaited<ReturnType<typeof fixture>>;
@@ -31,7 +31,7 @@ const ceilingId = (review: string, ceiling: number) =>
   `ceiling:${review}:${ceiling}`;
 
 const addRecord = async (f: ReviewFixture, record: JsonObject) =>
-  await appendRecord(f.session, record, f.deps);
+  await appendRecords(f.session, record, f.deps);
 
 const openCeiling = async (f: ReviewFixture, review: string, ceiling: number) =>
   await addRecord(f, {
@@ -377,7 +377,7 @@ test("rejected MUST disagreement escalates and explicit resolution re-arms retai
           );
 
       return {
-        outcome: { status: "ok", text, resume: null, sessionId: null },
+        outcome: { status: "ok", text, sessionId: null },
         invocations: [],
       };
     };
@@ -483,7 +483,6 @@ test("unanswered source in past-cap rejection rounds escalate across edits and r
           outcome: {
             status: "ok",
             text: report(undefined, undefined, "MUST"),
-            resume: null,
             sessionId: null,
           },
           invocations: [],
@@ -733,7 +732,6 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
         outcome: {
           status: "ok",
           text: report("§ Work", `Defect ${step}`, severity),
-          resume: null,
           sessionId: null,
         },
         invocations: [],

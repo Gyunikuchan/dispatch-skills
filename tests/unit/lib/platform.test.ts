@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { PLATFORMS } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
-  claudeHostSandboxed,
+  hostSandboxed,
   currentOs,
   hostOsOf,
   launchLine,
@@ -11,10 +12,7 @@ import {
   osFacts,
   summaryLaunch,
 } from "../../../skills/dispatch/scripts/lib/platform.ts";
-import type {
-  OsEnv,
-  PlatformKey,
-} from "../../../skills/dispatch/scripts/lib/platform.ts";
+import type { OsEnv } from "../../../skills/dispatch/scripts/lib/platform.ts";
 
 const envOf = (values: Record<string, string>) => (name: string) =>
   values[name];
@@ -72,7 +70,7 @@ test("os facts: os, WSL, bubblewrap, argv limit, PATH and PATHEXT", () => {
 
 test("orchestrator comes from the recorded host and that platform's model markers only", () => {
   assert.equal(orchestratorFor(undefined, envOf({ CLAUDECODE: "1" })), null);
-  const copilotHost: PlatformKey = "copilot";
+  const copilotHost: PlatformId = "copilot";
   assert.deepEqual(
     orchestratorFor(
       copilotHost,
@@ -96,7 +94,7 @@ test("orchestrator comes from the recorded host and that platform's model marker
     model: null,
   });
 
-  // A hand-edited manifest never yields a platform outside PlatformKey, including inherited object keys.
+  // A hand-edited manifest never yields a platform outside PlatformId, including inherited object keys.
   for (const host of ["unknown-x", "github-copilot", "", 7, null, "toString"]) {
     assert.equal(
       orchestratorFor(host, envOf({ CODEX_MODEL: "x" })),
@@ -106,17 +104,18 @@ test("orchestrator comes from the recorded host and that platform's model marker
   }
 });
 
-test("claudeHostSandboxed detects SANDBOX_RUNTIME or SANDBOX=1", () => {
+test("hostSandboxed detects a Claude host's SANDBOX_RUNTIME or SANDBOX=1 and no other platform's", () => {
   assert.equal(
-    claudeHostSandboxed(envOf({ SANDBOX_RUNTIME: "seatbelt" })),
+    hostSandboxed("claude", envOf({ SANDBOX_RUNTIME: "seatbelt" })),
     true
   );
-  assert.equal(claudeHostSandboxed(envOf({ SANDBOX: "1" })), true);
-  assert.equal(claudeHostSandboxed(envOf({})), false);
+  assert.equal(hostSandboxed("claude", envOf({ SANDBOX: "1" })), true);
+  assert.equal(hostSandboxed("claude", envOf({})), false);
   assert.equal(
-    claudeHostSandboxed(envOf({ SANDBOX: "0", SANDBOX_RUNTIME: "" })),
+    hostSandboxed("claude", envOf({ SANDBOX: "0", SANDBOX_RUNTIME: "" })),
     false
   );
+  assert.equal(hostSandboxed("codex", envOf({ SANDBOX: "1" })), false);
 });
 
 test("launchLine and summaryLaunch use one host-neutral format", () => {
@@ -150,8 +149,8 @@ test("launchLine and summaryLaunch use one host-neutral format", () => {
   );
 });
 
-test("PlatformKey names exactly the registry platform ids", () => {
-  const keys: readonly PlatformKey[] = PLATFORMS;
+test("orchestratorFor accepts exactly the registry platform ids", () => {
+  const keys: readonly PlatformId[] = PLATFORMS;
 
   assert.deepEqual(
     keys.map((key) => orchestratorFor(key, envOf({}))?.platform),

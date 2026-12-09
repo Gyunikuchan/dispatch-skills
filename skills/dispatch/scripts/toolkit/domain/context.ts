@@ -1,7 +1,8 @@
-import path from "node:path";
-
 import { defined } from "./defined.ts";
+import { linter } from "./document-lint.ts";
+import type { LintDefect } from "./document-lint.ts";
 import { sectionRanges, structuralLines } from "./markdown-structure.ts";
+import { lineCount, LINE_REF, safeRelativePath } from "./relative-path.ts";
 
 const CONTEXT_SECTIONS = [
   "Map",
@@ -29,12 +30,18 @@ interface ParsedContextMap {
   sections: Record<ContextSection, string[]>;
 }
 
-interface ContextLintIssue {
-  code: string;
-  severity: "defect" | "warning";
-  line: number | null;
-  message: string;
-}
+const lint = linter({
+  "context-ref-unsafe": "defect",
+  "context-ref-missing": "defect",
+  "context-ref-range": "defect",
+  "context-quote-missing": "warning",
+  "context-quote-mismatch": "defect",
+  "context-commit": "defect",
+  "context-missing-section": "warning",
+  "context-missing-ref": "warning",
+  "context-size": "defect",
+  "context-size-warning": "warning",
+});
 
 interface ContextLintOptions {
   readRepoFile: (relativePath: string) => string | null;
@@ -55,7 +62,6 @@ const REQUIRED_LINE_SECTIONS = new Set<ContextSection>([
 ]);
 
 const OPTIONAL_SECTIONS = new Set<ContextSection>(["Conventions"]);
-const REF_LINE = /^(?<cap1>.+):(?<cap2>\d+)(?:-(?<cap3>\d+))?$/u;
 
 const entries = (
   lines: ReturnType<typeof structuralLines>,
@@ -124,7 +130,7 @@ const pathOnlyReference: (
   allowBare = false
 ) => {
   const ref = value.trim();
-  const withLines = REF_LINE.exec(ref);
+  const withLines = LINE_REF.exec(ref);
 
   if (withLines) {
     return {
@@ -151,38 +157,6 @@ const inlineReferences = (text: string, allowBare: boolean) =>
     return ref ? [ref] : [];
   });
 
-export const safeRelativePath = (value: string) => {
-  if (
-    !value ||
-    value.includes("\\") ||
-    value.includes("\0") ||
-    path.isAbsolute(value) ||
-    path.win32.isAbsolute(value) ||
-    /^[A-Za-z]:/u.test(value)
-  ) {
-    return false;
-  }
-
-  const normalized = path.posix.normalize(value);
-
-  return (
-    normalized !== "." &&
-    normalized !== ".." &&
-    !normalized.startsWith("../") &&
-    !path.posix.isAbsolute(normalized)
-  );
-};
-
-const lineCount = (source: string) => {
-  if (!source) {
-    return 0;
-  }
-
-  const breaks = source.match(/\n/gu)?.length ?? 0;
-
-  return source.endsWith("\n") ? breaks : breaks + 1;
-};
-
 const quoteFrom = (text: string) => {
   const quotes = [
     ...text.matchAll(/"(?<cap1>(?:\\.|[^"\\])*)"|“(?<cap2>[^”]*)”/gu),
@@ -205,45 +179,13 @@ const normalizeWhitespace = (value: string) =>
 const sectionReferences = (section: ContextSection, entry: string) =>
   inlineReferences(entry, section === "Coverage" || section === "Precedent");
 
-type AddIssue = (
-  severity: ContextLintIssue["severity"],
-  code: string,
-  line: number | null,
-  message: string
-) => void;
+type AddIssue = (...args: Parameters<typeof lint>) => void;
 
 interface CheckedReference {
   ref: ContextReference;
   content: string | null;
   rangeValid: boolean;
 }
-
-const cachedReader = (
-  readRepoFile: (relativePath: string) => string | null
-) => {
-  const cache = new Map<string, string | null>();
-
-  return (ref: string) => {
-    const cached = cache.get(ref);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    let content: string | null = null;
-
-    try {
-      content = readRepoFile(ref);
-    } catch {
-      /* A failed repository read is a missing ref. */
-      void 0;
-    }
-
-    cache.set(ref, content);
-
-    return content;
-  };
-};
 
 const checkReference = (
   ref: ContextReference,
@@ -253,7 +195,6 @@ const checkReference = (
 ): CheckedReference => {
   if (!safeRelativePath(ref.path)) {
     add(
-      "defect",
       "context-ref-unsafe",
       line,
       `Reference path "${ref.path}" is absolute or escapes the repository root.`
@@ -266,7 +207,6 @@ const checkReference = (
 
   if (content === null) {
     add(
-      "defect",
       "context-ref-missing",
       line,
       `Referenced repository file is missing or unreadable: ${ref.path}.`
@@ -289,7 +229,6 @@ const checkReference = (
     end > lineCount(content)
   ) {
     add(
-      "defect",
       "context-ref-range",
       line,
       `Reference line range ${ref.start}-${end} is outside ${ref.path}.`
@@ -311,7 +250,6 @@ const checkInvariantQuote = (
 
   if (quote === null || !quote.trim()) {
     add(
-      "warning",
       "context-quote-missing",
       line,
       "Invariant entry needs a verbatim quote in double quotes."
@@ -339,7 +277,6 @@ const checkInvariantQuote = (
 
   if (!normalizeWhitespace(selected).includes(normalizeWhitespace(quote))) {
     add(
-      "defect",
       "context-quote-mismatch",
       line,
       `Invariant quote does not appear in ${cited.ref.path}:${start}-${end}.`
@@ -377,16 +314,13 @@ const missingRefRequirement = (
 export const lintContextMap = (source: string, options: ContextLintOptions) => {
   const lines = structuralLines(source);
   const map = parseContextMap(source);
-  const defects: ContextLintIssue[] = [];
-  const warnings: ContextLintIssue[] = [];
+  const defects: LintDefect[] = [];
+  const warnings: LintDefect[] = [];
 
-  const add: AddIssue = (severity, code, line, message) => {
-    (severity === "defect" ? defects : warnings).push({
-      code,
-      severity,
-      line,
-      message,
-    });
+  const add: AddIssue = (...args) => {
+    const issue = lint(...args);
+
+    (issue.severity === "defect" ? defects : warnings).push(issue);
   };
 
   if (map.commit !== null && !isValidCommit(map.commit)) {
@@ -395,14 +329,13 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       null;
 
     add(
-      "defect",
       "context-commit",
       line,
       "Commit must be a bare hexadecimal revision from 7 to 64 characters."
     );
   }
 
-  const read = cachedReader(options.readRepoFile);
+  const read = options.readRepoFile;
 
   for (const section of CONTEXT_SECTIONS) {
     const sectionRangesForName = sectionRanges(lines, `## ${section}`);
@@ -410,7 +343,6 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
     if (!sectionRangesForName.length) {
       if (!OPTIONAL_SECTIONS.has(section)) {
         add(
-          "warning",
           "context-missing-section",
           null,
           `Context map has no ## ${section} section.`
@@ -426,7 +358,7 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       const requirement = missingRefRequirement(section, refs, entry.text);
 
       if (requirement !== null) {
-        add("warning", "context-missing-ref", entry.line, requirement);
+        add("context-missing-ref", entry.line, requirement);
       }
 
       const checked = refs.map((ref) =>
@@ -444,14 +376,12 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
 
   if (bytes > hardLimit) {
     add(
-      "defect",
       "context-size",
       null,
       `Context map is ${bytes} UTF-8 bytes; the hard limit is ${hardLimit}.`
     );
   } else if (bytes > DEFAULT_MAP_BUDGET) {
     add(
-      "warning",
       "context-size-warning",
       null,
       `Context map is ${bytes} UTF-8 bytes; the warning budget is ${DEFAULT_MAP_BUDGET}.`

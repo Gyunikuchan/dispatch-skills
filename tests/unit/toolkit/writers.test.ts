@@ -3,32 +3,31 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import type { JsonObject } from "../../../skills/dispatch/scripts/lib/config.ts";
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import type { Fold } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import type {
+  Fold,
+  LedgerRecord,
+} from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
+  integrationTerminal,
   isStale,
   launches,
   terminalWorktrees,
+  writerLaunches,
   writerStates,
 } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
 import { defined } from "../../helpers/guards.ts";
+import { ledgerRow } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
-const row = (seq: number, kind: string, data: JsonObject) => ({
-  seq,
-  kind,
-  data,
-  key: String(seq),
-  at: "now",
-  by: "tool",
-});
+const row = (seq: number, kind: string, data: JsonObject) =>
+  ledgerRow({ seq, kind, data, key: String(seq), at: "now", by: "tool" });
 
 const launch = row(2, "writer", {
   phase: "launched",
@@ -211,6 +210,36 @@ describe("writer records", () => {
       }),
       []
     );
+
+    // A finished launch whose integration abandoned its own candidate is settled; an abandoned older candidate is not.
+    const abandonedIntegration = (candidate: string) =>
+      fold(
+        opened,
+        launch,
+        finished,
+        row(4, "integrate", {
+          phase: "abandoned",
+          task: "T1",
+          candidate,
+          reason: "drop",
+        }),
+        delivered
+      );
+
+    const settled = abandonedIntegration("commit");
+
+    assert.deepEqual(integrationTerminal(settled, writerLaunches(settled)), {
+      source: "head",
+    });
+    assert.deepEqual(terminalWorktrees(settled, observed).toSorted(), [
+      ".state/worktrees/T1-1",
+      "integration",
+    ]);
+
+    const stale = abandonedIntegration("older");
+
+    assert.equal(integrationTerminal(stale, writerLaunches(stale)), undefined);
+    assert.deepEqual(terminalWorktrees(stale, observed), []);
   });
 });
 
@@ -242,7 +271,7 @@ describe("worktree create --brief gates", () => {
     try {
       f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
       f.artifact("work.plan.md", PLAN);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -278,7 +307,7 @@ describe("worktree create --brief gates", () => {
       assert.equal(unapproved.exit, 4);
       assert.equal(unapproved.output.reason, "missing-confirmation");
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "level",
@@ -340,7 +369,7 @@ describe("worktree create --brief gates", () => {
         ["level", "orchestrator", { level: "low" }],
       ] as const) {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends share one session
-        await appendRecord(
+        await appendRecords(
           f.session,
           {
             kind,
@@ -458,7 +487,7 @@ describe("worktree create --relaunch", () => {
 
         for (const [index, append] of appends.entries()) {
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends share one session
-          await appendRecord(
+          await appendRecords(
             f.session,
             { ...append, key: `${append.kind}-${index}` },
             f.deps

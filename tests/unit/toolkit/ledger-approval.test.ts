@@ -5,15 +5,14 @@ import { test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
   gate,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
-import type { JsonObject } from "./helpers/json.ts";
-import { narrow, refusal } from "./helpers/json.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { defined, narrow, refusal } from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import {
   confirmRejection,
   corruptRejectionRound,
@@ -62,7 +61,7 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind,
@@ -111,8 +110,8 @@ test("design-stage bindings retain revisions and block plan-dependent effects un
       },
     };
 
-    const saved = await appendRecord(f.session, edit, f.deps);
-    assert.deepEqual(await appendRecord(f.session, edit, f.deps), {
+    const saved = await appendRecords(f.session, edit, f.deps);
+    assert.deepEqual(await appendRecords(f.session, edit, f.deps), {
       ...saved,
       deduped: true,
     });
@@ -349,7 +348,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
       f.artifact(names[kind], plain[kind]);
     }
 
-    const appendRecordResult = await appendRecord(
+    const appendRecordResult = await appendRecords(
       f.session,
       { kind: "bind", key: "bind", by: "orchestrator", data: names },
       f.deps
@@ -362,7 +361,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
       latest(foldLedger(f.session), "bind")
     );
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "confirm",
@@ -373,7 +372,7 @@ test("approval survives formatting-only artifact rewrites and refuses meaning ch
       },
       f.deps
     );
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "approval",
@@ -419,7 +418,7 @@ const boundPlan = async () => {
   let n = 0;
 
   const add = async (kind: string, data: JsonObject, extra: JsonObject = {}) =>
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind,
@@ -588,7 +587,7 @@ test("integrate verification records validate outcomes and cycle identity", asyn
     let n = 0;
 
     const add = async (kind: string, data: JsonObject) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, data, by: "orchestrator", key: `verification-${(n += 1) - 1}` },
         f.deps
@@ -762,7 +761,7 @@ test("a design-only approval binds spec and design, takes allIncrements either w
       data: JsonObject,
       extra: JsonObject = {}
     ) =>
-      await appendRecord(
+      await appendRecords(
         f.session,
         { kind, data, by: "orchestrator", key: `k${(n += 1) - 1}`, ...extra },
         f.deps

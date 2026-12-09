@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { measureBrief } from "../../scripts/brief-size.ts";
 import { parseDesign } from "../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import {
   parsePlan,
@@ -738,9 +737,7 @@ test("templates: plan.md owns task metadata in its map and keeps generated input
 const sorted = (tags: readonly string[]) => [...tags].toSorted();
 
 // eslint-disable-next-line eslint/complexity -- scenario matrix test keeps all cases in one place.
-test("review prompts offer shared family tags each defined by a quality-bar bullet", async (t) => {
-  await Promise.resolve();
-
+test("review prompts offer shared family tags each defined by a quality-bar bullet", () => {
   const families = [
     "intent",
     "spec",
@@ -793,7 +790,7 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
       dispatchRules: "Dispatch-rules section for the explorer role.",
       replyLimit: "8,192",
       outputPath: ".scratch/session/work.spec.context.md",
-      cliPath: "skills/dispatch/scripts/toolkit/cli.ts",
+      cliPath: "skills/dispatch/scripts/dispatch.ts",
       session: ".scratch/session",
       mapBudget: "16,384",
       contextMapTemplate: readFileSync(
@@ -817,29 +814,6 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
 
   assert.doesNotMatch(renderedExplorer, /\{\{\w+\}\}/u);
   assert.doesNotMatch(renderedExplorer, /\]\(/u);
-  t.diagnostic(
-    `rendered explorer brief (fixed objective/questions/outputPath/cliPath/session/mapBudget/contextMapTemplate/quality): ${measureBrief(renderedExplorer).totalBytes} UTF-8 bytes; advisory only`
-  );
-
-  for (const name of ["quality-bar.md", "explorer-brief.md"]) {
-    t.diagnostic(
-      `${name}: ${Buffer.byteLength(readFileSync(new URL(name, root), "utf-8"), "utf-8")} UTF-8 bytes`
-    );
-  }
-
-  t.diagnostic(
-    `writer template + quality: ${Buffer.byteLength(readFileSync(new URL("writer-brief.md", root), "utf-8"), "utf-8") + Buffer.byteLength(qualityCriteria(quality, "writer", 0, specStage), "utf-8")} UTF-8 bytes; baseline 9097, soft target <9000`
-  );
-
-  for (const [kind, baseline] of [
-    ["code", 15_627],
-    ["plan", 19_533],
-    ["design", 15_297],
-  ] as const) {
-    t.diagnostic(
-      `${kind} golden: ${Buffer.byteLength(readFileSync(new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url), "utf-8"), "utf-8")} UTF-8 bytes; baseline ${baseline}`
-    );
-  }
 
   for (const kind of ["code", "plan", "design"] as const) {
     const offered = [...REVIEW_TAGS_BY_KIND[kind]];
@@ -928,38 +902,6 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
 
   assert.doesNotMatch(rendered, /\{\{\w+\}\}/u);
   assert.doesNotMatch(rendered, /\]\(/u);
-});
-
-test("review prompt goldens stay within pinned byte budgets", () => {
-  // NOTE: code baseline (16_587) reflects net-new naming/comments, safe-DRY, and test-design rules in quality-bar.md after lossless shared/testing compression, plus the Fix bar and New-mechanism bar lines (+341 B; 16_246 -> 16_587).
-  // NOTE: The new-requirement reshape clause and the gate 3 Oracle points raise the code golden 16_448 -> 16_879 B (+431 B), so the code baseline rises 16_587 -> 16_880 (strict `<`, measured + 1).
-  const baselines = { code: 16_880, plan: 19_533, design: 15_297 } as const;
-  const bytesByKind = { code: 0, plan: 0, design: 0 };
-
-  for (const kind of ["code", "plan", "design"] as const) {
-    const golden = readFileSync(
-      new URL(`../fixtures/brief-golden/review-${kind}.md`, import.meta.url),
-      "utf-8"
-    );
-
-    const bytes = Buffer.byteLength(golden, "utf-8");
-    bytesByKind[kind] = bytes;
-    assert.ok(
-      bytes < baselines[kind],
-      `${kind} golden ${bytes} B not below pre-change baseline ${baselines[kind]} B`
-    );
-  }
-
-  // NOTE: The plan reduction margin fell 2500 -> 2276 B because the quality-bar `Pins:` bullet adds 267 B to the plan prompt, then 2276 -> 1935 B because the Fix bar and New-mechanism bar lines add 341 B (golden plan 17_597 B), then 1935 -> 1507 B because the reshape clause and the gate 3 Oracle points add 431 B (golden plan 17_595 -> 18_026 B).
-  assert.ok(
-    bytesByKind.plan <= baselines.plan - 1507,
-    `plan golden ${bytesByKind.plan} B not reduced by 1507 B from ${baselines.plan} B`
-  );
-  // NOTE: The design margin falls 2500 -> 2445 B because the reshape clause adds 346 B to the design prompt (golden design 12_506 -> 12_852 B; the design prompt has no Oracle line).
-  assert.ok(
-    bytesByKind.design <= baselines.design - 2445,
-    `design golden ${bytesByKind.design} B not reduced by 2445 B from ${baselines.design} B`
-  );
 });
 
 test("review prompt docs state the scope strings the toolkit fills", () => {

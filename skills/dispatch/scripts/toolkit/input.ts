@@ -2,11 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { stripBom } from "../lib/fs-ext.ts";
-import { parseJson } from "../lib/integrity.ts";
-import type { HandlerContext } from "./cli.ts";
+import { parseJson } from "../lib/json.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ToolError } from "./output.ts";
 
-export const readRequiredReason = (ctx: HandlerContext) => {
+/** The argv and stdin a payload reader reads; a full handler context satisfies it. */
+export interface PayloadInput {
+  readonly args: HandlerContext["args"];
+  readonly values: HandlerContext["values"];
+  readonly deps: Pick<CliDeps, "readStdin">;
+}
+
+export const readRequiredReason = (ctx: Pick<PayloadInput, "values">) => {
   const value = ctx.values["reason"];
 
   if (typeof value !== "string" || !value.trim()) {
@@ -33,6 +40,8 @@ export interface TextPayloadSpec {
 export type JsonPayloadSpec = TextPayloadSpec & {
   readonly direct?: readonly DirectFieldSpec[];
   readonly optional?: boolean;
+  /** Appended to the unreadable-file refusal; malformed JSON keeps its own message. */
+  readonly unreadableHint?: string;
 };
 
 type RawSource =
@@ -41,9 +50,10 @@ type RawSource =
   | { readonly kind: "raw"; readonly text: string; readonly origin: string };
 
 const readFileOrStdin = (
-  ctx: HandlerContext,
+  ctx: PayloadInput,
   source: unknown,
-  label: string
+  label: string,
+  unreadableHint?: string
 ) => {
   if (typeof source !== "string" || !source.trim()) {
     throw new ToolError(
@@ -82,16 +92,13 @@ const readFileOrStdin = (
     throw new ToolError(
       1,
       "invalid-input",
-      `Cannot read ${label} file ${source}`
+      `Cannot read ${label} file ${source}${unreadableHint === undefined ? "" : `; ${unreadableHint}`}`
     );
   }
 };
 
 // oxlint-disable-next-line eslint/complexity -- source resolution branches per positional/flag mode count and entry shape.
-const resolveSource = (
-  ctx: HandlerContext,
-  spec: JsonPayloadSpec
-): RawSource => {
+const resolveSource = (ctx: PayloadInput, spec: JsonPayloadSpec): RawSource => {
   if (spec.positional !== undefined && ctx.args.length > 1) {
     throw new ToolError(
       1,
@@ -214,13 +221,18 @@ const resolveSource = (
     };
   }
 
-  const loaded = readFileOrStdin(ctx, posArg ?? fileVal, spec.label);
+  const loaded = readFileOrStdin(
+    ctx,
+    posArg ?? fileVal,
+    spec.label,
+    spec.unreadableHint
+  );
 
   return { kind: "raw", text: loaded.text, origin: loaded.origin };
 };
 
 /** Reads a non-blank text payload from a positional/flag file path, stdin `-`, or an inline text flag. */
-export const readTextPayload = (ctx: HandlerContext, spec: TextPayloadSpec) => {
+export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
   const resolved = resolveSource(ctx, spec);
 
   if (resolved.kind !== "raw") {
@@ -239,7 +251,7 @@ export const readTextPayload = (ctx: HandlerContext, spec: TextPayloadSpec) => {
 };
 
 /** Reads and parses a JSON payload from a file path, stdin `-`, inline `--json` flag, or co-required direct flags. */
-export const readJsonPayload = (ctx: HandlerContext, spec: JsonPayloadSpec) => {
+export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
   const resolved = resolveSource(ctx, spec);
 
   if (resolved.kind === "none") {

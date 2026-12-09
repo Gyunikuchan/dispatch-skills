@@ -1,30 +1,61 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { errorMessage } from "../lib/fs-ext.ts";
 import { nodeLinkFs } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
-import { reviewId, loadRejections } from "./confirmations.ts";
+import { loadRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
 import { RESOLUTION_HEADING } from "./domain/document-lint.ts";
+import {
+  parseReviewSubject,
+  reviewId,
+  isArtifactReview,
+  reviewSubject,
+  stepBackSubject,
+} from "./domain/ids.ts";
 import { sectionRanges, structuralLines } from "./domain/markdown-structure.ts";
-import { neutralizeComments } from "./domain/sanitize.ts";
-import { effectiveSeverity, RANK } from "./domain/severity.ts";
-import type { Finding, Severity, StepBack } from "./domain/types.ts";
+import { isFindingOrigin } from "./domain/report.ts";
+import { cell, line } from "./domain/sanitize.ts";
+import {
+  currentSeverity,
+  findingRulings,
+  isRuling,
+  isSeverity,
+  RANK,
+} from "./domain/severity.ts";
+import type { FindingRuling } from "./domain/severity.ts";
+import type { Finding, StepBack } from "./domain/types.ts";
 import { admission, renderBudget } from "./findings.ts";
-import { foldLedger, latest } from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
+import { foldLedger } from "./ledger.ts";
 import { present } from "./narrow.ts";
+import type { Fold } from "./records.ts";
+import { latest } from "./records.ts";
 import {
   reviewDirectory,
   reviewFindingsFile,
   reviewPointer,
+  readReviews,
   reviewRoundDirectory,
 } from "./review-state.ts";
-import { readReviews } from "./review-storage.ts";
-import type { ReviewRound } from "./review-storage.ts";
-import type { WalkthroughView } from "./walkthrough.ts";
+import type { ReviewRound } from "./review-state.ts";
 
-type ReviewRow = WalkthroughView["reviewRows"][number];
+/** One review finding as the walkthrough and the findings section list it. */
+export interface ReviewRow {
+  review: string;
+  id: string;
+  round: number;
+  severity: string;
+  /** The reviewer's severity when a ruling correction lowered it. */
+  downgradedFrom?: string;
+  /** `model/effort` of each source slot, or the slot id when the roster lacks it. */
+  sources?: readonly string[];
+  ruling: FindingRuling | null;
+  rationale: string;
+  recurrence?: string;
+  unresolved?: string;
+  origin?: string;
+}
 
 export interface RoundLink {
   review: string;
@@ -32,29 +63,6 @@ export interface RoundLink {
   findings: number;
   path: string;
 }
-
-const RULINGS = ["accepted", "rejected", "duplicate", "deferred"] as const;
-const isSeverity = (value: string): value is Severity => value in RANK;
-
-export const line = (value: unknown) =>
-  neutralizeComments(
-    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
-    String(value ?? "")
-      .replaceAll(/\r\n?/gu, "\n")
-      .replaceAll("\n", " ")
-      .trim()
-  );
-
-const cell = (value: unknown) =>
-  neutralizeComments(
-    // oxlint-disable-next-line typescript/no-base-to-string -- renderer input is a scalar string or nullish; String renders its scalar text.
-    String(value ?? "")
-      .replaceAll(/\r\n?/gu, "\n")
-      .replaceAll("\n", " ")
-      .replaceAll("\\", String.raw`\\`)
-      .replaceAll("|", String.raw`\|`)
-      .trim()
-  );
 
 // Only captured responder metadata identifies the model; roster effort needs a matching CLI slot.
 // oxlint-disable-next-line eslint/complexity -- label branches per responder nativeness, physical-slot match, and effort presence.
@@ -166,20 +174,10 @@ export const reviewRows = (
         trigger?: unknown;
       };
 
-      const history = fold.records.filter(
-        (record) =>
-          record.kind === "ruling" &&
-          record.data["subject"] === `review:${round.review}:${finding.id}`
-      );
-
+      const history = findingRulings(fold.records, round.review, finding.id);
       const ruling = history.at(-1);
-
-      const stored =
-        typeof finding.severity === "string" ? finding.severity : "unknown";
-
-      const severity: string = isSeverity(stored)
-        ? effectiveSeverity({ ...finding, severity: stored }, history)
-        : stored;
+      const severity = currentSeverity(finding, history);
+      const stored = finding.severity;
 
       const rulingValue: unknown = ruling?.data["ruling"];
 
@@ -200,7 +198,7 @@ export const reviewRows = (
         sources: (Array.isArray(finding.sources) ? finding.sources : [])
           .filter((id): id is string => typeof id === "string")
           .map((id) => slotLabel(round, id)),
-        ruling: RULINGS.find((value) => value === rulingValue) ?? null,
+        ruling: isRuling(rulingValue) ? rulingValue : null,
         rationale:
           (confirmation && confirmation.state !== "confirmed"
             ? `[${confirmation.state} reviewer confirmation] `
@@ -214,11 +212,7 @@ export const reviewRows = (
         ...(typeof finding.unresolved?.of === "string" && {
           unresolved: finding.unresolved.of,
         }),
-        ...((finding.origin === "original" ||
-          finding.origin === "fix-induced" ||
-          finding.origin === "unknown") && {
-          origin: finding.origin,
-        }),
+        ...(isFindingOrigin(finding.origin) && { origin: finding.origin }),
       });
     }
   }
@@ -349,7 +343,7 @@ export const rulingsTemplate = (
     by: "orchestrator",
     key: `ruling:${review}:${round}:${id}`,
     data: {
-      subject: `review:${review}:${id}`,
+      subject: reviewSubject(review, id),
       ruling: "",
       rationale: "",
       fix: "",
@@ -360,9 +354,9 @@ export const rulingsTemplate = (
         {
           kind: "ruling",
           by: "orchestrator",
-          key: `step-back:${review}:${round}`,
+          key: stepBackSubject(review, round),
           data: {
-            subject: `step-back:${review}:${round}`,
+            subject: stepBackSubject(review, round),
             ruling: "",
             rationale: "",
           },
@@ -505,10 +499,13 @@ export const refreshFindingsSection = (
 
     return "updated";
   } catch (error) {
-    return skip(error instanceof Error ? error.message : String(error));
+    return skip(errorMessage(error));
   }
 };
 
-export const rulingReview = (subject: string) =>
-  /^review:(?<cap1>(?:plan|design)-[^:]+):R\d+-F\d+$/u.exec(subject)?.[1] ??
-  null;
+/** The plan or design review a ruling subject names; null for any other subject. */
+export const rulingReview = (subject: string) => {
+  const review = parseReviewSubject(subject)?.review;
+
+  return review !== undefined && isArtifactReview(review) ? review : null;
+};

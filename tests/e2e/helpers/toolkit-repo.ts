@@ -5,41 +5,42 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { isRecord } from "../../../skills/dispatch/scripts/lib/config.ts";
+import {
+  isRecord,
+  parseJson,
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import type {
   JsonObject,
   JsonValue,
-} from "../../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+} from "../../../skills/dispatch/scripts/lib/json.ts";
+import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
-import { normalizePlatform } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
+import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  main,
-  nodeDeps,
-} from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
-  isBoolean,
-  isString,
-  maybe,
   defined,
+  flag,
   narrow,
   nullable,
-  objectWith,
+  optional,
   text,
-} from "./json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
 
-const envelopeGuard = objectWith({
-  ok: isBoolean,
-  summary: isString,
-  reason: maybe(isString),
-  path: maybe(nullable(isString)),
+const envelopeGuard = withFields({
+  ok: flag,
+  summary: text,
+  reason: optional(text),
+  path: optional(nullable(text)),
 });
 
 const readEnvelope = (raw: string) => narrow(parseJson(raw), envelopeGuard);
@@ -100,6 +101,39 @@ export const contextMapSource = [
   "",
 ].join("\n");
 
+/** Initializes a Git repository on branch main with a fixed identity and no line-ending conversion; a `message` commits `files`. */
+export const initRepo = (
+  dir: string,
+  files: Readonly<Record<string, string>> = {},
+  message?: string
+) => {
+  const git = (args: string[]) => {
+    const r = spawnSync("git", args, {
+      cwd: dir,
+      encoding: "utf-8",
+      windowsHide: true,
+    });
+
+    assert.equal(r.status, 0, r.stderr);
+  };
+
+  git(["init", "-q", "-b", "main"]);
+  git(["config", "core.autocrlf", "false"]);
+  git(["config", "user.name", "Toolkit Test"]);
+  git(["config", "user.email", "test@example.test"]);
+
+  for (const [relative, body] of Object.entries(files)) {
+    const file = path.join(dir, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+
+  if (message !== undefined) {
+    git(["add", "."]);
+    git(["commit", "-qm", message]);
+  }
+};
+
 let baseTemplate: string | null = null;
 
 const getBaseTemplate = () => {
@@ -115,37 +149,18 @@ const getBaseTemplate = () => {
       }
     });
 
-    const git = (args: string[]) => {
-      const r = spawnSync("git", args, {
-        cwd: dir,
-        encoding: "utf-8",
-        windowsHide: true,
-      });
-
-      assert.equal(r.status, 0, r.stderr);
-
-      return r.stdout.trim();
-    };
-
-    git(["init", "-b", "main"]);
-    fs.appendFileSync(
-      path.join(dir, ".git/config"),
-      "\n[core]\n\tautocrlf = false\n[user]\n\tname = Toolkit Test\n\temail = test@example.test\n"
+    initRepo(
+      dir,
+      {
+        "src/file.ts": "initial\n",
+        ".gitignore": "20261023T0000Z-test/\nignored\n",
+        "work.plan.md": planSource,
+        "work.plan.context.md": contextMapSource,
+        "work.spec.md":
+          "# Spec\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n",
+      },
+      "base"
     );
-    fs.mkdirSync(path.join(dir, "src"));
-    fs.writeFileSync(path.join(dir, "src/file.ts"), "initial\n");
-    fs.writeFileSync(
-      path.join(dir, ".gitignore"),
-      "20261023T0000Z-test/\nignored\n"
-    );
-    fs.writeFileSync(path.join(dir, "work.plan.md"), planSource);
-    fs.writeFileSync(path.join(dir, "work.plan.context.md"), contextMapSource);
-    fs.writeFileSync(
-      path.join(dir, "work.spec.md"),
-      "# Spec\n## Requirements\n### REQ-1 — Work\n- Acceptance: works\n"
-    );
-    git(["add", "."]);
-    git(["commit", "-m", "base"]);
   }
 
   if (baseTemplate === null) {
@@ -207,7 +222,7 @@ export const toolkitRepo = async (
 
   // Each session folder binds the same spec and plan and gets its own run helpers.
   const attach = async (target: string) => {
-    await appendRecord(
+    await appendRecords(
       target,
       {
         kind: "bind",
@@ -218,7 +233,7 @@ export const toolkitRepo = async (
       deps
     );
     const bound = currentHashes(root, latest(foldLedger(target), "bind"));
-    await appendRecord(
+    await appendRecords(
       target,
       {
         kind: "confirm",
@@ -232,7 +247,7 @@ export const toolkitRepo = async (
 
     const approve = async () => {
       const hashes = currentHashes(root, latest(foldLedger(target), "bind"));
-      await appendRecord(
+      await appendRecords(
         target,
         {
           kind: "confirm",
@@ -244,7 +259,7 @@ export const toolkitRepo = async (
         deps
       );
 
-      return await appendRecord(
+      return await appendRecords(
         target,
         {
           kind: "approval",
@@ -258,7 +273,7 @@ export const toolkitRepo = async (
     };
 
     const level = async (value = "low") =>
-      await appendRecord(
+      await appendRecords(
         target,
         {
           kind: "level",
@@ -270,7 +285,7 @@ export const toolkitRepo = async (
       );
 
     const edit = async (data: JsonObject) =>
-      await appendRecord(
+      await appendRecords(
         target,
         {
           kind: "edit",
@@ -281,59 +296,22 @@ export const toolkitRepo = async (
         deps
       );
 
-    const HOST_SENSITIVE = new Set([
-      "doctor run",
-      "review run",
-      "delegate run",
-      "brief render",
-      "brief explorer",
-      "brief orchestrator",
-      "brief test-cleanup",
-      "brief verifier",
-      "brief fix-review-lite",
-    ]);
-
+    // An empty flag set adds --host only where it is unconditional, so `worktree create --brief` tests can still omit it.
     const withHost = (args: string[]) => {
       if (args.includes("--host")) {
         return args;
       }
 
-      if (!HOST_SENSITIVE.has(`${args[0]} ${args[1]}`)) {
+      if (!hostRequired(`${args[0]} ${args[1]}`, {})) {
         return args;
       }
 
       const platform = deps.orchestrator?.platform;
 
-      let host: string;
-
-      if (platform === undefined) {
-        try {
-          const config = narrow(
-            parseJson(
-              fs.readFileSync(
-                path.join(deps.skillRoot, "config.jsonc"),
-                "utf-8"
-              )
-            ),
-            objectWith({ reasoning: maybe(isRecord) })
-          );
-
-          const present = new Set(
-            Object.keys(config.reasoning ?? {}).map((key) =>
-              normalizePlatform(key)
-            )
-          );
-
-          host =
-            ["opencode", "claude", "agy", "copilot", "codex"].find(
-              (candidate) => !present.has(candidate)
-            ) ?? "opencode";
-        } catch {
-          host = "opencode";
-        }
-      } else {
-        host = normalizePlatform(platform);
-      }
+      const host =
+        platform === undefined
+          ? defaultTestHost(deps.skillRoot)
+          : normalizePlatform(platform);
 
       return [...args, "--host", host];
     };
@@ -343,7 +321,7 @@ export const toolkitRepo = async (
       const fold = foldLedger(target);
 
       const opened = fold.records.findLast(
-        (r) => r.kind === "integrate" && r.data["phase"] === "opened"
+        (r) => r.kind === "integrate" && r.data.phase === "opened"
       );
 
       if (
@@ -352,10 +330,10 @@ export const toolkitRepo = async (
           (r) =>
             r.seq > opened.seq &&
             r.kind === "integrate" &&
-            r.data["phase"] === "verification"
+            r.data.phase === "verification"
         )
       ) {
-        await appendRecord(
+        await appendRecords(
           target,
           {
             kind: "integrate",
@@ -415,7 +393,7 @@ export const toolkitRepo = async (
 
     const spawned = (
       args: string[],
-      entry = path.resolve("skills/dispatch/scripts/toolkit/cli.ts"),
+      entry = path.resolve("skills/dispatch/scripts/dispatch.ts"),
       env?: NodeJS.ProcessEnv
     ) =>
       spawnSync(
@@ -430,7 +408,7 @@ export const toolkitRepo = async (
 
     const concurrent = async (
       args: string[],
-      entry = path.resolve("skills/dispatch/scripts/toolkit/cli.ts"),
+      entry = path.resolve("skills/dispatch/scripts/dispatch.ts"),
       env?: NodeJS.ProcessEnv
     ) => {
       const child = spawn(
@@ -511,7 +489,7 @@ export const toolkitRepo = async (
       now: new Date("2026-10-23T00:01:00Z"),
     });
 
-    if (!isRecord(located) || !isString(located["path"])) {
+    if (!isRecord(located) || !text(located["path"])) {
       throw new Error("session init failed");
     }
 
@@ -535,14 +513,14 @@ export const ruleFixesUnaffected = async (
   r: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "session" | "deps">
 ) => {
   const fixes = foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data["phase"] === "fix"
+    (record) => record.kind === "integrate" && record.data.phase === "fix"
   );
 
   for (const { data } of fixes) {
-    const commit = text(defined(data["commit"]));
+    const commit = narrow(defined(data["commit"]), text);
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-    await appendRecord(
+    await appendRecords(
       r.session,
       {
         kind: "ruling",
@@ -573,7 +551,7 @@ export const captureIntegrationReview = (
   const hashes = currentHashes(r.root, latest(foldLedger(r.session), "bind"));
 
   const opened = foldLedger(r.session).records.find(
-    (x) => x.data["phase"] === "opened"
+    (x) => x.data.phase === "opened"
   );
 
   assert.ok(opened, "opened integrate record");

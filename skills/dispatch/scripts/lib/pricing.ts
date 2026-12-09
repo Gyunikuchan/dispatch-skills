@@ -3,8 +3,10 @@
 
 import path from "node:path";
 
-import { isRecord, loadConfig, readReal } from "./config.ts";
-import type { JsonValue, ReadFile } from "./config.ts";
+import { loadConfig, readReal } from "./config.ts";
+import type { ReadFile } from "./config.ts";
+import { isRecord } from "./json.ts";
+import type { JsonValue } from "./json.ts";
 import { BAND_EDGES, OTHER_KEY } from "./usage/bands.ts";
 import { BANDS, splitUsageKey } from "./usage/rows.ts";
 import type { Bands, Counters } from "./usage/rows.ts";
@@ -194,7 +196,7 @@ const rateKeys = (r: unknown) =>
     .toSorted()
     .join(",");
 
-const isIsoDate = (v: JsonValue | undefined): v is string => {
+export const isIsoDate = (v: JsonValue | undefined): v is string => {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(v)) {
     return false;
   }

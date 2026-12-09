@@ -214,50 +214,47 @@ const sessionDir = () => {
   }).path;
 };
 
-test(
-  "manifest write survives a transient Windows rename refusal",
-  { skip: process.platform === "win32" ? false : "Windows-only retry path" },
-  (t) => {
-    const dir = sessionDir();
-    const rename = fs.renameSync;
-    let refusals = 0;
+test("manifest write survives a transient Windows rename refusal", (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  assert.ok(descriptor);
+  Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
+  t.after(() => Object.defineProperty(process, "platform", descriptor));
+  const dir = sessionDir();
+  const rename = fs.renameSync;
+  let refusals = 0;
 
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-      if (String(to).endsWith("manifest.json") && refusals < 2) {
-        refusals += 1;
+  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+  t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
+    if (String(to).endsWith("manifest.json") && refusals < 2) {
+      refusals += 1;
 
-        throw Object.assign(new Error("manifest held open"), { code: "EPERM" });
-      }
+      throw Object.assign(new Error("manifest held open"), { code: "EPERM" });
+    }
 
-      rename(from, to);
-    }) as typeof fs.renameSync);
+    rename(from, to);
+  }) as typeof fs.renameSync);
 
-    recordHost(dir, "claude");
+  recordHost(dir, "claude");
 
-    assert.equal(refusals, 2);
-    assert.equal(readManifest(dir).host, "claude");
-    assert.deepEqual(
-      fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")),
-      []
-    );
-  }
-);
+  assert.equal(refusals, 2);
+  assert.equal(readManifest(dir).host, "claude");
+  assert.deepEqual(
+    fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")),
+    []
+  );
+});
 
-test("recording the host already on the manifest writes nothing", (t) => {
+test("recording the host already on the manifest writes nothing", () => {
   const dir = sessionDir();
   recordHost(dir, "claude");
-
-  const before = fs.readFileSync(path.join(dir, "manifest.json"), "utf-8");
-  const rename = t.mock.method(fs, "renameSync");
+  const manifest = path.join(dir, "manifest.json");
+  const before = fs.readFileSync(manifest, "utf-8");
+  fs.utimesSync(manifest, new Date(0), new Date(0));
 
   recordHost(dir, "claude");
 
-  assert.equal(rename.mock.callCount(), 0);
-  assert.equal(
-    fs.readFileSync(path.join(dir, "manifest.json"), "utf-8"),
-    before
-  );
+  assert.equal(fs.statSync(manifest).mtimeMs, 0);
+  assert.equal(fs.readFileSync(manifest, "utf-8"), before);
 });
 
 test("recording a different host replaces the manifest host", () => {

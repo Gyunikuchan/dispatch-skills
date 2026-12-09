@@ -34,7 +34,7 @@ Tag each finding with one bold family from the quality criteria above, `standard
 ### Budget
 The tool-turn target is advisory: stop early when grounded; exceed it only for an evidenced
 in-scope risk.
-Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed (~5m earlier), stop tool calls when prompted and answer from work so far.
+Platform delegates get a `[DEADLINE]` line: answer before it; if `wrap-up at` is listed, stop tool calls when prompted and answer from work so far.
 <<slot:budget>>
 
 ### Severity

@@ -1,26 +1,21 @@
 // Claude Code (spec §6.1): headless `acceptEdits` with unanswerable prompts denied (needs 2.1.259+);
 // sandbox via `--settings`; native Windows reports the sandbox inactive → `sandbox-unsupported`.
 
-import { isRecord } from "../lib/config.ts";
-import { parseJson } from "../lib/integrity.ts";
-import type { JsonObject, JsonValue } from "../lib/integrity.ts";
+import { isRecord, parseJson } from "../lib/json.ts";
+import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { validSessionId } from "../lib/session.ts";
 import { CLAUDE_INVOCATION_USAGE, claudeUsage } from "../lib/usage/claude.ts";
+import { osJoin } from "./os-path.ts";
 import {
   classifyFailure,
+  exitDetail,
   extractCleanResponse,
   extractSessionId,
   failOutcome,
   isSandboxUnsupported,
 } from "./response.ts";
 import { sessionUsageReader } from "./session-usage.ts";
-import type {
-  LaunchRequest,
-  OsEnv,
-  PlatformSpec,
-  ProcessResult,
-  RunOutcome,
-} from "./types.ts";
+import type { OsEnv, ProcessResult, RunOutcome, SpecOf } from "./types.ts";
 
 const SANDBOX_SETTINGS = JSON.stringify({ sandbox: { enabled: true } });
 
@@ -40,14 +35,11 @@ const ADVISORY = /^[^\n]*Sandbox disabled[^\n]*not active[^\n]*$/gimu;
 
 const exe = (env: OsEnv) => (env.os === "win32" ? ".exe" : "");
 
-const join = (env: OsEnv, ...parts: string[]) =>
-  parts.join(env.os === "win32" ? "\\" : "/");
-
 const claudeDesktopCandidates = (env: OsEnv) => {
   if (env.os === "darwin") {
     return [
       "/Applications/Claude.app/Contents/Resources/claude-code/claude",
-      join(
+      osJoin(
         env,
         env.home,
         "Applications/Claude.app/Contents/Resources/claude-code/claude"
@@ -57,7 +49,7 @@ const claudeDesktopCandidates = (env: OsEnv) => {
 
   if (env.os === "win32") {
     return [
-      join(
+      osJoin(
         env,
         env.home,
         "AppData",
@@ -152,14 +144,10 @@ const claudeSuccess = (
     status: "ok",
     text,
     sessionId,
-    resume:
-      sessionId !== undefined && sessionId !== null && sessionId !== ""
-        ? `claude --resume ${sessionId}`
-        : null,
   };
 };
 
-export const claude: PlatformSpec = {
+export const claude: SpecOf<"claude"> = {
   usage: claudeUsage,
   sessionUsage: sessionUsageReader(
     "claude",
@@ -175,8 +163,8 @@ export const claude: PlatformSpec = {
       candidates: (env) => [
         env.os === "win32" ? "claude.exe" : "claude",
         ...(env.os === "win32" ? ["claude.cmd"] : []),
-        join(env, env.home, ".local", "bin", `claude${exe(env)}`),
-        join(env, env.home, ".claude", "local", `claude${exe(env)}`),
+        osJoin(env, env.home, ".local", "bin", `claude${exe(env)}`),
+        osJoin(env, env.home, ".claude", "local", `claude${exe(env)}`),
       ],
     },
     {
@@ -188,7 +176,7 @@ export const claude: PlatformSpec = {
       candidates: (env) =>
         [".vscode", ".vscode-insiders", ".vscode-server", ".cursor"].map(
           (dir) =>
-            join(
+            osJoin(
               env,
               env.home,
               dir,
@@ -202,25 +190,22 @@ export const claude: PlatformSpec = {
     },
   ],
   sandbox: {
-    flags: ["--settings", SANDBOX_SETTINGS],
     inactive: /Sandbox disabled[^\n]*not active/iu,
 
     // Seatbelt on macOS, Bubblewrap on Linux/WSL2; native Windows has none.
     supported: (env) => env.os !== "win32",
   },
   schema: true,
-  native: "claude",
   modeCascadeOn: [],
-  resumeCommand: (id) => `claude --resume ${id}`,
 
   // `--output-format json` prints one envelope at exit.
   silentUntilExit: true,
 
   // NOTE: claude never idle-stops, so a stopped launch resumes the preset session id.
   presetsSession: true,
-  attemptSession: (out: ProcessResult, req: LaunchRequest) =>
-    validSessionId(parseEnvelope(out.stdout)?.sessionId ?? null) ??
-    (out.wrapUpStop ? validSessionId(req.sessionPreset) : null),
+  attemptSession: (stdout, ids) =>
+    validSessionId(parseEnvelope(stdout)?.sessionId ?? null) ??
+    (ids.wrapUpStop ? validSessionId(ids.sessionPreset) : null),
   argv(req) {
     const argv = [
       req.binary,
@@ -282,7 +267,7 @@ export const claude: PlatformSpec = {
         ? envelope.text
         : out.stderrTail;
 
-    const detail = `claude exit ${String(out.exit)}: ${detailText.trim().slice(0, 300)}`;
+    const detail = exitDetail("claude", out.exit, detailText);
 
     if (isSandboxUnsupported(diagnostics, { includeSettings: true })) {
       return failOutcome("sandbox-unsupported", detail);

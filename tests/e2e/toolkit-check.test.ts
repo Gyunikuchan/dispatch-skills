@@ -5,40 +5,36 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
-  arrayOf,
   defined,
-  isNumber,
-  isString,
+  listOf,
   narrow,
-  maybe,
   nullable,
-  objectWith,
+  numeric,
+  optional,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../helpers/guards.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const isStatuses = arrayOf(
-  objectWith({ criterion: isString, state: isString })
-);
+const isStatuses = listOf(withFields({ criterion: text, state: text }));
 
-const isCheckRun = objectWith({
-  executed: isNumber,
-  reused: isNumber,
-  checks: arrayOf(objectWith({ path: isString, logPath: isString })),
+const isCheckRun = withFields({
+  executed: numeric,
+  reused: numeric,
+  checks: listOf(withFields({ path: text, logPath: text })),
 });
 
-const isCommand = objectWith({
-  mode: isString,
-  execId: nullable(isString),
-  cacheHex: nullable(isString),
-  logPath: isString,
+const isCommand = withFields({
+  mode: text,
+  execId: nullable(text),
+  cacheHex: nullable(text),
+  logPath: text,
 });
 
-const isEvidence = objectWith({ commands: arrayOf(isCommand) });
+const isEvidence = withFields({ commands: listOf(isCommand) });
 
 const shared = (target: string) =>
   planSource
@@ -79,7 +75,7 @@ const evidenceJson = (session: string, evidencePath: string) => {
   return parsed;
 };
 
-const isCriterion = objectWith({ criterion: isString });
+const isCriterion = withFields({ criterion: text });
 
 // Raw rows keep the batch marker that the folded ledger drops.
 const rawLedger = (session: string) =>
@@ -143,7 +139,7 @@ describe("toolkit check", () => {
 
       assert.equal(rows().filter((row) => row.kind === "evidence").length, 2);
       assert.equal(
-        rows().filter((row) => row.data["phase"] === "opened").length,
+        rows().filter((row) => row.data.phase === "opened").length,
         1
       );
       assert.equal(
@@ -163,14 +159,14 @@ describe("toolkit check", () => {
       assert.equal(first["clean"], true);
       assert.equal(first["exit"], 0);
       assert.match(
-        text(defined(first["commandDigest"], "commandDigest")),
+        narrow(defined(first["commandDigest"], "commandDigest"), text),
         /^sha256:/u
       );
 
       await f.run(["check", "run"]);
       assert.equal(rows().length, 7);
       assert.equal(
-        rows().filter((row) => row.data["phase"] === "opened").length,
+        rows().filter((row) => row.data.phase === "opened").length,
         1
       );
       assert.equal(defined(rows().at(-1), "row").data["tree"], first["tree"]);
@@ -264,6 +260,17 @@ describe("toolkit check", () => {
           assert.equal(run.exit, 0);
           assert.equal(run.output.ok, false);
           assert.equal(run.output.reason, reason);
+          // The summary names only non-empty segments.
+          assert.match(
+            run.output.summary,
+            reason === "mutated"
+              ? /; mutated SC1(?:;|$)/u
+              : /; failed SC1(?:;|$)/u
+          );
+          assert.doesNotMatch(
+            run.output.summary,
+            reason === "mutated" ? /failed|dirty/u : /mutated|dirty/u
+          );
 
           const evidence = foldLedger(f.session).records.filter(
             (row) => row.kind === "evidence"
@@ -316,7 +323,9 @@ describe("toolkit check", () => {
           assert.deepEqual(
             foldLedger(f.session)
               .records.filter((row) => row.kind === "evidence")
-              .map((row) => text(defined(row.data["criterion"], "criterion"))),
+              .map((row) =>
+                narrow(defined(row.data["criterion"], "criterion"), text)
+              ),
             ["SC1", "SC2"]
           );
         } finally {
@@ -341,7 +350,7 @@ describe("toolkit check", () => {
 
       assert.equal(crash.exit, 2, JSON.stringify(crash));
       assert.equal(
-        narrow(crash.value, objectWith({ message: isString })).message,
+        narrow(crash.value, withFields({ message: text })).message,
         "crash",
         JSON.stringify(crash)
       );
@@ -449,7 +458,9 @@ describe("toolkit check", () => {
 
       const recorded = foldLedger(f.session)
         .records.filter((row) => row.kind === "evidence")
-        .map((row) => text(defined(row.data["criterion"], "criterion")));
+        .map((row) =>
+          narrow(defined(row.data["criterion"], "criterion"), text)
+        );
 
       assert.deepEqual(recorded, ["SC1"]);
 
@@ -527,7 +538,7 @@ describe("toolkit check", () => {
       assert.equal(run.exit, 0, JSON.stringify(run));
       assert.equal(run.output.ok, true);
       assert.equal(
-        narrow(run.value, objectWith({ executed: isNumber })).executed,
+        narrow(run.value, withFields({ executed: numeric })).executed,
         1
       );
       assert.match(run.output.summary, /\(1 commands\)/u);
@@ -570,7 +581,7 @@ describe("toolkit check", () => {
       assert.equal(run.exit, 0, JSON.stringify(run));
       assert.equal(run.output.ok, true);
       assert.equal(
-        narrow(run.value, objectWith({ executed: isNumber })).executed,
+        narrow(run.value, withFields({ executed: numeric })).executed,
         0
       );
       assert.match(run.output.summary, /\(0 commands\)/u);
@@ -850,8 +861,8 @@ describe("toolkit check", () => {
 
       const statusVal = narrow(
         status.value,
-        objectWith({
-          criteria: arrayOf(isString),
+        withFields({
+          criteria: listOf(text),
           criterionStatuses: isStatuses,
         })
       );
@@ -903,7 +914,7 @@ describe("toolkit check", () => {
             "utf-8"
           )
         ),
-        objectWith({ execId: isString })
+        withFields({ execId: text })
       );
 
       assert.equal(
@@ -935,7 +946,7 @@ describe("toolkit check", () => {
 
         return narrow(
           status.value,
-          objectWith({ criterionStatuses: isStatuses })
+          withFields({ criterionStatuses: isStatuses })
         ).criterionStatuses.find((row) => row.criterion === "SC1")?.state;
       };
 
@@ -1046,7 +1057,7 @@ describe("toolkit check", () => {
 
         return narrow(
           status.value,
-          objectWith({ criterionStatuses: isStatuses })
+          withFields({ criterionStatuses: isStatuses })
         ).criterionStatuses.find((row) => row.criterion === "SC1")?.state;
       };
 
@@ -1437,13 +1448,13 @@ describe("toolkit check", () => {
 
     const SC1_SC2 = ["check", "run", "--criteria", "SC1,SC2"];
 
-    const isIds = arrayOf(isString);
+    const isIds = listOf(text);
 
-    const isRun = objectWith({
-      executed: isNumber,
-      reused: isNumber,
-      failed: arrayOf(isString),
-      checks: arrayOf(objectWith({ criterion: isString, path: isString })),
+    const isRun = withFields({
+      executed: numeric,
+      reused: numeric,
+      failed: listOf(text),
+      checks: listOf(withFields({ criterion: text, path: text })),
     });
 
     test("a clean wave records the sequential evidence plus parallelWave and runs its criteria concurrently", async () => {
@@ -1480,7 +1491,7 @@ describe("toolkit check", () => {
             const json = evidenceJson(f.session, check.path);
             const { commands } = json;
 
-            assert.ok(arrayOf(isCommand)(commands));
+            assert.ok(listOf(isCommand)(commands));
             assert.equal(json["tree"], head);
             assert.equal(json["before"], head);
             assert.equal(json["after"], head);
@@ -1675,7 +1686,7 @@ describe("toolkit check", () => {
           const { commands } = json;
 
           assert.deepEqual(json["parallelWave"], ["SC1", "SC2"]);
-          assert.ok(arrayOf(isCommand)(commands));
+          assert.ok(listOf(isCommand)(commands));
           assert.ok(commands.every((command) => command.mode === "reused"));
         }
       } finally {
@@ -1706,7 +1717,7 @@ describe("toolkit check", () => {
           /; wave rerun one by one \(tree changed\) SC1,SC2(?:;|$)/u
         );
         assert.deepEqual(
-          narrow(run.value, objectWith({ rerun: isIds })).rerun,
+          narrow(run.value, withFields({ rerun: isIds })).rerun,
           ["SC1", "SC2"]
         );
 
@@ -1744,6 +1755,10 @@ describe("toolkit check", () => {
         const run = await f.run(SC1_SC2);
 
         assert.equal(run.output.reason, "checks-failed");
+        assert.match(
+          run.output.summary,
+          /^2 checks \(2 commands\); failed SC2(?:;|$)/u
+        );
 
         const value = narrow(run.value, isRun);
 
@@ -1765,6 +1780,36 @@ describe("toolkit check", () => {
             ["SC1", "SC2"]
           );
         }
+      } finally {
+        f.cleanup();
+      }
+    });
+
+    test("the summary joins every member of a failed and a dirty segment", async () => {
+      const f = await toolkitRepo(
+        wavePlan([
+          { id: "SC1", command: `node -e "process.exit(3)"` },
+          { id: "SC2", command: `node -e "process.exit(4)"` },
+        ])
+      );
+
+      try {
+        const failed = await f.run(SC1_SC2);
+
+        assert.equal(failed.output.reason, "checks-failed");
+        assert.match(
+          failed.output.summary,
+          /^2 checks \(2 commands\); failed SC1,SC2(?:;|$)/u
+        );
+
+        fs.writeFileSync(path.join(f.integration, "dirty.txt"), "dirty");
+
+        const dirty = await f.run(SC1_SC2);
+
+        assert.match(
+          dirty.output.summary,
+          /^2 checks \(2 commands\); failed SC1,SC2; dirty SC1,SC2(?:;|$)/u
+        );
       } finally {
         f.cleanup();
       }
@@ -1850,13 +1895,13 @@ describe("toolkit check --affected", () => {
     f.git(["commit", "-m", `change ${file}`], f.integration);
   };
 
-  const isAffected = objectWith({
-    checks: arrayOf(objectWith({ criterion: isString })),
-    affected: objectWith({
-      mode: isString,
-      base: nullable(isString),
-      paths: arrayOf(isString),
-      reason: maybe(isString),
+  const isAffected = withFields({
+    checks: listOf(withFields({ criterion: text })),
+    affected: withFields({
+      mode: text,
+      base: nullable(text),
+      paths: listOf(text),
+      reason: optional(text),
     }),
   });
 

@@ -1,3 +1,4 @@
+import { hasText } from "../json.ts";
 import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
 import { boundModels, foldRows, OTHER_KEY } from "./bands.ts";
@@ -10,11 +11,18 @@ import type {
   HostUsageQuery,
   HostUsageResult,
   UsageRow,
+  ToolTally,
+  ActivityKey,
 } from "./rows.ts";
-import { mergeCopilot, MAX_RESPONSE_AGENTS, usageKey } from "./rows.ts";
-
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
+import {
+  ACTIVITY_KEYS,
+  mergeCopilot,
+  MAX_RESPONSE_AGENTS,
+  tallyRow,
+  toolTally,
+  toolTotals,
+  usageKey,
+} from "./rows.ts";
 
 const copilotActors = (
   rows: HostUsageResult["rows"],
@@ -82,6 +90,7 @@ const copilotActors = (
 };
 
 export interface SessionRead {
+  /** With `complete: false`, set only when the platform's reader accepts partial coverage. */
   usage?: DiagnosticUsage;
   complete: boolean;
   invalidCounters?: true;
@@ -121,10 +130,7 @@ const responseCounts = (
     {
       response: DelegateResponse;
       activeCount: number;
-      toolCalls: number;
-      toolTurns: number;
-      allToolCalls: boolean;
-      allToolTurns: boolean;
+      tools: ToolTally;
     }
   >();
 
@@ -172,65 +178,20 @@ const responseCounts = (
         actors.set(response, actor);
       }
 
-      entry = {
-        response,
-        activeCount: 0,
-        toolCalls: 0,
-        toolTurns: 0,
-        allToolCalls: true,
-        allToolTurns: true,
-      };
+      entry = { response, activeCount: 0, tools: toolTally() };
       groups.set(key, entry);
     }
 
-    const group = entry.response;
-
     if (!row.skipResponse) {
       entry.activeCount += 1;
-      group.observed = (group.observed ?? 0) + 1;
-      const input = (group.uncachedInput ?? Infinity) + row.input;
-
-      if (Number.isSafeInteger(input)) {
-        group.uncachedInput = input;
-      } else {
-        delete group.uncachedInput;
-      }
-
-      if (row.toolCalls === undefined) {
-        entry.allToolCalls = false;
-      } else {
-        entry.toolCalls += row.toolCalls;
-      }
-
-      if (row.toolTurns === undefined) {
-        entry.allToolTurns = false;
-      } else {
-        entry.toolTurns += row.toolTurns;
-      }
+      tallyRow(entry.response, entry.tools, row);
     }
   }
 
-  const out = [...groups.values()].map(
-    ({
-      response,
-      activeCount,
-      toolCalls,
-      toolTurns,
-      allToolCalls,
-      allToolTurns,
-    }) => {
-      if (!incomplete && activeCount > 0) {
-        if (allToolCalls) {
-          response.toolCalls = toolCalls;
-        }
-
-        if (allToolTurns) {
-          response.toolTurns = toolTurns;
-        }
-      }
-
-      return response;
-    }
+  const out = [...groups.values()].map(({ response, activeCount, tools }) =>
+    !incomplete && activeCount > 0
+      ? Object.assign(response, toolTotals(tools))
+      : response
   );
 
   if (incomplete) {
@@ -253,13 +214,11 @@ const responseCounts = (
   return out;
 };
 
-const ACTIVITY_KEYS = ["turns", "toolCalls", "toolTurns"] as const;
-
 const activityTotals = (
   rows: readonly UsageRow[],
-  fallback?: Partial<Pick<UsageRow, (typeof ACTIVITY_KEYS)[number]>>
+  fallback?: Partial<Pick<UsageRow, ActivityKey>>
 ) => {
-  const totals: Partial<Pick<UsageRow, (typeof ACTIVITY_KEYS)[number]>> = {};
+  const totals: Partial<Pick<UsageRow, ActivityKey>> = {};
 
   for (const key of ACTIVITY_KEYS) {
     if (rows.length && rows.every((row) => row[key] !== undefined)) {
@@ -283,8 +242,10 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     return { complete: false };
   }
 
+  const adapter = USAGE_ADAPTERS[query.platform];
+
   const startMs =
-    query.platform === "copilot" || query.resumed
+    adapter.exactStart === true || query.resumed
       ? query.startMs
       : Math.floor(query.startMs / 1000) * 1000;
 
@@ -302,7 +263,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
   let result: HostUsageResult;
 
   try {
-    result = USAGE_ADAPTERS[query.platform].read(hostQuery, query.fs, query);
+    result = adapter.read(hostQuery, query.fs, query);
   } catch {
     return { complete: false };
   }
@@ -335,7 +296,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
 
   const evidence = counts.length ? { responses: counts } : {};
 
-  if (incomplete && (query.platform !== "copilot" || !rows.length)) {
+  if (incomplete && (adapter.acceptPartial !== true || !rows.length)) {
     return { complete: false, ...evidence };
   }
 
@@ -390,10 +351,7 @@ export const readDelegateSession = (query: DelegateQuery): SessionRead => {
     }
   }
 
-  const copilot =
-    query.platform === "copilot"
-      ? mergeCopilot(rows.map((r) => r.copilot))
-      : undefined;
+  const copilot = mergeCopilot(rows.map((r) => r.copilot));
 
   return {
     complete: !incomplete,

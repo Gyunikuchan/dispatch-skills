@@ -1,45 +1,63 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { sha256 } from "../lib/integrity.ts";
-import type { HandlerContext } from "./cli.ts";
-import { loadRejections, applicableReviewIds } from "./confirmations.ts";
+import { sha256 } from "../lib/hash.ts";
+import { isRecord } from "../lib/json.ts";
+import { boundRejections } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
-import { parseReport } from "./domain/report.ts";
-import { effectiveSeverity } from "./domain/severity.ts";
-import { stableValue } from "./domain/stable-value.ts";
-import type { Severity } from "./domain/types.ts";
-import { gitOk, gitPaths } from "./git.ts";
-import { isSyncRepair, syncedRecords } from "./integration-state.ts";
-import type { Fold } from "./ledger.ts";
-import { latest, currentHashes } from "./ledger.ts";
-import { ToolError } from "./output.ts";
-import type { ReviewFix } from "./records.ts";
-import { validateReviewFix } from "./records.ts";
-import { reviewFixFromCommit } from "./review-fix.ts";
 import {
   INTEGRATION_REVIEW,
+  isGitObjectId,
+  reviewSubject,
+  reviewSubjectPrefix,
+} from "./domain/ids.ts";
+import { parseReport } from "./domain/report.ts";
+import {
+  effectiveSeverity,
+  findingRulings,
+  isSeverity,
+} from "./domain/severity.ts";
+import { stableValue } from "./domain/stable-value.ts";
+import type { Severity } from "./domain/types.ts";
+import { slotFile } from "./fanout/state.ts";
+import { gitOk, gitPaths } from "./git.ts";
+import type { SessionScope } from "./handler.ts";
+import { isSyncRepair, syncedRecords } from "./integration-state.ts";
+import { currentHashes } from "./ledger.ts";
+import { ToolError } from "./output.ts";
+import type { Fold, ReviewFix } from "./records.ts";
+import {
+  isPhase,
+  latest,
+  openEscalations,
+  validateReviewFix,
+} from "./records.ts";
+import { fixTrailer, reviewFixFromCommit } from "./review-fix.ts";
+import {
   reviewDirectory,
   reviewRoundFile,
   reviewFindingsFile,
   reviewGenerationDirectory,
-  reviewSlotFile,
   reviewRoundEntries,
 } from "./review-state.ts";
 
-function refuse(reason: string): never {
-  throw new ToolError(4, reason, reason);
+function refuse(reason: string, message = reason): never {
+  throw new ToolError(4, reason, message);
 }
 
-const rejections = (ctx: HandlerContext, fold: Fold) => {
+/** Refuses a correction whose metadata fails validation and names the validator's cause; any other fault is rethrown. */
+function refuseInvalidFix(error: unknown): never {
+  if (!(error instanceof ToolError)) {
+    throw error;
+  }
+
+  refuse("review-required", `review-required: ${error.message}`);
+}
+
+const rejections = (ctx: SessionScope, fold: Fold) => {
   try {
-    return loadRejections(
-      ctx.session,
-      fold,
-      applicableReviewIds(ctx.manifest, fold)
-    );
+    return boundRejections(ctx, fold);
   } catch (error) {
     if (
       error instanceof ToolError &&
@@ -83,11 +101,7 @@ const storedFinding = (value: unknown) => {
   const { id, severity, locus, unresolved, recurrence, impact, trigger } =
     value;
 
-  if (
-    typeof id !== "string" ||
-    !id.trim() ||
-    (severity !== "MUST" && severity !== "SHOULD" && severity !== "CONSIDER")
-  ) {
+  if (typeof id !== "string" || !id.trim() || !isSeverity(severity)) {
     refuse("review-required");
   }
 
@@ -139,6 +153,7 @@ const loadIdentityRound = (dir: string, number: number) => {
     spec: isRecord(spec) ? spec["hash"] : undefined,
     artifacts,
     scope: typeof scope === "string" ? scope : "",
+    confirmationOnly: roundFile["confirmationOnly"] === true,
     round,
     generation,
     startSeq,
@@ -216,7 +231,7 @@ const requestsForSlot = (value: unknown, slot: string) => {
   });
 };
 
-const rulingPrefix = `review:${INTEGRATION_REVIEW}:`;
+const rulingPrefix = reviewSubjectPrefix(INTEGRATION_REVIEW);
 
 const digest = (value: unknown) => `sha256:${sha256(stableValue(value))}`;
 
@@ -228,15 +243,6 @@ interface ReviewCorrection {
   reason: string;
   reviewFix: ReviewFix;
   paths: string[];
-}
-
-export interface ReviewIdentity {
-  identity: string;
-  baseline: string;
-  round: number;
-  generation: number;
-  startSeq: number;
-  corrections: ReviewCorrection[];
 }
 
 const safeCorrectionPath = (value: unknown) => {
@@ -303,7 +309,7 @@ const correctionScope = (
 
 // oxlint-disable-next-line eslint/complexity -- identity branches per confirmation state, coverage decision, and roster entry.
 export const reviewIdentity = async (
-  ctx: HandlerContext,
+  ctx: SessionScope,
   fold: Fold,
   cwd: string,
   head: string,
@@ -329,18 +335,11 @@ export const reviewIdentity = async (
 
   // A confirmation-only round re-uses its predecessor's target, so identity and
   // settled findings anchor to the latest round that reviewed the target itself.
-  const reviewed = rounds.findLast(
-    (value) => !/\(confirmation-only\)/iu.test(value.scope)
-  );
+  const reviewed = rounds.findLast((value) => !value.confirmationOnly);
 
   const baseline = latestRound?.head;
 
-  if (
-    !latestRound ||
-    !reviewed ||
-    typeof baseline !== "string" ||
-    !/^(?<cap1>[a-f0-9]{40}|[a-f0-9]{64})$/u.test(baseline)
-  ) {
+  if (!latestRound || !reviewed || !isGitObjectId(baseline)) {
     refuse("review-required");
   }
 
@@ -369,12 +368,7 @@ export const reviewIdentity = async (
   let coverage;
 
   try {
-    coverage = coverageState(
-      ctx.session,
-      fold,
-      INTEGRATION_REVIEW,
-      applicableReviewIds(ctx.manifest, fold).get(INTEGRATION_REVIEW)
-    );
+    coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
   } catch (error) {
     if (error instanceof ToolError && error.reason === "coverage-required") {
       refuse("review-required");
@@ -420,10 +414,7 @@ export const reviewIdentity = async (
       }
 
       const saved = reviewObject(
-        reviewSlotFile(
-          reviewGenerationDirectory(entry.dir, entry.generation),
-          slot
-        )
+        slotFile(reviewGenerationDirectory(entry.dir, entry.generation), slot)
       );
 
       const requestIds = expected?.(slot);
@@ -473,25 +464,8 @@ export const reviewIdentity = async (
 
   const round = substantive;
   const { findings } = substantive;
-  const escalations = new Map<string, string>();
 
-  for (const r of fold.records) {
-    if (r.kind === "escalation") {
-      const id: unknown = r.data["id"];
-      const state: unknown = r.data["state"];
-
-      if (typeof id === "string" && typeof state === "string") {
-        escalations.set(id, state);
-      }
-    }
-  }
-
-  // NOTE: stored `recurrence:` records predate the retired escalation and never block.
-  if (
-    [...escalations].some(
-      ([id, state]) => state === "open" && !id.startsWith("recurrence:")
-    )
-  ) {
+  if (openEscalations(fold).length > 0) {
     refuse("review-required");
   }
 
@@ -505,12 +479,10 @@ export const reviewIdentity = async (
   const effective = (finding: ReturnType<typeof storedFinding>) =>
     effectiveSeverity(
       finding,
-      fold.records.filter(
-        (r) =>
-          r.kind === "ruling" && r.data["subject"] === rulingPrefix + finding.id
-      )
+      findingRulings(fold.records, INTEGRATION_REVIEW, finding.id)
     );
 
+  // Stricter than status `findings-pending`: a MUST finding settles only by a confirmed rejection, a settled duplicate, or an acceptance that a later round did not report again.
   const settled = (
     finding: ReturnType<typeof storedFinding>,
     seen = new Set<string>()
@@ -521,10 +493,11 @@ export const reviewIdentity = async (
 
     seen.add(finding.id);
 
-    const ruling = fold.records.findLast(
-      (r) =>
-        r.kind === "ruling" && r.data["subject"] === rulingPrefix + finding.id
-    );
+    const ruling = findingRulings(
+      fold.records,
+      INTEGRATION_REVIEW,
+      finding.id
+    ).at(-1);
 
     const rationale: unknown = ruling?.data["rationale"];
 
@@ -641,8 +614,7 @@ export const reviewIdentity = async (
 
       const matches = fold.records.filter(
         (record) =>
-          record.kind === "integrate" &&
-          record.data["phase"] === "fix" &&
+          isPhase(record, "integrate", "fix") &&
           record.data["commit"] === commit
       );
 
@@ -673,8 +645,8 @@ export const reviewIdentity = async (
 
       try {
         metadata = validateReviewFix(record.data["reviewFix"]);
-      } catch {
-        refuse("review-required");
+      } catch (error) {
+        refuseInvalidFix(error);
       }
 
       if (
@@ -694,7 +666,7 @@ export const reviewIdentity = async (
         const ruling = fold.records.findLast(
           (candidate) =>
             candidate.kind === "ruling" &&
-            candidate.data["subject"] === rulingPrefix + id
+            candidate.data["subject"] === reviewSubject(INTEGRATION_REVIEW, id)
         );
 
         // NOTE: a finding corrected down to CONSIDER keeps its required fix; a reviewer-rated CONSIDER does not qualify.
@@ -723,7 +695,8 @@ export const reviewIdentity = async (
         const declaration = fold.records.findLast(
           (candidate) =>
             candidate.kind === "ruling" &&
-            candidate.data["subject"] === rulingPrefix + id &&
+            candidate.data["subject"] ===
+              reviewSubject(INTEGRATION_REVIEW, id) &&
             candidate.data["ruling"] === "accepted" &&
             Object.hasOwn(candidate.data, "paths")
         );
@@ -774,7 +747,7 @@ export const reviewIdentity = async (
           `fix(dispatch): ${record.data["reason"]}` ||
         !message
           .split(/\r?\n/u)
-          .includes(`Dispatch-Fix: ${ctx.manifest.safeSessionId}`)
+          .includes(fixTrailer(ctx.manifest.safeSessionId))
       ) {
         refuse("review-required");
       }
@@ -783,8 +756,8 @@ export const reviewIdentity = async (
 
       try {
         committed = reviewFixFromCommit(message);
-      } catch {
-        refuse("review-required");
+      } catch (error) {
+        refuseInvalidFix(error);
       }
 
       if (!committed || !equal(committed, metadata)) {

@@ -1,27 +1,27 @@
-import fs from "node:fs";
-import path from "node:path";
-
 import {
-  CONFIG_CANDIDATES,
   DEFAULT_WRITE_CONCURRENCY,
   HINT,
-  loadConfig,
+  loadCandidateConfig,
   validateConfig,
+  writeConcurrencyOf,
 } from "../lib/config.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
 import { checkIntegrity } from "../lib/integrity.ts";
-import { launchLine } from "../lib/platform.ts";
-import type { PlatformKey } from "../lib/platform.ts";
+import { DEFAULT_LEVEL, isLevel, LEVELS } from "../lib/level.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
+import {
+  isPlatformId,
+  normalizePlatform,
+  SANDBOX_PLATFORMS,
+} from "../lib/platform-registry.ts";
+import { launchLine, orchestratorFor } from "../lib/platform.ts";
 import { pricingProblems } from "../lib/pricing.ts";
-import { SPECS, isPlatformId } from "../platforms/index.ts";
 import { probePlatforms } from "../platforms/probe.ts";
 import type { ProbeDeps } from "../platforms/probe.ts";
 import {
-  LEVELS,
-  normalizePlatform,
   resolveLevel,
   resolveRoster,
   resolveSubagent,
-  resolveUtility,
 } from "../policy/roster.ts";
 import type {
   LevelMap,
@@ -30,44 +30,36 @@ import type {
   ResolvedUtility,
   SubagentEntry,
 } from "../policy/roster.ts";
-import { foldLedger, latest } from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
-import {
-  isCodingTable,
-  isLevel,
-  isReasoningTable,
-  isUtilityTable,
-  present,
-} from "./narrow.ts";
+import type { HandlerContext } from "./handler.ts";
+import { utilityEntries } from "./host-config.ts";
+import { foldLedger } from "./ledger.ts";
+import { isCodingTable, isReasoningTable, present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
+import { latest } from "./records.ts";
 
 const withLaunch = <T extends ResolvedSubagent>(entry: T) => ({
   ...entry,
   launchAs: launchLine(entry.models, entry.effort),
 });
 
-const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
 // The ledger only supplies the recorded level, so a fold failure falls back to `medium` instead of failing the doctor.
-const readLedgerLevel = (
-  session: string,
-  requested: unknown,
-  fold: Fold | undefined
-) => {
+const readLedgerLevel = (session: string, requested: unknown) => {
   if (requested !== undefined) {
     return { recorded: requested, ledger: { status: "skipped" } } as const;
   }
 
   try {
+    const fold = foldLedger(session);
+
     return {
-      recorded: latest(fold ?? foldLedger(session), "level")?.data["level"],
+      recorded: latest(fold, "level")?.data["level"],
       ledger: { status: "ok" },
+      fold,
     } as const;
   } catch (error) {
     return {
       recorded: undefined,
-      ledger: { status: "fault", error: errorText(error) },
+      ledger: { status: "fault", error: errorMessage(error) },
       reason:
         error instanceof ToolError && error.reason === "ledger-corrupt"
           ? "ledger-corrupt"
@@ -80,7 +72,7 @@ const readIntegrity = (skillRoot: string) => {
   try {
     return checkIntegrity(skillRoot);
   } catch (error) {
-    return { status: "fault", error: errorText(error) } as const;
+    return { status: "fault", error: errorMessage(error) } as const;
   }
 };
 
@@ -97,7 +89,7 @@ const codingPerLevel = (levels: LevelMap<SubagentEntry>) =>
 /** Pinnable reasoning platforms: a native-only platform serves only its own host. */
 const reasoningSummary = (
   table: Readonly<Record<string, ReasoningEntry>>,
-  host: PlatformKey | null
+  host: PlatformId | null
 ) =>
   Object.fromEntries(
     Object.entries(table).flatMap(([key, delegate]) => {
@@ -118,42 +110,50 @@ const reasoningSummary = (
             levels: LEVELS.filter((level) => keys.has(level)),
             targets: delegate.targets?.length ?? 0,
             sandbox:
-              delegate.sandbox !== false &&
-              isPlatformId(platform) &&
-              SPECS[platform].sandbox !== undefined,
+              delegate.sandbox !== false && SANDBOX_PLATFORMS.has(platform),
           },
         ],
       ];
     })
   );
 
+export interface DoctorOptions {
+  session: string;
+  skillRoot: string;
+  /** The `--level` flag; absent reads the ledger's recorded level. */
+  level?: unknown;
+  /** The declared host; null reports every platform. */
+  host?: PlatformId | null;
+  liveness?: Readonly<Record<string, boolean>>;
+  sandboxSupported?: Readonly<Record<string, boolean>>;
+}
+
 // oxlint-disable-next-line eslint/complexity -- doctor branches per level validity, platform capability table, and the ranked fault reasons.
-const readDoctor = (
-  session: string,
-  skillRoot: string,
-  requested: unknown,
-  host: PlatformKey | null,
-  liveness?: Readonly<Record<string, boolean>>,
-  sandboxSupported?: Readonly<Record<string, boolean>>,
-  fold?: Fold
-) => {
+const readDoctor = ({
+  session,
+  skillRoot,
+  level: requested,
+  host = null,
+  liveness,
+  sandboxSupported,
+}: DoctorOptions) => {
   if (requested !== undefined && !isLevel(requested)) {
     throw new ToolError(
       1,
       "invalid-input",
-      "level must be low, medium, high, xhigh or max"
+      `level must be ${LEVELS.slice(0, -1).join(", ")} or ${LEVELS.at(-1)}`
     );
   }
 
-  const ledgerLevel = readLedgerLevel(session, requested, fold);
-  const level = isLevel(ledgerLevel.recorded) ? ledgerLevel.recorded : "medium";
+  const ledgerLevel = readLedgerLevel(session, requested);
+
+  const level = isLevel(ledgerLevel.recorded)
+    ? ledgerLevel.recorded
+    : DEFAULT_LEVEL;
+
   const integrity = readIntegrity(skillRoot);
 
-  let configPath =
-    CONFIG_CANDIDATES.map((name) => path.join(skillRoot, name)).find((file) =>
-      fs.existsSync(file)
-    ) ?? null;
-
+  let configPath: string | null = null;
   let problems: string[];
   let warnings: string[] = [];
   const coding: Record<string, ResolvedSubagent & { launchAs: string }> = {};
@@ -168,17 +168,18 @@ const readDoctor = (
   let reasoningTable: Readonly<Record<string, ReasoningEntry>> = {};
 
   try {
-    const loaded = loadConfig(skillRoot);
+    const loaded = loadCandidateConfig(skillRoot);
     configPath = loaded.path;
+
+    if (!loaded.ok) {
+      throw new Error(loaded.message);
+    }
+
     problems = validateConfig(loaded.config);
     warnings = pricingProblems(loaded.config["pricing"]);
 
     if (!problems.length) {
-      const concurrency = loaded.config["write-concurrency"];
-      writeConcurrency =
-        typeof concurrency === "number"
-          ? concurrency
-          : DEFAULT_WRITE_CONCURRENCY;
+      writeConcurrency = writeConcurrencyOf(loaded.config);
       const codingSection = loaded.config["coding"];
 
       // NOTE: a declared host sees only its own entries; the host needs no other platform's launch lines.
@@ -205,12 +206,10 @@ const readDoctor = (
         codingByLevel[canonical] = codingPerLevel(levels);
       }
 
-      const utilitySection = loaded.config["utility"];
-
       for (const [platform, entry] of Object.entries(
-        resolveUtility(isUtilityTable(utilitySection) ? utilitySection : {})
+        utilityEntries(loaded.config)
       )) {
-        if (!host || normalizePlatform(platform) === host) {
+        if (!host || platform === host) {
           utility[platform] = withLaunch(entry);
         }
       }
@@ -238,7 +237,7 @@ const readDoctor = (
         }).underfill?.sandboxUnsupported ?? [];
     }
   } catch (error) {
-    problems = [errorText(error)];
+    problems = [errorMessage(error)];
   }
 
   let reason: string | undefined;
@@ -271,48 +270,33 @@ const readDoctor = (
     reasoning: reasoningSummary(reasoningTable, host),
   };
 
-  return { report, reasoningTable };
+  return {
+    report,
+    reasoningTable,
+    ...("fold" in ledgerLevel && { fold: ledgerLevel.fold }),
+  };
 };
 
-export const doctorReport = (
-  session: string,
-  skillRoot: string,
-  requested?: unknown,
-  host: PlatformKey | null = null,
-  liveness?: Readonly<Record<string, boolean>>,
-  sandboxSupported?: Readonly<Record<string, boolean>>,
-  fold?: Fold
-) =>
-  readDoctor(
-    session,
-    skillRoot,
-    requested,
-    host,
-    liveness,
-    sandboxSupported,
-    fold
-  ).report;
+export const doctorReport = (options: DoctorOptions) =>
+  readDoctor(options).report;
 
-export const doctorReportWithProbe = async (
-  session: string,
-  skillRoot: string,
-  requested?: unknown,
-  host: PlatformKey | null = null,
-  liveness?: Readonly<Record<string, boolean>>,
-  sandboxSupported?: Readonly<Record<string, boolean>>,
-  fold?: Fold,
+export type DoctorReport = ReturnType<typeof doctorReport>;
+
+/** The partial report a caller returns when the doctor itself throws, so a session path still answers. */
+export const doctorFault = (error: unknown) =>
+  ({
+    ok: false,
+    reason: "fault",
+    error: errorMessage(error),
+    level: DEFAULT_LEVEL,
+    coding: {},
+    utility: {},
+  }) satisfies Partial<DoctorReport> & { error: string };
+
+const withProbe = async (
+  { report, reasoningTable }: ReturnType<typeof readDoctor>,
   probeDeps?: ProbeDeps
 ) => {
-  const { report, reasoningTable } = readDoctor(
-    session,
-    skillRoot,
-    requested,
-    host,
-    liveness,
-    sandboxSupported,
-    fold
-  );
-
   if (report.config.problems.length) {
     return report;
   }
@@ -325,8 +309,7 @@ export const doctorReportWithProbe = async (
           {
             platform,
             sandboxRequired:
-              delegate.sandbox !== false &&
-              SPECS[platform].sandbox !== undefined,
+              delegate.sandbox !== false && SANDBOX_PLATFORMS.has(platform),
           },
         ]
       : [];
@@ -340,5 +323,48 @@ export const doctorReportWithProbe = async (
     // A probe failure ranks below every static doctor reason.
     ...(probe.probeSummary.failed &&
       report.reason === undefined && { ok: false, reason: "probe-failed" }),
+  };
+};
+
+export const doctorReportWithProbe = async (
+  options: DoctorOptions,
+  probeDeps?: ProbeDeps
+) => await withProbe(readDoctor(options), probeDeps);
+
+export const doctorRun = async ({
+  session,
+  manifest,
+  values,
+  args,
+  deps,
+}: HandlerContext) => {
+  if (args.length) {
+    throw new ToolError(1, "invalid-input", "doctor takes only options");
+  }
+
+  const read = readDoctor({
+    session,
+    skillRoot: deps.skillRoot,
+    level: values["level"],
+    host:
+      orchestratorFor(manifest.host, (name) => deps.env[name])?.platform ??
+      null,
+    liveness: deps.liveness,
+    ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
+  });
+
+  const { fold } = read;
+
+  const value =
+    values["probe"] === true ? await withProbe(read, deps.probe) : read.report;
+
+  return {
+    ok: value.ok,
+    value,
+    summary: JSON.stringify(value),
+    exit: 0,
+    ...(value.reason !== undefined &&
+      value.reason !== "" && { reason: value.reason }),
+    ...(fold && { postFold: fold }),
   };
 };

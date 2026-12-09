@@ -1,18 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { loadConfig } from "../lib/config.ts";
-import { claudeHostSandboxed } from "../lib/platform.ts";
+import { goodName, loadConfig } from "../lib/config.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import type { Level } from "../lib/level.ts";
+import { normalizePlatform } from "../lib/platform-registry.ts";
+import { hostSandboxed } from "../lib/platform.ts";
 import { readManifest } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
 import {
   parsePins,
   resolveRoster,
   nativeFirstRoute,
-  normalizePlatform,
 } from "../policy/roster.ts";
 import type { Pins, Roster, Underfill } from "../policy/roster.ts";
-import type { CliDeps } from "./cli.ts";
 import { parseBlockedReply } from "./domain/blocker.ts";
 import type { RosterSlot } from "./domain/types.ts";
 import {
@@ -27,13 +28,14 @@ import {
 import {
   atomic,
   mergeBlocked,
-  normalizeNative,
-  parseSavedOutcome,
   persistDeferredMarker,
   readState,
-  savedOrphanTargets,
+  REPLIES_DIR,
+  savedOrphans,
   sessionOf,
+  slotFile,
   slotFiles,
+  SLOTS_DIR,
   throwRejected,
   writeState,
 } from "./fanout/state.ts";
@@ -46,9 +48,9 @@ import type {
 } from "./fanout/state.ts";
 import { cliVoice, VOICE_DEADLINE_MS } from "./fanout/voice.ts";
 import { runNativeWave } from "./fanout/wave.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import { isPhaseTable, isReasoningTable, present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
-import type { Level } from "./types.ts";
 
 export {
   cliWaveState,
@@ -83,11 +85,7 @@ export const parsePinsFlag = (raw: unknown): Pins | null => {
   try {
     return parsePins(raw);
   } catch (error) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      error instanceof Error ? error.message : String(error)
-    );
+    throw new ToolError(1, "invalid-input", errorMessage(error));
   }
 };
 
@@ -125,11 +123,7 @@ export const resolveSlots = (
       }),
     });
   } catch (error) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      error instanceof Error ? error.message : String(error)
-    );
+    throw new ToolError(1, "invalid-input", errorMessage(error));
   }
 
   const seen = new Set<string>();
@@ -162,6 +156,102 @@ export const hasCliSlot = (
       !isNativeFirstPlatform(slot.platform, roster.nativeFirstPlatforms)
   );
 
+export interface Overrides {
+  model?: string;
+  effort?: string;
+}
+
+const readOverrides = (values: HandlerContext["values"]) => {
+  const overrides: Overrides = {};
+
+  for (const flag of ["model", "effort"] as const) {
+    const raw = values[flag];
+
+    if (raw === undefined) {
+      continue;
+    }
+
+    if (!goodName(raw) || raw.trim().startsWith("-")) {
+      throw new ToolError(
+        1,
+        "invalid-input",
+        `--${flag} must be a nonblank name without a trailing ':' or a leading '-'`
+      );
+    }
+
+    overrides[flag] = raw.trim();
+  }
+
+  return overrides;
+};
+
+const SINGLE_PLATFORM_MODEL =
+  "--model needs --pins naming one platform, or reasoning with one platform";
+
+// A platform-specific model ID must never reach another platform or a fallback reserve; returns the one platform that may take it.
+const assertModelPinnable = (pins: Pins | null, skillRoot: string) => {
+  if (pins?.kind === "platforms" && pins.keys.length === 1) {
+    return present(pins.keys[0], "the pinned platform");
+  }
+
+  const reasoning: unknown = loadConfig(skillRoot).config["reasoning"];
+
+  const platforms = isReasoningTable(reasoning)
+    ? new Set(Object.keys(reasoning).map(normalizePlatform))
+    : new Set<string>();
+
+  const [only] = platforms;
+
+  if (platforms.size !== 1 || only === undefined) {
+    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
+  }
+
+  return only;
+};
+
+/**
+ * The fan-out launch preamble of review and delegate: pins, overrides and the roster.
+ * With `overridesShapeRoster` (delegate) every slot takes the overrides, so a `--model` roster must stay on one platform;
+ * without it (review) the roster keeps its breadth and only slots on `modelPlatform` take the model.
+ */
+export const resolveLaunch = (
+  values: HandlerContext["values"],
+  kind: "delegate" | "plan" | "design" | "code",
+  level: Level,
+  deps: CliDeps,
+  { overridesShapeRoster }: { overridesShapeRoster: boolean }
+) => {
+  const pins = parsePinsFlag(values["pins"]);
+  const overrides = readOverrides(values);
+
+  const modelPlatform =
+    overrides.model === undefined
+      ? undefined
+      : assertModelPinnable(pins, deps.skillRoot);
+
+  const roster = resolveSlots(
+    kind,
+    level,
+    deps,
+    pins,
+    overridesShapeRoster ? overrides : undefined
+  );
+
+  // An unstaffed roster is the caller's own refusal.
+  if (
+    overridesShapeRoster &&
+    overrides.model !== undefined &&
+    roster.targets.length > 0 &&
+    new Set(
+      [...roster.targets, ...roster.reserves].map((slot) => slot.platform)
+    ).size > 1
+  ) {
+    throw new ToolError(1, "invalid-input", SINGLE_PLATFORM_MODEL);
+  }
+
+  return { pins, overrides, modelPlatform, roster };
+};
+
 /** Refuse CLI fan-out before state writes when a Claude host runs inside Claude Code's sandbox. */
 export const assertHostNotSandboxed = (
   deps: Pick<CliDeps, "orchestrator" | "env">,
@@ -169,8 +259,8 @@ export const assertHostNotSandboxed = (
   hasNativeFailed: boolean
 ) => {
   if (
-    deps.orchestrator?.platform === "claude" &&
-    claudeHostSandboxed((name) => deps.env[name]) &&
+    deps.orchestrator &&
+    hostSandboxed(deps.orchestrator.platform, (name) => deps.env[name]) &&
     (hasCliSlot(roster) || hasNativeFailed)
   ) {
     throw new ToolError(
@@ -257,7 +347,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   const deadline = deps.clock() + VOICE_DEADLINE_MS;
   const rerun = fs.existsSync(path.join(input.dir, "logs"));
 
-  for (const dir of ["prompts", "slots", "replies", "logs"]) {
+  for (const dir of ["prompts", SLOTS_DIR, REPLIES_DIR, "logs"]) {
     fs.mkdirSync(path.join(input.dir, dir), { recursive: true });
   }
 
@@ -268,7 +358,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     async (name) => await deps.hook?.(name)
   );
 
-  const { fileOfLogical, basePathOf, readSaved, saveLogical } = files;
+  const { fileOfLogical, readSaved, saveLogical } = files;
 
   const runCliVoice = cliVoice(input, deps, {
     cwd,
@@ -323,7 +413,6 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   const finishCliWave = () => {
     state = { ...readState(input.dir), cliWaveDone: true };
 
-    // Preserve reserveUsedBy from in-memory owner.
     if (reserveOwner !== undefined) {
       state.reserveUsedBy = reserveOwner;
     }
@@ -355,7 +444,6 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
       files,
       native,
       emit,
-      voiceCLI: runCliVoice,
       stateOf: () => state,
       patchState,
       finishCliWave,
@@ -363,15 +451,13 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
   }
 
   const {
-    baseTextOf,
     createNativeOnly,
     invalidateReply,
     markInvalid,
     fallbackToCli,
     isCurrentHost,
-    reserveLaunchable,
-    routeForNative,
-    takeReserve,
+    cliThenReserve,
+    nativeRouteOf,
     saveReportFailure,
     saveDoneFromNative,
     settleHostBlocked,
@@ -423,17 +509,9 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
     // native-first behavior. A native-only attempt from the current host
     // consumes like a native-only slot; its platform never runs the CLI
     // cascade. Anything else takes the full fallback below.
-    const route = nativeSaved
-      ? routeForNative(nativeSaved)
-      : { physical: undefined, routeOk: false, first: false };
+    const route = nativeSaved ? nativeRouteOf(slot, nativeSaved) : undefined;
 
-    const routeTrue =
-      nativeSaved !== undefined && !slot.native && route.routeOk && route.first;
-
-    const nativeOnlyAttempt =
-      nativeSaved !== undefined && !slot.native && !routeTrue && route.routeOk;
-
-    if (nativeSaved && (slot.native || nativeOnlyAttempt)) {
+    if (nativeSaved && route === "native-only") {
       // Native-only immediate consume, as today, plus report handling.
       const report = nativeFailures.find(
         (entry) => nativeSaved.attempt === entry.attempt
@@ -491,7 +569,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
       continue;
     }
 
-    if (nativeSaved && routeTrue) {
+    if (nativeSaved && route === "native-first") {
       // Valid native-first route: a saved fallback transition resumes
       // without its report, before any report or reply check, so an
       // interrupted fallback is never returned as pending and a late reply
@@ -563,7 +641,7 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
       continue;
     }
 
-    if (nativeSaved && !slot.native && !routeTrue) {
+    if (nativeSaved) {
       // Route is now false in this CLI-only directory: take the full fallback
       // transition. A matching report wins over the host-change reason with its
       // BLOCKED evidence, like the wave path. A substitute never takes a second
@@ -659,39 +737,20 @@ export const fanOut = async (input: FanOutInput, deps: CliDeps) => {
         return withBlocked;
       }
 
-      const promptPath = basePathOf(slot.slot);
-      fs.writeFileSync(promptPath, baseTextOf(slot), { mode: 0o600 });
-      let outcome = await runCliVoice(slot, slot.slot, promptPath);
+      // No cliWave advertisement: a roster with no native-first target stays
+      // in the CLI-only path, which consumes a native reserve on the next
+      // call via its physical route.
+      let outcome = await cliThenReserve(slot, { routing: true });
 
-      if (outcome.state === "failed") {
-        const canReserve = reserveLaunchable(slot.slot, outcome.cls);
-        emit(slot, {
-          kind: "routing",
-          state: canReserve ? "reserve" : "stop",
-          cls: outcome.cls,
-        });
+      if (outcome.state === "native") {
+        const blockedReserve = mergeBlocked(
+          savedBlocked.get(slot.slot),
+          outcome.blocked
+        );
 
-        // No cliWave advertisement: a roster with no native-first target
-        // stays in the CLI-only path, which consumes this substitute on the
-        // next call via its physical route.
-        if (canReserve) {
-          const launched = await takeReserve(slot, outcome, promptPath);
-
-          if (launched && launched.state === "native") {
-            const blockedReserve = mergeBlocked(
-              savedBlocked.get(slot.slot),
-              launched.blocked
-            );
-
-            return blockedReserve.length
-              ? { ...launched, blocked: blockedReserve }
-              : launched;
-          }
-
-          if (launched) {
-            outcome = launched;
-          }
-        }
+        return blockedReserve.length
+          ? { ...outcome, blocked: blockedReserve }
+          : outcome;
       }
 
       const blocked = mergeBlocked(
@@ -738,15 +797,14 @@ export const fanOutComplete = async (input: FanOutInput, deps: CliDeps) => {
     rostered.filter((slot) => !slot.reserve).map((slot) => slot.slot)
   );
 
-  const extra = savedOrphanTargets(input.dir).filter(
-    (slot) => !have.has(slot.slot) && !targeted.has(slot.slot)
+  const orphans = savedOrphans(input.dir).filter(
+    ({ target }) => !have.has(target.slot) && !targeted.has(target.slot)
   );
 
+  const extra = orphans.map(({ target }) => target);
+
   const launchable = first.filter(
-    (outcome) =>
-      outcome.state === "native" &&
-      // SAFETY: the state guard narrows outcome to a native outcome; the assertion only reads its optional cliFallback flag.
-      !(outcome as { cliFallback?: true }).cliFallback
+    (outcome) => outcome.state === "native" && !outcome.cliFallback
   );
 
   if (launchable.length) {
@@ -759,28 +817,12 @@ export const fanOutComplete = async (input: FanOutInput, deps: CliDeps) => {
     const consumed = new Set<string>();
     const marked: RosterSlot[] = [];
 
-    for (const orphan of extra) {
-      let saved: SlotOutcome | undefined;
-
-      try {
-        saved = normalizeNative(
-          parseSavedOutcome(
-            fs.readFileSync(
-              path.join(input.dir, "slots", `${orphan.slot}.json`),
-              "utf-8"
-            )
-          )
-        );
-      } catch {
+    for (const { target: orphan, saved } of orphans) {
+      if (saved.state !== "native") {
         continue;
       }
 
-      if (saved?.state !== "native") {
-        continue;
-      }
-
-      // SAFETY: the state guard above narrows saved to a native outcome; the assertion only reads its optional cliFallback flag.
-      if ((saved as { cliFallback?: true }).cliFallback) {
+      if (saved.cliFallback) {
         marked.push(orphan);
         continue;
       }
@@ -798,7 +840,7 @@ export const fanOutComplete = async (input: FanOutInput, deps: CliDeps) => {
       }
 
       persistDeferredMarker(
-        path.join(input.dir, "slots", `${orphan.slot}.json`),
+        slotFile(input.dir, orphan.slot),
         native,
         report.reason,
         reportEvidence(native, report)

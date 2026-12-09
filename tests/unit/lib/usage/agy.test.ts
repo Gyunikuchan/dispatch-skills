@@ -6,92 +6,8 @@ import { agy } from "../../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { launchDigest } from "../../../../skills/dispatch/scripts/lib/usage/dispatch-role.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
-import { lines, memoryFs, query } from "./helpers/memory-fs.ts";
-
-const encodeVarint = (val: number | bigint) => {
-  const bytes: number[] = [];
-  let n = BigInt(val);
-
-  while (n > 0x7fn) {
-    // eslint-disable-next-line no-bitwise
-    bytes.push(Number((n & 0x7fn) | 0x80n));
-    // eslint-disable-next-line no-bitwise
-    n >>= 7n;
-  }
-
-  // eslint-disable-next-line no-bitwise
-  bytes.push(Number(n & 0x7fn));
-
-  return bytes;
-};
-
-const encodeTag = (fieldNum: number, wireType: number) =>
-  // eslint-disable-next-line no-bitwise
-  encodeVarint((fieldNum << 3) | wireType);
-
-const encodeLengthDelimited = (
-  fieldNum: number,
-  content: Uint8Array | number[] | string
-) => {
-  const buf =
-    typeof content === "string"
-      ? Buffer.from(content, "utf-8")
-      : Buffer.from(content);
-
-  return [...encodeTag(fieldNum, 2), ...encodeVarint(buf.length), ...buf];
-};
-
-const buildGenMetadataBlob = (options: {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  reasoning?: number;
-  modelSlug?: string;
-  displayName?: string;
-  lastStepIndex?: number;
-}) => {
-  const tag1Fields: number[] = [];
-  const counters: number[] = [];
-
-  if (options.input !== undefined) {
-    counters.push(...encodeTag(2, 0), ...encodeVarint(options.input));
-  }
-
-  if (options.output !== undefined) {
-    counters.push(...encodeTag(3, 0), ...encodeVarint(options.output));
-  }
-
-  if (options.cacheRead !== undefined) {
-    counters.push(...encodeTag(5, 0), ...encodeVarint(options.cacheRead));
-  }
-
-  if (options.reasoning !== undefined) {
-    counters.push(...encodeTag(9, 0), ...encodeVarint(options.reasoning));
-  }
-
-  if (counters.length > 0) {
-    tag1Fields.push(...encodeLengthDelimited(4, counters));
-  }
-
-  if (options.modelSlug !== undefined) {
-    tag1Fields.push(...encodeLengthDelimited(19, options.modelSlug));
-  }
-
-  if (options.lastStepIndex !== undefined) {
-    const kv = [
-      ...encodeLengthDelimited(1, "last_step_index"),
-      ...encodeLengthDelimited(2, String(options.lastStepIndex)),
-    ];
-
-    tag1Fields.push(...encodeLengthDelimited(20, kv));
-  }
-
-  if (options.displayName !== undefined) {
-    tag1Fields.push(...encodeLengthDelimited(21, options.displayName));
-  }
-
-  return new Uint8Array(encodeLengthDelimited(1, tag1Fields));
-};
+import { buildGenMetadataBlob } from "../../../helpers/agy-blob.ts";
+import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const createAgyFs = (
   files: Record<string, string | Buffer>,
@@ -101,7 +17,7 @@ const createAgyFs = (
     readonly Uint8Array[] | (() => readonly Uint8Array[])
   > = {}
 ) => {
-  const base = memoryFs(files, times);
+  const base = usageFs(files, times);
 
   return {
     ...base,
@@ -889,7 +805,7 @@ test("agy bounds planner response counts when repeated step indexes or malformed
       env: (name) =>
         name === "ANTIGRAVITY_CONVERSATION_ID" ? "host" : undefined,
     },
-    memoryFs({
+    usageFs({
       [host]: lines(
         step,
         { ...step },
@@ -937,7 +853,7 @@ test("agy extracts unified turns, USER_EXPLICIT user turns by stage, and PLANNER
         { stage: "plan", atMs: 2000 },
       ],
     },
-    memoryFs({
+    usageFs({
       [host]: lines(
         {
           step_index: 1,
@@ -1022,7 +938,7 @@ test("agy omits turns and tool calls on repeated step_index rows", () => {
 
   const res = agy.read(
     { ...query },
-    memoryFs({ [host]: lines(step, { ...step }) })
+    usageFs({ [host]: lines(step, { ...step }) })
   );
 
   assert.equal(res.rows.length, 2);

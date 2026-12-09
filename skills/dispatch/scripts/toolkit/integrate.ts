@@ -1,9 +1,10 @@
-import { isRecord } from "../lib/config.ts";
-import type { HandlerContext } from "./cli.ts";
+import { errorMessage } from "../lib/fs-ext.ts";
+import { isNonBlank, isRecord } from "../lib/json.ts";
 import { isTestPath } from "./domain/plan-lint.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import {
   cleanupEvidence,
+  latestCleanup,
   matchesDeclared,
   strictEvidence,
 } from "./evidence.ts";
@@ -15,47 +16,35 @@ import {
   changedPaths,
   pathsDigest,
 } from "./git.ts";
+import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload, readRequiredReason } from "./input.ts";
 import { pendingIntegration, pendingSync } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
-import { withPostFold, gate, currentHashes, latest } from "./ledger.ts";
-import type { Fold, LedgerTransaction } from "./ledger.ts";
+import { withPostFold, foldLedger, gate, currentHashes } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { checks, loadPlan, taskSection } from "./plan-view.ts";
-import { validateReviewFix } from "./records.ts";
+import { isPhase, latest, validateReviewFix } from "./records.ts";
+import type { Fold } from "./records.ts";
 import {
   dataTrailers,
+  fixTrailer,
   reviewFixFromCommit,
   reviewFixTrailers,
+  TEST_CLEANUP_DATA,
 } from "./review-fix.ts";
 import { candidate, isStale, abandonedRef } from "./writers.ts";
 
 const readReviewFix = (ctx: HandlerContext) => {
-  let parsed: unknown;
-
-  try {
-    parsed = readJsonPayload(ctx, {
-      fileFlag: "review-fix",
-      inlineFlag: "review-fix-json",
-      optional: true,
-      label: "review-fix",
-    });
-  } catch (error) {
-    // NOTE: only the unreadable-file refusal gets the inline hint; malformed JSON keeps its own message.
-    if (
-      error instanceof ToolError &&
-      error.message.startsWith("Cannot read review-fix file")
-    ) {
-      throw new ToolError(
-        error.exit,
-        error.reason,
-        `${error.message}; --review-fix expects a file path, so pass inline JSON with --review-fix-json`
-      );
-    }
-
-    throw error;
-  }
+  const parsed = readJsonPayload(ctx, {
+    fileFlag: "review-fix",
+    inlineFlag: "review-fix-json",
+    optional: true,
+    label: "review-fix",
+    unreadableHint:
+      "--review-fix expects a file path, so pass inline JSON with --review-fix-json",
+  });
 
   if (parsed === undefined) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the absent and validated branches.
@@ -64,8 +53,6 @@ const readReviewFix = (ctx: HandlerContext) => {
 
   return validateReviewFix(parsed);
 };
-
-const TRAILER = "Dispatch-Test-Cleanup-Data: ";
 
 const invalidCleanup = () =>
   new ToolError(
@@ -76,9 +63,6 @@ const invalidCleanup = () =>
 
 const isCount = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-
-const isCriterionId = (id: unknown): id is string =>
-  typeof id === "string" && !!id.trim();
 
 const readTestCleanup = (ctx: HandlerContext) => {
   const value = readJsonPayload(ctx, {
@@ -106,7 +90,7 @@ const readTestCleanup = (ctx: HandlerContext) => {
 
   if (
     !Array.isArray(removed) ||
-    !removed.every(isCriterionId) ||
+    !removed.every(isNonBlank) ||
     new Set(removed).size !== removed.length ||
     !isCount(deleted) ||
     !isCount(merged)
@@ -140,11 +124,11 @@ const hasUnmerged = async (ctx: HandlerContext, cwd: string) => {
   return paths.length > 0;
 };
 
-const readBoundPlan = (ctx: HandlerContext) => {
+const readBoundPlan = (ctx: HandlerContext, fold: Fold) => {
   try {
-    return loadPlan(ctx.session, ctx.manifest);
+    return loadPlan(fold, ctx.manifest);
   } catch (error) {
-    const text = error instanceof Error ? error.message : String(error);
+    const text = errorMessage(error);
 
     throw new ToolError(
       1,
@@ -160,7 +144,7 @@ const task = (ctx: HandlerContext) => {
   }
 
   const id = present(ctx.args[0], "the task ID argument");
-  taskSection(loadPlan(ctx.session, ctx.manifest), id);
+  taskSection(loadPlan(foldLedger(ctx.session), ctx.manifest), id);
 
   return id;
 };
@@ -330,7 +314,7 @@ export const integrate = async (ctx: HandlerContext) => {
         isStale(
           tx.fold,
           launch.record,
-          taskSection(loadPlan(ctx.session, ctx.manifest), id)
+          taskSection(loadPlan(tx.fold, ctx.manifest), id)
         )
       ) {
         const ack = ctx.values["ack-stale"];
@@ -509,11 +493,14 @@ export const commit = async (ctx: HandlerContext) => {
         : await gitOk(ctx.deps, cwd, ["log", "-1", "--format=%B"]);
 
       const lines = message.split(/\r?\n/u);
-      const cleanupTrailers = lines.filter((line) => line.startsWith(TRAILER));
+
+      const cleanupTrailers = lines.filter((line) =>
+        line.startsWith(TEST_CLEANUP_DATA)
+      );
 
       if (helperCleanup) {
         // SECTION: helper cleanup commit; a crash after the commit leaves a clean tree, so a rerun refuses no-changes and no record exists (a late fix then reads as unaddressed)
-        const plan = readBoundPlan(ctx);
+        const plan = readBoundPlan(ctx, tx.fold);
 
         if (!dirty) {
           refuse("no-changes");
@@ -557,7 +544,7 @@ export const commit = async (ctx: HandlerContext) => {
           "-m",
           fixHeader(why),
           "-m",
-          `Dispatch-Fix: ${ctx.manifest.safeSessionId}`,
+          fixTrailer(ctx.manifest.safeSessionId),
         ]);
         await ctx.deps.hook?.("commit:after-commit");
         hash = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
@@ -573,11 +560,7 @@ export const commit = async (ctx: HandlerContext) => {
 
       if (cleanup) {
         // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer, or with zero counts and no trailer records the head as is
-        if (
-          tx.fold.records.some(
-            (r) => r.kind === "integrate" && r.data["phase"] === "test-cleanup"
-          )
-        ) {
+        if (latestCleanup(tx.fold)) {
           refuse("test-cleanup-recorded");
         }
 
@@ -594,12 +577,12 @@ export const commit = async (ctx: HandlerContext) => {
 
         if (!dirty && !commitFree) {
           const encoded = cleanupTrailers
-            .map((line) => line.slice(TRAILER.length))
+            .map((line) => line.slice(TEST_CLEANUP_DATA.length))
             .join("");
 
           if (
             lines[0] !== header ||
-            !lines.includes(`Dispatch-Fix: ${ctx.manifest.safeSessionId}`) ||
+            !lines.includes(fixTrailer(ctx.manifest.safeSessionId)) ||
             !/^[A-Za-z0-9_-]+$/u.test(encoded) ||
             Buffer.from(encoded, "base64url").toString("utf-8") !== canonical
           ) {
@@ -617,7 +600,7 @@ export const commit = async (ctx: HandlerContext) => {
           `${from}^{tree}`,
         ]);
 
-        const plan = loadPlan(ctx.session, ctx.manifest);
+        const plan = loadPlan(tx.fold, ctx.manifest);
         const planChecks = checks(plan);
         const checkById = new Map(planChecks.map((c) => [c.criterion, c]));
         const diffs = new Map<string, string[]>();
@@ -709,7 +692,7 @@ export const commit = async (ctx: HandlerContext) => {
 
         if (dirty) {
           const trailer = dataTrailers(
-            TRAILER,
+            TEST_CLEANUP_DATA,
             Buffer.from(canonical).toString("base64url")
           ).join("\n");
 
@@ -719,7 +702,7 @@ export const commit = async (ctx: HandlerContext) => {
             "-m",
             header,
             "-m",
-            `Dispatch-Fix: ${ctx.manifest.safeSessionId}`,
+            fixTrailer(ctx.manifest.safeSessionId),
             "-m",
             trailer,
           ]);
@@ -757,7 +740,7 @@ export const commit = async (ctx: HandlerContext) => {
           "-m",
           fixHeader(why),
           "-m",
-          `Dispatch-Fix: ${ctx.manifest.safeSessionId}`,
+          fixTrailer(ctx.manifest.safeSessionId),
           ...identity,
         ]);
         await ctx.deps.hook?.("commit:after-commit");
@@ -767,9 +750,7 @@ export const commit = async (ctx: HandlerContext) => {
           cleanupTrailers.length ||
           tx.fold.records.some(
             (r) =>
-              r.kind === "integrate" &&
-              r.data["phase"] === "test-cleanup" &&
-              r.data["to"] === hash
+              isPhase(r, "integrate", "test-cleanup") && r.data["to"] === hash
           )
         ) {
           refuse("no-changes");
@@ -777,12 +758,9 @@ export const commit = async (ctx: HandlerContext) => {
 
         if (
           lines[0] !== fixHeader(why) ||
-          !lines.includes(`Dispatch-Fix: ${ctx.manifest.safeSessionId}`) ||
+          !lines.includes(fixTrailer(ctx.manifest.safeSessionId)) ||
           tx.fold.records.some(
-            (r) =>
-              r.kind === "integrate" &&
-              r.data["phase"] === "fix" &&
-              r.data["commit"] === hash
+            (r) => isPhase(r, "integrate", "fix") && r.data["commit"] === hash
           )
         ) {
           refuse("no-changes");

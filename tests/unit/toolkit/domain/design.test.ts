@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  asParsedDesign,
-  designScopeGrew,
-  governedDesignText,
   incrementRequirements,
   parseDesign,
   parseIncrementGraph,
   validateApproachRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
+import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
 import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
 import {
   validateSpecTraceability,
@@ -307,13 +305,11 @@ test("design: a leftover status section parses as an unknown section and stays g
   assert.ok(!("executionStatus" in result.design));
   assert.deepEqual(result.warnings, []);
   assert.ok(result.design.governedText.includes("| I02 | pending | again |"));
-  assert.ok(
-    governedDesignText(withStatus).includes("Next Action: implement:I02")
-  );
+  assert.ok(governedText(withStatus).includes("Next Action: implement:I02"));
 });
 
 test("design: governed text excludes the resolution section", () => {
-  const governed = governedDesignText(DESIGN);
+  const governed = governedText(DESIGN);
   assert.ok(!governed.includes("## Review Findings & Resolutions"));
   assert.ok(governed.includes("## Final Integration"));
 });
@@ -347,86 +343,6 @@ test("design-section-order: old order fails and new order passes", () => {
     /Move "## Architecture & Boundaries" before "## Risks, Security & Operations"/u
   );
   assert.ok(parseDesign(DESIGN).ok);
-});
-
-const assertInvalidDesign = (payload: unknown) => {
-  assert.equal(asParsedDesign(payload), null);
-};
-
-test("journal design admission rejects malformed objectives and dependency graphs", () => {
-  assert.ok(asParsedDesign(design));
-  const rows = design.increments;
-  assertInvalidDesign({ ...design, box: { Parent: 1 } });
-  assertInvalidDesign({
-    ...design,
-    increments: [{ ...defined(rows[0]), paths: [] }, defined(rows[1])],
-  });
-  assertInvalidDesign({
-    ...design,
-    increments: [defined(rows[0]), { ...defined(rows[1]), id: "I01" }],
-  });
-  assertInvalidDesign({
-    ...design,
-    increments: [defined(rows[0]), { ...defined(rows[1]), priority: 1 }],
-  });
-  assertInvalidDesign({
-    ...design,
-    increments: [
-      { ...defined(rows[0]), prerequisites: ["I99"] },
-      defined(rows[1]),
-    ],
-  });
-  assertInvalidDesign({
-    ...design,
-    increments: [
-      { ...defined(rows[0]), prerequisites: ["I02"] },
-      defined(rows[1]),
-    ],
-  });
-  assertInvalidDesign({ ...design, increments: [defined(rows[1])] });
-  assertInvalidDesign({
-    ...design,
-    increments: [
-      { ...defined(rows[0]), behaviour: undefined },
-      defined(rows[1]),
-    ],
-  });
-  assertInvalidDesign({
-    ...design,
-    increments: [
-      { ...defined(rows[0]), behaviour: ["I01 outcome", 4] },
-      defined(rows[1]),
-    ],
-  });
-});
-
-test("designScopeGrew compares validation case-insensitively", () => {
-  const before = {
-    ...design,
-    details: {
-      I01: { Scope: "src/a.ts", validation: "npm test -- a" },
-      I02: { Scope: "src/b.ts" },
-    },
-  };
-
-  const sameCased = {
-    ...design,
-    details: {
-      I01: { Scope: "src/a.ts", Validation: "npm test -- a" },
-      I02: { Scope: "src/b.ts" },
-    },
-  };
-
-  const changedVal = {
-    ...design,
-    details: {
-      I01: { Scope: "src/a.ts", Validation: "npm test -- a and b" },
-      I02: { Scope: "src/b.ts" },
-    },
-  };
-
-  assert.equal(designScopeGrew(before, sameCased), false);
-  assert.equal(designScopeGrew(before, changedVal), true);
 });
 
 const layeredDesign = () =>
@@ -471,7 +387,7 @@ const makePlan = (overrides: Partial<ParsedPlan>) => ({
   criteria: [],
   tasks: [],
   changes: [],
-  verification: { automated: [], none: null, manual: [] },
+  verification: { automated: [], automatedLines: [], none: null, manual: [] },
   seams: [],
   warnings: [],
   traceability: null,

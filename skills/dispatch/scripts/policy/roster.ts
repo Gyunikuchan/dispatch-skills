@@ -1,22 +1,13 @@
 // Review roster (spec §6.5 step 1, §14): level → phase policy (`targets`, `only`) → pins → orchestrator
 // demotion in config order → `-m`/`-e` collapse → native marking → reserves.
 
+import { LEVELS } from "../lib/level.ts";
+import type { Level } from "../lib/level.ts";
 import {
   normalizePlatform,
   SANDBOX_PLATFORMS,
 } from "../lib/platform-registry.ts";
 import type { RosterSlot } from "../toolkit/domain/types.ts";
-import type { Level, SlotId } from "../toolkit/types.ts";
-
-export const LEVELS: readonly Level[] = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
-
-export { normalizePlatform } from "../lib/platform-registry.ts";
 
 // SECTION: Sparse level maps
 
@@ -299,7 +290,7 @@ const identify = (
   const slot = (reserve: boolean) => (item: Candidate) => {
     const index = counters.get(item.platform) ?? 0;
     counters.set(item.platform, index + 1);
-    const id: SlotId = `${item.platform}[${index}]`;
+    const id = `${item.platform}[${index}]`;
 
     return { ...item, slot: id, index, reserve };
   };
@@ -394,7 +385,7 @@ const underfillFor = (
       }
     : undefined;
 
-export const resolveRoster = (input: RosterInput) => {
+export const resolveRoster = (input: RosterInput): Roster => {
   const { policy } = input;
   const rounds = resolveRounds(policy, input.level);
   const pins = input.pins ?? null;

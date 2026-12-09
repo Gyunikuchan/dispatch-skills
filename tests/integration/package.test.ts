@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { REPO_ROOT } from "./scan.ts";
+import { OVERLAY_ROOT } from "./scan.ts";
 
 // The cutover adds no dependency; native stripping defines the approved engine range.
 // Escalation approved: commitlint tooling for conventional commits.
@@ -66,7 +66,7 @@ export const checkPackage = (pkg: Manifest) => {
 test("root package.json holds the approved manifest and rejects unapproved changes with the rule and the fix", () => {
   // eslint-disable-next-line typescript/no-unsafe-assignment -- fixture/mock boundary: values are validated by helpers before use.
   const pkg: Manifest = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf-8")
+    fs.readFileSync(path.join(OVERLAY_ROOT, "package.json"), "utf-8")
   );
 
   assert.deepEqual(checkPackage(pkg), []);

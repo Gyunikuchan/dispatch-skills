@@ -1,15 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { ParsedPlan } from "./domain/types.ts";
+import { statePath } from "../lib/session-paths.ts";
+import type { ParsedPlan, PlanCriterion } from "./domain/types.ts";
 import { readStoredJson } from "./review-state.ts";
 
+/** One writer launch's report file; `brief render` names it and `land` reads it. */
+export const writerReportFile = (
+  session: string,
+  task: string,
+  launch: number | undefined
+) => statePath(session, "briefs", `${task}-${launch}.report.md`);
+
+/** One writer launch's RED capture directory; the capture script writes `<criterion><RED_EXIT_EXT>` there. */
+export const redLogDir = (
+  session: string,
+  task: string,
+  launch: number | undefined
+) => statePath(session, "briefs", `${task}-${launch}.red`);
+
+export const RED_EXIT_EXT = ".exit";
+
 /** The task criteria that need an observed RED failure: red evidence, a RED command and no recorded exception. */
-const redCriteria = (plan: ParsedPlan, task: string) => {
+export const redCriteria = (plan: ParsedPlan, task: string) => {
   const owned = plan.tasks.find((candidate) => candidate.id === task);
 
   return plan.criteria.filter(
-    (c) =>
+    (c): c is PlanCriterion & { red: string } =>
       owned?.criteria.includes(c.id) === true &&
       c.evidence === "red" &&
       c.red !== null &&
@@ -63,9 +80,8 @@ export const launchRedGaps = (input: {
   launch: number | undefined;
   changed: readonly string[];
 }) => {
-  const briefs = path.join(input.session, ".state/briefs");
-  const stem = `${input.task}-${input.launch}`;
-  const reportFile = path.join(briefs, `${stem}.report.md`);
+  const reportFile = writerReportFile(input.session, input.task, input.launch);
+  const logDir = redLogDir(input.session, input.task, input.launch);
   const redExits = new Map<string, number | null>();
 
   for (const criterion of redCriteria(input.plan, input.task)) {
@@ -73,7 +89,7 @@ export const launchRedGaps = (input: {
 
     try {
       wrapper = readStoredJson<{ status?: unknown }>(
-        path.join(briefs, `${stem}.red`, `${criterion.id}.exit`)
+        path.join(logDir, `${criterion.id}${RED_EXIT_EXT}`)
       );
     } catch (error) {
       // A torn wrapper file counts as no observed failure.

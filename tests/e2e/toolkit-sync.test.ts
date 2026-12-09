@@ -3,23 +3,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { isRecord } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { textValue } from "../../skills/dispatch/scripts/toolkit/narrow.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
-  objectWith,
-} from "./helpers/json.ts";
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import {
   DELIVER,
   captureIntegrationReview,
@@ -34,7 +33,7 @@ type GitRun = Repo["deps"]["run"];
 
 const rows = (r: Pick<Repo, "session">, phase: string) =>
   foldLedger(r.session).records.filter(
-    (record) => record.kind === "integrate" && record.data["phase"] === phase
+    (record) => record.kind === "integrate" && record.data.phase === phase
   );
 
 const base = {
@@ -43,15 +42,15 @@ const base = {
   "second.txt": "second\n",
 };
 
-const createdGuard = objectWith({ path: isString });
+const createdGuard = withFields({ path: text });
 
-const deliveredGuard = objectWith({
-  committed: isBoolean,
-  commit: isString,
-  source: isString,
-  from: isString,
-  noop: maybe(isBoolean),
-  paths: arrayOf(isString),
+const deliveredGuard = withFields({
+  committed: flag,
+  commit: text,
+  source: text,
+  from: text,
+  noop: optional(flag),
+  paths: listOf(text),
 });
 
 // Cases use independent repositories, so run them concurrently and name the failing case.
@@ -171,10 +170,10 @@ const parentsOf = (r: Repo, commit: string) =>
 
 // Reports what `git --version` prints; every other command runs for real.
 const versioned =
-  (r: Repo, text: string, exit = 0): GitRun =>
+  (r: Repo, body: string, exit = 0): GitRun =>
   async (argv, options) =>
     argv.join(" ") === "git --version"
-      ? { exit, stdout: `${text}\n`, stderr: exit ? "boom" : "" }
+      ? { exit, stdout: `${body}\n`, stderr: exit ? "boom" : "" }
       : await r.deps.run(argv, options);
 
 const resumeOf = async (r: Repo) => {
@@ -184,7 +183,7 @@ const resumeOf = async (r: Repo) => {
 
   const { next, reason, action } = narrow(
     status.value,
-    objectWith({ next: isString, reason: isString, action: isString })
+    withFields({ next: text, reason: text, action: text })
   );
 
   return { next, reason, action };
@@ -203,7 +202,7 @@ const noteSyncReview = async (
   session: string,
   merge: string
 ) => {
-  await appendRecord(
+  await appendRecords(
     session,
     {
       kind: "note",
@@ -553,7 +552,7 @@ describe("caller sync into integration", () => {
 
           const integration = integrationHead(r);
 
-          const text = {
+          const body = {
             "too-old": "git version 2.37.9",
             "no-number": "git version unknown",
             exact: "git version 2.38.0",
@@ -567,7 +566,7 @@ describe("caller sync into integration", () => {
             true,
             versioned(
               r,
-              defined(text),
+              defined(body),
               mode === "version-command-fails" ? 1 : 0
             )
           );
@@ -1072,7 +1071,7 @@ const userRecord = async (
   kind: "manual-complete" | "waiver",
   criterion: string
 ) => {
-  await appendRecord(
+  await appendRecords(
     r.session,
     {
       kind,
@@ -1418,7 +1417,7 @@ describe("delivery after a sync", () => {
 
       const owed = await deliver(r);
       const skeleton = syncReviewSkeleton(owed);
-      const { message } = narrow(owed.value, objectWith({ message: isString }));
+      const { message } = narrow(owed.value, withFields({ message: text }));
 
       assert.equal(skeleton["key"], `sync-review:${firstMerge(r)}:1`);
       assert.ok(Buffer.byteLength(owed.output.summary, "utf-8") <= 1024);
@@ -1442,7 +1441,7 @@ describe("delivery after a sync", () => {
       await repairInIntegration(r, { "keep.txt": "repaired\n" });
       await checked(r);
       await ruleFixesUnaffected(r);
-      await appendRecord(
+      await appendRecords(
         r.session,
         {
           kind: "integrate",

@@ -6,7 +6,7 @@ import {
   loadConfig,
   validateConfig,
 } from "../skills/dispatch/scripts/lib/config.ts";
-import { toolingRoot } from "./check-terms.ts";
+import { toolingRoot } from "./cli-args.ts";
 
 export const validateConfigs = (root: string) => {
   const skill = path.resolve(root, "skills/dispatch");

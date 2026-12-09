@@ -2,7 +2,9 @@ import nodeFs from "node:fs";
 // Executable discovery (spec §6.3): expand each mode's candidates (`*` segments via
 // the fs table, bare names via PATH/PATHEXT), probe executability, cache platform × mode per invocation.
 
-import type { ModeId, OsEnv, PlatformId, PlatformSpec } from "./types.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
+import { osSeparator } from "./os-path.ts";
+import type { ModeId, OsEnv, PlatformSpec } from "./types.ts";
 
 export interface DiscoveryFs {
   /** Directory entry names; [] when missing. */
@@ -20,8 +22,6 @@ type Resolution =
 type DoctorRow = { platform: PlatformId; mode: ModeId } & Resolution;
 
 const isAbsolute = (file: string) => /^(?:[a-zA-Z]:[/\\]|[/\\])/u.test(file);
-
-const sep = (env: OsEnv) => (env.os === "win32" ? "\\" : "/");
 
 const globMatch = (pattern: string, name: string) => {
   const source = pattern
@@ -66,7 +66,7 @@ const onPath = (name: string, env: OsEnv) => {
       : [""];
 
   return env.path.flatMap((dir) =>
-    exts.map((ext) => `${dir}${sep(env)}${name}${ext}`)
+    exts.map((ext) => `${dir}${osSeparator(env)}${name}${ext}`)
   );
 };
 

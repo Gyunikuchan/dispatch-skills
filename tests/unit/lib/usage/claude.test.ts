@@ -8,7 +8,7 @@ import {
   claudeUsage,
 } from "../../../../skills/dispatch/scripts/lib/usage/claude.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
-import { lines, memoryFs, query } from "./helpers/memory-fs.ts";
+import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const effortMessage = (
   id: string,
@@ -32,7 +32,7 @@ const effortMessage = (
 });
 
 test("turns: claude counts the last in-window message usage row fields once by stage and excludes synthetic usage", () => {
-  const fs = memoryFs({
+  const fs = usageFs({
     "/home/.claude/projects/p/host.jsonl": lines(
       effortMessage("a", 2000, 1),
       effortMessage("a", 3000, 5),
@@ -157,7 +157,7 @@ test("claude selects only the current transcript and its children", () => {
   const older = "/home/.claude/projects/old/host.jsonl";
   const newer = "/home/.claude/projects/new/host.jsonl";
 
-  const fs = memoryFs(
+  const fs = usageFs(
     {
       [older]: lines(plainMessage("old", 1)),
       [newer]: lines(plainMessage("new", 2)),
@@ -183,7 +183,7 @@ test("claude selects only the current transcript and its children", () => {
   assert.equal(fs.reads.length, 2);
   assert.ok(fs.reads.every((file) => !file.includes("old")));
 
-  const unrelated = memoryFs({
+  const unrelated = usageFs({
     "/home/.claude/projects/p/other.jsonl": "private",
     "/home/.claude/projects/p/other/subagents/agent-1.jsonl": "private",
   });
@@ -212,7 +212,7 @@ test("claude hides host read errors and retains child counters", () => {
     },
   };
 
-  const fs = memoryFs({ [host]: "x", [child]: lines(message) });
+  const fs = usageFs({ [host]: "x", [child]: lines(message) });
 
   for (const [code, expected] of [
     ["EACCES", "read-error:EACCES"],
@@ -270,7 +270,7 @@ test("claude ignores unrelated records, rejects malformed usage, and keeps valid
     message: { ...good.message, id: "missing-time" },
   };
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(
       null,
       5,
@@ -305,7 +305,7 @@ test("claude ignores unrelated records, rejects malformed usage, and keeps valid
 
   const partial = claudeCode.read(
     { ...query, budget: { remaining: 10_000 } },
-    memoryFs({ [host]: "{bad\n", [child]: lines(childMessage) })
+    usageFs({ [host]: "{bad\n", [child]: lines(childMessage) })
   );
 
   assert.equal(partial.unavailable, "no usage records");
@@ -327,7 +327,7 @@ test("claude honors its config root and skips stale child files", () => {
     },
   };
 
-  const fs = memoryFs(
+  const fs = usageFs(
     { [host]: lines(message), [child]: lines(message) },
     { [child]: 1000 }
   );
@@ -365,7 +365,7 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
   };
 
   const text = lines(message);
-  const oversizedFs = memoryFs({ [host]: text, [child]: "x" });
+  const oversizedFs = usageFs({ [host]: text, [child]: "x" });
 
   const oversized = claudeCode.read(
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
@@ -382,7 +382,7 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
   assert.equal(oversized.notes?.subagent?.["subagents over size cap"], 1);
   assert.equal(oversizedFs.reads.length, 1);
 
-  const budgetFs = memoryFs({ [host]: text, [child]: text });
+  const budgetFs = usageFs({ [host]: text, [child]: text });
 
   const exhausted = claudeCode.read(
     { ...query, budget: { remaining: Buffer.byteLength(text) } },
@@ -393,7 +393,7 @@ test("claude retains host rows and notes child size and exhausted-budget stops",
   assert.equal(exhausted.notes?.subagent?.["read budget reached"], 1);
   assert.equal(budgetFs.reads.length, 1);
 
-  const hostOversizedFs = memoryFs({ [host]: "x", [child]: text });
+  const hostOversizedFs = usageFs({ [host]: "x", [child]: text });
 
   const hostOversized = claudeCode.read(
     { ...query, budget: { remaining: 256 * 1024 * 1024 } },
@@ -424,7 +424,7 @@ test("claude preserves host counters when child listing or stat fails", () => {
     },
   };
 
-  const fs = memoryFs({ [host]: lines(msg), [child]: lines(msg) });
+  const fs = usageFs({ [host]: lines(msg), [child]: lines(msg) });
 
   const listFailure = claudeCode.read(
     { ...query, budget: { remaining: 10_000 } },
@@ -475,7 +475,7 @@ test("claude refuses all attribution when a matching project cannot be inspected
     },
   };
 
-  const fs = memoryFs({ [host]: lines(msg), [inaccessible]: "x" });
+  const fs = usageFs({ [host]: lines(msg), [inaccessible]: "x" });
 
   const result = claudeCode.read(
     { ...query, budget: { remaining: 10_000 } },
@@ -510,7 +510,7 @@ test("claude reports selected host and child files that vanish before read", () 
     },
   };
 
-  const fs = memoryFs({ [host]: lines(msg), [child]: lines(msg) });
+  const fs = usageFs({ [host]: lines(msg), [child]: lines(msg) });
 
   for (const role of ["host", "subagent"]) {
     let calls = 0;
@@ -541,7 +541,7 @@ test("claude reports selected host and child files that vanish before read", () 
   const vanished =
     "/home/.claude/projects/p/host/subagents/agent-vanished.jsonl";
 
-  const discoveryFs = memoryFs({
+  const discoveryFs = usageFs({
     [host]: lines(msg),
     [vanished]: lines(msg),
     [child]: lines(msg),
@@ -646,7 +646,7 @@ const sonnetMessage = (id: string, input: number) => ({
 test("claude nested subagents count depth-2 transcripts", () => {
   const result = claudeCode.read(
     { ...query, budget: { remaining: 100_000 } },
-    memoryFs({
+    usageFs({
       "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
       "/home/.claude/projects/p/host/subagents/agent-1.jsonl": lines(
         sonnetMessage("s1", 2)
@@ -702,7 +702,7 @@ test("claude cache split carries 5m and 1h counters in host transcripts, stdout,
 
   const hostResult = claudeCode.read(
     { ...query, budget: { remaining: 100_000 } },
-    memoryFs({
+    usageFs({
       "/home/.claude/projects/p/host.jsonl": lines(splitMsg, unsplitMsg),
     })
   );
@@ -809,7 +809,7 @@ test("streaming tool_use blocks accumulate unique ids across chunks without dupl
     },
   };
 
-  const fs = memoryFs({ [host]: lines(chunk1, chunk2, textOnly) });
+  const fs = usageFs({ [host]: lines(chunk1, chunk2, textOnly) });
 
   const result = claudeCode.read(
     { ...query, budget: { remaining: 100_000 } },
@@ -839,7 +839,7 @@ test("claude extracts root host user turns by stage while excluding meta and too
   const host = "/home/.claude/projects/p/host.jsonl";
   const child = "/home/.claude/projects/p/host/subagents/agent-1.jsonl";
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(
       {
         type: "user",
@@ -933,7 +933,7 @@ test("claude emits tool calls and unified turns on subagent and delegate rows", 
   const host = "/home/.claude/projects/p/host.jsonl";
   const child = "/home/.claude/projects/p/host/subagents/agent-1.jsonl";
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(
       {
         type: "user",
@@ -997,7 +997,7 @@ const subagentRoles = (
         sessionName: "design-session",
         launches,
       },
-      memoryFs({
+      usageFs({
         "/home/.claude/projects/p/host.jsonl": lines(sonnetMessage("h", 1)),
         "/home/.claude/projects/p/host/subagents/agent-1.jsonl": subagentText,
       })

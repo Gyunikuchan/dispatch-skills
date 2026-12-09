@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+import { TEST_IMPORTS } from "../../../../scripts/run-tests.ts";
 import type { EventLine, TestLine } from "./timing-reporter.ts";
 
 export const COVERAGE_INCLUDE = [
@@ -724,8 +725,7 @@ export const main = (argv: string[]) => {
   const args = [
     "--test",
     "--test-concurrency=8",
-    "--import=./tests/helpers/isolated-temp.ts",
-    "--import=./tests/helpers/block-spawn.ts",
+    ...TEST_IMPORTS,
     `--test-reporter=./${toPosix(path.relative(REPO_ROOT, path.join(SCRIPT_DIR, "timing-reporter.ts")))}`,
     ...(values.coverage === true
       ? [

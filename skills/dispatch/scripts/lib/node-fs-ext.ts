@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { nodeErrorCode } from "./fs-ext.ts";
+import { isSharingRefusal } from "./fs-ext.ts";
 import type { LinkFs } from "./fs-ext.ts";
 
 const writeSynced = (file: string, text: string) => {
@@ -26,8 +26,7 @@ const tempBeside = (file: string) =>
     `.${path.basename(file)}.${crypto.randomUUID()}.tmp`
   );
 
-// NOTE: Windows refuses a rename onto a file another process briefly holds open (EPERM/EACCES/EBUSY); cap each wait at 640 ms within a ~5 s total retry budget.
-const TRANSIENT_RENAME = new Set(["EPERM", "EACCES", "EBUSY"]);
+// NOTE: cap each Windows sharing-refusal wait at 640 ms within a ~5 s total retry budget.
 
 export const renameRetrying = (
   from: string,
@@ -40,14 +39,7 @@ export const renameRetrying = (
 
       return;
     } catch (error) {
-      const code = nodeErrorCode(error);
-
-      if (
-        os !== "win32" ||
-        code === undefined ||
-        !TRANSIENT_RENAME.has(code) ||
-        attempt >= 14
-      ) {
+      if (!isSharingRefusal(error, os) || attempt >= 14) {
         throw error;
       }
 
@@ -61,6 +53,19 @@ export const renameRetrying = (
   }
 };
 
+/** Writes a private (0o600) file whole or not at all: a synced temp beside it, then a rename that retries Windows sharing refusals. */
+export const writeAtomic = (file: string, text: string) => {
+  const temp = tempBeside(file);
+
+  try {
+    writeSynced(temp, text);
+    renameRetrying(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
+};
+
 export const nodeLinkFs: LinkFs = {
   writeTemp(near, text) {
     const temp = tempBeside(near);
@@ -71,16 +76,8 @@ export const nodeLinkFs: LinkFs = {
   link: (temp, final) => {
     fs.linkSync(temp, final);
   },
-  writeAtomic(file, text) {
-    const temp = tempBeside(file);
-    writeSynced(temp, text);
-
-    try {
-      renameRetrying(temp, file);
-    } catch (error) {
-      fs.rmSync(temp, { force: true });
-      throw error;
-    }
+  writeAtomic: (file, text) => {
+    writeAtomic(file, text);
   },
   readText(file) {
     try {

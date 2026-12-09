@@ -2,8 +2,9 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 
 import { nodeErrorCode } from "../fs-ext.ts";
+import { hasText } from "../json.ts";
 import { readOpencodeMessages } from "../opencode-db.ts";
-import type { PlatformKey } from "../platform.ts";
+import type { PlatformId } from "../platform-registry.ts";
 import { validSessionId } from "../session.ts";
 import { USAGE_ADAPTERS } from "./adapters.ts";
 import { readAgySqliteGenMetadata } from "./agy.ts";
@@ -16,6 +17,9 @@ import {
   MAX_RESPONSE_AGENTS,
   splitUsageKey,
   STAGE_ORDER,
+  tallyRow,
+  toolTally,
+  toolTotals,
   usageKey,
 } from "./rows.ts";
 import type {
@@ -30,15 +34,13 @@ import type {
   HostUsageResult,
   Milestone,
   PhaseMilestone,
+  ToolTally,
   UsageRow,
 } from "./rows.ts";
 
 // Host collection never yields delegate rows; they count with the host, as the Copilot notes do.
 const hostRoleOf = (role: UsageRow["role"]) =>
   role === "subagent" ? "subagent" : "host";
-
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
 
 // One role across the members gives that role; mixed or missing roles, or an agent with no label, give `unknown`.
 const commonDispatchRole = (
@@ -289,10 +291,7 @@ const foldHostResponses = (
     {
       aggregate: HostResponseAggregate;
       members: UsageRow[];
-      toolCalls: number;
-      toolTurns: number;
-      allToolCalls: boolean;
-      allToolTurns: boolean;
+      tools: ToolTally;
     }
   >();
 
@@ -345,55 +344,19 @@ const foldHostResponses = (
           ...(!(agent === undefined) && { agent }),
         },
         members: [],
-        toolCalls: 0,
-        toolTurns: 0,
-        allToolCalls: true,
-        allToolTurns: true,
+        tools: toolTally(),
       };
       groups.set(key, entry);
     }
 
     entry.members.push(row);
-    const group = entry.aggregate;
-    group.observed = (group.observed ?? 0) + 1;
-    const input = (group.uncachedInput ?? Number.NaN) + row.input;
-
-    if (Number.isSafeInteger(input)) {
-      group.uncachedInput = input;
-    } else {
-      delete group.uncachedInput;
-    }
-
-    if (row.toolCalls === undefined) {
-      entry.allToolCalls = false;
-    } else {
-      entry.toolCalls += row.toolCalls;
-    }
-
-    if (row.toolTurns === undefined) {
-      entry.allToolTurns = false;
-    } else {
-      entry.toolTurns += row.toolTurns;
-    }
+    tallyRow(entry.aggregate, entry.tools, row);
   }
 
   const aggregates = [...groups.values()].map(
-    ({
-      aggregate,
-      members,
-      toolCalls,
-      toolTurns,
-      allToolCalls,
-      allToolTurns,
-    }) => {
+    ({ aggregate, members, tools }) => {
       if (aggregate.coverage === "complete" && !hasHostNotes) {
-        if (allToolCalls) {
-          aggregate.toolCalls = toolCalls;
-        }
-
-        if (allToolTurns) {
-          aggregate.toolTurns = toolTurns;
-        }
+        Object.assign(aggregate, toolTotals(tools));
       }
 
       if (aggregate.role === "subagent") {
@@ -430,7 +393,7 @@ const foldHostResponses = (
 };
 
 export const hostSessionId = (
-  platform: PlatformKey | null,
+  platform: PlatformId | null,
   env: (name: string) => string | undefined
 ) => {
   const adapter = platform ? USAGE_ADAPTERS[platform] : undefined;
@@ -454,10 +417,10 @@ interface HostUsageInput {
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
 export const readHostUsage: (
-  platform: PlatformKey | null,
+  platform: PlatformId | null,
   input: HostUsageInput,
   fsPort: HostUsageFs,
-  adapters?: Partial<Record<PlatformKey, HostUsageAdapter>>
+  adapters?: Partial<Record<PlatformId, Omit<HostUsageAdapter, "storeRoot">>>
 ) => HostUsageFacts = (platform, input, fsPort, adapters = USAGE_ADAPTERS) => {
   const adapter = platform ? adapters[platform] : undefined;
   const empty = { platform, rows: [], agentsDropped: false };

@@ -13,7 +13,7 @@ import {
 } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
 import { MAX_FILE_BYTES } from "../../../../skills/dispatch/scripts/lib/usage/read.ts";
 // eslint-disable-next-line typescript/newline-after-import -- intentional test pattern.
-import { lines, memoryFs, query } from "./helpers/memory-fs.ts";
+import { lines, usageFs, query } from "../../../helpers/usage-fs.ts";
 
 const EMPTY_COUNTERS = {
   input_tokens: 10,
@@ -101,7 +101,7 @@ test("turns: codex counts resumed host and direct child usage row fields once by
 
   const result = codex.read(
     { ...query, budget: { remaining: 100_000 } },
-    memoryFs(files)
+    usageFs(files)
   );
 
   assert.deepEqual(
@@ -139,7 +139,7 @@ test("codex counts accepted snapshots per thread and leaves repeated totals ambi
       ...query,
       env: (name) => (name === "CODEX_THREAD_ID" ? "host" : undefined),
     },
-    memoryFs({
+    usageFs({
       [rollout("00-01", "host")]: lines(context, event(15, 1500)),
       [rollout("00-02", "host")]: lines(
         context,
@@ -190,7 +190,7 @@ test("codex ignores a pre-window token total copied into a resumed rollout", () 
 
   const result = codex.read(
     { ...query, startMs: 2000, budget: { remaining: 10_000 } },
-    memoryFs({
+    usageFs({
       [host]: lines(context, event(3, 1000)),
       [resumed]: lines(context, event(3, 3000)),
     })
@@ -206,7 +206,7 @@ test("codex requires an exact host id before reading rollout candidates", () => 
 
   const other = rollout("00-02", "other");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [file]: "private",
     [other]: lines(meta("host"), context, event(2)),
   });
@@ -242,7 +242,7 @@ test("codex stops at the shared read budget and keeps host counters", () => {
   const child = rollout("00-02", "child");
   const hostText = lines(context, event(4));
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: hostText,
     [child]: lines(meta("host"), context, event(5)),
   });
@@ -260,7 +260,7 @@ test("codex stops at the shared read budget and keeps host counters", () => {
   const first = rollout("00-01", "host");
   const resumed = rollout("00-02", "host");
 
-  const hostFs = memoryFs({
+  const hostFs = usageFs({
     [first]: hostText,
     [resumed]: lines(context, event(6)),
   });
@@ -279,7 +279,7 @@ test("codex keeps child rows when the host transcript is compressed or oversized
   const host = rollout("00-01", "host", true);
   const child = rollout("00-02", "child");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: "compressed",
     [child]: lines(meta("host"), context, event(4)),
   });
@@ -292,7 +292,7 @@ test("codex keeps child rows when the host transcript is compressed or oversized
   assert.equal(unsupported.unavailable, "zstd unavailable");
   assert.equal(unsupported.rows[0]?.role, "subagent");
 
-  const oversizedFs = memoryFs({
+  const oversizedFs = usageFs({
     [host]: "compressed",
     [child]: lines(meta("host"), context, event(4)),
   });
@@ -314,7 +314,7 @@ test("codex keeps child rows when the host transcript is compressed or oversized
 
   const plainHost = rollout("00-03", "host");
 
-  const plainFs = memoryFs({
+  const plainFs = usageFs({
     [plainHost]: "x",
     [child]: lines(meta("host"), context, event(2)),
   });
@@ -341,7 +341,7 @@ test("codex reports unsupported, oversized, and over-budget child transcripts", 
   const oversizedCompressed = rollout("00-04", "big-zip", true);
   const hostText = lines(context, event(4));
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: hostText,
     [unsupported]: "compressed",
     [oversized]: "x",
@@ -369,7 +369,7 @@ test("codex reports unsupported, oversized, and over-budget child transcripts", 
   const child = rollout("00-02", "child", true);
   const childText = lines(meta("host"), context, event(5));
 
-  const compressedFs = memoryFs({
+  const compressedFs = usageFs({
     [host]: hostText,
     [child]: zstdCompressSync(Buffer.from(childText)),
   });
@@ -394,7 +394,7 @@ test("codex ignores stale and removed children while deduplicating resumed child
   const stale = rollout("00-04", "stale");
   const removed = rollout("00-05", "removed");
 
-  const fs = memoryFs(
+  const fs = usageFs(
     {
       [host]: lines(context, event(1)),
       [first]: lines(meta("host"), context, event(7, 1000)),
@@ -461,7 +461,7 @@ test("codex ignores unrelated lines and malformed events do not poison token tot
     },
   };
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(
       null,
       1,
@@ -492,7 +492,7 @@ test("codex ignores unrelated lines and malformed events do not poison token tot
 
   const partial = codex.read(
     { ...query, budget: { remaining: 10_000 } },
-    memoryFs({
+    usageFs({
       [host]: "{bad\n",
       [child]: lines(meta("host"), context, event(3)),
     })
@@ -513,7 +513,7 @@ test("codex lists rollout dates but stats only candidates in the bounded window"
   const future =
     "/home/.codex/sessions/1970/01/04/rollout-1970-01-04T00-00-01-future.jsonl";
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(context, event(1)),
     [child]: lines(meta("host"), context, event(2)),
     [old]: "old",
@@ -575,7 +575,7 @@ test("codex caps candidates and keeps the newest ones", () => {
     );
   }
 
-  const fs = memoryFs(files);
+  const fs = usageFs(files);
 
   const result = codex.read(
     { ...query, budget: { remaining: 1024 * 1024 } },
@@ -599,7 +599,7 @@ test("codex caps candidates and keeps the newest ones", () => {
     times[file] = i === 256 ? 10_000 : 1000;
   }
 
-  const resumedFs = memoryFs(resumedFiles, times);
+  const resumedFs = usageFs(resumedFiles, times);
 
   const resumedResult = codex.read(
     { ...query, startMs: 2000, budget: { remaining: 1_000_000 } },
@@ -621,7 +621,7 @@ test("codex finds direct children from the earliest host rollout date", () => {
   const lateHost =
     "/home/.codex/sessions/1970/01/02/rollout-1970-01-02T00-00-01-host.jsonl";
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [earlyHost]: lines(context, event(1)),
     [lateHost]: lines(context, event(2)),
     [earlyChild]: lines(meta("host"), context, event(3)),
@@ -638,7 +638,7 @@ test("codex reads compressed host and child rollouts within the decoded-byte bud
   const hostText = lines(meta("", ""), context, event(4));
   const childText = lines(meta("host"), context, event(5));
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: zstdCompressSync(Buffer.from(hostText)),
     [child]: zstdCompressSync(Buffer.from(childText)),
   });
@@ -665,7 +665,7 @@ test("codex hides host and child read errors while retaining other child usage",
   const bad = rollout("00-02", "bad");
   const good = rollout("00-03", "good");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: "x",
     [bad]: "x",
     [good]: lines(meta("host"), context, event(2)),
@@ -694,7 +694,7 @@ test("codex hides host and child read errors while retaining other child usage",
   assert.equal(result.rows[0]?.role, "subagent");
   assert.ok(!JSON.stringify(result).includes("private"));
 
-  const degraded = memoryFs({
+  const degraded = usageFs({
     [host]: lines(context, event(1)),
     [bad]: lines(meta("host"), context, event(2)),
   });
@@ -742,7 +742,7 @@ test("codex validates the first nonblank child header before counting rows", () 
   const resumed = rollout("00-03", "child");
   const other = rollout("00-04", "other");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(context, event(1)),
     [child]: `\n${lines(meta("host"), context, event(7))}`,
     [resumed]: `\n${lines(meta("host"), context, event(7))}`,
@@ -762,7 +762,7 @@ test("codex repeated compressed overflows exhaust the shared decode budget", () 
     files[rollout(`00-0${i}`, `child-${i}`, true)] = "x";
   }
 
-  const fs = memoryFs(files);
+  const fs = usageFs(files);
 
   const result = codex.read(
     {
@@ -790,7 +790,7 @@ test("codex does not count resumed child usage after unreadable or oversized his
   const prior = rollout("00-02", "child");
   const live = rollout("00-03", "child");
 
-  const fs = memoryFs(
+  const fs = usageFs(
     {
       [host]: lines(context, event(1)),
       [prior]: lines(meta("host"), context, event(7, 1000)),
@@ -831,7 +831,7 @@ test("codex does not count resumed child usage after unreadable or oversized his
   }
 
   // A vanished prior history skips the resumed thread the same way.
-  const vanished = memoryFs({
+  const vanished = usageFs({
     [host]: lines(context, event(1)),
     [prior]: lines(meta("host"), context, event(7, 1000)),
     [live]: lines(meta("host"), context, event(7, 3000)),
@@ -863,7 +863,7 @@ test("codex keeps earlier child rows but stops that thread after later read fail
   const failed = rollout("00-03", "child");
   const last = rollout("00-04", "child");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(context, event(1)),
     [first]: lines(meta("host"), context, event(7)),
     [failed]: "x",
@@ -896,7 +896,7 @@ test("codex omits a readable child when another date directory cannot be searche
   const hidden =
     "/home/.codex/sessions/1970/01/02/rollout-1970-01-02T00-00-01-other.jsonl";
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(context, event(1)),
     [child]: lines(meta("host"), context, event(2)),
     [hidden]: "x",
@@ -928,7 +928,7 @@ test("codex omits a readable child when another date directory cannot be searche
   const olderHidden =
     "/home/.codex/sessions/1969/12/31/rollout-1969-12-31T00-00-01-other.jsonl";
 
-  const blockedFs = memoryFs({
+  const blockedFs = usageFs({
     [hostOnly]: lines(context, event(1)),
     [olderHidden]: "x",
   });
@@ -962,7 +962,7 @@ test("codex reports and blocks listed files that vanish before discovery stat", 
   };
 
   for (const failure of ["vanish", "throw"] as const) {
-    const fs = memoryFs(files);
+    const fs = usageFs(files);
 
     const vanished = codex.read(
       { ...query, budget: { remaining: 100_000 } },
@@ -995,7 +995,7 @@ test("codex reports and blocks listed files that vanish before discovery stat", 
     assert.equal(vanished.notes?.subagent?.["unreadable files"], 1, failure);
   }
 
-  const single = memoryFs({
+  const single = usageFs({
     [rollout("00-01", "host")]: lines(context, event(1)),
   });
 
@@ -1025,7 +1025,7 @@ test("codex nested subagents count depth-3 and out-of-order headers without noti
 
   const result = codex.read(
     { ...query, budget: { remaining: 100_000 } },
-    memoryFs({
+    usageFs({
       [host]: lines(meta("", ""), context, event(1)),
       [depth3]: lines(meta("d2"), context, event(4)),
       [depth2]: lines(meta("d1"), context, event(3)),
@@ -1075,7 +1075,7 @@ test("codex real-shape rollout extracts tool calls and tool turns while omitting
   const host = rollout("00-01", "host");
   const child = rollout("00-02", "child");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(
       {
         type: "session_meta",
@@ -1161,7 +1161,7 @@ test("codex counts explicit event_msg user_message turns by stage", () => {
   const host = rollout("00-01", "host");
   const child = rollout("00-02", "child");
 
-  const fs = memoryFs({
+  const fs = usageFs({
     [host]: lines(
       context,
       {
@@ -1216,7 +1216,7 @@ test("dispatch role: a codex subagent is unknown even when its rollout names a l
         },
       ],
     },
-    memoryFs({
+    usageFs({
       [rollout("00-01", "host")]: lines(context, event(15, 1500)),
       [rollout("00-03", "child")]: lines(
         meta("host"),

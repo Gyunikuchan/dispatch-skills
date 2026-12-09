@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { hasText } from "../json.ts";
 import { validSessionId } from "../session.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
@@ -11,6 +12,7 @@ import {
   stageAt,
 } from "./read.ts";
 import type { Row } from "./read.ts";
+import { BASE_OPTIONAL_COUNTER_KEYS } from "./rows.ts";
 import type {
   CopilotEvidence,
   HostNotes,
@@ -21,9 +23,6 @@ import type {
   HostUsageResult,
   UsageRow,
 } from "./rows.ts";
-
-const hasText = (value: string | null | undefined): value is string =>
-  value !== undefined && value !== null && value !== "";
 
 const responseActorFor = (
   actor: string | null | undefined,
@@ -41,6 +40,8 @@ const responseActorFor = (
   return { responseActor: sessionId };
 };
 
+const copilotStoreRoot = (home: string) => path.join(home, ".copilot");
+
 /* oxlint-disable eslint/complexity -- Copilot JSONL folding mirrors the on-disk event schema; refactor deferred to avoid behavior drift. */
 export const collectCopilotUsage: (
   query: HostUsageQuery,
@@ -52,8 +53,7 @@ export const collectCopilotUsage: (
   }
 
   const file = path.join(
-    query.home,
-    ".copilot",
+    copilotStoreRoot(query.home),
     "session-state",
     query.sessionId,
     "events.jsonl"
@@ -553,16 +553,13 @@ const configuration = (v: unknown) =>
     ? v
     : undefined;
 
-const TOTAL_KEYS = [
-  "input",
-  "output",
-  "cacheRead",
-  "cacheWrite",
-  "reasoning",
-] as const;
+const TOTAL_KEYS = ["input", "output", ...BASE_OPTIONAL_COUNTER_KEYS] as const;
 
 export const copilot: HostUsageAdapter = {
   sessionEnv: ["COPILOT_AGENT_SESSION_ID", "COPILOT_CLI_SESSION_ID"],
+  storeRoot: copilotStoreRoot,
+  exactStart: true,
+  acceptPartial: true,
   read: (query, fs, delegate) =>
     collectCopilotUsage(
       query,

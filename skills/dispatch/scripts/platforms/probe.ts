@@ -1,25 +1,26 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { hasText } from "../lib/json.ts";
+import type { PlatformId } from "../lib/platform-registry.ts";
 import { currentOs } from "../lib/platform.ts";
+import { settleBounded } from "../lib/settle-bounded.ts";
 import { createNodeDiscovery } from "./discovery.ts";
 import type { Discovery } from "./discovery.ts";
 import { SPECS } from "./index.ts";
-import { bwrapArgv, unsupportedStandaloneDiagnostic } from "./opencode.ts";
 import {
-  batchInvocation,
-  isBatchLauncher,
-  resolveComSpec,
+  KILL_ESCALATION_MS,
+  killChildTree,
   sanitizeEnv,
+  signalGroup,
+  spawnTree,
 } from "./process-policy.ts";
-import type { OsEnv, PlatformId } from "./types.ts";
+import type { OsEnv, ProbeOutput } from "./types.ts";
 
 const CONCURRENCY = 4;
 const PROBE_MS = 10_000;
 const GLOBAL_MS = 15_000;
 const STREAM_BYTES = 64 * 1024;
-const STANDALONE_STDOUT_BYTES = 1024 * 1024;
 
 export interface ProbeTarget {
   platform: PlatformId;
@@ -63,15 +64,6 @@ export interface ProbeSummary {
   failed: number;
   unprobeable: number;
   unverified: number;
-}
-
-interface ProbeOutput {
-  exit: number | null;
-  stdout: string;
-  stderr: string;
-  stdoutTruncated?: boolean;
-  errorCode?: string;
-  timedOut?: boolean;
 }
 
 interface ProbeLaunch {
@@ -120,17 +112,6 @@ const cappedStream = (capBytes = STREAM_BYTES) => {
   };
 };
 
-const killGroup = (pid: number) => {
-  try {
-    process.kill(-pid, "SIGKILL");
-
-    return true;
-  } catch (error) {
-    // ESRCH means the process group has already exited.
-    return nodeErrorCode(error) === "ESRCH";
-  }
-};
-
 export const nodeProbeSpawn: ProbeSpawnPort = async (
   binary,
   args,
@@ -140,20 +121,7 @@ export const nodeProbeSpawn: ProbeSpawnPort = async (
   await new Promise((resolve) => {
     const windows = process.platform === "win32";
     const env = sanitizeEnv(process.env);
-    const batch = isBatchLauncher(process.platform, binary);
-
-    const invocation = batch
-      ? batchInvocation(binary, args, resolveComSpec(env))
-      : { command: binary, args };
-
-    const child = spawn(invocation.command, invocation.args, {
-      cwd,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: !windows,
-      windowsHide: true,
-      windowsVerbatimArguments: batch,
-    });
+    const child = spawnTree(binary, args, { cwd, env, stdin: "ignore" });
 
     const stdout = cappedStream(stdoutCapBytes);
     const stderr = cappedStream();
@@ -165,7 +133,7 @@ export const nodeProbeSpawn: ProbeSpawnPort = async (
       exited = true;
 
       if (!windows && !timedOut && child.pid !== undefined) {
-        killGroup(child.pid);
+        signalGroup(child.pid, "SIGKILL");
       }
     });
     child.once("error", (error: NodeJS.ErrnoException) => {
@@ -190,44 +158,29 @@ export const nodeProbeSpawn: ProbeSpawnPort = async (
     const timer = setTimeout(() => {
       timedOut = true;
 
-      if (!exited && child.pid !== undefined) {
-        if (windows) {
-          // taskkill owns the tree teardown. Do not kill the parent first or lose its descendants.
-          const killer = spawn(
-            "taskkill",
-            ["/PID", String(child.pid), "/T", "/F"],
-            {
-              env,
-              stdio: "ignore",
-              windowsHide: true,
-            }
-          );
+      // taskkill owns the Windows tree teardown. Do not kill the parent first or lose its descendants.
+      const killer = exited ? null : killChildTree(child, env);
 
-          killer.once("error", () => {
+      if (killer) {
+        killer.once("exit", (code) => {
+          if (code !== 0 && !exited) {
             child.kill();
-          });
-          killer.once("exit", (code) => {
-            if (code !== 0 && !exited) {
-              child.kill();
-            }
-          });
+          }
+        });
 
-          const killTimer = setTimeout(() => {
-            killer.kill();
+        const killTimer = setTimeout(() => {
+          killer.kill();
 
-            if (!exited) {
-              child.kill();
-            }
-          }, 1000);
+          if (!exited) {
+            child.kill();
+          }
+        }, KILL_ESCALATION_MS);
 
-          killTimer.unref();
-          killer.once("close", () => {
-            clearTimeout(killTimer);
-          });
-          killer.unref();
-        } else if (!killGroup(child.pid)) {
-          child.kill("SIGKILL");
-        }
+        killTimer.unref();
+        killer.once("close", () => {
+          clearTimeout(killTimer);
+        });
+        killer.unref();
       }
 
       child.stdout.destroy();
@@ -237,18 +190,14 @@ export const nodeProbeSpawn: ProbeSpawnPort = async (
     }, timeoutMs);
   });
 
-const initialSandbox = (platform: PlatformId, osEnv: OsEnv) => {
-  if (platform === "opencode") {
-    if (osEnv.os !== "linux") {
-      return "unsupported";
-    }
+const initialSandbox = (platform: PlatformId, osEnv: OsEnv): ProbeSandbox => {
+  const { sandbox } = SPECS[platform];
 
-    return osEnv.bubblewrap ? "unverified" : "unavailable";
+  if (sandbox?.supported(osEnv) === true) {
+    return "unverified";
   }
 
-  return SPECS[platform].sandbox?.supported(osEnv) === true
-    ? "unverified"
-    : "unsupported";
+  return sandbox?.unavailable?.(osEnv) === true ? "unavailable" : "unsupported";
 };
 
 const numericVersion = (stdout: string) => {
@@ -266,52 +215,6 @@ const numericVersion = (stdout: string) => {
   return match
     ? `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`
     : null;
-};
-
-const hasErrorCode = (value: string | null | undefined) =>
-  value !== undefined && value !== null && value !== "";
-
-const standaloneFailure = (output: ProbeOutput) => {
-  if (hasErrorCode(output.errorCode)) {
-    return "probe-error";
-  }
-
-  if (unsupportedStandaloneDiagnostic(`${output.stderr}\n${output.stdout}`)) {
-    return "unsupported-version";
-  }
-
-  if (output.exit !== 0 || output.stdoutTruncated === true) {
-    return "config-error";
-  }
-
-  try {
-    return Array.isArray(JSON.parse(output.stdout)) ? null : "config-error";
-  } catch {
-    return "config-error";
-  }
-};
-
-const hasAllBindSources = (
-  args: readonly string[],
-  exists: (path: string) => boolean
-) => {
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--bind" || args[index] === "--ro-bind") {
-      const source = args[index + 1];
-
-      if (source === undefined || !exists(source)) {
-        return false;
-      }
-
-      index += 2;
-    }
-
-    if (args[index] === "--") {
-      break;
-    }
-  }
-
-  return true;
 };
 
 // oxlint-disable-next-line eslint/complexity -- probe outcome table enumerates every platform mode; refactor deferred to avoid behavior drift.
@@ -399,7 +302,7 @@ const probePlatform = async (
     return row("error", baseline, "not-found");
   }
 
-  if (hasErrorCode(versionOutput.errorCode) || versionOutput.exit !== 0) {
+  if (hasText(versionOutput.errorCode) || versionOutput.exit !== 0) {
     return row("error", baseline, "probe-error");
   }
 
@@ -410,20 +313,18 @@ const probePlatform = async (
   let sandbox: ProbeSandbox = baseline;
   let failure: ProbeFailureCategory = null;
 
-  if (platform === "opencode") {
-    for (const command of ["config", "agents"]) {
+  const { probe, sandbox: sandboxSpec } = SPECS[platform];
+
+  if (probe !== undefined) {
+    for (const args of probe.commands) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential config probes share one short-lived process budget.
-      const output = await run(
-        binary,
-        ["--standalone", "debug", command],
-        STANDALONE_STDOUT_BYTES
-      );
+      const output = await run(binary, args, probe.stdoutCapBytes);
 
       if (output.timedOut === true) {
         return timeout();
       }
 
-      failure = standaloneFailure(output);
+      failure = probe.failure(output);
 
       if (failure !== null) {
         break;
@@ -437,25 +338,22 @@ const probePlatform = async (
     } else {
       readiness = "error";
     }
+  }
 
-    if (baseline === "unverified") {
-      // The launch binds `cwd` writable, so a missing `cwd` makes `hasAllBindSources` fail the probe.
-      const [command, ...args] = bwrapArgv({ cwd, osEnv, briefFile: null }, [
-        "true",
-      ]);
+  if (baseline === "unverified" && sandboxSpec?.verify !== undefined) {
+    const [command, ...args] = sandboxSpec.verify(cwd, osEnv, exists) ?? [];
 
-      sandbox = "unavailable";
+    sandbox = "unavailable";
 
-      if (command !== undefined && hasAllBindSources(args, exists)) {
-        const output = await run(command, args);
+    if (command !== undefined) {
+      const output = await run(command, args);
 
-        if (output.timedOut === true) {
-          return timeout();
-        }
+      if (output.timedOut === true) {
+        return timeout();
+      }
 
-        if (!hasErrorCode(output.errorCode) && output.exit === 0) {
-          sandbox = "ok";
-        }
+      if (!hasText(output.errorCode) && output.exit === 0) {
+        sandbox = "ok";
       }
     }
   }
@@ -502,24 +400,10 @@ export const probePlatforms = async (
     spawn: options.spawn ?? nodeProbeSpawn,
   };
 
-  const probes: PlatformProbeResult[] = [];
-  let next = 0;
-
-  const worker = async () => {
-    while (next < targets.length) {
-      const index = next;
-      next += 1;
-      const target = targets[index];
-
-      if (target) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- probes run against a shared global deadline and are intentionally ordered.
-        probes[index] = await probePlatform(target, deps, globalDeadline);
-      }
-    }
-  };
-
-  await Promise.all(
-    Array.from({ length: Math.min(CONCURRENCY, targets.length) }, worker)
+  const probes: PlatformProbeResult[] = await settleBounded(
+    targets,
+    CONCURRENCY,
+    async (target) => await probePlatform(target, deps, globalDeadline)
   );
 
   const probeSummary: ProbeSummary = {

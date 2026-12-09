@@ -1,4 +1,4 @@
-import { sha256 } from "../../lib/integrity.ts";
+import { sha256 } from "../../lib/hash.ts";
 import { sanitizeText } from "./sanitize.ts";
 
 export const BLOCKED_MARKER = "BLOCKED:";

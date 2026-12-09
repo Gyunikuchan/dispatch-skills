@@ -1,22 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { SESSION_WORKTREES } from "../lib/session-paths.ts";
-import type { HandlerContext } from "./cli.ts";
-import { gitOk, gitPaths, changedPaths, testedTree, headTree } from "./git.ts";
+import { samePath } from "../lib/fs-ext.ts";
+import { isRecord } from "../lib/json.ts";
+import { SESSION_WORKTREES, statePath } from "../lib/session-paths.ts";
 import {
+  gitOk,
+  gitPaths,
+  changedPaths,
+  testedTree,
+  headTree,
+  listWorktrees,
+} from "./git.ts";
+import type { HandlerContext } from "./handler.ts";
+import {
+  integrationClosed,
   integrationEnded,
   integrationRecord,
   landedDelivery,
+  taskIntegrated,
 } from "./integration-state.ts";
 import { ensureIntegration } from "./integration.ts";
-import { withPostFold } from "./ledger.ts";
-import type { Fold, LedgerTransaction } from "./ledger.ts";
+import { foldLedger, withPostFold } from "./ledger.ts";
+import type { LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { result, refuse, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths, taskSection } from "./plan-view.ts";
-import type { LedgerRecord } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 
 interface Launch {
   launch: number;
@@ -34,7 +44,7 @@ export const launches = (fold: Fold, task: string) => {
       continue;
     }
 
-    if (record.data["phase"] === "launched") {
+    if (record.data.phase === "launched") {
       const previous = rows.at(-1);
 
       if (previous && !previous.finished && !previous.abandoned) {
@@ -45,11 +55,11 @@ export const launches = (fold: Fold, task: string) => {
     } else {
       const launch = rows.find((r) => r.launch === record.data["launch"]);
 
-      if (launch && record.data["phase"] === "finished") {
+      if (launch && record.data.phase === "finished") {
         launch.finished = record;
       }
 
-      if (launch && record.data["phase"] === "abandoned") {
+      if (launch && record.data.phase === "abandoned") {
         launch.abandoned = record;
       }
     }
@@ -114,8 +124,8 @@ export const completion = (fold: Fold, launch: Launch) => {
         r.kind === "integrate" &&
         r.seq > finished.seq &&
         r.data["task"] === launch.record.data["task"] &&
-        (r.data["phase"] === "done" ||
-          (r.data["phase"] === "abandoned" &&
+        (r.data.phase === "done" ||
+          (r.data.phase === "abandoned" &&
             r.data["candidate"] === finished.data["candidate"]))
     )
   );
@@ -148,9 +158,7 @@ export const writerStates = (
         state = "launch-abandoned";
       } else if (done) {
         state =
-          done.data["phase"] === "done"
-            ? "integrated"
-            : "integration-abandoned";
+          done.data.phase === "done" ? "integrated" : "integration-abandoned";
       } else if (finished) {
         state = "candidate-unintegrated";
       } else {
@@ -179,19 +187,46 @@ export const writerStates = (
     });
   });
 
-export const terminalWorktrees = (
-  fold: Fold,
-  observed: Record<string, { head: string }>
-) => {
-  const tasks = [
+/** Every writer launch of the session, task by task in first-launch order. */
+export const writerLaunches = (fold: Fold) =>
+  [
     ...new Set(
       fold.records
         .filter((r) => r.kind === "writer")
         .map((r) => textValue(r.data["task"]))
     ),
-  ];
+  ].flatMap((task) => launches(fold, task));
 
-  const all = tasks.flatMap((task) => launches(fold, task));
+/**
+ * What makes the integration worktree terminal. `closed`: a `closed` record follows the opening. `source`: no launch is open, every finished launch has a `done` record or an `abandoned` record of its candidate, and a delivery landed, so the checkout is terminal once it holds this delivered source. Undefined: not terminal.
+ * An abandoned candidate counts as settled because `worktree submit` keeps it at `candidateRef` and `integrate abandon` at `abandonedRef`; cleanup releases neither ref for it, so removing the checkout loses no candidate.
+ */
+export const integrationTerminal = (
+  fold: Fold,
+  all: readonly Launch[]
+): { closed: true } | { source: string } | undefined => {
+  if (integrationClosed(fold)) {
+    return { closed: true };
+  }
+
+  const delivered = landedDelivery(fold)?.record;
+
+  if (
+    !delivered ||
+    all.some(open) ||
+    all.some((r) => r.finished !== undefined && !completion(fold, r))
+  ) {
+    return undefined;
+  }
+
+  return { source: textValue(delivered.data["source"]) };
+};
+
+export const terminalWorktrees = (
+  fold: Fold,
+  observed: Record<string, { head: string }>
+) => {
+  const all = writerLaunches(fold);
   const paths = [...new Set(all.map((r) => textValue(r.record.data["path"])))];
 
   const terminal = paths.filter((p) => {
@@ -205,24 +240,14 @@ export const terminalWorktrees = (
 
   const integration = integrationRecord(fold);
 
-  const delivered = landedDelivery(fold)?.record;
-
-  const closed = fold.records.some(
-    (r) =>
-      r.kind === "integrate" &&
-      r.data["phase"] === "closed" &&
-      r.seq > (integration?.seq ?? 0)
-  );
-
   if (integration) {
     const integrationPath = textValue(integration.data["path"]);
+    const settled = integrationTerminal(fold, all);
 
     if (
-      closed ||
-      (!all.some(open) &&
-        !all.some((r) => r.finished !== undefined && !completion(fold, r)) &&
-        delivered &&
-        observed[integrationPath]?.head === delivered.data["source"])
+      settled !== undefined &&
+      ("closed" in settled ||
+        observed[integrationPath]?.head === settled.source)
     ) {
       terminal.push(integrationPath);
     }
@@ -237,7 +262,7 @@ export const taskId = (ctx: HandlerContext) => {
   }
 
   const id = present(ctx.args[0], "the task ID argument");
-  const plan = loadPlan(ctx.session, ctx.manifest);
+  const plan = loadPlan(foldLedger(ctx.session), ctx.manifest);
   const paths = ownedPaths(plan, id);
 
   return {
@@ -265,19 +290,12 @@ export const writerBriefFile = (
   session: string,
   task: string,
   launch: number
-) => path.join(session, ".state", "briefs", `${task}-${launch}.md`);
+) => statePath(session, "briefs", `${task}-${launch}.md`);
 
 const isRegisteredWorktree = async (ctx: HandlerContext, cwd: string) => {
-  const listed = await gitOk(ctx.deps, ctx.manifest.repositoryRoot, [
-    "worktree",
-    "list",
-    "--porcelain",
-  ]);
+  const worktrees = await listWorktrees(ctx.deps, ctx.manifest.repositoryRoot);
 
-  return listed
-    .split(/\r?\n/u)
-    .filter((l) => l.startsWith("worktree "))
-    .some((l) => path.resolve(l.slice(9)) === cwd);
+  return worktrees.some((worktree) => samePath(worktree.path, cwd));
 };
 
 interface CreateInput {
@@ -407,7 +425,7 @@ const launchFresh = async (
     base = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
 
     for (const r of tx.fold.records) {
-      if (r.kind !== "integrate" || r.data["phase"] !== "done") {
+      if (r.kind !== "integrate" || r.data.phase !== "done") {
         continue;
       }
 
@@ -496,13 +514,7 @@ export const create = async (
 
       if (!open(previous)) {
         const pending = prerequisites.filter(
-          (task) =>
-            !tx.fold.records.some(
-              (r) =>
-                r.kind === "integrate" &&
-                r.data["phase"] === "done" &&
-                r.data["task"] === task
-            )
+          (task) => taskIntegrated(tx.fold, task) === undefined
         );
 
         if (pending.length) {
@@ -527,7 +539,7 @@ export const create = async (
     }
   );
 
-  return result(value, postFold);
+  return { ...result(value), postFold };
 };
 
 export const submit = async (ctx: HandlerContext) => {

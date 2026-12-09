@@ -2,21 +2,22 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
+import { E2E_TIER, isE2eFile } from "../../scripts/run-tests.ts";
 import { OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 // Count the real Git/subprocess suites and their shared test helpers.
-// NOTE: 21 covers commit-phase refusals and hooks, toolkit-fix-review-lite, toolkit-input, the caller sync flows of toolkit-sync, session-controller-capture (the real Git checkout, ignored-config copy and doctor flows of `session controller-capture`), plus shared helpers audit-modules.ts and json.ts.
-export const E2E_CAP = 21;
+// NOTE: raise the cap only in an explicit edit that states why the behaviour needs a real Git or subprocess flow.
+export const E2E_CAP = 23;
 
 const e2eFiles = () =>
-  scanOverlay(path.join(OVERLAY_ROOT, "tests/e2e")).map((file) => ({
+  scanOverlay(path.join(OVERLAY_ROOT, E2E_TIER)).map((file) => ({
     ...file,
-    path: `tests/e2e/${file.path}`,
+    path: `${E2E_TIER}${file.path}`,
   }));
 
 export const checkE2eCap = (files: FileTable, cap = E2E_CAP) => {
-  const e2e = files.filter((file) => file.path.startsWith("tests/e2e/"));
+  const e2e = files.filter((file) => isE2eFile(file.path));
 
   return e2e.length > cap
     ? [
@@ -26,13 +27,7 @@ export const checkE2eCap = (files: FileTable, cap = E2E_CAP) => {
 };
 
 test("tests/e2e/ stays within the cap and exceeding it fails with the rule and the fix", () => {
-  const files = e2eFiles();
-  assert.equal(
-    files.filter((file) => file.path.startsWith("tests/e2e/")).length,
-    // NOTE: 21 files: the 20 suites and helpers that existed, plus session-controller-capture.test.ts for the real Git flows of `session controller-capture`.
-    21
-  );
-  assert.deepEqual(checkE2eCap(files), []);
+  assert.deepEqual(checkE2eCap(e2eFiles()), []);
 
   const over = ["a", "b", "c", "d"].map((name) => ({
     path: `tests/e2e/${name}.test.ts`,

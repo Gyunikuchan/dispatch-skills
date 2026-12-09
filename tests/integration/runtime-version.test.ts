@@ -3,7 +3,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-import { REPO_ROOT, scanOverlay } from "./scan.ts";
+import { OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 
 // The root manifest is not shipped, so the script tree declares its own type; other subtrees must not introduce package boundaries.
@@ -103,7 +103,7 @@ test("every shipped module loads by type stripping and a load failure identifies
   assert.ok(shipped.includes("skills/dispatch/scripts/dispatch.ts"));
   assert.deepEqual(
     await checkModulesLoad(shipped, async (file) => {
-      await import(pathToFileURL(path.join(REPO_ROOT, file)).href);
+      await import(pathToFileURL(path.join(OVERLAY_ROOT, file)).href);
     }),
     []
   );

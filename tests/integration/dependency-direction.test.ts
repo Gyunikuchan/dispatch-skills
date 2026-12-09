@@ -31,11 +31,15 @@ export const ALLOWED: LayerRules = {
 
 const PURE = new Set<Layer>(["policy"]);
 
-// The one lib module `policy` may import; it must itself stay pure.
-const POLICY_SHARED = `${SCRIPTS}lib/platform-registry.ts`;
+// The lib modules `policy` may import; they must themselves stay pure.
+const POLICY_SHARED = new Set([
+  `${SCRIPTS}lib/platform-registry.ts`,
+  `${SCRIPTS}lib/level.ts`,
+  `${SCRIPTS}lib/quota-record.ts`,
+]);
 
 const isPure = (layer: Layer, file: string) =>
-  PURE.has(layer) || file === POLICY_SHARED;
+  PURE.has(layer) || POLICY_SHARED.has(file);
 
 const IMPURE_MODULES = ["fs", "child_process", "os"];
 
@@ -194,7 +198,7 @@ export const checkDependencies = (files: FileTable) => {
         continue;
       }
 
-      if (layer === "policy" && target === POLICY_SHARED) {
+      if (layer === "policy" && POLICY_SHARED.has(defined(target))) {
         continue;
       }
 
@@ -378,16 +382,19 @@ describe("toolkit import boundary", () => {
   });
 });
 
-test("policy may import only the platform registry from lib, and that registry stays pure", () => {
-  assert.deepEqual(
-    checkDependencies([
-      file(
-        `${SCRIPTS}policy/roster.ts`,
-        `${IMPORT} { normalizePlatform } from "../lib/platform-registry.ts";`
-      ),
-    ]),
-    []
-  );
+test("policy may import only the pure shared lib modules, and those stay pure", () => {
+  for (const specifier of ["../lib/platform-registry.ts", "../lib/level.ts"]) {
+    assert.deepEqual(
+      checkDependencies([
+        file(
+          `${SCRIPTS}policy/roster.ts`,
+          `${IMPORT} { X } from ${JSON.stringify(specifier)};`
+        ),
+      ]),
+      [],
+      specifier
+    );
+  }
 
   for (const specifier of ["../lib/config.ts", "../lib/platform.ts"]) {
     const errors = checkDependencies([
@@ -401,17 +408,15 @@ test("policy may import only the platform registry from lib, and that registry s
     assert.match(defined(errors[0]), /\(policy\) imports .*\(lib\)/u);
   }
 
-  const registryErrors = checkDependencies([
-    file(
-      POLICY_SHARED,
-      `${IMPORT} fs from "node:fs";`,
-      "const t = new Date();"
-    ),
-  ]);
+  for (const shared of POLICY_SHARED) {
+    const sharedErrors = checkDependencies([
+      file(shared, `${IMPORT} fs from "node:fs";`, "const t = new Date();"),
+    ]);
 
-  assert.equal(registryErrors.length, 2);
-  assert.match(defined(registryErrors[0]), /^purity rule: .*node:fs/u);
-  assert.match(defined(registryErrors[1]), /^purity rule: .*uses Date/u);
+    assert.equal(sharedErrors.length, 2, shared);
+    assert.match(defined(sharedErrors[0]), /^purity rule: .*node:fs/u);
+    assert.match(defined(sharedErrors[1]), /^purity rule: .*uses Date/u);
+  }
 
   assert.deepEqual(
     checkDependencies([

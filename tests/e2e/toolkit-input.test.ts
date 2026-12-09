@@ -4,28 +4,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import type { JsonValue } from "../../skills/dispatch/scripts/lib/config.ts";
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
 import {
   currentHashes,
   foldLedger,
-  latest,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { fixture } from "../helpers/e2e.ts";
+import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
+import { fixture } from "./helpers/e2e.ts";
 import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const CLI_ENTRY = path.resolve("skills/dispatch/scripts/toolkit/cli.ts");
+const CLI_ENTRY = path.resolve("skills/dispatch/scripts/dispatch.ts");
 
 const runCli = (
   args: string[],
@@ -60,12 +60,12 @@ const runCli = (
 
   const output = narrow(
     parseJson(defined(lines[0], "cli line")),
-    objectWith({
-      ok: isBoolean,
-      summary: isString,
-      path: nullable(isString),
-      reason: maybe(isString),
-      hint: maybe(isString),
+    withFields({
+      ok: flag,
+      summary: text,
+      path: nullable(text),
+      reason: optional(text),
+      hint: optional(text),
     })
   );
 
@@ -104,7 +104,7 @@ const shQuote = (value: string) =>
   `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
 const briefPathOf = (value: JsonValue | null) =>
-  narrow(defined(value, "brief value"), objectWith({ briefPath: isString }))
+  narrow(defined(value, "brief value"), withFields({ briefPath: text }))
     .briefPath;
 
 describe("CLI payload matrix and shell quoting", () => {
@@ -471,7 +471,7 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(
         narrow(
           defined(lintFileRes.value, "lint value"),
-          objectWith({ edit: objectWith({ deduped: isBoolean }) })
+          withFields({ edit: withFields({ deduped: flag }) })
         ).edit.deduped,
         false
       );
@@ -499,7 +499,7 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(
         narrow(
           defined(lintStdinRes.value, "lint value"),
-          objectWith({ edit: objectWith({ deduped: isBoolean }) })
+          withFields({ edit: withFields({ deduped: flag }) })
         ).edit.deduped,
         false
       );
@@ -535,7 +535,7 @@ describe("CLI payload matrix and shell quoting", () => {
       assert.equal(
         narrow(
           defined(lintInlineRes.value, "lint value"),
-          objectWith({ edit: objectWith({ deduped: isBoolean }) })
+          withFields({ edit: withFields({ deduped: flag }) })
         ).edit.deduped,
         false
       );
@@ -796,7 +796,7 @@ describe("CLI payload matrix and shell quoting", () => {
           assert.deepEqual(
             narrow(
               defined(res.value, "commit value"),
-              objectWith({ removed: arrayOf(isString) })
+              withFields({ removed: listOf(text) })
             ).removed,
             ["SC1"],
             mode
@@ -944,7 +944,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
       const session = narrow(
         parseJson(initRes.stdout.trim()),
-        objectWith({ path: isString })
+        withFields({ path: text })
       ).path;
 
       const qFile = path.join(f.repo, "question.md");
@@ -1188,7 +1188,7 @@ describe("CLI payload matrix and shell quoting", () => {
 
         const session = narrow(
           parseJson(initRes.stdout.trim()),
-          objectWith({ path: isString })
+          withFields({ path: text })
         ).path;
 
         const binDir = path.dirname(path.join(f.dir, "bin", "opencode.cmd"));
@@ -1427,7 +1427,7 @@ describe("brief explorer direct flags", () => {
         /Map inputs[\s\S]*How\?/u
       );
       assert.equal(
-        narrow(defined(research.value), objectWith({ kind: isString })).kind,
+        narrow(defined(research.value), withFields({ kind: text })).kind,
         "research"
       );
 
@@ -1440,7 +1440,7 @@ describe("brief explorer direct flags", () => {
 
       assert.equal(map.exit, 0, map.output.summary);
       assert.equal(
-        narrow(defined(map.value), objectWith({ kind: isString })).kind,
+        narrow(defined(map.value), withFields({ kind: text })).kind,
         "map"
       );
 

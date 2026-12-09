@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { parseJson } from "../lib/integrity.ts";
-import { readArtifact } from "./artifacts.ts";
-import type { HandlerContext } from "./cli.ts";
-import { loadRejections, applicableReviewIds } from "./confirmations.ts";
+import { isRecord } from "../lib/json.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { boundRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
+import { readRepositoryFile } from "./contained-path.ts";
 import { coverageState } from "./coverage.ts";
 import { diagnosticsEnabled } from "./diagnostics-capture.ts";
 import {
@@ -15,6 +14,7 @@ import {
   optionalDiagnostics,
   retroWarning,
 } from "./diagnostics.ts";
+import { CEILING_ID, INTEGRATION_REVIEW, isGitObjectId } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parseGlance } from "./domain/plan.ts";
 import type { ParsedPlan } from "./domain/types.ts";
@@ -28,66 +28,49 @@ import {
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
+import type { HandlerContext } from "./handler.ts";
 import {
   currentBase,
   integrationRecord,
-  isIntegrationTarget,
-  isRecheckClosed,
   landedDelivery,
-  lateFixes,
   openingBases,
-  verificationCycles,
 } from "./integration-state.ts";
-import {
-  CONCERN_RULINGS,
-  CONCERN_SUBJECT,
-  currentHashes,
-  foldLedger,
-  latest,
-  withLedger,
-} from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
-import {
-  present,
-  stringList,
-  stringMap,
-  strings,
-  textValue,
-} from "./narrow.ts";
-import { ToolError, writePrivateOutput } from "./output.ts";
+import { currentHashes, foldLedger, withLedger } from "./ledger.ts";
+import { present, stringList, stringMap, textValue } from "./narrow.ts";
+import { ToolError } from "./output.ts";
 import { checks, loadPlan, ownedPaths } from "./plan-view.ts";
-import { storedTable, validateReviewFix } from "./records.ts";
-import type { LedgerRecord, ReviewFix } from "./records.ts";
+import {
+  completionNote,
+  focusRefusal,
+  proofView,
+  riskOf,
+} from "./proof-view.ts";
+import type { ProofView } from "./proof-view.ts";
+import {
+  isPhase,
+  latest,
+  latestEscalations,
+  validateReviewFix,
+} from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
 import { reviewIdentity } from "./review-identity.ts";
 import {
-  INTEGRATION_REVIEW,
+  entriesOrEmpty,
+  listRounds,
+  readStored,
   reviewDirectory,
-  reviewRoundFile,
   reviewFindingsFile,
-  reviewGenerationDirectory,
-  reviewRoundNumber,
+  reviewRoundFile,
+  reviewSlotsDirectory,
 } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
-import type { ProofView, WalkthroughView } from "./walkthrough.ts";
+import type { ReviewFixReport, WalkthroughView } from "./walkthrough.ts";
 import { deliveredSourceRef } from "./writers.ts";
 
 interface Current {
   headTree: string;
   testedTree: string;
-}
-
-export interface ReviewFixReport {
-  commit: string;
-  reason: string;
-  metadata: ReviewFix;
-  status: "re-reviewed" | "verified but not re-reviewed" | "not verified";
-  paths: string[];
-  verification?: {
-    tree: string;
-    criteria: string[];
-    contract: string[];
-  };
 }
 
 interface Snapshot {
@@ -139,36 +122,31 @@ const destinationOf = (record: LedgerRecord) => {
   return isRecord(dest) ? dest : undefined;
 };
 
+/** Heads of completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
 const completedReviewHeads = (session: string) => {
-  const root = reviewDirectory(session, INTEGRATION_REVIEW);
+  const reviewDir = reviewDirectory(session, INTEGRATION_REVIEW);
   const heads = new Set<string>();
 
-  if (!isDirectory(root)) {
-    return [];
-  }
+  for (const { name } of listRounds(reviewDir)) {
+    const directory = path.join(reviewDir, name);
+    const findings = readStored(reviewFindingsFile(directory));
+    const saved = readStored(reviewRoundFile(directory));
 
-  for (const name of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!name.isDirectory() || reviewRoundNumber(name.name) === undefined) {
-      continue;
+    if (saved.state === "unreadable") {
+      throw saved.error;
     }
 
-    const directory = path.join(root, name.name);
+    const round =
+      saved.state === "ok" && isRecord(saved.value) ? saved.value : undefined;
 
-    if (!fs.existsSync(reviewFindingsFile(directory))) {
-      continue;
-    }
-
-    const saved = readReviewJson(reviewRoundFile(directory));
-    const round = isRecord(saved) ? saved : undefined;
     const target = round?.["target"];
     const head = isRecord(target) ? target["head"] : undefined;
     const generation = round?.["generation"];
 
     if (
-      typeof head !== "string" ||
-      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head) ||
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      /\(confirmation-only\)/iu.test(String(round?.["scope"] ?? "")) ||
+      findings.state === "missing" ||
+      !isGitObjectId(head) ||
+      round?.["confirmationOnly"] === true ||
       typeof generation !== "number" ||
       !Number.isSafeInteger(generation) ||
       generation < 1
@@ -176,21 +154,25 @@ const completedReviewHeads = (session: string) => {
       continue;
     }
 
-    const slots = path.join(
-      reviewGenerationDirectory(directory, generation),
-      "slots"
-    );
+    const slots = reviewSlotsDirectory(directory, generation);
 
     if (
-      isDirectory(slots) &&
-      fs.readdirSync(slots, { withFileTypes: true }).some((file) => {
+      entriesOrEmpty(slots).some((file) => {
         if (!file.isFile() || !file.name.endsWith(".json")) {
           return false;
         }
 
-        const slot = readReviewJson(path.join(slots, file.name));
+        const slot = readStored(path.join(slots, file.name));
 
-        return isRecord(slot) && slot["state"] === "done";
+        if (slot.state === "unreadable") {
+          throw slot.error;
+        }
+
+        return (
+          slot.state === "ok" &&
+          isRecord(slot.value) &&
+          slot.value["state"] === "done"
+        );
       })
     ) {
       heads.add(head);
@@ -198,19 +180,6 @@ const completedReviewHeads = (session: string) => {
   }
 
   return [...heads];
-};
-
-const readReviewJson = (file: string) => {
-  try {
-    return parseJson(fs.readFileSync(file, "utf-8"));
-  } catch (error) {
-    if (error instanceof SyntaxError || nodeErrorCode(error) === "ENOENT") {
-      // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-file and parsed branches.
-      return undefined;
-    }
-
-    throw error;
-  }
 };
 
 const countValue = (value: unknown) => {
@@ -229,22 +198,11 @@ const testCleanupView = ({ data }: LedgerRecord) => ({
   merged: countValue(data["merged"]),
 });
 
-/** `med` or `high` from the plan's `Risk` field; any other value reads as `low`. */
-const riskOf = (plan: ParsedPlan) => {
-  const token = plan.box["Risk"]?.trim().split(/\s+/u, 1)[0];
-
-  return token === "med" || token === "high" ? token : "low";
-};
-
 /** Captures only the plan, ledger and Git facts needed to decide completion. */
 // oxlint-disable-next-line eslint/complexity -- capture branches per bind state, integration presence, and fix-record kind.
 const capture = async (ctx: HandlerContext, fold: Fold) => {
-  const bind = latest(fold, "bind");
-  const plan = loadPlan(ctx.session, ctx.manifest);
-
-  if (!bind) {
-    throw new ToolError(4, "lint-errors", "No bound plan");
-  }
+  const plan = loadPlan(fold, ctx.manifest);
+  const bind = present(latest(fold, "bind"), "the bind record");
 
   // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
   const planPath = String(bind.data["plan"]);
@@ -287,8 +245,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const fixRecords = fold.records.filter(
     (record) =>
-      record.kind === "integrate" &&
-      record.data["phase"] === "fix" &&
+      isPhase(record, "integrate", "fix") &&
       typeof record.data["reviewFix"] === "object" &&
       record.data["reviewFix"] !== null
   );
@@ -425,8 +382,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
 
   const integrated = new Set(
     fold.records.flatMap((record) =>
-      record.kind === "integrate" &&
-      record.data["phase"] === "done" &&
+      isPhase(record, "integrate", "done") &&
       typeof record.data["task"] === "string" &&
       planTaskIds.has(record.data["task"])
         ? [record.data["task"]]
@@ -447,11 +403,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   let confirmationError: string | undefined;
 
   try {
-    rejectionConfirmations = loadRejections(
-      ctx.session,
-      fold,
-      applicableReviewIds(ctx.manifest, fold)
-    );
+    rejectionConfirmations = boundRejections(ctx, fold);
   } catch (error) {
     if (!(
       error instanceof ToolError &&
@@ -466,12 +418,7 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
   let coverage: WalkthroughView["coverage"];
 
   try {
-    coverage = coverageState(
-      ctx.session,
-      fold,
-      INTEGRATION_REVIEW,
-      applicableReviewIds(ctx.manifest, fold).get(INTEGRATION_REVIEW)
-    );
+    coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
   } catch (error) {
     if (!(error instanceof ToolError && error.reason === "coverage-required")) {
       throw error;
@@ -560,275 +507,6 @@ const focusBulletsOf = (record: LedgerRecord | undefined) => {
   }
 
   return bullets;
-};
-
-/** The `focus-required` refusal for a med- or high-risk plan whose latest `focus` record holds fewer than three bullets. */
-export const focusRefusal = (fold: Fold, plan: ParsedPlan) => {
-  const bullets: unknown = latest(fold, "focus")?.data["bullets"];
-
-  return riskOf(plan) !== "low" &&
-    (!Array.isArray(bullets) || bullets.length < 3)
-    ? new ToolError(
-        4,
-        "focus-required",
-        "At least three review focus bullets are required for med- or high-risk plans"
-      )
-    : undefined;
-};
-
-// SECTION: proof view
-type ProofKind = "integration" | "other";
-
-const verificationRecord = (record: LedgerRecord) =>
-  record.kind === "integrate" && record.data["phase"] === "verification";
-
-/** The `verification-recheck` records of the opening that no verification or ruling has closed. */
-export const openRechecks = (fold: Fold, openingSeq: number) =>
-  fold.records.filter(
-    (record) =>
-      record.seq > openingSeq &&
-      record.kind === "integrate" &&
-      record.data["phase"] === "verification-recheck" &&
-      !isRecheckClosed(fold, openingSeq, record)
-  );
-
-const concernKey = (concern: { cycle: number; id: string }) =>
-  `concern:${concern.cycle}:${concern.id}`;
-
-const storedConcerns = (list: readonly LedgerRecord[]) =>
-  list.flatMap((record) => storedTable(record.data).concerns);
-
-/** Spec, REQ gap, cycle-row, renumbered-concern and concern-ruling warnings, re-derived from stored fields. */
-const proofWarnings = (
-  fold: Fold,
-  records: readonly LedgerRecord[],
-  proof: LedgerRecord
-) => {
-  const warnings: string[] = [];
-  const { spec, specHash, gaps } = proof.data;
-
-  if (typeof spec !== "string") {
-    warnings.push("no spec named; REQ gaps not computed");
-  } else if (typeof specHash !== "string") {
-    warnings.push(`spec ${spec} cannot be read; REQ gaps not computed`);
-  } else if (Array.isArray(gaps)) {
-    warnings.push(...stringList(gaps).map((gap) => `${gap} has no row (gap)`));
-  } else if (proof.data["outcome"] !== "no-op") {
-    warnings.push(
-      `spec ${spec} has no readable REQ list; REQ gaps not computed`
-    );
-  }
-
-  for (const record of records) {
-    const cycle = Number(record.data["cycle"]);
-
-    if (
-      record.data["outcome"] !== "no-op" &&
-      !storedTable(record.data).rows.some((row) => row.cycle === cycle)
-    ) {
-      warnings.push(`cycle ${cycle} holds no claim row of its own`);
-    }
-  }
-
-  for (const concern of storedConcerns(records)) {
-    if (concern.reported !== undefined) {
-      warnings.push(
-        `concern ${concern.cycle}:${concern.id} reported as ${concern.reported}`
-      );
-    }
-  }
-
-  const ofKind = new Set(storedConcerns(records).map(concernKey));
-
-  const ofAny = new Set(
-    storedConcerns(fold.records.filter(verificationRecord)).map(concernKey)
-  );
-
-  for (const ruling of fold.records) {
-    const subject = ruling.kind === "ruling" ? ruling.data["subject"] : "";
-    const value = ruling.data["ruling"];
-
-    if (typeof subject !== "string" || !subject.startsWith("concern:")) {
-      continue;
-    }
-
-    if (!CONCERN_SUBJECT.test(subject) || !ofAny.has(subject)) {
-      warnings.push(`concern subject ${subject} matches no stored concern`);
-    } else if (
-      ofKind.has(subject) &&
-      typeof value === "string" &&
-      !CONCERN_RULINGS.has(value)
-    ) {
-      warnings.push(
-        `concern ruling ${value} on ${subject} is not accepted, rejected, duplicate or deferred`
-      );
-    }
-  }
-
-  return [...new Set(warnings)];
-};
-
-/** Warns of each brief cycle with no verification record, in the kind of the integration opening it follows. */
-export const pendingBriefWarnings = (
-  fold: Fold,
-  kind: ProofKind,
-  openingSeq: number
-) => {
-  // The `other` call sites pass no opening, so the opening comes from the fold.
-  const opening =
-    kind === "integration" ? openingSeq : (integrationRecord(fold)?.seq ?? 0);
-
-  return verificationCycles(fold)
-    .filter((entry) => !entry.record)
-    .filter((entry) => {
-      const first = fold.records.find(
-        (row) =>
-          row.kind === "integrate" &&
-          row.data["phase"] === "verification-brief" &&
-          Number(row.data["cycle"]) === entry.cycle
-      );
-
-      return (
-        (opening > 0 && (first?.seq ?? 0) > opening) ===
-        (kind === "integration")
-      );
-    })
-    .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
-};
-
-const LANE_DIR = /^(?:.*\/)?verification\/[^/]+\/lane-[^/]+(?=\/)/u;
-
-/** The per-lane `report.txt` paths of the claims files, one per lane directory. */
-const laneReports = (record: LedgerRecord) =>
-  strings(record.data, "claims").flatMap((file) => {
-    const lane = LANE_DIR.exec(file.replaceAll("\\", "/"))?.[0];
-
-    return lane === undefined ? [] : [`${lane}/report.txt`];
-  });
-
-/** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */
-export const proofView = (
-  fold: Fold,
-  kind: ProofKind,
-  openingSeq: number
-): ProofView | undefined => {
-  const records = fold.records.filter(
-    (record) =>
-      verificationRecord(record) &&
-      (kind === "integration"
-        ? record.seq > openingSeq && isIntegrationTarget(record)
-        : !isIntegrationTarget(record))
-  );
-
-  const proof =
-    records.findLast((record) => record.data["outcome"] !== "no-op") ??
-    records.at(-1);
-
-  if (!proof) {
-    return undefined;
-  }
-
-  const viewSeqs = new Set(records.map((record) => record.seq));
-
-  const { spec, specHash, report, dirty, artifacts } = proof.data;
-  const table = storedTable(proof.data);
-
-  const late = lateFixes(fold);
-
-  // Every cycle and lane report of the view, in record order, besides the one the proof names.
-  const reports = [
-    ...new Set(
-      records.flatMap((record) =>
-        record.data["outcome"] === "no-op"
-          ? []
-          : [
-              ...(typeof record.data["report"] === "string"
-                ? [record.data["report"]]
-                : []),
-              ...laneReports(record),
-            ]
-      )
-    ),
-  ].filter((entry) => entry !== report);
-
-  const rulings = fold.records.filter((record) => record.kind === "ruling");
-
-  return {
-    outcome: textValue(proof.data["outcome"]),
-    cycle: Number(proof.data["cycle"]),
-    head: textValue(proof.data["head"]),
-    reason: textValue(proof.data["reason"]),
-    ...(dirty === true && { dirty }),
-    ...(typeof spec === "string" && {
-      spec: {
-        path: spec,
-        ...(typeof specHash === "string" && { hash: specHash }),
-      },
-    }),
-    ...(typeof report === "string" && { report }),
-    reports,
-    rechecks:
-      kind === "integration"
-        ? openRechecks(fold, openingSeq).map(({ data }) => ({
-            cycle: Number(data["cycle"]),
-            head: textValue(data["head"]),
-            reason: textValue(data["reason"]),
-          }))
-        : [],
-    artifacts: Array.isArray(artifacts) ? stringList(artifacts) : [],
-    rows: table.rows,
-    limits: table.limits,
-    concerns: table.concerns.map((concern) => {
-      const ruling = rulings.findLast(
-        (record) =>
-          record.data["subject"] === concernKey(concern) &&
-          CONCERN_RULINGS.has(textValue(record.data["ruling"]))
-      );
-
-      return {
-        ...concern,
-        ...(ruling && {
-          disposition: {
-            ruling: textValue(ruling.data["ruling"]),
-            rationale: textValue(ruling.data["rationale"]),
-          },
-        }),
-      };
-    }),
-    warnings: [
-      ...new Set([
-        ...proofWarnings(fold, records, proof),
-        ...pendingBriefWarnings(fold, kind, openingSeq),
-        ...(kind === "integration"
-          ? late.warnings.integration
-          : late.warnings.other),
-      ]),
-    ],
-    cycles: verificationCycles(fold)
-      .filter((entry) => viewSeqs.has(entry.record?.seq ?? 0))
-      .map(({ cycle, span, verifiers, briefs }) => ({
-        cycle,
-        span,
-        verifiers,
-        briefs,
-      })),
-    laterNoOps: records
-      .filter((record) => record.seq > proof.seq)
-      .map((record) => ({
-        cycle: Number(record.data["cycle"]),
-        reason: textValue(record.data["reason"]),
-      })),
-    fixes:
-      kind === "integration"
-        ? late.fixes.map(({ commit, reason, state, cycle, rationale }) => ({
-            commit,
-            reason,
-            state,
-            ...(cycle !== undefined && { cycle }),
-            ...(rationale !== undefined && { rationale }),
-          }))
-        : [],
-  };
 };
 
 /** Joins captured facts with changes and review results to form a rendered report. */
@@ -931,14 +609,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
         : [],
     }));
 
-  const escalations = new Map<string, LedgerRecord>();
-
-  for (const record of snapshot.fold.records) {
-    if (record.kind === "escalation") {
-      // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-      escalations.set(String(record.data["id"]), record);
-    }
-  }
+  const escalations = latestEscalations(snapshot.fold.records);
 
   const openEscalations = [...escalations.values()].flatMap(({ data }) =>
     data["state"] === "open"
@@ -954,7 +625,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     const id = String(record.data["id"]);
 
     return record.data["state"] === "resolved" &&
-      id.startsWith("ceiling:") &&
+      CEILING_ID.has(id) &&
       summary.startsWith("defer:")
       ? [{ id, summary }]
       : [];
@@ -1029,7 +700,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
   const designPath: unknown = snapshot.bind.data["design"];
 
   if (!visuals && typeof designPath === "string") {
-    const source = readArtifact(ctx.manifest.repositoryRoot, designPath);
+    const source = readRepositoryFile(ctx.manifest.repositoryRoot, designPath);
 
     if (source !== null) {
       visuals = parseGlance(structuralLines(source))?.visuals ?? "";
@@ -1137,14 +808,11 @@ const publishReport = (
     `${facts.planStem}.walkthrough.md`
   );
 
-  writePrivateOutput(
-    walkthroughPath,
-    renderWalkthrough(facts.view, ctx.session)
-  );
+  writeAtomic(walkthroughPath, renderWalkthrough(facts.view, ctx.session));
 
   // The walkthrough is written first; a failed summary write leaves it in place, and the next run rewrites both from the ledger.
   if (facts.otherProof) {
-    writePrivateOutput(
+    writeAtomic(
       path.join(ctx.session, SUMMARY_FILE),
       renderVerificationSummary(facts.otherProof)
     );
@@ -1214,7 +882,7 @@ const unboundSummary = (ctx: HandlerContext, fold: Fold) => {
     );
   }
 
-  writePrivateOutput(
+  writeAtomic(
     path.join(ctx.session, SUMMARY_FILE),
     renderVerificationSummary(proof)
   );
@@ -1253,18 +921,6 @@ export const reportRender = async (ctx: HandlerContext) => {
   const facts = await materialize(ctx, await capture(ctx, fold));
 
   return publishReport(ctx, facts, "rendered", diagnostics);
-};
-
-/** The note that marks `report complete` done, keyed by the latest non-note record so any later record reopens the completion. */
-export const completionNote = (fold: Fold) => {
-  const seq = fold.records.findLast((row) => row.kind !== "note")?.seq ?? 0;
-
-  return {
-    kind: "note",
-    by: "tool",
-    key: `report-complete:${seq}`,
-    data: { text: `report complete ${seq}` },
-  } as const;
 };
 
 /** The step that completes each missing criterion, by evidence class; `check run` covers all the others. */

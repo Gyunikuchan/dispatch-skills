@@ -3,6 +3,8 @@
 
 import { createRequire, syncBuiltinESMExports } from "node:module";
 
+import { isE2eFile } from "../../scripts/run-tests.ts";
+
 export const BLOCKED_LAUNCHERS = [
   "spawn",
   "spawnSync",
@@ -16,17 +18,11 @@ export const BLOCKED_LAUNCHERS = [
 export const SPAWN_RULE =
   "test rule: tiers 1-5 spawn no processes (incl. git); inject a fake Ports.spawn/Ports.git, or move the test under tests/e2e/";
 
-function isE2eWorker(): boolean {
-  return process.argv.some((arg) =>
-    arg.replaceAll("\\", "/").includes("/tests/e2e/")
-  );
-}
-
 if (
   process.env["NODE_TEST_CONTEXT"] !== undefined &&
   process.env["NODE_TEST_CONTEXT"] !== null &&
   process.env["NODE_TEST_CONTEXT"] !== "" &&
-  !isE2eWorker()
+  !process.argv.some(isE2eFile)
 ) {
   // NOTE: `node:child_process` and `child_process` resolve to this one module object; patch it, then
   // sync the ESM named-export bindings so `import { spawn }` sees the throwers too.

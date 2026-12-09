@@ -9,14 +9,20 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseDesign } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { parseSpec } from "../../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { lintArtifact } from "../../../skills/dispatch/scripts/toolkit/lint.ts";
 import { loadPlan } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { defined } from "../../helpers/guards.ts";
-import { listOf, numeric, readJson, withFields, text } from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+import {
+  defined,
+  listOf,
+  numeric,
+  readJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
@@ -291,7 +297,7 @@ test("lintArtifact reports broken-citation while loadPlan stays immune", async (
   const designLint = lintArtifact(designFile, { repositoryRoot: f.root });
   assert.ok(designLint.errors.some((d) => d.code === "broken-citation"));
   f.artifact("s.spec.md", SPEC);
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -301,7 +307,7 @@ test("lintArtifact reports broken-citation while loadPlan stays immune", async (
     },
     f.deps
   );
-  const loaded = loadPlan(f.session, readManifest(f.session));
+  const loaded = loadPlan(foldLedger(f.session), readManifest(f.session));
   assert.equal(loaded.tasks[0]?.id, "T1");
 });
 
@@ -1311,7 +1317,7 @@ const fixFixture = async (t: { after: (fn: () => void) => void }) => {
   f.artifact("s.spec.md", SPEC);
 
   const add = async (record: JsonObject) =>
-    await appendRecord(f.session, record, f.deps);
+    await appendRecords(f.session, record, f.deps);
 
   await add({
     kind: "bind",

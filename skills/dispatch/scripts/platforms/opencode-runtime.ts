@@ -6,18 +6,33 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { types } from "node:util";
 
-import { isRecord } from "../lib/config.ts";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { parseJson } from "../lib/integrity.ts";
-import type { JsonObject, JsonValue } from "../lib/integrity.ts";
+import { isRecord, parseJson } from "../lib/json.ts";
+import type { JsonObject, JsonValue } from "../lib/json.ts";
 import { nodeProcess } from "./node-process.ts";
-import { unsupportedStandaloneDiagnostic } from "./opencode.ts";
 import {
   KILL_ESCALATION_MS,
+  killLogPath,
   sanitizeEnv,
+  startTreeKill,
   waitWithin,
 } from "./process-policy.ts";
 import type { DelegateRequest, LifecycleStep, ProcessResult } from "./types.ts";
+
+export const STANDALONE_UPGRADE =
+  "OpenCode binary does not support --standalone; upgrade to a supported v2 binary";
+
+const STANDALONE_UNSUPPORTED =
+  /(?:--standalone[\s\S]{0,100}(?:unknown|unrecognized|unsupported|invalid|unexpected|not supported|not recognized|not available)|(?:unknown|unrecognized|unsupported|invalid|unexpected|not supported|not recognized|not available)[\s\S]{0,100}--standalone)/iu;
+
+export const unsupportedStandaloneDiagnostic = (text: string) =>
+  STANDALONE_UNSUPPORTED.test(text) ||
+  /(?:unknown|unrecognized|unsupported|invalid|unexpected)\s+arguments?:?\s+['"`]*(?:--)?standalone\b/iu.test(
+    text
+  );
+
+/** Introspection command prefix; the probe and the launch run the same commands. */
+export const STANDALONE_DEBUG = ["--standalone", "debug"] as const;
 
 const pause = async (ms: number) => {
   await delay(ms);
@@ -43,6 +58,28 @@ const merge = (a: JsonObject, b: JsonObject) => {
 
 type Introspect = (command: "config") => Promise<JsonValue>;
 
+const LAUNCH_CLASSES = ["config", "timeout"] as const;
+
+type LaunchClass = (typeof LAUNCH_CLASSES)[number];
+
+const launchCode = (cls: LaunchClass) => `EOPENCODE_${cls.toUpperCase()}`;
+
+/** The effective config stays unverified; the error code carries the delegate failure class. */
+const launchError = (cls: LaunchClass, detail: string) =>
+  Object.assign(
+    new Error(
+      `effective-config-unverified: ${cls === "timeout" ? "opencode-lifecycle-timeout: " : ""}${detail}`
+    ),
+    { code: launchCode(cls) }
+  );
+
+/** The delegate failure class of an unverified-config error, so no caller parses the message. */
+export const launchErrorClass = (error: unknown) => {
+  const code = nodeErrorCode(error);
+
+  return LAUNCH_CLASSES.find((cls) => launchCode(cls) === code);
+};
+
 // oxlint-disable-next-line eslint/complexity -- effective-config resolution enumerates every agent/provider source; refactor deferred.
 export const resolveEffectiveOpencodeLaunch = async (
   req: DelegateRequest,
@@ -52,16 +89,14 @@ export const resolveEffectiveOpencodeLaunch = async (
 
   if (!Array.isArray(sources)) {
     // oxlint-disable-next-line unicorn/prefer-type-error -- missing native config is an operational failure, not a type misuse; TypeError would misclassify it.
-    throw new Error(
-      "effective-config-unverified: native config sources unavailable"
-    );
+    throw launchError("config", "native config sources unavailable");
   }
 
   let config: JsonObject = {};
 
   for (const source of sources) {
     if (!isRecord(source)) {
-      throw new Error("effective-config-unverified: unsupported native source");
+      throw launchError("config", "unsupported native source");
     }
 
     const { type: sourceType } = source;
@@ -70,16 +105,14 @@ export const resolveEffectiveOpencodeLaunch = async (
       typeof sourceType !== "string" ||
       !["document", "directory"].includes(sourceType)
     ) {
-      throw new Error("effective-config-unverified: unsupported native source");
+      throw launchError("config", "unsupported native source");
     }
 
     if (sourceType === "document") {
       const { info } = source;
 
       if (!isRecord(info)) {
-        throw new Error(
-          "effective-config-unverified: source has no resolved settings"
-        );
+        throw launchError("config", "source has no resolved settings");
       }
 
       config = merge(config, info);
@@ -130,7 +163,7 @@ export const resolveEffectiveOpencodeLaunch = async (
       url.username ||
       url.password
     ) {
-      throw new Error("effective-config-unverified: unsupported endpoint");
+      throw launchError("config", "unsupported endpoint");
     }
   }
 
@@ -151,8 +184,9 @@ export const nativeOpencodeIntrospection = (
   const inlineConfig = env["OPENCODE_CONFIG_CONTENT"];
 
   if (inlineConfig !== undefined && inlineConfig !== "") {
-    throw new Error(
-      "effective-config-unverified: inline config propagation requires an explicit user choice"
+    throw launchError(
+      "config",
+      "inline config propagation requires an explicit user choice"
     );
   }
 
@@ -163,9 +197,7 @@ export const nativeOpencodeIntrospection = (
     const remaining = Math.min(10_000, deadline - Date.now());
 
     if (remaining <= 0) {
-      throw new Error(
-        "effective-config-unverified: opencode-lifecycle-timeout: preparation deadline expired"
-      );
+      throw launchError("timeout", "preparation deadline expired");
     }
 
     const started = Date.now();
@@ -173,17 +205,18 @@ export const nativeOpencodeIntrospection = (
     const commandDeadline = started + remaining;
     const settlementDeadline = commandDeadline + KILL_ESCALATION_MS;
     const logPath = `${req.logPath}.introspect-${command}`;
-    const killLogPath = `${logPath}.kill`;
 
-    const child = nodeProcess.start(
-      {
-        argv: [binary, "--standalone", "debug", command],
-        env: sanitizeEnv(env),
-        stdin: null,
-        cwd: req.cwd,
-      },
-      { logPath, capBytes: 1024 * 1024 }
-    );
+    const launch = {
+      argv: [binary, ...STANDALONE_DEBUG, command],
+      env: sanitizeEnv(env),
+      stdin: null,
+      cwd: req.cwd,
+    };
+
+    const child = nodeProcess.start(launch, {
+      logPath,
+      capBytes: 1024 * 1024,
+    });
 
     let killerDone: Promise<ProcessResult> | undefined;
     let teardownStartFailed = false;
@@ -196,22 +229,18 @@ export const nativeOpencodeIntrospection = (
 
       timedOut = true;
 
-      if (process.platform === "win32") {
-        try {
-          killerDone = nodeProcess.start(
-            {
-              argv: ["taskkill", "/PID", String(child.pid), "/T", "/F"],
-              env: sanitizeEnv(env),
-              stdin: null,
-              cwd: req.cwd,
-            },
-            { logPath: killLogPath, capBytes: 4096 }
-          ).done;
-        } catch {
-          teardownStartFailed = true;
-        }
-      } else {
-        nodeProcess.signal(-child.pid, "SIGKILL");
+      try {
+        killerDone =
+          startTreeKill(
+            nodeProcess,
+            process.platform,
+            child.pid,
+            launch,
+            logPath,
+            "SIGKILL"
+          ) ?? undefined;
+      } catch {
+        teardownStartFailed = true;
       }
     }, remaining);
 
@@ -229,8 +258,9 @@ export const nativeOpencodeIntrospection = (
         result?.timedOut === true;
 
       if (!result) {
-        throw new Error(
-          "effective-config-unverified: opencode-lifecycle-timeout: native introspection process exit unconfirmed after bounded teardown"
+        throw launchError(
+          "timeout",
+          "native introspection process exit unconfirmed after bounded teardown"
         );
       }
 
@@ -242,8 +272,9 @@ export const nativeOpencodeIntrospection = (
         : null;
 
       if (killerDone && !killerResult) {
-        throw new Error(
-          "effective-config-unverified: opencode-lifecycle-timeout: OpenCode teardown process exit unconfirmed after bounded teardown"
+        throw launchError(
+          "timeout",
+          "OpenCode teardown process exit unconfirmed after bounded teardown"
         );
       }
 
@@ -251,8 +282,9 @@ export const nativeOpencodeIntrospection = (
         teardownStartFailed ||
         (killerResult !== null && killerResult.exit !== 0)
       ) {
-        throw new Error(
-          "effective-config-unverified: opencode-lifecycle-timeout: OpenCode process-tree teardown did not confirm exit within the bounded deadline"
+        throw launchError(
+          "timeout",
+          "OpenCode process-tree teardown did not confirm exit within the bounded deadline"
         );
       }
 
@@ -269,15 +301,17 @@ export const nativeOpencodeIntrospection = (
         const confirmed = await nodeProcess.settleGroup(child.pid, grace);
 
         if (!confirmed) {
-          throw new Error(
-            "effective-config-unverified: opencode-lifecycle-timeout: process group exit unconfirmed; retain the worktree and verify process exit before cleanup"
+          throw launchError(
+            "timeout",
+            "process group exit unconfirmed; retain the worktree and verify process exit before cleanup"
           );
         }
       }
 
       if (commandTimedOut) {
-        throw new Error(
-          "effective-config-unverified: opencode-lifecycle-timeout: native introspection exceeded its command deadline"
+        throw launchError(
+          "timeout",
+          "native introspection exceeded its command deadline"
         );
       }
 
@@ -286,22 +320,19 @@ export const nativeOpencodeIntrospection = (
           `${result.stderrTail}\n${result.stdout}`
         )
       ) {
-        throw new Error(
-          "effective-config-unverified: OpenCode binary does not support --standalone; upgrade to a supported v2 binary"
-        );
+        throw launchError("config", STANDALONE_UPGRADE);
       }
 
       if (result.exit !== 0 || result.truncated) {
-        throw new Error(
-          "effective-config-unverified: native introspection failed"
-        );
+        throw launchError("config", "native introspection failed");
       }
 
       try {
         return parseJson(result.stdout);
       } catch {
-        throw new Error(
-          "effective-config-unverified: native introspection returned invalid JSON"
+        throw launchError(
+          "config",
+          "native introspection returned invalid JSON"
         );
       }
     } catch (error) {
@@ -309,7 +340,7 @@ export const nativeOpencodeIntrospection = (
 
       if (/exit unconfirmed|did not confirm exit/u.test(reason)) {
         outcome = "unconfirmed";
-      } else if (reason.includes("opencode-lifecycle-timeout")) {
+      } else if (launchErrorClass(error) === "timeout") {
         outcome = "timeout";
       } else {
         outcome = "failed";
@@ -327,7 +358,7 @@ export const nativeOpencodeIntrospection = (
         outcome,
       });
 
-      for (const file of [logPath, killLogPath]) {
+      for (const file of [logPath, killLogPath(logPath)]) {
         try {
           fs.unlinkSync(file);
         } catch {
@@ -580,7 +611,8 @@ export const acquireGpuLock = async (
   }
 };
 
-export const createOpencodePreparePorts = (deadline: number) => ({
+/** Prepare ports bounded by the delegate deadline; the runner hands them to a spec's `prepare`. */
+export const nodePreparePorts = (deadline: number) => ({
   fetchModels: async (endpoint: string) =>
     await fetchModels(endpoint, deadline - Date.now()),
   acquireGpuLock: async () => await acquireGpuLock(deadline - Date.now()),

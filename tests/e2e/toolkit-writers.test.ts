@@ -3,24 +3,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  appendRecord,
+  appendRecords,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
-  isBoolean,
-  isNumber,
-  isString,
+  flag,
   narrow,
-  objectWith,
+  numeric,
   text,
-} from "./helpers/json.ts";
+  withFields,
+} from "../helpers/guards.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
-const isMessage = objectWith({ message: isString });
+const isMessage = withFields({ message: text });
 
 // Runs only the submit step of `worktree land`, so each case observes the submit outcome alone.
 const submitStep = async (
@@ -37,12 +36,14 @@ const records = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
 const launchPath = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
   path.resolve(
     r.session,
-    text(
+    narrow(
       defined(
-        records(r).findLast((record) => record.data["phase"] === "launched")
-          ?.data["path"],
+        records(r).findLast((record) => record.data.phase === "launched")?.data[
+          "path"
+        ],
         "launched writer path"
-      )
+      ),
+      text
     )
   );
 
@@ -131,7 +132,7 @@ describe("toolkit writer worktrees", () => {
     assert.equal(
       narrow(
         defined(records(r)[1]?.data["base"], "second launch base"),
-        objectWith({ commit: isString })
+        withFields({ commit: text })
       ).commit,
       base
     );
@@ -191,7 +192,7 @@ describe("toolkit writer worktrees", () => {
 
     assert.equal(restored.exit, 0, JSON.stringify(restored));
     assert.equal(
-      narrow(restored.value, objectWith({ restored: isBoolean })).restored,
+      narrow(restored.value, withFields({ restored: flag })).restored,
       true
     );
     assert.equal(fs.existsSync(cwd), true);
@@ -333,7 +334,7 @@ describe("toolkit writer worktrees", () => {
     const predicted = path.join(r.session, ".state/worktrees/T1-2");
     const head = r.git(["rev-parse", "HEAD"], predicted);
 
-    await appendRecord(
+    await appendRecords(
       r.session,
       {
         kind: "note",
@@ -361,7 +362,7 @@ describe("toolkit writer worktrees", () => {
     assert.equal(
       narrow(
         defined(records(r).at(-1)?.data["base"], "adopted base"),
-        objectWith({ commit: isString })
+        withFields({ commit: text })
       ).commit,
       head
     );
@@ -424,7 +425,7 @@ describe("toolkit writer worktrees", () => {
 
     const finished = defined(records(r).at(-1), "finished writer record");
 
-    assert.equal(finished.data["phase"], "finished");
+    assert.equal(finished.data.phase, "finished");
     assert.equal(
       r.git(["rev-parse", "refs/dispatch/test/candidates/T1-1"]),
       finished.data["candidate"]
@@ -567,7 +568,7 @@ describe("toolkit writer worktrees", () => {
       "outside"
     );
     assert.equal(
-      records(r).filter((record) => record.data["phase"] === "finished").length,
+      records(r).filter((record) => record.data.phase === "finished").length,
       0
     );
   });
@@ -588,12 +589,12 @@ const failAfterGate = (at: string) => {
 describe("toolkit writer worktrees with a brief", () => {
   const BRIEF = ["worktree", "create", "T1", "--brief", "--host", "codex"];
 
-  const created = objectWith({
-    task: isString,
-    launch: isNumber,
-    path: isString,
-    briefPath: isString,
-    brief: objectWith({ path: isString, task: isString, launch: isNumber }),
+  const created = withFields({
+    task: text,
+    launch: numeric,
+    path: text,
+    briefPath: text,
+    brief: withFields({ path: text, task: text, launch: numeric }),
   });
 
   it("keeps plain create free of --host and refuses misplaced flags", async (t) => {

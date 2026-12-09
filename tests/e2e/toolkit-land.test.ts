@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
-import { parseJson } from "../../skills/dispatch/scripts/lib/integrity.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/cli.ts";
+import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
 import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import {
   currentHashes,
@@ -13,40 +13,40 @@ import {
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
-  arrayOf,
   defined,
-  isBoolean,
-  isNumber,
-  isString,
-  maybe,
+  flag,
+  listOf,
   narrow,
   nullable,
-  objectWith,
-} from "./helpers/json.ts";
+  numeric,
+  optional,
+  text,
+  withFields,
+} from "../helpers/guards.ts";
 import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-const envelopeShape = objectWith({
-  ok: isBoolean,
-  summary: isString,
-  path: maybe(nullable(isString)),
-  reason: maybe(isString),
-  step: maybe(isString),
-  help: maybe(isString),
+const envelopeShape = withFields({
+  ok: flag,
+  summary: text,
+  path: optional(nullable(text)),
+  reason: optional(text),
+  step: optional(text),
+  help: optional(text),
 });
 
-const landSummary = objectWith({
-  tasks: arrayOf(
-    objectWith({
-      task: isString,
-      launch: isNumber,
-      steps: objectWith({ submit: isString, integrate: isString }),
-      commit: isString,
-      redGaps: isNumber,
+const landSummary = withFields({
+  tasks: listOf(
+    withFields({
+      task: text,
+      launch: numeric,
+      steps: withFields({ submit: text, integrate: text }),
+      commit: text,
+      redGaps: numeric,
     })
   ),
-  check: isString,
+  check: text,
 });
 
 const summaryOf = (envelope: { summary: string }) => {
@@ -55,27 +55,27 @@ const summaryOf = (envelope: { summary: string }) => {
   return { tasks, check, only: defined(tasks[0]) };
 };
 
-const redGapShape = objectWith({
-  criterion: isString,
-  testsTouched: isBoolean,
+const redGapShape = withFields({
+  criterion: text,
+  testsTouched: flag,
 });
 
-const landValue = objectWith({
-  tasks: arrayOf(
-    objectWith({
-      task: isString,
-      launch: isNumber,
-      steps: objectWith({ submit: isString, integrate: isString }),
-      commit: isString,
-      redGaps: arrayOf(redGapShape),
+const landValue = withFields({
+  tasks: listOf(
+    withFields({
+      task: text,
+      launch: numeric,
+      steps: withFields({ submit: text, integrate: text }),
+      commit: text,
+      redGaps: listOf(redGapShape),
     })
   ),
   check: nullable(
-    objectWith({
-      executed: isNumber,
-      reused: isNumber,
-      failed: arrayOf(isString),
-      checks: arrayOf(objectWith({ criterion: isString })),
+    withFields({
+      executed: numeric,
+      reused: numeric,
+      failed: listOf(text),
+      checks: listOf(withFields({ criterion: text })),
     })
   ),
 });
@@ -125,7 +125,7 @@ const rows = (r: Repo, kind: string, phase?: string) =>
   foldLedger(r.session).records.filter(
     (record) =>
       record.kind === kind &&
-      (phase === undefined || record.data["phase"] === phase)
+      (phase === undefined || record.data.phase === phase)
   );
 
 // Runs one land step alone through the handler seam, as the separate calls of a land rerun do.
@@ -148,11 +148,11 @@ const landStep = async (
 const write = async (r: Repo, task = "T1", content = "writer\n") => {
   const made = await r.run(["worktree", "create", task]);
 
-  assert.equal(made.exit, 0);
+  assert.equal(made.exit, 0, JSON.stringify(made));
 
   const { path: wtPath } = narrow(
     defined(made.value),
-    objectWith({ path: isString })
+    withFields({ path: text })
   );
 
   fs.writeFileSync(path.join(r.session, wtPath, "src/file.ts"), content);
@@ -258,11 +258,11 @@ describe("worktree land", () => {
 
       const checkValue = narrow(
         defined(one.value),
-        objectWith({
-          check: objectWith({
-            executed: isNumber,
-            failed: arrayOf(isString),
-            checks: arrayOf(objectWith({ criterion: isString })),
+        withFields({
+          check: withFields({
+            executed: numeric,
+            failed: listOf(text),
+            checks: listOf(withFields({ criterion: text })),
           }),
         })
       ).check;
@@ -346,11 +346,14 @@ describe("worktree land", () => {
       assert.equal(first.envelope.reason, "conflict");
       assert.equal(first.envelope.step, "integrate");
       assert.equal(first.envelope.help, "worktree land");
-      assert.ok(first.envelope.summary.startsWith("integrate: conflict"));
+      assert.equal(
+        first.envelope.summary,
+        "integrate: conflict; 1 paths; first 1: src/file.ts"
+      );
       assert.deepEqual(
         narrow(
           defined(first.value),
-          objectWith({ paths: arrayOf(isString), reason: isString })
+          withFields({ paths: listOf(text), reason: text })
         ),
         { task: "T1", paths: ["src/file.ts"], reason: "conflict" }
       );
@@ -403,10 +406,10 @@ describe("worktree land", () => {
       assert.equal(failed.envelope.help, "check run");
       assert.match(
         failed.envelope.summary,
-        /^check: checks-failed; .*SC1 \.state\/evidence\/[0-9a-f]+\.json/u
+        /^check: checks-failed; \d+ checks, 1 failed, 0 mutated, 0 dirty; first 1: SC1 \.state\/evidence\/[0-9a-f]+\.json$/u
       );
       assert.deepEqual(
-        narrow(defined(failed.value), objectWith({ failed: arrayOf(isString) }))
+        narrow(defined(failed.value), withFields({ failed: listOf(text) }))
           .failed,
         ["SC1"]
       );
@@ -651,7 +654,7 @@ describe("worktree land", () => {
 
       const value = narrow(
         defined(stopped.value),
-        objectWith({ task: isString, launch: isNumber, candidate: isString })
+        withFields({ task: text, launch: numeric, candidate: text })
       );
 
       assert.equal(value.task, "T1");
@@ -709,7 +712,7 @@ const writeTo = async (
 
   const { path: wtPath } = narrow(
     defined(made.value),
-    objectWith({ path: isString })
+    withFields({ path: text })
   );
 
   fs.mkdirSync(path.dirname(path.join(r.session, wtPath, file)), {

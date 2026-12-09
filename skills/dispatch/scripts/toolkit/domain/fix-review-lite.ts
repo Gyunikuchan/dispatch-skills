@@ -84,7 +84,7 @@ const searchFlags = (word: boolean) => [
 ];
 
 // Literal for a safe path; otherwise a glob with one `?` per UTF-8 byte outside the safe set, so no shell or pathspec metacharacter survives.
-export const excludeSpec = (value: string) =>
+const excludeSpec = (value: string) =>
   safePathspec(value)
     ? `:(exclude,literal)${value}`
     : `:(exclude,glob)${[...Buffer.from(value, "utf-8")]

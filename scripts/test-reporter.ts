@@ -4,6 +4,8 @@
 
 import path from "node:path";
 
+import { isE2eFile } from "./run-tests.ts";
+
 export const FILE_BUDGET_MS = 1000;
 const SLOW_FILE_LIMIT = 5;
 
@@ -128,9 +130,6 @@ export const formatFailure = (data: Data, projectRoot = process.cwd()) => {
 
   return `${lines.join("\n")}\n`;
 };
-
-export const isE2eFile = (file: string) =>
-  file.replaceAll("\\", "/").includes("/tests/e2e/");
 
 export interface SlowFiles {
   slowest: [string, number][];
@@ -285,7 +284,7 @@ const reportPerformance = function* reportPerformance(
     yield `⚠ ${overBudget.length} file(s) over the ${formatDuration(FILE_BUDGET_MS)} per-file budget; the optimise-tests skill lists and fixes them\n`;
   } else if (overBudget.length) {
     yield (
-      `${failedRun ? "✖" : "⚠"} Over the ${formatDuration(FILE_BUDGET_MS)} per-file budget: ${overBudget.map((file) => rel(file, root)).join(", ")}; ` +
+      `✖ Over the ${formatDuration(FILE_BUDGET_MS)} per-file budget: ${overBudget.map((file) => rel(file, root)).join(", ")}; ` +
       "split the file, remove waits and processes, or move a true end-to-end test under tests/e2e/\n"
     );
   }

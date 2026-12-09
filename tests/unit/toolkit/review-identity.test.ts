@@ -6,21 +6,20 @@ import { test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
+import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { reviewIdentity } from "../../../skills/dispatch/scripts/toolkit/review-identity.ts";
-import { defined } from "../../helpers/guards.ts";
-import { refusal } from "./helpers/json.ts";
+import type { RejectionRequest } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { defined, refusal } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const gitOutput = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
@@ -51,7 +50,7 @@ test("review identity keeps unexpected read errors", async (t) => {
   try {
     f.artifact("work.spec.md", "# Work");
     f.artifact("work.plan.md", source);
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -139,7 +138,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
       at: "",
       by: "tool",
       data: { spec: "work.spec.md", plan: "work.plan.md" },
-    };
+    } satisfies LedgerRecord;
 
     const reviewFix = {
       review: "code-integration",
@@ -162,7 +161,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
         rationale: "Accept the bounded correction",
         paths: ["src/file.ts", "src/helper.ts"],
       },
-    };
+    } satisfies LedgerRecord;
 
     const fix = {
       kind: "integrate",
@@ -171,7 +170,7 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
       at: "",
       by: "tool",
       data: { phase: "fix", commit: head, reason: commitReason, reviewFix },
-    };
+    } satisfies LedgerRecord;
 
     const artifacts = currentHashes(f.root, bind);
 
@@ -451,6 +450,23 @@ test("cap-ending SHOULD fixes bound their verified commit chain by ruling paths"
       ),
       { reason: "review-required" }
     );
+    changed = ["src/file.ts"];
+
+    const malformedFix = {
+      ...fix,
+      data: { ...fix.data, reviewFix: { review: "code-integration" } },
+    };
+
+    await assert.rejects(
+      reviewIdentity(
+        ctx,
+        { records: [bind, fallback, malformedFix], lastSeq: 3, torn: null },
+        f.root,
+        head,
+        [base]
+      ),
+      { reason: "review-required", message: /^review-required: \S/u }
+    );
   } finally {
     f.cleanup();
   }
@@ -473,7 +489,7 @@ test("review identity accepts a narrowed re-review round", async () => {
       at: "",
       by: "tool",
       data: { spec: "work.spec.md", plan: "work.plan.md" },
-    };
+    } satisfies LedgerRecord;
 
     const artifacts = currentHashes(f.root, bind);
     const dir = path.join(f.session, ".state/reviews/code-integration/round-2");
@@ -806,7 +822,7 @@ const coverageIdentity = async (
       at: "",
       by: "tool",
       data: { spec: "work.spec.md", plan: "work.plan.md" },
-    };
+    } satisfies LedgerRecord;
 
     const artifacts = currentHashes(f.root, bind);
     const root = path.join(f.session, ".state/reviews/code-integration");
@@ -905,7 +921,7 @@ const coverageIdentity = async (
               at: "",
               by: "tool",
               data: { phase: "opened", base },
-            },
+            } satisfies LedgerRecord,
           ]
         : []),
       ...extra(10),
@@ -936,7 +952,7 @@ const coverageIdentity = async (
   }
 };
 
-const accept = (seq: number, slots: string[]) => ({
+const accept = (seq: number, slots: string[]): LedgerRecord => ({
   seq,
   key: `coverage:code-integration:${seq}`,
   at: "",
@@ -1049,6 +1065,7 @@ const identityRoster = [
 interface IdentitySeed {
   n: number;
   scope: string;
+  confirmationOnly?: true;
   head: string;
   startSeq: number;
   findings: object[];
@@ -1085,6 +1102,7 @@ const seedIdentityRounds = (
         artifacts,
         spec,
         scope: item.scope,
+        ...(item.confirmationOnly && { confirmationOnly: true }),
         roster,
         ...(item.requests && { requests: item.requests }),
       })
@@ -1161,7 +1179,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
     try {
       f.artifact("work.spec.md", "# Work\n");
       f.artifact("work.plan.md", source);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -1181,7 +1199,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
       const first = "a".repeat(40);
       const second = "b".repeat(40);
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1198,7 +1216,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         f.deps
       );
 
-      const accepted = await appendRecord(
+      const accepted = await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -1214,7 +1232,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         f.deps
       );
 
-      const rejected = await appendRecord(
+      const rejected = await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -1266,6 +1284,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         {
           n: 3,
           scope: `Re-review round 3 (confirmation-only) — comparison: ${second}..${second}`,
+          confirmationOnly: true,
           head: second,
           startSeq: rejected.seq + 2,
           findings: [],
@@ -1330,7 +1349,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
     try {
       f.artifact("work.spec.md", "# Work\n");
       f.artifact("work.plan.md", source);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -1349,7 +1368,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
       const base = "c".repeat(40);
       const head = "a".repeat(40);
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1366,7 +1385,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         f.deps
       );
 
-      const accepted = await appendRecord(
+      const accepted = await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -1382,7 +1401,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         f.deps
       );
 
-      const rejected = await appendRecord(
+      const rejected = await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -1427,6 +1446,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         {
           n: 2,
           scope: `Re-review round 2 (confirmation-only) — comparison: ${head}..${head}`,
+          confirmationOnly: true,
           head,
           startSeq: rejected.seq + 1,
           findings: [],
@@ -1463,7 +1483,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
     try {
       f.artifact("work.spec.md", "# Work\n");
       f.artifact("work.plan.md", source);
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "bind",
@@ -1483,7 +1503,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
       const first = "a".repeat(40);
       const second = "b".repeat(40);
 
-      await appendRecord(
+      await appendRecords(
         f.session,
         {
           kind: "integrate",
@@ -1500,7 +1520,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         f.deps
       );
 
-      const accepted = await appendRecord(
+      const accepted = await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -1516,7 +1536,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         f.deps
       );
 
-      const rejected = await appendRecord(
+      const rejected = await appendRecords(
         f.session,
         {
           kind: "ruling",
@@ -1576,6 +1596,7 @@ test("confirmation-only round preserves substantive review identity and rejects 
         {
           n: 3,
           scope: `Re-review round 3 (confirmation-only) — comparison: ${second}..${second}`,
+          confirmationOnly: true,
           head: second,
           startSeq: rejected.seq + 2,
           findings: [],
@@ -1616,7 +1637,7 @@ const seedCleanIntegrationRound = async (
 ) => {
   f.artifact("work.spec.md", "# Work\n");
   f.artifact("work.plan.md", source);
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -1657,7 +1678,7 @@ const recordEscalation = async (
   id: string,
   state: "open" | "resolved"
 ) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "escalation",
@@ -1683,8 +1704,6 @@ const resumeIdentity = async (f: ReturnType<typeof sessionFixture>) =>
     {
       session: f.session,
       manifest: readManifest(f.session),
-      args: [],
-      values: {},
       deps: f.deps,
     },
     foldLedger(f.session),
@@ -1693,17 +1712,14 @@ const resumeIdentity = async (f: ReturnType<typeof sessionFixture>) =>
     [escalationBase]
   );
 
-test("stored recurrence escalations never block code review resume", async () => {
+test("an open escalation of any id prefix blocks code review resume", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     await seedCleanIntegrationRound(f);
     await recordEscalation(f, "recurrence:code-integration:F1:g1", "open");
-    await recordEscalation(f, "recurrence:plan-old.plan:F2:g1", "open");
 
-    const identity = await resumeIdentity(f);
-
-    assert.equal(identity.round, 1);
+    await assert.rejects(resumeIdentity(f), { reason: "review-required" });
   } finally {
     f.cleanup();
   }
@@ -1721,8 +1737,6 @@ test("open ceiling, rejection and missing-red escalations block code review resu
     try {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await seedCleanIntegrationRound(f);
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      await recordEscalation(f, "recurrence:code-integration:F1:g1", "open");
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       await recordEscalation(f, id, "open");
 
@@ -1818,7 +1832,7 @@ const syncProvenance = async (
 
     const records: LedgerRecord[] = [
       bind,
-      ...(options.synced ?? []).map((row) => ({
+      ...(options.synced ?? []).map((row): LedgerRecord => ({
         kind: "integrate",
         seq: (seq += 1),
         key: `synced-${seq}`,
@@ -1826,7 +1840,7 @@ const syncProvenance = async (
         by: "tool",
         data: { phase: "synced", from: "d".repeat(40), ...row },
       })),
-      ...(options.fixes ?? []).map((row) => ({
+      ...(options.fixes ?? []).map((row): LedgerRecord => ({
         kind: "integrate",
         seq: (seq += 1),
         key: `fix-${seq}`,

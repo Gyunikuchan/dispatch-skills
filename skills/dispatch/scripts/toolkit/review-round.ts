@@ -1,26 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { nodeErrorCode } from "../lib/fs-ext.ts";
+import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
+import type { Level } from "../lib/level.ts";
 import { nodeLinkFs, renameRetrying } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
-import type { CliDeps, HandlerContext } from "./cli.ts";
-import {
-  loadRejections,
-  rejectionRequest,
-  refutedRating,
-} from "./confirmations.ts";
-import type { ConfirmationRound, RejectionRequest } from "./confirmations.ts";
-import { coverageState } from "./coverage.ts";
-import type { CoverageApplies } from "./coverage.ts";
-import type { Overrides } from "./delegate.ts";
+import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
+import { loadRejections, rejectionRequest } from "./confirmations.ts";
+import type { ConfirmationRound } from "./confirmations.ts";
+import { repositoryReader } from "./contained-path.ts";
+import { appendAttempt, coverageState } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { parseIncrementGraph } from "./domain/design.ts";
+import {
+  ceilingId,
+  isArtifactReviewKind,
+  redGapId,
+  reviewSubject,
+  INTEGRATION_REVIEW,
+} from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parsePlan } from "./domain/plan.ts";
+import type { Settled } from "./domain/prompt.ts";
 import { isUnresolvedLocus, parseReport } from "./domain/report.ts";
-import { effectiveSeverity, severityOf } from "./domain/severity.ts";
+import {
+  effectiveSeverity,
+  findingRulings,
+  refutedRating,
+  reviewRulings,
+  SEVERITIES,
+  severityOf,
+} from "./domain/severity.ts";
 import type { Finding, ReviewKind, RosterSlot } from "./domain/types.ts";
 import {
   cliWaveState,
@@ -29,7 +40,7 @@ import {
   nativeSummaryItems,
   underfillNote,
 } from "./fanout.ts";
-import type { SlotOutcome, Validation } from "./fanout.ts";
+import type { Overrides, SlotOutcome, Validation } from "./fanout.ts";
 import { atomic } from "./fanout/state.ts";
 import {
   admission,
@@ -44,21 +55,17 @@ import {
   roundCause,
   stepBackMark,
 } from "./findings.ts";
-import type { Finalized, FindingsValue, RoundCauseScope } from "./findings.ts";
-import { inputDiff, reviewerPacket } from "./fix-review-lite.ts";
+import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
 import { gitPaths } from "./git.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import {
   currentRuntimeVerification,
+  integratedTasks,
   integrationRecord,
+  taskIntegrated,
 } from "./integration-state.ts";
-import {
-  foldLedger,
-  hasCleanupCheckpoint,
-  latest,
-  withLedger,
-} from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
-import { lintArtifact, repositoryReader } from "./lint.ts";
+import { foldLedger, withLedger } from "./ledger.ts";
+import { lintArtifact } from "./lint.ts";
 import { present, textValue } from "./narrow.ts";
 import { clipBytes, refuse, summaryWithItems, ToolError } from "./output.ts";
 import { loadPlan, ownedPaths } from "./plan-view.ts";
@@ -68,17 +75,15 @@ import {
   designContextSection,
   reviewPrompt,
 } from "./prompts.ts";
-import type { Settled } from "./prompts.ts";
-import { ceilingOptions } from "./records.ts";
+import { ceilingOptions, latest } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
 import { launchRedGaps } from "./red.ts";
 import {
   captureReviewTarget,
-  reviewerInputPath,
   writeReviewerInput,
   writeRoundSnapshots,
 } from "./review-capture.ts";
-import type { Capture } from "./review-capture.ts";
+import type { Capture, CodeTarget } from "./review-capture.ts";
 import {
   carryCheckoutBaseline,
   compareForRound,
@@ -99,22 +104,35 @@ import {
 } from "./review-notices.ts";
 import type { BlockedState } from "./review-notices.ts";
 import {
-  INTEGRATION_REVIEW,
+  acceptedFindings,
+  inputDiff,
+  reviewerPacket,
+} from "./review-packet.ts";
+import {
   baseOf,
   canonical,
   headOf,
   label,
+  isWholeTargetRound,
+  readRound,
   readStoredJson,
   reviewFindingsFile,
   reviewGenerationDirectory,
   reviewPendingFile,
+  reviewerInputPath,
   reviewRoundDirectory,
   reviewRoundFile,
   reviewRulingSnapshot,
+  roundMoved,
   sameReviewCapture,
+  targetSnapshotFile,
 } from "./review-state.ts";
-import type { ReviewTarget, Round } from "./review-state.ts";
-import type { Level } from "./types.ts";
+import type {
+  FindingsValue,
+  RejectionRequest,
+  ReviewTarget,
+  Round,
+} from "./review-state.ts";
 import { launches } from "./writers.ts";
 
 interface Replacement {
@@ -122,13 +140,6 @@ interface Replacement {
   narrowed: boolean;
   coverage?: "open" | "full";
 }
-
-// A confirmation-only round re-uses the previous target.
-const confirmationOnly = ({ metadata }: ConfirmationRound) =>
-  /\(confirmation-only\)/iu.test(
-    // oxlint-disable-next-line typescript/no-base-to-string -- scope is a string or undefined from parsed metadata; String renders its scalar text.
-    String(("scope" in metadata ? metadata.scope : undefined) ?? "")
-  );
 
 const UNCHANGED_TARGET =
   "none; the target is unchanged since the previous round.";
@@ -170,13 +181,6 @@ const fanoutFingerprint = (dir: string) => {
   }
 };
 
-const cleanupComplete = (records: Fold["records"]) =>
-  records.some(
-    (row) =>
-      (row.kind === "integrate" && row.data["phase"] === "test-cleanup") ||
-      (row.kind === "note" && row.key === "test-cleanup:skip")
-  );
-
 const reviewWarning = async (
   ctx: HandlerContext,
   target: string,
@@ -188,9 +192,7 @@ const reviewWarning = async (
   if (
     target === "worktree" &&
     Boolean(latest(fold, "bind")?.data["plan"]) &&
-    fold.records.some(
-      (row) => row.kind === "integrate" && row.data["phase"] === "done"
-    )
+    integratedTasks(fold).length > 0
   ) {
     return "implement code review targets integration, not worktree";
   }
@@ -213,17 +215,14 @@ const reviewWarning = async (
     );
   }
 
-  if (
-    !cleanupComplete(fold.records) &&
-    !(await hasCleanupCheckpoint(ctx.session, fold, ctx.deps, cwd, head))
-  ) {
+  if (!(await hasCleanupCheckpoint(ctx.session, fold, ctx.deps, cwd, head))) {
     warnings.push("no test cleanup recorded before integration review");
   }
 
   return warnings.join("; ");
 };
 
-export interface ReviewRoundEnv {
+interface ReviewRoundEnv {
   ctx: HandlerContext;
   session: string;
   manifest: Manifest;
@@ -240,111 +239,114 @@ export interface ReviewRoundEnv {
   directory: string;
   artifact: string;
   requested: string;
-  taskTarget: boolean;
-  gitTarget: boolean;
+  /** Absent for plan and design reviews. */
+  target: CodeTarget | undefined;
   series: string;
-  applies: CoverageApplies | undefined;
 }
 
-// oxlint-disable-next-line eslint/complexity -- round orchestration branches per admission outcome, reviewer availability, and blocked state.
-export const runReviewRound = async (env: ReviewRoundEnv) => {
-  const {
-    ctx,
-    session,
-    manifest,
-    deps,
-    kind,
-    level,
-    review,
-    cap,
-    roster,
-    pins,
-    overrides,
-    modelPlatform,
-    directory,
-    artifact,
-    requested,
-    taskTarget,
-    gitTarget,
-    series,
-    applies,
-  } = env;
+/** The admitted round and the earlier rounds it builds on, read once; ledger-derived state is re-read where a move check needs it. */
+interface RoundView {
+  env: ReviewRoundEnv;
+  admitted: ReviewBudget;
+  n: number;
+  cap1: number;
+  dir: string;
+  roundFile: string;
+  pendingFile: string;
+  prior: FindingsValue[];
+  priorTargets: Record<number, ReviewTarget>;
+  confirmationRounds: ConfirmationRound[];
+  settledRulings: LedgerRecord[];
+  settled: Settled[];
+  contextMapFile: string | undefined;
+}
 
-  const nativeFailures = ctx.nativeFailures ?? [];
+/** The saved round, replaced by each supersede, and the grant notices that join the target warning. */
+interface RoundState {
+  round: Round | null;
+  grantWarnings: Set<string>;
+}
 
-  const capture = async () =>
-    await captureReviewTarget(
-      ctx,
-      kind,
-      artifact,
-      requested,
-      taskTarget,
-      gitTarget
-    );
+// SECTION: Shared readers
 
-  const rejectionStates = () =>
-    loadRejections(session, foldLedger(session), [review]);
+const captureTarget = async (env: ReviewRoundEnv) =>
+  await captureReviewTarget(
+    env.ctx,
+    env.kind,
+    env.artifact,
+    env.requested,
+    env.target
+  );
 
-  const noReviewer = () =>
-    cap > 0
-      ? `No live or usable reviewer is configured for this review; restore a platform or configure one${underfillNote(
-          roster
-        )}`
-      : `Review at ${level} has no reviewers; raise the level to continue`;
+const rejectionStates = ({ session, review }: ReviewRoundEnv) =>
+  loadRejections(session, foldLedger(session), [review]);
+
+const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
+  cap > 0
+    ? `No live or usable reviewer is configured for this review; restore a platform or configure one${underfillNote(
+        roster
+      )}`
+    : `Review at ${level} has no reviewers; raise the level to continue`;
+
+const rulingRows = ({ session, review }: ReviewRoundEnv) =>
+  reviewRulings(foldLedger(session).records, review);
+
+const rulingSnapshot = (view: RoundView) =>
+  reviewRulingSnapshot(view.env.review, view.prior, rulingRows(view.env));
+
+// The corrected severity of a finding, from every ruling recorded for it.
+const effective = (
+  review: string,
+  finding: Finding,
+  rows: readonly LedgerRecord[]
+) => effectiveSeverity(finding, findingRulings(rows, review, finding.id));
+
+const publicBlocked = (state: BlockedState) =>
+  state.blocked.map(({ slot, platform, model, reason }) => ({
+    slot,
+    platform,
+    model,
+    reason,
+  }));
+
+// SECTION: Admission
+
+// The empty quote fails validation until the user's own words fill it.
+const ceilingSkeleton = (review: string, id: string) => ({
+  kind: "escalation",
+  by: "user",
+  quote: "",
+  key: `${id}:resolved`,
+  data: {
+    id,
+    state: "resolved",
+    summary: `<${ceilingOptions(review).join("|")}>: <evidence>`,
+  },
+});
+
+/** The admitted budget, or the skip result of a fresh review at a zero-round level; every other admission outcome refuses. */
+const admit = async (env: ReviewRoundEnv) => {
+  const { session, deps, level, review, cap, directory } = env;
 
   const {
     budget: admitted,
     rounds,
     openCeiling,
-  } = admission(session, foldLedger(session), review, cap, applies);
+  } = admission(session, foldLedger(session), review, cap);
 
   const n = admitted.nextRound;
-  const cap1 = admitted.cap;
-
-  // Computed once after the slots exist: every return path reports the same blocked state.
-  let blockedState: BlockedState | undefined;
-
-  const blockedStateOf = () => (blockedState ??= blockedStateFor(directory, n));
-
-  const publicBlocked = () =>
-    blockedStateOf().blocked.map(({ slot, platform, model, reason }) => ({
-      slot,
-      platform,
-      model,
-      reason,
-    }));
-
-  // The corrected severity of a finding, from every ruling recorded for it.
-  const effective = (finding: Finding, rows: readonly LedgerRecord[]) =>
-    effectiveSeverity(
-      finding,
-      rows.filter(
-        (row) => row.data["subject"] === `review:${review}:${finding.id}`
-      )
-    );
 
   // A fresh review may skip at a zero-round level; an existing review runs the saved-cap checks below.
   if (!cap && !rounds) {
     return {
-      ok: true,
-      exit: 0,
-      value: { skipped: true },
-      summary: `review skipped at ${level}`,
-    };
+      skipped: {
+        ok: true,
+        exit: 0,
+        value: { skipped: true },
+        summary: `review skipped at ${level}`,
+      },
+    } as const;
   }
-
-  // The empty quote fails validation until the user's own words fill it.
-  const ceilingSkeleton = (id: string) => ({
-    kind: "escalation",
-    by: "user",
-    quote: "",
-    key: `${id}:resolved`,
-    data: {
-      id,
-      state: "resolved",
-      summary: `<${ceilingOptions(review).join("|")}>: <evidence>`,
-    },
-  });
 
   // An incomplete round is reused before the ceiling checks; the round-cap predicate still applies.
   // An open ceiling keeps its resolution skeleton on every later refusal.
@@ -352,16 +354,22 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     refuse(
       "escalation-open",
       "Resolve the open review escalation (ledger query --kind escalation) before another round",
-      openCeiling === undefined ? undefined : ceilingSkeleton(openCeiling)
+      openCeiling === undefined
+        ? undefined
+        : ceilingSkeleton(review, openCeiling)
     );
   }
 
   if (admitted.state === "requires-continuation") {
-    throw new ToolError(4, "round-cap", `Review reached round cap ${cap1}`);
+    throw new ToolError(
+      4,
+      "round-cap",
+      `Review reached round cap ${admitted.cap}`
+    );
   }
 
   if (admitted.state === "requires-ceiling-resolution") {
-    const id = `ceiling:${review}:${admitted.ceiling}`;
+    const id = ceilingId(review, admitted.ceiling);
     await withLedger(session, "review ceiling", deps, async (tx) => {
       await tx.append({
         kind: "escalation",
@@ -377,7 +385,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     refuse(
       "review-ceiling",
       `Review reached ceiling ${admitted.ceiling} (escalation ${id}); present the review escalation Decision Frame, then append the skeleton with the user's option, evidence and actual quote and rerun review run`,
-      ceilingSkeleton(id)
+      ceilingSkeleton(review, id)
     );
   }
 
@@ -409,14 +417,12 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   }
 
   // A zero-round level reuses an incomplete round or pending rejection's saved source slots, but refuses a new unstaffed round.
-  const existingRound = readStoredJson<Round>(
-    reviewRoundFile(reviewRoundDirectory(directory, n))
-  );
+  const existingRound = readRound(reviewRoundDirectory(directory, n));
 
   if (
     !cap &&
     !existingRound &&
-    !rejectionStates().some((state) => state.state === "pending")
+    !rejectionStates(env).some((state) => state.state === "pending")
   ) {
     throw new ToolError(
       4,
@@ -425,31 +431,16 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     );
   }
 
+  return { admitted } as const;
+};
+
+const readRoundView = (
+  env: ReviewRoundEnv,
+  admitted: ReviewBudget
+): RoundView => {
+  const { session, kind, review, directory, artifact } = env;
+  const n = admitted.nextRound;
   const dir = reviewRoundDirectory(directory, n);
-  const current = await capture();
-  fs.mkdirSync(dir, { recursive: true });
-
-  const roundFile = reviewRoundFile(dir);
-  const pendingFile = reviewPendingFile(dir);
-
-  let round = readStoredJson<Round>(roundFile);
-
-  if (series && `@${baseOf(current.target)}` !== series) {
-    throw new ToolError(
-      4,
-      "target-moved",
-      "HEAD moved before worktree capture"
-    );
-  }
-
-  const targetWarning =
-    kind === "code" && (requested === "integration" || requested === "worktree")
-      ? await reviewWarning(ctx, requested, current.cwd, label(current.target))
-      : "";
-
-  // Grant notices join the target warning once the round is chosen.
-  const grantWarnings = new Set<string>();
-
   const prior: FindingsValue[] = [];
   const priorTargets: Record<number, ReviewTarget> = {};
   const confirmationRounds: ConfirmationRound[] = [];
@@ -459,9 +450,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       reviewFindingsFile(reviewRoundDirectory(directory, i))
     );
 
-    const metadata = readStoredJson<Round>(
-      reviewRoundFile(reviewRoundDirectory(directory, i))
-    );
+    const metadata = readRound(reviewRoundDirectory(directory, i));
 
     if (value && metadata) {
       prior.push(value);
@@ -470,24 +459,12 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     }
   }
 
-  const rulingRows = () =>
-    foldLedger(session).records.filter(
-      (row) =>
-        row.kind === "ruling" &&
-        textValue(row.data["subject"]).startsWith(`review:${review}:`)
-    );
-
-  const rulingSnapshot = () =>
-    reviewRulingSnapshot(review, prior, rulingRows());
-
-  const settledRulings = rulingRows();
-  const settledRejections = rejectionStates();
+  const settledRulings = rulingRows(env);
+  const settledRejections = rejectionStates(env);
 
   const settled: Settled[] = prior.flatMap((value) =>
     value.findings.flatMap((finding) => {
-      const history = settledRulings.filter(
-        (row) => row.data["subject"] === `review:${review}:${finding.id}`
-      );
+      const history = findingRulings(settledRulings, review, finding.id);
 
       const ruling = history.at(-1);
       const rating = refutedRating(finding, history);
@@ -517,594 +494,645 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     })
   );
 
-  // Maps are per-session, keyed by artifact basename (phase-named); code reviews never receive one because the pre-change map is stale for code.
-  const contextMapFile =
-    kind === "code"
-      ? undefined
-      : path.join(
-          session,
-          path.basename(artifact).replace(/\.md$/u, ".context.md")
-        );
-
-  const savedSlot = (name: string) =>
-    [
-      ...confirmationRounds.flatMap((value) => value.metadata.roster),
-      ...(round?.roster ?? []),
-    ].find((slot) => slot.slot === name);
-
-  // Later rounds anchor target selection and decisive rulings to the latest substantive round.
-  const latestSubstantive = () =>
-    n > 1
-      ? confirmationRounds.findLast(
-          (value) => value.metadata.round < n && !confirmationOnly(value)
-        )
-      : undefined;
-
-  const decisiveRound = (value: ConfirmationRound | undefined) => {
-    if (!value) {
-      return false;
-    }
-
-    const rulings = rulingRows();
-
-    return value.findings.findings.some(
-      (finding) =>
-        rulings.findLast(
-          (row) => row.data["subject"] === `review:${review}:${finding.id}`
-        )?.data["ruling"] === "accepted" &&
-        (effective(finding, rulings) === "MUST" ||
-          (effective(finding, rulings) === "SHOULD" &&
-            value.metadata.round < cap1))
-    );
+  return {
+    env,
+    admitted,
+    n,
+    cap1: admitted.cap,
+    dir,
+    roundFile: reviewRoundFile(dir),
+    pendingFile: reviewPendingFile(dir),
+    prior,
+    priorTargets,
+    confirmationRounds,
+    settledRulings,
+    settled,
+    // Maps are per-session, keyed by artifact basename (phase-named); code reviews never receive one because the pre-change map is stale for code.
+    contextMapFile:
+      kind === "code"
+        ? undefined
+        : path.join(
+            session,
+            path.basename(artifact).replace(/\.md$/u, ".context.md")
+          ),
   };
+};
 
-  const isRerunRound = () => {
-    if (n <= 1) {
-      return false;
+// SECTION: Roster replacement
+
+const savedSlot = (view: RoundView, round: Round | null, name: string) =>
+  [
+    ...view.confirmationRounds.flatMap((value) => value.metadata.roster),
+    ...(round?.roster ?? []),
+  ].find((slot) => slot.slot === name);
+
+// Later rounds anchor target selection and decisive rulings to the latest substantive round.
+const latestSubstantive = ({ n, confirmationRounds }: RoundView) =>
+  n > 1
+    ? confirmationRounds.findLast(
+        (value) =>
+          value.metadata.round < n && value.metadata.confirmationOnly !== true
+      )
+    : undefined;
+
+const decisiveRound = (
+  view: RoundView,
+  value: ConfirmationRound | undefined
+) => {
+  if (!value) {
+    return false;
+  }
+
+  const { review } = view.env;
+  const rulings = rulingRows(view.env);
+
+  return value.findings.findings.some(
+    (finding) =>
+      rulings.findLast(
+        (row) => row.data["subject"] === reviewSubject(review, finding.id)
+      )?.data["ruling"] === "accepted" &&
+      (effective(review, finding, rulings) === "MUST" ||
+        (effective(review, finding, rulings) === "SHOULD" &&
+          value.metadata.round < view.cap1))
+  );
+};
+
+const isRerunRound = ({ env: { session, review }, n }: RoundView) => {
+  if (n <= 1) {
+    return false;
+  }
+
+  const fold = foldLedger(session);
+
+  if (!repositoryRerunRounds(fold, review).includes(n - 1)) {
+    return false;
+  }
+
+  if (!rerunNotesFor(fold, review, n - 1).length) {
+    return false;
+  }
+
+  // The decision binds to the report it acknowledges: a stale decision
+  // for an earlier report under a reused number grants nothing for the
+  // current one.
+  if (!rerunGranted(session, fold, review, n - 1)) {
+    return false;
+  }
+
+  // The close decision binds to the actual report acknowledged: a later
+  // report under a reused round number still admits the rerun, including
+  // the equal-seq case with no intervening ledger record.
+  const seqs = reportSeqs(session, review, n - 1);
+
+  if (!seqs.length) {
+    return false;
+  }
+
+  if (isReportsClosed(fold, review, n - 1, seqs)) {
+    return false;
+  }
+
+  return true;
+};
+
+const replacement = (view: RoundView, round: Round | null): Replacement => {
+  const { session, review, pins, roster, directory } = view.env;
+  const { n } = view;
+
+  if (pins) {
+    return { targets: roster.targets, narrowed: false };
+  }
+
+  const previous = latestSubstantive(view);
+
+  // A rerun note admits its named round + 1 at whole-target scope with every
+  // logical target of the named round on its current route. Earlier findings stay
+  // in `prior`; the next round uses normal targets.
+  if (isRerunRound(view)) {
+    const logical =
+      previous?.metadata.roster.filter((slot) => !slot.reserve) ?? [];
+
+    if (logical.length) {
+      return { targets: logical, narrowed: false };
     }
 
-    const fold = foldLedger(session);
+    // An all-failed named round has no findings and no confirmation
+    // round: its saved round.json keeps the roster for the same
+    // whole-target rerun, and its failed report stays open until that
+    // rerun finalizes.
+    const failedRound = readRound(reviewRoundDirectory(directory, n - 1));
 
-    if (!repositoryRerunRounds(fold, review).includes(n - 1)) {
-      return false;
+    const failedLogical =
+      failedRound?.roster.filter((slot) => !slot.reserve) ?? [];
+
+    if (failedLogical.length) {
+      return { targets: failedLogical, narrowed: false };
     }
+  }
 
-    if (!rerunNotesFor(fold, review, n - 1).length) {
-      return false;
-    }
+  const target = previous?.metadata.roster.find((slot) => !slot.reserve);
+  const decisive = decisiveRound(view, previous);
 
-    // The decision binds to the report it acknowledges: a stale decision
-    // for an earlier report under a reused number grants nothing for the
-    // current one.
-    if (!rerunGranted(session, fold, review, n - 1)) {
-      return false;
-    }
+  // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope.
+  const open =
+    review === INTEGRATION_REVIEW
+      ? coverageState(session, foldLedger(session), review).open
+      : [];
 
-    // The close decision binds to the actual report acknowledged: a later
-    // report under a reused round number still admits the rerun, including
-    // the equal-seq case with no intervening ledger record.
-    const seqs = reportSeqs(session, review, n - 1);
-
-    if (!seqs.length) {
-      return false;
-    }
-
-    if (isReportsClosed(fold, review, n - 1, seqs)) {
-      return false;
-    }
-
-    return true;
-  };
-
-  const replacement = (): Replacement => {
-    if (pins) {
-      return { targets: roster.targets, narrowed: false };
-    }
-
-    const previous = latestSubstantive();
-
-    // A rerun note admits its named round + 1 at whole-target scope with every
-    // logical target of the named round on its current route. Earlier findings stay
-    // in `prior`; the next round uses normal targets.
-    if (isRerunRound()) {
-      const logical =
-        previous?.metadata.roster.filter((slot) => !slot.reserve) ?? [];
-
-      if (logical.length) {
-        return { targets: logical, narrowed: false };
-      }
-
-      // An all-failed named round has no findings and no confirmation
-      // round: its saved round.json keeps the roster for the same
-      // whole-target rerun, and its failed report stays open until that
-      // rerun finalizes.
-      const failedRound = readStoredJson<Round>(
-        reviewRoundFile(reviewRoundDirectory(directory, n - 1))
-      );
-
-      const failedLogical =
-        failedRound?.roster.filter((slot) => !slot.reserve) ?? [];
-
-      if (failedLogical.length) {
-        return { targets: failedLogical, narrowed: false };
-      }
-    }
-
-    const target = previous?.metadata.roster.find((slot) => !slot.reserve);
-    const decisive = decisiveRound(previous);
-
-    // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope.
-    const open =
-      review === INTEGRATION_REVIEW
-        ? coverageState(session, foldLedger(session), review, applies).open
-        : [];
-
-    if (open.length && n > 1) {
-      return {
-        targets:
-          target && !decisive
-            ? open.flatMap((name) => {
-                const slot = savedSlot(name);
-
-                return slot ? [{ ...slot, reserve: false }] : [];
-              })
-            : roster.targets,
-        narrowed: false,
-        coverage: target && !decisive ? "open" : "full",
-      };
-    }
-
+  if (open.length && n > 1) {
     return {
-      targets: target && !decisive ? [target] : roster.targets,
-      narrowed: !!target && !decisive,
+      targets:
+        target && !decisive
+          ? open.flatMap((name) => {
+              const slot = savedSlot(view, round, name);
+
+              return slot ? [{ ...slot, reserve: false }] : [];
+            })
+          : roster.targets,
+      narrowed: false,
+      coverage: target && !decisive ? "open" : "full",
     };
+  }
+
+  return {
+    targets: target && !decisive ? [target] : roster.targets,
+    narrowed: !!target && !decisive,
   };
+};
 
-  // Accepted findings that no reviewer has checked yet: accepted after the latest round that reviewed a target.
-  const acceptedSinceReview = () => {
-    const window = latestSubstantive()?.metadata.startSeq;
+// SECTION: Generation start
 
-    if (window === undefined) {
-      return [];
-    }
+// Accepted findings that no reviewer has checked yet: accepted after the latest round that reviewed a target.
+const acceptedSinceReview = (view: RoundView) => {
+  const window = latestSubstantive(view)?.metadata.startSeq;
 
-    const rows = rulingRows();
+  if (window === undefined) {
+    return [];
+  }
 
-    return prior.flatMap((value) =>
-      value.findings.flatMap((finding) => {
-        const ruling = rows.findLast(
-          (row) => row.data["subject"] === `review:${review}:${finding.id}`
-        );
+  return acceptedFindings(
+    rulingRows(view.env),
+    view.env.review,
+    view.prior.flatMap((value) => value.findings),
+    window
+  ).map(({ finding }) => finding);
+};
 
-        return ruling?.data["ruling"] === "accepted" && ruling.seq > window
-          ? [{ id: finding.id, locus: finding.locus }]
-          : [];
-      })
-    );
-  };
+// NOTE: a failed diff never refuses the round; REQ-4 keeps every gate, so extra information adds none.
+const interRoundDiff = async (
+  { env: { kind, deps, directory }, n, dir }: RoundView,
+  captured: Capture,
+  confirmationOnlyRound: boolean
+): Promise<{ text: string; patch?: string }> => {
+  if (confirmationOnlyRound) {
+    return { text: UNCHANGED_TARGET };
+  }
 
-  // NOTE: a failed diff never refuses the round; REQ-4 keeps every gate, so extra information adds none.
-  const interRoundDiff = async (
-    captured: Capture,
-    confirmationOnlyRound: boolean
-  ): Promise<{ text: string; patch?: string }> => {
-    if (confirmationOnlyRound) {
-      return { text: UNCHANGED_TARGET };
-    }
+  try {
+    const previous = readRound(reviewRoundDirectory(directory, n - 1));
 
-    try {
-      const previous = readStoredJson<Round>(
-        reviewRoundFile(reviewRoundDirectory(directory, n - 1))
-      );
-
-      if (!previous) {
-        return { text: "unavailable." };
-      }
-
-      if (kind === "code") {
-        return {
-          text:
-            label(previous.target) === label(captured.target)
-              ? UNCHANGED_TARGET
-              : `\`git diff ${label(previous.target)} ${label(captured.target)}\``,
-        };
-      }
-
-      const before = reviewerInputPath(directory, n - 1);
-      const after = reviewerInputPath(directory, n);
-
-      if (!fs.existsSync(before) || !fs.existsSync(after)) {
-        return { text: "unavailable." };
-      }
-
-      if (fs.readFileSync(before).equals(fs.readFileSync(after))) {
-        return { text: UNCHANGED_TEXT };
-      }
-
-      const result = await inputDiff(deps, directory, before, after);
-
-      if (!result.ok || !result.changed) {
-        return { text: "unavailable." };
-      }
-
-      const file = path.resolve(dir, "inter-round.diff");
-      fs.writeFileSync(file, result.stdout);
-
-      return {
-        text: `\`${file}\` (unified diff of the governed text)`,
-        patch: result.stdout,
-      };
-    } catch {
+    if (!previous) {
       return { text: "unavailable." };
     }
-  };
 
-  // oxlint-disable-next-line eslint/complexity -- generation start branches per rerun state, replacement targets, and coverage narrowing.
-  const start = async (generation: number, captured: Capture) => {
-    const rerun = isRerunRound();
-    const { targets, narrowed, coverage } = replacement();
-
-    const requests = rejectionStates()
-      .filter((state) => state.state === "pending")
-      .map((state) =>
-        rejectionRequest({
-          ...state.request,
-          target: captured.target,
-          spec: captured.spec,
-        })
-      );
-
-    const previousRound =
-      n > 1
-        ? confirmationRounds.find((value) => value.metadata.round === n - 1)
-        : undefined;
-
-    // The fast path needs the captured identity the previous round reviewed; a
-    // rerun, coverage grant, decisive ruling or moved target keeps the standard prompt.
-    const confirmationOnlyRound =
-      n > 1 &&
-      !rerun &&
-      !coverage &&
-      requests.length > 0 &&
-      !decisiveRound(latestSubstantive()) &&
-      previousRound !== undefined &&
-      sameReviewCapture(previousRound.metadata, captured);
-
-    let scope = "Full review";
-    let changedPaths = captured.changed;
-
-    const changedHeadingsSince = (roundNumber: number) => {
-      const snapshot = path.join(
-        reviewRoundDirectory(directory, roundNumber),
-        "target.snapshot.md"
-      );
-
-      return kind !== "code" &&
-        captured.source !== undefined &&
-        fs.existsSync(snapshot)
-        ? changedHeadings(fs.readFileSync(snapshot, "utf-8"), captured.source)
-        : [];
-    };
-
-    if (confirmationOnlyRound) {
-      scope = `Re-review round ${n} (confirmation-only) — comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
-    } else if (rerun && !coverage) {
-      const comparison =
-        typeof captured.target === "string"
-          ? captured.target
-          : `${baseOf(captured.target)}..${label(captured.target)}`;
-
-      scope +=
-        kind === "code"
-          ? ` — changed paths: ${captured.changed.join(
-              ", "
-            )}; comparison: ${comparison}`
-          : ((changed) =>
-              changed.length
-                ? ` — changed: ${changed.join(", ")}; comparison: ${comparison}`
-                : ` — comparison: ${comparison}`)(changedHeadingsSince(n - 1));
-    } else if (coverage) {
-      scope = `Re-review round ${n} (coverage) — changed paths: ${captured.changed.join(", ")}; comparison: ${String(baseOf(captured.target))}..${label(captured.target)}`;
-    } else if (n > 1) {
-      changedPaths =
-        kind === "code"
-          ? await gitPaths(deps, manifest.repositoryRoot, [
-              "diff",
-              "--name-only",
-              "-z",
-              label(present(priorTargets[n - 1], "the previous round target")),
-              label(captured.target),
-            ])
-          : [];
-
-      const changed =
-        kind === "code"
-          ? `changed paths: ${changedPaths.join(", ")}`
-          : ((headings) =>
-              headings.length ? `changed: ${headings.join(", ")}` : "")(
-              changedHeadingsSince(n - 1)
-            );
-
-      scope = `Re-review round ${n} (full) — ${changed ? `${changed}; ` : ""}comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
-    } else if (kind === "code") {
-      const comparison = `${String(baseOf(captured.target))}..${String(
-        headOf(captured.target)
-      )}`;
-
-      scope += ` — changed paths: ${captured.changed.join(
-        ", "
-      )}; comparison: ${comparison}`;
-    }
-
-    // Narrowing reads the previous round's own findings: a MUST accepted there, or a SHOULD accepted before the cap, keeps the full roster.
-    if (narrowed && !confirmationOnlyRound) {
-      scope = scope.replace("(full)", "(narrowed)");
-    }
-
-    const turnPaths =
-      kind === "code"
-        ? changedPaths
-        : (kind === "plan" ? planPaths : designPaths)(
-            present(captured.source, "the artifact source")
-          );
-
-    let slots: RosterSlot[];
-
-    if (confirmationOnlyRound) {
-      // Only the assigned source slots and configured reserves are staffed; the
-      // reserves answer the source slot's own prompt when that slot fails.
-      const resolved: RosterSlot[] = [];
-
-      for (const source of new Set(
-        requests.flatMap((request) => request.sourceSlots)
-      )) {
-        const saved = savedSlot(source);
-
-        if (!saved) {
-          throw new ToolError(
-            4,
-            "review-confirmation-required",
-            `Missing original reviewer slot ${source}`
-          );
-        }
-
-        if (!resolved.some((slot) => slot.slot === source)) {
-          resolved.push({ ...saved, reserve: false });
-        }
-      }
-
-      slots = [
-        ...resolved,
-        ...roster.reserves.filter(
-          (reserve) => !resolved.some((slot) => slot.slot === reserve.slot)
-        ),
-      ];
-    } else {
-      slots = [
-        ...targets,
-        ...roster.reserves.filter(
-          (reserve) => !targets.some((slot) => slot.slot === reserve.slot)
-        ),
-      ];
-
-      for (const request of requests) {
-        for (const source of request.sourceSlots) {
-          if (!slots.some((slot) => slot.slot === source && !slot.reserve)) {
-            const saved = savedSlot(source);
-
-            if (!saved) {
-              throw new ToolError(
-                4,
-                "review-confirmation-required",
-                `Missing original reviewer slot ${source}`
-              );
-            }
-
-            const existing = slots.findIndex((slot) => slot.slot === source);
-
-            if (existing !== -1) {
-              slots.splice(existing, 1);
-            }
-
-            slots.push({ ...saved, reserve: false });
-          }
-        }
-      }
-    }
-
-    // The roster saved here also feeds `launchAs` and findings attribution, so one step grants every staffed slot.
-    slots = slots.map((slot) => {
-      const granted = { ...slot };
-
-      if (overrides.effort !== undefined) {
-        granted.effort = overrides.effort;
-      }
-
-      if (overrides.model !== undefined) {
-        if (slot.platform === modelPlatform) {
-          granted.model = overrides.model;
-        } else {
-          grantWarnings.add(
-            `--model not applied to ${slot.slot}: it is not on ${String(modelPlatform)}`
-          );
-        }
-      }
-
-      return granted;
-    });
-
-    const contextMapPath =
-      contextMapFile !== undefined && fs.existsSync(contextMapFile)
-        ? contextMapFile
-        : undefined;
-
-    const pinsFlag: unknown = ctx.values["pins"];
-
-    const value: Round = {
-      round: n,
-      generation,
-      cap: cap1,
-      level,
-      pins: typeof pinsFlag === "string" ? pinsFlag : null,
-      roster: slots,
-      requests,
-      rulingSnapshot: rulingSnapshot(),
-      scope,
-      startSeq: foldLedger(session).lastSeq,
-      spec: captured.spec,
-      target: captured.target,
-      turnTarget: turnTarget(turnPaths),
-      ...(contextMapPath !== undefined && { contextMapPath }),
-      ...(captured.artifactPath !== undefined && {
-        artifactPath: captured.artifactPath,
-      }),
-      ...(captured.artifacts && { artifacts: captured.artifacts }),
-      ...(roster.underfill && { underfill: roster.underfill }),
-      ...(coverage && { coverage }),
-      ...(admitted.coverage?.state === "readable" &&
-        admitted.coverage.use && { coverageUse: admitted.coverage.use }),
-    };
-
-    if (!slots.some((entry) => !entry.reserve)) {
-      throw new ToolError(4, "level-unapproved", noReviewer());
-    }
-
-    // The reviewer input is governed text only; artifactHash and review identity keep the original artifact.
-    if (
-      (kind === "plan" || kind === "design") &&
-      captured.source !== undefined
-    ) {
-      writeReviewerInput(directory, n, kind, captured.source);
-    }
-
-    if (n > 1) {
-      const since = await interRoundDiff(captured, confirmationOnlyRound);
-      const accepted = acceptedSinceReview();
-      const ids = new Set(accepted.map((entry) => entry.id));
-
-      // A confirmation-only round renders no packet, so it builds none.
-      const packet = confirmationOnlyRound
-        ? []
-        : await reviewerPacket({
-            deps,
-            root: canonical(manifest.repositoryRoot),
-            session,
-            patch: since.patch,
-            fold: foldLedger(session),
-            review,
-            findings: prior.flatMap((entry) =>
-              entry.findings.filter((finding) => ids.has(finding.id))
-            ),
-          });
-
-      value.interRound = {
-        diff: since.text,
-        accepted,
-        ...(packet.length > 0 && { packet }),
+    if (kind === "code") {
+      return {
+        text:
+          label(previous.target) === label(captured.target)
+            ? UNCHANGED_TARGET
+            : `\`git diff ${label(previous.target)} ${label(captured.target)}\``,
       };
     }
 
-    fs.mkdirSync(reviewGenerationDirectory(dir, generation), {
-      recursive: true,
-    });
-    writeRoundSnapshots(dir, kind, captured);
-    atomic(roundFile, value);
+    const before = reviewerInputPath(directory, n - 1);
+    const after = reviewerInputPath(directory, n);
 
-    return value;
-  };
-
-  // The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
-  const assertLint = () => {
-    if (kind !== "plan" && kind !== "design") {
-      return;
+    if (!fs.existsSync(before) || !fs.existsSync(after)) {
+      return { text: "unavailable." };
     }
 
-    const fold = foldLedger(session);
-    const bind = latest(fold, "bind");
-
-    const { errors } = lintArtifact(artifact, {
-      repositoryRoot: manifest.repositoryRoot,
-      fold,
-      ...(bind && { bind }),
-    });
-
-    if (errors.length) {
-      throw new ToolError(4, "lint-errors", JSON.stringify(errors));
+    if (fs.readFileSync(before).equals(fs.readFileSync(after))) {
+      return { text: UNCHANGED_TEXT };
     }
+
+    const result = await inputDiff(deps, directory, before, after);
+
+    if (!result.ok || !result.changed) {
+      return { text: "unavailable." };
+    }
+
+    const file = path.resolve(dir, "inter-round.diff");
+    fs.writeFileSync(file, result.stdout);
+
+    return {
+      text: `\`${file}\` (unified diff of the governed text)`,
+      patch: result.stdout,
+    };
+  } catch {
+    return { text: "unavailable." };
+  }
+};
+
+// oxlint-disable-next-line eslint/complexity -- generation start branches per rerun state, replacement targets, and coverage narrowing.
+const startGeneration = async (
+  view: RoundView,
+  roundState: RoundState,
+  generation: number,
+  captured: Capture
+) => {
+  const {
+    ctx,
+    session,
+    manifest,
+    deps,
+    kind,
+    level,
+    review,
+    roster,
+    overrides,
+    modelPlatform,
+    directory,
+  } = view.env;
+
+  const {
+    admitted,
+    n,
+    cap1,
+    dir,
+    roundFile,
+    priorTargets,
+    confirmationRounds,
+    contextMapFile,
+  } = view;
+
+  const rerun = isRerunRound(view);
+  const { targets, narrowed, coverage } = replacement(view, roundState.round);
+
+  const requests = rejectionStates(view.env)
+    .filter((state) => state.state === "pending")
+    .map((state) =>
+      rejectionRequest({
+        ...state.request,
+        target: captured.target,
+        spec: captured.spec,
+      })
+    );
+
+  const previousRound =
+    n > 1
+      ? confirmationRounds.find((value) => value.metadata.round === n - 1)
+      : undefined;
+
+  // The fast path needs the captured identity the previous round reviewed; a
+  // rerun, coverage grant, decisive ruling or moved target keeps the standard prompt.
+  const confirmationOnlyRound =
+    n > 1 &&
+    !rerun &&
+    !coverage &&
+    requests.length > 0 &&
+    !decisiveRound(view, latestSubstantive(view)) &&
+    previousRound !== undefined &&
+    sameReviewCapture(previousRound.metadata, captured);
+
+  let scope = "Full review";
+  let changedPaths = captured.changed;
+
+  // What changed since round n-1: code names the given paths, a document its changed headings; "" when no heading changed.
+  const changedSincePrevious = (codePaths: readonly string[]) => {
+    if (kind === "code") {
+      return `changed paths: ${codePaths.join(", ")}`;
+    }
+
+    const snapshot = targetSnapshotFile(reviewRoundDirectory(directory, n - 1));
+
+    const headings =
+      captured.source !== undefined && fs.existsSync(snapshot)
+        ? changedHeadings(fs.readFileSync(snapshot, "utf-8"), captured.source)
+        : [];
+
+    return headings.length ? `changed: ${headings.join(", ")}` : "";
   };
 
-  const supersede = async (captured: Capture) => {
-    assertLint();
+  if (confirmationOnlyRound) {
+    scope = `Re-review round ${n} (confirmation-only) — comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
+  } else if (rerun && !coverage) {
+    const comparison =
+      typeof captured.target === "string"
+        ? captured.target
+        : `${baseOf(captured.target)}..${label(captured.target)}`;
 
-    const staffed =
-      replacement().targets.some((slot) => !slot.reserve) ||
-      rejectionStates()
-        .filter((state) => state.state === "pending")
-        .some((state) =>
-          state.request.sourceSlots.some((source) =>
-            confirmationRounds.some((confirmation) =>
-              confirmation.metadata.roster.some((slot) => slot.slot === source)
-            )
-          )
+    const changed = changedSincePrevious(captured.changed);
+
+    scope += ` — ${changed ? `${changed}; ` : ""}comparison: ${comparison}`;
+  } else if (coverage) {
+    scope = `Re-review round ${n} (coverage) — changed paths: ${captured.changed.join(", ")}; comparison: ${String(baseOf(captured.target))}..${label(captured.target)}`;
+  } else if (n > 1) {
+    changedPaths =
+      kind === "code"
+        ? await gitPaths(deps, manifest.repositoryRoot, [
+            "diff",
+            "--name-only",
+            "-z",
+            label(present(priorTargets[n - 1], "the previous round target")),
+            label(captured.target),
+          ])
+        : [];
+
+    const changed = changedSincePrevious(changedPaths);
+
+    scope = `Re-review round ${n} (full) — ${changed ? `${changed}; ` : ""}comparison: ${label(present(priorTargets[n - 1], "the previous round target"))}..${label(captured.target)}`;
+  } else if (kind === "code") {
+    const comparison = `${String(baseOf(captured.target))}..${String(
+      headOf(captured.target)
+    )}`;
+
+    scope += ` — changed paths: ${captured.changed.join(
+      ", "
+    )}; comparison: ${comparison}`;
+  }
+
+  // Narrowing reads the previous round's own findings: a MUST accepted there, or a SHOULD accepted before the cap, keeps the full roster.
+  if (narrowed && !confirmationOnlyRound) {
+    scope = scope.replace("(full)", "(narrowed)");
+  }
+
+  const turnPaths =
+    kind === "code"
+      ? changedPaths
+      : (kind === "plan" ? planPaths : designPaths)(
+          present(captured.source, "the artifact source")
         );
 
-    if (!staffed) {
-      throw new ToolError(4, "level-unapproved", noReviewer());
+  let slots: RosterSlot[];
+
+  if (confirmationOnlyRound) {
+    // Only the assigned source slots and configured reserves are staffed; the
+    // reserves answer the source slot's own prompt when that slot fails.
+    const resolved: RosterSlot[] = [];
+
+    for (const source of new Set(
+      requests.flatMap((request) => request.sourceSlots)
+    )) {
+      const saved = savedSlot(view, roundState.round, source);
+
+      if (!saved) {
+        throw new ToolError(
+          4,
+          "review-confirmation-required",
+          `Missing original reviewer slot ${source}`
+        );
+      }
+
+      if (!resolved.some((slot) => slot.slot === source)) {
+        resolved.push({ ...saved, reserve: false });
+      }
     }
 
-    const previousGeneration = present(round, "the review round").generation;
+    slots = [
+      ...resolved,
+      ...roster.reserves.filter(
+        (reserve) => !resolved.some((slot) => slot.slot === reserve.slot)
+      ),
+    ];
+  } else {
+    slots = [
+      ...targets,
+      ...roster.reserves.filter(
+        (reserve) => !targets.some((slot) => slot.slot === reserve.slot)
+      ),
+    ];
 
-    const pending = readStoredJson<Finalized>(pendingFile);
+    for (const request of requests) {
+      for (const source of request.sourceSlots) {
+        if (!slots.some((slot) => slot.slot === source && !slot.reserve)) {
+          const saved = savedSlot(view, roundState.round, source);
 
-    if (pending) {
-      await withLedger(session, "review supersede", deps, async (tx) => {
-        for (const escalation of pending.escalations) {
-          // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
-          if (String(escalation.data["id"]).startsWith("rejection:")) {
-            continue;
+          if (!saved) {
+            throw new ToolError(
+              4,
+              "review-confirmation-required",
+              `Missing original reviewer slot ${source}`
+            );
           }
 
-          if (!tx.fold.records.some((row) => row.key === escalation.key)) {
-            continue;
+          const existing = slots.findIndex((slot) => slot.slot === source);
+
+          if (existing !== -1) {
+            slots.splice(existing, 1);
           }
 
-          const id: unknown = escalation.data["id"];
-          // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-          await tx.append({
-            kind: "escalation",
-            by: "tool",
-            key: `${escalation.key}:superseded`,
-            data: {
-              id,
-              state: "resolved",
-              summary: "superseded: target moved",
-            },
-          });
+          slots.push({ ...saved, reserve: false });
         }
-      });
-      fs.rmSync(pendingFile, { force: true });
+      }
+    }
+  }
+
+  // The roster saved here also feeds `launchAs` and findings attribution, so one step grants every staffed slot.
+  slots = slots.map((slot) => {
+    const granted = { ...slot };
+
+    if (overrides.effort !== undefined) {
+      granted.effort = overrides.effort;
     }
 
-    carryCheckoutBaseline(dir, previousGeneration);
-    round = await start(previousGeneration + 1, captured);
-    // A change made before target movement reaches a later compare: a carried
-    // baseline also lists the target's own change, which the orchestrator explains.
+    if (overrides.model !== undefined) {
+      if (slot.platform === modelPlatform) {
+        granted.model = overrides.model;
+      } else {
+        roundState.grantWarnings.add(
+          `--model not applied to ${slot.slot}: it is not on ${String(modelPlatform)}`
+        );
+      }
+    }
+
+    return granted;
+  });
+
+  const contextMapPath =
+    contextMapFile !== undefined && fs.existsSync(contextMapFile)
+      ? contextMapFile
+      : undefined;
+
+  const pinsFlag: unknown = ctx.values["pins"];
+
+  const value: Round = {
+    round: n,
+    generation,
+    cap: cap1,
+    level,
+    pins: typeof pinsFlag === "string" ? pinsFlag : null,
+    roster: slots,
+    requests,
+    rulingSnapshot: rulingSnapshot(view),
+    scope,
+    ...(confirmationOnlyRound && { confirmationOnly: true }),
+    startSeq: foldLedger(session).lastSeq,
+    spec: captured.spec,
+    target: captured.target,
+    turnTarget: turnTarget(turnPaths),
+    ...(contextMapPath !== undefined && { contextMapPath }),
+    ...(captured.artifactPath !== undefined && {
+      artifactPath: captured.artifactPath,
+    }),
+    ...(captured.artifacts && { artifacts: captured.artifacts }),
+    ...(roster.underfill && { underfill: roster.underfill }),
+    ...(coverage && { coverage }),
+    ...(admitted.coverage?.state === "readable" &&
+      admitted.coverage.use && { coverageUse: admitted.coverage.use }),
   };
 
-  const hadPending = fs.existsSync(pendingFile);
+  if (!slots.some((entry) => !entry.reserve)) {
+    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
+  }
+
+  // The reviewer input is governed text only; artifactHash and review identity keep the original artifact.
+  if (isArtifactReviewKind(kind) && captured.source !== undefined) {
+    writeReviewerInput(directory, n, captured.source);
+  }
+
+  if (n > 1) {
+    const since = await interRoundDiff(view, captured, confirmationOnlyRound);
+    const acceptedSince = acceptedSinceReview(view);
+
+    // A confirmation-only round renders no packet, so it builds none.
+    const packet = confirmationOnlyRound
+      ? []
+      : await reviewerPacket({
+          deps,
+          root: canonical(manifest.repositoryRoot),
+          session,
+          patch: since.patch,
+          fold: foldLedger(session),
+          review,
+          findings: acceptedSince,
+        });
+
+    value.interRound = {
+      diff: since.text,
+      accepted: acceptedSince.map(({ id, locus }) => ({ id, locus })),
+      ...(packet.length > 0 && { packet }),
+    };
+  }
+
+  fs.mkdirSync(reviewGenerationDirectory(dir, generation), {
+    recursive: true,
+  });
+  writeRoundSnapshots(dir, kind, captured);
+  atomic(roundFile, value);
+
+  return value;
+};
+
+// The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
+const assertLint = ({ kind, session, artifact, manifest }: ReviewRoundEnv) => {
+  if (!isArtifactReviewKind(kind)) {
+    return;
+  }
+
+  const fold = foldLedger(session);
+  const bind = latest(fold, "bind");
+
+  const { errors } = lintArtifact(artifact, {
+    repositoryRoot: manifest.repositoryRoot,
+    fold,
+    ...(bind && { bind }),
+  });
+
+  if (errors.length) {
+    throw new ToolError(4, "lint-errors", JSON.stringify(errors));
+  }
+};
+
+const supersede = async (
+  view: RoundView,
+  roundState: RoundState,
+  captured: Capture
+) => {
+  const { session, deps } = view.env;
+  const { dir, pendingFile, confirmationRounds } = view;
+  assertLint(view.env);
+
+  const staffed =
+    replacement(view, roundState.round).targets.some((slot) => !slot.reserve) ||
+    rejectionStates(view.env)
+      .filter((state) => state.state === "pending")
+      .some((state) =>
+        state.request.sourceSlots.some((source) =>
+          confirmationRounds.some((confirmation) =>
+            confirmation.metadata.roster.some((slot) => slot.slot === source)
+          )
+        )
+      );
+
+  if (!staffed) {
+    throw new ToolError(4, "level-unapproved", noReviewer(view.env));
+  }
+
+  const previousGeneration = present(
+    roundState.round,
+    "the review round"
+  ).generation;
+
+  const pending = readStoredJson<Finalized>(pendingFile);
+
+  if (pending) {
+    await withLedger(session, "review supersede", deps, async (tx) => {
+      for (const escalation of pending.escalations) {
+        // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
+        if (String(escalation.data["id"]).startsWith("rejection:")) {
+          continue;
+        }
+
+        if (!tx.fold.records.some((row) => row.key === escalation.key)) {
+          continue;
+        }
+
+        const id: unknown = escalation.data["id"];
+        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+        await tx.append({
+          kind: "escalation",
+          by: "tool",
+          key: `${escalation.key}:superseded`,
+          data: {
+            id,
+            state: "resolved",
+            summary: "superseded: target moved",
+          },
+        });
+      }
+    });
+    fs.rmSync(pendingFile, { force: true });
+  }
+
+  carryCheckoutBaseline(dir, previousGeneration);
+  roundState.round = await startGeneration(
+    view,
+    roundState,
+    previousGeneration + 1,
+    captured
+  );
+  // A change made before target movement reaches a later compare: a carried
+  // baseline also lists the target's own change, which the orchestrator explains.
+};
+
+/** Starts generation 1, supersedes a moved round or keeps the saved one; returns the round this call runs. */
+const chooseRound = async (
+  view: RoundView,
+  roundState: RoundState,
+  current: Capture
+) => {
+  const { overrides } = view.env;
+  const { round } = roundState;
+  const hadPending = fs.existsSync(view.pendingFile);
 
   if (!round) {
     if (!hadPending) {
-      assertLint();
+      assertLint(view.env);
     }
 
-    round = await start(1, current);
-  } else if (
-    !sameReviewCapture(round, current) ||
-    (round.rulingSnapshot !== undefined &&
-      round.rulingSnapshot !== rulingSnapshot())
-  ) {
-    await supersede(current);
+    roundState.round = await startGeneration(view, roundState, 1, current);
+  } else if (roundMoved(round, current, rulingSnapshot(view))) {
+    await supersede(view, roundState, current);
 
     if (hadPending) {
       throw new ToolError(
@@ -1114,7 +1142,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       );
     }
   } else if (overrides.model !== undefined || overrides.effort !== undefined) {
-    grantWarnings.add(
+    roundState.grantWarnings.add(
       `${[
         overrides.model !== undefined && "--model",
         overrides.effort !== undefined && "--effort",
@@ -1124,362 +1152,375 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     );
   }
 
-  const warning = [targetWarning, ...grantWarnings]
-    .filter((notice) => notice !== "")
-    .join("; ");
+  return present(roundState.round, "the review round");
+};
 
-  const warningPrefix = warning ? `warning: ${warning}; ` : "";
-  const warningValue = warning ? { warning } : {};
-
-  // Plan and design reviewers read governed text only; a resumed round reuses the same path and bytes.
-  let reviewerArtifact = artifact;
-
-  if (kind === "plan" || kind === "design") {
-    const inputPath = reviewerInputPath(directory, n);
-
-    if (!fs.existsSync(inputPath)) {
-      if (current.source === undefined) {
-        throw new ToolError(
-          2,
-          "review-failed",
-          `Cannot write reviewer input ${inputPath}: missing source`
-        );
-      }
-
-      writeReviewerInput(directory, n, kind, current.source);
-    }
-
-    reviewerArtifact = inputPath;
+// Plan and design reviewers read governed text only; a resumed round reuses the same path and bytes.
+const reviewerArtifactFor = (
+  { kind, artifact, directory }: ReviewRoundEnv,
+  n: number,
+  current: Capture
+) => {
+  if (!isArtifactReviewKind(kind)) {
+    return artifact;
   }
 
-  let pending = readStoredJson<Finalized>(pendingFile);
-  const ignoredFailureReports: string[] = [];
+  const inputPath = reviewerInputPath(directory, n);
 
-  const computeUnits = () => {
-    const rows = rulingRows();
+  if (!fs.existsSync(inputPath)) {
+    if (current.source === undefined) {
+      throw new ToolError(
+        2,
+        "review-failed",
+        `Cannot write reviewer input ${inputPath}: missing source`
+      );
+    }
 
-    const units = Array.from({ length: n }, (_, i) => {
-      const number = i + 1;
+    writeReviewerInput(directory, n, current.source);
+  }
 
-      const value =
-        number === n ? pending : prior.find((item) => item.round === number);
+  return inputPath;
+};
 
-      const metadata =
-        number === n
-          ? round
-          : readStoredJson<Round>(
-              reviewRoundFile(reviewRoundDirectory(directory, number))
-            );
+// SECTION: Finding units
 
-      let text: string | undefined;
+const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
+  const { session, manifest, kind, review, directory } = view.env;
+  const { n, prior } = view;
+  const rows = rulingRows(view.env);
 
-      if (kind !== "code") {
-        try {
-          text = fs.readFileSync(reviewerInputPath(directory, number), "utf-8");
-        } catch (error) {
-          if (nodeErrorCode(error) !== "ENOENT") {
-            throw error;
-          }
+  const units = Array.from({ length: n }, (_, i) => {
+    const number = i + 1;
+
+    const saved =
+      number === n ? value : prior.find((item) => item.round === number);
+
+    const metadata =
+      number === n ? round : readRound(reviewRoundDirectory(directory, number));
+
+    let text: string | undefined;
+
+    if (kind !== "code") {
+      try {
+        text = fs.readFileSync(reviewerInputPath(directory, number), "utf-8");
+      } catch (error) {
+        if (nodeErrorCode(error) !== "ENOENT") {
+          throw error;
         }
       }
-
-      return {
-        findings: value?.findings ?? [],
-        ...(!(text === undefined) && { text }),
-        startSeq: metadata?.startSeq ?? 0,
-      };
-    });
-
-    const bind = latest(foldLedger(session), "bind");
-
-    return findingUnits({
-      kind,
-      round: n,
-      rounds: units,
-      planPath:
-        kind === "code" && typeof bind?.data["plan"] === "string"
-          ? path.relative(
-              manifest.repositoryRoot,
-              path.resolve(manifest.repositoryRoot, bind.data["plan"])
-            )
-          : "",
-      ruling: (id, seq) => {
-        const row = rows.findLast(
-          (candidate) =>
-            candidate.seq <= seq &&
-            candidate.data["subject"] === `review:${review}:${id}`
-        );
-
-        const ruling: unknown = row?.data["ruling"];
-
-        return typeof ruling === "string" ? ruling : undefined;
-      },
-    });
-  };
-
-  const markUnits = (value: Finalized) => {
-    value.units = computeUnits();
-
-    const stepBack = stepBackMark({
-      round: n,
-      units: value.units,
-      cause: value.cause,
-      total: value.findings.length,
-    });
-
-    if (stepBack) {
-      value.stepBack = stepBack;
-    }
-  };
-
-  const fanoutDir = reviewGenerationDirectory(dir, round.generation);
-
-  const observeRecovery =
-    review === INTEGRATION_REVIEW && typeof round.target !== "string"
-      ? deps.recovery?.(
-          ctx.values["resume-ref"],
-          {
-            review,
-            target: round.target,
-            round: n,
-            generation: round.generation,
-          },
-          fanoutDir
-        )
-      : undefined;
-
-  if (!pending) {
-    const bind = latest(foldLedger(session), "bind");
-    const requestsBySlot = new Map<string, RejectionRequest[]>();
-
-    for (const request of round.requests ?? []) {
-      for (const slot of request.sourceSlots) {
-        requestsBySlot.set(slot, [
-          ...(requestsBySlot.get(slot) ?? []),
-          request,
-        ]);
-      }
     }
 
-    const targets = round.roster.filter((entry) => !entry.reserve);
-    const confirmationRound = round.scope.includes("(confirmation-only)");
-
-    const interRound = round.interRound ? { interRound: round.interRound } : {};
-
-    // Decisions use the round's own start: a re-entered round keeps the list it first received.
-    const decisions = userDecisions(
-      foldLedger(session).records,
-      review,
-      round.startSeq
-    );
-
-    // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
-    const read = repositoryReader(manifest.repositoryRoot);
-
-    const boundPlan = bind?.data["plan"];
-
-    let planSource: string | null = null;
-
-    if (kind === "plan") {
-      planSource = current.source ?? null;
-    } else if (typeof boundPlan === "string") {
-      planSource = read(boundPlan);
-    }
-
-    const designContext =
-      kind === "design"
-        ? ""
-        : designContextSection(planSource, read, bind?.data["design"]);
-
-    const prompt = (slot: RosterSlot) => {
-      const live = present(round, "the review round");
-
-      const planPath =
-        typeof bind?.data["plan"] === "string" && bind.data["plan"] !== ""
-          ? path.resolve(manifest.repositoryRoot, textValue(bind.data["plan"]))
-          : undefined;
-
-      if (confirmationRound) {
-        return confirmationPrompt(kind, {
-          ...interRound,
-          spec: live.spec,
-          artifact: reviewerArtifact,
-          target: live.target,
-          cwd: current.cwd,
-          scope: live.scope,
-          taskSummary: current.taskSummary,
-          ...(planPath !== undefined && { planPath }),
-          requests: requestsBySlot.get(slot.slot) ?? [],
-          settled: decisions,
-        });
-      }
-
-      const position = targets.findIndex((entry) => entry.slot === slot.slot);
-
-      return reviewPrompt(kind, {
-        skillRoot: deps.skillRoot,
-        spec: live.spec,
-        artifact: reviewerArtifact,
-        scope: live.scope,
-        taskSummary: current.taskSummary,
-        turnTarget: live.turnTarget,
-        ...(live.contextMapPath !== undefined && {
-          contextMapPath: live.contextMapPath,
-        }),
-        ...(planPath !== undefined && { planPath }),
-        designContext,
-        settled: [...settled, ...decisions],
-        ...interRound,
-        requests: requestsBySlot.get(slot.slot) ?? [],
-        rotation: position === -1 ? 0 : position,
-        round: live.round,
-      });
+    return {
+      findings: saved?.findings ?? [],
+      ...(!(text === undefined) && { text }),
+      startSeq: metadata?.startSeq ?? 0,
     };
+  });
 
-    const validate = (text: string, logicalSlot: string): Validation => {
-      const parsed = parseReport({
-        kind,
-        source: logicalSlot,
-        text,
-        expectedRequestIds: (requestsBySlot.get(logicalSlot) ?? []).map(
-          (request) => request.requestId
-        ),
+  const bind = latest(foldLedger(session), "bind");
+
+  return findingUnits({
+    kind,
+    round: n,
+    rounds: units,
+    planPath:
+      kind === "code" && typeof bind?.data["plan"] === "string"
+        ? path.relative(
+            manifest.repositoryRoot,
+            path.resolve(manifest.repositoryRoot, bind.data["plan"])
+          )
+        : "",
+    ruling: (id, seq) => {
+      const row = rows.findLast(
+        (candidate) =>
+          candidate.seq <= seq &&
+          candidate.data["subject"] === reviewSubject(review, id)
+      );
+
+      const ruling: unknown = row?.data["ruling"];
+
+      return typeof ruling === "string" ? ruling : undefined;
+    },
+  });
+};
+
+const markUnits = (view: RoundView, round: Round, value: Finalized) => {
+  value.units = computeUnits(view, round, value);
+
+  const stepBack = stepBackMark({
+    round: view.n,
+    units: value.units,
+    cause: value.cause,
+    total: value.findings.length,
+  });
+
+  if (stepBack) {
+    value.stepBack = stepBack;
+  }
+};
+
+// SECTION: Fan-out
+
+/** The chosen round and what every later phase reports with it. */
+interface RoundLaunch {
+  round: Round;
+  current: Capture;
+  reviewerArtifact: string;
+  fanoutDir: string;
+  warningPrefix: string;
+  warningValue: { warning?: string };
+  ignoredFailureReports: string[];
+}
+
+/** Launches or resumes the reviewers; a native descriptor returns the pending result, and a moved target or ruling supersedes and refuses. */
+// oxlint-disable-next-line eslint/complexity -- fan-out branches per prompt kind, reply validation, target move and native pending.
+const fanOutRound = async (
+  view: RoundView,
+  roundState: RoundState,
+  launch: RoundLaunch,
+  observeRecovery: ((replies: readonly SlotOutcome[]) => void) | undefined
+) => {
+  const {
+    ctx,
+    session,
+    manifest,
+    deps,
+    kind,
+    review,
+    pins,
+    roster,
+    directory,
+    target,
+    requested,
+  } = view.env;
+
+  const { n, dir, settled } = view;
+
+  const {
+    round,
+    current,
+    reviewerArtifact,
+    fanoutDir,
+    warningPrefix,
+    warningValue,
+    ignoredFailureReports,
+  } = launch;
+
+  const nativeFailures = ctx.nativeFailures ?? [];
+
+  const bind = latest(foldLedger(session), "bind");
+  const requestsBySlot = new Map<string, RejectionRequest[]>();
+
+  for (const request of round.requests ?? []) {
+    for (const slot of request.sourceSlots) {
+      requestsBySlot.set(slot, [...(requestsBySlot.get(slot) ?? []), request]);
+    }
+  }
+
+  const targets = round.roster.filter((entry) => !entry.reserve);
+  const confirmationRound = round.confirmationOnly === true;
+
+  const interRound = round.interRound ? { interRound: round.interRound } : {};
+
+  // Decisions use the round's own start: a re-entered round keeps the list it first received.
+  const decisions = userDecisions(
+    foldLedger(session).records,
+    review,
+    round.startSeq
+  );
+
+  // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
+  const read = repositoryReader(manifest.repositoryRoot);
+
+  const boundPlan = bind?.data["plan"];
+
+  let planSource: string | null = null;
+
+  if (kind === "plan") {
+    planSource = current.source ?? null;
+  } else if (typeof boundPlan === "string") {
+    planSource = read(boundPlan);
+  }
+
+  const designContext =
+    kind === "design"
+      ? ""
+      : designContextSection(planSource, read, bind?.data["design"]);
+
+  const prompt = (slot: RosterSlot) => {
+    const planPath =
+      typeof bind?.data["plan"] === "string" && bind.data["plan"] !== ""
+        ? path.resolve(manifest.repositoryRoot, textValue(bind.data["plan"]))
+        : undefined;
+
+    if (confirmationRound) {
+      return confirmationPrompt(kind, {
+        ...interRound,
+        spec: round.spec,
+        artifact: reviewerArtifact,
+        target: round.target,
+        cwd: current.cwd,
+        scope: round.scope,
+        taskSummary: current.taskSummary,
+        ...(planPath !== undefined && { planPath }),
+        requests: requestsBySlot.get(slot.slot) ?? [],
+        settled: decisions,
       });
+    }
 
-      if (parsed.ok) {
-        return { ok: true };
-      }
+    const position = targets.findIndex((entry) => entry.slot === slot.slot);
 
-      if (parsed.failure.kind === "blocked") {
-        const blocked = failureReasonEvidence(parsed.failure.detail.trim());
+    return reviewPrompt(kind, {
+      skillRoot: deps.skillRoot,
+      spec: round.spec,
+      artifact: reviewerArtifact,
+      scope: round.scope,
+      taskSummary: current.taskSummary,
+      turnTarget: round.turnTarget,
+      ...(round.contextMapPath !== undefined && {
+        contextMapPath: round.contextMapPath,
+      }),
+      ...(planPath !== undefined && { planPath }),
+      designContext,
+      settled: [...settled, ...decisions],
+      ...interRound,
+      requests: requestsBySlot.get(slot.slot) ?? [],
+      rotation: position === -1 ? 0 : position,
+      round: round.round,
+    });
+  };
 
-        return {
-          ok: false,
-          cls: "blocked",
-          reason: `blocked: ${blocked.reason}`,
-          blocked,
-        };
-      }
+  const validate = (text: string, logicalSlot: string): Validation => {
+    const parsed = parseReport({
+      kind,
+      source: logicalSlot,
+      text,
+      expectedRequestIds: (requestsBySlot.get(logicalSlot) ?? []).map(
+        (request) => request.requestId
+      ),
+    });
 
-      const cls =
-        parsed.failure.kind === "uncovered-scope"
-          ? "no-report"
-          : parsed.failure.kind;
+    if (parsed.ok) {
+      return { ok: true };
+    }
+
+    if (parsed.failure.kind === "blocked") {
+      const blocked = failureReasonEvidence(parsed.failure.detail.trim());
 
       return {
         ok: false,
-        cls,
-        reason: `${parsed.failure.kind}: ${parsed.failure.detail}`,
+        cls: "blocked",
+        reason: `blocked: ${blocked.reason}`,
+        blocked,
       };
-    };
-
-    // NOTE: the entry precedes the failed slot file; coverage state reads a failed file without an entry as unreadable.
-    const onFailed = (slot: string, outcome: { cls: string }) => {
-      const live = present(round, "the review round");
-
-      const file = path.join(
-        reviewGenerationDirectory(dir, live.generation),
-        "attempts.json"
-      );
-
-      atomic(file, [
-        ...(readStoredJson<object[]>(file) ?? []),
-        {
-          slot,
-          seq: foldLedger(session).lastSeq,
-          wholeTarget:
-            live.scope.startsWith("Full review") || live.coverage !== undefined,
-          outcome: outcome.cls,
-        },
-      ]);
-    };
-
-    // Fail open: a missing directory only sends each launch to its per-attempt spill file.
-    const spillDir = path.join(directory, "spill");
-
-    try {
-      fs.mkdirSync(spillDir, { recursive: true });
-    } catch {
-      // The runner falls back to `${logPath}.spill.md`.
     }
 
-    // A call that launches no voice, runs no CLI and consumes no reply reuses
-    // the pre-fan-out capture: nothing ran that could move the target.
-    const fingerprintBefore = fanoutFingerprint(fanoutDir);
+    const cls =
+      parsed.failure.kind === "uncovered-scope"
+        ? "no-report"
+        : parsed.failure.kind;
 
-    const replies = await fanOutComplete(
-      {
-        dir: fanoutDir,
-        slots: round.roster,
-        prompt,
-        validate,
-        cwd: current.cwd,
-        sessionRoot: session,
-        spillDir,
-        round: { review, round: round.round },
-        pinsBypass: Boolean(pins),
-        onFailed,
-        nativeFirstPlatforms: roster.nativeFirstPlatforms,
-        nativeFailures,
-        onIgnoredReport: (attempt) => {
-          ignoredFailureReports.push(attempt);
-        },
+    return {
+      ok: false,
+      cls,
+      reason: `${parsed.failure.kind}: ${parsed.failure.detail}`,
+    };
+  };
+
+  // NOTE: the entry precedes the failed slot file; coverage state reads a failed file without an entry as unreadable.
+  const onFailed = (slot: string, outcome: { cls: string }) => {
+    appendAttempt(reviewGenerationDirectory(dir, round.generation), {
+      slot,
+      seq: foldLedger(session).lastSeq,
+      wholeTarget: isWholeTargetRound(round),
+      outcome: outcome.cls,
+    });
+  };
+
+  // Fail open: a missing directory only sends each launch to its per-attempt spill file.
+  const spillDir = path.join(directory, "spill");
+
+  try {
+    fs.mkdirSync(spillDir, { recursive: true });
+  } catch {
+    // The runner falls back to `${logPath}.spill.md`.
+  }
+
+  // A call that launches no voice, runs no CLI and consumes no reply reuses
+  // the pre-fan-out capture: nothing ran that could move the target.
+  const fingerprintBefore = fanoutFingerprint(fanoutDir);
+
+  const replies = await fanOutComplete(
+    {
+      dir: fanoutDir,
+      slots: round.roster,
+      prompt,
+      validate,
+      cwd: current.cwd,
+      sessionRoot: session,
+      spillDir,
+      round: { review, round: round.round },
+      pinsBypass: Boolean(pins),
+      onFailed,
+      nativeFirstPlatforms: roster.nativeFirstPlatforms,
+      nativeFailures,
+      onIgnoredReport: (attempt) => {
+        ignoredFailureReports.push(attempt);
       },
+    },
+    deps
+  );
+
+  observeRecovery?.(replies);
+
+  const captured =
+    fanoutFingerprint(fanoutDir) === fingerprintBefore
+      ? current
+      : await captureTarget(view.env);
+
+  if (roundMoved(round, captured, rulingSnapshot(view))) {
+    await supersede(view, roundState, captured);
+    throw new ToolError(
+      4,
+      "target-moved",
+      "Review target or ruling moved during fan-out"
+    );
+  }
+
+  // fanOut never returns a fallback marker, so every native here is launchable.
+  const native = replies.filter(
+    (reply): reply is Extract<SlotOutcome, { state: "native" }> =>
+      reply.state === "native"
+  );
+
+  if (native.length) {
+    // A round that returns a native descriptor saves a baseline of each
+    // compared directory before native launch, keeping any existing file.
+    // Every native descriptor triggers the change check, including
+    // native-only voices, which run under the same role write scope.
+    const { dirs: baselineDirs } = comparedDirsFor(
+      session,
+      manifest.repositoryRoot,
+      current.cwd,
+      target,
+      requested
+    );
+
+    await writeBaselineIfMissing(
+      dir,
+      round.generation,
+      baselineDirs,
+      session,
       deps
     );
 
-    observeRecovery?.(replies);
+    const state = blockedStateFor(directory, n);
+    const notice = blockedNotice(state.blocked, state.blockers);
 
-    const captured =
-      fanoutFingerprint(fanoutDir) === fingerprintBefore
-        ? current
-        : await capture();
+    const wave = cliWaveState(fanoutDir);
 
-    if (
-      !sameReviewCapture(round, captured) ||
-      round.rulingSnapshot !== rulingSnapshot()
-    ) {
-      await supersede(captured);
-      throw new ToolError(
-        4,
-        "target-moved",
-        "Review target or ruling moved during fan-out"
-      );
-    }
-
-    // fanOut never returns a fallback marker, so every native here is launchable.
-    const native = replies.filter(
-      (reply): reply is Extract<SlotOutcome, { state: "native" }> =>
-        reply.state === "native"
-    );
-
-    if (native.length) {
-      // A round that returns a native descriptor saves a baseline of each
-      // compared directory before native launch, keeping any existing file.
-      // Every native descriptor triggers the change check, including
-      // native-only voices, which run under the same role write scope.
-      const { dirs: baselineDirs } = comparedDirsFor(
-        session,
-        manifest.repositoryRoot,
-        current.cwd,
-        taskTarget,
-        requested
-      );
-
-      await writeBaselineIfMissing(
-        dir,
-        round.generation,
-        baselineDirs,
-        session,
-        deps
-      );
-
-      const state = blockedStateOf();
-      const notice = blockedNotice(state.blocked, state.blockers);
-
-      const wave = cliWaveState(fanoutDir);
-
-      return {
+    return {
+      nativePending: {
         ok: false,
         exit: 4,
         reason: "native-pending",
@@ -1490,7 +1531,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
           ...warningValue,
           ...(wave !== undefined && { cliWave: wave }),
           ...(ignoredFailureReports.length && { ignoredFailureReports }),
-          ...(state.blocked.length && { blocked: publicBlocked() }),
+          ...(state.blocked.length && { blocked: publicBlocked(state) }),
           ...(state.blockers.length && { blockers: state.blockers }),
           ...(round.underfill && { underfill: round.underfill }),
         },
@@ -1501,304 +1542,342 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
           )}${notice ? `; ${notice}` : ""}${underfillNote(round)}`,
           nativeSummaryItems(native)
         ),
-      };
-    }
+      },
+    } as const;
+  }
 
-    // A capture or compare failure never blocks finalization: it keeps all
-    // replies and reports repositoryCheck. Runs after the existing same check,
-    // so target-moved wins.
-    const { dirs: compareDirs, absentWorktree } = comparedDirsFor(
+  return { replies, captured } as const;
+};
+
+// SECTION: Settle and finalize
+
+/** Compares the checkout, finalizes the replies into the pending findings with RED gaps and the round cause, and saves them. */
+// oxlint-disable-next-line eslint/complexity -- settling branches per all-failed state, integration target, checkout report and round cause scope.
+const settleRound = async (
+  view: RoundView,
+  launch: RoundLaunch,
+  replies: readonly SlotOutcome[],
+  captured: Capture
+) => {
+  const {
+    session,
+    manifest,
+    deps,
+    kind,
+    review,
+    artifact,
+    target,
+    requested,
+    directory,
+  } = view.env;
+
+  const { n, dir, prior, priorTargets, confirmationRounds, pendingFile } = view;
+
+  const { round, ignoredFailureReports } = launch;
+
+  // A capture or compare failure never blocks finalization: it keeps all
+  // replies and reports repositoryCheck. Runs after the existing same check,
+  // so target-moved wins.
+  const { dirs: compareDirs, absentWorktree } = comparedDirsFor(
+    session,
+    manifest.repositoryRoot,
+    captured.cwd,
+    target,
+    requested
+  );
+
+  const checkout = {
+    ...(await compareForRound(
+      dir,
+      round.generation,
+      compareDirs,
       session,
-      manifest.repositoryRoot,
-      captured.cwd,
-      taskTarget,
-      requested
-    );
+      absentWorktree,
+      deps
+    )),
+    asOfSeq: foldLedger(session).lastSeq,
+  };
 
-    const checkout = {
-      ...(await compareForRound(
-        dir,
-        round.generation,
-        compareDirs,
-        session,
-        absentWorktree,
-        deps
-      )),
-      asOfSeq: foldLedger(session).lastSeq,
-    };
+  // An all-failed open-only or narrowed integration round finalizes as used, so its open slots get a whole-target rerun; a full-roster round keeps its number.
+  if (
+    !replies.some((reply) => reply.state === "done") &&
+    round.coverage !== "open" &&
+    !(
+      review === INTEGRATION_REVIEW &&
+      /^Re-review round \d+ \(narrowed\)/u.test(round.scope)
+    )
+  ) {
+    const state = blockedStateFor(directory, n);
+    const notice = blockedNotice(state.blocked, state.blockers);
 
-    // An all-failed open-only or narrowed integration round finalizes as used, so its open slots get a whole-target rerun; a full-roster round keeps its number.
-    if (
-      !replies.some((reply) => reply.state === "done") &&
-      round.coverage !== "open" &&
-      !(
-        review === INTEGRATION_REVIEW &&
-        /^Re-review round \d+ \(narrowed\)/u.test(round.scope)
-      )
-    ) {
-      const state = blockedStateOf();
-      const notice = blockedNotice(state.blocked, state.blockers);
+    const changedPaths = (checkout.repositoryChanges ?? [])
+      .flatMap((entry) => entry.paths)
+      .toSorted();
 
-      const changedPaths = (checkout.repositoryChanges ?? [])
-        .flatMap((entry) => entry.paths)
-        .toSorted();
+    const changedSuffix = changedPaths.length
+      ? `; repository changes: ${changedPaths.join(", ")}`
+      : "";
 
-      const changedSuffix = changedPaths.length
-        ? `; repository changes: ${changedPaths.join(", ")}`
-        : "";
+    const checkSuffix = checkout.repositoryCheck
+      ? `; repository check unavailable: ${checkout.repositoryCheck.reason}`
+      : "";
 
-      const checkSuffix = checkout.repositoryCheck
-        ? `; repository check unavailable: ${checkout.repositoryCheck.reason}`
-        : "";
+    const ignoredSuffix = ignoredFailureReports.length
+      ? `; ignored reports: ${ignoredFailureReports.join(", ")}`
+      : "";
 
-      const ignoredSuffix = ignoredFailureReports.length
-        ? `; ignored reports: ${ignoredFailureReports.join(", ")}`
-        : "";
-
-      const failedSummary = `${
-        notice ? `${notice}; ` : ""
-      }Every review slot failed${underfillNote(round)}${changedSuffix}${
-        checkSuffix
-      }${ignoredSuffix}`;
-
-      try {
-        writeCheckoutReport(dir, round.generation, checkout);
-      } catch (error) {
-        throw new ToolError(
-          2,
-          "review-failed",
-          `${failedSummary}; checkout report unavailable: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
-      }
-
-      throw new ToolError(2, "review-failed", failedSummary);
-    }
-
-    const changedSince: Record<number, string[]> = {};
-    const owners: Record<string, string[]> = {};
-
-    if (kind === "code" && requested === "integration") {
-      for (const [number, target] of Object.entries(priorTargets)) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-        changedSince[Number(number)] = await gitPaths(
-          deps,
-          manifest.repositoryRoot,
-          ["diff", "--name-only", "-z", label(target), label(round.target)]
-        );
-      }
-
-      const plan = loadPlan(session, manifest);
-
-      for (const task of plan.tasks) {
-        owners[task.id] = ownedPaths(plan, task.id);
-      }
-    }
-
-    pending = finalizeRound({
-      review,
-      round: n,
-      generation: round.generation,
-      cap: round.cap,
-      level: round.level,
-      startSeq: round.startSeq,
-      replies,
-      prior,
-      priorTargets,
-      changedSince,
-      owners,
-      escalationRecords: foldLedger(session).records.filter(
-        (row) => row.kind === "escalation"
-      ),
-      rulings: rulingRows(),
-      kind,
-      artifact,
-      target: round.target,
-      requests: round.requests ?? [],
-      confirmationRounds,
-      spec: round.spec,
-      roster: round.roster,
-      ...(checkout.repositoryChanges && {
-        repositoryChanges: checkout.repositoryChanges,
-      }),
-      ...(checkout.repositoryCheck && {
-        repositoryCheck: checkout.repositoryCheck,
-      }),
-    });
+    const failedSummary = `${
+      notice ? `${notice}; ` : ""
+    }Every review slot failed${underfillNote(round)}${changedSuffix}${
+      checkSuffix
+    }${ignoredSuffix}`;
 
     try {
       writeCheckoutReport(dir, round.generation, checkout);
-    } catch {
-      void 0;
-      // Best effort; findings.json already carries the report.
+    } catch (error) {
+      throw new ToolError(
+        2,
+        "review-failed",
+        `${failedSummary}; checkout report unavailable: ${errorMessage(error)}`
+      );
     }
 
-    if (kind === "code" && !gitTarget) {
-      const plan = loadPlan(session, manifest);
-      const currentFold = foldLedger(session);
-
-      const codeBind = present(latest(currentFold, "bind"), "the bind record");
-
-      const tasks =
-        requested === "integration"
-          ? [
-              ...new Set(
-                currentFold.records
-                  .filter(
-                    (row) =>
-                      row.kind === "integrate" && row.data["phase"] === "done"
-                  )
-                  .map((row) => textValue(row.data["task"]))
-              ),
-            ]
-          : [requested];
-
-      let redCount = 0;
-
-      for (const task of tasks) {
-        const integrated = currentFold.records.findLast(
-          (row) =>
-            row.kind === "integrate" &&
-            row.data["phase"] === "done" &&
-            row.data["task"] === task
-        );
-
-        const launch = launches(currentFold, task).findLast(
-          (entry) =>
-            entry.finished !== undefined &&
-            (requested !== "integration" ||
-              entry.finished.seq < (integrated?.seq ?? 0))
-        );
-
-        for (const gap of launchRedGaps({
-          session,
-          plan,
-          task,
-          launch: launch?.launch,
-          changed: captured.changed,
-        })) {
-          const defect = `missing-red: ${task} ${gap.criterion}`;
-
-          const priorGaps = [...prior]
-            .toReversed()
-            .flatMap((value) =>
-              value.findings.map((finding) => ({
-                round: value.round,
-                finding,
-              }))
-            )
-            .filter((value) => value.finding.defect.startsWith(`${defect};`));
-
-          if (
-            priorGaps.some(({ finding }) =>
-              settledRulings.some(
-                (row) =>
-                  row.data["subject"] === `review:${review}:${finding.id}` &&
-                  row.data["ruling"] === "rejected"
-              )
-            )
-          ) {
-            continue;
-          }
-
-          const file = path.resolve(
-            manifest.repositoryRoot,
-            textValue(codeBind.data["plan"])
-          );
-
-          redCount += 1;
-
-          const finding: Finding & { unresolved?: { of: string } } = {
-            id: `R${n}-RED${String(redCount).padStart(2, "0")}`,
-            impact: "degrades",
-            trigger: "realistic",
-            severity: severityOf("degrades", "realistic"),
-            category: "testing",
-            locus: `${file}:L${gap.line}`,
-            defect: `${defect}; Tests touched: ${
-              gap.testsTouched ? "yes" : "no"
-            }`,
-            proposedFix:
-              "Show the criterion's test failing before the fix in the writer report",
-            sources: ["tool"],
-            scope: "in",
-            origin: n === 1 ? "original" : "unknown",
-          };
-
-          const [previous] = priorGaps;
-
-          if (previous) {
-            const previousTarget = priorTargets[previous.round];
-
-            const changed =
-              requested === "integration"
-                ? (changedSince[previous.round] ?? []).some((candidate) =>
-                    ownedPaths(plan, task).includes(candidate)
-                  )
-                : typeof previousTarget !== "string" &&
-                  previousTarget?.head !== headOf(round.target);
-
-            if (changed) {
-              const id = `missing-red:${review}:${task}:${gap.criterion}:R${
-                n
-              }:g${round.generation}`;
-
-              pending.escalations.push({
-                kind: "escalation",
-                by: "tool",
-                key: id,
-                data: { id, state: "open", summary: finding.defect },
-              });
-            } else {
-              finding.unresolved = { of: previous.finding.id };
-            }
-          }
-
-          pending.findings.push(finding);
-
-          const cluster = pending.clusters.find((entry) => entry.file === file);
-
-          if (cluster) {
-            cluster.findings.push(finding.id);
-          } else {
-            pending.clusters.push({ file, findings: [finding.id] });
-          }
-        }
-      }
-    }
-
-    if (n >= 2) {
-      let scope: RoundCauseScope = "standard";
-
-      if (confirmationRound) {
-        scope = "confirmation";
-      } else if (round.coverage) {
-        scope = "coverage";
-      }
-
-      pending.cause = roundCause({
-        scope,
-        findings: pending.findings,
-        replies,
-      });
-    }
-
-    // The finalized findings copy carries the same durable report identity as
-    // the per-generation checkout report, so one per-report decision closes
-    // both copies.
-    markUnits(pending);
-    atomic(pendingFile, { ...pending, asOfSeq: checkout.asOfSeq });
-    await deps.hook?.("review:after-pending");
+    throw new ToolError(2, "review-failed", failedSummary);
   }
 
+  const changedSince: Record<number, string[]> = {};
+  const owners: Record<string, string[]> = {};
+
+  if (target === "integration") {
+    for (const [number, priorTarget] of Object.entries(priorTargets)) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+      changedSince[Number(number)] = await gitPaths(
+        deps,
+        manifest.repositoryRoot,
+        ["diff", "--name-only", "-z", label(priorTarget), label(round.target)]
+      );
+    }
+
+    const plan = loadPlan(foldLedger(session), manifest);
+
+    for (const task of plan.tasks) {
+      owners[task.id] = ownedPaths(plan, task.id);
+    }
+  }
+
+  const pending: Finalized = finalizeRound({
+    review,
+    round: n,
+    generation: round.generation,
+    cap: round.cap,
+    level: round.level,
+    startSeq: round.startSeq,
+    replies,
+    prior,
+    priorTargets,
+    changedSince,
+    owners,
+    escalationRecords: foldLedger(session).records.filter(
+      (row) => row.kind === "escalation"
+    ),
+    rulings: rulingRows(view.env),
+    kind,
+    artifact,
+    target: round.target,
+    requests: round.requests ?? [],
+    confirmationRounds,
+    spec: round.spec,
+    roster: round.roster,
+    ...(checkout.repositoryChanges && {
+      repositoryChanges: checkout.repositoryChanges,
+    }),
+    ...(checkout.repositoryCheck && {
+      repositoryCheck: checkout.repositoryCheck,
+    }),
+  });
+
+  try {
+    writeCheckoutReport(dir, round.generation, checkout);
+  } catch {
+    void 0;
+    // Best effort; findings.json already carries the report.
+  }
+
+  if (target === "integration" || target === "task") {
+    addRedGaps(view, round, pending, captured, changedSince);
+  }
+
+  if (n >= 2) {
+    let scope: RoundCauseScope = "standard";
+
+    if (round.confirmationOnly === true) {
+      scope = "confirmation";
+    } else if (round.coverage) {
+      scope = "coverage";
+    }
+
+    pending.cause = roundCause({
+      scope,
+      findings: pending.findings,
+      replies,
+    });
+  }
+
+  // The finalized findings copy carries the same durable report identity as
+  // the per-generation checkout report, so one per-report decision closes
+  // both copies.
+  markUnits(view, round, pending);
+  atomic(pendingFile, { ...pending, asOfSeq: checkout.asOfSeq });
+  await deps.hook?.("review:after-pending");
+
+  return pending;
+};
+
+/** Missing-RED findings for the reviewed tasks; a gap a ruling rejected stays closed, and a repeat on changed code escalates. */
+const addRedGaps = (
+  view: RoundView,
+  round: Round,
+  pending: Finalized,
+  captured: Capture,
+  changedSince: Record<number, string[]>
+) => {
+  const { session, manifest, review, requested, target } = view.env;
+  const { n, prior, priorTargets, settledRulings } = view;
+
+  const currentFold = foldLedger(session);
+  const plan = loadPlan(currentFold, manifest);
+
+  const codeBind = present(latest(currentFold, "bind"), "the bind record");
+
+  const tasks =
+    target === "integration" ? integratedTasks(currentFold) : [requested];
+
+  let redCount = 0;
+
+  for (const task of tasks) {
+    const integrated = taskIntegrated(currentFold, task);
+
+    const launch = launches(currentFold, task).findLast(
+      (entry) =>
+        entry.finished !== undefined &&
+        (target !== "integration" ||
+          entry.finished.seq < (integrated?.seq ?? 0))
+    );
+
+    for (const gap of launchRedGaps({
+      session,
+      plan,
+      task,
+      launch: launch?.launch,
+      changed: captured.changed,
+    })) {
+      const defect = `missing-red: ${task} ${gap.criterion}`;
+
+      const priorGaps = [...prior]
+        .toReversed()
+        .flatMap((value) =>
+          value.findings.map((finding) => ({
+            round: value.round,
+            finding,
+          }))
+        )
+        .filter((value) => value.finding.defect.startsWith(`${defect};`));
+
+      if (
+        priorGaps.some(({ finding }) =>
+          settledRulings.some(
+            (row) =>
+              row.data["subject"] === reviewSubject(review, finding.id) &&
+              row.data["ruling"] === "rejected"
+          )
+        )
+      ) {
+        continue;
+      }
+
+      const file = path.resolve(
+        manifest.repositoryRoot,
+        textValue(codeBind.data["plan"])
+      );
+
+      redCount += 1;
+
+      const finding: Finding & { unresolved?: { of: string } } = {
+        id: redGapId(n, redCount),
+        impact: "degrades",
+        trigger: "realistic",
+        severity: severityOf("degrades", "realistic"),
+        category: "testing",
+        locus: `${file}:L${gap.line}`,
+        defect: `${defect}; Tests touched: ${gap.testsTouched ? "yes" : "no"}`,
+        proposedFix:
+          "Show the criterion's test failing before the fix in the writer report",
+        sources: ["tool"],
+        scope: "in",
+        origin: n === 1 ? "original" : "unknown",
+      };
+
+      const [previous] = priorGaps;
+
+      if (previous) {
+        const previousTarget = priorTargets[previous.round];
+
+        const changed =
+          target === "integration"
+            ? (changedSince[previous.round] ?? []).some((candidate) =>
+                ownedPaths(plan, task).includes(candidate)
+              )
+            : typeof previousTarget !== "string" &&
+              previousTarget?.head !== headOf(round.target);
+
+        if (changed) {
+          const id = `missing-red:${review}:${task}:${gap.criterion}:R${
+            n
+          }:g${round.generation}`;
+
+          pending.escalations.push({
+            kind: "escalation",
+            by: "tool",
+            key: id,
+            data: { id, state: "open", summary: finding.defect },
+          });
+        } else {
+          finding.unresolved = { of: previous.finding.id };
+        }
+      }
+
+      pending.findings.push(finding);
+
+      const cluster = pending.clusters.find((entry) => entry.file === file);
+
+      if (cluster) {
+        cluster.findings.push(finding.id);
+      } else {
+        pending.clusters.push({ file, findings: [finding.id] });
+      }
+    }
+  }
+};
+
+// SECTION: Publish and summary
+
+/** Re-checks the ruling and target, appends the escalations and publishes findings.md, rulings.json and findings.json. */
+const publishRound = async (
+  view: RoundView,
+  roundState: RoundState,
+  round: Round,
+  pending: Finalized
+) => {
+  const { session, deps, review } = view.env;
+  const { n, dir, pendingFile } = view;
+
   if (pending.units === undefined || pending.units === null) {
-    markUnits(pending);
+    markUnits(view, round, pending);
     atomic(pendingFile, pending);
   }
 
-  if (round.rulingSnapshot !== rulingSnapshot()) {
-    await supersede(await capture());
+  if (round.rulingSnapshot !== rulingSnapshot(view)) {
+    await supersede(view, roundState, await captureTarget(view.env));
     throw new ToolError(
       4,
       "target-moved",
@@ -1813,13 +1892,10 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
     }
   });
   await deps.hook?.("review:after-append");
-  const finalCapture = await capture();
+  const finalCapture = await captureTarget(view.env);
 
-  if (
-    !sameReviewCapture(round, finalCapture) ||
-    round.rulingSnapshot !== rulingSnapshot()
-  ) {
-    await supersede(finalCapture);
+  if (roundMoved(round, finalCapture, rulingSnapshot(view))) {
+    await supersede(view, roundState, finalCapture);
     throw new ToolError(
       4,
       "target-moved",
@@ -1854,6 +1930,20 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   renameRetrying(pendingFile, reviewFindingsFile(dir));
 
+  return { findingsFile, rulingsFile };
+};
+
+// oxlint-disable-next-line eslint/complexity -- the summary adds one optional field or suffix per round outcome.
+const roundResult = (
+  view: RoundView,
+  launch: RoundLaunch,
+  pending: Finalized,
+  { findingsFile, rulingsFile }: Awaited<ReturnType<typeof publishRound>>
+) => {
+  const { session, manifest, kind, review, cap, directory } = view.env;
+  const { n, dir } = view;
+  const { round, warningPrefix, warningValue, ignoredFailureReports } = launch;
+
   const counts = (severity: string) =>
     pending.findings.filter((finding) => finding.severity === severity).length;
 
@@ -1868,17 +1958,16 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   const file = reviewFindingsFile(dir);
   let findingsSectionReason: string | undefined;
 
-  const findings =
-    kind === "plan" || kind === "design"
-      ? refreshFindingsSection(session, manifest, review, (reason) => {
-          findingsSectionReason = reason;
-        })
-      : null;
+  const findings = isArtifactReviewKind(kind)
+    ? refreshFindingsSection(session, manifest, review, (reason) => {
+        findingsSectionReason = reason;
+      })
+    : null;
 
-  const state = blockedStateOf();
+  const state = blockedStateFor(directory, n);
   const blockedSummary = blockedNotice(state.blocked, state.blockers);
 
-  const bySeverity = ["MUST", "SHOULD", "CONSIDER"].flatMap((severity) =>
+  const bySeverity = SEVERITIES.flatMap((severity) =>
     pending.findings.filter((finding) => finding.severity === severity)
   );
 
@@ -1887,13 +1976,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   );
 
   // Advisory only: reporting a boundary opens no escalation and grants no round.
-  const { budget } = admission(
-    session,
-    foldLedger(session),
-    review,
-    cap,
-    applies
-  );
+  const { budget } = admission(session, foldLedger(session), review, cap);
 
   const changedPaths = (pending.repositoryChanges ?? [])
     .flatMap((entry) => entry.paths)
@@ -1959,7 +2042,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
           ...(typeof findingsSectionReason === "string" &&
             findingsSectionReason !== "" && { findingsSectionReason }),
         }),
-      ...(state.blocked.length && { blocked: publicBlocked() }),
+      ...(state.blocked.length && { blocked: publicBlocked(state) }),
       ...(state.blockers.length && { blockers: state.blockers }),
       ...(round.underfill && { underfill: round.underfill }),
       // The summary is bounded, so only this list names every marked finding.
@@ -1979,4 +2062,88 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       ),
     ]),
   };
+};
+
+// SECTION: Round
+
+// The phases keep their durable order: admit, capture, choose, fan out, settle, publish.
+export const runReviewRound = async (env: ReviewRoundEnv) => {
+  const { ctx, deps, review, series, requested, target } = env;
+  const admitted = await admit(env);
+
+  if ("skipped" in admitted) {
+    return admitted.skipped;
+  }
+
+  const n = admitted.admitted.nextRound;
+  const dir = reviewRoundDirectory(env.directory, n);
+  const current = await captureTarget(env);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const roundState: RoundState = {
+    round: readRound(dir),
+    grantWarnings: new Set<string>(),
+  };
+
+  if (series && `@${baseOf(current.target)}` !== series) {
+    throw new ToolError(
+      4,
+      "target-moved",
+      "HEAD moved before worktree capture"
+    );
+  }
+
+  const targetWarning =
+    target === "integration" || target === "worktree"
+      ? await reviewWarning(ctx, requested, current.cwd, label(current.target))
+      : "";
+
+  const view = readRoundView(env, admitted.admitted);
+  const round = await chooseRound(view, roundState, current);
+
+  const warning = [targetWarning, ...roundState.grantWarnings]
+    .filter((notice) => notice !== "")
+    .join("; ");
+
+  const reviewerArtifact = reviewerArtifactFor(env, n, current);
+  let pending = readStoredJson<Finalized>(view.pendingFile);
+  const fanoutDir = reviewGenerationDirectory(dir, round.generation);
+
+  const launch: RoundLaunch = {
+    round,
+    current,
+    reviewerArtifact,
+    fanoutDir,
+    warningPrefix: warning ? `warning: ${warning}; ` : "",
+    warningValue: warning ? { warning } : {},
+    ignoredFailureReports: [],
+  };
+
+  const observeRecovery =
+    review === INTEGRATION_REVIEW && typeof round.target !== "string"
+      ? deps.recovery?.(
+          ctx.values["resume-ref"],
+          {
+            review,
+            target: round.target,
+            round: n,
+            generation: round.generation,
+          },
+          fanoutDir
+        )
+      : undefined;
+
+  if (!pending) {
+    const fanned = await fanOutRound(view, roundState, launch, observeRecovery);
+
+    if ("nativePending" in fanned) {
+      return fanned.nativePending;
+    }
+
+    pending = await settleRound(view, launch, fanned.replies, fanned.captured);
+  }
+
+  const published = await publishRound(view, roundState, round, pending);
+
+  return roundResult(view, launch, pending, published);
 };

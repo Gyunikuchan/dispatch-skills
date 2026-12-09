@@ -2,10 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isRecord } from "../lib/config.ts";
-import { sha256 } from "../lib/integrity.ts";
+import { sha256 } from "../lib/hash.ts";
+import { isRecord } from "../lib/json.ts";
 import { nodeLinkFs } from "../lib/node-fs-ext.ts";
-import type { CliDeps, HandlerContext } from "./cli.ts";
+import { statePath, stateRel } from "../lib/session-paths.ts";
+import { settleBounded } from "../lib/settle-bounded.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -14,15 +15,15 @@ import {
   skipsCheckEvidence,
   strictEvidence,
 } from "./evidence.ts";
-import { throwRejected } from "./fanout/state.ts";
 import { gitPaths, headTree, testedTree } from "./git.ts";
+import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
 import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
-import type { Fold } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { checks, loadPlan, taskCriteria } from "./plan-view.ts";
 import type { Check } from "./plan-view.ts";
+import type { Fold } from "./records.ts";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
@@ -45,13 +46,45 @@ interface CriterionCommandEntry {
   logSha256: string;
 }
 
-const shellArgv = (os: string, command: string) =>
-  os === "win32"
-    ? ["cmd.exe", "/d", "/s", "/c", command]
-    : ["sh", "-c", command];
+// cmd.exe must receive the plan command without Node's argument quoting.
+const runShell = async (deps: CliDeps, command: string, cwd: string) =>
+  await (process.platform === "win32"
+    ? deps.run(["cmd.exe", "/d", "/s", "/c", command], { cwd, verbatim: true })
+    : deps.run(["sh", "-c", command], { cwd }));
 
 const toRelPath = (base: string, target: string) =>
   path.relative(base, target).split(path.sep).join("/");
+
+// SECTION: Evidence layout
+// The check run stores its evidence here; the verifier brief names the same folder.
+
+const CHECK_EVIDENCE = "evidence";
+
+const checkEvidenceDir = (session: string) =>
+  statePath(session, CHECK_EVIDENCE);
+
+/** Session-relative folder of check evidence, as briefs name it. */
+export const CHECK_EVIDENCE_REL = stateRel(CHECK_EVIDENCE);
+
+// SECTION: Command cache layout
+// The cache writer and the reuse reader name these files, so both derive them here.
+
+const commandsDir = (session: string) =>
+  path.join(checkEvidenceDir(session), "commands");
+
+const commandIndexFile = (session: string, cacheHex: string) =>
+  path.join(commandsDir(session), "index", `${cacheHex}.json`);
+
+/** One cached execution's record and log, and the session-relative log path the record stores. */
+const commandFiles = (session: string, execId: string) => {
+  const log = path.join(commandsDir(session), `${execId}.log`);
+
+  return {
+    exec: path.join(commandsDir(session), `${execId}.json`),
+    log,
+    relLog: toRelPath(session, log),
+  };
+};
 
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0;
@@ -72,13 +105,9 @@ const tryReuseCommand = (
   }
 
   try {
-    const indexFile = path.join(
-      session,
-      ".state/evidence/commands/index",
-      `${cacheHex}.json`
+    const pointer: unknown = JSON.parse(
+      fs.readFileSync(commandIndexFile(session, cacheHex), "utf-8")
     );
-
-    const pointer: unknown = JSON.parse(fs.readFileSync(indexFile, "utf-8"));
 
     if (
       !isRecord(pointer) ||
@@ -90,20 +119,8 @@ const tryReuseCommand = (
 
     const { execId } = pointer;
 
-    const execFile = path.join(
-      session,
-      ".state/evidence/commands",
-      `${execId}.json`
-    );
-
-    const derivedLogPath = path.join(
-      session,
-      ".state/evidence/commands",
-      `${execId}.log`
-    );
-
-    const expectedRelLogPath = `.state/evidence/commands/${execId}.log`;
-    const exec: unknown = JSON.parse(fs.readFileSync(execFile, "utf-8"));
+    const files = commandFiles(session, execId);
+    const exec: unknown = JSON.parse(fs.readFileSync(files.exec, "utf-8"));
 
     if (!isRecord(exec)) {
       return null;
@@ -144,12 +161,12 @@ const tryReuseCommand = (
       currentHeadTree !== exec["tree"] ||
       !exec["clean"] ||
       exec["exit"] !== 0 ||
-      exec["logPath"] !== expectedRelLogPath
+      exec["logPath"] !== files.relLog
     ) {
       return null;
     }
 
-    const logBuf = fs.readFileSync(derivedLogPath);
+    const logBuf = fs.readFileSync(files.log);
 
     if (`sha256:${sha256(logBuf)}` !== exec["logSha256"]) {
       return null;
@@ -159,7 +176,7 @@ const tryReuseCommand = (
       execId,
       cacheHex,
       tree: exec["tree"],
-      logPath: expectedRelLogPath,
+      logPath: files.relLog,
       logSha256: exec["logSha256"],
       logText: logBuf.toString("utf-8"),
     };
@@ -181,11 +198,8 @@ const recordCacheableCommand = (
   defer: Defer
 ) => {
   const execId = crypto.randomUUID();
-  const commandsDir = path.join(session, ".state/evidence/commands");
-  const execLogFile = path.join(commandsDir, `${execId}.log`);
-  const execFile = path.join(commandsDir, `${execId}.json`);
-  const indexFile = path.join(commandsDir, "index", `${cacheHex}.json`);
-  const relLogPath = `.state/evidence/commands/${execId}.log`;
+  const files = commandFiles(session, execId);
+  const relLogPath = files.relLog;
   const logSha256 = `sha256:${sha256(Buffer.from(logText, "utf-8"))}`;
 
   const execRecord = {
@@ -204,9 +218,12 @@ const recordCacheableCommand = (
   };
 
   defer(() => {
-    nodeLinkFs.writeAtomic(execLogFile, logText);
-    nodeLinkFs.writeAtomic(execFile, JSON.stringify(execRecord));
-    nodeLinkFs.writeAtomic(indexFile, JSON.stringify({ execId }));
+    nodeLinkFs.writeAtomic(files.log, logText);
+    nodeLinkFs.writeAtomic(files.exec, JSON.stringify(execRecord));
+    nodeLinkFs.writeAtomic(
+      commandIndexFile(session, cacheHex),
+      JSON.stringify({ execId })
+    );
   });
 
   return { execId, cacheHex, tree, logPath: relLogPath, logSha256, logText };
@@ -323,9 +340,7 @@ const runCriterion = async (
     executed += 1;
 
     // oxlint-disable-next-line eslint/no-await-in-loop -- commands of one criterion run in order.
-    const result = await deps.run(shellArgv(process.platform, command), {
-      cwd: env.cwd,
-    });
+    const result = await runShell(deps, command, env.cwd);
 
     const cmdLog = `$ ${command}\n${result.stdout}${result.stderr}`;
     combinedLog += cmdLog;
@@ -364,10 +379,7 @@ const runCriterion = async (
       if (cmdClean && cacheHex !== null) {
         withinRun.delete(cacheHex);
         defer(() => {
-          fs.rmSync(
-            path.join(directory, "commands/index", `${cacheHex}.json`),
-            { force: true }
-          );
+          fs.rmSync(commandIndexFile(session, cacheHex), { force: true });
         });
       }
 
@@ -455,7 +467,7 @@ const writeEvidence = async (
 };
 
 /** Writes each criterion's evidence files in plan order, then appends all their records in one ledger transaction; a sequential criterion passes alone. */
-export const commitCriteria = async (
+const commitCriteria = async (
   env: Pick<RunEnv, "session" | "deps" | "directory" | "runId">,
   state: RunState,
   runs: readonly CriterionRun[],
@@ -516,36 +528,6 @@ const wavesOf = (selected: readonly Check[]) => {
 
 /** Most criteria one wave runs at once. */
 const CHECK_WAVE_LIMIT = 4;
-
-/** Runs every item with at most `limit` in flight; results keep input order, and a rejection rethrows only after every run settled. */
-export const settleBounded = async <T, R>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<R>
-) => {
-  const settled: PromiseSettledResult<R>[] = [];
-  // Workers share one iterator, so a freed slot takes the next unstarted item.
-  const queue = items.entries();
-
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      for (const [index, item] of queue) {
-        try {
-          // oxlint-disable-next-line eslint/no-await-in-loop -- each worker holds one slot of the bounded pool.
-          settled[index] = { status: "fulfilled", value: await run(item) };
-        } catch (error) {
-          settled[index] = { status: "rejected", reason: error };
-        }
-      }
-    })
-  );
-
-  throwRejected(settled);
-
-  return settled.flatMap((result) =>
-    result.status === "fulfilled" ? [result.value] : []
-  );
-};
 
 /** Runs the wave concurrently; null means the worktree changed while it ran, so the caller reruns it sequentially. */
 const runWave = async (env: RunEnv, wave: readonly Check[]) => {
@@ -708,7 +690,7 @@ const affectedRun = async (
 };
 
 /** The `check run` summary line; a segment appears only when it has members, so a passing run reads as counts alone. */
-export const checkRunSummary = (parts: {
+const checkRunSummary = (parts: {
   checks: number;
   executed: number;
   failed: readonly string[];
@@ -866,9 +848,10 @@ export const checkRun = async (ctx: HandlerContext) => {
     );
   }
 
-  const plan = loadPlan(session, manifest);
+  const fold = foldLedger(session);
+  const plan = loadPlan(fold, manifest);
   const all = checks(plan);
-  const removed = cleanupBinding(foldLedger(session))?.removed ?? [];
+  const removed = cleanupBinding(fold)?.removed ?? [];
 
   const automated = (id: string) =>
     !removed.includes(id) &&
@@ -954,7 +937,7 @@ export const checkRun = async (ctx: HandlerContext) => {
     session,
     deps,
     cwd: integration.path,
-    directory: path.join(session, ".state/evidence"),
+    directory: checkEvidenceDir(session),
     runId: crypto.randomUUID(),
     allowReuse,
     forceFresh,

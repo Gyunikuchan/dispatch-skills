@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { MAX_RESPONSE_AGENTS } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { refusalMessage } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
+import { isActorAgent } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import {
   neutralizeComments,
   sanitizeText,
@@ -118,4 +120,20 @@ test("refusal message sanitizer clips at 160 B on a character boundary", () => {
 
   // Non-ASCII text is not an allowlisted word, so no multibyte character is stored or split.
   assert.equal(refusalMessage(`Bad ${"é".repeat(100)}`), "Bad <redacted>");
+});
+
+test("diagnostic actor aliases accept exactly the serials the usage collector mints", () => {
+  const cap = MAX_RESPONSE_AGENTS;
+
+  assert.deepEqual(
+    [
+      "actor-1",
+      `actor-${cap}`,
+      `actor-${cap + 1}`,
+      "actor-0",
+      "actor-01",
+      "actor-x",
+    ].map(isActorAgent),
+    [true, true, false, false, false, false]
+  );
 });

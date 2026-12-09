@@ -1,9 +1,10 @@
 // The single delegate-report parse path for every source (spec §6.5 step 5).
 // Parse failures are named so the wave can fall back; findings dedup with `dupOf`.
 
-import { isRecord } from "../../lib/config.ts";
-import type { JsonObject, JsonValue } from "../../lib/integrity.ts";
-import type { SlotId } from "../types.ts";
+import type { JsonObject, JsonValue } from "../../lib/json.ts";
+import { isNonBlank, isRecord } from "../../lib/json.ts";
+import { findingId } from "./ids.ts";
+import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { IMPACTS, TRIGGERS, severityOf } from "./severity.ts";
 import type {
@@ -20,34 +21,16 @@ const SECTION_LOCUS = /^§\s+\S.*$/u;
 const CODE_LOCUS =
   /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.(?:\/|$))[^:\\\r\n]+:L[1-9]\d*$/u;
 
-const BASE_REVIEW_TAGS = [
-  "intent",
-  "spec",
-  "correctness",
-  "reliability",
-  "security",
-  "performance",
-  "compatibility",
-  "maintainability",
-  "operability",
-  "testing",
-  "usability",
-  "standards",
-  "adjacent",
-] as const;
-
-const PLAN_DESIGN_TAGS: ReadonlySet<string> = new Set([
-  ...BASE_REVIEW_TAGS,
-  "architecture",
-  "decomposition",
-]);
+// The families a review prompt renders, plus the two tags that no quality-bar family carries.
+const reviewTags = (kind: ReviewKind): ReadonlySet<string> =>
+  new Set([...REQUIRED_RULES_BY_CONSUMER[kind], "standards", "adjacent"]);
 
 export const REVIEW_TAGS_BY_KIND: Readonly<
   Record<ReviewKind, ReadonlySet<string>>
 > = {
-  code: new Set(BASE_REVIEW_TAGS),
-  plan: PLAN_DESIGN_TAGS,
-  design: PLAN_DESIGN_TAGS,
+  code: reviewTags("code"),
+  plan: reviewTags("plan"),
+  design: reviewTags("design"),
 };
 
 const LOCUS: Readonly<Record<ReviewKind, RegExp>> = {
@@ -72,6 +55,18 @@ const ORIGINS: readonly FindingOrigin[] = [
   "fix-induced",
   "unknown",
 ];
+
+export const isFindingOrigin = (value: unknown): value is FindingOrigin =>
+  ORIGINS.some((origin) => origin === value);
+
+const CONFIRMATION_DECISIONS = ["agree", "disagree"] as const;
+
+export type ConfirmationDecision = (typeof CONFIRMATION_DECISIONS)[number];
+
+const isConfirmationDecision = (
+  value: unknown
+): value is ConfirmationDecision =>
+  CONFIRMATION_DECISIONS.some((decision) => decision === value);
 
 const originRank = (origin: FindingOrigin | undefined) => {
   if (origin === "fix-induced") {
@@ -306,20 +301,17 @@ type ReportResult =
 
 interface Confirmation {
   requestId: string;
-  decision: "agree" | "disagree";
+  decision: ConfirmationDecision;
   rationale: string;
 }
 
 interface ReportInput {
   kind: ReviewKind;
-  source: SlotId;
+  source: string;
   text: string;
   truncated?: boolean;
   expectedRequestIds?: readonly string[];
 }
-
-const nonEmpty = (value: JsonValue | undefined): value is string =>
-  typeof value === "string" && value.trim().length > 0;
 
 const fail = (kind: ReportFailureKind, detail: string): ReportResult => ({
   ok: false,
@@ -382,9 +374,9 @@ const parseConfirmations = (
     const { requestId, decision, rationale } = item;
 
     if (
-      !nonEmpty(requestId) ||
-      (decision !== "agree" && decision !== "disagree") ||
-      !nonEmpty(rationale)
+      !isNonBlank(requestId) ||
+      !isConfirmationDecision(decision) ||
+      !isNonBlank(rationale)
     ) {
       return { ok: false, detail: CONFIRMATION_FAILURE };
     }
@@ -439,7 +431,7 @@ const sanitizedTexts = (
   defect: JsonValue | undefined,
   proposedFix: JsonValue | undefined
 ): ParseResult<{ defect: string; proposedFix: string }> => {
-  if (!nonEmpty(defect) || !nonEmpty(proposedFix)) {
+  if (!isNonBlank(defect) || !isNonBlank(proposedFix)) {
     return {
       ok: false,
       detail: "needs a defect and a proposedFix",
@@ -471,7 +463,7 @@ const parseFinding = (
   item: JsonValue | undefined,
   index: number,
   kind: ReviewKind,
-  source: SlotId,
+  source: string,
   pattern: RegExp
 ): ParseResult<ParsedFinding> => {
   if (!isRecord(item)) {
@@ -507,7 +499,7 @@ const parseFinding = (
 
   const { locus, tag, defect, proposedFix } = item;
 
-  if (!nonEmpty(tag)) {
+  if (!isNonBlank(tag)) {
     return { ok: false, detail: `finding ${index} needs a nonempty tag` };
   }
 
@@ -522,7 +514,7 @@ const parseFinding = (
 
   const { defect: safeDefect, proposedFix: safeFix } = texts.value;
 
-  const normalizedLocus = nonEmpty(locus) ? normalizeLocus(kind, locus) : "";
+  const normalizedLocus = isNonBlank(locus) ? normalizeLocus(kind, locus) : "";
   const resolved = pattern.test(normalizedLocus);
 
   // Sanitization can strip a whole value (e.g. a tool-call line), so emptiness is re-checked after it.
@@ -533,7 +525,7 @@ const parseFinding = (
     ? undefined
     : normalizedTag.replaceAll(/[^A-Za-z0-9_.-]/gu, "_").slice(0, 80);
 
-  const origin = ORIGINS.find((candidate) => candidate === item["origin"]);
+  const origin = isFindingOrigin(item["origin"]) ? item["origin"] : undefined;
 
   const draft: DraftFinding = {
     impact,
@@ -624,9 +616,7 @@ const blockedDetail = (value: JsonObject) => {
 
   const { reason } = value;
 
-  return typeof reason === "string" && reason.trim().length > 0
-    ? reason.trim()
-    : null;
+  return isNonBlank(reason) ? reason.trim() : null;
 };
 
 const reportFieldsFailure = (value: JsonObject) => {
@@ -675,7 +665,6 @@ const consistencyFailure = (
  * tag outside the shared vocabulary is recovered, not a failure: the finding becomes `uncategorized` with a
  * sanitized `originalTag`. A locus outside the kind's grammar is also recovered: the finding keeps it marked with `UNRESOLVED_LOCUS`.
  */
-
 export const parseReport = (input: ReportInput): ReportResult => {
   const { kind, source } = input;
   const text = input.text.trim();
@@ -950,9 +939,6 @@ const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
   similarity(a.text, b.text) >= MATCH_JACCARD;
 
 // SECTION: Collect and dedup
-
-const findingId = (round: number, ordinal: number) =>
-  `R${round}-F${String(ordinal).padStart(3, "0")}`;
 
 type DraftedFinding = Finding & Pick<DraftFinding, "sourceTag">;
 

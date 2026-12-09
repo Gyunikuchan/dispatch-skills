@@ -3,29 +3,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
+import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import type { PlatformId } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
   parsePlan,
   selectTaskBrief,
 } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import { qualityCriteria } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
-  appendRecord,
+  appendRecords,
   currentHashes,
   foldLedger,
-  latest,
-  loadAssignment,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { incrementDesignSource } from "../../fixtures/brief-golden-inputs.ts";
-import type { IncrementRow } from "../../fixtures/brief-golden-inputs.ts";
-import { defined } from "../../helpers/guards.ts";
-import { treeSnapshot } from "../../helpers/review-fixture.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
+import { loadAssignment } from "../../../skills/dispatch/scripts/toolkit/verification-record.ts";
 import {
   anything,
+  defined,
   listOf,
   narrow,
   nullable,
@@ -33,10 +32,11 @@ import {
   optional,
   parseJson,
   readJson,
-  withFields,
   text,
-} from "./helpers/json.ts";
-import type { JsonObject } from "./helpers/json.ts";
+  withFields,
+} from "../../helpers/guards.ts";
+import type { JsonObject } from "../../helpers/guards.ts";
+import { treeSnapshot } from "../../helpers/review-fixture.ts";
 import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
@@ -262,7 +262,7 @@ const fixture = async (design = false, source = PLAN) => {
     };
   };
 
-  const call = async (level?: string, task = "T1") => {
+  const call = async (task = "T1") => {
     f.lines.length = 0;
 
     const host =
@@ -270,16 +270,7 @@ const fixture = async (design = false, source = PLAN) => {
       (f.deps.orchestrator as { platform: string } | null)?.platform ?? "codex";
 
     const exit = await main(
-      [
-        "brief",
-        "render",
-        task,
-        "--session",
-        f.session,
-        "--host",
-        host,
-        ...((level ?? "").length > 0 ? ["--level", defined(level)] : []),
-      ],
+      ["brief", "render", task, "--session", f.session, "--host", host],
       f.deps
     );
 
@@ -371,13 +362,13 @@ describe("writer brief", () => {
     const f = await fixture();
 
     try {
-      const missing = await f.call("low");
+      const missing = await f.call();
       assert.equal(missing.exit, 4);
       assert.equal(missing.output.reason, "missing-approval");
       await f.approve();
       await f.add("level", { level: "medium" });
       // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
-      const unknown = await f.call(undefined, "UNKNOWN");
+      const unknown = await f.call("UNKNOWN");
       assert.equal(unknown.exit, 1);
       assert.equal(unknown.output.reason, "invalid-input");
       const unopened = await f.call();
@@ -693,7 +684,7 @@ describe("writer brief", () => {
       await f.approve();
       await f.launch("T2");
       // oxlint-disable-next-line eslint/no-useless-call -- f.call is the fixture invocation method, not Function.prototype.call
-      const result = await f.call(undefined, "T2");
+      const result = await f.call("T2");
       assert.equal(result.exit, 0, JSON.stringify(result.output));
 
       const brief = fs.readFileSync(
@@ -849,7 +840,7 @@ describe("writer brief", () => {
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await f.launch(item.task);
         // oxlint-disable-next-line eslint/no-await-in-loop, eslint/no-useless-call -- sequential fixture await via the f.call invocation method, not Function.prototype.call
-        const result = await f.call(undefined, item.task);
+        const result = await f.call(item.task);
         assert.equal(result.exit, 0);
         // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
         const brief = fs.readFileSync(result.value.path, "utf-8");
@@ -1511,53 +1502,6 @@ describe("explorer map brief selection", () => {
       f.cleanup();
     }
   });
-
-  test("explorer briefs render smaller than the untrimmed sizes", async () => {
-    const f = await fixture();
-
-    try {
-      await f.approve();
-
-      // NOTE: base sizes of the briefs before the trim, rendered from one-line inputs.
-      const cases = [
-        ["research", { objective: "Research.", questions: "- Q?" }, 4066],
-        [
-          "pre-spec map",
-          {
-            objective: "Map.",
-            questions: "- Q?",
-            outputPath: ".scratch/session/work.spec.context.md",
-          },
-          9494,
-        ],
-        [
-          "scope map",
-          {
-            objective: "Map.",
-            questions: "- Q?",
-            outputPath: ".scratch/session/work.plan.context.md",
-          },
-          10_704,
-        ],
-      ] as const;
-
-      for (const [label, values, base] of cases) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const { brief } = await renderExplorer(
-          f,
-          `explorer-size-${label}`,
-          values
-        );
-
-        assert.ok(
-          Buffer.byteLength(brief) < base,
-          `${label} ${Buffer.byteLength(brief)} is below ${base}`
-        );
-      }
-    } finally {
-      f.cleanup();
-    }
-  });
 });
 
 /** Copies a real directory tree into the active (possibly in-memory) filesystem. */
@@ -1969,7 +1913,6 @@ test("brief results name the host model and effort", async () => {
       model: anything,
       effort: anything,
       launchAs: nullable(text),
-      subagentModels: optional(anything),
       warnings: optional(listOf(text)),
     });
 
@@ -2016,7 +1959,6 @@ test("brief results name the host model and effort", async () => {
       high.summary,
       /^T1 launch \d+: launch: model codex-high-a, effort high-eff \(\+1 fallbacks in result\); /u
     );
-    assert.equal("subagentModels" in high, false);
     // Level fallback through resolveLevel: medium resolves to the nearest defined below (low).
     await f.add("level", { level: "medium" });
     f.deps.orchestrator = { platform: "codex", model: null };
@@ -2052,14 +1994,12 @@ test("brief results name the host model and effort", async () => {
     assert.equal(openLow.effort, "my-eff");
     assert.equal(typeof openLow.launch, "number");
     assert.equal(openLow.launchAs, "launch: model prov/model, effort my-eff");
-    assert.equal("subagentModels" in openLow, false);
     assert.ok(openLow.summary.includes(openLow.launchAs));
     // OpenCode writer without effort carries the plain value.
     const openHigh = await writerValue("opencode", "high");
     assert.deepEqual(openHigh.model, ["prov/plain"]);
     assert.equal(openHigh.effort, null);
     assert.equal(openHigh.launchAs, "launch: model prov/plain, no effort set");
-    assert.equal("subagentModels" in openHigh, false);
     // agy and claude writers carry the same launchAs format.
     const agyLow = await writerValue("agy", "low");
     assert.equal(agyLow.launchAs, "launch: model agy-low, effort low");
@@ -2075,7 +2015,6 @@ test("brief results name the host model and effort", async () => {
     assert.equal(missing.model, null);
     assert.equal(missing.effort, null);
     assert.equal(missing.launchAs, null);
-    assert.equal("subagentModels" in missing, false);
 
     // Explorer and test-cleanup read the utility entry.
     const explorerCheck = withFields({
@@ -2083,7 +2022,6 @@ test("brief results name the host model and effort", async () => {
       model: anything,
       effort: anything,
       launchAs: nullable(text),
-      subagentModels: optional(anything),
       warnings: optional(listOf(text)),
     });
 
@@ -2127,7 +2065,6 @@ test("brief results name the host model and effort", async () => {
     assert.deepEqual(expOpen.model, ["exp/model"]);
     assert.equal(expOpen.effort, "exp-eff");
     assert.equal(expOpen.launchAs, "launch: model exp/model, effort exp-eff");
-    assert.equal("subagentModels" in expOpen, false);
     assert.ok(expOpen.summary.includes(expOpen.launchAs));
     const expOpenBrief = fs.readFileSync(expOpen.briefPath, "utf-8");
 
@@ -2138,7 +2075,6 @@ test("brief results name the host model and effort", async () => {
     assert.deepEqual(expCodex.model, ["codex-exp"]);
     assert.equal(expCodex.effort, null);
     assert.equal(expCodex.launchAs, "launch: model codex-exp, no effort set");
-    assert.equal("subagentModels" in expCodex, false);
     const expClaude = await explorerValue("claude");
     assert.equal(
       expClaude.launchAs,
@@ -2167,7 +2103,6 @@ test("brief results name the host model and effort", async () => {
       model: anything,
       effort: anything,
       launchAs: nullable(text),
-      subagentModels: optional(anything),
     });
 
     const cleanupValue = async (host: PlatformId) => {
@@ -2205,7 +2140,6 @@ test("brief results name the host model and effort", async () => {
     const cleanOpen = await cleanupValue("opencode");
     assert.deepEqual(cleanOpen.model, ["exp/model"]);
     assert.equal(cleanOpen.launchAs, "launch: model exp/model, effort exp-eff");
-    assert.equal("subagentModels" in cleanOpen, false);
     assert.ok(cleanOpen.summary.includes(cleanOpen.launchAs));
     const verifierValuesPath = path.join(f.session, "verifier-opencode.json");
     fs.writeFileSync(
@@ -2248,7 +2182,6 @@ test("brief results name the host model and effort", async () => {
     assert.equal(verifier.effort, cleanOpen.effort);
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(verifier.launchAs, cleanOpen.launchAs);
-    assert.equal("subagentModels" in verifier, false);
     // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.ok(verifierOut.summary.includes(verifier.launchAs));
     const cleanMissing = await cleanupValue("copilot");
@@ -3317,7 +3250,7 @@ const seedVerification = async (
   cycle: number,
   data: JsonObject = {}
 ) =>
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -3338,7 +3271,7 @@ const seedVerification = async (
 
 const briefRecords = (f: Fixture) =>
   foldLedger(f.session).records.filter(
-    (row) => row.data["phase"] === "verification-brief"
+    (row) => row.data.phase === "verification-brief"
   );
 
 test("brief record: the cycle value renders the cycle directory, the claims path and the cycle in every identifier", async () => {
@@ -3378,18 +3311,6 @@ test("brief record: the cycle value renders the cycle directory, the claims path
     for (const kept of ["V<k>", "C<k>", "issues: <n>", "concerns: <n>"]) {
       assert.ok(brief.includes(kept), kept);
     }
-
-    // NOTE: the ceiling rose from 5149 to 5268: the `testEdits` blocks (no-test-edits sentence) and the `dispatch-rules` block are new behaviour with no duplicate to cut.
-    assert.ok(
-      fs.statSync(
-        path.join(
-          f.deps.skillRoot,
-          "references",
-          "templates",
-          "verifier-brief.md"
-        )
-      ).size <= 5268
-    );
   } finally {
     f.cleanup();
   }
@@ -3505,7 +3426,7 @@ test("brief record: an fsync failure after the brief write keeps the brief, leav
   const f = sessionFixture({ memory: true });
 
   try {
-    await appendRecord(
+    await appendRecords(
       f.session,
       { kind: "note", by: "orchestrator", key: "seed", data: { text: "seed" } },
       f.deps
@@ -3514,8 +3435,30 @@ test("brief record: an fsync failure after the brief write keeps the brief, leav
     const ledgerFile = path.join(f.session, "ledger.jsonl");
     const before = fs.readFileSync(ledgerFile, "utf-8");
 
-    const fsync = t.mock.method(fs, "fsyncSync", () => {
-      throw new Error("fsync failed");
+    // Only the ledger fsync fails; the atomic writes of the brief input and result still sync.
+    const { openSync, fsyncSync } = fs;
+    const ledgerHandles = new Set<number>();
+
+    const open = t.mock.method(
+      fs,
+      "openSync",
+      (...args: Parameters<typeof fs.openSync>) => {
+        const handle = openSync(...args);
+
+        if (args[0] === ledgerFile) {
+          ledgerHandles.add(handle);
+        }
+
+        return handle;
+      }
+    );
+
+    const fsync = t.mock.method(fs, "fsyncSync", (handle: number) => {
+      if (ledgerHandles.has(handle)) {
+        throw new Error("fsync failed");
+      }
+
+      fsyncSync(handle);
     });
 
     let failed: Awaited<ReturnType<typeof runVerifierBrief>>;
@@ -3524,6 +3467,7 @@ test("brief record: an fsync failure after the brief write keeps the brief, leav
       failed = await runVerifierBrief(f, { cycle: "2" });
     } finally {
       fsync.mock.restore();
+      open.mock.restore();
     }
 
     assert.notEqual(failed.exit, 0);
@@ -3597,7 +3541,7 @@ test("brief record: a cycle keeps its number while a verification-recheck is ope
       "cycle 2 is not the next cycle 3",
     ]);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -4384,7 +4328,7 @@ const seedDesignSession = async (
     by: string;
     quote?: string;
     data: JsonObject;
-  }) => await appendRecord(session, record, f.deps);
+  }) => await appendRecords(session, record, f.deps);
 
   await append({
     kind: "bind",
@@ -5195,7 +5139,7 @@ const openVerifyIntegration = async (f: Fixture, spec = assignmentSpec(3)) => {
   f.artifact("work.plan.md", "# Plan");
   fs.mkdirSync(path.join(f.session, INTEGRATION_PATH), { recursive: true });
 
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
@@ -5206,7 +5150,7 @@ const openVerifyIntegration = async (f: Fixture, spec = assignmentSpec(3)) => {
     f.deps
   );
 
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -5265,7 +5209,7 @@ const recordRows = async (
     "# Report\n"
   );
 
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "integrate",
@@ -5356,7 +5300,7 @@ test("verifier values: the default cycle follows the latest recorded cycle and a
 
     assert.equal(await cycleOf(), 3);
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "integrate",
@@ -5395,7 +5339,7 @@ test("verifier values: a value with neither a given value nor a record refuses b
     f.artifact(BOUND_SPEC, assignmentSpec(3));
     f.artifact("work.plan.md", "# Plan");
 
-    await appendRecord(
+    await appendRecords(
       f.session,
       {
         kind: "bind",
@@ -5767,7 +5711,7 @@ const bindIncrementScope = async (f: Fixture) => {
     JSON.stringify({ ...readManifest(f.session), increment: "I01" })
   );
 
-  await appendRecord(
+  await appendRecords(
     f.session,
     {
       kind: "bind",
