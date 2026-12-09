@@ -981,12 +981,12 @@ export interface PackCeiling {
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4884 },
-  { label: "writer brief", portable: 13_082 },
+  { label: "writer brief", portable: 13_118 },
   { label: "increment orchestrator brief", portable: 5827 },
   { label: "explorer brief (pre-spec map)", portable: 8615 },
   { label: "explorer brief (scope map)", portable: 9440 },
   { label: "explorer brief (research)", portable: 3956 },
-  { label: "test-cleanup brief", portable: 7575 },
+  { label: "test-cleanup brief", portable: 7646 },
   { label: "verifier brief", portable: 6436 },
   { label: "fix-review-lite brief", portable: 2960 },
   { label: "review prompt (code)", portable: 16_858 },

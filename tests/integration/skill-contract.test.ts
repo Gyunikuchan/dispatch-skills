@@ -92,7 +92,7 @@ const headingBody = (text: string, heading: string) =>
 const guideStep = (guide: string, n: number) =>
   guide.split(new RegExp(`\\n${n}\\. `, "u"))[1]?.split(/\n\d+\. /u)[0] ?? "";
 
-// NOTE: archival ADRs 0001–0022 stay untouched per Spec REQ-7 / Non-goals; keep README.md, skills/**, and docs/decisions/0023+ link-checked.
+// NOTE: archival ADRs 0001–0022 stay untouched as historical records; keep README.md, skills/**, and docs/decisions/0023+ link-checked.
 const ARCHIVAL_ADR = /^docs\/decisions\/00(?:0\d|1\d|2[0-2])-/u;
 
 test("markdown links resolve to files and headings and carry no machine-local paths", () => {

@@ -5771,7 +5771,7 @@ test("retry after all-failed uses no host CLI and keeps the first report until a
     );
 
     // Recover the CLI: the failed native slot still must not use it
-    // (REQ-3: the host CLI never runs for the host platform), so the
+    // (the host CLI never runs for the host platform), so the
     // retry stays failed and the first report stays open until the
     // orchestrator closes it with a note.
     f.deps.delegate = async () => {

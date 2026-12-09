@@ -678,7 +678,7 @@ const acceptedSinceReview = (view: RoundView) => {
   ).map(({ finding }) => finding);
 };
 
-// NOTE: a failed diff never refuses the round; REQ-4 keeps every gate, so extra information adds none.
+// NOTE: a failed diff never refuses the round; the diff only adds context, and every gate still holds without it.
 const interRoundDiff = async (
   { env: { kind, deps, directory }, n, dir }: RoundView,
   captured: Capture,
