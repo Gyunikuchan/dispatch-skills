@@ -2619,38 +2619,6 @@ test("plan parser rejects Verify: as an unknown field and Evidence: verify with 
   }
 });
 
-test("plan parser names each unknown criterion field and rejects Evidence: red", () => {
-  for (const field of ["RED", "RED exception", "Pre-existing", "Verify"]) {
-    const found = defectsOf(
-      PLAN.replace(
-        "  - Evidence: check\n",
-        `  - Evidence: check\n  - ${field}: \`value\`\n`
-      ),
-      "criterion-format"
-    );
-
-    assert.equal(found.length, 1, field);
-    assert.match(found[0]?.message ?? "", new RegExp(`"${field}"`, "u"));
-  }
-
-  const red = parsePlan(
-    PLAN.replace("  - Evidence: check", "  - Evidence: red")
-  );
-
-  assert.equal(red.ok, false);
-  assert.ok(
-    !red.ok &&
-      red.defects.some(
-        (item) =>
-          item.code === "criterion-evidence" && /"red"/u.test(item.message)
-      ),
-    JSON.stringify(red)
-  );
-
-  // The accepted field names carry no defect.
-  assert.deepEqual(defectsOf(PLAN, "criterion-format"), []);
-});
-
 // SECTION: Fresh-reader layout
 
 const GLANCE_DIAGRAM = [

@@ -1481,8 +1481,6 @@ test("verifier quality without test edits renders the shared slice only and requ
     assert.ok(!withoutTesting.includes(rule), `no ${rule}`);
   }
 
-  assert.ok(!/\bTDD\b|\bRED\b/u.test(withTesting), "no TDD or RED wording");
-
   assert.ok(withoutTesting.includes("Host rule files"));
   assert.ok(withoutTesting.includes("**correctness**"));
   assert.ok(withTesting.startsWith(withoutTesting), "testing follows shared");

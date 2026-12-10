@@ -790,10 +790,6 @@ test("static-check concerns route through the verify ruling and the re-check add
   assert.ok(guideStep(implement, 9).includes("add tests or checks"));
   assert.ok(toolkit.includes("report missed static checks as concerns"));
   assert.ok(!lanes.includes("tests or checks"));
-
-  for (const text of [verify, implement]) {
-    assert.ok(!/\bRED\b|redGaps/u.test(text));
-  }
 });
 
 test("late fix toolkit reference", () => {

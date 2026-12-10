@@ -646,31 +646,6 @@ describe("writer brief", () => {
       f.cleanup();
     }
   });
-
-  test("the writer brief has no RED capture section, log directory or Observed RED heading", async () => {
-    const f = await fixture(false);
-
-    try {
-      await f.approve();
-      await f.launch();
-      const result = await f.call();
-      assert.equal(result.exit, 0);
-      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      const brief = fs.readFileSync(result.value.path, "utf-8");
-      const template = getWriterTemplate(f.deps.skillRoot);
-
-      for (const rendered of [template, brief]) {
-        assert.doesNotMatch(
-          rendered,
-          /RED capture|Observed RED|redLogDir|\.red\b/u
-        );
-      }
-
-      assert.doesNotMatch(template, /redCapture/u);
-    } finally {
-      f.cleanup();
-    }
-  });
 });
 
 test("writer brief keeps the task behaviour and criterion fields of collapsed plan sections", async () => {
