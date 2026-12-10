@@ -874,7 +874,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         text,
         /^\| Platform delegates \| ██████████ 100% \| ~\$2\.00 \| 1,000,000 \| — \| — \| n\/a \| — \| — \| 1 legacy source unknown \|$/mu
       );
-      assert.match(text, /table 2026-12-01 · UTC day .*1 shipped, 0 override/u);
+      assert.match(text, /table 2026-12-10 · UTC day .*1 shipped, 0 override/u);
 
       writeJson(path.join(skill, "config.local.jsonc"), {
         pricing: {
