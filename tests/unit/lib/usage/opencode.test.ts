@@ -15,7 +15,9 @@ import { usageFs, query } from "../../../helpers/usage-fs.ts";
 const session = (name: string) =>
   name === "OPENCODE_SESSION_ID" ? "ses_host-1" : undefined;
 
-const input = { ...query, env: session };
+// A query's own session id would name the session and bypass the env lookup under test.
+const { sessionId: _queryId, ...unnamedQuery } = query;
+const input = { ...unnamedQuery, env: session };
 const empty: OpencodeRead = { messages: [], skipped: 0, truncated: null };
 
 const port = (

@@ -271,7 +271,11 @@ const roleCoverageNotesOf = (
 
   if (role === "host") {
     const unavailable = [
-      ...new Set(runs.flatMap((run) => run.hostUsage?.unavailable ?? [])),
+      ...new Set(
+        runs.flatMap((run) =>
+          (run.hostUsages ?? []).flatMap((host) => host.unavailable ?? [])
+        )
+      ),
     ].toSorted();
 
     notes.push(...unavailable);
@@ -1181,7 +1185,7 @@ export const renderDiagnostics = (
 
   const fits = (text: string) => fitsReport(text, reportBytes);
   const data = reportData(input, pricer);
-  const { runs, retro, findings, cover, hosts, summaryValues } = data;
+  const { runs, retro, findings, cover, summaryValues } = data;
   const { total, coverage: scope, rateBasis } = cover;
   const { recovery } = data.efficiency;
   const collected = retro.filter((r) => r !== undefined);
@@ -1194,26 +1198,6 @@ export const renderDiagnostics = (
 
   const hostsText = cappedText(data.hostCut);
   const osText = cappedText(data.osCut);
-
-  const measuredPlatforms = [
-    ...new Set(
-      runs.flatMap((run) => {
-        const host = run.hostUsage;
-
-        return host !== undefined &&
-          host.platform !== undefined &&
-          host.platform !== "" &&
-          host.rows.some((r) => r.role === "host")
-          ? [host.platform]
-          : [];
-      })
-    ),
-  ];
-
-  const hostScope =
-    hosts.length > 1
-      ? ` · ${measuredPlatforms.length ? `host rows measure the ${measuredPlatforms.join(", ")} thread; other hosts' threads are unmeasured` : "no host thread is measured"}`
-      : "";
 
   const days = rateBasis.effectiveDays;
 
@@ -1242,11 +1226,13 @@ export const renderDiagnostics = (
     runs.map((run, index) => run.retroState ?? retro[index]?.state ?? "missing")
   );
 
-  const hasHostRows = runs.some((run) => (run.hostUsage?.rows.length ?? 0) > 0);
+  const hasHostRows = runs.some((run) =>
+    (run.hostUsages ?? []).some((host) => host.rows.length > 0)
+  );
 
   const metadataLines = [
     `- Build: ${unique(runs.flatMap((run) => (run.provenance ?? [{ version: run.version, build: run.build }]).map((p) => `dispatch ${p.version ?? DASH} · build ${p.build ?? DASH}`)))}`,
-    `- Host: ${hostsText}${hostScope} · OS: ${osText}`,
+    `- Host: ${hostsText} · OS: ${osText}`,
     ...(pricer
       ? [
           `- Rate basis: table ${rateBasis.tableAsOf} · UTC day ${dayText} · ${rateBasis.originCounts.shipped} shipped, ${rateBasis.originCounts.override} override · ${rateBasis.matchCounts.qualified} qualified, ${rateBasis.matchCounts.wildcard} wildcard, ${rateBasis.matchCounts.generic} generic`,
@@ -1258,7 +1244,7 @@ export const renderDiagnostics = (
         ]
       : []),
     hasHostRows
-      ? "- Full conversation totals: host/subagent cover current host thread in window; other threads, full collection, and storage loss are unobservable."
+      ? "- Full conversation totals: host/subagent rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
       : "- Full conversation totals unavailable: CLI launches only; full collection and storage loss are unobservable.",
     `- Host retro: ${retroStates} · ${sum(collected.map((r) => r.values.length)) ?? 0} accepted · ${sum(collected.map((r) => r.rejected)) ?? 0} rejected${retroRejections.length ? ` (${retroRejections.join(", ")})` : ""}`,
     `- Collection health: ${collectionState} · ${collectionCounts}`,
@@ -1299,8 +1285,12 @@ export const renderDiagnostics = (
     warnings.push(`- Coverage warning: partial (${scope.reasons.join(", ")})`);
   }
 
-  if (hosts.length > 1 || runs.some((r) => r.hostUsage?.unavailable)) {
-    warnings.push(`- Host warning: ${hostsText}${hostScope}`);
+  if (
+    runs.some((r) =>
+      (r.hostUsages ?? []).some((host) => host.unavailable !== undefined)
+    )
+  ) {
+    warnings.push(`- Host warning: ${hostsText}`);
   }
 
   if (collectionPartial) {

@@ -42,7 +42,7 @@ Session and comparison reports share coverage calculations and separate unpriced
 
 ### Roles from launch records
 
-With diagnostics enabled, each Dispatch producer of a native launch file stores one record: the role (`explorer`, `writer`, `utility`, `reviewer` or `child-orchestrator`) and the first 16 hex characters of the SHA-256 of the file's session-relative, forward-slash path. The record stores no path, because a native prompt directory can hold an artifact slug. The host usage read matches each agent's launch prompt to a record and keeps only the role token. An agent with no match, or with records of two roles, shows `unknown`; a role is never inferred from the model or the host agent type.
+With diagnostics enabled, each Dispatch producer of a native launch file stores one record: the role (`explorer`, `writer`, `utility`, `reviewer` or `child-orchestrator`) and the first 16 hex characters of the SHA-256 of the file's session-relative, forward-slash path. The record stores no path, because a native prompt directory can hold an artifact slug. The render reads every host session that wrote a capture, each once on its own platform, and counts unreadable ones as a coverage reason. The host usage read matches each agent's launch prompt to a record and keeps only the role token. An agent with no match, or with records of two roles, shows `unknown`; a role is never inferred from the model or the host agent type.
 
 Host support: Claude Code and Antigravity are proved on real runs; OpenCode and Copilot are matched by fixture tests only; Codex stores the task encrypted, so its native agents always show `unknown`.
 

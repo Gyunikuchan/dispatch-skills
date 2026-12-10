@@ -17,7 +17,7 @@ import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
-  hostThreadId,
+  hostThreadOf,
   observeTool,
 } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
@@ -3011,7 +3011,16 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         }
       );
 
-      const rows = facts.hostUsage?.rows ?? [];
+      // The stored record is one host session's facts: the read's alias chain and round rows stay out of it.
+      assert.equal(facts.hostUsages?.length, 1);
+      assert.deepEqual(
+        Object.keys(facts.hostUsages?.[0] ?? {}).filter((key) =>
+          ["aliasNext", "roundRows"].includes(key)
+        ),
+        []
+      );
+
+      const rows = facts.hostUsages?.[0]?.rows ?? [];
       assert.equal(rows.length, 3);
       assert.equal(rows[0]?.phase, undefined);
       assert.equal(rows[0]?.input, 10);
@@ -3352,6 +3361,74 @@ const sessionRows = (
     hostContext
   ).roundWorkload;
 
+test("capture records the raw host id beside an unchanged host thread", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill, { recursive: true });
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    f.deps.skillRoot = skill;
+    f.deps.orchestrator = { platform: "claude", model: "m" };
+
+    const diagDir = path.join(f.session, ".state", "diagnostics");
+
+    const captureWith = (env: Record<string, string>) => {
+      fs.rmSync(diagDir, { recursive: true, force: true });
+      f.deps.env = env;
+
+      defined(
+        observeTool(f.session, "delegate", "run", undefined, f.deps)
+      ).finish({ ok: true, exit: 0, summary: "done", value: null });
+
+      const [file] = fs.readdirSync(diagDir);
+
+      return readCapture(path.join(diagDir, defined(file)));
+    };
+
+    const valid = captureWith({ CLAUDE_CODE_SESSION_ID: "host-thread-1" });
+    assert.equal(valid["hostId"], "host-thread-1");
+
+    assert.equal(
+      valid["hostThread"],
+      hostThreadOf("claude", "host-thread-1", f.session)
+    );
+    assert.equal(sanitizeFacts(valid).hostId, "host-thread-1");
+
+    const malformed = captureWith({ CLAUDE_CODE_SESSION_ID: "../bad-id" });
+    assert.equal(malformed["hostId"], undefined);
+    assert.equal(malformed["hostThread"], undefined);
+
+    const absent = captureWith({});
+    assert.equal(absent["hostId"], undefined);
+    assert.equal(absent["hostThread"], undefined);
+
+    for (const hostId of ["../bad-id", "has space", "", 7]) {
+      assert.equal(
+        sanitizeFacts({
+          hostId,
+          phases: [],
+          reviews: [],
+          invocations: [],
+        }).hostId,
+        undefined
+      );
+    }
+
+    // Diagnostics off: no capture file, so no raw id lands in session state.
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
+    fs.rmSync(diagDir, { recursive: true, force: true });
+    f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
+    assert.equal(
+      observeTool(f.session, "delegate", "run", undefined, f.deps),
+      undefined
+    );
+    assert.equal(fs.existsSync(diagDir), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("round workload counts observed calls per round window by phase key", () => {
   const f = sessionFixture({ memory: true });
 
@@ -3680,29 +3757,8 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
         .slice(0, 16);
 
       assert.equal(
-        hostThreadId(
-          "claude",
-          { CLAUDE_CODE_SESSION_ID: "host-thread-1" },
-          f.session
-        ),
+        hostThreadOf("claude", "host-thread-1", f.session),
         expectedThread
-      );
-      assert.equal(hostThreadId("claude", {}, f.session), undefined);
-      assert.equal(
-        hostThreadId(
-          null,
-          { CLAUDE_CODE_SESSION_ID: "host-thread-1" },
-          f.session
-        ),
-        undefined
-      );
-      assert.equal(
-        hostThreadId(
-          "claude",
-          { CLAUDE_CODE_SESSION_ID: "../bad-id" },
-          f.session
-        ),
-        undefined
       );
 
       const skill = path.join(f.root, "skill");
@@ -3777,10 +3833,8 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       assert.ok((file ?? "").length > 0);
       const persisted = readCapture(path.join(diagDir, defined(file)));
       assert.equal(persisted["hostThread"], expectedThread);
-      assert.doesNotMatch(
-        JSON.stringify(persisted),
-        /host-thread-1|secret-session-1/u
-      );
+      assert.equal(persisted["hostId"], "host-thread-1");
+      assert.doesNotMatch(JSON.stringify(persisted), /secret-session-1/u);
 
       const sanitized = sanitizeFacts(persisted);
       assert.equal(sanitized.hostThread, expectedThread);
@@ -3908,67 +3962,69 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       phases: [],
       invocations: [],
       reviews: [],
-      hostUsage: {
-        platform: "claude",
-        userTurns: 4,
-        userTurnsByStage: {
-          spec: 1,
-          implementation: 3,
-          bogus: 9,
-          "plan review": -1,
+      hostUsages: [
+        {
+          platform: "claude",
+          userTurns: 4,
+          userTurnsByStage: {
+            spec: 1,
+            implementation: 3,
+            bogus: 9,
+            "plan review": -1,
+          },
+          subagentCount: 5,
+          maxSubagentDepth: 2,
+          rows: [
+            {
+              stage: "spec",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 2,
+              toolCalls: 4,
+              toolTurns: 2,
+            },
+            {
+              stage: "implementation",
+              role: "subagent",
+              model: "m",
+              effort: "low",
+              input: 20,
+              output: 4,
+              turns: 3,
+              toolCalls: 1,
+              toolTurns: 1,
+              maxDepth: 2,
+            },
+          ],
+          responses: [
+            {
+              stage: "spec",
+              role: "host",
+              agent: "host-1",
+              basis: "claude-assistant-message",
+              coverage: "complete",
+              observed: 2,
+              uncachedInput: 10,
+              toolCalls: 4,
+              toolTurns: 2,
+            },
+            {
+              stage: "implementation",
+              role: "subagent",
+              basis: "claude-assistant-message",
+              coverage: "unknown",
+              toolCalls: 99,
+              toolTurns: 99,
+            },
+          ],
         },
-        subagentCount: 5,
-        maxSubagentDepth: 2,
-        rows: [
-          {
-            stage: "spec",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 2,
-            toolCalls: 4,
-            toolTurns: 2,
-          },
-          {
-            stage: "implementation",
-            role: "subagent",
-            model: "m",
-            effort: "low",
-            input: 20,
-            output: 4,
-            turns: 3,
-            toolCalls: 1,
-            toolTurns: 1,
-            maxDepth: 2,
-          },
-        ],
-        responses: [
-          {
-            stage: "spec",
-            role: "host",
-            agent: "host-1",
-            basis: "claude-assistant-message",
-            coverage: "complete",
-            observed: 2,
-            uncachedInput: 10,
-            toolCalls: 4,
-            toolTurns: 2,
-          },
-          {
-            stage: "implementation",
-            role: "subagent",
-            basis: "claude-assistant-message",
-            coverage: "unknown",
-            toolCalls: 99,
-            toolTurns: 99,
-          },
-        ],
-      },
+      ],
     });
 
-    const hu = clean.hostUsage;
+    const hu = clean.hostUsages?.[0];
     assert.ok(hu);
     assert.equal(hu.userTurns, 4);
     assert.deepEqual(hu.userTurnsByStage, { spec: 1, implementation: 3 });
@@ -4001,30 +4057,32 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       phases: [],
       invocations: [],
       reviews: [],
-      hostUsage: {
-        platform: "claude",
-        userTurns: -1,
-        userTurnsByStage: { bogus: 1, spec: "https://evil.example.com" },
-        subagentCount: 1.5,
-        maxSubagentDepth: -2,
-        rows: [
-          {
-            stage: "spec",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: -1,
-            toolCalls: "bad",
-            toolTurns: Number.NaN,
-            maxDepth: 0.5,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          userTurns: -1,
+          userTurnsByStage: { bogus: 1, spec: "https://evil.example.com" },
+          subagentCount: 1.5,
+          maxSubagentDepth: -2,
+          rows: [
+            {
+              stage: "spec",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: -1,
+              toolCalls: "bad",
+              toolTurns: Number.NaN,
+              maxDepth: 0.5,
+            },
+          ],
+        },
+      ],
     });
 
-    const badHu = invalid.hostUsage;
+    const badHu = invalid.hostUsages?.[0];
     assert.ok(badHu);
     assert.equal(badHu.userTurns, undefined);
     assert.equal(badHu.userTurnsByStage, undefined);
@@ -4038,7 +4096,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
     );
   }
 
-  // multi-host roundWorkload omits hostTokens and hostTurns on cross-host switches and ambiguous multi-host captures
+  // multi-host roundWorkload omits hostTokens and hostTurns for rounds owned by an unread host session or no host session
   {
     const f = sessionFixture({ memory: true });
 
@@ -4166,9 +4224,10 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
           [defined(ambRows[1]).hostTokens, defined(ambRows[1]).hostTurns],
           [22, 1]
         );
+        // A capture with no host fields at all belongs to the rendering host when no capture holds a host thread.
         assert.deepEqual(
           [defined(ambRows[2]).hostTokens, defined(ambRows[2]).hostTurns],
-          [undefined, undefined]
+          [33, 1]
         );
       } finally {
         fAmb.cleanup();
@@ -4661,21 +4720,23 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
         },
       },
     ],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "delegate",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 60_000,
-          cacheRead: 40_000,
-          cacheWrite: 500_000,
-          output: 100,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "delegate",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 60_000,
+            cacheRead: 40_000,
+            cacheWrite: 500_000,
+            output: 100,
+          },
+        ],
+      },
+    ],
   });
 
   const h4 = findings.find((f) => f.source === "H4");
@@ -4697,21 +4758,23 @@ test("H4 and H10 agree on shared cache-read share of non-write input with cacheW
     phases: [],
     reviews: [],
     invocations: [],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "delegate",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 59_999,
-          cacheRead: 40_000,
-          cacheWrite: 500_000,
-          output: 100,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "delegate",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 59_999,
+            cacheRead: 40_000,
+            cacheWrite: 500_000,
+            output: 100,
+          },
+        ],
+      },
+    ],
   });
 
   assert.equal(
@@ -4841,39 +4904,41 @@ test("turn counts produce no finding", () => {
         usage: { input: 100, output: 10, turns: 60 },
       },
     ],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "implementation",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 130,
-        },
-        {
-          stage: "verification",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 130,
-        },
-      ],
-      responses: [
-        {
-          stage: "plan",
-          role: "subagent",
-          agent: "subagent-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 61,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "implementation",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 100,
+            output: 10,
+            turns: 130,
+          },
+          {
+            stage: "verification",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 100,
+            output: 10,
+            turns: 130,
+          },
+        ],
+        responses: [
+          {
+            stage: "plan",
+            role: "subagent",
+            agent: "subagent-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 61,
+          },
+        ],
+      },
+    ],
   });
 
   assert.deepEqual(overThresholds, []);
@@ -5384,7 +5449,7 @@ test("verification stage attributes host and subagent rows to each cycle interva
     });
 
     const inputOf = (stage: string, role: string) =>
-      facts.hostUsage?.rows
+      facts.hostUsages?.[0]?.rows
         .filter((row) => row.stage === stage && row.role === role)
         .reduce((total, row) => total + row.input, 0);
 
@@ -5432,7 +5497,7 @@ test("verification stage reads a reused cycle that opens its re-check as pending
     });
 
     const inputOf = (stage: string) =>
-      facts.hostUsage?.rows
+      facts.hostUsages?.[0]?.rows
         .filter((row) => row.stage === stage)
         .reduce((total, row) => total + row.input, 0);
 
@@ -5458,7 +5523,7 @@ test("verification stage keeps the aggregate when host usage is unavailable and 
       "complete"
     );
 
-    assert.equal(facts.hostUsage, undefined);
+    assert.equal(facts.hostUsages, undefined);
     assert.deepEqual(facts.verification, {
       cycles: 2,
       durationMs: 6 * 60_000,
@@ -6358,10 +6423,10 @@ test("agents dropped: the allowlist keeps the host usage flag", () => {
     phases: [],
     invocations: [],
     reviews: [],
-    hostUsage: { platform: "claude", rows: [], agentsDropped: true },
+    hostUsages: [{ platform: "claude", rows: [], agentsDropped: true }],
   });
 
-  assert.equal(facts.hostUsage?.agentsDropped, true);
+  assert.equal(facts.hostUsages?.[0]?.agentsDropped, true);
 });
 
 test("model counters: the allowlist keeps per-model counters on host response records", () => {
@@ -6369,24 +6434,26 @@ test("model counters: the allowlist keeps per-model counters on host response re
     phases: [],
     invocations: [],
     reviews: [],
-    hostUsage: {
-      platform: "claude",
-      rows: [],
-      responses: [
-        {
-          stage: "implementation",
-          role: "subagent",
-          agent: "subagent-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 5,
-          models: { "model-a": { input: 2, output: 3, turns: 1 } },
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [],
+        responses: [
+          {
+            stage: "implementation",
+            role: "subagent",
+            agent: "subagent-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 5,
+            models: { "model-a": { input: 2, output: 3, turns: 1 } },
+          },
+        ],
+      },
+    ],
   });
 
-  assert.deepEqual(facts.hostUsage?.responses?.[0]?.models, {
+  assert.deepEqual(facts.hostUsages?.[0]?.responses?.[0]?.models, {
     "model-a": { input: 2, output: 3, turns: 1 },
   });
 });

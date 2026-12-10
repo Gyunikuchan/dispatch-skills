@@ -70,7 +70,7 @@ When `diagnostics` is `true`, Dispatch writes a cumulative `diagnostics.md` retr
 <summary>How token &amp; cost measurement works</summary>
 
 - **Platform delegate usage:** Captured CLI attempts retain reported platform usage; Dispatch reads each Claude, Codex, OpenCode, and Antigravity platform delegate's own session data (including nested subagents), falling back to reported totals if incomplete.
-- **Host usage:** Claude Code, Codex, OpenCode, and Antigravity host transcripts measure host and native subagent tokens at any nesting depth for the current host thread only (OpenCode reads `opencode.db`). When a session switches hosts, Summary lists every host and names which host's thread the host rows measure; other host threads are unmeasured.
+- **Host usage:** Claude Code, Codex, OpenCode, and Antigravity host transcripts measure host and native subagent tokens at any nesting depth for every host session with a diagnostics capture, each read on its own platform (OpenCode reads `opencode.db`). When verbs run in separate host sessions or switch hosts, one report adds all of them; a host session the render cannot read shows as the coverage reason `host sessions unread <n>`.
 - **Unavailable metrics:** Native timing and usage recorded per Dispatch slot, and unsupported measurements, render as `—`. See [Troubleshooting](troubleshooting.md#understand-diagnostics-coverage) for measurement limits and [the toolkit reference](../toolkit.md#diagnostics-render) for cost columns.
 
 </details>

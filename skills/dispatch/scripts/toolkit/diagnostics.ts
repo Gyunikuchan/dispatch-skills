@@ -6,18 +6,25 @@ import { nodeErrorCode, stripBom } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
+import { isPlatformId } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { MANIFEST } from "../lib/session.ts";
 import type { LaunchRecord } from "../lib/usage/dispatch-role.ts";
-import { readHostUsage, nodeHostUsageFs } from "../lib/usage/index.ts";
+import {
+  readHostUsage,
+  hostSessionId,
+  nodeHostUsageFs,
+} from "../lib/usage/index.ts";
+import type { AliasSerials } from "../lib/usage/index.ts";
 import { readErrorReason, stageAt } from "../lib/usage/read.ts";
 import { STAGE_ORDER } from "../lib/usage/rows.ts";
 import type {
   HostStage,
   HostUsageFacts,
+  HostUsageRow,
   Milestone,
   PhaseMilestone,
 } from "../lib/usage/rows.ts";
@@ -26,7 +33,7 @@ import {
   captureDirectory,
   diagnosticSubject,
   diagnosticsEnabled,
-  hostThreadId,
+  hostThreadOf,
 } from "./diagnostics-capture.ts";
 import {
   recoveryRef,
@@ -688,11 +695,6 @@ export const stageMilestones = (
 const roundPhase = (review: string, round: number) =>
   `round-${review.slice(7)}-${round}`;
 
-interface CaptureHost {
-  host?: string;
-  hostThread?: string;
-}
-
 // Raw `tool-action[-kind]` key; a killed capture has invocations but no phases yet.
 const callKey = (capture: RunFacts) =>
   // oxlint-disable-next-line typescript/prefer-nullish-coalescing, typescript/strict-boolean-expressions -- empty phase keys fall through to the invocation phase.
@@ -908,7 +910,7 @@ const roundTimeline = (
     };
   };
 
-  const capturesByRound = new Map<string, CaptureHost[]>();
+  const capturesByRound = new Map<string, RunFacts[]>();
 
   const rows = rounds.map((round) => {
     const review = present(reviewKeys.get(round.review), "review key");
@@ -943,25 +945,21 @@ const roundTimeline = (
     };
   });
 
-  const close = closes.at(-1);
-
-  if (close === undefined) {
-    return { rows, capturesByRound };
-  }
-
   return {
     rows,
     capturesByRound,
-    window: {
-      startMs: present(timeline[0], "first round window").start,
-      endMs: close,
-      milestones: timeline.flatMap((t, i) => [
-        { phase: roundPhase(t.key, t.round), atMs: t.start },
-        { phase: "outside", atMs: present(closes[i], "window close") + 1 },
-      ]),
-    },
+    roundPhases: timeline.flatMap((t, i): PhaseMilestone[] => [
+      { phase: roundPhase(t.key, t.round), atMs: t.start },
+      { phase: "outside", atMs: present(closes[i], "window close") + 1 },
+    ]),
   };
 };
+
+// A transcript of another host session must not take its model from the rendering host's model variables.
+const RENDERING_HOST_MODEL_ENV: ReadonlySet<string> = new Set([
+  "ANTIGRAVITY_MODEL",
+  "GEMINI_MODEL",
+]);
 
 const hostUsageRead = (
   deps: CliDeps,
@@ -973,19 +971,313 @@ const hostUsageRead = (
     phases: readonly PhaseMilestone[];
     launches?: readonly LaunchRecord[];
     sessionName?: string;
+    sessionId?: string;
+    aliasStart?: AliasSerials;
+    roundPhases?: readonly PhaseMilestone[];
+    otherSession?: true;
   }
-): HostUsageFacts => {
+) => {
+  const { otherSession, ...query } = input;
+
   const home =
     (process.platform === "win32"
       ? (deps.env["USERPROFILE"] ?? deps.env["HOME"])
       : (deps.env["HOME"] ?? deps.env["USERPROFILE"])) ?? os.homedir();
 
-  return readHostUsage(
+  const { aliasNext, roundRows, ...facts } = readHostUsage(
     platform,
-    { ...input, home, env: (name) => deps.env[name] },
+    {
+      ...query,
+      home,
+      env: (name) =>
+        otherSession === true && RENDERING_HOST_MODEL_ENV.has(name)
+          ? undefined
+          : deps.env[name],
+    },
     deps.hostUsageFs ?? nodeHostUsageFs
   );
+
+  return { facts, aliasNext, roundRows };
 };
+
+// SECTION: host sessions
+
+/** One host session of the rendered Dispatch session; its captures bound the usage window. */
+interface HostSession {
+  kind: "env" | "known" | "unread";
+  platform: PlatformId | null;
+  /** The raw host id stays in this render: records, facts and reports never hold it. */
+  id?: string;
+  /** A capture named this session's id, so a missing transcript is a lost session, not an absent one. */
+  idCaptured: boolean;
+  captures: RunFacts[];
+}
+
+interface SessionUsage {
+  session: HostSession;
+  facts: HostUsageFacts;
+  roundRows?: HostUsageRow[];
+}
+
+const hostPlatform = (host: string | undefined) =>
+  host !== undefined && isPlatformId(host) ? host : null;
+
+const sessionKey = (...parts: unknown[]) => JSON.stringify(parts);
+
+const newHostSession = (
+  kind: HostSession["kind"],
+  platform: PlatformId | null,
+  id?: string
+): HostSession => ({
+  kind,
+  platform,
+  ...(id !== undefined && { id }),
+  idCaptured: false,
+  captures: [],
+});
+
+/**
+ * Resolves the host sessions of a render: the env session, sessions named by a captured id, and sessions only a hash or platform names, which cannot be read.
+ * Records follow that order, with named sessions by first capture start.
+ */
+const hostSessionsOf = (
+  session: string,
+  captures: readonly RunFacts[],
+  env: { platform: PlatformId | null; id: string | undefined },
+  envOnly: boolean
+) => {
+  const known = new Map<string, HostSession>();
+  const unread = new Map<string, HostSession>();
+  const owner = new Map<RunFacts, HostSession>();
+  const envSession = newHostSession("env", env.platform, env.id);
+
+  if (env.id !== undefined) {
+    known.set(sessionKey(env.platform, env.id), envSession);
+  }
+
+  for (const capture of captures) {
+    if (capture.host !== undefined && capture.hostId !== undefined) {
+      const platform = hostPlatform(capture.host);
+      const key = sessionKey(platform, capture.hostId);
+
+      const found =
+        known.get(key) ?? newHostSession("known", platform, capture.hostId);
+
+      found.idCaptured = true;
+      known.set(key, found);
+    }
+  }
+
+  const unreadOf = (capture: RunFacts) => {
+    const key = sessionKey(capture.host, capture.hostThread);
+
+    const found =
+      unread.get(key) ?? newHostSession("unread", hostPlatform(capture.host));
+
+    unread.set(key, found);
+
+    return found;
+  };
+
+  // NOTE: Captures written before host tracking hold no host fields and belong to the rendering host, as before.
+  const anyThread = captures.some((c) => c.hostThread !== undefined);
+
+  const ownerOf = (capture: RunFacts) => {
+    if (capture.host !== undefined && capture.hostId !== undefined) {
+      return known.get(sessionKey(hostPlatform(capture.host), capture.hostId));
+    }
+
+    if (capture.hostThread !== undefined) {
+      const platform = hostPlatform(capture.host);
+
+      return (
+        [...known.values()].find(
+          (s) =>
+            s.platform !== null &&
+            s.platform === platform &&
+            s.id !== undefined &&
+            hostThreadOf(s.platform, s.id, session) === capture.hostThread
+        ) ?? unreadOf(capture)
+      );
+    }
+
+    if (
+      !anyThread &&
+      (capture.host === undefined || capture.host === env.platform)
+    ) {
+      return envSession;
+    }
+
+    return capture.host === undefined ? undefined : unreadOf(capture);
+  };
+
+  for (const capture of captures) {
+    const owned = ownerOf(capture);
+
+    if (owned) {
+      owned.captures.push(capture);
+      owner.set(capture, owned);
+    }
+  }
+
+  const firstStart = (s: HostSession) =>
+    Math.min(...s.captures.map((c) => c.capture?.start ?? Infinity));
+
+  const withEnv =
+    envOnly ||
+    env.id !== undefined ||
+    !captures.some((c) => c.host !== undefined);
+
+  const order = envOnly
+    ? [envSession]
+    : [
+        ...(withEnv ? [envSession] : []),
+        ...[...known.values()]
+          .filter((s) => s.kind === "known")
+          .toSorted((a, b) => firstStart(a) - firstStart(b) || 0),
+        ...unread.values(),
+      ];
+
+  return { order, owner, envSession: withEnv ? envSession : undefined };
+};
+
+const UNREAD_REASON =
+  /^(?:host id file missing|zstd unavailable|transcript over size cap|read-error:.+)$/u;
+
+/** Reads each host session once; a later session's response labels start after the earlier ones' labels. */
+const readHostSessions = (
+  sessions: readonly HostSession[],
+  run: {
+    deps: CliDeps;
+    startMs: number;
+    stages: readonly Milestone[];
+    phases: readonly PhaseMilestone[];
+    launches: readonly LaunchRecord[];
+    sessionName: string;
+    roundPhases: readonly PhaseMilestone[];
+  }
+): SessionUsage[] => {
+  let aliasStart: AliasSerials = { host: 0, subagent: 0 };
+
+  return sessions.map((session) => {
+    const { platform } = session;
+
+    if (session.kind === "unread") {
+      return {
+        session,
+        facts: {
+          platform,
+          rows: [],
+          unavailable: "host id not captured",
+          agentsDropped: false,
+        },
+      };
+    }
+
+    if (!Number.isFinite(run.startMs)) {
+      return {
+        session,
+        facts: { platform, rows: [], unavailable: "invalid session start" },
+      };
+    }
+
+    const ends = session.captures.flatMap((c) => {
+      const end = c.capture?.end ?? c.capture?.start;
+
+      return end === undefined ? [] : [end];
+    });
+
+    let endMs = run.deps.clock();
+
+    if (session.kind === "known") {
+      endMs = ends.length ? Math.max(...ends) : run.startMs;
+    }
+
+    try {
+      const { facts, aliasNext, roundRows } = hostUsageRead(
+        run.deps,
+        platform,
+        {
+          startMs: run.startMs,
+          endMs,
+          stages: run.stages,
+          phases: run.phases,
+          launches: run.launches,
+          sessionName: run.sessionName,
+          aliasStart,
+          ...(run.roundPhases.length > 0 && { roundPhases: run.roundPhases }),
+          ...(session.kind === "known" &&
+            session.id !== undefined && {
+              sessionId: session.id,
+              otherSession: true as const,
+            }),
+        }
+      );
+
+      aliasStart = aliasNext;
+
+      return { session, facts, ...(roundRows && { roundRows }) };
+    } catch (error) {
+      return {
+        session,
+        facts: { platform, rows: [], unavailable: readErrorReason(error) },
+      };
+    }
+  });
+};
+
+/** Host sessions that recorded work but yielded no host usage: hash-only or host-only captures, and captured ids whose transcript is missing or unreadable. */
+const unreadHostSessionCount = (reads: readonly SessionUsage[]) =>
+  reads.filter(
+    ({ session, facts }) =>
+      session.kind === "unread" ||
+      (session.idCaptured &&
+        facts.unavailable !== undefined &&
+        UNREAD_REASON.test(facts.unavailable) &&
+        !facts.rows.some((row) => row.role === "host"))
+  ).length;
+
+/** A round takes the host tokens of the one session that ran all its captures; a round that spans sessions or reaches an unread one keeps none. */
+const withHostRoundTokens = (
+  rows: readonly RoundWorkload[],
+  capturesByRound: ReadonlyMap<string, readonly RunFacts[]>,
+  owner: ReadonlyMap<RunFacts, HostSession>,
+  reads: readonly SessionUsage[],
+  envSession: HostSession | undefined
+) =>
+  rows.map((row) => {
+    if (!row.calls) {
+      return row;
+    }
+
+    const captures = capturesByRound.get(`${row.review}#${row.round}`) ?? [];
+    const owners = new Set(captures.map((c) => owner.get(c)));
+    const [session] = captures.length > 0 ? owners : [envSession];
+    const usage = reads.find((read) => read.session === session);
+
+    if (
+      owners.size > 1 ||
+      usage?.roundRows === undefined ||
+      usage.facts.unavailable !== undefined
+    ) {
+      return row;
+    }
+
+    const phase = roundPhase(row.review, row.round);
+    const mine = usage.roundRows.filter((r) => r.phase === phase);
+
+    return {
+      ...row,
+      hostTokens: mine.reduce(
+        (sum, r) => sum + billedTokens(r, r.reasoningInOutput),
+        0
+      ),
+      ...(Object.keys(usage.facts.notes?.host ?? {}).length === 0 &&
+        mine.every((r) => r.turns !== undefined) && {
+          hostTurns: mine.reduce((sum, r) => sum + (r.turns ?? 0), 0),
+        }),
+    };
+  });
 
 interface RetroRead {
   retroState: NonNullable<RunFacts["retroState"]>;
@@ -1116,13 +1408,20 @@ export const isCaptureShape = (
   Array.isArray(raw["invocations"]) &&
   Array.isArray(raw["reviews"]);
 
+/** The rendering host's context; `envOnly` reads only the rendering host's session and adds no unread records. */
+export interface HostRenderContext {
+  manifest: HandlerContext["manifest"];
+  deps: CliDeps;
+  envOnly?: true;
+}
+
 /** Builds optional facts independently of the strict walkthrough reader. */
 // oxlint-disable-next-line eslint/complexity -- collection branches per review-directory walk, read failure class, and host-context presence.
 export const sessionFacts = (
   session: string,
   fold: Fold,
   outcome: string,
-  hostContext?: { manifest: HandlerContext["manifest"]; deps: CliDeps }
+  hostContext?: HostRenderContext
 ): RunFacts => {
   const collection = {
     completed: 0,
@@ -1773,108 +2072,44 @@ export const sessionFacts = (
       }
     : undefined;
 
-  let hostUsage: RunFacts["hostUsage"];
-
-  if (hostContext) {
-    const { manifest, deps } = hostContext;
-    const platform = deps.orchestrator?.platform ?? null;
-
-    const startMs = Date.parse(manifest.createdAt);
-
-    try {
-      hostUsage = Number.isFinite(startMs)
-        ? hostUsageRead(deps, platform, {
-            startMs,
-            endMs: deps.clock(),
-            stages: stageMilestones(fold, measured, startMs),
-            phases: phaseMilestones,
-            launches: measured.flatMap((capture) => capture.launches ?? []),
-            sessionName: path.basename(session),
-          })
-        : { platform, rows: [], unavailable: "invalid session start" };
-    } catch (error) {
-      hostUsage = { platform, rows: [], unavailable: readErrorReason(error) };
-    }
-  }
-
-  // Second read: host rows attributed to each round window; a failure leaves the host tokens unavailable and never gates rendering.
+  let hostUsages: HostUsageFacts[] = [];
+  let unreadHostSessions = 0;
   let roundWorkload = workload.rows;
 
-  if (hostContext && workload.window) {
-    const { deps } = hostContext;
+  // A read failure leaves its record unavailable and never gates rendering.
+  if (hostContext) {
+    const { manifest, deps, envOnly = false } = hostContext;
     const platform = deps.orchestrator?.platform ?? null;
+    const startMs = Date.parse(manifest.createdAt);
 
-    const measuredThread = hostThreadId(platform, deps.env, session);
-    const hasThreadTracking = measured.some((c) => c.hostThread !== undefined);
-    let windowRead: HostUsageFacts;
+    const sessions = hostSessionsOf(
+      session,
+      measured,
+      { platform, id: hostSessionId(platform, (name) => deps.env[name]) },
+      envOnly
+    );
 
-    try {
-      windowRead = hostUsageRead(deps, platform, {
-        startMs: workload.window.startMs,
-        endMs: workload.window.endMs,
-        stages: [],
-        phases: workload.window.milestones,
-      });
-    } catch (error) {
-      windowRead = { platform, rows: [], unavailable: readErrorReason(error) };
-    }
+    const reads = readHostSessions(sessions.order, {
+      deps,
+      startMs,
+      stages: Number.isFinite(startMs)
+        ? stageMilestones(fold, measured, startMs)
+        : [],
+      phases: phaseMilestones,
+      launches: measured.flatMap((capture) => capture.launches ?? []),
+      sessionName: path.basename(session),
+      roundPhases: workload.roundPhases,
+    });
 
-    if (!windowRead.unavailable) {
-      const tokens = new Map<string, number>();
-      const turns = new Map<string, number>();
-      const missingTurns = new Set<string>();
-
-      for (const row of windowRead.rows) {
-        if (row.role !== "host" || row.phase === undefined) {
-          continue;
-        }
-
-        tokens.set(
-          row.phase,
-          (tokens.get(row.phase) ?? 0) +
-            billedTokens(row, row.reasoningInOutput)
-        );
-
-        if (row.turns === undefined) {
-          missingTurns.add(row.phase);
-        } else {
-          turns.set(row.phase, (turns.get(row.phase) ?? 0) + row.turns);
-        }
-      }
-
-      roundWorkload = roundWorkload.map((row) => {
-        if (!row.calls) {
-          return row;
-        }
-
-        const captures =
-          workload.capturesByRound.get(`${row.review}#${row.round}`) ?? [];
-
-        const mismatch = captures.some(
-          (c) =>
-            (c.host !== undefined && c.host !== windowRead.platform) ||
-            (c.hostThread !== undefined &&
-              (measuredThread === undefined ||
-                measuredThread === "" ||
-                c.hostThread !== measuredThread)) ||
-            (hosts.length > 1 && c.host === undefined) ||
-            (hasThreadTracking && c.hostThread === undefined)
-        );
-
-        if (mismatch) {
-          return row;
-        }
-
-        const phase = roundPhase(row.review, row.round);
-
-        return {
-          ...row,
-          hostTokens: tokens.get(phase) ?? 0,
-          ...(!Object.keys(windowRead.notes?.host ?? {}).length &&
-            !missingTurns.has(phase) && { hostTurns: turns.get(phase) ?? 0 }),
-        };
-      });
-    }
+    hostUsages = reads.map((usage) => usage.facts);
+    unreadHostSessions = envOnly ? 0 : unreadHostSessionCount(reads);
+    roundWorkload = withHostRoundTokens(
+      workload.rows,
+      workload.capturesByRound,
+      sessions.owner,
+      reads,
+      sessions.envSession
+    );
   }
 
   const reviewChoices = reviewChoiceFacts(
@@ -1915,7 +2150,8 @@ export const sessionFacts = (
     ...(slotYield.length && { slotYield }),
     ...(roundTiming.length && { roundTiming }),
     ...(roundWorkload.length && { roundWorkload }),
-    ...(hostUsage && { hostUsage }),
+    ...(hostUsages.length > 0 && { hostUsages }),
+    ...(unreadHostSessions > 0 && { unreadHostSessions }),
     ...(verification && { verification }),
     ...retro,
     collection,
@@ -1973,7 +2209,7 @@ export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
-  host?: { manifest: HandlerContext["manifest"]; deps: CliDeps }
+  host?: HostRenderContext
 ): DiagnosticsWritten | undefined => {
   try {
     return writeDiagnosticsPair(

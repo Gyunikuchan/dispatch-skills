@@ -42,6 +42,16 @@ import type {
 const hostRoleOf = (role: UsageRow["role"]) =>
   role === "subagent" ? "subagent" : "host";
 
+/** Response labels already used by earlier host sessions of one report, per role. */
+export interface AliasSerials {
+  host: number;
+  subagent: number;
+}
+
+/** Labels one read may still assign: earlier sessions' labels count against the same cap, so every label passes the gate. */
+const aliasRoom = (start: AliasSerials) =>
+  MAX_RESPONSE_AGENTS - start.host - start.subagent;
+
 // One role across the members gives that role; mixed or missing roles, or an agent with no label, give `unknown`.
 const commonDispatchRole = (
   members: readonly { dispatchRole?: DispatchRole }[],
@@ -61,17 +71,19 @@ const foldHostRows = (
   rows: readonly (UsageRow & { stage: HostStage })[],
   phases: readonly PhaseMilestone[],
   hostComplete: boolean,
-  subagentComplete: boolean
+  subagentComplete: boolean,
+  aliasStart: AliasSerials
 ) => {
   const aliases = new Map<string, string>();
-  const serial = { host: 0, subagent: 0 };
+  const serial = { ...aliasStart };
+  const room = aliasRoom(aliasStart);
 
   for (const r of rows) {
     if (
       r.copilot &&
       hasText(r.responseActor) &&
       !aliases.has(r.responseActor) &&
-      aliases.size < MAX_RESPONSE_AGENTS
+      aliases.size < room
     ) {
       const serialKey = hostRoleOf(r.role);
       serial[serialKey] += 1;
@@ -250,23 +262,27 @@ const foldHostRows = (
     }
   }
 
-  return out.toSorted(
+  const sorted = out.toSorted(
     (a, b) =>
       STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage) ||
       (a.phase ?? "").localeCompare(b.phase ?? "") ||
       HOST_ROLES.indexOf(a.role) - HOST_ROLES.indexOf(b.role) ||
       usageKey(a.model, a.effort).localeCompare(usageKey(b.model, b.effort))
   );
+
+  return { rows: sorted, serial };
 };
 
 // oxlint-disable-next-line eslint/complexity -- response grouping enumerates every agent/tool-coverage combination; refactor deferred.
 const foldHostResponses = (
   result: HostUsageResult,
-  stages: readonly Milestone[]
+  stages: readonly Milestone[],
+  aliasStart: AliasSerials
 ):
   | {
       responses: HostResponseAggregate[];
       agentsDropped: boolean;
+      serial: AliasSerials;
     }
   | undefined => {
   const source = result.response;
@@ -282,7 +298,8 @@ const foldHostResponses = (
   }
 
   const aliases = new Map<string, string>();
-  const serial = { host: 0, subagent: 0 };
+  const serial = { ...aliasStart };
+  const room = aliasRoom(aliasStart);
   const hasHostNotes = Object.keys(result.notes?.host ?? {}).length > 0;
   let agentsDropped = false;
 
@@ -308,11 +325,7 @@ const foldHostResponses = (
         ? undefined
         : `${role}\0${row.responseActor}`;
 
-    if (
-      actor !== undefined &&
-      !aliases.has(actor) &&
-      aliases.size < MAX_RESPONSE_AGENTS
-    ) {
+    if (actor !== undefined && !aliases.has(actor) && aliases.size < room) {
       serial[role] += 1;
       aliases.set(actor, `${role}-${serial[role]}`);
     } else if (actor !== undefined && !aliases.has(actor)) {
@@ -389,7 +402,7 @@ const foldHostResponses = (
     }
   }
 
-  return { responses: aggregates, agentsDropped };
+  return { responses: aggregates, agentsDropped, serial };
 };
 
 export const hostSessionId = (
@@ -413,7 +426,19 @@ interface HostUsageInput {
   phases?: readonly PhaseMilestone[];
   launches?: readonly LaunchRecord[];
   sessionName?: string;
+  /** Read this host session instead of the one the environment names; the same id checks apply. */
+  sessionId?: string;
+  /** Labels earlier host sessions of the same report already used; this read numbers its labels after them. */
+  aliasStart?: AliasSerials;
+  /** Also fold the host rows by these phases, from the same read, into `roundRows`. */
+  roundPhases?: readonly PhaseMilestone[];
 }
+
+export type HostSessionRead = HostUsageFacts & {
+  /** The label counts after this read; the next session's `aliasStart`. */
+  aliasNext: AliasSerials;
+  roundRows?: HostUsageRow[];
+};
 
 /* oxlint-disable eslint/complexity -- host usage completeness folds every adapter note and response signal; refactor deferred. */
 export const readHostUsage: (
@@ -421,15 +446,29 @@ export const readHostUsage: (
   input: HostUsageInput,
   fsPort: HostUsageFs,
   adapters?: Partial<Record<PlatformId, Omit<HostUsageAdapter, "storeRoot">>>
-) => HostUsageFacts = (platform, input, fsPort, adapters = USAGE_ADAPTERS) => {
+) => HostSessionRead = (platform, input, fsPort, adapters = USAGE_ADAPTERS) => {
+  const {
+    sessionId: namedSession,
+    aliasStart = { host: 0, subagent: 0 },
+    roundPhases,
+    ...query
+  } = input;
+
   const adapter = platform ? adapters[platform] : undefined;
-  const empty = { platform, rows: [], agentsDropped: false };
+
+  const empty = {
+    platform,
+    rows: [],
+    agentsDropped: false,
+    aliasNext: aliasStart,
+  };
 
   if (!adapter) {
     return { ...empty, unavailable: "no adapter" };
   }
 
-  const sessionId = adapter.sessionEnv.map(input.env).find(Boolean);
+  const sessionId =
+    namedSession ?? adapter.sessionEnv.map(input.env).find(Boolean);
 
   if (!hasText(sessionId)) {
     return { ...empty, unavailable: "no host id" };
@@ -446,7 +485,7 @@ export const readHostUsage: (
   try {
     const res = adapter.read(
       {
-        ...input,
+        ...query,
         sessionId,
         collectResponses: true,
         budget: { remaining: MAX_TOTAL_BYTES },
@@ -485,16 +524,39 @@ export const readHostUsage: (
       }
     }
 
-    const responseFold = foldHostResponses(res, input.stages);
+    const responseFold = foldHostResponses(res, input.stages, aliasStart);
+
+    const folded = foldHostRows(
+      res.rows,
+      input.phases ?? [],
+      hostComplete,
+      subagentComplete,
+      aliasStart
+    );
+
+    // Both folds label from the same start; the larger count keeps the next session's labels clear of either.
+    const serials = [folded.serial, responseFold?.serial ?? aliasStart];
+
+    const aliasNext = {
+      host: Math.max(...serials.map((serial) => serial.host)),
+      subagent: Math.max(...serials.map((serial) => serial.subagent)),
+    };
+
+    const roundRows = roundPhases
+      ? foldHostRows(
+          res.rows.filter((r) => hostRoleOf(r.role) === "host"),
+          roundPhases,
+          hostComplete,
+          subagentComplete,
+          aliasStart
+        ).rows
+      : undefined;
 
     return {
       platform,
-      rows: foldHostRows(
-        res.rows,
-        input.phases ?? [],
-        hostComplete,
-        subagentComplete
-      ),
+      rows: folded.rows,
+      ...(roundRows !== undefined && { roundRows }),
+      aliasNext,
       ...(hostComplete &&
         res.userTurns !== undefined && { userTurns: res.userTurns }),
       ...(hostComplete &&

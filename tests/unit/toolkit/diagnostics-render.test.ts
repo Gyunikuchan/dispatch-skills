@@ -4,12 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { hostThreadOf } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import * as toolkitDiagnostics from "../../../skills/dispatch/scripts/toolkit/diagnostics.ts";
 import {
   optionalDiagnostics,
@@ -131,11 +133,11 @@ test("Copilot qualified models survive public collection gates rendering and exa
     phases: [],
     reviews: [],
     invocations: [invocation],
-    hostUsage,
+    hostUsages: [hostUsage],
     config: { pricing: rates },
   });
 
-  assert.equal(facts.hostUsage?.rows[0]?.model, model);
+  assert.equal(facts.hostUsages?.[0]?.rows[0]?.model, model);
   assert.deepEqual(facts.invocations[0]?.reportedModels, [model]);
   assert.ok(
     facts.invocations[0]?.usage?.actors?.every((a) => a.model === model) ===
@@ -235,7 +237,7 @@ test("Copilot accounting detail folds before the report cap with closed markup a
 
     // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
     const { text } = renderDiagnostics([
-      { phases, reviews: [], invocations: [], hostUsage },
+      { phases, reviews: [], invocations: [], hostUsages: [hostUsage] },
     ]);
 
     assert.ok(Buffer.byteLength(text) <= 131_072);
@@ -430,19 +432,21 @@ const hostRun = (hosts: readonly string[], host: string, measure = false) =>
     hosts,
     host,
     ...(measure && {
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "implementation",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 5,
-            output: 1,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "implementation",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 5,
+              output: 1,
+            },
+          ],
+        },
+      ],
     }),
   });
 
@@ -455,13 +459,13 @@ const hostSummaryLines = (runs: readonly RunFacts[]) =>
     );
 
 test("renders host lists from one and several hosts", () => {
-  // An empty list falls back to the single host; a measured matching host leaves no other thread.
+  // An empty list falls back to the single host; the Summary names hosts without scoping which thread was measured.
   assert.deepEqual(hostSummaryLines([hostRun([], "claude", true)]), [
     "- Coverage warning: partial (rate table unavailable)",
     "- Host: claude · OS: —",
   ]);
   assert.deepEqual(hostSummaryLines([hostRun([], "codex", true)]), [
-    "- Coverage warning: partial (other host threads unmeasured, rate table unavailable)",
+    "- Coverage warning: partial (rate table unavailable)",
     "- Host: codex · OS: —",
   ]);
   // Hosts repeated across runs list once.
@@ -471,15 +475,15 @@ test("renders host lists from one and several hosts", () => {
       hostRun(["claude", "codex"], "x"),
     ]),
     [
-      "- Coverage warning: partial (host usage unavailable, other host threads unmeasured, rate table unavailable, subagent usage unavailable)",
-      "- Host: claude, codex · no host thread is measured · OS: —",
+      "- Coverage warning: partial (host usage unavailable, rate table unavailable, subagent usage unavailable)",
+      "- Host: claude, codex · OS: —",
     ]
   );
   assert.deepEqual(
     hostSummaryLines([hostRun(["claude", "codex"], "claude", true)]),
     [
-      "- Coverage warning: partial (other host threads unmeasured, rate table unavailable)",
-      "- Host: claude, codex · host rows measure the claude thread; other hosts' threads are unmeasured · OS: —",
+      "- Coverage warning: partial (rate table unavailable)",
+      "- Host: claude, codex · OS: —",
     ]
   );
 });
@@ -1362,28 +1366,30 @@ test("subagent-1 alias numbers the first subagent independently of the host alia
         phases: [],
         invocations: [],
         reviews: [],
-        hostUsage: {
-          platform: "claude",
-          rows: [],
-          responses: [
-            {
-              stage: "plan",
-              role: "host",
-              agent: "host-1",
-              basis: "claude-assistant-message",
-              coverage: "complete",
-              observed: 1,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              agent: "subagent-1",
-              basis: "claude-assistant-message",
-              coverage: "complete",
-              observed: 2,
-            },
-          ],
-        },
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [],
+            responses: [
+              {
+                stage: "plan",
+                role: "host",
+                agent: "host-1",
+                basis: "claude-assistant-message",
+                coverage: "complete",
+                observed: 1,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                agent: "subagent-1",
+                basis: "claude-assistant-message",
+                coverage: "complete",
+                observed: 2,
+              },
+            ],
+          },
+        ],
       }).path,
       "utf-8"
     );
@@ -1573,8 +1579,8 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
   }
 });
 
-test("round workload render rereads host usage for started rounds and flags over-budget turns", async () => {
-  // round workload render reads host usage again only for rounds with a start
+test("round workload render reads each host session once and flags over-budget turns", async () => {
+  // round host tokens come from the same single read of the host session, not a second round-window read
   {
     const f = sessionFixture({ memory: true });
 
@@ -1685,7 +1691,7 @@ test("round workload render rereads host usage for started rounds and flags over
         await main(["diagnostics", "render", "--session", f.session], f.deps),
         0
       );
-      assert.equal(reads, 3);
+      assert.equal(reads, 2);
       assert.match(
         fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
         new RegExp(
@@ -2162,14 +2168,16 @@ test("verification stage renders its stage row between implementation and code r
   const { text: report } = renderDiagnostics([
     {
       ...verificationRun({ cycles: 2, durationMs: 849_000, verifiers: 2 }),
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          verificationRow("code review", 300),
-          verificationRow("verification", 200),
-          verificationRow("implementation", 100),
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            verificationRow("code review", 300),
+            verificationRow("verification", 200),
+            verificationRow("implementation", 100),
+          ],
+        },
+      ],
     },
   ]);
 
@@ -2478,4 +2486,548 @@ test("json write: the pair writer's JSON holds no canary string", () => {
   } finally {
     f.cleanup();
   }
+});
+
+// SECTION: host sessions across one Dispatch session
+
+const HOME = "/home";
+const SESSION_CREATED = 1000;
+
+const claudeTranscript = (id: string) =>
+  `${HOME}/.claude/projects/p/${id}.jsonl`;
+
+const claudeSubagent = (id: string) =>
+  `${HOME}/.claude/projects/p/${id}/subagents/agent-1.jsonl`;
+
+const agyTranscript = (id: string) =>
+  `${HOME}/.gemini/antigravity/brain/${id}/.system_generated/logs/transcript.jsonl`;
+
+const assistantLine = (id: string, at: number, input: number, output: number) =>
+  JSON.stringify({
+    type: "assistant",
+    timestamp: new Date(at).toISOString(),
+    message: {
+      id,
+      model: "m",
+      usage: { input_tokens: input, output_tokens: output },
+    },
+  });
+
+const userLine = (at: number) =>
+  JSON.stringify({
+    type: "user",
+    timestamp: new Date(at).toISOString(),
+    message: { role: "user", content: "go" },
+  });
+
+interface CaptureSpec {
+  name: string;
+  host?: PlatformId;
+  /** The raw host id this capture records. */
+  hostId?: string;
+  /** The raw id whose hash this capture records without the id, as captures written before id tracking do. */
+  hashOf?: string;
+  start: number;
+  end?: number;
+  /** The review this capture ran a round of. */
+  review?: string;
+}
+
+// A review round of one generation, and the subject its captures name.
+const reviewRoundSubject = (session: string, review: string) => {
+  const roundDir = path.join(session, ".state", "reviews", review, "round-1");
+
+  writeJson(path.join(roundDir, "round.json"), {
+    round: 1,
+    generation: 1,
+    cap: 4,
+    roster: [],
+  });
+  fs.mkdirSync(path.join(roundDir, "gen-1"), { recursive: true });
+
+  return crypto
+    .createHash("sha256")
+    .update(path.join(roundDir, "gen-1"))
+    .digest("hex")
+    .slice(0, 16);
+};
+
+/** Renders one Dispatch session whose captures come from the given host sessions, over fake host transcripts. */
+const renderHostSessions = (
+  spec: {
+    transcripts: Record<string, string>;
+    captures: CaptureSpec[];
+    env?: Record<string, string>;
+    platform?: PlatformId | null;
+    clock?: number;
+  },
+  check: (run: {
+    facts: RunFacts;
+    session: string;
+    reads: readonly string[];
+  }) => void
+) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    for (const capture of spec.captures) {
+      const subject =
+        capture.review === undefined
+          ? undefined
+          : reviewRoundSubject(f.session, capture.review);
+
+      writeJson(
+        path.join(f.session, ".state", "diagnostics", `${capture.name}.json`),
+        {
+          ...(capture.host !== undefined && { host: capture.host }),
+          ...(capture.host !== undefined &&
+            capture.hostId !== undefined && {
+              hostId: capture.hostId,
+              hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
+            }),
+          ...(capture.host !== undefined &&
+            capture.hashOf !== undefined && {
+              hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
+            }),
+          capture: {
+            state: capture.end === undefined ? "opened" : "completed",
+            start: capture.start,
+            ...(capture.end !== undefined && { end: capture.end }),
+          },
+          phases:
+            subject === undefined
+              ? []
+              : [{ key: "review-run-plan", name: "plan review" }],
+          invocations:
+            subject === undefined
+              ? []
+              : [
+                  {
+                    phase: "review-run-plan",
+                    subject,
+                    attempt: 1,
+                    platform: "claude",
+                    model: "m",
+                    surface: "cli",
+                    launched: true,
+                    outcome: "ok",
+                  },
+                ],
+          reviews: [],
+        }
+      );
+    }
+
+    const hostFs = usageFs(spec.transcripts);
+    const platform = spec.platform === undefined ? "claude" : spec.platform;
+
+    const deps = {
+      ...f.deps,
+      clock: () => spec.clock ?? 9000,
+      orchestrator: platform === null ? null : { platform, model: "m" },
+      env: { HOME, USERPROFILE: HOME, ...spec.env },
+      hostUsageFs: hostFs,
+    };
+
+    const facts = sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0, torn: null },
+      "complete",
+      {
+        manifest: {
+          ...readManifest(f.session),
+          createdAt: new Date(SESSION_CREATED).toISOString(),
+        },
+        deps,
+      }
+    );
+
+    check({ facts, session: f.session, reads: hostFs.reads });
+  } finally {
+    f.cleanup();
+  }
+};
+
+const tokensOf = (
+  usage:
+    | { rows: { role: string; input: number; output: number }[] }
+    | undefined,
+  role: "host" | "subagent"
+) =>
+  defined(usage)
+    .rows.filter((row) => row.role === role)
+    .reduce((sum, row) => sum + row.input + row.output, 0);
+
+const agyHostModel = (facts: RunFacts) =>
+  (facts.hostUsages ?? [])
+    .find((usage) => usage.platform === "agy")
+    ?.rows.find((row) => row.role === "host")?.model;
+
+const hostLabels = (facts: RunFacts) =>
+  (facts.hostUsages ?? []).flatMap((usage) =>
+    (usage.responses ?? []).map((response) => response.agent)
+  );
+
+// Earlier session: plan work, last capture ends at 2100. Later session: renders at 9000 and last captured at 5100.
+const EARLIER = "earlier-session";
+const LATER = "later-session";
+
+const twoSessionTranscripts = () => ({
+  [claudeTranscript(EARLIER)]: [
+    userLine(1100),
+    assistantLine("e1", 1500, 10, 1),
+    assistantLine("e2", 2050, 20, 2),
+    userLine(3000),
+    assistantLine("e3", 3000, 400, 40),
+  ].join("\n"),
+  [claudeSubagent(EARLIER)]: [
+    assistantLine("es1", 1800, 5, 1),
+    assistantLine("es2", 3000, 900, 90),
+  ].join("\n"),
+  [claudeTranscript(LATER)]: [
+    userLine(3400),
+    assistantLine("l1", 3500, 100, 10),
+    assistantLine("l2", 5050, 200, 20),
+    assistantLine("l3", 7000, 300, 30),
+    userLine(7100),
+  ].join("\n"),
+  [claudeSubagent(LATER)]: assistantLine("ls1", 5060, 7, 1),
+});
+
+const earlierCapture: CaptureSpec = {
+  name: "earlier",
+  host: "claude",
+  hostId: EARLIER,
+  start: 2000,
+  end: 2100,
+};
+
+const twoSessionCaptures: CaptureSpec[] = [
+  earlierCapture,
+  { name: "later", host: "claude", hostId: LATER, start: 5000, end: 5100 },
+];
+
+test("diagnostics render reads every host session once and sums their windows", () => {
+  renderHostSessions(
+    {
+      transcripts: twoSessionTranscripts(),
+      captures: twoSessionCaptures,
+      env: { CLAUDE_CODE_SESSION_ID: LATER },
+    },
+    ({ facts, reads }) => {
+      const [rendering, earlier] = facts.hostUsages ?? [];
+
+      // The rendering session counts to render time; the earlier one stops at its last capture.
+      assert.deepEqual(
+        [tokensOf(rendering, "host"), tokensOf(earlier, "host")],
+        [660, 33]
+      );
+      assert.deepEqual(
+        [tokensOf(rendering, "subagent"), tokensOf(earlier, "subagent")],
+        [8, 6]
+      );
+      assert.deepEqual([rendering?.userTurns, earlier?.userTurns], [2, 1]);
+      assert.deepEqual(
+        [rendering?.subagentCount, earlier?.subagentCount],
+        [1, 1]
+      );
+
+      for (const id of [EARLIER, LATER]) {
+        assert.equal(
+          reads.filter((file) => file.endsWith(`${id}.jsonl`)).length,
+          1
+        );
+      }
+
+      const labels = hostLabels(facts);
+      assert.ok(labels.length >= 4);
+      assert.equal(new Set(labels).size, labels.length);
+      assert.equal(facts.unreadHostSessions, undefined);
+
+      const report = renderDiagnostics([facts]).text;
+      assert.match(report, /- Turns: User 3 /u);
+      assert.ok(!report.includes("other host threads unmeasured"));
+      assert.ok(!report.includes("- Host warning"));
+      assert.ok(!report.includes("host sessions unread"));
+    }
+  );
+});
+
+test("diagnostics render reads every host session outside any host and counts a capture with no end to its start", () => {
+  renderHostSessions(
+    {
+      transcripts: {
+        [claudeTranscript(EARLIER)]: [
+          assistantLine("a", 1999, 10, 1),
+          assistantLine("b", 2001, 20, 2),
+        ].join("\n"),
+      },
+      captures: [
+        { name: "open", host: "claude", hostId: EARLIER, start: 2000 },
+      ],
+      env: {},
+    },
+    ({ facts }) => {
+      assert.equal(facts.hostUsages?.length, 1);
+      assert.equal(tokensOf(facts.hostUsages?.[0], "host"), 11);
+      assert.equal(facts.hostUsages?.[0]?.unavailable, undefined);
+    }
+  );
+});
+
+test("diagnostics render reads every host session and counts hash-only threads as one unread session", () => {
+  renderHostSessions(
+    {
+      transcripts: twoSessionTranscripts(),
+      captures: [
+        earlierCapture,
+        ...[3000, 3200, 3400].map((start, i): CaptureSpec => ({
+          name: `legacy-${i}`,
+          host: "claude",
+          hashOf: "lost-session",
+          start,
+          end: start + 50,
+        })),
+      ],
+      env: {},
+    },
+    ({ facts }) => {
+      // No rendering session id: no rendering record and no `no host id` reason beside the captured sessions.
+      assert.deepEqual(
+        (facts.hostUsages ?? []).map((usage) => usage.unavailable),
+        [undefined, "host id not captured"]
+      );
+      assert.equal(tokensOf(facts.hostUsages?.[0], "host"), 33);
+      assert.equal(facts.unreadHostSessions, 1);
+
+      const report = renderDiagnostics([facts]).text;
+      assert.match(report, /host sessions unread 1/u);
+      assert.match(report, /- Turns: User ≥1 /u);
+      assert.match(report, /- Subagents: ≥1 /u);
+    }
+  );
+});
+
+test("diagnostics render reads every host session and marks a missing transcript between two readable ones", () => {
+  const MISSING = "missing-session";
+  const transcripts = twoSessionTranscripts();
+
+  renderHostSessions(
+    {
+      transcripts: {
+        ...transcripts,
+        [claudeTranscript("third-session")]: [
+          assistantLine("t1", 6050, 50, 5),
+        ].join("\n"),
+        [claudeSubagent("third-session")]: assistantLine("ts1", 6060, 4, 1),
+      },
+      captures: [
+        earlierCapture,
+        {
+          name: "missing",
+          host: "claude",
+          hostId: MISSING,
+          start: 3000,
+          end: 3100,
+          review: "plan-m",
+        },
+        {
+          name: "third",
+          host: "claude",
+          hostId: "third-session",
+          start: 6000,
+          end: 6100,
+          review: "plan-t",
+        },
+      ],
+      env: { CLAUDE_CODE_SESSION_ID: EARLIER },
+    },
+    ({ facts, session }) => {
+      assert.deepEqual(
+        (facts.hostUsages ?? []).map((usage) => usage.unavailable),
+        [undefined, "host id file missing", undefined]
+      );
+      assert.equal(facts.unreadHostSessions, 1);
+
+      const labels = hostLabels(facts);
+      assert.equal(new Set(labels).size, labels.length);
+      assert.ok((facts.hostUsages?.[2]?.responses ?? []).length > 0);
+
+      const [missing, third] = facts.roundWorkload ?? [];
+      assert.equal(missing?.hostTokens, undefined);
+      assert.equal(third?.hostTokens, 55);
+
+      const written = writeDiagnosticsPair(session, facts);
+      const report = fs.readFileSync(written.path, "utf-8");
+      assert.match(report, /host sessions unread 1/u);
+      assert.match(
+        report,
+        /\| review-[0-9a-f]{16} \| 1 \| [^|]+ \| — \| — \|/u
+      );
+    }
+  );
+});
+
+test("diagnostics render reads every host session without pricing another session's transcript from the rendering host's model", () => {
+  const AGY = "agy-session";
+
+  const transcripts = {
+    [agyTranscript(AGY)]: lines({
+      step_index: 1,
+      type: "PLANNER_RESPONSE",
+      created_at: new Date(2000).toISOString(),
+      input_tokens: 30,
+      output_tokens: 3,
+    }),
+  };
+
+  const captures: CaptureSpec[] = [
+    { name: "agy", host: "agy", hostId: AGY, start: 2000, end: 2100 },
+  ];
+
+  // The agy session renders itself: its own model variable names the model.
+  renderHostSessions(
+    {
+      transcripts,
+      captures,
+      platform: "agy",
+      env: {
+        ANTIGRAVITY_MODEL: "gemini-4-argon",
+        ANTIGRAVITY_CONVERSATION_ID: AGY,
+      },
+    },
+    ({ facts }) => {
+      assert.equal(agyHostModel(facts), "gemini-4-argon");
+    }
+  );
+
+  // A claude host renders it: the claude host's agy model variable never prices the agy transcript.
+  renderHostSessions(
+    {
+      transcripts,
+      captures,
+      env: { ANTIGRAVITY_MODEL: "gemini-4-argon" },
+    },
+    ({ facts }) => {
+      assert.equal(agyHostModel(facts), "unknown");
+    }
+  );
+});
+
+test("round host tokens come from the round's host session", () => {
+  const rounds = [
+    { review: "plan-a", host: EARLIER, start: 2000 },
+    { review: "plan-b", host: EARLIER, start: 6000 },
+    { review: "plan-c", host: LATER, start: 8000 },
+  ];
+
+  renderHostSessions(
+    {
+      transcripts: {
+        [claudeTranscript(EARLIER)]: [
+          assistantLine("e1", 2050, 12, 3),
+          assistantLine("e2", 6060, 40, 4),
+        ].join("\n"),
+        [claudeTranscript(LATER)]: [
+          assistantLine("l1", 6060, 50, 5),
+          assistantLine("l2", 8050, 22, 4),
+        ].join("\n"),
+      },
+      captures: [
+        {
+          name: "plan-a",
+          host: "claude",
+          hostId: EARLIER,
+          start: 2000,
+          end: 2100,
+          review: "plan-a",
+        },
+        {
+          name: "plan-b",
+          host: "claude",
+          hostId: EARLIER,
+          start: 6000,
+          end: 6100,
+          review: "plan-b",
+        },
+        // A capture of the other session inside the second round's window: the round spans two sessions.
+        {
+          name: "lint",
+          host: "claude",
+          hostId: LATER,
+          start: 6050,
+          end: 6080,
+        },
+        // Written before host ids were recorded: only the hash of the rendering session's id.
+        {
+          name: "plan-c",
+          host: "claude",
+          hashOf: LATER,
+          start: rounds[2]?.start ?? 0,
+          end: 8100,
+          review: "plan-c",
+        },
+      ],
+      env: { CLAUDE_CODE_SESSION_ID: LATER },
+    },
+    ({ facts }) => {
+      const [first, spanning, legacy] = facts.roundWorkload ?? [];
+      assert.deepEqual([first?.hostTokens, first?.hostTurns], [15, 1]);
+      assert.deepEqual(
+        [spanning?.hostTokens, spanning?.hostTurns],
+        [undefined, undefined]
+      );
+      assert.deepEqual([legacy?.hostTokens, legacy?.hostTurns], [26, 1]);
+    }
+  );
+});
+
+test("multi-host report holds no raw host id", () => {
+  const rawEarlier = "raw-earlier-id-4471";
+  const rawLater = "raw-later-id-9032";
+
+  renderHostSessions(
+    {
+      transcripts: {
+        [claudeTranscript(rawEarlier)]: assistantLine("e1", 2050, 12, 3),
+        [claudeTranscript(rawLater)]: assistantLine("l1", 5050, 22, 4),
+      },
+      captures: [
+        {
+          name: "earlier",
+          host: "claude",
+          hostId: rawEarlier,
+          start: 2000,
+          end: 2100,
+        },
+        {
+          name: "later",
+          host: "claude",
+          hostId: rawLater,
+          start: 5000,
+          end: 5100,
+        },
+      ],
+      env: { CLAUDE_CODE_SESSION_ID: rawLater },
+    },
+    ({ facts, session }) => {
+      assert.equal(tokensOf(facts.hostUsages?.[1], "host"), 15);
+
+      const capture = fs.readFileSync(
+        path.join(session, ".state", "diagnostics", "earlier.json"),
+        "utf-8"
+      );
+
+      assert.ok(capture.includes(rawEarlier));
+      writeDiagnosticsPair(session, facts);
+
+      for (const file of ["diagnostics.json", "diagnostics.md"]) {
+        const written = fs.readFileSync(path.join(session, file), "utf-8");
+
+        for (const raw of [rawEarlier, rawLater]) {
+          assert.ok(!written.includes(raw), `${file} holds ${raw}`);
+        }
+      }
+    }
+  );
 });

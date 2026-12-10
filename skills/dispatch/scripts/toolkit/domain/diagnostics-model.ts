@@ -15,6 +15,8 @@ import type {
   Counters,
   CoverageReason,
   DiagnosticModelUsage,
+  HostRole,
+  HostUsageFacts,
   ResponseCoverage,
 } from "../../lib/usage/rows.ts";
 import { FAILURE_CLASSES } from "../types.ts";
@@ -506,24 +508,25 @@ const pricedCostOf = (run: RunFacts, i: InvocationFacts, pricer: Pricer) => {
 
 export const unitsOf = (run: RunFacts, pricer: Pricer | undefined) => {
   const out: Unit[] = [];
-  const hostPlatform = run.hostUsage?.platform ?? DASH;
 
-  for (const h of run.hostUsage?.rows ?? []) {
-    out.push({
-      platform: hostPlatform,
-      ...opt("phase", h.phase),
-      stage: h.stage,
-      role: h.role,
-      model: h.model,
-      effort: h.effort ?? DASH,
-      configured: false,
-      usage: h,
-      ...(!(h.reasoningInOutput === undefined) && {
-        reasoningInOutput: h.reasoningInOutput,
-      }),
-      row: true,
-      cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
-    });
+  for (const record of run.hostUsages ?? []) {
+    for (const h of record.rows) {
+      out.push({
+        platform: record.platform ?? DASH,
+        ...opt("phase", h.phase),
+        stage: h.stage,
+        role: h.role,
+        model: h.model,
+        effort: h.effort ?? DASH,
+        configured: false,
+        usage: h,
+        ...(!(h.reasoningInOutput === undefined) && {
+          reasoningInOutput: h.reasoningInOutput,
+        }),
+        row: true,
+        cost: priceUnit(pricer, h.model, h, h.reasoningInOutput, run.startedAt),
+      });
+    }
   }
 
   for (const i of run.invocations) {
@@ -737,17 +740,24 @@ const sourcesOf = (items: readonly UsageEvidence[]) => {
 const basesOf = (units: readonly Unit[]) =>
   units.flatMap((u) => u.cost?.rateBasis ?? []);
 
+/** A host usage record, or `undefined` for the record a run lacks. */
+type HostRecord = HostUsageFacts | undefined;
+
+/** The records of a run; a run with none counts as one absent record, so it shows the same gap as an unread one. */
+const hostRecordsOf = (run: RunFacts): readonly HostRecord[] =>
+  run.hostUsages !== undefined && run.hostUsages.length > 0
+    ? run.hostUsages
+    : [undefined];
+
+const hasRowOf = (h: HostRecord, role: HostRole) =>
+  h?.rows.some((entry) => entry.role === role) === true;
+
 /** The host usage read succeeded and reported no host reader note. */
-const hostReadComplete = (r: RunFacts) =>
-  Boolean(
-    r.hostUsage &&
-    !r.hostUsage.unavailable &&
-    !Object.keys(r.hostUsage.notes?.host ?? {}).length
-  );
+const hostReadComplete = (h: HostRecord) =>
+  Boolean(h && !h.unavailable && !Object.keys(h.notes?.host ?? {}).length);
 
 /** The host usage read is absent or reported an unavailable reason. */
-const hostReadFailed = (r: RunFacts) =>
-  !r.hostUsage || r.hostUsage.unavailable !== undefined;
+const hostReadFailed = (h: HostRecord) => !h || h.unavailable !== undefined;
 
 /** The hosts a run names: its `hosts` list, else its single non-empty `host`. */
 const hostsOf = (run: RunFacts) =>
@@ -755,27 +765,24 @@ const hostsOf = (run: RunFacts) =>
     ? run.hosts
     : [run.host ?? ""].filter(Boolean);
 
-const hasCompleteHost = (r: RunFacts) =>
-  hostReadComplete(r) &&
-  (r.hostUsage?.rows.some((entry) => entry.role === "host") ?? false);
-
-const hasCompleteUser = (r: RunFacts) =>
-  hostReadComplete(r) && r.hostUsage?.userTurns !== undefined;
+const hasCompleteUser = (h: HostRecord) =>
+  hostReadComplete(h) && h?.userTurns !== undefined;
 
 /** A host gap: the host usage read is absent, failed, incomplete, or has no host row. */
-const hostGap = (r: RunFacts) => !hasCompleteHost(r);
+const hostGap = (h: HostRecord) =>
+  !(hostReadComplete(h) && hasRowOf(h, "host"));
 
 /** A subagent gap: a subagent reader note, or no subagent row while the host read did not succeed. */
-const subagentGap = (r: RunFacts) =>
-  Object.keys(r.hostUsage?.notes?.subagent ?? {}).length > 0 ||
-  (r.hostUsage?.rows.some((entry) => entry.role === "subagent") !== true &&
-    (!r.hostUsage || Boolean(r.hostUsage.unavailable)));
+const subagentGap = (h: HostRecord) =>
+  Object.keys(h?.notes?.subagent ?? {}).length > 0 ||
+  (!hasRowOf(h, "subagent") && (!h || Boolean(h.unavailable)));
 
-/** Roles whose usage of the run has a gap; each gap is one extra unmeasured unit of its role. */
-const gapRolesOf = (run: RunFacts) => [
-  ...(hostGap(run) ? ["host"] : []),
-  ...(subagentGap(run) ? ["subagent"] : []),
-];
+/** Roles whose usage of the run has a gap; each gap record is one extra unmeasured unit of its role. */
+const gapRolesOf = (run: RunFacts) =>
+  hostRecordsOf(run).flatMap((h) => [
+    ...(hostGap(h) ? ["host"] : []),
+    ...(subagentGap(h) ? ["subagent"] : []),
+  ]);
 
 /** Earliest span start to latest span end, never summed; a lower bound when a span is one or a run has none beside a span. */
 const captureSpanOf = (runs: readonly RunFacts[]): CountValue => {
@@ -817,9 +824,8 @@ export const costCoverage = (
     ...new Set(delegates.flatMap((i) => i.coverage ?? [])),
   ].toSorted();
 
-  const otherHostThreads = runs.some((run) =>
-    hostsOf(run).some((host) => host !== run.hostUsage?.platform)
-  );
+  const unreadHostSessions =
+    sum(runs.map((run) => run.unreadHostSessions)) ?? 0;
 
   const priced = costs.filter((c) => c.priced).length;
   const reasons = new Set<string>(total.reasons);
@@ -858,15 +864,14 @@ export const costCoverage = (
         gaps.add(`delegate coverage: ${reason}`);
       }
     } else {
-      const hasRow = (run: RunFacts) =>
-        run.hostUsage?.rows.some((entry) => entry.role === role) === true;
-
       // NOTE: A missing subagent row is a gap only when the host read failed; a successful read that found no subagent is not.
       if (
         runs.some((run) =>
-          role === "host"
-            ? hostReadFailed(run) || !hasRow(run)
-            : hostReadFailed(run) && !hasRow(run)
+          hostRecordsOf(run).some((h) =>
+            role === "host"
+              ? hostReadFailed(h) || !hasRowOf(h, role)
+              : hostReadFailed(h) && !hasRowOf(h, role)
+          )
         )
       ) {
         gaps.add(
@@ -876,13 +881,15 @@ export const costCoverage = (
         );
       }
 
-      if (role === "host" && otherHostThreads) {
-        gaps.add("other host threads unmeasured");
+      if (role === "host" && unreadHostSessions > 0) {
+        gaps.add(`host sessions unread ${unreadHostSessions}`);
       }
 
       for (const run of runs) {
-        for (const note of Object.keys(run.hostUsage?.notes?.[role] ?? {})) {
-          gaps.add(note);
+        for (const h of run.hostUsages ?? []) {
+          for (const note of Object.keys(h.notes?.[role] ?? {})) {
+            gaps.add(note);
+          }
         }
       }
     }
@@ -1026,6 +1033,8 @@ type ResponseEvidence = Omit<DelegateResponseFacts, "role"> & {
   // NOTE: run and id are set only on a labelled identity; an unlabelled row has neither.
   run?: number;
   id?: string;
+  // The `reasoningInOutput` that prices this entry: its host record's, or the run's first record's for a delegate entry.
+  reasoningInOutput?: boolean;
 };
 
 // NOTE: each label prefix numbers from 1 independently; MAX_RESPONSE_AGENTS still caps all aliases together.
@@ -1074,10 +1083,9 @@ const registerResponse = (
 
 // NOTE: Rule 12: a record that holds agentsDropped true, or no such field, may hide an identity, whether or not it stored responses.
 const recordsHidingAgentsOf = (run: RunFacts) => {
-  const host =
-    run.hostUsage !== undefined && run.hostUsage.agentsDropped !== false
-      ? 1
-      : 0;
+  const host = (run.hostUsages ?? []).filter(
+    (h) => h.agentsDropped !== false
+  ).length;
 
   return host + run.invocations.filter((i) => i.agentsDropped !== false).length;
 };
@@ -1101,7 +1109,7 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
   };
 
   const addHostGaps = (
-    run: RunFacts,
+    record: HostRecord,
     host: readonly { role: string }[],
     markUnknown: (
       role: ResponseEvidence["role"],
@@ -1110,16 +1118,15 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
   ) => {
     if (
       !host.some((entry) => entry.role === "host") ||
-      Object.keys(run.hostUsage?.notes?.host ?? {}).length
+      Object.keys(record?.notes?.host ?? {}).length
     ) {
       markUnknown("host");
     }
 
-    // NOTE: A run whose host read succeeded with no subagent usage has no subagent gap, so it gets no unknown row.
+    // NOTE: A record whose host read succeeded with no subagent usage has no subagent gap, so it gets no unknown row.
     if (
-      subagentGap(run) ||
-      (run.hostUsage?.rows.some((entry) => entry.role === "subagent") ===
-        true &&
+      subagentGap(record) ||
+      (hasRowOf(record, "subagent") &&
         !host.some((entry) => entry.role === "subagent"))
     ) {
       markUnknown("subagent");
@@ -1158,6 +1165,9 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
     const ordinals = new Map<string, number>();
     const identities = new Map<string, Set<string>>();
 
+    // A delegate has no host record; its entries price with the run's first record, as the single record did.
+    const delegateReasoning = hostReasoningInOutput(run.hostUsages?.[0]);
+
     const register = (entry: ResponseEvidence) => {
       if (hasText(entry.agent)) {
         identities.set(
@@ -1169,17 +1179,36 @@ const responseEvidence = (runs: readonly RunFacts[]) => {
       return registerResponse(entry, aliases, ordinals, runs.length, index);
     };
 
-    const host = run.hostUsage?.responses ?? [];
-    rows.push(...host.map(register));
+    // The responses of all the run's records pass one register loop, so every label stays unique.
+    for (const record of run.hostUsages ?? []) {
+      const reasoningInOutput = hostReasoningInOutput(record);
 
-    addHostGaps(run, host, unknown);
+      rows.push(
+        ...(record.responses ?? []).map((entry) =>
+          register({ ...entry, ...opt("reasoningInOutput", reasoningInOutput) })
+        )
+      );
+    }
+
+    for (const record of hostRecordsOf(run)) {
+      addHostGaps(record, record?.responses ?? [], unknown);
+    }
 
     const phaseNames = new Map(
       run.phases.map((phase) => [phase.key, phase.name])
     );
 
+    const registerDelegate = (entry: ResponseEvidence) =>
+      register({ ...entry, ...opt("reasoningInOutput", delegateReasoning) });
+
     for (const invocation of run.invocations) {
-      addInvocationResponses(invocation, phaseNames, register, unknown, rows);
+      addInvocationResponses(
+        invocation,
+        phaseNames,
+        registerDelegate,
+        unknown,
+        rows
+      );
     }
 
     if ((run.collection?.partial ?? 0) > 0) {
@@ -1366,9 +1395,9 @@ const agentRowsOf = (
     ...opt("cost", agentCostOf(entries, defined(runs[run - 1]), pricer)),
   }));
 
-/** The host rows' shared `reasoningInOutput`; undefined when they disagree or set none. */
-const hostReasoningInOutput = (run: RunFacts) => {
-  const values = new Set(run.hostUsage?.rows.map((r) => r.reasoningInOutput));
+/** The record's host rows' shared `reasoningInOutput`; undefined when they disagree or set none. */
+const hostReasoningInOutput = (record: HostRecord) => {
+  const values = new Set(record?.rows.map((r) => r.reasoningInOutput));
 
   return values.size === 1 ? [...values][0] : undefined;
 };
@@ -1399,13 +1428,7 @@ const agentCostOf = (
     }
 
     const unitCosts = models.map(([model, usage]) =>
-      priceUnitFor(
-        pricer,
-        model,
-        usage,
-        hostReasoningInOutput(run),
-        run.startedAt
-      )
+      priceUnitFor(pricer, model, usage, entry.reasoningInOutput, run.startedAt)
     );
 
     return unitCosts.every((cost) => cost.priced) ? [sumCost(unitCosts)] : [];
@@ -2196,7 +2219,7 @@ export const sectionsOf = (
 
   const platforms = new Set([
     ...tokenRows.map((r) => r.platform),
-    ...runs.flatMap((r) => (r.hostUsage ? [r.hostUsage.platform ?? DASH] : [])),
+    ...runs.flatMap((r) => (r.hostUsages ?? []).map((h) => h.platform ?? DASH)),
     ...allUnits.map((u) => u.platform),
   ]);
 
@@ -2206,9 +2229,7 @@ export const sectionsOf = (
     const selected = tokenRows.filter((r) => r.platform === platform);
 
     const hosts = runs.flatMap((r) =>
-      r.hostUsage && (r.hostUsage.platform ?? DASH) === platform
-        ? [r.hostUsage]
-        : []
+      (r.hostUsages ?? []).filter((h) => (h.platform ?? DASH) === platform)
     );
 
     const segments: string[] = [];
@@ -2657,9 +2678,11 @@ export const copilotRowsOf = (runs: readonly RunFacts[]) => {
   }[] = [];
 
   for (const run of runs) {
-    if (run.hostUsage?.platform === "copilot") {
-      for (const r of run.hostUsage.rows) {
-        values.push({ ...r, depth: r.maxDepth });
+    for (const record of run.hostUsages ?? []) {
+      if (record.platform === "copilot") {
+        for (const r of record.rows) {
+          values.push({ ...r, depth: r.maxDepth });
+        }
       }
     }
 
@@ -2744,7 +2767,10 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   );
 
   const roleGapUnits = (role: string) =>
-    runs.filter((run) => gapRolesOf(run).includes(role)).length;
+    runs.reduce(
+      (n, run) => n + gapRolesOf(run).filter((gap) => gap === role).length,
+      0
+    );
 
   const stageGapUnits = (stage: string) =>
     runs.reduce(
@@ -2763,15 +2789,21 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
   const hosts = [...new Set(runs.flatMap(hostsOf))];
   const efficiency = efficiencyOf(runs, pricer);
   const { recovery } = efficiency;
-  const anyHostGap = runs.some(hostGap);
-  const anySubagentGap = runs.some(subagentGap);
+  const anyHostGap = runs.some((run) => gapRolesOf(run).includes("host"));
+
+  const anySubagentGap = runs.some((run) =>
+    gapRolesOf(run).includes("subagent")
+  );
+
   const hostTurnsComplete = !anyHostGap && !anySubagentGap;
 
   const roleGap = (role: string) =>
     (role === "host" && anyHostGap) || (role === "subagent" && anySubagentGap);
 
+  const hostRecords = runs.flatMap(hostRecordsOf);
+
   const userTurnsTotal = countOf(
-    runs.map((r) => (hasCompleteUser(r) ? r.hostUsage?.userTurns : undefined))
+    hostRecords.map((h) => (hasCompleteUser(h) ? h?.userTurns : undefined))
   );
 
   const allHaveCollection = runs.every(
@@ -2798,7 +2830,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       : [workloadCalls.length > 0 ? sum(workloadCalls) : undefined]
   );
 
-  const maxSubagentDepthVals = runs.map((r) => r.hostUsage?.maxSubagentDepth);
+  const maxSubagentDepthVals = hostRecords.map((h) => h?.maxSubagentDepth);
 
   // A priced total of 0 makes the waste share a measured zero; no waste cost or no priced total leaves no share.
   const zeroWasteShare = Boolean(
@@ -2839,7 +2871,12 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       ...STAGE_ORDER.filter(
         (s) =>
           allTurnRows.some((r) => r.stage === s) ||
-          runs.some((run) => run.hostUsage?.userTurnsByStage?.[s] !== undefined)
+          runs.some(
+            (run) =>
+              run.hostUsages?.some(
+                (h) => h.userTurnsByStage?.[s] !== undefined
+              ) === true
+          )
       ),
       ...allTurnRows.flatMap((r) =>
         STAGE_NAMES.includes(r.stage) ? [] : [r.stage]
@@ -2862,10 +2899,9 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
       stage === DASH
         ? UNAVAILABLE_COUNT
         : countOf(
-            runs.map((r) =>
-              hasCompleteUser(r)
-                ? ((hostStage && r.hostUsage?.userTurnsByStage?.[hostStage]) ??
-                  0)
+            hostRecords.map((h) =>
+              hasCompleteUser(h)
+                ? ((hostStage && h?.userTurnsByStage?.[hostStage]) ?? 0)
                 : undefined
             )
           );
@@ -2899,7 +2935,7 @@ export const reportData = (input: readonly RunFacts[], pricer?: Pricer) => {
     userTurns: userTurnsTotal,
     ...usageCountsOf(allTurnRows, summaryGapUnits),
     toolkitCalls,
-    subagents: countOf(runs.map((r) => r.hostUsage?.subagentCount)),
+    subagents: countOf(hostRecords.map((h) => h?.subagentCount)),
     maxSubagentDepth: countOf([
       maxSubagentDepthVals.length &&
       maxSubagentDepthVals.every((v) => v !== undefined)

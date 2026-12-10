@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import { resolvePricing } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import type { Pricer } from "../../../../skills/dispatch/scripts/lib/pricing.ts";
 import { readHostUsage } from "../../../../skills/dispatch/scripts/lib/usage/index.ts";
-import type { HostResponseAggregate } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import type {
+  HostResponseAggregate,
+  HostUsageFacts,
+} from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
 import { TOOL_ACTIONS } from "../../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   normalizeUsage,
@@ -1399,41 +1402,43 @@ test("diagnostics report: never renders resume objective or absolute paths", () 
 test("host rows preserve totals and notes, scrub labels, and surface unavailability", () => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "plan",
-          role: "host",
-          model: "m",
-          effort: null,
-          input: 10,
-          output: 2,
-          cacheRead: 5,
-          cacheWrite: 2,
-          reasoning: 4,
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "m",
+            effort: null,
+            input: 10,
+            output: 2,
+            cacheRead: 5,
+            cacheWrite: 2,
+            reasoning: 4,
+          },
+          {
+            stage: "plan",
+            role: "subagent",
+            model: "m",
+            effort: null,
+            input: 20,
+            output: 3,
+          },
+        ],
+        notes: {
+          host: { "unparsed lines": 2 },
+          subagent: { "read budget reached": 1 },
         },
-        {
-          stage: "plan",
-          role: "subagent",
-          model: "m",
-          effort: null,
-          input: 20,
-          output: 3,
-        },
-      ],
-      notes: {
-        host: { "unparsed lines": 2 },
-        subagent: { "read budget reached": 1 },
       },
-    },
+    ],
     invocations: [
       invocation({ platform: "claude", usage: { input: 7, output: 1 } }),
     ],
   });
 
   Reflect.set(
-    defined(defined(run.hostUsage).rows[0]),
+    defined(defined(run.hostUsages?.[0]).rows[0]),
     "text",
     "secret transcript"
   );
@@ -1458,7 +1463,7 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
   );
   assert.ok(
     text.includes(
-      "other threads, full collection, and storage loss are unobservable."
+      "rows cover recorded host sessions in their windows; full collection and storage loss are unobservable."
     )
   );
   assert.ok(!text.includes("secret transcript"));
@@ -1478,10 +1483,10 @@ test("host rows preserve totals and notes, scrub labels, and surface unavailabil
     ],
     unavailable: "read-error:EACCES",
     notes: { subagent: { "unreadable files": 2 } },
-  } as NonNullable<RunFacts["hostUsage"]>;
+  } as HostUsageFacts;
 
   const sanitized = render([
-    facts({ hostUsage: invalidUsage, invocations: [] }),
+    facts({ hostUsages: [invalidUsage], invocations: [] }),
   ]);
 
   assert.ok(
@@ -1498,19 +1503,21 @@ test("Codex delegates keep their own platform under a Claude host and timing sco
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     timingScope: "tool-calls",
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "plan",
-          role: "host",
-          model: "claude-model",
-          effort: null,
-          input: 10,
-          output: 2,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "claude-model",
+            effort: null,
+            input: 10,
+            output: 2,
+          },
+        ],
+      },
+    ],
     invocations: [
       invocation({ platform: "claude", usage: { input: 3, output: 1 } }),
       invocation({ platform: "codex", usage: { input: 7, output: 4 } }),
@@ -1535,7 +1542,7 @@ test("Codex delegates keep their own platform under a Claude host and timing sco
 test("host platform edges render adapter coverage or explicit unavailability", () => {
   const missing = render([
     facts({
-      hostUsage: { platform: null, rows: [], unavailable: "no adapter" },
+      hostUsages: [{ platform: null, rows: [], unavailable: "no adapter" }],
       invocations: [],
     }),
   ]);
@@ -1578,7 +1585,7 @@ test("host platform edges render adapter coverage or explicit unavailability", (
     }
   );
 
-  const covered = render([facts({ hostUsage, invocations: [] })]);
+  const covered = render([facts({ hostUsages: [hostUsage], invocations: [] })]);
   assert.ok(covered.includes("| agy | 17 | 2 | — | 4 | — | host measured |"));
   assert.ok(
     covered.includes(
@@ -2088,9 +2095,14 @@ test("the render path keeps allowlisted host response facts and removes raw iden
   };
 
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
-  const run = sanitizeFacts({ ...facts(), hostUsage, invocations: [] });
+  const run = sanitizeFacts({
+    ...facts(),
+    hostUsages: [hostUsage],
+    invocations: [],
+  });
+
   const clean = sanitizeFacts(run);
-  assert.deepEqual(clean.hostUsage?.responses, [
+  assert.deepEqual(clean.hostUsages?.[0]?.responses, [
     response,
     {
       stage: "unattributed",
@@ -2100,8 +2112,8 @@ test("the render path keeps allowlisted host response facts and removes raw iden
     },
   ]);
   assert.deepEqual(
-    sanitizeFacts(clean).hostUsage?.responses,
-    clean.hostUsage?.responses
+    sanitizeFacts(clean).hostUsages?.[0]?.responses,
+    clean.hostUsages?.[0]?.responses
   );
   const report = render([run]);
   assert.match(report, /fixture-model/u);
@@ -2110,8 +2122,8 @@ test("the render path keeps allowlisted host response facts and removes raw iden
     /private-thread|secret transcript|unverified-withFields/u
   );
   assert.equal(
-    sanitizeFacts(facts({ hostUsage: { platform: "claude", rows: [] } }))
-      .hostUsage?.responses,
+    sanitizeFacts(facts({ hostUsages: [{ platform: "claude", rows: [] }] }))
+      .hostUsages?.[0]?.responses,
     undefined
   );
 });
@@ -2121,37 +2133,39 @@ test("response tables reconcile matched input while retaining partial and zero e
 
   const text = render([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [],
-        responses: [
-          {
-            stage: "plan",
-            role: "host",
-            agent: "host-1",
-            basis,
-            coverage: "partial",
-            observed: 2,
-            uncachedInput: 21,
-          },
-          {
-            stage: "plan",
-            role: "host",
-            basis,
-            coverage: "partial",
-            observed: 1,
-          },
-          {
-            stage: "plan review",
-            role: "host",
-            agent: "host-1",
-            basis,
-            coverage: "complete",
-            observed: 1,
-            uncachedInput: 80,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [],
+          responses: [
+            {
+              stage: "plan",
+              role: "host",
+              agent: "host-1",
+              basis,
+              coverage: "partial",
+              observed: 2,
+              uncachedInput: 21,
+            },
+            {
+              stage: "plan",
+              role: "host",
+              basis,
+              coverage: "partial",
+              observed: 1,
+            },
+            {
+              stage: "plan review",
+              role: "host",
+              agent: "host-1",
+              basis,
+              coverage: "complete",
+              observed: 1,
+              uncachedInput: 80,
+            },
+          ],
+        },
+      ],
       invocations: [
         invocation({
           responses: [
@@ -2390,95 +2404,97 @@ const multiRoundFixture = () => {
       },
       { key: "delegate", name: "delegate", outcome: "complete", wallMs: 400 },
     ],
-    hostUsage: {
-      platform: "claude",
-      userTurns: 6,
-      userTurnsByStage: {
-        plan: 2,
-        "plan review": 1,
-        implementation: 2,
-        "code review": 1,
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 6,
+        userTurnsByStage: {
+          plan: 2,
+          "plan review": 1,
+          implementation: 2,
+          "code review": 1,
+        },
+        subagentCount: 2,
+        maxSubagentDepth: 2,
+        rows: [
+          {
+            stage: "plan",
+            phase: "plan",
+            role: "host",
+            model: "claude-opus-5-5",
+            effort: "high",
+            input: 50_000,
+            cacheRead: 200_000,
+            output: 4000,
+            turns: 5,
+            toolCalls: 8,
+            toolTurns: 4,
+          },
+          {
+            stage: "implementation",
+            phase: "implementation",
+            role: "host",
+            model: "claude-opus-5-5",
+            effort: "high",
+            input: 80_000,
+            cacheRead: 400_000,
+            output: 10_000,
+            turns: 10,
+            toolCalls: 20,
+            toolTurns: 8,
+          },
+          {
+            stage: "implementation",
+            phase: "implementation",
+            role: "subagent",
+            model: "claude-haiku-5",
+            effort: null,
+            input: 40_000,
+            cacheRead: 100_000,
+            output: 3000,
+            turns: 8,
+            toolCalls: 12,
+            toolTurns: 6,
+            maxDepth: 2,
+          },
+        ],
+        responses: [
+          {
+            stage: "plan",
+            role: "host",
+            agent: "host-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 5,
+            uncachedInput: 50_000,
+            toolCalls: 8,
+            toolTurns: 4,
+          },
+          {
+            stage: "implementation",
+            role: "host",
+            agent: "host-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 10,
+            uncachedInput: 80_000,
+            toolCalls: 20,
+            toolTurns: 8,
+          },
+          {
+            stage: "implementation",
+            role: "subagent",
+            agent: "subagent-1",
+            basis: "claude-assistant-message",
+            coverage: "complete",
+            observed: 8,
+            uncachedInput: 40_000,
+            toolCalls: 12,
+            toolTurns: 6,
+          },
+        ],
       },
-      subagentCount: 2,
-      maxSubagentDepth: 2,
-      rows: [
-        {
-          stage: "plan",
-          phase: "plan",
-          role: "host",
-          model: "claude-opus-5-5",
-          effort: "high",
-          input: 50_000,
-          cacheRead: 200_000,
-          output: 4000,
-          turns: 5,
-          toolCalls: 8,
-          toolTurns: 4,
-        },
-        {
-          stage: "implementation",
-          phase: "implementation",
-          role: "host",
-          model: "claude-opus-5-5",
-          effort: "high",
-          input: 80_000,
-          cacheRead: 400_000,
-          output: 10_000,
-          turns: 10,
-          toolCalls: 20,
-          toolTurns: 8,
-        },
-        {
-          stage: "implementation",
-          phase: "implementation",
-          role: "subagent",
-          model: "claude-haiku-5",
-          effort: null,
-          input: 40_000,
-          cacheRead: 100_000,
-          output: 3000,
-          turns: 8,
-          toolCalls: 12,
-          toolTurns: 6,
-          maxDepth: 2,
-        },
-      ],
-      responses: [
-        {
-          stage: "plan",
-          role: "host",
-          agent: "host-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 5,
-          uncachedInput: 50_000,
-          toolCalls: 8,
-          toolTurns: 4,
-        },
-        {
-          stage: "implementation",
-          role: "host",
-          agent: "host-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 10,
-          uncachedInput: 80_000,
-          toolCalls: 20,
-          toolTurns: 8,
-        },
-        {
-          stage: "implementation",
-          role: "subagent",
-          agent: "subagent-1",
-          basis: "claude-assistant-message",
-          coverage: "complete",
-          observed: 8,
-          uncachedInput: 40_000,
-          toolCalls: 12,
-          toolTurns: 6,
-        },
-      ],
-    },
+    ],
     invocations: [
       invocation({
         phase: "plan-review",
@@ -2931,24 +2947,26 @@ test("legend: cache-read share is marked partial for a delegate role with an unm
 
   const subagentGap = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        userTurns: 1,
-        userTurnsByStage: { "code review": 1 },
-        notes: { subagent: { "unparsed lines": 1 } },
-        rows: [
-          {
-            stage: "code review",
-            role: "subagent",
-            model: "claude-opus-5-5",
-            effort: null,
-            input: 1000,
-            cacheRead: 500,
-            output: 100,
-            turns: 2,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          userTurns: 1,
+          userTurnsByStage: { "code review": 1 },
+          notes: { subagent: { "unparsed lines": 1 } },
+          rows: [
+            {
+              stage: "code review",
+              role: "subagent",
+              model: "claude-opus-5-5",
+              effort: null,
+              input: 1000,
+              cacheRead: 500,
+              output: 100,
+              turns: 2,
+            },
+          ],
+        },
+      ],
     }),
   ]).text;
 
@@ -2962,22 +2980,24 @@ test("legend: cache-read share is marked partial for a delegate role with an unm
 test("legend: cache-read share is a dash when no unit reports the counter and n/a for a zero token total", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        userTurns: 1,
-        userTurnsByStage: { "code review": 1 },
-        rows: [
-          {
-            stage: "code review",
-            role: "host",
-            model: "claude-opus-5-5",
-            effort: null,
-            input: 0,
-            output: 0,
-            turns: 1,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          userTurns: 1,
+          userTurnsByStage: { "code review": 1 },
+          rows: [
+            {
+              stage: "code review",
+              role: "host",
+              model: "claude-opus-5-5",
+              effort: null,
+              input: 0,
+              output: 0,
+              turns: 1,
+            },
+          ],
+        },
+      ],
       invocations: [
         invocation({
           usageSource: "session",
@@ -3543,7 +3563,7 @@ test("yield-heavy overflow folds Tier-2 first and then folds Responder yield las
 
 test("Context efficiency tables keep exact header-to-cell alignment with distinct Observed turns and Matched turns", () => {
   const fixture = multiRoundFixture();
-  defined(defined(fixture.hostUsage).responses).push({
+  defined(defined(fixture.hostUsages?.[0]).responses).push({
     stage: "plan",
     role: "host",
     basis: "claude-assistant-message",
@@ -3655,24 +3675,26 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
   const incompleteHost = renderDiagnostics(
     [
       facts({
-        hostUsage: {
-          platform: "claude",
-          userTurns: 2,
-          userTurnsByStage: { plan: 2 },
-          notes: { host: { "unparsed lines": 1 } },
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "claude-opus-5-5",
-              effort: null,
-              input: 100,
-              cacheRead: 50,
-              output: 10,
-              turns: 2,
-            },
-          ],
-        },
+        hostUsages: [
+          {
+            platform: "claude",
+            userTurns: 2,
+            userTurnsByStage: { plan: 2 },
+            notes: { host: { "unparsed lines": 1 } },
+            rows: [
+              {
+                stage: "plan",
+                role: "host",
+                model: "claude-opus-5-5",
+                effort: null,
+                input: 100,
+                cacheRead: 50,
+                output: 10,
+                turns: 2,
+              },
+            ],
+          },
+        ],
         invocations: [],
       }),
     ],
@@ -3695,42 +3717,46 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
 
   // Sparse userTurnsByStage on complete host -> zero-turn stage renders 0; multi-run sums 2 + 0 = 2
   const runA = facts({
-    hostUsage: {
-      platform: "claude",
-      userTurns: 2,
-      userTurnsByStage: { plan: 2 },
-      rows: [
-        {
-          stage: "plan",
-          role: "host",
-          model: "claude-opus-5-5",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 2,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 2,
+        userTurnsByStage: { plan: 2 },
+        rows: [
+          {
+            stage: "plan",
+            role: "host",
+            model: "claude-opus-5-5",
+            effort: null,
+            input: 100,
+            output: 10,
+            turns: 2,
+          },
+        ],
+      },
+    ],
     invocations: [],
   });
 
   const runB = facts({
-    hostUsage: {
-      platform: "claude",
-      userTurns: 1,
-      userTurnsByStage: { implementation: 1 },
-      rows: [
-        {
-          stage: "implementation",
-          role: "host",
-          model: "claude-opus-5-5",
-          effort: null,
-          input: 100,
-          output: 10,
-          turns: 1,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 1,
+        userTurnsByStage: { implementation: 1 },
+        rows: [
+          {
+            stage: "implementation",
+            role: "host",
+            model: "claude-opus-5-5",
+            effort: null,
+            input: 100,
+            output: 10,
+            turns: 1,
+          },
+        ],
+      },
+    ],
     invocations: [],
   });
 
@@ -3749,7 +3775,7 @@ test("Summary qualifies missing host turns without degrading Platform delegates 
   );
 });
 
-test("Cache hit marks missing host scope (partial) in Summary only and distinguishes zero-token from unmeasured units", () => {
+test("Cache hit marks missing host usage (partial) in Summary only and distinguishes zero-token from unmeasured units", () => {
   const pricer = testPricer();
 
   // Delegate cache counters with missing host -> Summary Cache hit (partial), Stage code review unqualified
@@ -3787,7 +3813,7 @@ test("Cache hit marks missing host scope (partial) in Summary only and distingui
   );
 
   // Measured zero-token unit does not mark Cache hit (partial); wholly unmeasured unit does
-  const completeHost: NonNullable<RunFacts["hostUsage"]> = {
+  const completeHost: HostUsageFacts = {
     platform: "claude",
     userTurns: 1,
     userTurnsByStage: { "code review": 1 },
@@ -3807,7 +3833,7 @@ test("Cache hit marks missing host scope (partial) in Summary only and distingui
   const withZeroToken = renderDiagnostics(
     [
       facts({
-        hostUsage: completeHost,
+        hostUsages: [completeHost],
         invocations: [
           invocation({
             usageSource: "session",
@@ -3841,7 +3867,7 @@ test("Cache hit marks missing host scope (partial) in Summary only and distingui
   const withUnmeasured = renderDiagnostics(
     [
       facts({
-        hostUsage: completeHost,
+        hostUsages: [completeHost],
         invocations: [
           invocation({
             usageSource: "session",
@@ -4078,35 +4104,37 @@ const stageSection = (text: string) =>
 test("count value: exact totals print the plain sum when every unit is measured", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 3,
-            toolCalls: 2,
-            toolTurns: 1,
-          },
-          {
-            stage: "plan",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 20,
-            output: 3,
-            turns: 4,
-            toolCalls: 1,
-            toolTurns: 1,
-          },
-        ],
-        userTurns: 5,
-        subagentCount: 1,
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 3,
+              toolCalls: 2,
+              toolTurns: 1,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 20,
+              output: 3,
+              turns: 4,
+              toolCalls: 1,
+              toolTurns: 1,
+            },
+          ],
+          userTurns: 5,
+          subagentCount: 1,
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4125,31 +4153,33 @@ test("count value: exact totals print the plain sum when every unit is measured"
 test("count value: a unit without the value gives a lower bound with its unmeasured count", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 3,
-            toolCalls: 2,
-            toolTurns: 1,
-          },
-          {
-            stage: "plan",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 20,
-            output: 3,
-          },
-        ],
-        userTurns: 5,
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 3,
+              toolCalls: 2,
+              toolTurns: 1,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 20,
+              output: 3,
+            },
+          ],
+          userTurns: 5,
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4163,30 +4193,32 @@ test("count value: a unit without the value gives a lower bound with its unmeasu
 test("count value: a host reader note counts the host role as one unmeasured unit", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 3,
-          },
-          {
-            stage: "plan",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 20,
-            output: 3,
-            turns: 4,
-          },
-        ],
-        notes: { host: { "unparsed lines": 2 } },
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 3,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 20,
+              output: 3,
+              turns: 4,
+            },
+          ],
+          notes: { host: { "unparsed lines": 2 } },
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4202,21 +4234,23 @@ test("count value: a host reader note counts the host role as one unmeasured uni
 test("count value: a failed host read adds two unmeasured units to each total and one to its rows", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 3,
-          },
-        ],
-        unavailable: "read-error:EACCES",
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 3,
+            },
+          ],
+          unavailable: "read-error:EACCES",
+        },
+      ],
       invocations: [
         invocation({ usage: { input: 1000, output: 40, turns: 4 } }),
       ],
@@ -4252,41 +4286,43 @@ test("count value: a total with no unit of the value prints a dash", () => {
 test("count value: a tool cell states each side and the unmeasured count of each lower bound", () => {
   const partialTools = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 1,
-            output: 1,
-            turns: 3,
-            toolCalls: 2,
-            toolTurns: 1,
-          },
-          {
-            stage: "plan",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 1,
-            output: 1,
-            turns: 4,
-            toolTurns: 1,
-          },
-          {
-            stage: "plan",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 1,
-            output: 1,
-            turns: 5,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 1,
+              output: 1,
+              turns: 3,
+              toolCalls: 2,
+              toolTurns: 1,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 1,
+              output: 1,
+              turns: 4,
+              toolTurns: 1,
+            },
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 1,
+              output: 1,
+              turns: 5,
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]).text;
@@ -4298,20 +4334,22 @@ test("count value: a tool cell states each side and the unmeasured count of each
 
   const callsOnly = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 1,
-            output: 1,
-            toolCalls: 12,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 1,
+              output: 1,
+              toolCalls: 12,
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]).text;
@@ -4325,20 +4363,22 @@ test("count value: a tool cell states each side and the unmeasured count of each
 test("count value: n/a marks a visible cell with no meaning and — keeps a cell with no value", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4366,20 +4406,22 @@ test("count value: n/a marks a visible cell with no meaning and — keeps a cell
 test("count value: none marks a Cost drivers notes cell without a note", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 1,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 1,
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4395,20 +4437,22 @@ test("count value: none marks a Cost drivers notes cell without a note", () => {
 test("count value: a collapsed notes cell without a note keeps a dash", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 1,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 1,
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4459,39 +4503,41 @@ test("count value: two runs without a host read share one unavailable response r
 test("count value: a response group with an unmeasured row prints lower bounds for observed turns and tool counts", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 3,
-          },
-        ],
-        responses: [
-          {
-            stage: "plan",
-            role: "host",
-            basis: "claude-assistant-message",
-            coverage: "complete",
-            agent: "host-1",
-            observed: 3,
-            uncachedInput: 10,
-            toolCalls: 2,
-            toolTurns: 1,
-          },
-          {
-            stage: "plan",
-            role: "host",
-            basis: "claude-assistant-message",
-            coverage: "unknown",
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 3,
+            },
+          ],
+          responses: [
+            {
+              stage: "plan",
+              role: "host",
+              basis: "claude-assistant-message",
+              coverage: "complete",
+              agent: "host-1",
+              observed: 3,
+              uncachedInput: 10,
+              toolCalls: 2,
+              toolTurns: 1,
+            },
+            {
+              stage: "plan",
+              role: "host",
+              basis: "claude-assistant-message",
+              coverage: "unknown",
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]);
@@ -4529,12 +4575,14 @@ test("count value: a host read without a subagent has no subagent gap row, and a
 
   const measured = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [hostRow],
-        responses: [hostResponse],
-        userTurns: 5,
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [hostRow],
+          responses: [hostResponse],
+          userTurns: 5,
+        },
+      ],
       invocations: [],
     }),
   ]).text;
@@ -4548,23 +4596,25 @@ test("count value: a host read without a subagent has no subagent gap row, and a
 
   const withSubagent = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          hostRow,
-          {
-            stage: "plan",
-            role: "subagent",
-            model: "m",
-            effort: null,
-            input: 20,
-            output: 3,
-            turns: 4,
-          },
-        ],
-        responses: [hostResponse],
-        userTurns: 5,
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            hostRow,
+            {
+              stage: "plan",
+              role: "subagent",
+              model: "m",
+              effort: null,
+              input: 20,
+              output: 3,
+              turns: 4,
+            },
+          ],
+          responses: [hostResponse],
+          userTurns: 5,
+        },
+      ],
       invocations: [],
     }),
   ]).text;
@@ -4575,20 +4625,22 @@ test("count value: a host read without a subagent has no subagent gap row, and a
 test("count value: limited joins the suffix beside a lower bound", () => {
   const { text } = renderDiagnostics([
     facts({
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          {
-            stage: "plan",
-            role: "host",
-            model: "m",
-            effort: null,
-            input: 10,
-            output: 2,
-            turns: 3,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            {
+              stage: "plan",
+              role: "host",
+              model: "m",
+              effort: null,
+              input: 10,
+              output: 2,
+              turns: 3,
+            },
+          ],
+        },
+      ],
       invocations: [
         invocation({
           usageSource: "session",
@@ -4765,7 +4817,7 @@ test("capture span: sanitizeFacts drops a span that ends before it starts and ke
 
 // SECTION: Coverage gap fixtures
 
-const measuredHostUsage = (): NonNullable<RunFacts["hostUsage"]> => ({
+const measuredHostUsage = (): HostUsageFacts => ({
   platform: "claude",
   rows: [
     {
@@ -4799,7 +4851,7 @@ const measuredDelegate = (overrides: Partial<InvocationFacts> = {}) =>
 
 const measuredRun = (overrides: Partial<RunFacts> = {}) =>
   facts({
-    hostUsage: measuredHostUsage(),
+    hostUsages: [measuredHostUsage()],
     invocations: [measuredDelegate()],
     ...overrides,
   });
@@ -4825,7 +4877,7 @@ test("coverage gap: a successful host read with no subagent row shows no warning
   const hostRow = defined(measuredHostUsage().rows[0]);
 
   const subject = measuredRun({
-    hostUsage: { ...measuredHostUsage(), rows: [hostRow] },
+    hostUsages: [{ ...measuredHostUsage(), rows: [hostRow] }],
   });
 
   assert.deepEqual(coverageWarnings(subject), []);
@@ -4833,10 +4885,12 @@ test("coverage gap: a successful host read with no subagent row shows no warning
 
 test("coverage gap: a subagent reader note is the only reason and sets partial", () => {
   const subject = measuredRun({
-    hostUsage: {
-      ...measuredHostUsage(),
-      notes: { subagent: { "read budget reached": 1 } },
-    },
+    hostUsages: [
+      {
+        ...measuredHostUsage(),
+        notes: { subagent: { "read budget reached": 1 } },
+      },
+    ],
   });
 
   assert.deepEqual(coverageWarnings(subject), [
@@ -4844,9 +4898,210 @@ test("coverage gap: a subagent reader note is the only reason and sets partial",
   ]);
 });
 
+// SECTION: Host usage records of several host sessions
+
+const opencodeUsage = (): HostUsageFacts => ({
+  platform: "opencode",
+  rows: [
+    {
+      stage: "implementation",
+      role: "host",
+      model: "claude-haiku-5",
+      effort: null,
+      input: 400,
+      output: 50,
+      reasoningInOutput: false,
+    },
+  ],
+  userTurns: 1,
+  subagentCount: 0,
+  maxSubagentDepth: 0,
+});
+
+const twoHostRun = (overrides: Partial<RunFacts> = {}) =>
+  measuredRun({
+    hosts: ["claude", "opencode"],
+    hostUsages: [measuredHostUsage(), opencodeUsage()],
+    ...overrides,
+  });
+
+test("host usage records aggregate like runs: two platforms keep their own host segments in the platform table, Cost drivers and Summary", () => {
+  const { text, model } = renderDiagnostics([twoHostRun()], testPricer());
+
+  assert.match(text, /\| claude \|[^\n]*host measured/u);
+  assert.match(text, /\| opencode \|[^\n]*host measured/u);
+  assert.match(text, /- Host: claude, opencode/u);
+
+  const { summary } = whole(model);
+
+  assert.deepEqual(summary.userTurns, { state: "exact", value: 3 });
+  assert.deepEqual(summary.subagents, { state: "exact", value: 1 });
+  assert.deepEqual(summary.maxSubagentDepth, { state: "exact", value: 1 });
+
+  const drivers = defined(
+    defined(text.split("## Cost drivers")[1]).split("## Findings")[0]
+  );
+
+  assert.match(drivers, /claude/u);
+  assert.match(drivers, /opencode/u);
+});
+
+const lowCacheUsage = (platform: string): HostUsageFacts => ({
+  platform,
+  rows: [
+    {
+      stage: "implementation",
+      role: "host",
+      model: "m",
+      effort: null,
+      input: 200_000,
+      cacheRead: 0,
+      output: 10,
+      turns: 1,
+    },
+  ],
+});
+
+test("host usage records aggregate like runs: an H10 finding names the platform of the record it comes from", () => {
+  const { text } = renderDiagnostics(
+    [
+      facts({
+        hostUsages: [lowCacheUsage("claude"), lowCacheUsage("opencode")],
+      }),
+    ],
+    testPricer()
+  );
+
+  assert.match(text, /claude host: cache-read share/u);
+  assert.match(text, /opencode host: cache-read share/u);
+});
+
+test("host usage records aggregate like runs: each agent prices with its own record's reasoningInOutput", () => {
+  const reasoned = { input: 1000, output: 100, reasoning: 100 };
+
+  const record = (
+    platform: string,
+    agent: string,
+    reasoningInOutput: boolean
+  ): HostUsageFacts => ({
+    platform,
+    rows: [
+      {
+        stage: "implementation",
+        role: "host",
+        model: "claude-haiku-5",
+        effort: null,
+        input: 1,
+        output: 1,
+        reasoningInOutput,
+      },
+    ],
+    agentsDropped: false,
+    responses: [hostAgent({ agent, models: { "claude-haiku-5": reasoned } })],
+  });
+
+  const subject = facts({
+    hostUsages: [
+      record("claude", "subagent-1", true),
+      record("opencode", "subagent-2", false),
+    ],
+  });
+
+  const costOf = (id: string) => {
+    const { cost } = agentRowOf(id, subject, testPricer());
+
+    return defined(cost);
+  };
+
+  // Rates are per million tokens: 1000 input at 0.25 and 100 output at 1.25; the separate reasoning adds 100 at 1.25.
+  const inOutput = costOf("subagent-1");
+  const apart = costOf("subagent-2");
+
+  assert.ok("low" in inOutput && "low" in apart);
+  assert.ok(Math.abs(inOutput.low - 375e-6) < 1e-9);
+  assert.ok(Math.abs(apart.low - 500e-6) < 1e-9);
+});
+
+test("host usage records aggregate like runs: a record lacking user turns, subagent count and depth makes the totals lower bounds", () => {
+  const partial: HostUsageFacts = {
+    platform: "opencode",
+    rows: opencodeUsage().rows,
+  };
+
+  const { model } = renderDiagnostics(
+    [twoHostRun({ hostUsages: [measuredHostUsage(), partial] })],
+    testPricer()
+  );
+
+  const { summary } = whole(model);
+
+  assert.deepEqual(summary.userTurns, {
+    state: "lowerBound",
+    value: 2,
+    unmeasured: 1,
+  });
+  assert.deepEqual(summary.subagents, {
+    state: "lowerBound",
+    value: 1,
+    unmeasured: 1,
+  });
+  assert.deepEqual(summary.maxSubagentDepth, { state: "unavailable" });
+});
+
+test("host usage records aggregate like runs: an unread record and the unread count give the coverage reason beside the unavailable gap", () => {
+  const subject = twoHostRun({
+    hostUsages: [
+      measuredHostUsage(),
+      { platform: "opencode", rows: [], unavailable: "host id not captured" },
+    ],
+    unreadHostSessions: 1,
+  });
+
+  const [warning] = coverageWarnings(subject);
+
+  assert.match(defined(warning), /host sessions unread 1/u);
+  assert.match(defined(warning), /host usage unavailable/u);
+  assert.deepEqual(coverageWarnings(twoHostRun()), []);
+});
+
+test("host usage records aggregate like runs: sanitizeFacts keeps every record and the unread count, and drops the read's alias chain and round rows", () => {
+  const clean = sanitizeFacts(
+    // SAFETY: the extra keys model a raw read result that a caller stored by mistake.
+    facts({
+      hostUsages: [
+        {
+          ...measuredHostUsage(),
+          aliasNext: { host: 1, subagent: 1 },
+          roundRows: [],
+        } as HostUsageFacts,
+        opencodeUsage(),
+      ],
+      unreadHostSessions: 2.5,
+    })
+  );
+
+  assert.deepEqual(
+    clean.hostUsages?.map((record) => record.platform),
+    ["claude", "opencode"]
+  );
+  assert.equal(
+    clean.hostUsages?.some((record) => "aliasNext" in record),
+    false
+  );
+  assert.equal(
+    clean.hostUsages?.some((record) => "roundRows" in record),
+    false
+  );
+  assert.equal(clean.unreadHostSessions, undefined);
+  assert.equal(
+    sanitizeFacts(facts({ unreadHostSessions: 2 })).unreadHostSessions,
+    2
+  );
+});
+
 test("coverage gap: a failed host read reports both role reasons", () => {
   const subject = measuredRun({
-    hostUsage: { platform: "claude", rows: [], unavailable: "no adapter" },
+    hostUsages: [{ platform: "claude", rows: [], unavailable: "no adapter" }],
   });
 
   assert.deepEqual(coverageWarnings(subject), [
@@ -4858,13 +5113,15 @@ test("coverage gap: a host model without a rate reports partial with the pricing
   const [hostRow, subagentRow] = measuredHostUsage().rows;
 
   const subject = measuredRun({
-    hostUsage: {
-      ...measuredHostUsage(),
-      rows: [
-        { ...defined(hostRow), model: "unrated-model" },
-        defined(subagentRow),
-      ],
-    },
+    hostUsages: [
+      {
+        ...measuredHostUsage(),
+        rows: [
+          { ...defined(hostRow), model: "unrated-model" },
+          defined(subagentRow),
+        ],
+      },
+    ],
   });
 
   assert.deepEqual(coverageWarnings(subject), [
@@ -4882,12 +5139,10 @@ test("coverage gap: a session-measured delegate with an incomplete transcript re
   ]);
 });
 
-test("coverage gap: a second host name reports partial with other host threads unmeasured", () => {
+test("coverage gap: a second host name alone adds no coverage reason", () => {
   const subject = measuredRun({ hosts: ["claude", "codex"] });
 
-  assert.deepEqual(coverageWarnings(subject), [
-    "- Coverage warning: partial (other host threads unmeasured)",
-  ]);
+  assert.deepEqual(coverageWarnings(subject), []);
 });
 
 // SECTION: Agent identity, role column and list caps
@@ -4980,14 +5235,16 @@ test("dispatch role column: each launch role prints on its agent row, and a reco
   const { text } = renderDiagnostics(
     [
       facts({
-        hostUsage: hostUsageWith(
-          roles.map((dispatchRole, index) =>
-            hostAgent({
-              agent: `subagent-${index + 1}`,
-              ...(dispatchRole !== undefined && { dispatchRole }),
-            })
-          )
-        ),
+        hostUsages: [
+          hostUsageWith(
+            roles.map((dispatchRole, index) =>
+              hostAgent({
+                agent: `subagent-${index + 1}`,
+                ...(dispatchRole !== undefined && { dispatchRole }),
+              })
+            )
+          ),
+        ],
       }),
     ],
     testPricer()
@@ -5058,7 +5315,7 @@ test("no-label count: native and delegate identities above the label cap count t
     [
       facts({
         phases: agentPhases,
-        hostUsage: hostIdentities(32, { agentsDropped: false }),
+        hostUsages: [hostIdentities(32, { agentsDropped: false })],
         invocations: [
           invocation({
             phase: "build",
@@ -5091,7 +5348,7 @@ test("no-label count: a host read that dropped agents makes the count a lower bo
     [
       facts({
         phases: agentPhases,
-        hostUsage: hostIdentities(32, { agentsDropped: true }),
+        hostUsages: [hostIdentities(32, { agentsDropped: true })],
         invocations: [
           invocation({
             phase: "build",
@@ -5116,7 +5373,7 @@ test("no-label count: a capture with no agentsDropped field is a lower bound wit
     [
       facts({
         phases: agentPhases,
-        hostUsage: hostIdentities(32, { agentsDropped: false }),
+        hostUsages: [hostIdentities(32, { agentsDropped: false })],
         invocations: [
           invocation({
             phase: "build",
@@ -5153,12 +5410,14 @@ const labelledAgent = (id: string, subject: RunFacts) =>
 
 test("agent cost: a labelled agent with complete priced counters has a priced cost", () => {
   const subject = facts({
-    hostUsage: hostUsageWith([
-      hostAgent({
-        agent: "subagent-1",
-        models: { "claude-haiku-5": priceableCounters },
-      }),
-    ]),
+    hostUsages: [
+      hostUsageWith([
+        hostAgent({
+          agent: "subagent-1",
+          models: { "claude-haiku-5": priceableCounters },
+        }),
+      ]),
+    ],
   });
 
   const row = labelledAgent("subagent-1", subject);
@@ -5171,19 +5430,23 @@ test("agent cost: a labelled agent with complete priced counters has a priced co
 test("agent cost: a record with no counters, partial coverage, an unpriced model or no pricer makes the cost unavailable", () => {
   const withModels = (overrides: JsonObject) =>
     facts({
-      hostUsage: hostUsageWith([
-        hostAgent({
-          agent: "subagent-1",
-          models: { "claude-haiku-5": priceableCounters },
-          ...overrides,
-        }),
-      ]),
+      hostUsages: [
+        hostUsageWith([
+          hostAgent({
+            agent: "subagent-1",
+            models: { "claude-haiku-5": priceableCounters },
+            ...overrides,
+          }),
+        ]),
+      ],
     });
 
   assert.equal(
     labelledAgent(
       "subagent-1",
-      facts({ hostUsage: hostUsageWith([hostAgent({ agent: "subagent-1" })]) })
+      facts({
+        hostUsages: [hostUsageWith([hostAgent({ agent: "subagent-1" })])],
+      })
     ).cost,
     undefined
   );
@@ -5222,13 +5485,15 @@ test("agent cost: a delegate subagent has no counters and its cost is unavailabl
 
 test("agent cost: review-stage records are left out of the sum", () => {
   const subject = facts({
-    hostUsage: hostUsageWith([
-      hostAgent({
-        agent: "subagent-1",
-        models: { "claude-haiku-5": priceableCounters },
-      }),
-      hostAgent({ agent: "subagent-1", stage: "code review" }),
-    ]),
+    hostUsages: [
+      hostUsageWith([
+        hostAgent({
+          agent: "subagent-1",
+          models: { "claude-haiku-5": priceableCounters },
+        }),
+        hostAgent({ agent: "subagent-1", stage: "code review" }),
+      ]),
+    ],
   });
 
   assert.notEqual(labelledAgent("subagent-1", subject).cost, undefined);
@@ -5393,14 +5658,16 @@ const boundRun = (index: number) =>
         proposedFix: "<a".repeat(256),
       })
     ),
-    hostUsage: hostUsageWith(
-      Array.from({ length: 32 }, (_, n) =>
-        hostAgent({
-          agent: `subagent-${n + 1}`,
-          models: { "claude-haiku-5": priceableCounters },
-        })
-      )
-    ),
+    hostUsages: [
+      hostUsageWith(
+        Array.from({ length: 32 }, (_, n) =>
+          hostAgent({
+            agent: `subagent-${n + 1}`,
+            models: { "claude-haiku-5": priceableCounters },
+          })
+        )
+      ),
+    ],
     invocations: [
       invocation({
         phase: "build",
@@ -5462,28 +5729,30 @@ const failedInvocation = () => bare({ outcome: "timeout" }) as InvocationFacts;
 // An agent at 60 non-review turns and a stage at 130, both past the former turn-count thresholds.
 const overThresholdFacts = () =>
   facts({
-    hostUsage: hostUsageWith(
-      [
-        hostAgent({
-          agent: "subagent-1",
-          observed: 60,
-          dispatchRole: "explorer",
-        }),
-      ],
-      {
-        rows: [
-          {
-            stage: "implementation",
-            role: "host",
-            model: "claude-haiku-5",
-            effort: null,
-            input: 1_000_000,
-            output: 1_000_000,
-            turns: 130,
-          },
+    hostUsages: [
+      hostUsageWith(
+        [
+          hostAgent({
+            agent: "subagent-1",
+            observed: 60,
+            dispatchRole: "explorer",
+          }),
         ],
-      }
-    ),
+        {
+          rows: [
+            {
+              stage: "implementation",
+              role: "host",
+              model: "claude-haiku-5",
+              effort: null,
+              input: 1_000_000,
+              output: 1_000_000,
+              turns: 130,
+            },
+          ],
+        }
+      ),
+    ],
   });
 
 test("turn counts produce no finding while the tables and JSON rows keep turns and cost", () => {
@@ -5593,21 +5862,23 @@ test("finding sources: a heuristic with no agent, review or attempt prints none"
   const { text } = renderDiagnostics(
     [
       facts({
-        hostUsage: {
-          platform: "claude",
-          rows: [
-            {
-              stage: "implementation",
-              role: "host",
-              model: "m",
-              effort: null,
-              input: 200_000,
-              cacheRead: 0,
-              output: 10,
-              turns: 1,
-            },
-          ],
-        },
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [
+              {
+                stage: "implementation",
+                role: "host",
+                model: "m",
+                effort: null,
+                input: 200_000,
+                cacheRead: 0,
+                output: 10,
+                turns: 1,
+              },
+            ],
+          },
+        ],
       }),
     ],
     testPricer()
@@ -6165,41 +6436,43 @@ const stateFixture = () =>
   facts({
     host: "claude",
     hosts: ["claude"],
-    hostUsage: {
-      platform: "claude",
-      userTurns: 2,
-      userTurnsByStage: { "code review": 2 },
-      subagentCount: 1,
-      maxSubagentDepth: 0,
-      rows: [
-        {
-          stage: "code review",
-          phase: "review",
-          role: "host",
-          model: "claude-opus-5-5",
-          effort: "high",
-          input: 50_000,
-          cacheRead: 100_000,
-          output: 4000,
-          turns: 3,
-          toolCalls: 4,
-          toolTurns: 2,
-        },
-        {
-          stage: "code review",
-          phase: "review",
-          role: "subagent",
-          model: "unpriced-model",
-          effort: null,
-          input: 4000,
-          output: 300,
-          turns: 2,
-          toolCalls: 1,
-          toolTurns: 1,
-        },
-      ],
-      responses: [],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        userTurns: 2,
+        userTurnsByStage: { "code review": 2 },
+        subagentCount: 1,
+        maxSubagentDepth: 0,
+        rows: [
+          {
+            stage: "code review",
+            phase: "review",
+            role: "host",
+            model: "claude-opus-5-5",
+            effort: "high",
+            input: 50_000,
+            cacheRead: 100_000,
+            output: 4000,
+            turns: 3,
+            toolCalls: 4,
+            toolTurns: 2,
+          },
+          {
+            stage: "code review",
+            phase: "review",
+            role: "subagent",
+            model: "unpriced-model",
+            effort: null,
+            input: 4000,
+            output: 300,
+            turns: 2,
+            toolCalls: 1,
+            toolTurns: 1,
+          },
+        ],
+        responses: [],
+      },
+    ],
     invocations: [
       invocation({
         phase: "review",
@@ -6513,10 +6786,12 @@ test("diagnostics json: invocation rows equal the appendix rows the text prints"
 const agentFixture = () =>
   facts({
     ...multiRoundFixture(),
-    hostUsage: hostUsageWith([
-      hostAgent({ agent: "subagent-1" }),
-      hostAgent({ agent: "subagent-2", stage: "plan review", observed: 5 }),
-    ]),
+    hostUsages: [
+      hostUsageWith([
+        hostAgent({ agent: "subagent-1" }),
+        hostAgent({ agent: "subagent-2", stage: "plan review", observed: 5 }),
+      ]),
+    ],
   });
 
 test("diagnostics json: cost-driver and agent-table numbers equal their cells on a full and a compacted report", () => {

@@ -21,9 +21,14 @@ import {
 import type {
   HostUsageAdapter,
   HostUsageQuery,
+  UsageRow,
 } from "../../../../skills/dispatch/scripts/lib/usage/rows.ts";
+import { sanitizeFacts } from "../../../../skills/dispatch/scripts/toolkit/domain/diagnostics-gates.ts";
 import { defined } from "../../../helpers/guards.ts";
 import { usageFs, query, lines } from "../../../helpers/usage-fs.ts";
+
+// A query's own session id would name the session and bypass the env lookups under test.
+const { sessionId: _queryId, ...unnamedQuery } = query;
 
 const env = (name: string) =>
   // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
@@ -62,7 +67,7 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
     ),
   });
 
-  const result = readHostUsage("copilot", { ...query, env }, fs);
+  const result = readHostUsage("copilot", { ...unnamedQuery, env }, fs);
   assert.equal(
     result.rows.reduce((sum, r) => sum + r.input, 0),
     350
@@ -88,7 +93,7 @@ test("Copilot host folding preserves bounded actors and unknown effort", () => {
 });
 
 const input = {
-  ...query,
+  ...unnamedQuery,
   // eslint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps the host query env contract.
   env: (_: string): string | undefined => undefined,
 };
@@ -1184,4 +1189,297 @@ test("model counters: each subagent response record carries summed counters for 
     ),
     { "m1#": [2, 4, 6], "m2#": [5, 2, 3] }
   );
+});
+
+// SECTION: named host sessions
+
+const namedRow = (
+  role: UsageRow["role"],
+  actor: string,
+  atMs: number,
+  inputTokens = 10
+): UsageRow & { stage: "plan" } => ({
+  stage: "plan",
+  role,
+  model: "m",
+  effort: null,
+  input: inputTokens,
+  output: 1,
+  atMs,
+  depth: role === "host" ? 0 : 1,
+  reasoningInOutput: true,
+  turns: 1,
+  responseActor: actor,
+});
+
+/** An adapter that returns fixed rows and records the session id and call count it was asked for. */
+const namedAdapter = (rows: UsageRow[]) => {
+  const seen: string[] = [];
+
+  return {
+    seen,
+    adapters: {
+      claude: {
+        sessionEnv: ["HOST"],
+        read: (q: HostUsageQuery) => {
+          seen.push(q.sessionId);
+
+          return {
+            rows: rows.map((row) => ({ ...row, stage: "plan" as const })),
+            response: { basis: "claude-assistant-message" as const },
+          };
+        },
+      },
+    },
+  };
+};
+
+test("readHostUsage reads a named host session instead of the env one", () => {
+  const { seen, adapters } = namedAdapter([namedRow("host", "h", 2500)]);
+
+  const named = readHostUsage(
+    "claude",
+    { ...input, env: () => "env-host", sessionId: "named-host" },
+    usageFs({}),
+    adapters
+  );
+
+  assert.deepEqual(seen, ["named-host"]);
+  assert.equal(named.unavailable, undefined);
+
+  readHostUsage(
+    "claude",
+    { ...input, env: () => "env-host" },
+    usageFs({}),
+    adapters
+  );
+
+  assert.deepEqual(seen, ["named-host", "env-host"]);
+
+  assert.equal(
+    readHostUsage(
+      "claude",
+      { ...input, env: () => "env-host", sessionId: "../host" },
+      usageFs({}),
+      adapters
+    ).unavailable,
+    "invalid host id"
+  );
+
+  assert.equal(
+    readHostUsage(
+      "claude",
+      { ...input, env: () => "env-host", sessionId: "" },
+      usageFs({}),
+      adapters
+    ).unavailable,
+    "no host id"
+  );
+
+  assert.equal(seen.length, 2);
+});
+
+test("readHostUsage reads a named host session with response labels numbered after the alias start", () => {
+  const { adapters } = namedAdapter([
+    namedRow("host", "h", 2500),
+    namedRow("subagent", "s0", 2600),
+    namedRow("subagent", "s1", 2700),
+  ]);
+
+  const start = { host: 1, subagent: 2 };
+
+  const result = readHostUsage(
+    "claude",
+    { ...input, env: () => "env", aliasStart: start },
+    usageFs({}),
+    adapters
+  );
+
+  assert.deepEqual(result.aliasNext, { host: 2, subagent: 4 });
+
+  assert.deepEqual(result.responses?.map((r) => r.agent).toSorted(), [
+    "host-2",
+    "subagent-3",
+    "subagent-4",
+  ]);
+
+  const fresh = readHostUsage(
+    "claude",
+    { ...input, env: () => "env" },
+    usageFs({}),
+    adapters
+  );
+
+  assert.deepEqual(fresh.aliasNext, { host: 1, subagent: 2 });
+  assert.deepEqual(start, { host: 1, subagent: 2 });
+});
+
+test("readHostUsage reads a named host session and returns aliasStart when no label is emitted", () => {
+  const start = { host: 3, subagent: 4 };
+  const { adapters } = namedAdapter([namedRow("host", "h", 2500)]);
+  const base = { ...input, env: () => "env", aliasStart: start };
+
+  const throwing = {
+    claude: {
+      sessionEnv: ["HOST"],
+      read: (): never => {
+        throw new Error("boom");
+      },
+    },
+  };
+
+  const results = [
+    readHostUsage(null, base, usageFs({})),
+    readHostUsage("claude", { ...base, env: () => "" }, usageFs({}), adapters),
+    readHostUsage(
+      "claude",
+      { ...base, env: () => "../x" },
+      usageFs({}),
+      adapters
+    ),
+    readHostUsage(
+      "claude",
+      { ...base, startMs: Number.NaN },
+      usageFs({}),
+      adapters
+    ),
+    readHostUsage("claude", base, usageFs({}), throwing),
+  ];
+
+  for (const result of results) {
+    assert.deepEqual(result.aliasNext, start);
+    assert.notEqual(result.unavailable, undefined);
+  }
+
+  const noResponse = readHostUsage("claude", base, usageFs({}), {
+    claude: {
+      sessionEnv: ["HOST"],
+      read: () => ({
+        rows: [{ ...namedRow("host", "h", 2500), stage: "plan" }],
+      }),
+    },
+  });
+
+  assert.deepEqual(noResponse.aliasNext, start);
+});
+
+test("readHostUsage reads a named host session and stops labelling at the combined alias cap", () => {
+  const { adapters } = namedAdapter(
+    Array.from({ length: 5 }, (_, i) => namedRow("subagent", `s${i}`, 2600 + i))
+  );
+
+  const result = readHostUsage(
+    "claude",
+    {
+      ...input,
+      env: () => "env",
+      aliasStart: { host: 10, subagent: 20 },
+    },
+    usageFs({}),
+    adapters
+  );
+
+  const labels = result.responses?.flatMap((r) => r.agent ?? []) ?? [];
+
+  assert.equal(labels.length, 2);
+  assert.equal(result.agentsDropped, true);
+  assert.deepEqual(result.aliasNext, { host: 10, subagent: 22 });
+  assert.equal(result.subagentCount, 5);
+});
+
+test("readHostUsage reads a named host session once and folds host rows by round phase", () => {
+  const rows = [
+    namedRow("host", "h", 1000, 10),
+    namedRow("host", "h", 1500, 20),
+    namedRow("host", "h", 3000, 40),
+    namedRow("subagent", "s", 1200, 99),
+  ];
+
+  const { seen, adapters } = namedAdapter(rows);
+
+  const result = readHostUsage(
+    "claude",
+    {
+      ...input,
+      env: () => "env",
+      roundPhases: [
+        { phase: "round-a", atMs: 0 },
+        { phase: "round-b", atMs: 2000 },
+      ],
+    },
+    usageFs({}),
+    adapters
+  );
+
+  assert.equal(seen.length, 1);
+
+  assert.deepEqual(
+    result.roundRows?.map((row) => [row.phase, row.role, row.input, row.turns]),
+    [
+      ["round-a", "host", 30, 2],
+      ["round-b", "host", 40, 1],
+    ]
+  );
+
+  const plain = readHostUsage(
+    "claude",
+    { ...input, env: () => "env" },
+    usageFs({}),
+    adapters
+  );
+
+  assert.equal(plain.roundRows, undefined);
+});
+
+test("readHostUsage reports a missing named session as unavailable without throwing", () => {
+  const start = { host: 5, subagent: 6 };
+
+  for (const platform of ["claude", "codex"] as const) {
+    const result = readHostUsage(
+      platform,
+      {
+        ...input,
+        env: () => "other",
+        sessionId: "gone",
+        aliasStart: start,
+      },
+      usageFs({})
+    );
+
+    assert.equal(result.unavailable, "host id file missing");
+    assert.deepEqual(result.rows, []);
+    assert.deepEqual(result.aliasNext, start);
+  }
+
+  const failing = readHostUsage(
+    "claude",
+    { ...input, env: () => "other", sessionId: "gone" },
+    usageFs({}),
+    {
+      claude: {
+        sessionEnv: ["HOST"],
+        read: () => {
+          throw Object.assign(new Error("missing"), { code: "ENOENT" });
+        },
+      },
+    }
+  );
+
+  assert.equal(failing.unavailable, "read-error:ENOENT");
+  assert.deepEqual(failing.rows, []);
+});
+
+test("readHostUsage reports a missing named session with a reason the stored-fact gate keeps", () => {
+  const facts = sanitizeFacts({
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [],
+        unavailable: "host id not captured",
+        agentsDropped: false,
+      },
+    ],
+  });
+
+  assert.equal(facts.hostUsages?.[0]?.unavailable, "host id not captured");
 });

@@ -2599,43 +2599,45 @@ test("per-model rows render delegate, host, subagent and edge keys with summed c
     const text = render([
       facts({
         invocations: [],
-        hostUsage: {
-          platform: "opencode",
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "opencode-go/deepseek-v4.1-flash",
-              effort: "high",
-              input: 10,
-              output: 1,
-            },
-            {
-              stage: "plan",
-              role: "host",
-              model: "opencode-go/deepseek-v4.1-flash",
-              effort: "max",
-              input: 20,
-              output: 2,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "opencode-go/muse-spark-1.3-contributor",
-              effort: "high",
-              input: 30,
-              output: 3,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "opencode-go/muse-spark-1.3-contributor",
-              effort: "low",
-              input: 40,
-              output: 4,
-            },
-          ],
-        },
+        hostUsages: [
+          {
+            platform: "opencode",
+            rows: [
+              {
+                stage: "plan",
+                role: "host",
+                model: "opencode-go/deepseek-v4.1-flash",
+                effort: "high",
+                input: 10,
+                output: 1,
+              },
+              {
+                stage: "plan",
+                role: "host",
+                model: "opencode-go/deepseek-v4.1-flash",
+                effort: "max",
+                input: 20,
+                output: 2,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "opencode-go/muse-spark-1.3-contributor",
+                effort: "high",
+                input: 30,
+                output: 3,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "opencode-go/muse-spark-1.3-contributor",
+                effort: "low",
+                input: 40,
+                output: 4,
+              },
+            ],
+          },
+        ],
       }),
     ]);
 

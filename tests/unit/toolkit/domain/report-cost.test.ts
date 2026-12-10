@@ -413,15 +413,17 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
         { key: "p1", name: "plan", outcome: "complete" },
         { key: "p2", name: "implementation", outcome: "complete" },
       ],
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          defined(host)("p1", "host", "alpha", M),
-          defined(host)("p2", "subagent", "beta", M),
-          defined(host)(undefined, "host", "alpha", M / 2),
-          defined(host)("ghost", "host", "beta", M / 2),
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            defined(host)("p1", "host", "alpha", M),
+            defined(host)("p2", "subagent", "beta", M),
+            defined(host)(undefined, "host", "alpha", M / 2),
+            defined(host)("ghost", "host", "beta", M / 2),
+          ],
+        },
+      ],
       invocations: [
         mega("alpha", "low", M / 10, { phase: "p2" }),
         mega("beta", "low", M, { phase: "orphan" }),
@@ -454,10 +456,12 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
 
     const none = costRender([
       facts({
-        hostUsage: {
-          platform: "claude",
-          rows: [defined(host)("review", "host", "alpha", M)],
-        },
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [defined(host)("review", "host", "alpha", M)],
+          },
+        ],
         invocations: [],
       }),
     ]);
@@ -494,21 +498,25 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     const host = (reasoningInOutput?: boolean) =>
       facts({
         invocations: [],
-        hostUsage: {
-          platform: "opencode",
-          rows: [
-            {
-              stage: "code review",
-              role: "host",
-              model: "alpha",
-              effort: null,
-              input: 0,
-              output: M,
-              reasoning: M,
-              ...(!(reasoningInOutput === undefined) && { reasoningInOutput }),
-            },
-          ],
-        },
+        hostUsages: [
+          {
+            platform: "opencode",
+            rows: [
+              {
+                stage: "code review",
+                role: "host",
+                model: "alpha",
+                effort: null,
+                input: 0,
+                output: M,
+                reasoning: M,
+                ...(!(reasoningInOutput === undefined) && {
+                  reasoningInOutput,
+                }),
+              },
+            ],
+          },
+        ],
       });
 
     assert.match(costRender([host(false)]), /^- Estimated cost ~\$40\.00 /mu);
@@ -618,35 +626,37 @@ test("cost cells price units, sum phases and attribute coverage across tables", 
     const hosted = costRender([
       facts({
         invocations: [],
-        hostUsage: {
-          platform: "claude",
-          rows: [
-            {
-              stage: "plan",
-              role: "host",
-              model: "tiered",
-              effort: null,
-              input: 150_000,
-              output: 0,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "mystery",
-              effort: null,
-              input: 5,
-              output: 0,
-            },
-            {
-              stage: "plan",
-              role: "subagent",
-              model: "beta",
-              effort: null,
-              input: 5,
-              output: 0,
-            },
-          ],
-        },
+        hostUsages: [
+          {
+            platform: "claude",
+            rows: [
+              {
+                stage: "plan",
+                role: "host",
+                model: "tiered",
+                effort: null,
+                input: 150_000,
+                output: 0,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "mystery",
+                effort: null,
+                input: 5,
+                output: 0,
+              },
+              {
+                stage: "plan",
+                role: "subagent",
+                model: "beta",
+                effort: null,
+                input: 5,
+                output: 0,
+              },
+            ],
+          },
+        ],
       }),
     ]);
 
@@ -702,7 +712,7 @@ test("cost folding folds the lowest-ranked Tokens by stage rows into one trailin
 
   const run = facts({
     phases: [{ key: "p", name: "plan", outcome: "complete" }],
-    hostUsage: { platform: "claude", rows: hostRows },
+    hostUsages: [{ platform: "claude", rows: hostRows }],
     invocations: [],
   });
 
@@ -964,34 +974,36 @@ test("cost end to end: mixed-platform facts price in all four locations and surv
   const run = (extra: InvocationFacts[] = []) =>
     facts({
       phases: [phase("plan", "plan"), phase("review", "code review")],
-      hostUsage: {
-        platform: "claude",
-        rows: [
-          // two haiku requests of 90,000 and 110,000 prompt tokens, one on each side of the tier threshold
-          {
-            stage: "plan",
-            phase: "plan",
-            role: "host",
-            model: "claude-haiku-5-5",
-            effort: "low",
-            input: 200_000,
-            output: 0,
-            bands: {
-              le100k: { input: 90_000, output: 0 },
-              le200k: { input: 110_000, output: 0 },
+      hostUsages: [
+        {
+          platform: "claude",
+          rows: [
+            // two haiku requests of 90,000 and 110,000 prompt tokens, one on each side of the tier threshold
+            {
+              stage: "plan",
+              phase: "plan",
+              role: "host",
+              model: "claude-haiku-5-5",
+              effort: "low",
+              input: 200_000,
+              output: 0,
+              bands: {
+                le100k: { input: 90_000, output: 0 },
+                le200k: { input: 110_000, output: 0 },
+              },
             },
-          },
-          {
-            stage: "plan",
-            phase: "plan",
-            role: "subagent",
-            model: "claude-sonnet-5-5",
-            effort: null,
-            input: 1_000_000,
-            output: 100_000,
-          },
-        ],
-      },
+            {
+              stage: "plan",
+              phase: "plan",
+              role: "subagent",
+              model: "claude-sonnet-5-5",
+              effort: null,
+              input: 1_000_000,
+              output: 100_000,
+            },
+          ],
+        },
+      ],
       invocations: [
         // the grandchild subagent counts under the Codex delegate invocation as its own model key; bands keep both below the 272K tier
         mega("gpt-6.1-terra", "high", 0, {
@@ -1196,53 +1208,46 @@ test("run start date selects rate period and falls back to base rates when absen
   assert.equal(summaryCost(costRender([run()], datedPricer)), "~$1.00");
 });
 
-test("multi-host Summary lists every host and names the covered host thread", () => {
+test("multi-host Summary lists every host", () => {
   const known = costRender([
     facts({
       hosts: ["claude", "agy"],
-      hostUsage: {
-        platform: "agy",
-        rows: [
-          {
-            stage: "code review",
-            role: "host",
-            model: "zero",
-            effort: null,
-            input: 0,
-            output: 0,
-          },
-        ],
-      },
+      hostUsages: [
+        {
+          platform: "agy",
+          rows: [
+            {
+              stage: "code review",
+              role: "host",
+              model: "zero",
+              effort: null,
+              input: 0,
+              output: 0,
+            },
+          ],
+        },
+      ],
       invocations: [],
     }),
   ]);
 
-  assert.match(
-    known,
-    /^- Host: claude, agy · host rows measure the agy thread; other hosts' threads are unmeasured · OS: windows$/mu
-  );
+  assert.match(known, /^- Host: claude, agy · OS: windows$/mu);
 
   const nullHost = costRender([
     facts({
       hosts: ["claude", "agy"],
-      hostUsage: { platform: null, rows: [] },
+      hostUsages: [{ platform: null, rows: [] }],
       invocations: [],
     }),
   ]);
 
-  assert.match(
-    nullHost,
-    /^- Host: claude, agy · no host thread is measured · OS: windows$/mu
-  );
+  assert.match(nullHost, /^- Host: claude, agy · OS: windows$/mu);
 
   const noHostUsage = costRender([
     facts({ hosts: ["claude", "agy"], invocations: [] }),
   ]);
 
-  assert.match(
-    noHostUsage,
-    /^- Host: claude, agy · no host thread is measured · OS: windows$/mu
-  );
+  assert.match(noHostUsage, /^- Host: claude, agy · OS: windows$/mu);
 });
 
 const drivers = (text: string) =>
@@ -1374,19 +1379,21 @@ test("Role cost and usage coverage reconcile", () => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const run = facts({
     hosts: ["claude", "codex"],
-    hostUsage: {
-      platform: "claude",
-      rows: [
-        {
-          stage: "code review",
-          role: "host",
-          model: "zero",
-          effort: null,
-          input: 0,
-          output: 0,
-        },
-      ],
-    },
+    hostUsages: [
+      {
+        platform: "claude",
+        rows: [
+          {
+            stage: "code review",
+            role: "host",
+            model: "zero",
+            effort: null,
+            input: 0,
+            output: 0,
+          },
+        ],
+      },
+    ],
     invocations: [
       mega("alpha", "low", M, {
         usageSource: "session",
@@ -1404,7 +1411,7 @@ test("Role cost and usage coverage reconcile", () => {
   const text = costRender([run]);
   assert.match(
     text,
-    /^\| Host \| ░░░░░░░░░░ 0% \| ~\$0 \| 0 \| .*host threads unmeasured/mu
+    /^\| Host \| ░░░░░░░░░░ 0% \| ~\$0 \| 0 \| .*1 usage groups/mu
   );
   assert.match(
     text,

@@ -1620,7 +1620,6 @@ const ALLOWED_HARNESS_COMPOUNDS = new Set([
   "hostPlatform",
   "isNativeFirstPlatform",
   "isPlatformId",
-  "measuredPlatforms",
   "mergePlatforms",
   "modelPlatform",
   "nativeFirstPlatforms",

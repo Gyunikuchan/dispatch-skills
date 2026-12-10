@@ -1,6 +1,7 @@
 import type { Cost } from "../../lib/pricing.ts";
 import { stateRel } from "../../lib/session-paths.ts";
 import { STAGE_ORDER } from "../../lib/usage/rows.ts";
+import type { HostUsageFacts } from "../../lib/usage/rows.ts";
 import { MAX_RESUMES } from "../../platforms/types.ts";
 import { defined } from "./defined.ts";
 import { measured, uncached } from "./diagnostics-gates.ts";
@@ -557,9 +558,15 @@ const h4PlatformCache = (
 };
 
 const h10HostCache = (run: RunFacts, add: AddFinding) => {
+  for (const record of run.hostUsages ?? []) {
+    h10RecordCache(record, add);
+  }
+};
+
+const h10RecordCache = (record: HostUsageFacts, add: AddFinding) => {
   const T = DIAGNOSTIC_THRESHOLDS;
 
-  for (const [role, rows] of groups(run.hostUsage?.rows ?? [], (r) => r.role)) {
+  for (const [role, rows] of groups(record.rows, (r) => r.role)) {
     const reporting = rows.filter((r) => r.cacheRead !== undefined);
     const { cacheRead, total, share } = cacheReadMetrics(reporting);
 
@@ -572,7 +579,7 @@ const h10HostCache = (run: RunFacts, add: AddFinding) => {
       continue;
     }
 
-    const platform = run.hostUsage?.platform ?? "host";
+    const platform = record.platform ?? "host";
 
     add({
       source: "H10",

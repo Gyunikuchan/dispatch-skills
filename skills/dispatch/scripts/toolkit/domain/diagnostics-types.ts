@@ -338,7 +338,10 @@ export interface RunFacts {
   recoveryExecution?: RecoveryExecution;
   recoverySelections?: (RecoverySelection & { ref: string })[];
   recoveryExecutions?: RecoveryExecution[];
-  hostUsage?: HostUsageFacts;
+  /** One record per host session; hold no raw host id. */
+  hostUsages?: HostUsageFacts[];
+  /** Host sessions the render could not read; adds to the coverage reason `host sessions unread`. */
+  unreadHostSessions?: number;
   startedAt?: string;
   hosts?: string[];
   timingScope?: "tool-calls";
@@ -378,6 +381,7 @@ export interface RunFacts {
   os?: string;
   host?: string;
   hostThread?: string;
+  hostId?: string;
   verb?: string;
   level?: string;
   pins?: string;

@@ -23,6 +23,7 @@ export const HOST_UNAVAILABLE = [
   "transcript over size cap",
   "zstd unavailable",
   "no usage records",
+  "host id not captured",
   "read-error:ENOENT",
   "read-error:EACCES",
   "read-error:EPERM",

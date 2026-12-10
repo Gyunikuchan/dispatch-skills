@@ -68,29 +68,17 @@ const contained = <T>(body: () => T | undefined): T | undefined => {
 export const diagnosticSubject = (directory: string) =>
   sha256(directory).slice(0, 16);
 
-export const hostThreadId = (
-  platform: PlatformId | null,
-  env: Record<string, string | undefined>,
+/** Keyed hash of a host id: stable per session path, and it reveals nothing of the id. */
+export const hostThreadOf = (
+  platform: PlatformId,
+  id: string,
   sessionPath: string
-) => {
-  if (!platform) {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-platform and hashed branches.
-    return undefined;
-  }
-
-  const id = hostSessionId(platform, (name) => env[name]);
-
-  if (id === undefined || id === "") {
-    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the missing-platform and hashed branches.
-    return undefined;
-  }
-
-  return crypto
+) =>
+  crypto
     .createHmac("sha256", path.resolve(sessionPath))
     .update(JSON.stringify([platform, id]))
     .digest("hex")
     .slice(0, 16);
-};
 
 // One config load yields the flag and the captured config; no config file means disabled with an empty config.
 const readDiagnosticsConfig = (skillRoot: string) => {
@@ -212,16 +200,20 @@ export const observeTool = (
 
     const name = hostStageOf(tool, action, kind);
 
-    const hostThread = hostThreadId(
-      deps.orchestrator?.platform ?? null,
-      deps.env,
-      session
-    );
+    const hostPlatform = deps.orchestrator?.platform ?? null;
+
+    const hostId = hostPlatform
+      ? hostSessionId(hostPlatform, (key) => deps.env[key])
+      : undefined;
 
     const facts: RunFacts = {
       os: process.platform,
       ...(deps.orchestrator && { host: deps.orchestrator.platform }),
-      ...(hostThread !== undefined && hostThread !== "" && { hostThread }),
+      ...(hostPlatform !== null &&
+        hostId !== undefined && {
+          hostThread: hostThreadOf(hostPlatform, hostId, session),
+          hostId,
+        }),
       phases: [],
       invocations: [],
       reviews: [],

@@ -1070,7 +1070,7 @@ const measureSide = (
   };
 
   const measure = (session: string) =>
-    sessionFacts(session, fold, OUTCOME, { manifest, deps });
+    sessionFacts(session, fold, OUTCOME, { manifest, deps, envOnly: true });
 
   let run = measure(folder);
   let pathForm: PathForm = "canonical";
@@ -1095,9 +1095,9 @@ const measureSide = (
 
   resolveRun();
 
-  const host = run.hostUsage;
+  const host = run.hostUsages?.[0];
 
-  if (host === undefined || host === null) {
+  if (host === undefined) {
     throw new Error(`${where}: host usage was not measured`);
   }
 

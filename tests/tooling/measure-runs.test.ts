@@ -18,7 +18,10 @@ import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../../skills/dispatch/scripts/lib/usage/index.ts";
-import { observeTool } from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
+import {
+  hostThreadOf,
+  observeTool,
+} from "../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   sessionFacts,
   writeDiagnosticsPair,
@@ -630,6 +633,78 @@ test("nativeId selects the host transcript instead of the manifest session id", 
 
     assert.equal(side.nativeId, "native-1");
     assert.equal(side.hostTokens, 150);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+// Marks a stored capture as written by one claude host session, as diagnostics captures are.
+const tagHostSession = (session: string, name: string, hostId: string) => {
+  const file = path.join(session, ".state", "diagnostics", `${name}.json`);
+  // eslint-disable-next-line typescript/no-unsafe-assignment -- the fixture capture is untyped JSON that only gains fields.
+  const capture = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+  writeJson(file, {
+    // eslint-disable-next-line typescript/no-unsafe-return, typescript/no-misused-spread -- the fixture capture is an object.
+    ...capture,
+    host: "claude",
+    hostId,
+    hostThread: hostThreadOf("claude", hostId, session),
+  });
+};
+
+test("captures from a second host session leave the measurement on the rendering host session only", () => {
+  const fx = fixture();
+
+  try {
+    const session = makeSession(fx);
+    writeRoundFixture(session);
+
+    for (const name of ["review-1", "ledger"]) {
+      tagHostSession(session, name, "host-1");
+    }
+
+    for (const name of ["review-2", "review-3"]) {
+      tagHostSession(session, name, "host-other");
+    }
+
+    writeClaudeTranscript(fx, "host-1", [usageLine("a", E0 + 1500, 100, 50)]);
+    writeClaudeTranscript(fx, "host-other", [
+      usageLine("b", E0 + 10_500, 7000, 3000),
+    ]);
+
+    const side = measureOne(fx, { session, host: "claude" });
+    assert.equal(side.hostTokens, 150);
+    assert.deepEqual(side.perRound[0], {
+      review: reviewKey(session),
+      round: 1,
+      calls: 2,
+      hostTokens: 150,
+      hostTurns: 1,
+    });
+    assert.equal(side.perRound[1]?.hostTokens, undefined);
+    assert.ok(!side.unavailable.some((reason) => reason.includes("unread")));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a side whose host id is invalid still gets a rendering host record", () => {
+  const fx = fixture();
+
+  try {
+    const session = makeSession(fx);
+    writeRoundFixture(session);
+    tagHostSession(session, "review-2", "host-other");
+
+    const side = measureOne(fx, {
+      session,
+      host: "claude",
+      nativeId: "bad id",
+    });
+
+    assert.equal(side.hostTokens, undefined);
+    assert.ok(side.unavailable.includes("hostTokens: invalid host id"));
   } finally {
     fx.cleanup();
   }

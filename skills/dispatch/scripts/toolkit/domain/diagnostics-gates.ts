@@ -3,6 +3,7 @@ import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import { isNonBlank, isRecord as record } from "../../lib/json.ts";
 import { LEVELS } from "../../lib/level.ts";
 import { isIsoDate, pricingProblems } from "../../lib/pricing.ts";
+import { validSessionId } from "../../lib/session.ts";
 import { boundModels } from "../../lib/usage/bands.ts";
 import { LAUNCH_ROLES } from "../../lib/usage/dispatch-role.ts";
 import type { LaunchRecord } from "../../lib/usage/dispatch-role.ts";
@@ -155,6 +156,10 @@ export const refusalMessage = (text: string) => {
 // Every rendered identifier and alias passes the locator gate too: a well-formed id can still be a UUID or a host name.
 const match = (re: RegExp) => (v: unknown) =>
   typeof v === "string" && re.test(v) && locatorFree(v) ? v : undefined;
+
+// A raw host id stays a shell-safe session id, the form adapters accept; it never renders.
+const validHostId = (v: unknown) =>
+  typeof v === "string" ? (validSessionId(v) ?? undefined) : undefined;
 
 const RESPONSE_AGENT = /^(?<role>[a-z]+)-(?<serial>[1-9]\d*)$/u;
 
@@ -1233,8 +1238,13 @@ const hostUsageDetails = (value: JsonObject) => {
   };
 };
 
-const hostUsageOf = (value: unknown) =>
-  record(value) ? hostUsageDetails(value) : undefined;
+const hostUsagesOf = (value: unknown) => {
+  const records = list(value).flatMap((item) =>
+    record(item) ? [hostUsageDetails(item)] : []
+  );
+
+  return records.length > 0 ? records : undefined;
+};
 
 // Only the UUID v4 minted for a capture is eligible for correlation.
 export const recoveryRef = (value: unknown): value is string =>
@@ -1523,7 +1533,8 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
       sanitizeRecoveryExecutionsOf(r["recoveryExecutions"])
     ),
     ...opt("launches", launchesOf(r["launches"])),
-    ...opt("hostUsage", hostUsageOf(r["hostUsage"])),
+    ...opt("hostUsages", hostUsagesOf(r["hostUsages"])),
+    ...opt("unreadHostSessions", count(r["unreadHostSessions"])),
     ...opt("startedAt", isoDate(r["startedAt"])),
     ...opt("hosts", sanitizeHostsOf(r["hosts"])),
     ...opt(
@@ -1566,6 +1577,7 @@ export const sanitizeFacts = (run: unknown): RunFacts => {
     ...opt("os", token(r["os"])),
     ...opt("host", token(r["host"])),
     ...opt("hostThread", match(SUBJECT_ID)(r["hostThread"])),
+    ...opt("hostId", validHostId(r["hostId"])),
     ...opt(
       "verb",
       VERBS.find((v) => v === r["verb"])

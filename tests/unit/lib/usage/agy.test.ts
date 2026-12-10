@@ -255,6 +255,7 @@ test("turns: agy collects host and recursive subagent usage row fields with gen_
     "agy",
     {
       ...query,
+      sessionId: hostId,
       startMs: 1000,
       env: (name) =>
         name === "ANTIGRAVITY_CONVERSATION_ID" ? hostId : undefined,
