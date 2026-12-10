@@ -4,7 +4,7 @@ Investigate before consulting the user. A user question or a [ruling report](#ru
 
 ## User Gate Boundaries
 
-At medium and above, implementation approval is one approval tuple of spec, plan and optional design hash, recorded with `by: "user"` and a verbatim quote; waivers, manual completion and xhigh/max selection also need one.
+At medium and above, implementation approval is one approval tuple of spec, plan and optional design, recorded with `by: "user"` and a verbatim quote; waivers, manual completion and xhigh/max selection also need one.
 
 Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
