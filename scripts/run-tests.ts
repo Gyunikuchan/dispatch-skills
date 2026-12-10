@@ -1,33 +1,19 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { run } from "node:test";
 import { pathToFileURL } from "node:url";
 
-/** Test tiers by directory; every test file sits under one of them. */
-export const TIERS = [
-  "tests/unit/policy/",
-  "tests/unit/platforms/",
-  "tests/unit/lib/",
-  "tests/unit/toolkit/",
-  "tests/integration/",
-  "tests/tooling/",
-  "tests/e2e/",
-] as const;
-
-/** The tier whose tests may spawn processes and use real Git; `npm run test:e2e` runs it alone. */
-export const E2E_TIER = "tests/e2e/";
-
-/** True for a path (absolute or repository-relative, any separator) inside the e2e tier. */
-export const isE2eFile = (file: string) => {
-  const posix = file.replaceAll("\\", "/");
-
-  return posix.startsWith(E2E_TIER) || posix.includes(`/${E2E_TIER}`);
-};
+import reporter from "./test-reporter.ts";
+import { E2E_TIER, isE2eFile } from "./test-tiers.ts";
 
 /** Preloads of every test process: per-run temp isolation and the spawn block outside the e2e tier. */
 export const TEST_IMPORTS = [
   "--import=./tests/helpers/isolated-temp.ts",
   "--import=./tests/helpers/block-spawn.ts",
+  "--import=./tests/helpers/hermetic-config.ts",
 ] as const;
 
 const REPORTER = "--test-reporter=./scripts/test-reporter.ts";
@@ -46,47 +32,65 @@ const COMPILE_CACHE_DIR = path.join(
 );
 
 const SUITES = {
-  default: [
-    `--test-concurrency=${DEFAULT_CONCURRENCY}`,
-    "tests/{unit,integration,tooling}/**/*.test.ts",
-  ],
-  "--e2e": ["--test-concurrency=4", `${E2E_TIER}**/*.test.ts`],
+  default: {
+    concurrency: DEFAULT_CONCURRENCY,
+    patterns: ["tests/{unit,integration,tooling}/**/*.test.ts"],
+  },
+  "--e2e": { concurrency: 4, patterns: [`${E2E_TIER}**/*.test.ts`] },
 } as const;
 
 export const USAGE =
   "Usage: node scripts/run-tests.ts [--e2e | --file <node --test argument>...]\n";
 
-/** The `node` argv of one run: the default suite with no argument, the e2e suite, or `--file` and its arguments as given. */
-export const testArgv = (args: readonly string[]) => {
-  const [mode, ...rest] = args;
+/** The suite files, largest first: size predicts duration, and the CLI's path order would start the slowest files last and leave them running alone. */
+export const suiteFiles = (patterns: readonly string[]) =>
+  fs
+    .globSync([...patterns])
+    .map((file) => ({ file: path.resolve(file), size: fs.statSync(file).size }))
+    .toSorted((a, b) => b.size - a.size)
+    .map(({ file }) => file);
 
-  if (mode === "--file") {
-    return ["--test", ...TEST_IMPORTS, REPORTER, ...rest];
+/** Runs one suite in-process through `run()`, which keeps the file order that `node --test` would sort. */
+const runSuite = (mode: keyof typeof SUITES) => {
+  const { concurrency, patterns } = SUITES[mode];
+
+  // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache.
+  if (mode === "default") {
+    process.env["NODE_COMPILE_CACHE"] ??= path.resolve(COMPILE_CACHE_DIR);
   }
 
-  if (mode === undefined || (mode === "--e2e" && rest.length === 0)) {
-    return ["--test", ...TEST_IMPORTS, REPORTER, ...SUITES[mode ?? "default"]];
-  }
+  const stream = run({
+    files: suiteFiles(patterns),
+    concurrency,
+    execArgv: [...TEST_IMPORTS],
+  });
 
-  return null;
+  stream.on("test:fail", () => {
+    process.exitCode = 1;
+  });
+  Readable.from(reporter(stream)).pipe(process.stdout);
 };
+
+/** The `node` argv of a `--file` run: its arguments as given. */
+export const fileArgv = (rest: readonly string[]) => [
+  "--test",
+  ...TEST_IMPORTS,
+  REPORTER,
+  ...rest,
+];
 
 if (
   process.argv[1] !== undefined &&
   pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url
 ) {
-  const argv = testArgv(process.argv.slice(2));
+  const [mode, ...rest] = process.argv.slice(2);
 
-  if (argv === null) {
-    process.stderr.write(USAGE);
-    process.exitCode = 2;
-  } else {
-    // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache.
-    const e2e = process.argv
-      .slice(2)
-      .some((arg) => arg === "--e2e" || isE2eFile(arg));
+  if (mode === undefined || (mode === "--e2e" && rest.length === 0)) {
+    runSuite(mode ?? "default");
+  } else if (mode === "--file") {
+    const e2e = rest.some(isE2eFile);
 
-    const run = spawnSync(process.execPath, argv, {
+    const child = spawnSync(process.execPath, fileArgv(rest), {
       env: e2e
         ? process.env
         : {
@@ -98,10 +102,13 @@ if (
       stdio: "inherit",
     });
 
-    if (run.error !== undefined) {
-      process.stderr.write(`${run.error.message}\n`);
+    if (child.error !== undefined) {
+      process.stderr.write(`${child.error.message}\n`);
     }
 
-    process.exitCode = run.status ?? 1;
+    process.exitCode = child.status ?? 1;
+  } else {
+    process.stderr.write(USAGE);
+    process.exitCode = 2;
   }
 }

@@ -3,7 +3,7 @@
 
 import { createRequire, syncBuiltinESMExports } from "node:module";
 
-import { isE2eFile } from "../../scripts/run-tests.ts";
+import { isE2eFile } from "../../scripts/test-tiers.ts";
 
 export const BLOCKED_LAUNCHERS = [
   "spawn",

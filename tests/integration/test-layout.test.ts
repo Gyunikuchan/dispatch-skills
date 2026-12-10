@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { TIERS } from "../../scripts/run-tests.ts";
+import { TIERS } from "../../scripts/test-tiers.ts";
 import { scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-import { isE2eFile } from "../../scripts/run-tests.ts";
+import { isE2eFile } from "../../scripts/test-tiers.ts";
 import { isTestSource, OVERLAY_ROOT, scanOverlay } from "./scan.ts";
 import type { FileTable } from "./scan.ts";
 

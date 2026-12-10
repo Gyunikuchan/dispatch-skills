@@ -4,7 +4,7 @@
 
 import path from "node:path";
 
-import { isE2eFile } from "./run-tests.ts";
+import { isE2eFile } from "./test-tiers.ts";
 
 export const FILE_BUDGET_MS = 1000;
 const SLOW_FILE_LIMIT = 5;

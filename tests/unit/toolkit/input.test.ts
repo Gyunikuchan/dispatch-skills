@@ -952,6 +952,32 @@ describe("CLI payload forms", () => {
         },
       ];
 
+      // Briefs route through the config's tables, so they render against a skill with its own config.
+      const repoSkill = f.deps.skillRoot;
+      const configured = path.join(f.root, "configured-skill");
+
+      for (const entry of fs.readdirSync(path.join(repoSkill, "references"), {
+        recursive: true,
+        withFileTypes: true,
+      })) {
+        if (entry.isFile()) {
+          const from = path.join(entry.parentPath, entry.name);
+          const to = path.join(configured, path.relative(repoSkill, from));
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          fs.writeFileSync(to, fs.readFileSync(from));
+        }
+      }
+
+      fs.writeFileSync(
+        path.join(configured, "config.jsonc"),
+        JSON.stringify({
+          reasoning: { codex: { targets: [{ low: { model: "reader" } }] } },
+          utility: { codex: { model: "stub", "context-limit": 300_000 } },
+        })
+      );
+
+      f.deps.skillRoot = configured;
+
       for (const { action, payload, marker, warnings } of cases) {
         const json = JSON.stringify(payload);
         const file = f.artifact(`${defined(action[1])}.json`, json);
