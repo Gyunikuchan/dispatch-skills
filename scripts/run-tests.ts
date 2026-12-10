@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -31,9 +32,22 @@ export const TEST_IMPORTS = [
 
 const REPORTER = "--test-reporter=./scripts/test-reporter.ts";
 
+/** Default-suite workers: 3/4 of the cores (fastest measured on 16), floored at the former 8 for smaller hosts. */
+const DEFAULT_CONCURRENCY = Math.max(
+  8,
+  Math.floor(availableParallelism() * 0.75)
+);
+
+/** Persistent compile cache for non-e2e runs so test workers skip recompiling unchanged modules; a caller-set NODE_COMPILE_CACHE wins. */
+const COMPILE_CACHE_DIR = path.join(
+  "node_modules",
+  ".cache",
+  "node-compile-cache"
+);
+
 const SUITES = {
   default: [
-    "--test-concurrency=8",
+    `--test-concurrency=${DEFAULT_CONCURRENCY}`,
     "tests/{unit,integration,tooling}/**/*.test.ts",
   ],
   "--e2e": ["--test-concurrency=4", `${E2E_TIER}**/*.test.ts`],
@@ -67,7 +81,22 @@ if (
     process.stderr.write(USAGE);
     process.exitCode = 2;
   } else {
-    const run = spawnSync(process.execPath, argv, { stdio: "inherit" });
+    // NOTE: e2e processes load modules from per-run temp copies, so caching them only grows the cache.
+    const e2e = process.argv
+      .slice(2)
+      .some((arg) => arg === "--e2e" || isE2eFile(arg));
+
+    const run = spawnSync(process.execPath, argv, {
+      env: e2e
+        ? process.env
+        : {
+            ...process.env,
+            NODE_COMPILE_CACHE:
+              process.env["NODE_COMPILE_CACHE"] ??
+              path.resolve(COMPILE_CACHE_DIR),
+          },
+      stdio: "inherit",
+    });
 
     if (run.error !== undefined) {
       process.stderr.write(`${run.error.message}\n`);
