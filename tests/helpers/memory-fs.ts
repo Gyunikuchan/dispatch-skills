@@ -27,7 +27,7 @@ const encode = (
     ? Buffer.from(data, encoding ?? "utf-8")
     : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 
-/** Routes every synchronous `node:fs` call on a path inside `root` to memory until the returned restore runs. Windows keys are lowercased, so names read back lowercased there. */
+/** Routes every synchronous `node:fs` call on a path inside `root` to memory until the returned restore runs. Windows keys are lowercased, as on a case-insensitive FS; listings keep the created case, but real paths read back lowercased there. */
 export const memoryFs = (root: string) => {
   const keys = new Map<string, string>();
 
@@ -68,6 +68,19 @@ export const memoryFs = (root: string) => {
   ]);
 
   const entry = (file: string) => entries.get(key(file));
+
+  // The case each entry was created with, so listings read names back as a case-preserving FS does.
+  const names = new Map<string, string>();
+
+  const remember = (file: string) => {
+    for (
+      let current = path.resolve(file);
+      inside(current) && key(current) !== base && !entries.has(key(current));
+      current = path.dirname(current)
+    ) {
+      names.set(key(current), path.basename(current));
+    }
+  };
 
   const children = (dir: string) =>
     [...entries.keys()].filter((child) => path.dirname(child) === dir);
@@ -115,6 +128,7 @@ export const memoryFs = (root: string) => {
   };
 
   const store = (file: string, bytes: Buffer, exclusive = false) => {
+    remember(file);
     const target = key(file);
     mkdir(path.dirname(target), true);
     const current = entries.get(target);
@@ -135,6 +149,7 @@ export const memoryFs = (root: string) => {
   };
 
   const descriptors = new Map<number, string>();
+  const offsets = new Map<number, number>();
   let next = -1;
   const restores: (() => void)[] = [];
 
@@ -223,6 +238,8 @@ export const memoryFs = (root: string) => {
       return real(file, options);
     }
 
+    remember(file);
+
     // eslint-disable-next-line typescript/no-confusing-void-expression -- mkdirSync returns undefined for a created path, as mkdir does.
     const created = mkdir(
       key(file),
@@ -280,16 +297,16 @@ export const memoryFs = (root: string) => {
     const encoding = typeof options === "string" ? options : options?.encoding;
 
     return children(key(file))
-      .map((child) => path.basename(child))
       .toSorted()
-      .map((name) => {
+      .map((child) => {
+        const name = names.get(child) ?? path.basename(child);
         const encoded = encoding === "buffer" ? Buffer.from(name) : name;
 
         if (typeof options !== "object" || !options?.withFileTypes) {
           return encoded;
         }
 
-        const kind = entries.get(path.join(key(file), name))?.kind;
+        const kind = entries.get(child)?.kind;
 
         return {
           name: encoded,
@@ -377,19 +394,55 @@ export const memoryFs = (root: string) => {
       return real(file, flags, mode);
     }
 
-    if (flags !== "a" && flags !== "wx") {
+    if (flags !== "a" && flags !== "wx" && flags !== "r") {
       throw new Error(`Unscripted virtual open flags ${String(flags)}`);
     }
 
-    if (flags === "wx" || !entries.has(key(file))) {
+    if (flags === "r") {
+      read(file);
+    } else if (flags === "wx" || !entries.has(key(file))) {
       store(file, Buffer.alloc(0), flags === "wx");
     }
 
     const fd = next;
     next -= 1;
     descriptors.set(fd, key(file));
+    offsets.set(fd, 0);
 
     return fd;
+  });
+  // Serves the positional form `readSync(fd, buffer, offset, length, position)`; a null position reads on from the descriptor offset.
+  replace("readSync", (real, fd, buffer, ...rest: unknown[]) => {
+    const file = descriptors.get(fd);
+    const [offset, length, position] = rest;
+
+    if (file === undefined) {
+      return typeof offset === "number" && typeof length === "number"
+        ? real(
+            fd,
+            buffer,
+            offset,
+            length,
+            typeof position === "number" ? position : null
+          )
+        : real(fd, buffer);
+    }
+
+    if (typeof offset !== "number" || typeof length !== "number") {
+      throw new TypeError("Unscripted virtual read form");
+    }
+
+    const start =
+      typeof position === "number" ? position : (offsets.get(fd) ?? 0);
+
+    const bytes = read(file).subarray(start, start + length);
+    new Uint8Array(buffer.buffer, buffer.byteOffset + offset).set(bytes);
+
+    if (typeof position !== "number") {
+      offsets.set(fd, start + bytes.length);
+    }
+
+    return bytes.length;
   });
   replace("writeSync", (real, fd, data, ...rest) => {
     const file = descriptors.get(fd);
@@ -409,6 +462,8 @@ export const memoryFs = (root: string) => {
     }
   });
   replace("closeSync", (real, fd) => {
+    offsets.delete(fd);
+
     if (!descriptors.delete(fd)) {
       real(fd);
     }
