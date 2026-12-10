@@ -67,6 +67,19 @@ export const shapesRound = ({ data }: Ruling) =>
 export const severityOf = (impact: Impact, trigger: Trigger) =>
   TABLE[impact][trigger];
 
+// Categories whose findings stay kept at any rating: a convention or simplicity defect needs no reachable trigger.
+const KEPT_CATEGORIES = new Set(["standards", "maintainability"]);
+
+/** True for a contrived `degrades` or `minor` finding outside the kept categories: the rubric tells reviewers to omit it. */
+export const isOmittedRating = (
+  impact: Impact | undefined,
+  trigger: Trigger | undefined,
+  category: string
+) =>
+  trigger === "contrived" &&
+  (impact === "degrades" || impact === "minor") &&
+  !KEPT_CATEGORIES.has(category);
+
 interface Ruling {
   data: unknown;
 }

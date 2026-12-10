@@ -7,7 +7,11 @@ import { nodeLinkFs, renameRetrying } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
-import { loadRejections, rejectionRequest } from "./confirmations.ts";
+import {
+  loadRejections,
+  rejectionRequest,
+  requestAliases,
+} from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
 import { appendAttempt, coverageState } from "./coverage.ts";
@@ -1395,9 +1399,7 @@ const fanOutRound = async (
       kind,
       source: logicalSlot,
       text,
-      expectedRequestIds: (requestsBySlot.get(logicalSlot) ?? []).map(
-        (request) => request.requestId
-      ),
+      expectedRequests: requestAliases(requestsBySlot.get(logicalSlot) ?? []),
     });
 
     if (parsed.ok) {
@@ -1719,6 +1721,7 @@ const settleRound = async (
     pending.cause = roundCause({
       scope,
       findings: pending.findings,
+      ...(pending.omitted && { omitted: pending.omitted }),
       replies,
     });
   }
@@ -1955,6 +1958,8 @@ const roundResult = (
     (finding) => finding.origin === "fix-induced"
   ).length;
 
+  const omittedCount = pending.omitted?.length ?? 0;
+
   const file = reviewFindingsFile(dir);
   let findingsSectionReason: string | undefined;
 
@@ -1990,7 +1995,7 @@ const roundResult = (
     ? `, repository check unavailable: ${pending.repositoryCheck.reason}`
     : "";
 
-  const countsAndFiles = ` round ${n}/${round.cap}: ${counts("MUST")} MUST, ${counts("SHOULD")} SHOULD, ${counts("CONSIDER")} CONSIDER, ${recurrences} recurrences, ${renderBudget(budget)}, ${pending.failed.length} failed slots${unresolved.length ? `, ${unresolved.length} unresolved loci` : ""}${fixInduced ? `, ${fixInduced} fix-induced` : ""}; findings ${findingsFile}${rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`}`;
+  const countsAndFiles = ` round ${n}/${round.cap}: ${counts("MUST")} MUST, ${counts("SHOULD")} SHOULD, ${counts("CONSIDER")} CONSIDER, ${recurrences} recurrences${omittedCount ? `, ${omittedCount} omitted` : ""}, ${renderBudget(budget)}, ${pending.failed.length} failed slots${unresolved.length ? `, ${unresolved.length} unresolved loci` : ""}${fixInduced ? `, ${fixInduced} fix-induced` : ""}; findings ${findingsFile}${rulingsFile === undefined ? "" : `; rulings ${rulingsFile}`}`;
 
   // Leave room for the cap's ellipsis if the notices push the summary over budget.
   const summaryReview =

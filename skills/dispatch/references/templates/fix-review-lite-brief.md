@@ -2,10 +2,12 @@
 
 ## Objective
 
-Judge each accepted fix to the artifact below against its finding's defect and governing requirement, not its proposed fix. For a fix choice of `alternative`, judge the applied fix against the fix bar below for every failing state the finding names. Check that each citation's source supports its sentence. For each claim of data production or consumption, find the code that writes or reads it. Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer. For each mechanism the diff adds, report an unhandled mechanism when the artifact violates the new-mechanism bar below. Report only false citations, contradictions, broken consumers, unmet requirement acceptance (including an alternative fix that misses the fix bar) and unhandled mechanisms, each as `{kind, claim, citation}`. Never rule on findings. Edit no file.
+Judge each accepted fix to the artifact below against its finding's defect and governing requirement, not its proposed fix. Check that each citation's source supports its sentence. For each claim of data production or consumption, find the code that writes or reads it. Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer. Report only false citations, contradictions, broken consumers, unmet requirement acceptance (including an alternative fix that misses the fix bar) and unhandled mechanisms (an added mechanism that breaks the new-mechanism bar), each as `{kind, claim, citation}`. Read each claim as a finding under the grounding rules. Never rule on findings. Edit no file.
 
 {{fixBar}}
 {{mechanismBar}}
+{{proportionality}}
+{{grounding}}
 
 ## Reading bound
 

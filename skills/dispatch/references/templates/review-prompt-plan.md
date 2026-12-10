@@ -21,16 +21,16 @@ Review the implementation plan adversarially: challenge the requirement, its pre
 ## against
 
 - Governing targets: every spec REQ and DEC for a standalone plan; inherited acceptance criteria and applicable REQs for an increment plan, using the approved design's increment mapping to check remaining coverage.
-- Use the quality criteria below to judge those targets. Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.
+- Judge those targets with the quality criteria below; report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
 - The plan summary, success criteria and task graph.
 
 ## inspection
 
-For a spec finding, use § Spec: <heading>. Use the authoritative plan. Read the plan, named files, and adjacent interfaces or tests needed to verify a claim. Check task-specific constraints (including rationale for non-obvious prerequisites), nested file ownership and each criterion's specific checks. Judge the plan against its Plan standard. Report a missing decision that prevents safe implementation; report a routine writer choice only with a concrete consequence, such as a failed criterion, broken invariant or ownership conflict.
+Read the authoritative plan, its named files and the tests needed to verify a claim. Check task constraints (including rationale for non-obvious prerequisites), nested file ownership and each criterion's checks, and judge the plan against its Plan standard. Report a missing decision that prevents safe implementation; report a routine writer choice only with a concrete consequence, such as a failed criterion, broken invariant or ownership conflict.
 
 ## severity
 
-In plan reviews, `blocks` means the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's own Check gates would surface deterministically during implementation, such as a fixture update or a test assertion, is `degrades`, not `blocks`.
+In plan reviews, `blocks` means the plan as written cannot deliver its outcome or breaks a binding constraint. A gap that the plan's own Check gates would surface deterministically during implementation (a fixture update, a test assertion) is `degrades`.
 
 ## budget
 
@@ -40,4 +40,4 @@ In plan reviews, `blocks` means the plan as written cannot deliver its outcome o
 
 ## closing
 
-Cite existing code as `path/to/file:L<line>` inside `defect`. For an adjacent finding, use the nearest plan heading as locus.
+Cite existing code as `path/to/file:L<line>` inside `defect`; an adjacent finding uses the nearest plan heading as locus.

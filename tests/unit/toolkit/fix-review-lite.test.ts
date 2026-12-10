@@ -212,6 +212,49 @@ test("fix-review-lite brief: names the repository root, readable diff and artifa
   }
 });
 
+test("fix-review-lite brief: renders the proportionality line after the two bars, then the grounding block", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+
+    const templates = path.resolve("skills/dispatch/references/templates");
+
+    const barLine = (label: string) =>
+      defined(
+        fs
+          .readFileSync(path.join(templates, "quality-bar.md"), "utf-8")
+          .split("\n")
+          .find((line) => line.startsWith(`- ${label}:`))
+      );
+
+    const severity = fs.readFileSync(
+      path.join(templates, "review-severity.md"),
+      "utf-8"
+    );
+
+    const grounding = defined(severity.split("## grounding\n")[1]).trim();
+
+    assert.ok(
+      text.includes(
+        [
+          barLine("Fix bar"),
+          barLine("New-mechanism bar"),
+          barLine("Proportionality"),
+          grounding,
+        ].join("\n")
+      ),
+      "bars and grounding render in order"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("fix-review-lite brief: cites added-line references only and withholds nothing in the repository", async () => {
   const f = await fixture();
 

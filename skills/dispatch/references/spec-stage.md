@@ -2,7 +2,7 @@
 
 ## Scope
 
-Use for design, plan, implement and every review kind. The [spec template](templates/spec.md) owns format; [review rules](review-rules.md#intent-and-findings) owns intent adjudication.
+Use for design, plan, implement and every review kind. The [spec template](templates/spec.md) owns format; [review rules](review-rules.md#adjudicate) owns intent adjudication.
 
 ## Resolve and author
 
@@ -14,13 +14,13 @@ Confirm new-spec intent under [Resolve and author](#resolve-and-author) before p
 
 ## Run level
 
-Preserve an explicit level. Otherwise, after the plan or design is authored and linted, propose a level with a reason and record it as an orchestrator `level` ledger entry before the first review so `review run` uses it. The user confirms or overrides it once, in the Plan or design approval Decision Frame after review. For design, set the level before design review and carry it to increment plans.
+Preserve an explicit level. Otherwise, after authoring and linting the plan or design, propose a level with a reason and record it as an orchestrator `level` ledger entry before the first review so `review run` uses it. The user confirms or overrides it once, in the Plan or design approval Decision Frame after review. For design, set the level before design review and carry it to increment plans.
 
-Re-assess the level after grounding. When grounding, review or implementation finds more complexity, raise the level up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`. See the [level rubric](readme/configuration.md#understand-levels-and-pins).
+Re-assess the level after grounding; when grounding, review or implementation finds more complexity, raise it up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`. See the [level rubric](readme/configuration.md#understand-levels-and-pins).
 
 ## Artifact lifecycle
 
-Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-critical defects. Before its review, append a [bind](toolkit.md#bind) record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it in place under the [revision protocol](#revision-protocol) and the edit contract; notify affected writers under implementation. End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
+Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-critical defects. Before its review, append a [bind](toolkit.md#bind) record and set the level under [run level](#run-level). Review it against the governing spec under [review rules](review-rules.md) and [review adjudication](verbs/review.md), and resolve findings. Revise it under the [revision protocol](#revision-protocol). End with the reviewed artifact and unresolved concerns, and present applicable approval through the [Decision Frame](decision-frame.md).
 
 ## Readers and document layers
 
@@ -30,6 +30,6 @@ Authors, reviewers and writers read the whole governing spec. Writers also read 
 
 ## Revision protocol
 
-An intent edit requires a recorded user quote; record the decision in the spec, record a new `confirm` for the revised spec hash, and obtain a new approval tuple where applicable. Clarifications are orchestrator edits. Follow the [toolkit edit contract](toolkit.md#edit) for canonical hashes, diff references, rationale and confirmed pre-bind revision order.
+An intent edit requires a recorded user quote; record the decision in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. Clarifications and edits that follow from stated intent (Decision Frame [rule](decision-frame.md#user-gate-boundaries)) are orchestrator `non-intent` edits. Follow the [toolkit edit contract](toolkit.md#edit) for hashes, diffs, rationale and pre-bind revision order.
 
-Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; for a confirmed standalone spec revision that cannot, use the [note fallback](toolkit.md#note), which grants no edit or approval authority; continue with unaffected writers. Notify only affected writers through the implementation rules. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before their next use; report changes in walkthrough deviations.
+Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; a confirmed standalone spec revision that cannot uses the [note fallback](toolkit.md#note), which grants no edit or approval authority. Continue with unaffected writers and notify the rest under the implementation rules. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before next use; report changes in walkthrough deviations.

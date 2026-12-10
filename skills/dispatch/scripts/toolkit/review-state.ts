@@ -197,6 +197,8 @@ export interface FindingsValue {
   cap: number;
   level: string;
   findings: RoundFinding[];
+  // Contrived `degrades`/`minor` findings the review left out of adjudication.
+  omitted?: RoundFinding[];
   units: FindingUnit[];
   clusters: { file: string; findings: string[] }[];
   failed: Extract<SlotOutcome, { state: "failed" }>[];

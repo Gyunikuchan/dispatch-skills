@@ -26,6 +26,7 @@ import {
 import type { HandlerContext } from "./handler.ts";
 import { foldLedger } from "./ledger.ts";
 import { ToolError } from "./output.ts";
+import { artifactSections } from "./prompts.ts";
 import type { Fold } from "./records.ts";
 import { latest } from "./records.ts";
 import {
@@ -295,6 +296,21 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       return text;
     };
 
+    const grounding = artifactSections(
+      fs.readFileSync(
+        path.join(templatesDir(ctx.deps.skillRoot), "review-severity.md"),
+        "utf-8"
+      )
+    ).get("grounding");
+
+    if (grounding === undefined) {
+      throw new ToolError(
+        2,
+        "fault",
+        "Review severity has no grounding section"
+      );
+    }
+
     const template = fs.readFileSync(
       path.join(templatesDir(ctx.deps.skillRoot), "fix-review-lite-brief.md"),
       "utf-8"
@@ -313,6 +329,8 @@ export const renderFixReviewLiteBrief = async (ctx: HandlerContext) => {
       replyLimit: DEFAULT_RESEARCH_REPLY_LIMIT.toLocaleString("en-US"),
       fixBar: barLine("Fix bar"),
       mechanismBar: barLine("New-mechanism bar"),
+      proportionality: barLine("Proportionality"),
+      grounding,
       evidence: barLine("Evidence"),
     };
 

@@ -28,6 +28,9 @@ import {
   windows,
 } from "./helpers/runner-harness.ts";
 
+const GUARDRAIL_REMINDER =
+  "The security guardrail from your first prompt still applies.";
+
 /** Placeholder until the fake process registers its real callback. */
 const noop = () => {};
 
@@ -544,7 +547,7 @@ test("resume: stall skips resume when unresumable", async () => {
   }
 });
 
-test("resume prompt carries safety header and continue prompt without attachments or brief leak", async () => {
+test("resume prompt is one line with the guardrail reminder and continue prompt, without attachments or brief leak", async () => {
   const h = harness(posix, {
     "/r/p.md": "Review it",
     "/r/a.ts": "attachment data",
@@ -567,7 +570,8 @@ test("resume prompt carries safety header and continue prompt without attachment
   const done = await run;
   assert.equal(done.outcome.status, "ok");
   const resumePrompt = h.launches[1]?.argv[2] ?? "";
-  assert.ok(resumePrompt.includes(GUARDRAIL_HEADER));
+  assert.ok(resumePrompt.includes(GUARDRAIL_REMINDER));
+  assert.ok(!resumePrompt.includes(GUARDRAIL_HEADER));
   assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
   assert.ok(!resumePrompt.includes("/r/a.ts"));
   {
@@ -779,46 +783,6 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   }
 
   {
-    // throwing spill write on resume (win32 batch launcher always spills)
-    const h = harness(windows);
-    h.ports.binary = "C:/bin/tool.cmd";
-    const realWrite = h.fs.writeText;
-    h.fs.writeText = (f: string, t: string) => {
-      if (f === "/r/brief.md" && t.includes(CONTINUE_PROMPT)) {
-        throw new Error("spill boom");
-      }
-
-      realWrite(f, t);
-    };
-
-    // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-    const spec: any = {
-      ...claude,
-      id: "codex",
-      silentUntilExit: undefined,
-      attemptSession: () => "sess1",
-      parse,
-      // eslint-disable-next-line typescript/no-explicit-any -- intentional partial mock widened to exercise runner edge cases.
-      argv: (r: any) => ({
-        // eslint-disable-next-line typescript/no-unsafe-member-access, typescript/strict-boolean-expressions -- fixture/mock boundary: values are validated by helpers before use.
-        argv: [r.binary, r.resume ? `resume:${r.resume}` : "fresh", r.prompt],
-        stdin: null,
-        env: {},
-        // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- fixture/mock boundary: values are validated by helpers before use.
-        cwd: r.cwd,
-      }),
-    };
-
-    // eslint-disable-next-line typescript/no-unsafe-argument -- fixture/mock boundary: values are validated by helpers before use.
-    const run = runDelegate(spec, req, "cli", h.ports);
-    await flush();
-    h.finish(ok({ exit: 1, stdout: "empty" }));
-    const done = await run;
-    assert.equal(done.outcome.status, "fail");
-    assert.equal(h.launches.length, 1);
-  }
-
-  {
     // throwing argv build on resume
     const h = harness(posix);
 
@@ -882,7 +846,7 @@ test("resume: stall resume setup failure returns stalled outcome", async () => {
   }
 });
 
-test("resume: stall: win32 cmd resume spills continue prompt and starts", async () => {
+test("resume: stall: win32 cmd continue resume passes one line inline without a spill", async () => {
   const h = harness(windows);
   h.ports.binary = "C:/bin/tool.cmd";
 
@@ -920,11 +884,18 @@ test("resume: stall: win32 cmd resume spills continue prompt and starts", async 
   h.finish(ok({ stdout: "FINAL answer" }));
   const done = await run;
   assert.equal(done.outcome.status, "ok");
-  assert.ok((h.fs.files.get("/r/brief.md") ?? "").includes(CONTINUE_PROMPT));
+  const resumePrompt = h.launches[1]?.argv[2] ?? "";
+  assert.ok(resumePrompt.includes(CONTINUE_PROMPT));
+  assert.ok(resumePrompt.includes(GUARDRAIL_REMINDER));
+  assert.doesNotMatch(resumePrompt, /[\r\n]/u);
+  assert.ok(
+    !(h.fs.files.get("/r/brief.md") ?? "").includes(CONTINUE_PROMPT),
+    "the continue prompt is not spilled"
+  );
   assert.equal(h.launches.length, 2);
 });
 
-test("stable spill: an in-run continue resume spills to briefPath and leaves the stable file unchanged", async () => {
+test("stable spill: an in-run continue resume goes inline and leaves the stable file unchanged", async () => {
   const h = harness(windows);
   h.ports.binary = "C:/bin/tool.cmd";
   const stable = "/r/spill/brief-codex-0-.md";
@@ -949,18 +920,13 @@ test("stable spill: an in-run continue resume spills to briefPath and leaves the
 
   assert.equal(done.outcome.status, "ok");
   assert.equal(h.fs.files.get(stable), initial);
-  assert.ok(
-    (h.fs.files.get("/r/log.spill.md") ?? "").includes(CONTINUE_PROMPT)
-  );
-  assert.equal(done.briefFile, "/r/log.spill.md");
+  assert.equal(h.fs.files.has("/r/log.spill.md"), false);
+  assert.equal(done.briefFile, null);
   assert.match(
     h.launches[0]?.argv[2] ?? "",
     /Brief file: \/r\/spill\/brief-codex-0-\.md$/u
   );
-  assert.match(
-    h.launches[1]?.argv[2] ?? "",
-    /Brief file: \/r\/log\.spill\.md$/u
-  );
+  assert.ok((h.launches[1]?.argv[2] ?? "").includes(CONTINUE_PROMPT));
 });
 
 test("resume: stall: copilot preset flag on fresh launch only", async () => {

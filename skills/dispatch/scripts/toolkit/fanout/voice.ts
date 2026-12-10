@@ -142,8 +142,9 @@ const reportResumePromptPath = (promptPath: string) =>
     `${path.basename(promptPath, ".md")}.no-report.md`
   );
 
+// One line, so a Windows launch passes it inline instead of spilling it to a file; the runner adds the guardrail reminder.
 const reportResumePrompt = (reason: string) =>
-  `Your previous answer did not include a valid final report.\n\nValidation failure: ${reason}\n\nReply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId, decision and rationale for every assigned confirmation request). Do not repeat the review.\n`;
+  `Your previous answer did not include a valid final report. Reply with only the final JSON report in the required format (a JSON object with "status" and "findings", plus "confirmations" with requestId (the assigned Request ID), decision and rationale for every assigned confirmation request). Do not repeat the review. Validation failure: ${reason.replaceAll(/\s*[\r\n]+\s*/gu, " ")}`;
 
 export const cliVoice = (
   input: Pick<
@@ -708,6 +709,9 @@ export const cliVoice = (
                 sandbox: physical.sandbox ?? true,
                 schemaPath: null,
                 resume: resumeSessionId,
+                ...(activePromptPath !== promptPath && {
+                  inlineNudge: true as const,
+                }),
                 cwd,
                 resumesUsed,
                 ...(resumeSessionId !== null &&

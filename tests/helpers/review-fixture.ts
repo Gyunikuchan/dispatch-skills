@@ -23,7 +23,7 @@ export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
 const RATING = {
   MUST: { impact: "blocks", trigger: "realistic" },
   SHOULD: { impact: "degrades", trigger: "realistic" },
-  CONSIDER: { impact: "minor", trigger: "contrived" },
+  CONSIDER: { impact: "minor", trigger: "realistic" },
 } as const;
 
 const isRated = (severity: string): severity is keyof typeof RATING =>

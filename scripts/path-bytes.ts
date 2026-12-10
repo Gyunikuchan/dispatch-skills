@@ -119,7 +119,7 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       [`${BAR}#code`]: unconditional,
       "references/review-rules.md": unconditional,
       [`${TOOLKIT}#ruling`]: unconditional,
-      "references/review-rules.md#rulings-and-fix-scope": unconditional,
+      "references/review-rules.md#fix": unconditional,
       [`${TOOLKIT}#edit`]: conditional("plan and design fixes"),
       "references/review-coverage.md#failed-slot-coverage": conditional("slot"),
       "references/review-coverage.md#repository-changes-from-native-voices":
@@ -207,9 +207,9 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       ),
       [`${TOOLKIT}#brief-test-cleanup`]: unconditional,
       [`${TOOLKIT}#worktree-commit`]: unconditional,
-      "references/review-rules.md#review-provenance-and-applicability":
-        unconditional,
-      "references/review-rules.md#rulings-and-fix-scope": unconditional,
+      "references/review-rules.md#rounds-and-convergence": unconditional,
+      "references/review-rules.md#adjudicate": unconditional,
+      "references/review-rules.md#fix": unconditional,
       "references/review-fixes.md": conditional("accepted fixes run"),
       "references/decision-frame.md#review-escalation":
         conditional("coverage-decision"),
@@ -363,28 +363,28 @@ export const SKILL_LINKS = {
 // NOTE: current-head ceilings of the per-verb reading (the `after` model): a reset sets each to its measured figure plus 200 B rounded up to 100 B; git history records each reset.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 58_700,
-    workload: 58_700,
-    editableDistinct: 45_100,
-    editableWorkload: 45_100,
+    distinct: 58_500,
+    workload: 58_500,
+    editableDistinct: 44_900,
+    editableWorkload: 44_900,
   },
   review: {
-    distinct: 38_700,
-    workload: 38_700,
-    editableDistinct: 25_700,
-    editableWorkload: 25_700,
+    distinct: 38_600,
+    workload: 38_600,
+    editableDistinct: 25_600,
+    editableWorkload: 25_600,
   },
   verify: {
-    distinct: 23_400,
-    workload: 23_400,
-    editableDistinct: 21_800,
-    editableWorkload: 21_800,
+    distinct: 23_200,
+    workload: 23_200,
+    editableDistinct: 21_700,
+    editableWorkload: 21_700,
   },
   plan: {
-    distinct: 67_500,
-    workload: 67_500,
-    editableDistinct: 49_000,
-    editableWorkload: 49_000,
+    distinct: 67_100,
+    workload: 67_100,
+    editableDistinct: 48_900,
+    editableWorkload: 48_900,
   },
   implement: {
     distinct: 72_500,
@@ -981,17 +981,17 @@ export interface PackCeiling {
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4884 },
-  { label: "writer brief", portable: 13_118 },
-  { label: "increment orchestrator brief", portable: 5827 },
-  { label: "explorer brief (pre-spec map)", portable: 8615 },
-  { label: "explorer brief (scope map)", portable: 9440 },
-  { label: "explorer brief (research)", portable: 3956 },
-  { label: "test-cleanup brief", portable: 7646 },
-  { label: "verifier brief", portable: 6436 },
-  { label: "fix-review-lite brief", portable: 2960 },
-  { label: "review prompt (code)", portable: 16_858 },
-  { label: "review prompt (plan)", portable: 18_419 },
-  { label: "review prompt (design)", portable: 13_245 },
+  { label: "writer brief", portable: 13_105 },
+  { label: "increment orchestrator brief", portable: 5799 },
+  { label: "explorer brief (pre-spec map)", portable: 8585 },
+  { label: "explorer brief (scope map)", portable: 9410 },
+  { label: "explorer brief (research)", portable: 3926 },
+  { label: "test-cleanup brief", portable: 7592 },
+  { label: "verifier brief", portable: 6378 },
+  { label: "fix-review-lite brief", portable: 4102 },
+  { label: "review prompt (code)", portable: 16_715 },
+  { label: "review prompt (plan)", portable: 18_123 },
+  { label: "review prompt (design)", portable: 13_140 },
 ];
 
 export interface ReportOptions {
@@ -1058,7 +1058,7 @@ export const CALL_SEQUENCES: readonly CallSequence[] = [
     calls: [step("review run"), append("ruling")],
     sources: [
       "skills/dispatch/references/verbs/review.md",
-      "skills/dispatch/references/review-rules.md#rulings-and-fix-scope",
+      "skills/dispatch/references/review-rules.md#adjudicate",
     ],
   },
   {
@@ -1069,9 +1069,7 @@ export const CALL_SEQUENCES: readonly CallSequence[] = [
       append("ruling"),
       step("lint run", "--edit --fix-review-lite"),
     ],
-    sources: [
-      "skills/dispatch/references/review-rules.md#rulings-and-fix-scope",
-    ],
+    sources: ["skills/dispatch/references/review-rules.md#fix"],
   },
   {
     family: "review round",

@@ -21,11 +21,11 @@ Review the technical design adversarially: challenge the requirement, its premis
 ## against
 
 - Governing targets: every spec REQ and DEC, the design, and its per-increment acceptance criteria.
-- Use the quality criteria below to judge those targets. Report unmet or contradicted intent as `intent` and a defect in the governing spec text as `spec` (locus `§ Spec: <heading>`), before other tags.
+- Judge those targets with the quality criteria below; report unmet or contradicted intent as `intent` and a governing-spec text defect as `spec` (locus `§ Spec: <heading>`), before other tags.
 
 ## inspection
 
-For a spec finding, use § Spec: <heading>. Read the design and the repository contracts needed to verify claims. Treat increment `Grounding leads:` as advisory. Flag leads only if they conflict with a binding `REQ`, `DEC` or invariant, or are known dead ends. Leave lead investigation to increment grounding.
+Read the design and the repository contracts needed to verify claims. Increment `Grounding leads:` are advisory: flag leads only if they conflict with a binding `REQ`, `DEC` or invariant, or are known dead ends; leave investigation to increment grounding.
 
 ## severity
 
@@ -39,4 +39,4 @@ Feasibility and architectural contract defects are `blocks`. Plan-level mechanic
 
 ## closing
 
-Cite existing code as `path/to/file:L<line>` inside `defect`. For an adjacent finding, use the nearest design heading as locus.
+Cite existing code as `path/to/file:L<line>` inside `defect`; an adjacent finding uses the nearest design heading as locus.

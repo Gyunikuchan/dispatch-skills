@@ -212,7 +212,30 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
       assert.equal(result.exit, 0, JSON.stringify(result));
     }
 
-    const [original] = ids;
+    // The prompt shows the finding ID; the stored request keeps its hash identity.
+    const storedIds = () =>
+      fs
+        .readdirSync(f.directory)
+        .filter((name) => /^round-\d+$/u.test(name))
+        .toSorted((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
+        .flatMap(
+          (name) =>
+            narrow(
+              JSON.parse(
+                fs.readFileSync(
+                  path.join(f.directory, name, "round.json"),
+                  "utf-8"
+                )
+              ),
+              withFields({ requests: optional(listOf(jsonObject)) })
+            ).requests ?? []
+        )
+        .map(
+          (request) =>
+            narrow(request, withFields({ requestId: text })).requestId
+        );
+
+    const [original] = storedIds();
     expected = 0;
     fs.appendFileSync(f.plan, "\n## New context\nMore detail.\n");
     {
@@ -236,7 +259,9 @@ test("confirmed rejection survives ordinary target edits and a changed ruling ne
       assert.equal(result.exit, 0, JSON.stringify(result));
     }
 
-    assert.notEqual(ids.at(-1), original);
+    assert.deepEqual(new Set(ids), new Set(["R1-F001"]));
+    assert.match(defined(original), /^[a-f0-9]{64}$/u);
+    assert.notEqual(storedIds().at(-1), original);
   } finally {
     f.cleanup();
   }

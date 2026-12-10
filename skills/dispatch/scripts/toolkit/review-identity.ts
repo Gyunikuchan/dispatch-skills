@@ -4,7 +4,7 @@ import path from "node:path";
 import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { isRecord } from "../lib/json.ts";
-import { boundRejections } from "./confirmations.ts";
+import { boundRejections, requestAliases } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import {
   INTEGRATION_REVIEW,
@@ -221,13 +221,20 @@ const requestsForSlot = (value: unknown, slot: string) => {
       refuse("review-required");
     }
 
-    const { sourceSlots, requestId } = row;
+    const { sourceSlots, requestId, finding, rulingSeq } = row;
 
-    if (!Array.isArray(sourceSlots) || typeof requestId !== "string") {
+    if (
+      !Array.isArray(sourceSlots) ||
+      typeof requestId !== "string" ||
+      typeof finding !== "string" ||
+      typeof rulingSeq !== "number"
+    ) {
       refuse("review-required");
     }
 
-    return sourceSlots.includes(slot) ? [requestId] : [];
+    return sourceSlots.includes(slot)
+      ? [{ requestId, finding, rulingSeq }]
+      : [];
   });
 };
 
@@ -388,7 +395,7 @@ export const reviewIdentity = async (
 
   const validateSlots = (
     entry: ReturnType<typeof validateHeader>,
-    expected?: (slot: string) => readonly string[]
+    expected?: (slot: string) => ReturnType<typeof requestsForSlot>
   ) => {
     const savedFiles = [];
 
@@ -417,7 +424,7 @@ export const reviewIdentity = async (
         slotFile(reviewGenerationDirectory(entry.dir, entry.generation), slot)
       );
 
-      const requestIds = expected?.(slot);
+      const requests = expected?.(slot);
 
       if (
         saved["slot"] !== slot ||
@@ -427,7 +434,7 @@ export const reviewIdentity = async (
               kind: "code",
               source: slot,
               text: saved["text"],
-              ...(requestIds && { expectedRequestIds: requestIds }),
+              ...(requests && { expectedRequests: requestAliases(requests) }),
             }).ok
           : saved["state"] === "failed" && covered.has(slot))
       ) {

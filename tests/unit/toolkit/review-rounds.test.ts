@@ -2001,6 +2001,78 @@ test("packet: round 1 and a confirmation-only round store and render none", asyn
   }
 });
 
+test("confirmation: a reply keyed by the finding ID closes the stored hash request", async () => {
+  const f = await fixture();
+
+  try {
+    roomy(f);
+    let phase = "finding";
+
+    script(f, (platform, prompt) =>
+      phase === "finding" && platform === "agy"
+        ? replyOf([
+            "§ Work",
+            "Concurrent writes overwrite captured results",
+            "MUST",
+          ])
+        : JSON.stringify({
+            status: "CLEAN",
+            findings: [],
+            confirmations: prompt.includes("Request ID: `R1-F001`")
+              ? [
+                  {
+                    requestId: "R1-F001",
+                    decision: "agree",
+                    rationale: "Checked the captured isolation",
+                  },
+                ]
+              : [],
+          })
+    );
+    const first = await f.call();
+    assert.equal(first.exit, 0);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "rejected",
+      rationale: "The captured implementation prevents this",
+    });
+    phase = "confirm";
+    const second = await f.call();
+    assert.equal(second.exit, 0);
+
+    const stored = narrow(
+      f.read(2, "round.json"),
+      withFields({ requests: listOf(withFields({ requestId: text })) })
+    ).requests;
+
+    const recorded = narrow(
+      f.read(2, "findings.json"),
+      withFields({
+        confirmations: listOf(withFields({ requestId: text, decision: text })),
+      })
+    ).confirmations;
+
+    assert.equal(stored.length, 1);
+    assert.match(defined(stored[0]).requestId, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(recorded, [
+      { ...defined(recorded[0]), requestId: defined(stored[0]).requestId },
+    ]);
+    assert.equal(defined(recorded[0]).decision, "agree");
+
+    // The loader re-parses the saved reply: the rejection stays closed, so no later prompt assigns it again.
+    const before = f.launches.length;
+    const third = await f.call();
+    assert.equal(third.exit, 0);
+    assert.ok(
+      promptsOf(f)
+        .slice(before)
+        .every((prompt) => !prompt.includes("Request ID:"))
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("packet: a file listing failure omits the packet while the round completes", async () => {
   const f = await fixture();
 

@@ -2619,7 +2619,7 @@ test("unchanged target with pending MUST rejection runs confirmation-only prompt
 
       assert.match(prompt, /read-only/iu);
       assert.match(prompt, /Do not edit/iu);
-      assert.match(prompt, /Request ID: `[a-f0-9]{64}`/u);
+      assert.match(prompt, /Request ID: `R1-F001`/u);
       assert.doesNotMatch(prompt, /### Review against/u);
       assert.doesNotMatch(prompt, /Advisory Tool Turn Target/u);
     } finally {

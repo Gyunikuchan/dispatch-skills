@@ -13,6 +13,7 @@ import {
   reviewSubjectPrefix,
 } from "./domain/ids.ts";
 import { parseReport } from "./domain/report.ts";
+import type { ExpectedRequest } from "./domain/report.ts";
 import {
   effectiveSeverity,
   findingRulings,
@@ -85,6 +86,25 @@ const identity = (
 export const rejectionRequest = (
   request: Omit<RejectionRequest, "requestId">
 ) => ({ ...request, requestId: identity(request) });
+
+/**
+ * Reviewers see and reply with the finding ID: the stored hash is a 64-hex string they mistype.
+ * Two requests for one finding (different ruling seqs) cannot share it, so each takes `<finding>@<rulingSeq>`.
+ */
+export const requestAliases = (
+  requests: readonly Pick<
+    RejectionRequest,
+    "requestId" | "finding" | "rulingSeq"
+  >[]
+): ExpectedRequest[] =>
+  requests.map(({ requestId, finding, rulingSeq }) => ({
+    requestId,
+    alias: requests.some(
+      (other) => other.finding === finding && other.requestId !== requestId
+    )
+      ? `${finding}@${rulingSeq}`
+      : finding,
+  }));
 
 /** Only attributed replies to the captured ruling can close a rejection. */
 // oxlint-disable-next-line eslint/complexity -- rejection fold branches per round severity, ruling state, and reply confirmation.
@@ -372,15 +392,17 @@ const isReplyBacked = (
       return false;
     }
 
-    const expectedRequestIds = (metadata.requests ?? []).flatMap((request) =>
-      request.sourceSlots.includes(reply.sourceSlot) ? [request.requestId] : []
+    const expectedRequests = requestAliases(
+      (metadata.requests ?? []).filter((request) =>
+        request.sourceSlots.includes(reply.sourceSlot)
+      )
     );
 
     const parsed = parseReport({
       kind: reviewKindOf(review) ?? "plan",
       source: reply.sourceSlot,
       text: textValue(saved["text"]),
-      expectedRequestIds,
+      expectedRequests,
     });
 
     return Boolean(

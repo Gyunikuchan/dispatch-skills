@@ -721,6 +721,30 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
       "request"
     );
 
+    // The prompt shows the finding ID; the stored request keeps its hash identity.
+    const storedRequestId = (): string => {
+      const reviewDirectory = path.dirname(
+        path.dirname(narrow(defined(reviewResult(finding).path, "path"), text))
+      );
+
+      const newestRound = fs
+        .readdirSync(reviewDirectory)
+        .filter((name) => /^round-\d+$/u.test(name))
+        .toSorted((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
+        .at(-1);
+
+      return defined(
+        readJson(
+          path.join(reviewDirectory, defined(newestRound), "round.json"),
+          withFields({ requests: listOf(withFields({ requestId: text })) })
+        ).requests[0],
+        "stored request"
+      ).requestId;
+    };
+
+    const oldStored = storedRequestId();
+    assert.equal(oldId, "R1-F001");
+
     fs.writeFileSync(
       defined(pendingRun(second).pending[0], "pending").replyPath,
       JSON.stringify({
@@ -757,7 +781,8 @@ test("pending MUST rejection keeps captured Git confirmation identity across nat
       "request"
     );
 
-    assert.notEqual(freshId, oldId);
+    assert.equal(freshId, oldId);
+    assert.notEqual(storedRequestId(), oldStored);
     assert.equal(
       fs.existsSync(
         path.join(

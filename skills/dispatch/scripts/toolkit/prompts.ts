@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { requestAliases } from "./confirmations.ts";
 import { detailField, parseDesign } from "./domain/design.ts";
 import { RESOLUTION_TITLE } from "./domain/document-lint.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
@@ -253,12 +254,13 @@ export const reviewPrompt = (
   };
 
   const requests = context.requests ?? [];
+  const aliases = requestAliases(requests);
 
   const confirmation = requests.length
     ? `\n\n${CONFIRMATION_HEADING}\n${confirmationFields("")}: [${CONFIRMATION_ROW}]. ${CONFIRMATION_ONCE} Keep ordinary \`status\` and \`findings\`. ${CONFIRMATION_OPEN}\n${requests
         .map(
-          (request) =>
-            `\nRequest ID: \`${request.requestId}\`\nOriginal finding: ${request.finding} ${request.claim.locus}: ${request.claim.defect}\nProposed fix: ${request.claim.proposedFix}\n${[...ratingLines(request), `Host rejection: ${request.rationale}`].join("\n")}\n`
+          (request, index) =>
+            `\nRequest ID: \`${present(aliases[index], "request alias").alias}\`\nOriginal finding: ${request.finding} ${request.claim.locus}: ${request.claim.defect}\nProposed fix: ${request.claim.proposedFix}\n${[...ratingLines(request), `Host rejection: ${request.rationale}`].join("\n")}\n`
         )
         .join("")}`
     : "";
@@ -310,8 +312,10 @@ export const confirmationPrompt = (
     ];
   }
 
-  const requests = context.requests.flatMap((request) => [
-    `Request ID: \`${request.requestId}\``,
+  const aliases = requestAliases(context.requests);
+
+  const requests = context.requests.flatMap((request, index) => [
+    `Request ID: \`${present(aliases[index], "request alias").alias}\``,
     `- Finding: ${request.finding}`,
     `- Target: ${request.claim.locus}`,
     `- Spec: ${context.spec.path}`,

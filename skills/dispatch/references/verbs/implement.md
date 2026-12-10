@@ -25,10 +25,10 @@ Resolve the [governing spec](../spec-stage.md#readers-and-document-layers) and p
    - If checks fail, repair, commit and rerun checks and review. If the repair commits after runtime verification and changes proved behaviour, run the targeted re-check in step 9 and hold delivery until it settles.
 8. Review code using the [shared](../templates/quality-bar.md#shared), [code](../templates/quality-bar.md#code) and [testing](../templates/quality-bar.md#testing) criteria, enforcing the identical testing bar across surviving tests and cleanup deletions or tier downgrades.
    - A green suite cannot detect missing protection; a deletion that removes required protection is a MUST finding whose accepted fix restores or rewrites the test, while low-signal, over-tiered, or stale surviving tests are findings and bar-compliant pruning or downgrades are never reversed.
-   - Resolve findings, rejection confirmations and duplicates under [rulings and fix scope](../review-rules.md#rulings-and-fix-scope), and follow [review fixes](../review-fixes.md) when accepted fixes run.
+   - Resolve findings, rejection confirmations and duplicates under [adjudication](../review-rules.md#adjudicate) and [fix steps](../review-rules.md#fix), and follow [review fixes](../review-fixes.md) when accepted fixes run.
    - Require a completed review with settled [failed-slot coverage](../review-coverage.md#failed-slot-coverage), no open escalations and no unresolved accepted fixes.
    - Route a `coverage-decision` refusal or `user` decision to the user through the [Decision Frame](../decision-frame.md#review-escalation) with a recommendation.
-   - Normally it must cover the exact integration HEAD; recorded, verified accepted SHOULD fixes from a final completed round at or above the saved round-1 cap may use the exception in [review provenance](../review-rules.md#review-provenance-and-applicability); record and verify them per [worktree commit](../toolkit.md#worktree-commit) and [edit record](../toolkit.md#edit).
+   - Normally it must cover the exact integration HEAD; recorded, verified accepted SHOULD fixes from a final completed round at or above the saved round-1 cap may use the exception in [final-round rule](../review-rules.md#rounds-and-convergence); record and verify them per [worktree commit](../toolkit.md#worktree-commit) and [edit record](../toolkit.md#edit).
    - The exception requires current checks.
    - The no-fix path reuses the exact completed review.
 9. When all review rounds settle, if check-failure repairs or accepted review fixes changed proved behaviour, append an `integrate` `verification-recheck` record naming `cycle` (the next cycle, `<cycle>`), `head` (the integration HEAD) and `reason`; it needs no report file. Then launch one fresh targeted re-check in that cycle covering those fixes together. Never re-check between rounds or add tests in a re-check; report a test gap as a limit.
@@ -84,7 +84,7 @@ Before delivery, when plan Risk is `med` or `high`, record 3–5 `focus` bullets
 | Land tasks | `help worktree land` |
 | Runtime verification | [verify](verify.md) |
 | Test cleanup | `help brief test-cleanup` |
-| Review code | [review provenance](../review-rules.md#review-provenance-and-applicability) |
+| Review code | [rounds](../review-rules.md#rounds-and-convergence) |
 | Review fixes, only when accepted | [review fixes](../review-fixes.md) |
 | Manual decisions | `help manual-complete` |
 | Deliver and clean up | `help worktree deliver` |

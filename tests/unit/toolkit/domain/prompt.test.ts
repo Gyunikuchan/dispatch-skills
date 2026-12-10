@@ -646,6 +646,49 @@ test("confirmation and review prompts show the refuted rating before the host re
   }
 });
 
+const full = (requests: RejectionRequest[]) =>
+  reviewPrompt("plan", { ...reviewContext("plan"), round: 2, requests });
+
+test("full and compact prompts show each rejection request by its finding ID and the ruling sequence only when a finding has two", () => {
+  const first = { ...refutedRequest, requestId: "9".repeat(64) };
+
+  const second = {
+    ...first,
+    requestId: "d".repeat(64),
+    rulingSeq: 5,
+  };
+
+  const other = {
+    ...first,
+    requestId: "e".repeat(64),
+    finding: "R1-F002",
+  };
+
+  const compact = (requests: RejectionRequest[]) =>
+    confirmationPrompt("plan", {
+      spec: refutedRequest.spec,
+      artifact: "work.plan.md",
+      target: refutedRequest.target,
+      scope: "Re-review round 2 (confirmation-only)",
+      requests,
+    });
+
+  for (const render of [compact, full]) {
+    const one = render([first]);
+
+    assert.ok(one.includes("Request ID: `R1-F001`"), one);
+    assert.ok(!one.includes(first.requestId), "no hash shown");
+
+    const several = render([first, second, other]);
+
+    for (const alias of ["R1-F001@3", "R1-F001@5", "R1-F002"]) {
+      assert.ok(several.includes(`Request ID: \`${alias}\``), alias);
+    }
+
+    assert.ok(!several.includes("Request ID: `R1-F001`"));
+  }
+});
+
 const DECISION = {
   id: "ceiling:plan-x.plan:4",
   summary: "re-author: Keep the compact stdout line",
@@ -971,10 +1014,14 @@ test("assembleTemplate binds slots and rejects mismatches", () => {
 
 // SECTION: Severity rubric
 
-const rubricBody = () =>
+const severitySection = (name: string) =>
   defined(
-    read(templates, "review-severity.md").split(/^## rubric$/mu)[1]
+    read(templates, "review-severity.md")
+      .split(new RegExp(`^## ${name}$`, "mu"))[1]
+      ?.split(/^## /mu)[0]
   ).trim();
+
+const rubricBody = () => severitySection("rubric");
 
 test("all kinds share an identical severity rubric", () => {
   const rubric = rubricBody();
@@ -999,6 +1046,22 @@ test("all kinds share an identical severity rubric", () => {
   for (const kind of ["code", "design"] as const) {
     const template = assembled(kind);
     assert.ok(!template.includes("<<slot:"), kind);
+  }
+});
+
+test("every review prompt renders the grounding block once and the frame keeps no copy", () => {
+  const grounding = severitySection("grounding");
+  const frame = read(templates, "review-prompt.md");
+
+  assert.ok(frame.includes("<<slot:grounding>>"));
+
+  for (const firstLine of grounding.split(/\r?\n/u).filter(Boolean)) {
+    assert.ok(!frame.includes(firstLine), `frame restates: ${firstLine}`);
+  }
+
+  for (const kind of ["code", "design", "plan"] as const) {
+    const prompt = readFileSync(new URL(`review-${kind}.md`, golden), "utf-8");
+    assert.equal(prompt.split(grounding).length, 2, kind);
   }
 });
 
@@ -1555,7 +1618,7 @@ test("quality bar: a bullet's wrapped continuation lines are hidden with the bul
   assert.ok(verifier.includes("  1. Gate one."), "verifier keeps the gates");
 });
 
-test("security rule: code and writer hold one OWASP/CWE-only bullet, plan and design add STRIDE, and utility actors and explorers hold none", () => {
+test("security rule: every author and reviewer slice holds one bullet naming STRIDE and OWASP/CWE, and utility actors and explorers hold none", () => {
   const bar = read(templates, "quality-bar.md");
 
   const securityBullets = (consumer: QualityConsumer) =>
@@ -1563,14 +1626,7 @@ test("security rule: code and writer hold one OWASP/CWE-only bullet, plan and de
       .split("\n")
       .filter((line) => line.startsWith("- **security** —"));
 
-  for (const consumer of ["code", "writer"] as const) {
-    const bullets = securityBullets(consumer);
-    assert.equal(bullets.length, 1, consumer);
-    assert.match(defined(bullets[0]), /OWASP\/CWE/u, consumer);
-    assert.doesNotMatch(defined(bullets[0]), /STRIDE/u, consumer);
-  }
-
-  for (const consumer of ["plan", "design"] as const) {
+  for (const consumer of ["code", "writer", "plan", "design"] as const) {
     const bullets = securityBullets(consumer);
     assert.equal(bullets.length, 1, consumer);
     assert.match(defined(bullets[0]), /STRIDE[\s\S]*OWASP\/CWE/u, consumer);
@@ -1578,6 +1634,31 @@ test("security rule: code and writer hold one OWASP/CWE-only bullet, plan and de
 
   for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
     assert.deepEqual(securityBullets(consumer), [], consumer);
+  }
+});
+
+test("proportionality rule: author and reviewer slices hold it once, utility actors and explorers hold none, and writers skip the reviewer-only coupling rule", () => {
+  const bar = read(templates, "quality-bar.md");
+
+  const count = (consumer: QualityConsumer, label: string) =>
+    qualityCriteria(bar, consumer, 0, specStage)
+      .split("\n")
+      .filter((line) => line.startsWith(label)).length;
+
+  for (const consumer of qualityConsumers) {
+    const reaches = ["code", "plan", "design", "writer"].includes(consumer);
+
+    assert.equal(
+      count(consumer, "- Proportionality:"),
+      reaches ? 1 : 0,
+      consumer
+    );
+
+    assert.equal(
+      count(consumer, "- Coupling:"),
+      ["code", "plan", "design"].includes(consumer) ? 1 : 0,
+      consumer
+    );
   }
 });
 
@@ -1809,7 +1890,7 @@ test("reviewPrompt renders MUST rejection confirmation instructions only when re
       "Keep ordinary `status` and `findings`",
       "A pending MUST rejection is open until explicit agreement",
       "omission is not confirmation",
-      request.requestId,
+      `Request ID: \`${request.finding}\``,
       request.claim.defect,
       `Proposed fix: ${request.claim.proposedFix}`,
       request.rationale,
@@ -2292,7 +2373,9 @@ test("fix-review-lite static: the brief template puts static sections before per
     "consumerSearch",
     "evidence",
     "fixBar",
+    "grounding",
     "mechanismBar",
+    "proportionality",
     "replyLimit",
   ]);
   assert.deepEqual(slotNames(volatilePart), [
@@ -2308,7 +2391,7 @@ test("fix-review-lite static: the brief template puts static sections before per
   assert.match(
     defined(staticPart.split("## Objective")[1]).split("## Reading bound")[0] ??
       "",
-    /\{\{fixBar\}\}\n\{\{mechanismBar\}\}/u
+    /\{\{fixBar\}\}\n\{\{mechanismBar\}\}\n\{\{proportionality\}\}\n\{\{grounding\}\}/u
   );
   assert.match(
     defined(staticPart.split("## Reading bound")[1]).split("## Reply")[0] ?? "",

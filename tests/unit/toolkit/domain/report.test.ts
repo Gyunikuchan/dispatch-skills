@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { requestAliases } from "../../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import {
   retroObservations,
   sanitizeFacts,
@@ -218,7 +219,7 @@ const parse = (confirmations?: unknown) =>
   parseReport({
     kind: "code",
     source: "claude[0]",
-    expectedRequestIds: ["request-1"],
+    expectedRequests: [{ requestId: "request-1", alias: "F001" }],
     text: JSON.stringify({
       status: "CLEAN",
       findings: [],
@@ -233,6 +234,7 @@ test("rejected MUST reports require exact explicit requested confirmations", () 
     [],
     [{ requestId: "request-1", decision: "agree", rationale: " " }],
     [{ requestId: "other", decision: "agree", rationale: "Evidence checked" }],
+    [{ requestId: "F002", decision: "agree", rationale: "Evidence checked" }],
     [
       {
         requestId: "request-1",
@@ -270,6 +272,132 @@ test("rejected MUST reports require exact explicit requested confirmations", () 
   if (result.ok) {
     assert.equal(result.confirmations?.[0]?.decision, "agree");
   }
+});
+
+const REPLY = { decision: "agree", rationale: "Evidence checked" };
+
+const parseWith = (
+  expectedRequests: readonly { requestId: string; alias: string }[],
+  confirmations?: unknown
+) =>
+  parseReport({
+    kind: "code",
+    source: "claude[0]",
+    expectedRequests,
+    text: JSON.stringify({
+      status: "CLEAN",
+      findings: [],
+      ...(!(confirmations === undefined) && { confirmations }),
+    }),
+  });
+
+const failureDetail = (result: ReturnType<typeof parseReport>) => {
+  assert.equal(result.ok, false);
+
+  return result.ok ? "" : result.failure.detail;
+};
+
+test("a confirmation reply keyed by the finding ID or the stored hash closes the same request", () => {
+  for (const key of ["F001", "request-1"]) {
+    const result = parse([{ requestId: key, ...REPLY }]);
+
+    assert.ok(result.ok, key);
+    assert.equal(result.confirmations?.[0]?.requestId, "request-1", key);
+  }
+
+  // Keying one request by both its ID and its hash is a duplicate reply.
+  assert.equal(
+    parse([
+      { requestId: "F001", ...REPLY },
+      { requestId: "request-1", ...REPLY },
+    ]).ok,
+    false
+  );
+});
+
+test("two requests for one finding take ruling-sequence aliases that the parser accepts and a bare finding ID cannot pick", () => {
+  const requests = [
+    { requestId: "hash-a", finding: "F001", rulingSeq: 3 },
+    { requestId: "hash-b", finding: "F001", rulingSeq: 5 },
+    { requestId: "hash-c", finding: "F002", rulingSeq: 5 },
+  ];
+
+  const expected = requestAliases(requests);
+
+  assert.deepEqual(expected, [
+    { requestId: "hash-a", alias: "F001@3" },
+    { requestId: "hash-b", alias: "F001@5" },
+    { requestId: "hash-c", alias: "F002" },
+  ]);
+
+  const closed = parseWith(expected, [
+    { requestId: "F001@3", ...REPLY },
+    { requestId: "F001@5", ...REPLY },
+    { requestId: "F002", ...REPLY },
+  ]);
+
+  assert.ok(closed.ok);
+
+  assert.deepEqual(
+    closed.confirmations?.map(({ requestId }) => requestId),
+    ["hash-a", "hash-b", "hash-c"]
+  );
+
+  const detail = failureDetail(
+    parseWith(expected, [
+      { requestId: "F001", ...REPLY },
+      { requestId: "F001@5", ...REPLY },
+      { requestId: "F002", ...REPLY },
+    ])
+  );
+
+  for (const id of ["F001@3", "F001@5", "F002", "unmatched", '"F001"']) {
+    assert.ok(detail.includes(id), `${id} in: ${detail}`);
+  }
+});
+
+test("confirmation failures name the expected IDs with the unmatched or missing IDs", () => {
+  const two = [
+    { requestId: "hash-a", alias: "F001" },
+    { requestId: "hash-b", alias: "F002" },
+  ];
+
+  const mistyped = failureDetail(
+    parseWith(two, [
+      { requestId: "F001", ...REPLY },
+      { requestId: "F02", ...REPLY },
+    ])
+  );
+
+  for (const id of ["F001", "F002", '"F02"']) {
+    assert.ok(mistyped.includes(id), `${id} in: ${mistyped}`);
+  }
+
+  assert.match(mistyped, /unmatched/u);
+
+  const absent = failureDetail(parseWith(two));
+
+  for (const id of ["F001", "F002"]) {
+    assert.ok(absent.includes(id), `${id} in: ${absent}`);
+  }
+
+  const partial = failureDetail(
+    parseWith(two, [{ requestId: "F002", ...REPLY }])
+  );
+
+  assert.ok(partial.includes("F001") && partial.includes("F002"), partial);
+  assert.match(partial, /missing[^;]*F001/u);
+});
+
+test("unmatched confirmation keys are clipped before they reach the retry detail", () => {
+  const detail = failureDetail(
+    parseWith(
+      [{ requestId: "hash-a", alias: "F001" }],
+      [{ requestId: `F${"x".repeat(500)}`, ...REPLY }]
+    )
+  );
+
+  assert.ok(detail.length < 400, String(detail.length));
 });
 
 test("family tags are scoped by review kind and unknown tags fall back to uncategorized", () => {

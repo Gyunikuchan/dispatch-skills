@@ -613,8 +613,6 @@ const DUPLICATE_BASELINE = {
   "skills/dispatch/references/diagnostics-format.md + skills/dispatch/references/toolkit.md": 4,
   "skills/dispatch/references/platforms.md + skills/dispatch/references/toolkit.md": 1,
   "skills/dispatch/references/review-coverage.md + skills/dispatch/references/toolkit.md": 4,
-  "skills/dispatch/references/review-rules.md + skills/dispatch/references/toolkit.md": 3,
-  "skills/dispatch/references/review-rules.md + skills/dispatch/references/verbs/implement.md": 1,
   "skills/dispatch/references/self-build.md + skills/dispatch/references/toolkit.md": 1,
   "skills/dispatch/references/toolkit.md + skills/dispatch/references/verbs/verify.md": 5,
   "skills/dispatch/references/toolkit.md + skills/dispatch/references/verifier-lanes.md": 1,

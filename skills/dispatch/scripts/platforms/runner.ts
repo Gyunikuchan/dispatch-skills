@@ -197,13 +197,6 @@ const runAttempts = async (
 
   const session = sessionScope(req.sessionRoot, ports.fs);
 
-  const resumeScope = {
-    ...session,
-    ...(!(ports.workspaceRoot === undefined) && {
-      workspaceRoot: ports.workspaceRoot,
-    }),
-  };
-
   const attachments = buildAttachmentBlock(
     req.attachments,
     ports.fs,
@@ -223,12 +216,18 @@ const runAttempts = async (
   };
 
   // The deadline and attachments follow the body so the body stays a stable prefix across launches.
-  const guarded = formatSafetyPrompt(
-    [body, deadlineLine, ...(attachments.text ? [attachments.text] : [])].join(
-      "\n\n"
-    ),
-    scope
-  );
+  // A nudge for a resumed session is one line: the session holds the guardrail already, and on Windows a line break would spill the prompt to a file.
+  const guarded =
+    req.inlineNudge === true && validSessionId(req.resume) !== null
+      ? nudgeLine(deadlineLine, body.trim())
+      : formatSafetyPrompt(
+          [
+            body,
+            deadlineLine,
+            ...(attachments.text ? [attachments.text] : []),
+          ].join("\n\n"),
+          scope
+        );
 
   const schemaText =
     hasText(req.schemaPath) && spec.schema === true
@@ -294,9 +293,9 @@ const runAttempts = async (
     instruction: string,
     wrapUpAt?: number
   ) => {
-    const prompt = formatSafetyPrompt(
-      `${deadlineNotice(deadline, timeoutMs, wrapUpAt)}\n\n${instruction}`,
-      resumeScope
+    const prompt = nudgeLine(
+      deadlineNotice(deadline, timeoutMs, wrapUpAt),
+      instruction
     );
 
     return preparePrompt({ ...launch, resume, timeoutMs }, prompt);
@@ -1095,6 +1094,13 @@ const WRAP_UP_FLOOR_MS = 10 * 60_000;
 /** Prompt for the one-time wrap-up resume; the run deadline line is prepended by the runner. */
 export const WRAP_UP_PROMPT =
   "The delegate run is about to reach its deadline. Make no further tool calls. Wrap up now and return your final answer in the format the original prompt requires, based on the work done so far.";
+
+const GUARDRAIL_REMINDER =
+  "The security guardrail from your first prompt still applies.";
+
+/** The one-line prompt of a resume: the session already holds the full guardrail from its first prompt. */
+const nudgeLine = (notice: string, instruction: string) =>
+  `${notice} ${instruction} ${GUARDRAIL_REMINDER}`;
 
 /** One-line deadline notice inside every guarded prompt. */
 const deadlineNotice = (

@@ -1,27 +1,22 @@
 # Decision Frame
 
-Investigate before consulting the user. A user question or a [ruling report](#ruling-report) presents four parts:
-
-1. **Conflict or blocker:** State the pending or ruled decision.
-2. **Verified facts:** Cite inspected code, tests or artifacts.
-3. **Recommendation:** Propose an action, or give the ruling, with technical rationale.
-4. **Consequences:** Give trade-offs and the effect of alternatives.
+Investigate before consulting the user. A user question or a [ruling report](#ruling-report) presents four parts: the **conflict or blocker** (the pending or ruled decision), **verified facts** (inspected code, tests or artifacts), a **recommendation** or ruling with technical rationale, and **consequences** (trade-offs and the effect of alternatives).
 
 ## User Gate Boundaries
 
-At medium and above, implementation approval is one approval tuple of spec hash, plan hash and optional design hash, recorded with `by: "user"` and a verbatim quote. Waivers, manual completion and selection of xhigh/max also require verbatim user quotes.
+At medium and above, implementation approval is one approval tuple of spec, plan and optional design hash, recorded with `by: "user"` and a verbatim quote; waivers, manual completion and xhigh/max selection also need one.
 
-Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision. The orchestrator [role](../SKILL.md#dispatch) lists the decisions it owns.
+Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
-A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>` and edit no spec text. `focus` is replace-only (0-5 bullets): re-record the full set with its visual plus a deviation bullet; at five, merge it into the closest bullet and keep detail in the ruling rationale.
+A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only ([0-5 bullets](toolkit.md#focus)): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 
-A gate that implies a spec or plan edit summarizes the edit (exact text only when short) and shows the resulting hash, so one quote covers the decision, `confirm` and `approval`.
+A gate that implies a spec or plan edit shows its summary and resulting hash, so one quote covers the decision, `confirm` and `approval`. Unless a gate above applies, an edit that follows from intent the user stated, with no trade-off they have not weighed, is a cited, reported `non-intent` edit, since their words already decided it. Example: a rule that a category is never filtered implies an exemption. Ask when an edit trades one user ask against another (a byte cap) or the intent reads more than one way.
 
 ## Templates by trigger
 
 ### Spec approval
 
-Use the scope check for the next-stage recommendation. Follow [spec confirmation](spec-stage.md#resolve-and-author) and [approval provenance](spec-stage.md#approval).
+Use the scope check for the next-stage recommendation; follow [spec confirmation](spec-stage.md#resolve-and-author) and [approval provenance](spec-stage.md#approval).
 
 ```markdown
 Approve the spec?
@@ -70,16 +65,16 @@ Record: <tuple> [tuple](toolkit.md#approval)
 
 | Trigger | Present | Recommend and rule |
 | --- | --- | --- |
-| Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection or specific intent change; explain scope and verification effects; follow [intent rulings](review-rules.md#intent-and-findings) |
-| Writer scope request | Needed paths, rationale, verified ownership, interface impact | Approve routine additive scope: edit the plan, notify affected writers; escalate only when a user gate applies, with a bounded alternative |
-| Red baseline | Exact failed commands, logs, root cause | Repair, retained known failure or stop, with confidence limits; a known failure is not a pass or a criterion waiver |
+| Intent finding | Claim, governing REQs/DECs, inspected source | Settled-evidence rejection or specific intent change; explain scope and verification effects; follow [intent rulings](review-rules.md#adjudicate) |
+| Writer scope request | Paths, rationale, verified ownership, interface impact | Approve routine additive scope: edit the plan, notify affected writers; at a user gate, escalate with a bounded alternative |
+| Red baseline | Failed commands, logs, root cause | Repair, retained known failure or stop, with confidence limits; a known failure is not a pass or a criterion waiver |
 | Failed task | Failed behavior, retained candidate, logs, verified cause | Bounded repair, clarified scope, retry or stop; preserve completed independent work; use [manual completion](toolkit.md#manual-complete) only with criterion evidence |
-| Optional findings | Bounded options, affected paths, benefits | Which to select, with cost or risk; record unselected work as follow-up; user selection authorizes adjacent work |
-| Concerns | Evidence and impact; observed limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
+| Optional findings | Bounded options, paths, benefits | Which to select, with cost or risk; record the rest as follow-up; user selection authorizes adjacent work |
+| Concerns | Evidence and impact; limitations apart from claims needing investigation | Repair, a bounded limitation or stop; escalate only material intent decisions |
 
 ### Ruling report
 
-Send it in the next user update; do not wait for a reply.
+Send it in the next user update, not after a reply.
 
 ```markdown
 Ruled: <decision>
@@ -90,18 +85,18 @@ Consequences: <trade-offs, how to reverse>
 
 ### Review escalation
 
-Present the recurring finding, prior accepted fixes, inspected feasibility and remaining uncertainty. Recommend keeping, relaxing or splitting the requirement, with concrete alternatives. Intent changes follow [spec operation](spec-stage.md#revision-protocol).
+Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives. Intent changes follow [spec operation](spec-stage.md#revision-protocol).
 
-A step-back outcome `user` ([step-back procedure](review-rules.md#step-back-procedure)) enters here. Present the cause shared by the round's fix-induced findings and hot units and the outcomes considered, with why `patch`, `rewrite` and `re-author` do not remove it. Recommend one option.
+A step-back outcome `user` ([step-back procedure](review-rules.md#step-back-procedure)) enters here: present the cause shared by the round's fix-induced findings and hot units, why `patch`, `rewrite` and `re-author` do not remove it, and one recommended option.
 
-A `review-ceiling` refusal is the ceiling branch of the [continuation rule](review-rules.md#review-provenance-and-applicability). Present the recurring findings, each prior accepted fix, and why that fix failed, verified against current artifacts. Recommend exactly one option from the evidence:
+A `review-ceiling` refusal is the [continuation rule's](review-rules.md#rounds-and-convergence) ceiling branch. Recommend exactly one option from the evidence:
 
-- Re-author the artifact from current knowledge under a different approach.
-- Raise the level, or use a higher model or effort, for one more round.
+- Re-author from current knowledge under a different approach.
+- Raise the level, model or effort for one more round.
 - Relax or split the failing requirement.
-- `close:` Close the review at the current round. Apply all remaining accepted MUST fixes and proceed with fixes outside the reviewed baseline recorded as un-re-reviewed. Offer this only for plan and design reviews.
-- `defer:` Defer remaining accepted MUST findings as follow-ups. Offer this only for plan and design reviews.
+- `close:` Close the review at the current round, applying all remaining accepted MUST fixes and recording fixes outside the reviewed baseline as un-re-reviewed.
+- `defer:` Defer remaining accepted MUST findings as follow-ups.
 
-Both options grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form the [confirmation-only predicate](review-rules.md#review-provenance-and-applicability) sets.
+Offer `close:` and `defer:` only for plan and design reviews; they grant zero additional quality rounds. A pending MUST rejection still triggers a round, whose form the [confirmation-only predicate](toolkit.md#review-run) sets.
 
-Record the user's decision with the refusal `skeleton`, filled with their option, evidence and actual quote. See the [escalation record](toolkit.md#escalation).
+Record the decision with the refusal `skeleton`, filled with their option, evidence and actual quote ([escalation record](toolkit.md#escalation)).

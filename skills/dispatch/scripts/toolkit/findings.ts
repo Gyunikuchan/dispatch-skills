@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { loadRejections, rejectionState } from "./confirmations.ts";
+import {
+  loadRejections,
+  rejectionState,
+  requestAliases,
+} from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
 import type { CoverageDecision, CoverageState } from "./coverage.ts";
@@ -20,7 +24,11 @@ import {
   matchFinding,
   parseReport,
 } from "./domain/report.ts";
-import { effectiveSeverity, findingRulings } from "./domain/severity.ts";
+import {
+  effectiveSeverity,
+  findingRulings,
+  isOmittedRating,
+} from "./domain/severity.ts";
 import type {
   Finding,
   ReviewKind,
@@ -55,6 +63,8 @@ import type {
 } from "./review-state.ts";
 
 export type Finalized = FindingsValue & { escalations: RecordInput[] };
+
+const isDuplicate = ({ dupOf }: Finding) => dupOf !== undefined && dupOf !== "";
 
 // oxlint-disable-next-line eslint/complexity -- finalization branches per reply state, report parse outcome, and confirmation class.
 export const finalizeRound = (input: {
@@ -97,7 +107,7 @@ export const finalizeRound = (input: {
       kind: input.kind,
       source: reply.slot,
       text: reply.text,
-      expectedRequestIds: requests.map((request) => request.requestId),
+      expectedRequests: requestAliases(requests),
     });
 
     if (!parsed.ok) {
@@ -124,10 +134,24 @@ export const finalizeRound = (input: {
     return parsed.findings;
   });
 
+  const collected = collectFindings(input.round, drafts);
+
+  // A merged group is omitted only when every report of it is, so a kept duplicate keeps its primary.
+  const keptGroups = new Set(
+    collected
+      .filter(
+        ({ impact, trigger, category }) =>
+          !isOmittedRating(impact, trigger, category)
+      )
+      .map((finding) => (isDuplicate(finding) ? finding.dupOf : finding.id))
+  );
+
+  const primaries = collected.filter((finding) => !isDuplicate(finding));
+
+  const omitted = primaries.filter(({ id }) => !keptGroups.has(id));
+
   const findings: RoundFinding[] = [
-    ...collectFindings(input.round, drafts).filter(
-      (finding) => finding.dupOf === undefined || finding.dupOf === ""
-    ),
+    ...primaries.filter(({ id }) => keptGroups.has(id)),
     ...(input.redGaps ?? []),
   ];
 
@@ -260,6 +284,7 @@ export const finalizeRound = (input: {
     cap: input.cap,
     level: input.level,
     findings,
+    ...(omitted.length > 0 && { omitted }),
     units: [],
     clusters: [...clusters].map(([file, items]) => ({ file, findings: items })),
     failed: input.replies.filter(
@@ -283,6 +308,7 @@ export type RoundCauseScope = "standard" | "confirmation" | "coverage";
 export const roundCause = (input: {
   scope: RoundCauseScope;
   findings: readonly RoundFinding[];
+  omitted?: readonly RoundFinding[];
   replies: readonly SlotOutcome[];
 }): RoundCause => {
   const counts = {
@@ -307,7 +333,7 @@ export const roundCause = (input: {
 
   const unanswered =
     !input.replies.some((reply) => reply.state === "done") ||
-    input.findings.length === 0;
+    input.findings.length + (input.omitted?.length ?? 0) === 0;
 
   const primary = (): RoundCause["primary"] => {
     if (counts.failed > 0 && unanswered) {

@@ -774,7 +774,7 @@ test("review run summary lists first findings by severity", async () => {
     const rating = {
       MUST: { impact: "blocks", trigger: "realistic" },
       SHOULD: { impact: "degrades", trigger: "realistic" },
-      CONSIDER: { impact: "minor", trigger: "contrived" },
+      CONSIDER: { impact: "minor", trigger: "realistic" },
     } as const;
 
     const finding = (severity: keyof typeof rating, i: number) => ({
@@ -1380,4 +1380,247 @@ test("review prompts attach the pinned design increment and omit it when the pla
     await designContextOf(false, true),
     /Approved technical-design context/u
   );
+});
+
+// SECTION: Omission of contrived low-impact findings
+
+const rated = (
+  tag: string,
+  impact: string,
+  trigger: string,
+  locus: string,
+  defect: string
+) => ({
+  impact,
+  trigger,
+  tag,
+  locus,
+  defect,
+  proposedFix: `Repair ${defect}`,
+});
+
+const scripted = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  textFor: (platform: string) => string | undefined
+) => {
+  f.deps.delegate = async (platform) => {
+    await Promise.resolve();
+    const reply = textFor(platform);
+
+    return reply === undefined
+      ? {
+          outcome: { status: "fail", cls: "config", detail: "No reply" },
+          invocations: [],
+        }
+      : {
+          outcome: { status: "ok", text: reply, sessionId: null },
+          invocations: [],
+        };
+  };
+};
+
+test("review run leaves contrived low-impact findings out of the adjudicated set and counts them", async () => {
+  const f = await fixture();
+
+  try {
+    const reply = JSON.stringify({
+      status: "FINDINGS",
+      findings: [
+        rated(
+          "reliability",
+          "minor",
+          "contrived",
+          "§ Alpha",
+          "Alpha stale cache"
+        ),
+        rated(
+          "reliability",
+          "degrades",
+          "realistic",
+          "§ Beta",
+          "Beta lost update"
+        ),
+        rated(
+          "security",
+          "degrades",
+          "contrived",
+          "§ Gamma",
+          "Gamma odd header"
+        ),
+        rated(
+          "maintainability",
+          "minor",
+          "contrived",
+          "§ Delta",
+          "Delta long helper"
+        ),
+        rated(
+          "standards",
+          "degrades",
+          "contrived",
+          "§ Epsilon",
+          "Epsilon naming drift"
+        ),
+      ],
+    });
+
+    scripted(f, () => reply);
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    const saved = narrow(
+      f.read(1, "findings.json"),
+      withFields({
+        findings: listOf(withFields({ id: text, locus: text })),
+        omitted: listOf(withFields({ id: text, locus: text })),
+      })
+    );
+
+    assert.deepEqual(
+      saved.findings.map(({ locus }) => locus),
+      ["§ Beta", "§ Delta", "§ Epsilon"]
+    );
+    assert.deepEqual(
+      saved.omitted.map(({ id, locus }) => ({ id, locus })),
+      [
+        { id: "R1-F001", locus: "§ Alpha" },
+        { id: "R1-F003", locus: "§ Gamma" },
+      ]
+    );
+
+    const markdown = fs.readFileSync(
+      path.join(f.session, ".state/reviews/plan-work.plan/round-1/findings.md"),
+      "utf-8"
+    );
+
+    assert.doesNotMatch(markdown, /Alpha|Gamma/u);
+    assert.match(markdown, /Beta/u);
+
+    const rulings = narrow(
+      f.read(1, "rulings.json"),
+      listOf(withFields({ data: withFields({ subject: text }) }))
+    ).map((row) => row.data.subject);
+
+    assert.deepEqual(rulings, [
+      "review:plan-work.plan:R1-F002",
+      "review:plan-work.plan:R1-F004",
+      "review:plan-work.plan:R1-F005",
+    ]);
+    assert.equal(
+      narrow(result.value, withFields({ findingsCount: numeric }))
+        .findingsCount,
+      3
+    );
+    assert.match(result.output.summary, /, 2 omitted[,;]/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run keeps a merged group when any duplicate is not contrived low-impact", async () => {
+  const f = await fixture();
+
+  try {
+    const finding = (impact: string, trigger: string) =>
+      JSON.stringify({
+        status: "FINDINGS",
+        findings: [
+          rated("reliability", impact, trigger, "§ Work", "Shared write race"),
+        ],
+      });
+
+    scripted(f, (platform) =>
+      platform === "claude"
+        ? finding("minor", "contrived")
+        : finding("degrades", "realistic")
+    );
+
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    const saved = narrow(
+      f.read(1, "findings.json"),
+      withFields({
+        findings: listOf(
+          withFields({ id: text, trigger: text, sources: listOf(text) })
+        ),
+      })
+    );
+
+    assert.equal(saved.findings.length, 1);
+    assert.equal(saved.findings[0]?.trigger, "contrived");
+    assert.equal(saved.findings[0]?.sources.length, 2);
+    assert.equal(
+      Object.hasOwn(
+        narrow(f.read(1, "findings.json"), withFields({ findings: anything })),
+        "omitted"
+      ),
+      false
+    );
+    assert.doesNotMatch(result.output.summary, /omitted/u);
+    assert.match(
+      fs.readFileSync(
+        path.join(
+          f.session,
+          ".state/reviews/plan-work.plan/round-1/findings.md"
+        ),
+        "utf-8"
+      ),
+      /Shared write race/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run does not read a round with only omitted findings as unanswered", async () => {
+  const f = await fixture();
+
+  try {
+    const first = await f.call();
+    assert.equal(first.exit, 0);
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "accepted",
+      fix: "proposed",
+      rationale: "Fixed the race",
+    });
+    fs.appendFileSync(f.plan, "\n## New work\nChanged.\n");
+
+    const omittedOnly = JSON.stringify({
+      status: "FINDINGS",
+      findings: [
+        rated(
+          "reliability",
+          "minor",
+          "contrived",
+          "§ Work",
+          "Alpha stale cache"
+        ),
+      ],
+    });
+
+    scripted(f, (platform) =>
+      platform === "claude" ? omittedOnly : undefined
+    );
+    const second = await f.call();
+    assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+    const saved = narrow(
+      f.read(2, "findings.json"),
+      withFields({
+        findings: listOf(anything),
+        omitted: listOf(anything),
+        failed: listOf(anything),
+        cause: withFields({ primary: text }),
+      })
+    );
+
+    assert.equal(saved.findings.length, 0);
+    assert.equal(saved.omitted.length, 1);
+    assert.equal(saved.failed.length, 1);
+    assert.equal(saved.cause.primary, "clean");
+  } finally {
+    f.cleanup();
+  }
 });

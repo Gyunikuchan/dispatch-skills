@@ -11,6 +11,7 @@ import {
   IDLE_TIMEOUT_MS,
   runDelegate,
 } from "../../../skills/dispatch/scripts/platforms/runner.ts";
+import { GUARDRAIL_HEADER } from "../../../skills/dispatch/scripts/platforms/sensitive-paths.ts";
 import type {
   PlatformSpec,
   ProcessResult,
@@ -22,6 +23,7 @@ import {
   ok,
   posix,
   req,
+  windows,
 } from "./helpers/runner-harness.ts";
 
 test("fresh and resumed launches state the same run deadline", async () => {
@@ -985,4 +987,137 @@ test("deadline notice: effort retry draws a fresh preset id and resumes send non
   assert.match(second, /--session-id preset-2/u);
   assert.ok(!first.includes("--resume"));
   assert.ok(!second.includes("--resume"));
+});
+
+// SECTION: Resume nudges on Windows, where a prompt with a line break spills to a file
+
+const REMINDER = "The security guardrail from your first prompt still applies.";
+
+const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+/** The one argv entry that carries the prompt, checked to hold no line break and no spill pointer. */
+const inlinePrompt = (argv: readonly string[] | undefined) => {
+  const prompt = (argv ?? []).find((arg) => arg.includes("[DEADLINE]:")) ?? "";
+  assert.notEqual(prompt, "", "the prompt rides on argv");
+  assert.doesNotMatch(prompt, /[\r\n]/u, "the prompt is one line");
+  assert.ok(!prompt.includes(GUARDRAIL_HEADER), "no full guardrail");
+  assert.equal(count(prompt, REMINDER), 1, "one guardrail reminder");
+
+  return prompt;
+};
+
+test("windows wrap-up resume reaches the model inline as one line with the guardrail reminder", async () => {
+  const h = harness(windows);
+
+  const run = runDelegate(
+    claude,
+    { ...req, timeoutMs: 1_800_000 },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  h.clock.advance(1_500_000);
+  await flush();
+  h.finish(ok({ exit: null, signal: "SIGTERM", stdout: "partial" }));
+  await flush();
+  await flush();
+  // Windows stops the first launch with a taskkill process of its own.
+  const launches = h.launches.filter((launch) => launch.argv[0] !== "taskkill");
+  assert.equal(launches.length, 2);
+  const prompt = inlinePrompt(launches[1]?.argv);
+  assert.ok(prompt.includes("Make no further tool calls"));
+  assert.ok(prompt.includes("(5m remaining)"));
+  assert.ok(
+    !(h.fs.files.get("/r/brief.md") ?? "").includes(
+      "Make no further tool calls"
+    ),
+    "the wrap-up prompt is not spilled"
+  );
+  h.finish(
+    ok({
+      stdout: JSON.stringify({
+        type: "result",
+        result: "FINAL",
+        session_id: "sess-1",
+      }),
+    })
+  );
+  await run;
+});
+
+test("windows continue resume reaches the model inline as one line with the guardrail reminder", async () => {
+  const h = harness(windows);
+  const run = runDelegate(makeNudgeSpec("sess1"), req, "cli", h.ports);
+
+  await flush();
+  h.finish(ok({ exit: 1, stdout: "empty" }));
+  await flush();
+  await flush();
+  assert.equal(h.launches.length, 2);
+  assert.ok(inlinePrompt(h.launches[1]?.argv).includes(CONTINUE_PROMPT));
+  assert.equal(h.launches[1]?.argv[1], "resume:sess1");
+  h.finish(ok({ stdout: "FINAL" }));
+  await run;
+  assert.equal(
+    h.fs.files.get("/r/brief.md")?.startsWith(GUARDRAIL_HEADER),
+    true
+  );
+});
+
+test("windows report-retry launch with an inline nudge sends its instruction as one line", async () => {
+  const h = harness(windows, {
+    "/r/p.md": "Reply with only the final JSON report.",
+  });
+
+  const run = runDelegate(
+    makeNudgeSpec("sess1"),
+    { ...req, resume: "sess1", inlineNudge: true },
+    "cli",
+    h.ports
+  );
+
+  await flush();
+  assert.equal(h.launches.length, 1);
+  assert.equal(h.launches[0]?.argv[1], "resume:sess1");
+  const prompt = inlinePrompt(h.launches[0]?.argv);
+  assert.ok(prompt.includes("Reply with only the final JSON report."));
+  assert.equal(h.fs.files.has("/r/brief.md"), false, "no spill file");
+  h.finish(ok({ stdout: "FINAL" }));
+  await run;
+});
+
+test("windows launches keep the full guardrail without an inline nudge", async () => {
+  const cases = [
+    { name: "fresh launch", over: {} },
+    {
+      name: "relaunch with the original brief and a valid resume id",
+      over: { resume: "sess1" },
+    },
+    {
+      name: "invalid resume id",
+      over: { resume: "bad id", inlineNudge: true as const },
+    },
+  ];
+
+  for (const { name, over } of cases) {
+    const h = harness(windows, { "/r/p.md": "Original brief" });
+
+    const run = runDelegate(
+      makeNudgeSpec("sess1"),
+      { ...req, ...over },
+      "cli",
+      h.ports
+    );
+
+    // eslint-disable-next-line no-await-in-loop
+    await flush();
+    h.finish(ok({ stdout: "FINAL" }));
+    // eslint-disable-next-line no-await-in-loop
+    await run;
+    const spilled = h.fs.files.get("/r/brief.md") ?? "";
+    assert.ok(spilled.startsWith(GUARDRAIL_HEADER), name);
+    assert.ok(spilled.includes("Original brief"), name);
+    assert.ok(!spilled.includes(REMINDER), name);
+  }
 });

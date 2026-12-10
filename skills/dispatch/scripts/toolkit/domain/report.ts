@@ -64,7 +64,7 @@ const CONFIRMATION_DECISIONS = ["agree", "disagree"] as const;
 export type ConfirmationDecision = (typeof CONFIRMATION_DECISIONS)[number];
 
 const isConfirmationDecision = (
-  value: unknown
+  value: JsonValue | undefined
 ): value is ConfirmationDecision =>
   CONFIRMATION_DECISIONS.some((decision) => decision === value);
 
@@ -305,12 +305,18 @@ interface Confirmation {
   rationale: string;
 }
 
+/** A stored request and the finding-ID alias reviewers see in the prompt and reply with. */
+export interface ExpectedRequest {
+  requestId: string;
+  alias: string;
+}
+
 interface ReportInput {
   kind: ReviewKind;
   source: string;
   text: string;
   truncated?: boolean;
-  expectedRequestIds?: readonly string[];
+  expectedRequests?: readonly ExpectedRequest[];
 }
 
 const fail = (kind: ReportFailureKind, detail: string): ReportResult => ({
@@ -334,17 +340,71 @@ type ParseResult<T> = { ok: true; value: T } | { ok: false; detail: string };
 const CONFIRMATION_FAILURE =
   "confirmation needs a unique requestId, explicit decision and rationale";
 
+const KEY_CLIP = 80;
+
+const aliasList = (requests: readonly ExpectedRequest[]) =>
+  requests.map(({ alias }) => alias).join(", ");
+
+// NOTE: reply keys are delegate text, so the retry detail clips and sanitises the unmatched ones.
+const assignedFailure = (
+  expected: readonly ExpectedRequest[],
+  unmatched: readonly string[],
+  missing: readonly ExpectedRequest[]
+): ParseResult<never> => ({
+  ok: false,
+  detail: [
+    "each assigned confirmation request requires exactly one explicit reply",
+    `expected IDs: ${aliasList(expected)}`,
+    ...(unmatched.length
+      ? [
+          `unmatched IDs: ${unmatched
+            .map((key) => JSON.stringify(sanitizeText(key).slice(0, KEY_CLIP)))
+            .join(", ")}`,
+        ]
+      : []),
+    ...(missing.length ? [`missing IDs: ${aliasList(missing)}`] : []),
+  ].join("; "),
+});
+
+const parseConfirmationItem = (item: JsonValue): ParseResult<Confirmation> => {
+  if (
+    item === null ||
+    typeof item !== "object" ||
+    Array.isArray(item) ||
+    Object.keys(item).toSorted().join("\0") !== "decision\0rationale\0requestId"
+  ) {
+    return {
+      ok: false,
+      detail:
+        "confirmation fields must be exactly requestId, decision, rationale",
+    };
+  }
+
+  const { requestId, decision, rationale } = item;
+
+  if (
+    !isNonBlank(requestId) ||
+    !isConfirmationDecision(decision) ||
+    !isNonBlank(rationale)
+  ) {
+    return { ok: false, detail: CONFIRMATION_FAILURE };
+  }
+
+  const safe = sanitizeText(rationale);
+
+  return safe
+    ? { ok: true, value: { requestId, decision, rationale: safe } }
+    : { ok: false, detail: CONFIRMATION_FAILURE };
+};
+
+/** A reply key is the finding-ID alias or the stored hash; the result carries the stored hash. */
 const parseConfirmations = (
   raw: JsonValue | undefined,
-  expectedIds: readonly string[] | undefined
+  expected: readonly ExpectedRequest[] | undefined
 ): ParseResult<Confirmation[]> => {
   if (raw === undefined) {
-    if (expectedIds !== undefined && expectedIds.length !== 0) {
-      return {
-        ok: false,
-        detail:
-          "each assigned confirmation request requires exactly one explicit reply",
-      };
+    if (expected !== undefined && expected.length !== 0) {
+      return assignedFailure(expected, [], expected);
     }
 
     return { ok: true, value: [] };
@@ -355,51 +415,42 @@ const parseConfirmations = (
   }
 
   const confirmations: Confirmation[] = [];
+  const unmatched: string[] = [];
 
   for (const item of raw) {
-    if (
-      item === null ||
-      typeof item !== "object" ||
-      Array.isArray(item) ||
-      Object.keys(item).toSorted().join("\0") !==
-        "decision\0rationale\0requestId"
-    ) {
-      return {
-        ok: false,
-        detail:
-          "confirmation fields must be exactly requestId, decision, rationale",
-      };
+    const parsed = parseConfirmationItem(item);
+
+    if (!parsed.ok) {
+      return parsed;
     }
 
-    const { requestId, decision, rationale } = item;
+    const { requestId: key } = parsed.value;
 
-    if (
-      !isNonBlank(requestId) ||
-      !isConfirmationDecision(decision) ||
-      !isNonBlank(rationale)
-    ) {
+    const match = expected?.find(
+      (request) => request.alias === key || request.requestId === key
+    );
+
+    if (expected !== undefined && match === undefined) {
+      unmatched.push(key);
+      continue;
+    }
+
+    const requestId = match?.requestId ?? key;
+
+    if (confirmations.some((reply) => reply.requestId === requestId)) {
       return { ok: false, detail: CONFIRMATION_FAILURE };
     }
 
-    const safe = sanitizeText(rationale);
-
-    if (!safe || confirmations.some((reply) => reply.requestId === requestId)) {
-      return { ok: false, detail: CONFIRMATION_FAILURE };
-    }
-
-    confirmations.push({ requestId, decision, rationale: safe });
+    confirmations.push({ ...parsed.value, requestId });
   }
 
-  if (
-    expectedIds !== undefined &&
-    (confirmations.length !== expectedIds.length ||
-      confirmations.some((reply) => !expectedIds.includes(reply.requestId)))
-  ) {
-    return {
-      ok: false,
-      detail:
-        "each assigned confirmation request requires exactly one explicit reply",
-    };
+  const missing = (expected ?? []).filter(
+    (request) =>
+      !confirmations.some((reply) => reply.requestId === request.requestId)
+  );
+
+  if (expected !== undefined && (unmatched.length || missing.length)) {
+    return assignedFailure(expected, unmatched, missing);
   }
 
   return { ok: true, value: confirmations };
@@ -700,7 +751,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
 
   const parsedConfirmations = parseConfirmations(
     Object.hasOwn(value, "confirmations") ? value["confirmations"] : undefined,
-    input.expectedRequestIds
+    input.expectedRequests
   );
 
   if (!parsedConfirmations.ok) {

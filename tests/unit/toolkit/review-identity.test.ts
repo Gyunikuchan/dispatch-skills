@@ -1132,7 +1132,12 @@ const seedIdentityRounds = (
   }
 };
 
-const confirmationOf = (request: RejectionRequest, rationale: string) => {
+// The saved slot report keys its reply by the finding ID the prompt showed; `key` overrides that.
+const confirmationOf = (
+  request: RejectionRequest,
+  rationale: string,
+  key = request.finding
+) => {
   const responder = {
     slot: "reviewer",
     platform: "codex",
@@ -1151,9 +1156,7 @@ const confirmationOf = (request: RejectionRequest, rationale: string) => {
     slotText: JSON.stringify({
       status: "CLEAN",
       findings: [],
-      confirmations: [
-        { requestId: request.requestId, decision: "agree", rationale },
-      ],
+      confirmations: [{ requestId: key, decision: "agree", rationale }],
     }),
   };
 };

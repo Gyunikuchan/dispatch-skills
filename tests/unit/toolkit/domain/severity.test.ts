@@ -6,7 +6,10 @@ import {
   currentSeverity,
   effectiveSeverity,
   findingRulings,
+  IMPACTS,
+  isOmittedRating,
   isSeverity,
+  TRIGGERS,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/severity.ts";
 
 const ruling = (
@@ -168,5 +171,35 @@ describe("findingRulings", () => {
       findingRulings(rows, "plan-a", "R1-F001").map(({ data }) => data.n),
       [1, 4]
     );
+  });
+});
+
+describe("isOmittedRating", () => {
+  test("holds for exactly the two contrived low-impact cells of the table", () => {
+    const omitted = IMPACTS.flatMap((impact) =>
+      TRIGGERS.filter((trigger) =>
+        isOmittedRating(impact, trigger, "reliability")
+      ).map((trigger) => `${impact}/${trigger}`)
+    );
+
+    assert.deepEqual(omitted, ["degrades/contrived", "minor/contrived"]);
+  });
+
+  test("never holds for the standards or maintainability categories", () => {
+    for (const category of ["standards", "maintainability"]) {
+      for (const impact of IMPACTS) {
+        for (const trigger of TRIGGERS) {
+          assert.equal(
+            isOmittedRating(impact, trigger, category),
+            false,
+            `${category} ${impact}/${trigger}`
+          );
+        }
+      }
+    }
+  });
+
+  test("keeps a finding without a rating", () => {
+    assert.equal(isOmittedRating(undefined, undefined, "reliability"), false);
   });
 });

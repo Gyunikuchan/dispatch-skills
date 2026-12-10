@@ -7,6 +7,7 @@ import { test } from "node:test";
 import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
+import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   cliWaveState,
@@ -758,6 +759,80 @@ test("voice deadline: targets share the wave budget across validation retries", 
   }
 });
 
+const confirmationReply = (requestId: string) =>
+  JSON.stringify({
+    status: "CLEAN",
+    findings: [],
+    confirmations: [
+      { requestId, decision: "agree", rationale: "Evidence checked" },
+    ],
+  });
+
+test("a report retry after a mistyped confirmation ID carries the expected and unmatched IDs", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const expectedRequests = [{ requestId: "a".repeat(64), alias: "F001" }];
+
+    const texts = [confirmationReply("F01"), confirmationReply("F001")];
+
+    const check = (text: string): Validation => {
+      const parsed = parseReport({
+        kind: "code",
+        source: "claude[0]",
+        text,
+        expectedRequests,
+      });
+
+      return parsed.ok
+        ? { ok: true, text }
+        : {
+            ok: false,
+            cls: "no-report",
+            reason: `${parsed.failure.kind}: ${parsed.failure.detail}`,
+          };
+    };
+
+    f.deps.delegate = async (platform, request, mode) => {
+      await Promise.resolve();
+      f.launches.push({ platform, request, mode });
+
+      return {
+        outcome: {
+          status: "ok",
+          text: defined(texts[f.launches.length - 1]),
+          sessionId: "session-one",
+        },
+        invocations: [],
+      };
+    };
+
+    const outcomes = await fanOut(
+      {
+        dir: path.join(f.session, "mistyped-id"),
+        slots: [slot("claude")],
+        prompt: "question",
+        validate: check,
+        quota,
+      },
+      f.deps
+    );
+
+    assert.equal(outcomes[0]?.state, "done");
+    assert.equal(f.launches.length, 2);
+
+    const retry = fs.readFileSync(
+      defined(f.launches[1]).request.promptPath,
+      "utf-8"
+    );
+
+    assert.match(retry, /expected IDs: F001/u);
+    assert.match(retry, /unmatched IDs: "F01"/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("no-report resume retries the session report, defers other verdicts, resets per model and honors the voice deadline", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -847,6 +922,12 @@ test("no-report resume retries the session report, defers other verdicts, resets
       "utf-8"
     );
 
+    assert.doesNotMatch(prompt, /[\r\n]/u, "the report retry is one line");
+    assert.deepEqual(
+      f.launches.map((launch) => launch.request.inlineNudge),
+      [undefined, true, true],
+      "only the report-retry launches send a bare nudge"
+    );
     assert.match(prompt, /uncovered-scope: no JSON report object found/u);
     assert.match(prompt, /final JSON report/iu);
     assert.match(prompt, /confirmations/iu);
@@ -7926,11 +8007,19 @@ test("rerun starts fresh without resuming stale, retaken, interrupted or failed 
       calls.push({ resume: req.resume, model: req.model });
 
       if ((req.resume ?? "") !== "") {
+        assert.equal(req.inlineNudge, true);
+
         return {
           outcome: { status: "fail", cls: "auth", detail: "failed" },
           invocations: [],
         };
       }
+
+      assert.equal(
+        req.inlineNudge,
+        undefined,
+        "a fresh launch keeps the full guardrail"
+      );
 
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       const state = JSON.parse(
@@ -8422,6 +8511,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         await Promise.resolve();
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
+        assert.equal(req.inlineNudge, true);
         assert.match(
           fs.readFileSync(req.promptPath, "utf-8"),
           /Continue the task/u
@@ -8529,6 +8619,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
         await Promise.resolve();
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 1);
+        assert.equal(req.inlineNudge, true);
         assert.equal(fs.readFileSync(req.promptPath, "utf-8"), "report prompt");
 
         return {
@@ -8581,6 +8672,7 @@ test("rerun resumes from its saved session, report prompt, stall and replaced ch
 
         assert.equal(req.resume, "ses_abc");
         assert.equal(req.resumesUsed, 2);
+        assert.equal(req.inlineNudge, true);
         assert.match(
           fs.readFileSync(req.promptPath, "utf-8"),
           /Continue the task/u
