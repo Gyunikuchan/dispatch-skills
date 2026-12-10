@@ -6,7 +6,11 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { owedLiteRound } from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
+import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
+import {
+  owedLite,
+  owedLiteRound,
+} from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
 import {
   appendRecords,
   currentHashes,
@@ -107,7 +111,12 @@ const installLiteTemplate = (f: Fixture) => {
   );
 };
 
-const brief = async (f: Fixture, artifact = f.plan) => {
+// `artifact` null renders the owed review without a target; more targets than one are for the refusal test.
+const brief = async (
+  f: Fixture,
+  artifact: string | null = f.plan,
+  ...more: string[]
+) => {
   f.lines.length = 0;
   installLiteTemplate(f);
 
@@ -115,7 +124,8 @@ const brief = async (f: Fixture, artifact = f.plan) => {
     [
       "brief",
       "fix-review-lite",
-      artifact,
+      ...(artifact === null ? [] : [artifact]),
+      ...more,
       "--session",
       f.session,
       "--host",
@@ -197,6 +207,18 @@ test("fix-review-lite renders an accepted design fix and returns the design roun
   }
 });
 
+const rootLine = (root: string) =>
+  `Repository root: \`${fs.realpathSync.native(root)}\``;
+
+// The directory that the opened integration records as its checkout.
+const makeIntegrationCheckout = (f: Fixture) => {
+  const dir = path.join(f.session, ".state", "worktrees", "integration");
+
+  fs.mkdirSync(dir, { recursive: true });
+
+  return dir;
+};
+
 test("fix-review-lite brief: names the repository root, readable diff and artifact, and lists no round input", async () => {
   const f = await fixture();
 
@@ -210,6 +232,10 @@ test("fix-review-lite brief: names the repository root, readable diff and artifa
       text.includes(fs.realpathSync(f.root)),
       "repository root is named"
     );
+    assert.ok(
+      text.includes(rootLine(f.root)),
+      "a plan brief keeps the caller root"
+    );
     const diffPath = narrow(value?.["diffPath"], textCheck);
     assert.ok(text.includes(diffPath), "diff path is readable");
     assert.ok(!text.includes("round-1.input.md"), "round input is not listed");
@@ -219,6 +245,30 @@ test("fix-review-lite brief: names the repository root, readable diff and artifa
       "artifact is readable"
     );
     assert.doesNotMatch(text, /\{\{\w+\}\}/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite brief: the plan subject opens the Objective and the reply shape sits in the Reply section", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+    const { exit, text } = await brief(f);
+    assert.equal(exit, 0);
+
+    const section = (name: string) =>
+      defined(text.split(`## ${name}\n`)[1]).split("\n## ")[0] ?? "";
+
+    assert.match(
+      section("Objective"),
+      /^\s*Judge each accepted fix to the artifact below /u
+    );
+    assert.doesNotMatch(section("Objective"), /\{kind, claim, citation\}/u);
+    assert.match(section("Reply"), /`\{kind, claim, citation\}`/u);
   } finally {
     f.cleanup();
   }
@@ -2515,6 +2565,744 @@ test("owed lite round: an unreadable newest round falls back to the newest reada
     assert.deepEqual(owedNow(f), {
       owed: { review: "plan-work.plan", round: 1 },
     });
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: no-target resolver
+
+const SHA = (digit: string) => digit.repeat(40);
+
+// An open integration with one recorded sync, so the no-target call reads the bound plan for sync debt.
+const syncedIntegration = async (f: Fixture, closed = false) => {
+  const append = async (
+    key: string,
+    kind: string,
+    data: { [key: string]: JsonValue }
+  ) => {
+    await appendRecords(f.session, { kind, by: "tool", key, data }, f.deps);
+  };
+
+  await append("opened", "integrate", {
+    phase: "opened",
+    path: ".state/worktrees/integration",
+    branch: "integration",
+    base: SHA("a"),
+    dest: { path: f.root, branch: "main" },
+  });
+  await append("synced-1", "integrate", {
+    phase: "synced",
+    from: SHA("a"),
+    to: SHA("b"),
+    head: SHA("a"),
+    merge: SHA("c"),
+    resolved: ["src/work.ts"],
+  });
+
+  if (closed) {
+    await append("closed", "integrate", { phase: "closed", reason: "done" });
+  }
+};
+
+test("fix-review-lite without a target renders the owed plan round and returns its note key", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.equal(value?.["noteKey"], "fix-review-lite:plan-work.plan:1:1");
+    assert.equal(value?.["round"], 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite without a target refuses nothing-to-review and writes no file when nothing is owed", async () => {
+  const f = await fixture();
+
+  try {
+    gitStub(f, []);
+
+    const { exit, output } = await brief(f, null);
+
+    assert.equal(exit, 4);
+    assert.equal(output.reason, "nothing-to-review");
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite refuses a second target as invalid-input", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    gitStub(f, []);
+
+    const { exit, output } = await brief(f, f.plan, f.plan);
+
+    assert.equal(exit, 1);
+    assert.equal(output.reason, "invalid-input");
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite without a target after a sync refuses invalid-input naming the plan when the bound plan is unreadable, and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    await syncedIntegration(f);
+    fs.rmSync(f.plan);
+    gitStub(f, []);
+
+    const { exit, output } = await brief(f, null);
+
+    assert.equal(exit, 1);
+    assert.equal(output.reason, "invalid-input");
+    assert.match(output.summary, /work\.plan\.md/u);
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite without a target after a sync refuses lint-errors when the bound plan is defective, and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    await syncedIntegration(f);
+    fs.writeFileSync(f.plan, "not a plan\n");
+    gitStub(f, []);
+
+    const { exit, output } = await brief(f, null);
+
+    assert.equal(exit, 4);
+    assert.equal(output.reason, "lint-errors");
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite without a target owes no sync debt after the integration closes and renders the plan round instead", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    await syncedIntegration(f, true);
+    put(f, "skills/writer.ts");
+    gitStub(f, ["skills/writer.ts"]);
+
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.equal(value?.["noteKey"], "fix-review-lite:plan-work.plan:1:1");
+  } finally {
+    f.cleanup();
+  }
+});
+
+// Scripts the Git reads of one sync brief: a two-parent merge, its merge base, an empty repository listing and one diff.
+const out = (stdout: string) => ({ exit: 0, stdout, stderr: "" });
+
+const syncGitStub = (f: Fixture, diff: GitResult) => {
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv) => {
+    const [, subcommand] = argv;
+
+    if (subcommand === "rev-list") {
+      return Promise.resolve(out(`${SHA("c")} ${SHA("a")} ${SHA("b")}\n`));
+    }
+
+    if (subcommand === "merge-base") {
+      return Promise.resolve(out(`${SHA("d")}\n`));
+    }
+
+    if (subcommand === "ls-files") {
+      return Promise.resolve(out(""));
+    }
+
+    if (subcommand === "diff") {
+      return Promise.resolve(argv.includes("--name-only") ? out("") : diff);
+    }
+
+    throw new Error(`Unexpected Git argv ${JSON.stringify(argv)}`);
+  };
+};
+
+test("fix-review-lite without a target renders the owed sync review before an owed plan round", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    await syncedIntegration(f);
+    syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+
+    const checkout = makeIntegrationCheckout(f);
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.equal(value?.["merge"], SHA("c"));
+    assert.equal(value?.["noteKey"], `sync-review:${SHA("c")}:1`);
+    assert.equal(value?.["review"], undefined);
+    assert.ok(text.includes(SHA("d")), "merge base is named");
+    assert.ok(text.includes("`src/work.ts`"), "resolved path is named");
+
+    assert.ok(
+      text.includes(rootLine(checkout)),
+      "a sync brief resolves reads against the integration checkout"
+    );
+    assert.ok(!text.includes(rootLine(f.root)));
+
+    const sections = fs
+      .readFileSync(narrow(value?.["diffPath"], textCheck), "utf-8")
+      .split("\n")
+      .filter((line) => line.startsWith("=== "));
+
+    assert.equal(sections.length, 3, "one side section per range of the path");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite sync brief: a Git fault refuses invalid-input naming the merge and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    await syncedIntegration(f);
+    syncGitStub(f, { exit: 128, stdout: "", stderr: "bad object" });
+
+    const { exit, output } = await brief(f, null);
+
+    assert.equal(exit, 1);
+    assert.equal(output.reason, "invalid-input");
+    assert.match(output.summary, new RegExp(SHA("c"), "u"));
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: code lite debt
+
+const CODE_REVIEW = "code-integration";
+
+const owedCode = (f: Fixture) => owedLite(f.session, foldLedger(f.session));
+
+const openIntegration = async (f: Fixture, closed = false) => {
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "opened",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "integration",
+        base: SHA("a"),
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+  if (closed) {
+    await appendRecords(
+      f.session,
+      {
+        kind: "integrate",
+        by: "tool",
+        key: "closed",
+        data: { phase: "closed", reason: "done" },
+      },
+      f.deps
+    );
+  }
+};
+
+let fixCounter = 0;
+
+// A recorded fix commit; metadata makes it a review fix of the named round, none makes it a sync repair.
+const recordFix = async (
+  f: Fixture,
+  commit: string,
+  reviewFix?: { review?: string; round?: number; generation?: number }
+) => {
+  fixCounter += 1;
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: `fix-${fixCounter}`,
+      data: {
+        phase: "fix",
+        commit,
+        reason: "repair",
+        ...(reviewFix && {
+          reviewFix: {
+            review: reviewFix.review ?? CODE_REVIEW,
+            round: reviewFix.round ?? 1,
+            generation: reviewFix.generation ?? 1,
+            findings: ["R1-F001"],
+            from: SHA("b"),
+          },
+        }),
+      },
+    },
+    f.deps
+  );
+};
+
+interface CodeRoundSeed {
+  review?: string;
+  generation?: number;
+  confirmationOnly?: boolean;
+  /** `false` leaves a pending round: round.json without findings. */
+  finalized?: boolean;
+  roundFile?: "malformed" | "directory";
+  target?: { base: string; head: string };
+}
+
+// Saves a code round directory; the default is a finished full review of the integration.
+const seedCodeRound = (
+  f: Fixture,
+  round: number,
+  {
+    review = CODE_REVIEW,
+    generation = 1,
+    confirmationOnly = false,
+    finalized = true,
+    roundFile,
+    target = { base: SHA("a"), head: SHA("b") },
+  }: CodeRoundSeed = {}
+) => {
+  const dir = path.join(
+    f.session,
+    ".state",
+    "reviews",
+    review,
+    `round-${round}`
+  );
+
+  const slots = path.join(dir, `gen-${generation}`, "slots");
+  fs.mkdirSync(slots, { recursive: true });
+
+  const file = path.join(dir, "round.json");
+
+  if (roundFile === "directory") {
+    fs.mkdirSync(file);
+  } else if (roundFile === "malformed") {
+    fs.writeFileSync(file, "{");
+  } else {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        round,
+        generation,
+        cap: 3,
+        roster: [],
+        scope: confirmationOnly ? "Confirmation round" : "Full review",
+        startSeq: 0,
+        spec: {
+          path: fs.realpathSync.native(path.join(f.root, "mission.spec.md")),
+          hash: "sha256:spec",
+        },
+        target,
+        ...(confirmationOnly && { confirmationOnly: true }),
+      })
+    );
+  }
+
+  if (!confirmationOnly) {
+    fs.writeFileSync(
+      path.join(slots, "reviewer.json"),
+      JSON.stringify({ slot: "reviewer", state: "done" })
+    );
+  }
+
+  if (finalized) {
+    fs.writeFileSync(
+      path.join(dir, "findings.json"),
+      JSON.stringify({ review, round, failed: [], findings: [] })
+    );
+  }
+};
+
+const withTextField = withFields({ text: textCheck });
+
+const CODE_OWED = {
+  owed: { kind: "code", review: CODE_REVIEW, round: 1, generation: 1 },
+};
+
+test("owed lite code: a fix of the reviewed round is owed until a note lands, and a later confirmation-only round leaves it owed", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    assert.deepEqual(owedCode(f), {});
+
+    await recordFix(f, SHA("e"), {});
+    assert.deepEqual(owedCode(f), CODE_OWED);
+
+    seedCodeRound(f, 2, { confirmationOnly: true });
+    assert.deepEqual(owedCode(f), CODE_OWED);
+
+    // A note of the old grammar still clears the debt: only its key counts.
+    await liteNote(f, CODE_REVIEW, 1);
+    assert.deepEqual(owedCode(f), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+for (const [label, later] of [
+  ["a later full round", {}],
+  ["a later pending round", { finalized: false }],
+  ["a later round file that cannot be parsed", { roundFile: "malformed" }],
+] as const) {
+  test(`owed lite code: ${label} reviews the fixes, so none is owed`, async () => {
+    const f = await fixture();
+
+    try {
+      await openIntegration(f);
+      seedCodeRound(f, 1);
+      await recordFix(f, SHA("e"), {});
+      seedCodeRound(f, 2, later);
+      assert.deepEqual(owedCode(f), {});
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
+test("owed lite code: a fix of an earlier round, an earlier generation or another review is not owed for the reviewed round", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    seedCodeRound(f, 2, { generation: 2 });
+    await recordFix(f, SHA("e"), { round: 1 });
+    await recordFix(f, SHA("f"), { round: 2, generation: 1 });
+    await recordFix(f, SHA("d"), { round: 2, generation: 2, review: "code-x" });
+    await recordFix(f, SHA("c"));
+    assert.deepEqual(owedCode(f), {});
+
+    await recordFix(f, SHA("9"), { round: 2, generation: 2 });
+    assert.deepEqual(owedCode(f), {
+      owed: { ...CODE_OWED.owed, round: 2, generation: 2 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite code: a closed integration or none owes nothing", async () => {
+  const closed = await fixture();
+
+  try {
+    await openIntegration(closed, true);
+    seedCodeRound(closed, 1);
+    await recordFix(closed, SHA("e"), {});
+    assert.deepEqual(owedCode(closed), {});
+  } finally {
+    closed.cleanup();
+  }
+
+  const none = await fixture();
+
+  try {
+    seedCodeRound(none, 1);
+    assert.deepEqual(owedCode(none), {});
+  } finally {
+    none.cleanup();
+  }
+});
+
+test("owed lite code: an unreadable round file owes nothing and warns", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1, { roundFile: "directory" });
+    await recordFix(f, SHA("e"), {});
+
+    const result = owedCode(f);
+
+    assert.equal(result.owed, undefined);
+    assert.match(defined(result.warning), /code-integration/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite: code debt comes first, else the bound plan or design round with its kind", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    assert.deepEqual(owedCode(f), {
+      owed: { kind: "plan", review: "plan-work.plan", round: 1 },
+    });
+
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    await recordFix(f, SHA("e"), {});
+    assert.deepEqual(owedCode(f), CODE_OWED);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: code brief
+
+// Scripts the Git reads of a code brief: each fix commit's paths and diff, and an empty repository listing.
+const codeGitStub = (f: Fixture, fault = false) => {
+  const calls: string[][] = [];
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv) => {
+    calls.push(argv);
+    const [, subcommand] = argv;
+
+    if (fault) {
+      return Promise.resolve({ exit: 128, stdout: "", stderr: "bad object" });
+    }
+
+    if (subcommand === "ls-files") {
+      return Promise.resolve(out(""));
+    }
+
+    if (subcommand === "diff") {
+      return Promise.resolve(
+        argv.includes("--name-only") ? out("src/work.ts\0") : out("diff text\n")
+      );
+    }
+
+    throw new Error(`Unexpected Git argv ${JSON.stringify(argv)}`);
+  };
+
+  return calls;
+};
+
+const sectionLines = (value: { [key: string]: JsonValue } | null) =>
+  fs
+    .readFileSync(narrow(value?.["diffPath"], textCheck), "utf-8")
+    .split("\n")
+    .filter((line) => line.startsWith("=== "));
+
+test("fix-review-lite without a target renders owed code debt with one diff section per review-fix commit and the code note skeleton", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    await recordFix(f, SHA("e"), {});
+    await recordFix(f, SHA("f"), {});
+    // A repair commit carries no review-fix metadata, so no section names it.
+    await recordFix(f, SHA("c"));
+    const calls = codeGitStub(f);
+
+    const { exit, value, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.equal(value?.["review"], CODE_REVIEW);
+    assert.equal(value?.["round"], 1);
+    assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:1");
+    assert.match(
+      narrow(narrow(value?.["noteSkeleton"], jsonObject)["data"], withTextField)
+        .text,
+      /^kind code; raised <n>;/u
+    );
+
+    const sections = sectionLines(value);
+
+    assert.equal(sections.length, 2, sections.join("\n"));
+    assert.equal(sections[0]?.includes(SHA("e")), true);
+    assert.equal(sections[1]?.includes(SHA("f")), true);
+    assert.ok(!calls.flat().some((arg) => arg.includes(SHA("c"))));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite integration code brief: lists the review-fix commits with the git show line, no snapshot line, and names the integration checkout as root", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    await recordFix(f, SHA("e"), {});
+    await recordFix(f, SHA("f"), {});
+
+    const checkout = makeIntegrationCheckout(f);
+
+    codeGitStub(f);
+
+    const { exit, text } = await brief(f, null);
+
+    assert.equal(exit, 0, text);
+    assert.ok(text.includes(`- \`${SHA("e")}\``));
+    assert.ok(text.includes(`- \`${SHA("f")}\``));
+    assert.ok(text.includes("git show <commit>:<path>"));
+    assert.ok(!text.includes("Reviewed snapshot"));
+    assert.ok(text.includes(rootLine(checkout)));
+    assert.ok(!text.includes(rootLine(f.root)));
+  } finally {
+    f.cleanup();
+  }
+});
+
+// Lists extra paths for the integration checkout only: the caller listing stays empty, so only a scan of the checkout sees them.
+const listCheckout = (f: Fixture, checkout: string, listing: string[]) => {
+  const inner = f.deps.run;
+  const real = fs.realpathSync.native(checkout);
+
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv, options) =>
+    argv[1] === "ls-files" && fs.realpathSync.native(options.cwd) === real
+      ? Promise.resolve(out(listing.map((file) => `${file}\0`).join("")))
+      : inner(argv, options);
+};
+
+for (const kind of ["integration code", "sync"] as const) {
+  for (const changed of [false, true]) {
+    test(`fix-review-lite ${kind} brief: a sensitive path only the integration checkout lists leaves the consumer search and is ${changed ? "withheld when changed" : "not withheld when unchanged"}`, async () => {
+      const f = await fixture();
+
+      try {
+        if (kind === "sync") {
+          await reviewed(f);
+          await syncedIntegration(f);
+
+          // A repair commit after the sync is where a changed path enters a sync brief.
+          await recordFix(f, SHA("9"));
+          syncGitStub(f, { exit: 0, stdout: "diff text\n", stderr: "" });
+        } else {
+          await openIntegration(f);
+          seedCodeRound(f, 1);
+          await recordFix(f, SHA("e"), {});
+          codeGitStub(f);
+        }
+
+        const checkout = makeIntegrationCheckout(f);
+
+        fs.writeFileSync(path.join(checkout, ".env"), "TOKEN=1\n");
+
+        const inner = f.deps.run;
+
+        // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+        f.deps.run = (argv, options) =>
+          changed && argv.includes("--name-only")
+            ? Promise.resolve(out(".env\0src/work.ts\0"))
+            : inner(argv, options);
+
+        listCheckout(f, checkout, ["src/work.ts", ".env"]);
+
+        const { exit, text } = await brief(f, null);
+
+        assert.equal(exit, 0, text);
+        assert.ok(text.includes(rootLine(checkout)));
+        assert.ok(
+          text.includes('":(exclude,literal).env"'),
+          "the consumer search excludes the checkout-only sensitive path"
+        );
+        assert.equal(text.includes("`.env`: sensitive"), changed);
+      } finally {
+        f.cleanup();
+      }
+    });
+  }
+}
+
+test("fix-review-lite renders the integration review again after a note, with the next ordinal", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    await recordFix(f, SHA("e"), {});
+    await liteNote(f, CODE_REVIEW, 1);
+    codeGitStub(f);
+
+    const none = await brief(f, null);
+
+    assert.equal(none.output.reason, "nothing-to-review");
+
+    const { exit, value, text } = await brief(f, CODE_REVIEW);
+
+    assert.equal(exit, 0, text);
+    assert.equal(value?.["noteKey"], "fix-review-lite:code-integration:1:2");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite refuses an unknown code review as nothing-to-review and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    codeGitStub(f);
+
+    const unknown = await brief(f, "code-unknown");
+
+    assert.equal(unknown.exit, 4);
+    assert.equal(unknown.output.reason, "nothing-to-review");
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite code brief: a Git fault refuses invalid-input naming the round and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    await openIntegration(f);
+    seedCodeRound(f, 1);
+    await recordFix(f, SHA("e"), {});
+    codeGitStub(f, true);
+
+    const { exit, output } = await brief(f, null);
+
+    assert.equal(exit, 1);
+    assert.equal(output.reason, "invalid-input");
+    assert.match(output.summary, /code-integration round 1/u);
+    assert.deepEqual(briefFiles(f), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("fix-review-lite worktree brief: a snapshot Git fault refuses invalid-input naming the round and writes no file", async () => {
+  const f = await fixture();
+
+  try {
+    const id = reviewId("code", "worktree", `@${SHA("a")}`);
+
+    seedCodeRound(f, 1, { review: id });
+    codeGitStub(f, true);
+
+    const { exit, output } = await brief(f, id);
+
+    assert.equal(exit, 1);
+    assert.equal(output.reason, "invalid-input");
+    assert.ok(output.summary.includes(id));
+    assert.deepEqual(briefFiles(f), []);
   } finally {
     f.cleanup();
   }

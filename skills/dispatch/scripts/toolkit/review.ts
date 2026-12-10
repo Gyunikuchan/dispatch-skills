@@ -19,7 +19,7 @@ import {
   resolveLaunch,
 } from "./fanout.ts";
 import { owedLiteRound } from "./fix-review-lite.ts";
-import type { OwedLiteResult } from "./fix-review-lite.ts";
+import type { OwedRoundResult } from "./fix-review-lite.ts";
 import { git } from "./git.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -152,7 +152,7 @@ const appendNote = async (
 // NOTE: the owed round is an earlier one (the new round has no rulings yet), so the result reports it and never refuses (warn only).
 const withOwedLite = (
   result: HandlerResult,
-  lite: OwedLiteResult
+  lite: OwedRoundResult
 ): HandlerResult => {
   const { value } = result;
 
@@ -383,7 +383,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
 
   fs.mkdirSync(directory, { recursive: true });
 
-  const lite: OwedLiteResult =
+  const lite: OwedRoundResult =
     kind === "code" ? {} : owedLiteRound(session, fold);
 
   const result = await withLockFile(

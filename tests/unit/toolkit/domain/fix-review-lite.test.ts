@@ -5,6 +5,8 @@ import {
   addedCitations,
   consumerSearchArgs,
   consumerSearchText,
+  liteNoteSkeleton,
+  nextNoteOrdinal,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/fix-review-lite.ts";
 
 const added = (...lines: string[]) =>
@@ -175,5 +177,58 @@ test("fix-review-lite consumer search builds excludes, globs and display text", 
   assert.equal(
     consumerSearchText([]),
     "git grep -n -I -F --untracked -e <name> -- ."
+  );
+});
+
+test("lite note skeleton renders the claim grammar with its kind for every review kind", () => {
+  for (const kind of ["plan", "design", "code", "sync"] as const) {
+    assert.deepEqual(liteNoteSkeleton(kind, `key-${kind}`), {
+      kind: "note",
+      by: "orchestrator",
+      key: `key-${kind}`,
+      data: {
+        text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
+      },
+    });
+  }
+});
+
+const note = (key: string) => ({ kind: "note", key });
+
+test("next note ordinal is one past the highest integer suffix under the prefix", () => {
+  const prefix = "fix-review-lite:plan-a:2:";
+
+  assert.equal(nextNoteOrdinal([], prefix), 1);
+  assert.equal(
+    nextNoteOrdinal([note("fix-review-lite:plan-a:1:1")], prefix),
+    1
+  );
+  assert.equal(
+    nextNoteOrdinal([note(`${prefix}1`), note(`${prefix}4`)], prefix),
+    5,
+    "gaps do not refill"
+  );
+  assert.equal(
+    nextNoteOrdinal(
+      [
+        note(`${prefix}2`),
+        note(`${prefix}x`),
+        note(`${prefix}1.5`),
+        note(prefix),
+      ],
+      prefix
+    ),
+    3,
+    "a non-integer suffix is ignored"
+  );
+  assert.equal(
+    nextNoteOrdinal([note(`${prefix}9`), note(`${prefix}10`)], prefix),
+    11,
+    "ordinals compare as numbers"
+  );
+  assert.equal(
+    nextNoteOrdinal([{ kind: "ruling", key: `${prefix}7` }], prefix),
+    1,
+    "only note records count"
   );
 });

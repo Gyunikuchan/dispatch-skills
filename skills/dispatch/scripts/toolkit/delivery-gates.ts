@@ -2,6 +2,7 @@ import { isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { boundRejections, roundApplies } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
+import { liteNoteSkeleton, nextNoteOrdinal } from "./domain/fix-review-lite.ts";
 import { INTEGRATION_REVIEW, syncReviewKeyPrefix } from "./domain/ids.ts";
 import {
   effectiveSeverity,
@@ -30,7 +31,7 @@ import { checks, loadPlan } from "./plan-view.ts";
 import { focusRefusal, openRechecks } from "./proof-view.ts";
 import { isPhase, openEscalations } from "./records.ts";
 import type { Fold } from "./records.ts";
-import { completedReviewRounds } from "./review-state.ts";
+import { completedReviewRounds, reviewedRound } from "./review-state.ts";
 import type { CompletedRound } from "./review-state.ts";
 
 /** The status route that a block selects; `review` routes by the round state, the others name the step that clears the gate. */
@@ -179,9 +180,7 @@ const convergence = async (
     strict: true,
   });
 
-  const reviewed = rounds.findLast(
-    (round) => round.done && !round.confirmationOnly
-  );
+  const reviewed = reviewedRound(rounds);
 
   if (!reviewed) {
     return reviewBlock(
@@ -345,28 +344,16 @@ const syncReviewBlock = (
   const prefix = syncReviewKeyPrefix(owed.merge);
 
   // An earlier note of this merge keeps its key, so a review owed again after a later repair takes the next number.
-  const next =
-    Math.max(
-      0,
-      ...fold.records
-        .filter((row) => row.kind === "note" && row.key.startsWith(prefix))
-        .map((row) => Number(row.key.slice(prefix.length)))
-        .filter(Number.isSafeInteger)
-    ) + 1;
+  const key = `${prefix}${nextNoteOrdinal(fold.records, prefix)}`;
 
   return {
     reason: "sync-review-required",
     route: "sync-review-pending",
-    message: `Sync merge ${owed.merge} needs a lite review; brief an explorer, rule on its claims, fill the skeleton text as "raised <n>; confirmed <n>; rejected <id: evidence | none>", append it, then rerun worktree deliver; owed for ${[
+    message: `Sync merge ${owed.merge} needs a lite review; run brief fix-review-lite, rule on its claims, append the filled skeleton note, then rerun worktree deliver; owed for ${[
       ...owed.paths.map((file) => `resolved ${file}`),
       ...owed.repairs.map((commit) => `repair ${commit}`),
     ].join(", ")}`,
-    skeleton: {
-      kind: "note",
-      by: "orchestrator",
-      key: `${prefix}${next}`,
-      data: { text: "" },
-    },
+    skeleton: liteNoteSkeleton("sync", key),
   };
 };
 

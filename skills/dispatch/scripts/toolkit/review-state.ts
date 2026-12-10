@@ -496,6 +496,7 @@ interface RoundedFinding {
 export interface CompletedRound {
   round: number;
   head: string;
+  generation: number;
   startSeq: number;
   confirmationOnly: boolean;
   /** Whether a slot of the current generation finished; a confirmation-only round never has one. */
@@ -615,21 +616,23 @@ const roundHeader = (
 };
 
 /**
- * Every integration-review round that kept a findings file, oldest first, with its reviewed head, start and findings.
+ * Every round of one review (the integration review by default) that kept a findings file, oldest first, with its reviewed head, generation, start and findings.
  * A round without a findings file never finalized and is skipped. Strict reads refuse a stored file that cannot be trusted as `review-corrupt`;
  * lenient reads drop such a round (or finding) instead. An I/O error on a round file is rethrown in both modes.
  */
 export const completedReviewRounds = (
   session: string,
   {
+    review = INTEGRATION_REVIEW,
     applies = () => true,
     strict = false,
   }: {
+    review?: string;
     applies?: (round: Round) => boolean;
     strict?: boolean;
   } = {}
 ) => {
-  const reviewDir = reviewDirectory(session, INTEGRATION_REVIEW);
+  const reviewDir = reviewDirectory(session, review);
   const rounds: CompletedRound[] = [];
 
   for (const { name, number } of listRounds(reviewDir)) {
@@ -651,6 +654,7 @@ export const completedReviewRounds = (
       rounds.push({
         round: number,
         head,
+        generation,
         startSeq,
         confirmationOnly,
         done: !confirmationOnly && hasDoneSlot(dir, generation, strict),
@@ -661,6 +665,10 @@ export const completedReviewRounds = (
 
   return rounds;
 };
+
+/** The round that later gates and lite reviews treat as the one reviewed: the last finished round that did not only re-ask rejections. */
+export const reviewedRound = (rounds: readonly CompletedRound[]) =>
+  rounds.findLast((round) => round.done && !round.confirmationOnly);
 
 // SECTION: Review tree
 

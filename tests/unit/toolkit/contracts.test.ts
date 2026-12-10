@@ -634,6 +634,19 @@ describe("contracts and help call table", () => {
     );
   });
 
+  test("brief fix-review-lite takes an optional plan, design or code review target and the call table renders that grammar", () => {
+    const grammar =
+      // NOTE: parity: the call table renders the contract grammar into toolkit.md.
+      "brief fix-review-lite [<plan-or-design-path|code-review-id>] --session <session> --host <platform>";
+
+    assert.equal(ACTION_CONTRACTS["brief fix-review-lite"]?.arguments, grammar);
+    assert.ok(
+      renderCallTable().includes(
+        `| action | brief fix-review-lite | \`${grammar.replaceAll("|", "\\|")}\` |`
+      )
+    );
+  });
+
   test("worktree create is the only owner of --brief and names --host for it", () => {
     const grammar =
       // NOTE: parity: the call table renders the contract grammar into toolkit.md.

@@ -49,8 +49,8 @@ import {
   coversReport,
 } from "./findings.ts";
 import type { ReviewBudget } from "./findings.ts";
-import { owedLiteRound } from "./fix-review-lite.ts";
-import type { OwedLite } from "./fix-review-lite.ts";
+import { owedLite, owedLiteRound } from "./fix-review-lite.ts";
+import type { OwedRound } from "./fix-review-lite.ts";
 import { gitOk, headTree, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates, latestIncrement } from "./increments.ts";
@@ -723,7 +723,7 @@ export const statusReport = async (
   );
 
   const rejectionWarnings = pendingRejectionWarnings(session, fold);
-  const lite = owedLiteRound(session, fold);
+  const lite = owedLite(session, fold);
 
   const sections: StatusSections | undefined = derived.sections
     ? { ...derived.sections, ...(await derived.loadCriteria()) }
@@ -767,7 +767,7 @@ export const RESUME_ROUTES = {
   "plan-pending": { next: "continue", action: "plan" },
   "fix-review-lite-pending": {
     next: "continue",
-    action: "lint run --edit --fix-review-lite",
+    action: "brief fix-review-lite",
   },
   "approval-pending": { next: "inspect", action: "approval" },
   "baseline-pending": { next: "continue", action: "check run" },
@@ -786,7 +786,7 @@ export const RESUME_ROUTES = {
   "review-pending": { next: "review", action: "review run" },
   // integration ended
   "sync-conflict": { next: "inspect", action: "worktree deliver" },
-  "sync-review-pending": { next: "continue", action: "brief explorer" },
+  "sync-review-pending": { next: "continue", action: "brief fix-review-lite" },
   "delivery-pending": { next: "continue", action: "worktree deliver" },
   delivered: { next: "continue", action: "report complete" },
   complete: { next: "done" },
@@ -820,7 +820,7 @@ interface ResumeView {
   action?: string;
   evidence?: string;
   round?: string;
-  owedLite?: OwedLite;
+  owedLite?: OwedRound;
   cleanup?: "checkpoint" | "unbound";
   increments?: readonly IncrementEntry[];
 }
@@ -1274,9 +1274,16 @@ export const resumeStatus = async (ctx: SessionScope) => {
     if (landedDelivery(fold)) {
       const { key } = completionNote(fold);
 
-      return result(
-        fold.records.some((row) => row.key === key) ? "complete" : "delivered"
-      );
+      if (fold.records.some((row) => row.key === key)) {
+        return result("complete");
+      }
+
+      // A review fix after the last round still wants its lite review before the report.
+      const { owed } = owedLite(session, fold);
+
+      return owed?.kind === "code"
+        ? result("fix-review-lite-pending", { owedLite: owed })
+        : result("delivered");
     }
 
     const write = unlandedWrite(fold);
@@ -1673,7 +1680,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
     });
 
     if (!block) {
-      return result("delivery-pending");
+      // The predicate keeps its gate order; a review fix that no round reviews is routed once every gate passes.
+      const { owed } = owedLite(session, fold);
+
+      return owed?.kind === "code"
+        ? result("fix-review-lite-pending", { owedLite: owed })
+        : result("delivery-pending");
     }
 
     if (block.route !== "review") {

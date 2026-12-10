@@ -10,7 +10,11 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
-import { reviewRulingSnapshot } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import {
+  completedReviewRounds,
+  reviewedRound,
+  reviewRulingSnapshot,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import type { FailureClass } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import {
   defined,
@@ -4404,5 +4408,95 @@ test("review run writes and advertises a rulings file only for a round with find
     );
   } finally {
     found.cleanup();
+  }
+});
+
+// SECTION: completed rounds of one review
+
+const seedStoredRound = (
+  f: RoundFixture,
+  review: string,
+  round: number,
+  { generation = 1, confirmationOnly = false, done = true } = {}
+) => {
+  const dir = path.join(
+    f.session,
+    ".state",
+    "reviews",
+    review,
+    `round-${round}`
+  );
+
+  fs.mkdirSync(path.join(dir, `gen-${generation}`, "slots"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(dir, "round.json"),
+    JSON.stringify({
+      round,
+      generation,
+      startSeq: 0,
+      target: { base: "a".repeat(40), head: String(round).repeat(40) },
+      ...(confirmationOnly && { confirmationOnly: true }),
+    })
+  );
+  fs.writeFileSync(
+    path.join(dir, `gen-${generation}`, "slots", "reviewer.json"),
+    JSON.stringify({ slot: "reviewer", state: done ? "done" : "failed" })
+  );
+  fs.writeFileSync(
+    path.join(dir, "findings.json"),
+    JSON.stringify({ review, round, failed: [], findings: [] })
+  );
+};
+
+test("completed rounds read the named review and carry each round's generation", async () => {
+  const f = await fixture();
+
+  try {
+    seedStoredRound(f, "code-integration", 1);
+    seedStoredRound(f, "code-worktree-abc", 1, { generation: 2 });
+
+    const integration = completedReviewRounds(f.session);
+
+    const other = completedReviewRounds(f.session, {
+      review: "code-worktree-abc",
+    });
+
+    assert.deepEqual(
+      integration.map(({ round, generation }) => ({ round, generation })),
+      [{ round: 1, generation: 1 }]
+    );
+    assert.deepEqual(
+      other.map(({ round, generation, head }) => ({ round, generation, head })),
+      [{ round: 1, generation: 2, head: "1".repeat(40) }]
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the reviewed round is the last done round that is not confirmation-only", async () => {
+  const f = await fixture();
+
+  try {
+    assert.equal(reviewedRound([]), undefined);
+
+    seedStoredRound(f, "code-integration", 1);
+    seedStoredRound(f, "code-integration", 2, { done: false });
+    seedStoredRound(f, "code-integration", 3, { confirmationOnly: true });
+
+    const rounds = completedReviewRounds(f.session);
+
+    assert.equal(rounds.length, 3);
+    assert.equal(reviewedRound(rounds)?.round, 1);
+
+    seedStoredRound(f, "code-integration", 4, { generation: 2 });
+
+    const latest = defined(reviewedRound(completedReviewRounds(f.session)));
+
+    assert.deepEqual([latest.round, latest.generation], [4, 2]);
+  } finally {
+    f.cleanup();
   }
 });

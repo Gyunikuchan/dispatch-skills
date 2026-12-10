@@ -2385,15 +2385,12 @@ test("fix-review-lite static: the brief template puts static sections before per
     "mechanismBar",
     "proportionality",
     "replyLimit",
+    "subject",
   ]);
   assert.deepEqual(slotNames(volatilePart), [
-    "artifact",
-    "citations",
-    "diffPath",
+    "inputs",
     "questions",
     "repositoryRoot",
-    "spec",
-    "unresolved",
     "withheld",
   ]);
   assert.match(

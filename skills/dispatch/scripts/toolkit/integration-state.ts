@@ -139,7 +139,7 @@ interface OwedSyncReview {
 const isSyncRepair = (row: LedgerRecord) =>
   isPhase(row, "integrate", "fix") && !Object.hasOwn(row.data, "reviewFix");
 
-/** The oldest sync whose lite review is owed: a hand-resolved path or a repair commit has no later `sync-review:<merge>:<n>` note. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set (no readable plan) owes every resolved path. */
+/** The oldest sync whose lite review is owed: a hand-resolved path or a repair commit has no later `sync-review:<merge>:<n>` note. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set owes every resolved path. */
 export const owedSyncReview = (
   fold: Fold,
   generated: ReadonlySet<string>

@@ -59,7 +59,7 @@ test("toolkit stays within the structural size budgets", () => {
   );
 
   // NOTE: a raise needs a reason in the handoff; git history records each raise.
-  const driverLocBudget = 74_617;
+  const driverLocBudget = 75_045;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`

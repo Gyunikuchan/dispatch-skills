@@ -3867,11 +3867,21 @@ const syncFixture = async (plan = PLAN) => {
     }
   };
 
-  const repair = async (commit: string) => {
+  // With `reviewFix` the repair also records the round-1 review finding it fixes.
+  const repair = async (commit: string, reviewFix = false) => {
     await append("integrate", unique("fix"), {
       phase: "fix",
       commit,
       reason: "repair the merge",
+      ...(reviewFix && {
+        reviewFix: {
+          review: "code-integration",
+          round: 1,
+          generation: 1,
+          findings: ["R1-F001"],
+          from: script.head,
+        },
+      }),
     });
     script.chain.push([commit, script.head]);
     script.head = commit;
@@ -4049,8 +4059,12 @@ test("resume after a sync with a repair commit asks for the review note first, t
 
     assert.deepEqual(await s.resume(), {
       reason: "sync-review-pending",
-      action: "brief explorer",
+      action: "brief fix-review-lite",
     });
+    assert.ok(
+      fs.statSync(defined(s.f.output().path)).size <= 2048,
+      "the --resume result fits 2,048 B"
+    );
 
     await s.note(SYNC.merge);
 
@@ -4074,6 +4088,101 @@ const SETTLED_DELIVERY = {
   reason: "delivery-pending",
   action: "worktree deliver",
 };
+
+test("resume routes fix-review-lite-pending once the predicate passes with a review fix no round reviews, and its note restores delivery", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound([SHOULD_FINDING]);
+    await s.ruling("R1-F001");
+    await s.repair(SYNC.repair, true);
+    await s.evidence();
+    await s.verification();
+
+    assert.deepEqual(await s.resume(), {
+      reason: "fix-review-lite-pending",
+      action: "brief fix-review-lite",
+    });
+    assert.ok(
+      fs.statSync(defined(s.f.output().path)).size <= 2048,
+      "the --resume result fits 2,048 B"
+    );
+
+    await s.append(
+      "note",
+      "fix-review-lite:code-integration:1:1",
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume of a landed delivery routes an unreviewed review fix to fix-review-lite-pending before delivered, and complete stays terminal", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound([SHOULD_FINDING]);
+    await s.ruling("R1-F001");
+    await s.repair(SYNC.repair, true);
+    await s.append("integrate", "delivered", {
+      phase: "delivered",
+      dest: { path: s.f.root, branch: "main" },
+      from: SYNC.repair,
+      source: SYNC.repair,
+      noop: true,
+    });
+
+    assert.deepEqual(await s.resume(), {
+      reason: "fix-review-lite-pending",
+      action: "brief fix-review-lite",
+    });
+
+    await s.append(
+      "note",
+      "fix-review-lite:code-integration:1:1",
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+
+    assert.deepEqual(await s.resume(), {
+      reason: "delivered",
+      action: "report complete",
+    });
+
+    const { key, data } = completionNote(s.fold());
+
+    await s.append("note", key, data, "orchestrator");
+
+    assert.deepEqual(await s.resume(), {
+      reason: "complete",
+      action: undefined,
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume with an unreviewed review fix keeps the predicate's route while a gate blocks", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound([SHOULD_FINDING]);
+    await s.ruling("R1-F001");
+    await s.repair(SYNC.repair, true);
+
+    // The proof is absent, so the predicate blocks and its route wins over the lite review.
+    assert.deepEqual(await s.resume(), {
+      reason: "review-settled",
+      action: "re-check",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
 
 test("resume with a settled review and no sync returns delivery-pending only once checks and proof hold", async () => {
   const s = await syncFixture();
@@ -4305,7 +4414,7 @@ test("resume after a sync owes a review note for a hand-resolved path, keeps it 
 
     assert.deepEqual(await s.resume(), {
       reason: "sync-review-pending",
-      action: "brief explorer",
+      action: "brief fix-review-lite",
     });
     assert.equal(owedSyncReview(s.fold(), new Set())?.merge, SYNC.merge);
 
@@ -5398,7 +5507,7 @@ test("an increment session bound to a design without a plan still routes to plan
 const LITE_ROUTE = {
   next: "continue",
   reason: "fix-review-lite-pending",
-  action: "lint run --edit --fix-review-lite",
+  action: "brief fix-review-lite",
 };
 
 /** A completed review round of `artifact` that holds one finding, and a ruling that accepts it. */
@@ -5592,7 +5701,11 @@ test("status show reports the owed lite round", async () => {
     };
 
     const report = await run();
-    assert.deepEqual(report.owedLite, { review: "plan-work.plan", round: 1 });
+    assert.deepEqual(report.owedLite, {
+      kind: "plan",
+      review: "plan-work.plan",
+      round: 1,
+    });
     assert.equal(report.warnings, undefined);
 
     await noteLite(f, "plan-work.plan");

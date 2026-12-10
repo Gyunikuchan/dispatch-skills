@@ -1,4 +1,4 @@
-// Pure fix-review-lite helpers: citations from added diff lines and the consumer-search command.
+// Pure fix-review-lite helpers: citations from added diff lines, the consumer-search command and the lite note skeleton.
 
 import { defined } from "./defined.ts";
 
@@ -84,7 +84,7 @@ const searchFlags = (word: boolean) => [
 ];
 
 // Literal for a safe path; otherwise a glob with one `?` per UTF-8 byte outside the safe set, so no shell or pathspec metacharacter survives.
-const excludeSpec = (value: string) =>
+export const excludeSpec = (value: string) =>
   safePathspec(value)
     ? `:(exclude,literal)${value}`
     : `:(exclude,glob)${[...Buffer.from(value, "utf-8")]
@@ -120,3 +120,32 @@ export const consumerSearchText = (excludes: readonly string[]) =>
     ".",
     ...excludes.map((value) => `"${excludeSpec(value)}"`),
   ].join(" ");
+
+export type LiteReviewKind = "plan" | "design" | "code" | "sync";
+
+/** The ledger note every lite review records, one grammar for every kind; the orchestrator fills the counts. */
+export const liteNoteSkeleton = (kind: LiteReviewKind, key: string) => ({
+  kind: "note",
+  by: "orchestrator",
+  key,
+  data: {
+    text: `kind ${kind}; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`,
+  },
+});
+
+/** One more than the highest integer suffix of a note key under `prefix`, so a repeat review never reuses a key. */
+export const nextNoteOrdinal = (
+  records: readonly { kind: string; key: string }[],
+  prefix: string
+) =>
+  Math.max(
+    0,
+    ...records.flatMap((record) => {
+      const suffix =
+        record.kind === "note" && record.key.startsWith(prefix)
+          ? record.key.slice(prefix.length)
+          : "";
+
+      return /^[0-9]+$/u.test(suffix) ? [Number(suffix)] : [];
+    })
+  ) + 1;

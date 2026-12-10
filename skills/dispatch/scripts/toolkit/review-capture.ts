@@ -11,6 +11,7 @@ import { isArtifactReviewKind } from "./domain/ids.ts";
 import { parsePlan, selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { git, gitOk, gitPaths, withTempIndex } from "./git.ts";
+import type { GitDeps } from "./git.ts";
 import type { SessionScope } from "./handler.ts";
 import {
   currentBase,
@@ -143,6 +144,83 @@ export const resolveSpec = (
   return { path: specPath, text, hash: artifactHash("spec", text) };
 };
 
+/** The commit that `ref` names, else `invalid-input` that lists the accepted code targets. */
+const resolveRevision = async (deps: GitDeps, cwd: string, ref: string) => {
+  const result = await git(deps, cwd, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${ref}^{commit}`,
+  ]);
+
+  if (result.exit) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `Cannot resolve revision ${ref}; ${CODE_TARGETS}`
+    );
+  }
+
+  return result.stdout.trim();
+};
+
+/** HEAD and a commit of the working tree on top of it, tracked changes and new files included and the session folder left out; the temporary index leaves the repository index untouched. */
+export const worktreeSnapshot = async (
+  deps: GitDeps,
+  cwd: string,
+  session: string
+) => {
+  const base = await resolveRevision(deps, cwd, "HEAD");
+
+  const relative = path
+    .relative(fs.realpathSync(cwd), fs.realpathSync(session))
+    .split(path.sep)
+    .join("/");
+
+  const inside =
+    relative !== ".." &&
+    !relative.startsWith("../") &&
+    !path.isAbsolute(relative);
+
+  const index = statePath(session, "tmp", `${crypto.randomUUID()}.index`);
+
+  const head = await withTempIndex(index, async (env) => {
+    await gitOk(deps, cwd, ["read-tree", base], env);
+
+    if (!inside || relative) {
+      await gitOk(deps, cwd, ["add", "-A", "--", "."], env);
+    }
+
+    // NOTE: an exclude pathspec makes git add exit 1 when it names an ignored path, so reset the session to HEAD after add.
+    if (inside && relative) {
+      await gitOk(
+        deps,
+        cwd,
+        ["reset", "-q", base, "--", `:(top,literal)${relative}`],
+        env
+      );
+    }
+
+    const tree = await gitOk(deps, cwd, ["write-tree"], env);
+
+    return await gitOk(
+      deps,
+      cwd,
+      ["commit-tree", tree, "-p", base, "-m", "dispatch review snapshot"],
+      {
+        GIT_AUTHOR_NAME: "Dispatch Review",
+        GIT_COMMITTER_NAME: "Dispatch Review",
+        GIT_AUTHOR_EMAIL: "dispatch-review@localhost",
+        GIT_COMMITTER_EMAIL: "dispatch-review@localhost",
+        GIT_AUTHOR_DATE: "1970-01-01T00:00:00Z",
+        GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z",
+      }
+    );
+  });
+
+  return { base, head };
+};
+
 // oxlint-disable-next-line eslint/complexity -- capture branches per spec-input shape, review kind, and revision state.
 export const captureReviewTarget = async (
   { session, manifest, deps, values = {} }: SessionScope,
@@ -185,24 +263,7 @@ export const captureReviewTarget = async (
   let cwd = manifest.repositoryRoot;
   let summary: string;
 
-  const revision = async (ref: string) => {
-    const result = await git(deps, cwd, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      `${ref}^{commit}`,
-    ]);
-
-    if (result.exit) {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        `Cannot resolve revision ${ref}; ${CODE_TARGETS}`
-      );
-    }
-
-    return result.stdout.trim();
-  };
+  const revision = async (ref: string) => await resolveRevision(deps, cwd, ref);
 
   if (target === "integration") {
     if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
@@ -274,53 +335,7 @@ export const captureReviewTarget = async (
     summary = taskMarkdown(planText, brief);
   } else {
     if (target === "worktree") {
-      base = await revision("HEAD");
-
-      const relative = path
-        .relative(fs.realpathSync(cwd), fs.realpathSync(session))
-        .split(path.sep)
-        .join("/");
-
-      const inside =
-        relative !== ".." &&
-        !relative.startsWith("../") &&
-        !path.isAbsolute(relative);
-
-      const index = statePath(session, "tmp", `${crypto.randomUUID()}.index`);
-
-      head = await withTempIndex(index, async (env) => {
-        await gitOk(deps, cwd, ["read-tree", base], env);
-
-        if (!inside || relative) {
-          await gitOk(deps, cwd, ["add", "-A", "--", "."], env);
-        }
-
-        // NOTE: an exclude pathspec makes git add exit 1 when it names an ignored path, so reset the session to HEAD after add.
-        if (inside && relative) {
-          await gitOk(
-            deps,
-            cwd,
-            ["reset", "-q", base, "--", `:(top,literal)${relative}`],
-            env
-          );
-        }
-
-        const tree = await gitOk(deps, cwd, ["write-tree"], env);
-
-        return await gitOk(
-          deps,
-          cwd,
-          ["commit-tree", tree, "-p", base, "-m", "dispatch review snapshot"],
-          {
-            GIT_AUTHOR_NAME: "Dispatch Review",
-            GIT_COMMITTER_NAME: "Dispatch Review",
-            GIT_AUTHOR_EMAIL: "dispatch-review@localhost",
-            GIT_COMMITTER_EMAIL: "dispatch-review@localhost",
-            GIT_AUTHOR_DATE: "1970-01-01T00:00:00Z",
-            GIT_COMMITTER_DATE: "1970-01-01T00:00:00Z",
-          }
-        );
-      });
+      ({ base, head } = await worktreeSnapshot(deps, cwd, session));
     } else if (target === "range") {
       if (requested.includes("...")) {
         throw new ToolError(

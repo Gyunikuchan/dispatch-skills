@@ -17,7 +17,7 @@ import { close, deliver } from "./deliver.ts";
 import { diagnosticsRender } from "./diagnostics.ts";
 import { doctorRun } from "./doctor.ts";
 import { isIncrementId } from "./domain/ids.ts";
-import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
+import { renderLiteReview } from "./fix-review-lite.ts";
 import type { Handler, HandlerContext } from "./handler.ts";
 import { HINT_MAX_BYTES } from "./hints.ts";
 import { abort, commit, continueIntegration } from "./integrate.ts";
@@ -115,8 +115,8 @@ export const ACTION_CONTRACTS = {
   },
   "brief fix-review-lite": {
     arguments:
-      "brief fix-review-lite <artifact> --session <session> --host <platform>",
-    handler: renderFixReviewLiteBrief,
+      "brief fix-review-lite [<plan-or-design-path|code-review-id>] --session <session> --host <platform>",
+    handler: renderLiteReview,
     step: "fix-review-lite",
   },
   "brief orchestrator": {

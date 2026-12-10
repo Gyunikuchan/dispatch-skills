@@ -389,10 +389,11 @@ test("merge-back delivery: implement guide names the delivery refusals and route
     assert.ok(procedure.includes(term), term);
   }
 
-  // The deliver contract's refusal skeleton is the text `worktree deliver` emits for a sync review.
-  assert.match(
-    section(referenceDoc("toolkit"), "worktree deliver"),
-    /raised <n>; confirmed <n>; rejected/u
+  // The deliver contract names the key of the skeleton that `worktree deliver` emits for a sync review; the grammar lives in code.
+  assert.ok(
+    section(referenceDoc("toolkit"), "worktree deliver").includes(
+      "`sync-review:<merge>:<n>`"
+    )
   );
 
   for (const reason of ["sync-conflict", "sync-review-pending"] as const) {
@@ -1008,14 +1009,7 @@ test("review fix procedure names its calls and the fix-review-lite brief keeps i
 
   const brief = templateDoc("fix-review-lite-brief");
 
-  for (const slot of [
-    "{{questions}}",
-    "{{diffPath}}",
-    "{{artifact}}",
-    "{{spec}}",
-    "{{citations}}",
-    "{{unresolved}}",
-  ]) {
+  for (const slot of ["{{subject}}", "{{questions}}", "{{inputs}}"]) {
     assert.ok(brief.includes(slot), slot);
   }
 });

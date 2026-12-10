@@ -2,7 +2,7 @@
 
 ## Objective
 
-Judge each accepted fix to the artifact below against its finding's defect and governing requirement, not its proposed fix. Check that each citation's source supports its sentence. For each claim of data production or consumption, find the code that writes or reads it. Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer. Report only false citations, contradictions, broken consumers, unmet requirement acceptance (including an alternative fix that misses the fix bar) and unhandled mechanisms (an added mechanism that breaks the new-mechanism bar), each as `{kind, claim, citation}`. Read each claim as a finding under the grounding rules. Never rule on findings. Edit no file.
+Judge each accepted fix to the artifact below against its finding's defect and governing requirement, not its proposed fix. Check that each citation's source supports its sentence. For each claim of data production or consumption, find the code that writes or reads it. Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer. Report only false citations, contradictions, broken consumers, unmet requirement acceptance (including an alternative fix that misses the fix bar) and unhandled mechanisms (an added mechanism that breaks the new-mechanism bar). Read each claim as a finding under the grounding rules. Never rule on findings. Edit no file.
 
 - Fix bar: a fix removes the cause for every reachable failing state, is the smallest change that does so, sits at the right document layer and leaves each consumer of the touched text or code holding.
 - New-mechanism bar: each state, branch, refusal, field or record a change adds states its failure, absent and unreadable handling for each state a caller or input can reach.
@@ -13,13 +13,13 @@ Judge each accepted fix to the artifact below against its finding's defect and g
 
 ## Reading bound
 
-Read only the diff, the artifact, the spec paths, the listed citations and matches below, and consumer search hits; never read a withheld path, even as a search hit.
+Read only the inputs and the files they name, the listed citations and matches below, and consumer search hits; never read a withheld path, even as a search hit.
 
 Run the consumer search from the repository root, replacing `<name>` with one argument quoted for your shell: `git grep -n -I -F --untracked -e <name> -- . ":(exclude,literal).scratch/dispatch-skills"`. When the name starts and ends with a word character, add `-w` before `-e`.
 
 ## Reply
 
-Reply inline within 8,192 UTF-8 bytes. List any unread remainder as open items.
+Reply inline within 8,192 UTF-8 bytes as `{kind, claim, citation}`. List any unread remainder as open items.
 
 ## Evidence
 

@@ -1253,8 +1253,12 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
       kind: "note",
       by: "orchestrator",
       key: `sync-review:${MERGE}:1`,
-      data: { text: "" },
+      data: {
+        text: "kind sync; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>",
+      },
     });
+    assert.match(owed?.message ?? "", /brief fix-review-lite/u);
+    assert.doesNotMatch(owed?.message ?? "", /brief explorer|raised <n>/u);
 
     // The skeleton appended unfilled is no review.
     await assert.rejects(
