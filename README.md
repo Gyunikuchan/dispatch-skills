@@ -4,139 +4,97 @@
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
-**Turn your coding agent into an end-to-end orchestrator across native subagents and external platform delegates.** `dispatch-skills` puts your host agent in charge of a specialized team: fast native subagents explore code and run cleanup, independent models across platforms answer dispatched questions and review designs, plans, and code, and native writers build tested changes in isolated worktrees—landing verified code as one local commit, ready to inspect.
+**Dispatch makes your coding agent your deputy:** it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine coordination. Type `/dispatch`, confirm what you want, and get back **one local commit** with a walkthrough of the evidence. Your agent settles everything evidence can settle and asks you only for the decisions that are yours.
 
-## Why dispatch-skills?
+## Why Dispatch?
 
-Single-agent workflows ask one model to make assumptions, burn its context window reading files, write the code, and grade its own work. Dispatch separates those roles across native subagents and external platform delegates:
+One agent doing everything means one model makes the assumptions, fills its context reading files, writes the code and grades its own work. Dispatch splits those jobs:
 
-| Benefit | How Dispatch delivers it |
+| You get | Because |
 | --- | --- |
-| **🧭 Host agent as your deputy** | Your current agent orchestrates the workflow—routing tasks to native subagents and external platform delegates while keeping your main context clean. |
-| **⚡ Specialized native subagents** | Fast explorers and utility workers map the codebase and prune redundant tests; scoped writers and verifiers build and prove changes in parallel. |
-| **🎲 Cross-platform perspectives** | Independent reviewers on other platforms run first and your host platform runs last, catching shared blind spots across model families. |
-| **💡 Catch design & plan flaws early** | Designs and plans are reviewed and fixed before a single line is written, surfacing missing edge cases or migrations upfront. |
-| **⚖️ Evidence, not votes** | Reviewers must cite `file:L<line>` or plan sections; your host agent checks every claim against real code and rejects unsupported noise. |
-| **🔴 Test-first & runtime-verified** | Writers capture failing tests (RED) before code (GREEN), runtime verification proves behavior, and test cleanup removes redundant assertions. |
-| **🌿 Isolated worktrees, clean delivery** | Parallel tasks run in isolated internal worktrees and land the verified result as one local commit on your branch—never pushing or opening PRs behind your back. |
-| **🛡️ Structural least privilege** | External platform delegates run headless with ambient credentials stripped, inside an optional OS sandbox where the platform supports one; review, analysis, and research briefs forbid edits, and verified changes land only after your approval. |
-| **🎚️ Proportional to risk & budget** | Scale model tiers and review depth (`low`–`max`) to the task, mix subscriptions you already own (Claude Code, Antigravity, Copilot, OpenCode, Codex), and track optional token/cost diagnostics. |
+| **🧭 Fewer interruptions** | Your agent acts as your deputy: it verifies facts and rules on findings itself, and asks you only for intent decisions and approvals. |
+| **🎲 Reviews from other model families** | Plans, designs and code go to independent reviewers on Claude Code, Antigravity, Copilot, OpenCode or Codex, so one model's blind spots get caught by another. |
+| **⚖️ Evidence, not votes** | Every finding must cite a file and line or a plan section; your agent checks each claim against the real code and drops the noise. |
+| **💡 Flaws caught before code** | You confirm a short spec, then reviewers attack the plan or design before a writer starts. |
+| **🔴 Test-first, runtime-proved** | Writers show a failing test before the fix; a verifier then proves the behaviour by running it, and a cleanup pass removes redundant tests. |
+| **🌿 Your branch stays clean** | Work happens in internal worktrees and lands as one local commit. Dispatch never pushes or opens a PR. |
+| **🛡️ Contained platform delegates** | External agents run headless with ambient credentials stripped, inside an OS sandbox where the platform has one. |
+| **🎚️ Cost that fits the task** | Pick a level from `low` to `max`; it scales models and review depth. Use the subscriptions you already pay for, and turn on cost diagnostics when you want numbers. |
 
 ## How it works
 
-A bare `/dispatch <request>` runs the **base layer**: your host agent grounds the codebase first, then answers or acts through parallel fresh subagents, with no spec or plan ceremony. Verbs are opt-in. Each work verb starts by grounding the codebase and confirming one **spec**. Large cross-boundary work flows through a **design** and ordered increments; focused changes go straight to a **plan**.
-
-| Tier | Config key | Job |
-| --- | --- | --- |
-| **Utility** | `utility` | Cheap, diligent grunt work: exploration, research, verification, test cleanup and low-risk mechanical edits |
-| **Coding** | `coding` | Substantive code and prose edits, with a model scaled to the run level |
-| **Reasoning** | `reasoning` | Independent reasoning for reviews and `delegate run` queries, scaled to the run level |
-
-Outside `implement`, the base layer gives utility workers and writers separate file paths, no Git write commands, and checks their changes on disk after they return.
-
-Work verbs follow this flow:
+`implement` runs the full workflow; the other verbs run part of it. ✋ marks where Dispatch waits for you.
 
 ```mermaid
 flowchart TD
-    User(["👤 Requirement"]) --> Ground["🔍 Explore codebase<br/>(explorers)"]
-    Ground --> Spec["📄 Spec + confirm"]
-    Spec --> ScopeCheck{"Multi-increment?"}
-    ScopeCheck -->|Yes| Design["🗺️ Design + multi-platform review + approve"]
-    ScopeCheck -->|No| Plan
-    Design --> Plan["📝 Plan + multi-platform review + approve"]
-    Plan --> Tasks["🧩 Isolated worktree tasks<br/>(writers: 🔴 RED → 🟢 GREEN)"]
-    Tasks --> Verify["🧪 Checks + runtime verification<br/>(verifier)"]
+    Request(["👤 /dispatch implement"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
+    Ground --> Spec["📄 Spec<br/>✋ you confirm"]
+    Spec --> Scope{"Multi-increment?"}
+    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (medium+)"]
+    Scope -->|No| Plan
+    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
+    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🔴 RED → 🟢 GREEN)"]
+    Tasks --> Checks["✅ Plan checks"]
+    Checks --> Verify["🧪 Runtime verification<br/>(verifier)"]
     Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
-    Cleanup --> Review["⚡ Final checks + multi-platform code review + fixes"]
-    Review --> Deliver["📦 Deliver & clean up worktrees"]
+    Cleanup --> Review["⚡ Multi-platform code review + fixes"]
+    Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]
+    Recheck -.-> Review
+    Review --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
+    Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
     Deliver -.->|Next increment| Plan
-    Deliver -->|Done| Handoff(["✅ Local commit + walkthrough"])
+    Deliver --> Handoff(["✅ Walkthrough"])
 ```
 
-- **Confirm before authoring:** You confirm the spec before any design or plan is written at every level.
-- **Approve before coding:** At `medium` and above, you approve the plan or design before implementation; at `low`, Dispatch proceeds after spec confirmation and shows artifacts at handoff. See [document layers and approvals](skills/dispatch/references/readme/concepts.md#spec-design-and-plan).
+- `design` and `plan` stop once the reviewed artifact is approved.
+- `review` and `verify` run one stage on work that already exists, with no approval gate.
+- With no verb, Dispatch grounds itself in your code, then answers or makes small edits.
 
-## Quick start
-
-```text
-/dispatch [level] [(pins)] [design|plan|review|implement|verify]: <argument>
-```
-
-Only the argument is required. Without a verb, the base layer handles the request.
-
-- **Level** (`low`, `medium`, `high`, `xhigh`, `max`): sets model tiers and review depth. Omit it and Dispatch proposes one.
-- **Pins** (`(claude,agy)`, `(3)`, `(all)`): choose which configured reasoning platforms or how many targets answer.
+## Try it
 
 ```text
-# Base layer: ground first, then answer with parallel subagents
-/dispatch: Trace discount stacking in src/domain/pricing.ts
+# Ask a question: explorers read the code, and your agent answers with checked, cited facts
+/dispatch: Why do expired sessions sometimes survive a restart?
 
-# Dispatch a question to one platform with a chosen model and effort
-/dispatch (codex): Ask gpt-6.1-terra at max effort: does the cache invalidation flow have a race?
+# Plan a change: you confirm a spec, then reviewers attack the plan at high depth; stops at the approved plan
+/dispatch high plan: Add idempotency keys to webhook delivery
 
-# Write and review a plan
-/dispatch high (claude,agy) plan: Add webhook idempotency
+# Build a change: the full workflow, ending in one local commit
+/dispatch implement: Add CSV export to the reports page
 
-# Review uncommitted changes, or a Git commit range
-/dispatch review code
+# Prove behaviour by running it: a verifier exercises the feature and reports graded evidence and its limits
+/dispatch verify: CSV export includes every row the reports page shows
+
+# Review your branch's commits: your agent rules on each finding and fixes the accepted ones
 /dispatch review code: main..HEAD
 
-# Implement from a requirement or an approved plan/design
-/dispatch implement: Add CSV export
-/dispatch implement: .scratch/dispatch-skills/<folder>/csv.plan.md
-
-# Large change: approve the design, then implement its increments
-/dispatch design: Migrate the billing state machine
+# Ask one platform and model directly, then check its answer against your code
+/dispatch (codex): Ask gpt-6.1-terra at max effort: does the cache invalidation have a race?
 ```
-
-For the `delegate run` example, your host agent runs `delegate run --pins "(codex)" --model gpt-6.1-terra --effort max` and checks each answer against the code. A model override needs exactly one pinned platform, or a single configured reasoning platform; `(all)` with no model asks every configured reasoning platform at the session level.
-
-> [!NOTE]
-> Dispatch works in isolated internal worktrees and lands the verified result as **one local commit** on your current branch (see [design delivery](skills/dispatch/references/readme/implement.md#design-delivery) for increments). It never pushes or opens a PR. Delivery waits until a late fix on a required path is covered by verification or ruled `unaffected`, and a medium- or high-risk plan records its review focus (see [Verify](skills/dispatch/references/readme/verify.md) and [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#common-problems)). Session artifacts live under `.scratch/dispatch-skills/` so interrupted runs can resume.
 
 ## Install
 
-Requires Node.js `^22.23.5 || >=24.11`, Git 2.38 or later and at least one supported agent CLI on your `PATH` (Claude Code, Antigravity, GitHub Copilot, OpenCode, or Codex).
+You need Node.js `^22.23.5 || >=24.11`, Git 2.38 or later and at least one agent CLI: Claude Code, Antigravity, GitHub Copilot, OpenCode or Codex.
 
 ```bash
-# Latest from main
+# Latest from main: newest features and fixes, not yet released
 npx skills add Gyunikuchan/dispatch-skills -s '*'
 
-# Specific branch or tag
-npx skills add Gyunikuchan/dispatch-skills#<branch-or-tag> -s '*'
+# A release tag (or branch): a fixed version that only changes when you reinstall
+npx skills add Gyunikuchan/dispatch-skills#v0.8.7 -s '*'
 ```
 
-Copy `skills/dispatch/config.sample.jsonc` to `config.jsonc` (or `config.local.jsonc`) beside it, keep only the platforms you use, and verify your setup (`<platform>` is `claude`, `agy`, `copilot`, `opencode`, or `codex`):
+`-s '*'` installs `dispatch` and its alias skills. Install them all in the same scope (all project or all global `-g`) so the aliases can find `dispatch`.
 
-```bash
-node skills/dispatch/scripts/dispatch.ts session init --objective "Check Dispatch setup" --host <platform>
-```
+Then copy `config.sample.jsonc` in the installed `dispatch` folder to `config.local.jsonc`, keep the platforms you use, and run any `/dispatch` command: every run starts with a setup check and tells you what to fix. The [Dispatch guide](skills/dispatch/README.md#set-up) walks through it.
 
-One `session init` call returns the session path, the `hostRules` your host agent follows, an `instructions` pointer to the host brief copy and a `doctor` report: skill integrity, configuration problems, coding models for every level, the `utility` entry and the `reasoning` summary. If it shows `doctor.ok: false`, fix the named `reason` with [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md#run-a-configuration-check). To check platform CLIs live, run `doctor run --session <returned-session-path> --host <platform> --probe`. To find an earlier session, ask your host agent to run `session list`; see [Find and resume a retained session](skills/dispatch/references/readme/troubleshooting.md#find-and-resume-a-retained-session).
+## Learn more
 
-> [!NOTE]
->
-> - Install all skills in the same scope (all project-local or all global `-g`) so aliases can find sibling `dispatch`.
-> - Exclude installed skill directories from formatters and linters; Dispatch verifies its own script and reference integrity.
-
-## Skills & docs
-
-Only `dispatch` runs the workflow; the aliases map familiar slash commands to `dispatch`.
-
-| Skill | Purpose |
-| --- | --- |
-| [`dispatch`](skills/dispatch/README.md) | Full operational user guide (all verbs) |
-| [`dispatch-plan`](skills/dispatch/references/readme/plan.md) | Alias for `/dispatch plan:` |
-| [`dispatch-implement`](skills/dispatch/references/readme/implement.md) | Alias for `/dispatch implement:` |
-| [`dispatch-verify`](skills/dispatch/references/readme/verify.md) | Alias for `/dispatch verify:` |
-| [`dispatch-code-review`](skills/dispatch/references/readme/review.md) | Alias for `/dispatch review code:` |
-
-- [Configuration](skills/dispatch/references/readme/configuration.md): levels, pins, model selection, sandboxing, and cost overrides
-- [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md): diagnostics, resuming interrupted runs, and common errors
-
-## Maintaining
-
-Each brief type has one generated golden render in [`tests/fixtures/brief-golden/`](tests/fixtures/brief-golden/). After you change a template, host file or renderer, run `npm run maintain` to regenerate the goldens; `npm test` fails on drift and names that command.
+- [Dispatch guide](skills/dispatch/README.md): commands, verbs, approvals, safety and recovery
+- [Configuration](skills/dispatch/references/readme/configuration.md): models per tier, levels, pins, sandboxing and cost rates
+- [Troubleshooting](skills/dispatch/references/readme/troubleshooting.md): setup errors, resuming sessions and diagnostics
+- Aliases: `dispatch-plan`, `dispatch-implement`, `dispatch-verify` and `dispatch-code-review` map familiar slash commands to `/dispatch`
+- Contributing: see [AGENTS.md](AGENTS.md) and [CHANGELOG.md](CHANGELOG.md)
 
 ## License
 

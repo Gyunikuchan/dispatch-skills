@@ -8,8 +8,9 @@ An objective first settles the spec, and you confirm its exact contents before p
 
 1. **Plan & tasks:** After spec settlement, a plain-language requirement starts with a plan and its configured review/fix rounds. Tasks define outcomes, criteria, owned paths, and prerequisites; each runs in an isolated worktree with a native host writer (up to `write-concurrency`, default `5`). One call creates a task's worktree and renders its brief.
 2. **Test-first & integration:** For each ready task, the writer adds discriminating tests and captures the expected failing result (**RED**) before production edits (missing RED is a review finding), then implements the behavior (**GREEN**) and runs task checks. Your host agent checks each delta and lands ready results with `worktree land`, which submits and integrates each task, then runs one check over their criteria. Disjoint tasks can land in one call, and `--no-check` defers the check to a single wave run before verification. The result lists RED criteria that show no failing run yet, so the host can ask the live writer for them.
-3. **Verify, clean up & review:** After all tasks integrate, Dispatch runs all-criteria checks and runtime verification. Next, **test cleanup** runs (cleanup starts without a full check run unless the verifier commit changed an undeclared path—otherwise checking only automated criteria whose declared paths changed), followed by final plan-declared checks together with code review. A check run on a tree that has not changed since its passing evidence skips with `unchanged`, and cleanup records its result, even a no-change one, in one command. Accepted safe findings are fixed and re-checked within configured rounds.
-4. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
+3. **Verify, clean up & review:** After all tasks integrate, Dispatch runs the plan checks across all criteria, then **runtime verification**. Next, **test cleanup** prunes redundant tests without losing criterion coverage and records its result, even a no-change one. Then **code review** runs with fix rounds; checks rerun only when the tree changed since their passing evidence. If a check repair or accepted review fix changes behaviour that verification already proved, one targeted re-check covers those fixes before delivery.
+4. **Your review-only criteria:** When the plan marks a criterion `Evidence: review`, your host agent gathers its evidence after code review and asks you to decide all such criteria in one request.
+5. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
    - Delivery requires Git 2.38 or later, an empty index and no overlapping edited, untracked, or ignored files (other changes stay; a refusal preserves your work). A conflict is resolved in the integration worktree, not in your checkout.
    - Before it writes your branch, delivery checks that proof is current. It refuses `verification-required` while a targeted re-check is open or a late fix to a required path has neither a covering verification nor a recorded `unaffected` ruling, and `focus-required` when a medium- or high-risk plan lacks three review focus bullets. A refusal leaves your branch and checkout untouched. See [Troubleshooting](troubleshooting.md).
    - To undo, run `git revert <commit>`, or `git reset --soft HEAD~1` when nothing was committed after it.
@@ -19,20 +20,23 @@ An objective first settles the spec, and you confirm its exact contents before p
 
 ```mermaid
 flowchart TD
-    User(["👤 Requirement"]) --> Ground["🔍 Explore codebase<br/>(explorers)"]
-    Ground --> Spec["📄 Spec"]
-    Spec --> SpecGate{"Confirm spec before<br/>authoring"}
-    SpecGate --> ScopeCheck{"Multi-increment?"}
-    ScopeCheck -->|Yes| Design["🗺️ Design + review + approve"]
-    ScopeCheck -->|No| Plan
-    Design --> Plan["📝 Plan + review + approve"]
-    Plan --> Tasks["🧩 Isolated worktree tasks<br/>(🔴 RED tests → 🟢 GREEN code)"]
-    Tasks --> Verify["🧪 All checks + runtime verification"]
-    Verify --> Cleanup["🧹 Test cleanup"]
-    Cleanup --> Review["⚡ Final checks + code review + fixes"]
-    Review --> Deliver["📦 Deliver & clean up worktrees"]
+    Request(["👤 /dispatch implement"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
+    Ground --> Spec["📄 Spec<br/>✋ you confirm"]
+    Spec --> Scope{"Multi-increment?"}
+    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (medium+)"]
+    Scope -->|No| Plan
+    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
+    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🔴 RED → 🟢 GREEN)"]
+    Tasks --> Checks["✅ Plan checks"]
+    Checks --> Verify["🧪 Runtime verification<br/>(verifier)"]
+    Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
+    Cleanup --> Review["⚡ Multi-platform code review + fixes"]
+    Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]
+    Recheck -.-> Review
+    Review --> Manual["✋ You inspect review-only criteria<br/>(when the plan has any)"]
+    Manual --> Deliver["📦 One local commit<br/>+ worktree cleanup"]
     Deliver -.->|Next increment| Plan
-    Deliver -->|Done| Handoff(["✅ Local commit + walkthrough"])
+    Deliver --> Handoff(["✅ Walkthrough"])
 ```
 
 ## How to use it

@@ -3,7 +3,7 @@
 <!-- role: host, child-orchestrator, explorer -->
 ## Launch
 
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`. When a launch rejects the model, relaunch with the next `else` model.
+Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host -->

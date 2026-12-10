@@ -1,0 +1,63 @@
+# ADR 0019: Diagnostics report, cost estimates and diagnostics.json
+
+- **Status**: Accepted
+- **Date**: 2026-11-15
+- **Updated**: 2026-12-10
+- **Audience**: Maintainers
+- **Absorbs**: ADR 0020 (diagnostics.json)
+
+## Context
+
+Maintainers tune routing (cheaper explorer, utility and writer models) for efficiency, but raw token counts hide a 5× to 50× spread in model rates and prompt-size pricing tiers. Host transcript rows and platform delegate stdout sums used separate counter logic, and route prefixes or version suffixes prevented consistent model matching.
+
+`diagnostics.md` was the only diagnostics output. Agents that analyse a run parsed its Markdown tables, a finding could not name the agent or review that caused it, and agent rows showed `subagent-<n>` with no role, so an explorer, a utility worker and a writer could not be told apart.
+
+## Decision
+
+### Unified usage layer with banded storage
+
+One per-platform usage layer parses session transcripts and CLI stdout into per-request usage across host, platform delegates and nested subagents without persisting raw requests. Capture folds each request into counters per `model#effort`, split into prompt-size bands at known tier thresholds (up to 32 keys, `MAX_MODEL_KEYS`, plus an unpriced `other` bucket), with CLI stdout totals as a labelled fallback. Token counters stored by band, not capture-time dollar amounts, keep historical runs repriceable when rate tables change.
+
+### Shipped rate table with config override
+
+A hash-tracked JSON rate table stores USD rates per million tokens, prompt-size tiers, dated `periods` and sources. An optional config `pricing` table adds or overrides entries (including `route/model` and `route/*` wildcards); override issues warn in `doctor` without blocking launches. Pricing runs only at render time, on the run's UTC start date, so historical sessions keep the rates in effect when they ran. Aggregator routes (`opencode-go`) use unsubsidized OpenRouter list prices so cross-route comparisons stay fair.
+
+### Banded tier pricing and model ID matching
+
+- **Tier pricing with range fallback:** A band within one tier prices the whole request at that tier. A band straddling a threshold, an unsplit aggregate above the lowest threshold, or an unsplit cache write with differing lifetime rates renders a `low–high` range with a named reason. Reasoning tokens add output-rate cost and count toward billed tokens only where reported separately from output (OpenCode and Antigravity).
+- **Model ID resolution:** Qualified IDs match case-insensitively against exact `route/model`, then `route/*`, then the longest generic model prefix after stripping route and version suffixes (covering Bedrock, Vertex and dated aliases). Each priced unit records its rate origin, match kind and tariff period without exposing local override secrets.
+
+### Coverage notes and compaction-safe placement
+
+Session and comparison reports share coverage calculations and separate unpriced models from missing-telemetry gaps. Native slots rely on host-subagent transcript rows, not a synthetic estimate, to avoid double counting; Copilot stays a documented telemetry gap. Cost totals appear in visible executive sections (`Summary`, `Spend & Turns`, `Cost drivers`, `Review health`) ahead of the collapsed Tier-2 `<details>` breakdowns and the Tier-3 Appendix, so cost visibility survives report compaction.
+
+### One compacted model, two formatters
+
+`renderDiagnostics` builds one compacted report model; `diagnostics.md` and `diagnostics.json` are two formatters of it. The JSON serialiser reads no run facts, so a JSON number is the model value that the table cell formats.
+
+- **Schema version 1:** holds the Summary, role, stage, cost-driver, review-health and agent sections, the findings and the invocation rows; other sections stay in the Markdown only. Version 1 makes no compatibility promise across versions. A reader checks `schemaVersion` and `truncated` before any other key.
+- **Value states:** a lower bound, an unavailable value and a not-applicable value are separate explicit states, never a formatted string or a bare `0`.
+- **Write order and failure rule:** each render removes an earlier `diagnostics.json`, writes the report, then writes the JSON, each through a temporary file and a rename. A failed JSON write keeps the new report, leaves no JSON and returns the warning `diagnostics.json not written (<code>)`, which holds no path. A failed removal writes nothing, so the earlier pair remains. A report write that fails after the removal writes nothing more. No JSON from an earlier render stays beside a newer report.
+- **Byte cut:** the report keeps its byte cut as a guard. Lists that compaction cannot fold have caps that print an omitted count, so the cut does not fire for the measured fixtures. If it fires, the JSON holds only `schemaVersion` and `truncated: true`.
+
+### Roles from launch records
+
+With diagnostics enabled, each Dispatch producer of a native launch file stores one record: the role (`explorer`, `writer`, `utility`, `reviewer` or `child-orchestrator`) and the first 16 hex characters of the SHA-256 of the file's session-relative, forward-slash path. The record stores no path, because a native prompt directory can hold an artifact slug. The host usage read matches each agent's launch prompt to a record and keeps only the role token. An agent with no match, or with records of two roles, shows `unknown`; a role is never inferred from the model or the host agent type.
+
+Host support: Claude Code and Antigravity are proved on real runs; OpenCode and Copilot are matched by fixture tests only; Codex stores the task encrypted, so its native agents always show `unknown`.
+
+### Refusal messages
+
+With diagnostics enabled, a counted toolkit refusal stores its summary as `message` beside `tool`, `action` and `cls`, only when the summary starts with an allowlisted word (letters and hyphens, at most 24 characters, with optional leading dashes or quote and optional trailing quote or punctuation). From the first other token to the end, the text becomes one `<redacted>`, so no word after an echoed path, key, id or credential survives; the result is at most 160 bytes, cut at a word boundary. The sanitizer applies the same rule when it reads a capture, so a hand-edited capture cannot carry other text. The rule is an allowlist because a blocklist needs token boundaries that refusal text does not give.
+
+A message reaches `diagnostics.json` only through the repeated-refusal finding (H8), which quotes up to three distinct messages with their counts.
+
+## Consequences
+
+- Maintainers compare estimated dollar cost across phases, platforms, roles, models and efforts, and see every pricing approximation or telemetry gap.
+- Agents read rows, numbers, value states and findings as data without parsing Markdown; each finding lists the reviews and attempts it cites.
+- A reader must not use `diagnostics.json` after an unknown `schemaVersion` or when `truncated` is `true`.
+- Roles on Codex, and roles of agents that a child orchestrator launched in its own session, show `unknown` in the parent report; the increment session's report shows the role it recorded. Older captures hold no launch records, so their agents show `unknown` and their no-label count is a lower bound.
+- `diagnostics.json` is at most 1,048,576 bytes, eight times the report limit; no run-time cap is added.
+- Residual: a secret made only of letters and hyphens, at most 24 characters, passed as a key or option name, and the leading plain words of a relative path with spaces, can be stored in a refusal message.
+- The shipped rate table needs periodic refresh. The [toolkit reference](../../skills/dispatch/references/toolkit.md#diagnostics-render) documents the JSON contract, the reader rule and the host limits.

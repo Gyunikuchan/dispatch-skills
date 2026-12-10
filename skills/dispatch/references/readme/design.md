@@ -16,18 +16,18 @@ Dispatch helps shape a design and delivery outline, with reviews selected by you
 
 ```mermaid
 flowchart TD
-    User(["👤 Outcome + constraints"]) --> Spec["📄 Settle spec"]
-    Spec --> SpecGate{"Confirm spec before<br/>authoring"}
-    SpecGate --> Draft["🗺️ Tech design"]
+    User(["👤 Outcome + constraints"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
+    Ground --> Spec["📄 Spec<br/>✋ you confirm"]
+    Spec --> Draft["🗺️ Design"]
     Draft --> Increments["🧩 Ordered increment graph"]
-    Increments --> Lint["🔍 Tech design lint"]
-    Lint --> Review["⚡ Tech design review"]
+    Increments --> Lint["🔍 Design lint"]
+    Lint --> Review["⚡ Multi-platform design review"]
     Review --> Fix["🔧 Verified fixes"]
     Fix --> Settled{"🔄 Settled?"}
     Settled -->|Findings remain| Review
     Settled -->|Decision needed| User
-    Settled -->|Yes| Gate{"🛑 You approve tech design"}
-    Gate --> Next["▶️ implement: tech design path"]
+    Settled -->|Yes| Gate{"✋ You approve the design<br/>(medium+)"}
+    Gate --> Next["▶️ implement: design path"]
 ```
 
 ## How to use it

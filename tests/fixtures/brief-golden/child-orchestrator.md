@@ -26,9 +26,9 @@ Give each subagent a self-contained brief: objective, decisions, constraints, cu
 
 Request fresh context without parent history through the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
 
-Launch every native subagent exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise. Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
+Launch every native subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit. Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-If the host cannot apply the launch, report a blocker with retained evidence; do not launch without it.
+If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
 
 ## Await and continue
 
@@ -63,7 +63,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 
 ### Launch
 
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`. When a launch rejects the model, relaunch with the next `else` model.
+Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`.
 
 ### Sandbox recovery
 

@@ -13,14 +13,14 @@ If both files exist, `config.local.jsonc` is used on its own; settings are not m
 | `diagnostics` | Optional | Retrospective `diagnostics.md` report for Dispatch maintainers |
 | `write-concurrency` | Optional | Maximum number of active task writers and lane verifiers in one wave; defaults to `5` |
 | `reasoning` | `delegate run` and reviews | Reasoning tier: platform targets and their model choices per level |
-| `coding` | Required per platform in use | Coding tier: native writer models per level for each host platform |
-| `utility` | Required per platform in use | Utility tier: one native entry per platform for explorers and utility workers, with `context-limit` (tokens) |
+| `coding` | Required for your host platform | Coding tier: native writer models per level |
+| `utility` | Required for your host platform | Utility tier: one native model for explorers and utility workers, with `context-limit` (tokens); ignores the level |
 | `phases` | Optional | Review target counts, rounds, and platform filters |
 | `pricing` | Optional | Model rates that replace or extend the shipped rates behind the cost estimates in `diagnostics.md` |
 
 The `write-concurrency` value must be a positive safe integer; omission defaults to `5`.
 
-For example, a host agent running on Codex can use one configured reasoning target and a native writer:
+For example, a host agent running on Codex needs one native utility model and one native writer; one reasoning target enables reviews and `delegate run`:
 
 ```jsonc
 {
@@ -33,6 +33,9 @@ For example, a host agent running on Codex can use one configured reasoning targ
     "codex": {
       "low": { "model": "your-coding-model" },
     },
+  },
+  "utility": {
+    "codex": { "model": "your-utility-model", "effort": "medium", "context-limit": 300000 },
   },
 }
 ```
@@ -131,7 +134,7 @@ For Node.js requirements and supported platform CLIs, see the [repository README
 
 Use the strongest available model for the orchestrator, because cheap explorers and writers depend on a strong lead.
 
-- **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry per platform in use (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
+- **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry for your host platform, plus any other platform you run Dispatch from (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
 
 - `"write-concurrency"` bounds active task writers and lane verifiers in one wave. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
 - Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` and child orchestrator briefs at session start and applies them at its final handoff; with diagnostics off, none load. The host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).

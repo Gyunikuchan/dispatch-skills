@@ -8,9 +8,9 @@ Request fresh context without parent history through the host's control; if unsu
 
 When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review run` (every round).
 
-Except a child orchestrator (inherited), launch every native subagent, explorer, utility worker, writer and voice exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise.
+Launch every native subagent except a child orchestrator (inherited) exactly as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 
-If the host cannot apply the launch, report a blocker with retained evidence; do not launch without it.
+If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
 
 ## Await and continue
 
@@ -22,7 +22,7 @@ Retain handles until run end or host drop. Continue any retained agent with a co
 
 Treat replies as claims and verify load-bearing claims at source.
 
-When you have no tool to launch a subagent, do the work yourself and say so in your reply.
+Only when you have no tool to launch a subagent, do the work yourself and say so in your reply.
 
 ## Lead explorers
 
@@ -46,7 +46,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 
 ### Launch
 
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`. When a launch rejects the model, relaunch with the next `else` model.
+Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`.
 
 ### Child orchestrators
 

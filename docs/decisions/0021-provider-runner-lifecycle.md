@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-03
+- **Updated**: 2026-12-10
 - **Audience**: Maintainers
 
 ## Context
@@ -14,7 +15,7 @@ The orchestrator needs only the rules it acts on: idle timeouts, CLI version flo
 
 ### Resume and wrap-up
 
-- **Resume before failover:** When the runner has the attempt's session id and time remains in the deadline, it resumes the same session with a continue prompt: up to three times per model attempt for an idle stop (stall), empty output or a provider capacity failure, and up to three times for a missing report. A capacity resume first waits the provider retry delay, at most 120 s. Otherwise the runner fails over without a resume.
+- **Resume before failover:** When the runner has the attempt's session id and time remains in the deadline, it resumes the same session with a continue prompt: up to three times per model attempt (`MAX_RESUMES`) for an idle stop (stall), a provider capacity failure or a missing report, but only once after consecutive empty outputs (`MAX_EMPTY_OUTPUT_RESUMES`), because a session id alone does not prove an empty stall is recoverable. A capacity resume first waits the provider retry delay, at most 120 s. Otherwise the runner fails over without a resume.
 - **Wrap-up:** When the run budget is at least 10 minutes and the active session is nameable (its session id appeared in output or the provider presets it), the runner stops the session once at deadline − 5 min and resumes it once with a wrap-up prompt.
 - **Rerun resume:** A rerun of `review run` resumes an unfinished CLI slot in its saved session within the same resume limit. Resumed launches record usage where provider semantics are known. With diagnostics enabled, a launch whose toolkit process ended before it returned is recorded as its own row when a rerun resumes its session.
 

@@ -14,17 +14,18 @@ Dispatch helps identify the outcomes, affected files, prerequisites, and verific
 
 ```mermaid
 flowchart TD
-    User(["👤 One coherent change"]) --> Spec["📄 Settle spec"]
-    Spec --> SpecGate{"Confirm spec before<br/>authoring"}
-    SpecGate --> Plan["📝 Plan: tasks, outcomes,<br/>files, criteria, checks"]
+    User(["👤 One coherent change"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
+    Ground --> Spec["📄 Spec<br/>✋ you confirm"]
+    Spec --> Plan["📝 Plan: tasks, outcomes,<br/>files, criteria, checks"]
     Plan --> Graph["🧩 Task prerequisite graph"]
     Graph --> Lint["🔍 Plan lint"]
-    Lint --> Review["⚡ Plan review"]
+    Lint --> Review["⚡ Multi-platform plan review"]
     Review --> Fix["🔧 Verified fixes"]
     Fix --> Settled{"🔄 Settled?"}
     Settled -->|Findings remain| Review
     Settled -->|Decision needed| User
-    Settled -->|Yes| Next["▶️ implement: plan path"]
+    Settled -->|Yes| Gate{"✋ You approve the plan<br/>(medium+)"}
+    Gate --> Next["▶️ implement: plan path"]
 ```
 
 ## How to use it

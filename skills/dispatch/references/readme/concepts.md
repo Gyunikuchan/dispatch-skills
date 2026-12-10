@@ -34,7 +34,7 @@ Every run starts in the **base layer**: your host agent grounds the codebase fir
 Outside `implement`, the host may assign workspace edits to utility workers or writers with explicit non-overlapping paths, no Git write commands and no file shared between two writers; it checks the disk and diff after they return. `implement` keeps its isolated worktrees, ledger and approval gates.
 
 - **Orchestrator (your host agent):** Dispatches work, verifies claims at source, makes rulings, and keeps user gates and spec/plan authoring.
-- **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, nesting one level only when expected reading exceeds 75% of `context-limit`; a nested explorer launches nothing. An explorer that you or a child orchestrator launches is a lead and may nest.
+- **Explorer (`utility`):** Maps the codebase (writing only its assigned map and running `lint run` on it) or returns concise cited research replies, nesting one level only when expected reading exceeds 75% of `context-limit`; a nested explorer launches nothing. An explorer that your host agent or a child orchestrator launches is a lead and may nest.
 - **Utility worker (`utility`):** Runs assigned write-mode tasks such as [test cleanup](../templates/test-cleanup-brief.md), runtime verification, large map corrections, and mechanical fixes inside assigned paths with no Git writes.
 - **Writer (`coding`):** Implements plan tasks in isolated worktrees (or scoped base-layer edits).
 - **Reviewer / voice (`reasoning`):** Evaluates targets directly without launching explorers; platform delegates run headless with read and write access (inside the optional `sandbox`) and a no-edit line in the brief, and a same-platform native voice writes only its reply file (with checkout edits flagged by the round diff).
@@ -45,7 +45,7 @@ Any retained agent may be continued for related follow-ups while its context is 
 
 1. **Plan & tasks:** After spec settlement and scope grounding, the plan defines tasks with owned paths, prerequisites, criteria, and checks. Ready tasks run in isolated worktrees (concurrently up to `write-concurrency`, default `5`).
 2. **Integrate & check:** After each task finishes, your host agent inspects the delta and evidence (recording setup-only RED failures as concerns), lands accepted work with one call (`worktree land`), which lands the tasks in order and then runs one check over their criteria.
-3. **Verify, clean up & review:** Dispatch runs all-criteria checks, runtime verification, test cleanup, and final checks + code review before handoff.
+3. **Verify, clean up & review:** Dispatch runs all-criteria checks, runtime verification, test cleanup, then code review with fix rounds. A fix that changes proved behaviour gets a targeted re-check, and criteria marked `Evidence: review` wait for your decision before delivery.
 4. **Recover safely:** Interruptions resume from retained handles without relaunching duplicate writers, and already-delivered sources return the recorded outcome.
 
 ## Session folder

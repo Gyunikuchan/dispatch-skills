@@ -1,7 +1,7 @@
 {
   "name": "dispatch-skills",
   "version": "0.8.7",
-  "description": "Dispatch turns the host agent into an end-to-end orchestrator across native subagents and external platform delegates—catching flawed assumptions early and verifying delivery with minimal routine human coordination.",
+  "description": "Dispatch makes your coding agent your deputy: it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine coordination.",
   "keywords": [
     "agent-skills",
     "ai",

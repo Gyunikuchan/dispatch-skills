@@ -8,7 +8,7 @@ Design and plan reviews assess intent first: missing requirements, contradicted 
 
 ## What happens
 
-In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you.
+In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you. Fixes accepted in the final round get a lite review instead of another full round: an explorer checks the fix diff against the accepted findings, and the report marks those fixes verified but not re-reviewed.
 
 ### Fewer calls and merged findings
 
@@ -33,7 +33,7 @@ Your host decides `patch`, `rewrite` and `re-author` of a plan or design without
 
 ```mermaid
 flowchart TD
-    User(["👤 Tech design, plan,<br/>working tree, or Git range"]) --> Spec["📄 Reuse or author<br/>governing spec"]
+    User(["👤 Design, plan,<br/>working tree, or Git range"]) --> Spec["📄 Reuse or author<br/>governing spec"]
     Spec --> Route["🧭 Infer kind; route reviewers"]
     Route --> Review["⚡ Independent reviews"]
     Review --> Rule{"⚖️ Finding backed by<br/>evidence and intent?"}

@@ -13,7 +13,7 @@ Permissive configuration shapes (flat `model`/`effort` fields, bare provider arr
 
 Use one strict schema validated by `doctor run` (with `--probe` for live readiness and sandbox capability), pointing invalid shapes to `config.sample.jsonc`:
 
-- **Root tables:** `reasoning`, `coding`, `utility` (with a required `context-limit`), `phases`, and optional `diagnostics`, `write-concurrency`, and `pricing`. Capability-tier naming follows [ADR 0015](0015-native-subagent-routing.md).
+- **Root tables:** `reasoning`, `coding`, `utility` (with a required `context-limit`), `phases`, and optional `diagnostics`, `write-concurrency`, and `pricing`. Capability-tier naming follows [ADR 0015](0015-subagent-routing-and-dispatch-rules.md).
 - **Reasoning providers and models (`reasoning`):**
   - Each provider is `{ sandbox?, targets: [...] }`. `targets` is a non-empty array of sparse level maps, one per independent voice with positional identity `<provider>[<index>]`. Provider declaration order, then target order, determines counts, `all`, reserves, completion, and review affinity ([review rules](../../skills/dispatch/references/review-rules.md#rejections-and-confirmation)). `only` selects providers, not individual targets; structurally identical targets are rejected.
   - Sparse level maps draw keys from `low`, `medium`, `high`, `xhigh`, and `max`, resolving to the exact level, else nearest lower, else lowest higher. Each entry allows only `{ model, effort? }` and stands alone so an inherited `effort` cannot leak into a model that rejects it.

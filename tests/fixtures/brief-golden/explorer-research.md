@@ -27,7 +27,7 @@ Add the per-nested-explorer model and token report (or `unavailable`) to your re
 
 Give each subagent a self-contained brief: objective, decisions, constraints, current state, next action and required evidence, with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
 
-Utility tier for this host — launch: model claude-haiku-5-5, effort medium. Launch every subagent exactly this way: try configured models in order, never substitute or inherit otherwise.
+Utility tier for this host — launch: model claude-haiku-5-5, effort medium. Launch every subagent exactly this way: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 
 ## Await and continue
 
@@ -37,7 +37,7 @@ Await completion notices; never poll status, reread outputs or sleep-loop while 
 
 Treat replies as claims and verify load-bearing claims at source.
 
-When you have no tool to launch a subagent, do the work yourself and say so in your reply.
+Only when you have no tool to launch a subagent, do the work yourself and say so in your reply.
 
 ## Lead explorers
 
@@ -47,7 +47,7 @@ An explorer launched by the orchestrator or a child orchestrator is a lead and m
 
 ### Launch
 
-Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`. When a launch rejects the model, relaunch with the next `else` model.
+Set the Agent tool's `model` and `effort` from the launch line; omit `effort` when the line says `no effort set`.
 
 ## Host rules and tools
 

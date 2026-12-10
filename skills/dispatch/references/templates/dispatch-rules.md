@@ -13,19 +13,19 @@ Request fresh context without parent history through the host's control; if unsu
 <!-- role: host -->
 When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review run` (every round).
 
-Except a child orchestrator (inherited), launch every native subagent, explorer, utility worker, writer and voice exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise.
+Launch every native subagent except a child orchestrator (inherited) exactly as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 <!-- /role: host -->
 
 <!-- role: child-orchestrator -->
-Launch every native subagent exactly as the result's `launchAs` line states: try configured models in order, never substitute or inherit otherwise. {{utilityLaunch}}
+Launch every native subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit. {{utilityLaunch}}
 <!-- /role: child-orchestrator -->
 
 <!-- role: explorer -->
-{{utilityLaunch}} Launch every subagent exactly this way: try configured models in order, never substitute or inherit otherwise.
+{{utilityLaunch}} Launch every subagent exactly this way: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 <!-- /role: explorer -->
 
 <!-- role: host, child-orchestrator -->
-If the host cannot apply the launch, report a blocker with retained evidence; do not launch without it.
+If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
 <!-- /role: host, child-orchestrator -->
 
 ## Await and continue
@@ -45,7 +45,7 @@ Treat replies as claims and verify load-bearing claims at source.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, explorer -->
-When you have no tool to launch a subagent, do the work yourself and say so in your reply.
+Only when you have no tool to launch a subagent, do the work yourself and say so in your reply.
 <!-- /role: host, explorer -->
 
 <!-- role: child-orchestrator -->
