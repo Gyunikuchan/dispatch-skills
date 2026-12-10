@@ -48,7 +48,7 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 
 - **Focused tests:** Run every modified and impacted test file unfiltered with `npm run test:file` before aggregate verification.
 - **Aggregate suites:** After the last edit, run plan `Check:` commands, then `npm run maintain` once (it ends with `npm test`, the suite `Check:` rows use). For toolkit, Git, or subprocess changes, also run `npm run test:e2e` in the background.
-- **Test layers:** Keep unit tests in memory; restrict physical FS I/O to byte/storage checks within timing budgets; put real Git/subprocess flows in `tests/e2e/`. Apply [quality-bar.md § testing](skills/dispatch/references/templates/quality-bar.md#testing) for retention, oracles, and naming.
+- **Test layers:** Test each behaviour at the cheapest layer that can observe it, because every layer up costs on every run: in memory by default, physical FS only for byte/storage checks, `tests/e2e/` only when the oracle needs real Git, process, or OS semantics. Apply [quality-bar.md § testing](skills/dispatch/references/templates/quality-bar.md#testing) for retention, oracles, and naming.
 - **Toolkit changes:** Test every caller family, including failures after each durable boundary.
 - **Hash-tracked changes:** Declare `[GENERATED] skills/dispatch/skill-hashes.json` in the plan.
 
