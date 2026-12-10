@@ -31,7 +31,7 @@ For breaking changes, adopt the simpler current behaviour and drop legacy suppor
 Integrate edits into existing structure—rephrase, reorder, and prune before adding text. Keep each rule in one canonical home; inline in `skills/dispatch/SKILL.md` only when every branch needs it.
 
 - **Human docs (`README.md`, `references/readme/`):** Structure around user tasks with realistic examples, setups, limits, and recovery, matching the root and `dispatch` READMEs.
-- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) for all agent-read text, including script output. State each principle with its why and an example or two, so agents can handle cases no rule anticipated and the text outlasts code changes; keep rigid rules for safety, data-loss, and user-gate invariants.
+- **Agent prose:** Follow [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) for all agent-read text, including script output. State each principle with its why, plus examples where they sharpen the boundary, so agents can handle cases no rule anticipated and the text outlasts code changes; state hard requirements (e.g., safety, data-loss, user-gate invariants) as rigid rules.
 - **Knowledge base (`docs/`):** Put active ADRs and long-term rationale in `docs/decisions/`; put operational rules in `skills/dispatch/references/`.
 - **Terminology:** Use [glossary.md](skills/dispatch/references/glossary.md) for canonical terms; `scripts/check-terms.ts` enforces it.
 
