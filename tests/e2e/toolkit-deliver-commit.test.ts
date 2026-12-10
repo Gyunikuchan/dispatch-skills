@@ -507,47 +507,6 @@ describe("worktree deliver lands one caller commit", () => {
 });
 
 describe("worktree deliver landing recovery", () => {
-  it("completes the delivery with one commit when a stopped run reruns from each boundary", async () => {
-    await each(
-      [
-        "deliver:after-started",
-        "deliver:before-apply",
-        "deliver:after-apply",
-        "deliver:after-delivered",
-      ],
-      async (point) => {
-        const { r, from, source } = await ready();
-
-        try {
-          const stopped = await land(r, stopAt(point));
-
-          assert.equal(stopped.exit, 2, JSON.stringify(stopped));
-          assert.equal(rows(r, "committed").length, 0);
-          assert.equal(head(r), from);
-
-          const retry = await land(r);
-
-          assert.equal(retry.exit, 0, JSON.stringify(retry));
-
-          const val = narrow(
-            retry.value,
-            withFields({ committed: flag, commit: text })
-          );
-
-          assert.equal(val.committed, true);
-          assert.equal(val.commit, head(r));
-          assert.equal(r.git(["rev-list", "--count", `${from}..HEAD`]), "1");
-          assert.equal(tree(r, "HEAD"), tree(r, source));
-          assert.equal(rows(r, "deliver-started").length, 1);
-          assert.equal(rows(r, "delivered").length, 1);
-          assert.equal(rows(r, "committed").length, 1);
-        } finally {
-          r.cleanup();
-        }
-      }
-    );
-  });
-
   it("merges a commit that Git made before the stop and lands it as a no-op without a second commit", async () => {
     const { r, from, source } = await ready();
 

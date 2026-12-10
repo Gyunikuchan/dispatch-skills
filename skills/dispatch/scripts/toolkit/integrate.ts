@@ -102,12 +102,25 @@ const readTestCleanup = (ctx: HandlerContext) => {
 };
 
 // Every `fix(dispatch)` commit and its recovery compare use this header: whitespace collapses and the reason clips to 100 characters in all.
-const fixHeader = (why: string) =>
+export const fixHeader = (why: string) =>
   `fix(dispatch): ${why
     .replaceAll(/\s+/gu, " ")
     .slice(0, 85)
     .replace(/[\uD800-\uDBFF]$/u, "")
     .trimEnd()}`;
+
+/** The commit message is this session's fix for `why`: its first line is the fix header and a line is the session's fix trailer, with LF or CRLF line ends. */
+export const isFixMessage = (
+  message: string,
+  why: string,
+  safeSessionId: string
+) => {
+  const lines = message.split(/\r?\n/u);
+
+  return (
+    lines[0] === fixHeader(why) && lines.includes(fixTrailer(safeSessionId))
+  );
+};
 
 // NOTE: -z keeps a path with a quote, tab or non-ASCII letter as one raw entry instead of Git's quoted form.
 const unmergedPaths = async (ctx: HandlerContext, cwd: string) =>
@@ -581,8 +594,7 @@ export const commit = async (ctx: HandlerContext) => {
             .join("");
 
           if (
-            lines[0] !== header ||
-            !lines.includes(fixTrailer(ctx.manifest.safeSessionId)) ||
+            !isFixMessage(message, why, ctx.manifest.safeSessionId) ||
             !/^[A-Za-z0-9_-]+$/u.test(encoded) ||
             Buffer.from(encoded, "base64url").toString("utf-8") !== canonical
           ) {
@@ -757,8 +769,7 @@ export const commit = async (ctx: HandlerContext) => {
         }
 
         if (
-          lines[0] !== fixHeader(why) ||
-          !lines.includes(fixTrailer(ctx.manifest.safeSessionId)) ||
+          !isFixMessage(message, why, ctx.manifest.safeSessionId) ||
           tx.fold.records.some(
             (r) => isPhase(r, "integrate", "fix") && r.data["commit"] === hash
           )

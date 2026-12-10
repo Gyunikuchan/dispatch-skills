@@ -738,7 +738,7 @@ describe("toolkit delivery and cleanup", () => {
 
   it("delivery recovery resumes every durable boundary to one caller commit", async () => {
     await each(
-      ["after-preserve", "before-apply", "after-delivered"],
+      ["after-preserve", "before-apply", "after-apply", "after-delivered"],
       async (boundary) => {
         const { r } = await prepared();
 
@@ -776,6 +776,8 @@ describe("toolkit delivery and cleanup", () => {
 
           assert.equal(fired, 1, JSON.stringify(crash));
           assert.equal(crash.exit, 2);
+          assert.equal(r.git(["rev-parse", "HEAD"]), from);
+          assert.equal(rows(r, "committed").length, 0);
 
           if (boundary === "before-apply") {
             fs.writeFileSync(path.join(r.root, "src/file.ts"), "user edit");
@@ -890,48 +892,6 @@ describe("toolkit delivery and cleanup", () => {
         r.cleanup();
       }
     });
-  });
-
-  it("keeps open writers and undelivered integration work until close", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      const made = await r.run(["worktree", "create", "T1"]);
-
-      const writer = path.join(
-        r.session,
-        narrow(made.value, createdGuard).path
-      );
-
-      const firstCleanup = await r.run(["worktree", "cleanup"]);
-
-      assert.equal(firstCleanup.exit, 0);
-      assert.ok(fs.existsSync(writer));
-      assert.ok(fs.existsSync(r.integration));
-
-      fs.writeFileSync(path.join(r.integration, "src/file.ts"), "fix\n");
-
-      const committed = await r.run(["worktree", "commit", "--reason", "fix"]);
-
-      assert.equal(committed.exit, 0);
-
-      const secondCleanup = await r.run(["worktree", "cleanup"]);
-
-      assert.equal(secondCleanup.exit, 0);
-      assert.ok(fs.existsSync(r.integration));
-
-      const closed = await r.run(["worktree", "close", "--reason", "stop"]);
-
-      assert.equal(closed.exit, 0);
-
-      const finalCleanup = await r.run(["worktree", "cleanup"]);
-
-      assert.equal(finalCleanup.exit, 0);
-      assert.ok(!fs.existsSync(r.integration));
-      assert.ok(r.git(["branch", "--list", "dispatch/test/integration"]));
-    } finally {
-      r.cleanup();
-    }
   });
 
   it(
@@ -2143,7 +2103,7 @@ describe("toolkit delivery and cleanup", () => {
     });
   });
 
-  it("removes abandoned launches and rejected candidates after close", async () => {
+  it("keeps open writers and the integration until close, then removes settled launches and keeps the undelivered branch", async () => {
     const r = await toolkitRepo();
 
     try {
@@ -2157,6 +2117,12 @@ describe("toolkit delivery and cleanup", () => {
         path.join(r.session, firstPath, "src/file.ts"),
         "abandoned\n"
       );
+
+      const open = await r.run(["worktree", "cleanup"]);
+
+      assert.equal(open.exit, 0);
+      assert.ok(fs.existsSync(path.join(r.session, firstPath)));
+      assert.ok(fs.existsSync(r.integration));
 
       const abandoned = await r.run([
         "worktree",
@@ -2208,6 +2174,7 @@ describe("toolkit delivery and cleanup", () => {
       assert.ok(!fs.existsSync(path.join(r.session, firstPath)));
       assert.ok(!fs.existsSync(path.join(r.session, secondPath)));
       assert.ok(!fs.existsSync(r.integration));
+      assert.ok(r.git(["branch", "--list", "dispatch/test/integration"]));
     } finally {
       r.cleanup();
     }
