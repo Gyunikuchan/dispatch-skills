@@ -81,11 +81,14 @@ const boundedHint = (
 const SCOPE_ROUND =
   'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
 
-/** The `session init` hint: a new session starts its Scope Round; a reused one resumes from the ledger. */
+const GROUND =
+  'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
+
+/** The `session init` hint: a new session starts grounding; a reused one resumes from the ledger. */
 export const sessionInitHint = (reused: boolean) =>
   reused
     ? "Resume session — help status show — status show --resume --session <session>"
-    : SCOPE_ROUND;
+    : GROUND;
 
 // A brief outside the session or beyond the hint bound renders as its placeholder.
 const briefInSession = (session: string | undefined, briefPath: string) =>

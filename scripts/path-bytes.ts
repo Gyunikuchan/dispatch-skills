@@ -267,13 +267,6 @@ export const SKILL_LINKS = {
     review: false,
     verify: false,
   },
-  "references/spec-stage.md": {
-    design: false,
-    plan: false,
-    implement: false,
-    review: false,
-    verify: false,
-  },
   "references/spec-stage.md#approval": {
     design: true,
     plan: true,

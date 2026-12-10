@@ -54,11 +54,11 @@ Typical runs:
 
 - **Level** (`low`, `medium`, `high`, `xhigh`, `max`): how strong the models are and how hard the reviews push. Leave it out and Dispatch proposes one; `xhigh` and `max` run only when you ask.
 - **Pins** (`(claude,agy)`, `(3)`, `(all)`): which reviewing platforms to use, or how many. To ask one model directly, pin exactly one platform from your `reasoning` config.
-- **Verb:** what kind of work to do. Leave it out for questions and small edits.
+- **Verb:** what kind of work to do. Leave it out to have Dispatch do what you asked; it may suggest a verb but starts one only when you name it.
 
 | Verb | Use it for | You get |
 | --- | --- | --- |
-| None | Questions, research, small edits | An answer checked against your code, or the edits |
+| None | Questions, research, edits | An answer checked against your code, or the edits; a verb is suggested, never started |
 | [`plan`](references/readme/plan.md) | One coherent change | A reviewed plan, ready to implement |
 | [`design`](references/readme/design.md) | Large work delivered in several steps | A reviewed design with ordered increments |
 | [`implement`](references/readme/implement.md) | A change, or an approved plan or design | Tested, reviewed code as one local commit |

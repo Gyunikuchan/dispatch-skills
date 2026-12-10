@@ -14,6 +14,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   HINT_MAX_BYTES,
+  sessionInitHint,
   stepHint,
 } from "../../../skills/dispatch/scripts/toolkit/hints.ts";
 import {
@@ -3273,5 +3274,18 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
   test("a retried delivery that made no commit has no hint", () => {
     assert.equal(deliverHint({ committed: false }), undefined);
     assert.equal(deliverHint({}), undefined);
+  });
+});
+
+describe("sessionInitHint", () => {
+  test("a new session hints at grounding and a reused one at resume", () => {
+    assert.equal(
+      sessionInitHint(false),
+      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+    );
+    assert.equal(
+      sessionInitHint(true),
+      "Resume session — help status show — status show --resume --session <session>"
+    );
   });
 });

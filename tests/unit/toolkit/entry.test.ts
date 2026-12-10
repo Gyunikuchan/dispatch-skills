@@ -1885,7 +1885,7 @@ const hintCheck = withFields({
   hint: optional(text),
 });
 
-test("session init hints at the Scope Round for a new session and at resume for a reused one", async () => {
+test("session init hints at grounding for a new session and at resume for a reused one", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
@@ -1920,7 +1920,7 @@ test("session init hints at the Scope Round for a new session and at resume for 
 
     assert.equal(
       created.hint,
-      'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
     );
 
     const reused = await init();

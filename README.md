@@ -48,7 +48,7 @@ flowchart TD
 
 - `design` and `plan` stop once the reviewed artifact is approved.
 - `review` and `verify` run one stage on work that already exists, with no approval gate.
-- With no verb, Dispatch grounds itself in your code, then answers or makes small edits.
+- With no verb, Dispatch grounds itself in your code, then does what you asked, using subagents as needed. It may suggest a verb but starts one only when you name it.
 
 ## Try it
 
