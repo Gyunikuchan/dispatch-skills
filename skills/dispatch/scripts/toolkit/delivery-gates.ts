@@ -192,7 +192,10 @@ const convergence = async (
 
   const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
 
-  if (!(await isAncestor(ctx.deps, cwd, reviewed.head, head))) {
+  if (
+    head !== reviewed.head &&
+    !(await isAncestor(ctx.deps, cwd, reviewed.head, head))
+  ) {
     return reviewBlock(
       "review-required",
       `the reviewed head ${reviewed.head} is not an ancestor of HEAD ${head}; run review run`

@@ -7,6 +7,7 @@ import {
   gitOk,
   gitRaw,
   headBranch,
+  headState,
   isAncestor,
   testedTree,
 } from "../../../skills/dispatch/scripts/toolkit/git.ts";
@@ -438,5 +439,53 @@ describe("headBranch", () => {
 
       assert.equal(f.calls.length, 1, args.join(" "));
     }
+  });
+});
+
+describe("headState", () => {
+  test("reads HEAD and the branch in one call, or a null branch for a detached HEAD", async () => {
+    const f = scripted("linux", [ok("abc\nheads/main\n")]);
+
+    assert.deepEqual(await headState(f.deps, CWD), {
+      head: "abc",
+      branch: "heads/main",
+    });
+    assert.deepEqual(
+      f.calls.map((call) => call.argv),
+      [["git", "rev-parse", "HEAD", "--abbrev-ref=loose", "HEAD"]]
+    );
+    assert.deepEqual(
+      await headState(scripted("linux", [ok("abc\nHEAD\n")]).deps, CWD),
+      { head: "abc", branch: null }
+    );
+  });
+
+  test("a branch that Git cannot shorten falls back to symbolic-ref", async () => {
+    const f = scripted("linux", [ok("abc\n"), ok("heads/HEAD\n")]);
+
+    assert.deepEqual(await headState(f.deps, CWD), {
+      head: "abc",
+      branch: "heads/HEAD",
+    });
+    assert.deepEqual(f.calls[1]?.argv, [
+      "git",
+      "symbolic-ref",
+      "--quiet",
+      "--short",
+      "HEAD",
+    ]);
+  });
+
+  test("an unborn HEAD faults instead of reading as detached", async () => {
+    const message = await fault(
+      headState(
+        scripted("linux", [
+          { exit: 128, stdout: "HEAD\n", stderr: "fatal: ambiguous argument" },
+        ]).deps,
+        CWD
+      )
+    );
+
+    assert.match(message, /git rev-parse in \/work\/tree/u);
   });
 });

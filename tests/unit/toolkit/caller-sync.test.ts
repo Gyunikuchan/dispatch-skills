@@ -116,14 +116,11 @@ const opened = async () => {
       const ancestry = ancestryOf(parents, argv.slice(1));
 
       if (where === path.resolve(f.root)) {
-        if (command === "symbolic-ref") {
-          return caller.branch === null
-            ? out("", 1)
-            : out(`${caller.branch}\n`);
-        }
-
-        if (command === "rev-parse" && args.join(" ") === "HEAD") {
-          return out(`${caller.head}\n`);
+        if (
+          command === "rev-parse" &&
+          args.join(" ") === "HEAD --abbrev-ref=loose HEAD"
+        ) {
+          return out(`${caller.head}\n${caller.branch ?? "HEAD"}\n`);
         }
 
         if (ancestry) {
@@ -242,11 +239,7 @@ test("deliver refuses caller-moved without a write when the caller is on another
         assert.deepEqual(s.phases(), before, label);
         assert.deepEqual(
           new Set(s.calls.map((argv) => argv[1])),
-          new Set(
-            caller.related
-              ? ["rev-parse", "symbolic-ref"]
-              : ["rev-parse", "symbolic-ref", "merge-base"]
-          ),
+          new Set(caller.related ? ["rev-parse"] : ["rev-parse", "merge-base"]),
           label
         );
       } finally {
@@ -282,7 +275,7 @@ test("deliver records the caller HEAD without a merge or a version probe when in
     );
     assert.deepEqual(
       new Set(s.calls.map((argv) => argv[1])),
-      new Set(["rev-parse", "symbolic-ref", "merge-base"])
+      new Set(["rev-parse", "merge-base"])
     );
   } finally {
     s.f.cleanup();

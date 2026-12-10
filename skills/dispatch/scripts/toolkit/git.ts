@@ -236,6 +236,29 @@ export const headBranch = async (
   return out.stdout.trim();
 };
 
+/** HEAD and the `headBranch` name in one Git call; `--abbrev-ref=loose` shortens as `symbolic-ref --short` does and prints `HEAD` only for a detached HEAD. */
+export const headState = async (
+  deps: GitDeps,
+  root: string,
+  env?: NodeJS.ProcessEnv
+) => {
+  const out = await gitOk(
+    deps,
+    root,
+    ["rev-parse", "HEAD", "--abbrev-ref=loose", "HEAD"],
+    env
+  );
+
+  const [head = "", abbrev] = out.split(/\r?\n/u);
+
+  // NOTE: Git prints no name, with exit 0, for a branch it cannot shorten without ambiguity (`refs/heads/HEAD`).
+  if (abbrev === undefined) {
+    return { head, branch: await headBranch(deps, root, env) };
+  }
+
+  return { head, branch: abbrev === "HEAD" ? null : abbrev };
+};
+
 /** The real path of the repository's common Git directory. */
 export const gitCommonDir = async (deps: GitDeps, root: string) =>
   fs.realpathSync(

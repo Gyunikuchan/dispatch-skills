@@ -483,6 +483,8 @@ test("a reviewed, proved and verified session passes every gate for both callers
     await reviewedAndProved(s);
 
     assert.equal(await s.readiness("deliver"), null);
+    // HEAD at the reviewed head is its own ancestor, so the gate asks Git nothing about ancestry.
+    assert.ok(!s.script.calls.some(({ argv }) => argv[1] === "merge-base"));
 
     await s.evidence();
 

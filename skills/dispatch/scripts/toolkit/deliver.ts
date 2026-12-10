@@ -9,7 +9,7 @@ import { deliveryGates } from "./delivery-gates.ts";
 import {
   git,
   gitCommonDir,
-  headBranch,
+  headState,
   readOnlyEnv,
   withTempIndex,
   gitOk,
@@ -272,10 +272,7 @@ const deliverOnce = async (
   // SECTION: caller classification
   // The caller HEAD to sync into integration; undefined when the caller is at the current base.
   const classify = async () => {
-    const [branch, head] = await Promise.all([
-      headBranch(deps, dest.path, readOnlyEnv()),
-      read(dest.path, ["rev-parse", "HEAD"]),
-    ]);
+    const { branch, head } = await headState(deps, dest.path, readOnlyEnv());
 
     // A pending sync completes against its recorded target, so only the branch is judged then.
     const pending = pendingSync(tx.fold);
@@ -511,19 +508,8 @@ const deliverOnce = async (
               "HEAD",
               "--",
             ])),
-            ...(await names(dest.path, [
-              "ls-files",
-              "--others",
-              "--exclude-standard",
-              "-z",
-            ])),
-            ...(await names(dest.path, [
-              "ls-files",
-              "--others",
-              "--ignored",
-              "--exclude-standard",
-              "-z",
-            ])),
+            // Without exclude rules, Git lists the untracked and the ignored paths together.
+            ...(await names(dest.path, ["ls-files", "--others", "-z"])),
           ]),
         ].filter((p) => touched.some((q) => overlaps(p, q)));
 
@@ -659,9 +645,8 @@ const deliverOnce = async (
       };
 
       const verifyApplied = async () => {
-        const [branch, head, stray] = await Promise.all([
-          headBranch(deps, dest.path, readOnlyEnv()),
-          read(dest.path, ["rev-parse", "HEAD"]),
+        const [{ branch, head }, stray] = await Promise.all([
+          headState(deps, dest.path, readOnlyEnv()),
           strayStaged(),
         ]);
 
@@ -731,10 +716,15 @@ const deliverOnce = async (
       }
 
       // SECTION: commit; preconditions block, checks after the commit refuse or warn
-      const state = async () => ({
-        branch: (await headBranch(deps, dest.path, readOnlyEnv())) ?? "",
-        head: await read(dest.path, ["rev-parse", "HEAD"]),
-      });
+      const state = async () => {
+        const { branch, head } = await headState(
+          deps,
+          dest.path,
+          readOnlyEnv()
+        );
+
+        return { branch: branch ?? "", head };
+      };
 
       const indexTree = async () => {
         const out = await git(deps, dest.path, ["write-tree"]);
