@@ -191,48 +191,6 @@ export const portableText = (text: string, roots: readonly PathRoot[]) => {
   return normalized;
 };
 
-const RED_CAPTURE_LINE = /^- \S+: `node .* (?<payload>[\w-]+)`$/u;
-
-/** Applies the path roots to each string value of every RED capture payload and re-encodes it, so no machine path hides in base64url. */
-const portablePayloads = (text: string, roots: readonly PathRoot[]) =>
-  text
-    .split("\n")
-    .map((line, index) => {
-      const payload = RED_CAPTURE_LINE.exec(line)?.groups?.["payload"];
-
-      if (payload === undefined) {
-        return line;
-      }
-
-      let data: unknown;
-
-      try {
-        data = JSON.parse(Buffer.from(payload, "base64url").toString("utf-8"));
-      } catch (error) {
-        throw new Error(
-          `Line ${index + 1}: RED capture payload does not decode to JSON`,
-          { cause: error }
-        );
-      }
-
-      if (!isRecord(data)) {
-        throw new Error(`Line ${index + 1}: RED capture payload is no object`);
-      }
-
-      const portable = Object.fromEntries(
-        Object.entries(data).map(([key, value]) => [
-          key,
-          typeof value === "string" ? portableText(value, roots) : value,
-        ])
-      );
-
-      return line.replace(
-        payload,
-        Buffer.from(JSON.stringify(portable), "utf-8").toString("base64url")
-      );
-    })
-    .join("\n");
-
 const tag = (root: string, placeholder: string): PathRoot[] =>
   [...new Set([root, fs.realpathSync.native(root)])].map((candidate) => ({
     root: candidate,
@@ -636,7 +594,7 @@ export const renderAll = async (
     rendered.push({
       name,
       text,
-      portable: portablePayloads(portableText(text, roots), roots),
+      portable: portableText(text, roots),
     });
   }
 

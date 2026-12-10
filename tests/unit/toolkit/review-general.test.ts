@@ -308,7 +308,7 @@ test("tool-only MUST rejection assigns the saved configured reviewer and fails c
             confirmations: ids.map((requestId) => ({
               requestId,
               decision: "agree",
-              rationale: "Checked the retained RED evidence",
+              rationale: "Checked the retained evidence",
             })),
           }),
           resume: null,

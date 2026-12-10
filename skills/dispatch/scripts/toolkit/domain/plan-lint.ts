@@ -281,16 +281,16 @@ export const lintNotes = (
 
 // SECTION: Test paths
 
-// Common test-path conventions; a lint hint only, so a test-like path outside every `Tests:` warns. Declared `Tests:` drive decisions.
+// Common test-path conventions; a hint only. Declared `Tests:` drive decisions.
 const TEST_PATH =
   /(?:^|\/)(?:tests?|__tests__|specs?)\/|[._-](?:test|spec)s?\.[^/]+$|(?:^|\/)test_[^/]+\.[^/]+$/iu;
 
 export const isTestPath = (value: string) => TEST_PATH.test(value);
 
-// Lint hint only: paths under these segments look like support files, so the `undeclared-test-path` check skips them.
+// Paths under these segments look like support files: the `criterion-check-tests` lint skips them, and the test-cleanup binding in `evidence.ts` keeps them.
 export const TEST_SUPPORT_PATH = /(?:^|\/)(?:fixtures|helpers|mocks)\//iu;
 
-/** A test-like support path (fixture, helper, mock): exempt from the `undeclared-test-path` lint; a RED stage that changes or needs it must still list it in `Tests:`. */
+/** A test-like support path (fixture, helper, mock), which the `criterion-check-tests` lint exempts. */
 export const isTestSupportPath = (value: string) =>
   isTestPath(value) && TEST_SUPPORT_PATH.test(value);
 

@@ -5,13 +5,11 @@ export type Criterion = PlanCriterion & {
   satisfies: readonly string[];
   verifyLines: number[];
   testsLine: number | null;
-  redCommandLine: number | null;
   integration: string | null;
   mapped: boolean;
   evidenceRaw: string | null;
   evidenceLine: number;
   parallelLine: number;
-  redLine: number;
   reviewLine: number;
   critical: boolean;
   valid: boolean;

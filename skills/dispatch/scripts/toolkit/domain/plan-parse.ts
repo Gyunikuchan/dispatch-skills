@@ -79,14 +79,22 @@ const OVERLAP_FIELD = /^[-*+]\s+Overlap:\s*(?<cap1>.*?)\s*$/iu;
 const MARKER_HEADING = /^####\s+\[(?<cap1>[A-Z][A-Z-]*)\]\s+\S/u;
 const EXCLUDED_CHANGE_PATH = /^(?:\.git|\.scratch)(?:\/|$)/u;
 
-const EVIDENCE: readonly EvidenceClass[] = [
-  "red",
-  "check",
-  "review",
-  "inspect",
+const EVIDENCE: readonly EvidenceClass[] = ["check", "review", "inspect"];
+
+const CRITERION_FIELDS = [
+  "Satisfies",
+  "Changes",
+  "Tests",
+  "Check",
+  "Evidence",
+  "Parallel",
+  "Review",
+  "Enforcement infeasibility",
+  "Integration",
 ];
 
-const RED_EXCEPTIONS = ["behavior-preserving", "already-satisfied"];
+const CRITERION_FIELD_NAME =
+  /^ {2,}[-*+] (?<cap1>[A-Za-z][A-Za-z -]*):(?:\s|$)/u;
 
 /** Matches any plan-defined ID as a whole token, case-insensitively; null when the plan defines none. */
 const planIdPattern = (ids: readonly string[]) => {
@@ -138,7 +146,6 @@ export const parsePlan = (source: string): PlanResult => {
     );
   }
 
-  lintUndeclaredTestPaths(criteria, out);
   const planIds = collectPlanIds(lines, criteria);
   lintPlanIdNames(criteria, changes, planIds, out);
   lintTaskSections(sections, out);
@@ -188,10 +195,7 @@ export const parsePlan = (source: string): PlanResult => {
         tests,
         verify,
         evidence,
-        preExisting,
         parallel,
-        redException,
-        red,
         review,
         enforcementInfeasibility,
       }) => ({
@@ -203,10 +207,7 @@ export const parsePlan = (source: string): PlanResult => {
         tests,
         verify,
         evidence,
-        preExisting,
         ...(parallel !== undefined && { parallel }),
-        redException,
-        red,
         review,
         enforcementInfeasibility,
       })
@@ -1434,20 +1435,15 @@ const startCriterion = (
     tests: [],
     verify: [],
     evidence: null,
-    preExisting: null,
-    redException: null,
-    red: null,
     review: null,
     enforcementInfeasibility: null,
     verifyLines: [],
     testsLine: null,
-    redCommandLine: null,
     integration: null,
     mapped: false,
     evidenceRaw: null,
     evidenceLine: line,
     parallelLine: line,
-    redLine: line,
     reviewLine: line,
     critical: CRITICAL.test(text),
     valid: false,
@@ -1587,41 +1583,6 @@ const readTestsMapping = (
   current.tests = [...new Set(paths)];
 };
 
-const readRedMapping = (
-  current: Criterion,
-  raw: string | undefined,
-  entry: StructuralLine,
-  out: LintDefect[]
-) => {
-  if (raw === undefined) {
-    return;
-  }
-
-  const command = /^`(?<cap1>[^`]+)`\s*$/u.exec(raw)?.[1]?.trim();
-
-  if (current.redCommandLine !== null) {
-    out.push(
-      lint(
-        "criterion-red-command",
-        entry.line,
-        "Criterion requires at most one RED command."
-      )
-    );
-  } else if (command !== undefined && command !== "") {
-    current.red = command;
-  } else {
-    out.push(
-      lint(
-        "criterion-red-command",
-        entry.line,
-        "RED requires exactly one inline-code command."
-      )
-    );
-  }
-
-  current.redCommandLine = entry.line;
-};
-
 const readCheckMapping = (
   current: Criterion,
   raw: string | undefined,
@@ -1663,16 +1624,21 @@ const readMapping = (
   readSatisfies(current, field("Satisfies"), entry, out);
   readChangesMapping(current, field("Changes"), approved, entry, out);
   readTestsMapping(current, field("Tests"), entry, out);
-  // `RED exception:` cannot match: the field name must end at the colon.
-  readRedMapping(current, field("RED"), entry, out);
   readCheckMapping(current, field("Check"), entry, out);
 
-  if (field("Verify") !== undefined) {
+  const unknown = CRITERION_FIELD_NAME.exec(entry.text)?.[1];
+
+  if (
+    unknown !== undefined &&
+    !CRITERION_FIELDS.some(
+      (name) => name.toLowerCase() === unknown.toLowerCase()
+    )
+  ) {
     out.push(
       lint(
-        "criterion-check",
+        "criterion-format",
         entry.line,
-        "Verify: is retired; use Check: instead."
+        `Unknown criterion field "${unknown}"; accepted fields are ${CRITERION_FIELDS.join(", ")}.`
       )
     );
   }
@@ -1698,18 +1664,6 @@ const readMapping = (
       EVIDENCE.find((item) => item === current.evidenceRaw) ?? null;
   }
 
-  const preExisting = field("Pre-existing");
-
-  if (preExisting !== undefined) {
-    if (!/^(?<cap1>yes|no)$/iu.test(preExisting)) {
-      out.push(
-        lint("criterion-format", entry.line, "Pre-existing must be yes or no.")
-      );
-    }
-
-    current.preExisting = /^yes$/iu.test(preExisting);
-  }
-
   const parallel = field("Parallel");
 
   if (parallel !== undefined) {
@@ -1730,13 +1684,6 @@ const readMapping = (
     current.reviewLine = entry.line;
   }
 
-  const red = field("RED exception");
-
-  if (red !== undefined) {
-    current.redException = red.toLowerCase();
-    current.redLine = entry.line;
-  }
-
   const integration = field("Integration");
 
   if (integration !== undefined) {
@@ -1747,37 +1694,6 @@ const readMapping = (
 
   if (enforcement !== undefined && enforcement.trim()) {
     current.enforcementInfeasibility = enforcement.trim();
-  }
-};
-
-/** A test-like Changes path outside every `Tests:` cannot feed RED capture, so the author declares it or confirms it is not a test. */
-const lintUndeclaredTestPaths = (
-  criteria: readonly Criterion[],
-  out: LintDefect[]
-) => {
-  const declared = new Set(criteria.flatMap((criterion) => criterion.tests));
-  const warned = new Set<string>();
-
-  for (const criterion of criteria) {
-    for (const path of criterion.changes) {
-      if (
-        declared.has(path) ||
-        warned.has(path) ||
-        !isTestPath(path) ||
-        isTestSupportPath(path)
-      ) {
-        continue;
-      }
-
-      warned.add(path);
-      out.push(
-        lint(
-          "undeclared-test-path",
-          criterion.line,
-          `Criterion ${criterion.id} changes test-like path ${path} that no criterion lists in Tests:.`
-        )
-      );
-    }
   }
 };
 
@@ -1832,14 +1748,6 @@ const lintPlanIdNames = (
         `Criterion ${criterion.id} Check`,
         item.command,
         criterion.verifyLines[index] ?? criterion.line
-      );
-    }
-
-    if (criterion.red !== null) {
-      check(
-        `Criterion ${criterion.id} RED`,
-        criterion.red,
-        criterion.redCommandLine ?? criterion.line
       );
     }
   }
@@ -2064,20 +1972,6 @@ const finishCriterion = (current: Criterion, out: LintDefect[]) => {
     );
   }
 
-  if (
-    current.redException !== null &&
-    (!RED_EXCEPTIONS.includes(current.redException) ||
-      current.evidence !== "red")
-  ) {
-    out.push(
-      lint(
-        "criterion-red-exception",
-        current.redLine,
-        `RED exception must be ${RED_EXCEPTIONS.join(" or ")} on an Evidence: red criterion.`
-      )
-    );
-  }
-
   const changes = new Set(current.changes);
 
   for (const path of current.tests.filter((item) => !changes.has(item))) {
@@ -2091,34 +1985,6 @@ const finishCriterion = (current: Criterion, out: LintDefect[]) => {
   }
 
   checkCoverageDefects(current, name, out);
-
-  if (
-    current.evidence === "red" &&
-    current.redException === null &&
-    !current.tests.length
-  ) {
-    out.push(
-      lint(
-        "criterion-red-test-path",
-        current.line,
-        `Criterion ${name} uses red evidence but declares no Tests: path; its red evidence downgrades to check.`
-      )
-    );
-  }
-
-  if (
-    current.evidence === "red" &&
-    current.redException === null &&
-    current.red === null
-  ) {
-    out.push(
-      lint(
-        "red-downgraded",
-        current.line,
-        `Criterion ${name} declares no RED: \`<command>\`; its red evidence downgrades to check.`
-      )
-    );
-  }
 
   parallelDefects(current, out);
   reviewEvidenceDefects(current, out);

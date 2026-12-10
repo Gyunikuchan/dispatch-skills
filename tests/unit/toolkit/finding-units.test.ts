@@ -25,7 +25,6 @@ test("finding units classify and measure sections across rounds", () => {
     kind: "plan",
     round: 2,
     rounds,
-    planPath: "plan.md",
     ruling: (id, seq) => (id === "a" && seq >= 2 ? "accepted" : undefined),
   });
 
@@ -62,7 +61,6 @@ test("finding units group locus variants and code findings", () => {
     kind: "plan",
     round: 1,
     rounds,
-    planPath: "work.plan.md",
     ruling: () => {},
   });
 
@@ -96,25 +94,22 @@ test("finding units group locus variants and code findings", () => {
         findings: [
           { id: "a", locus: String.raw`src\x.ts:L4` },
           { id: "b", locus: "unresolved-locus: x" },
-          { id: "c", locus: "absolute:L2", defect: "missing-red: T1 SC1" },
         ],
         startSeq: 0,
       },
     ],
-    planPath: "work.plan.md",
     ruling: () => {},
   });
 
   assert.deepEqual(
     code.map((u) => u.unit),
-    ["src/x.ts", "unresolved", "work.plan.md"]
+    ["src/x.ts", "unresolved"]
   );
   assert.deepEqual(
     findingUnits({
       kind: "plan",
       round: 1,
       rounds: [{ findings: [], text, startSeq: 0 }],
-      planPath: "",
       ruling: () => {},
     }),
     []
@@ -153,7 +148,6 @@ test("finding units preserve round start rulings and count growth without findin
     kind: "plan",
     round: 3,
     rounds,
-    planPath: "",
     ruling,
   });
 
@@ -161,7 +155,6 @@ test("finding units preserve round start rulings and count growth without findin
     kind: "plan",
     round: 2,
     rounds,
-    planPath: "",
     ruling,
   });
 
@@ -206,7 +199,6 @@ test("finding units resolve renamed IDs and new sections across inputs", () => {
     kind: "design",
     round: 3,
     rounds,
-    planPath: "",
     ruling: () => "accepted",
   });
 
@@ -239,7 +231,6 @@ test("finding units require the whole heading title", () => {
     kind: "plan",
     round: 1,
     rounds: [{ findings, text, startSeq: 0 }],
-    planPath: "",
     ruling: () => {},
   });
 
@@ -268,7 +259,6 @@ test("finding units accept heading markers on exact loci", () => {
     kind: "plan",
     round: 1,
     rounds: [{ findings, text, startSeq: 0 }],
-    planPath: "",
     ruling: () => {},
   });
 

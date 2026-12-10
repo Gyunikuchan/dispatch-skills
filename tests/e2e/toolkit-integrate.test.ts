@@ -632,7 +632,7 @@ describe("toolkit integrate step", () => {
     }
   });
 
-  // NOTE: no RED exists for the -z unmerged-path read, which both callers only test for emptiness; this regression case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
+  // NOTE: both callers test the -z unmerged-path read only for emptiness; this regression case pins a quoted non-ASCII path through the conflict, continue and done records (a plan cannot declare a path with a space).
   it("reports and resolves a conflict on a path that Git quotes without -z", async () => {
     const r = await toolkitRepo(planSource.replaceAll("src/file.ts", SPECIAL), {
       [SPECIAL]: "base\n",

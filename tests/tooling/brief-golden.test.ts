@@ -9,14 +9,7 @@ import {
   renderBriefGoldens,
   writeBriefGoldens,
 } from "../../scripts/brief-golden.ts";
-import { defined, parseJson, text, withFields } from "../helpers/guards.ts";
-
-const payloadCheck = withFields({
-  command: text,
-  cwd: text,
-  logDir: text,
-  criterion: text,
-});
+import { defined } from "../helpers/guards.ts";
 
 const scratch: string[] = [];
 
@@ -42,24 +35,6 @@ after(() => {
 const golden = (name: string) => defined(rendered.get(name));
 
 describe("brief golden renders", () => {
-  test("RED capture payloads decode to placeholder paths with no machine root", () => {
-    const payloads = [
-      ...golden("writer.md").matchAll(/capture\.cjs"? (?<payload>[\w-]+)`/gu),
-    ].map((match) => defined(match.groups?.["payload"]));
-
-    assert.ok(payloads.length > 0, "the writer golden carries a RED capture");
-
-    for (const payload of payloads) {
-      const data = parseJson(
-        Buffer.from(payload, "base64url").toString("utf-8"),
-        payloadCheck
-      );
-
-      assert.match(data.cwd, /^<worktree>$/u, "payload cwd");
-      assert.match(data.logDir, /^<session>\//u, "payload logDir");
-    }
-  });
-
   test("each golden shows its fullest variant", () => {
     const host = golden("host.md");
     assert.match(host, /retro\.json/u, "diagnostics rules");

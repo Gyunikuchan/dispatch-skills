@@ -43,7 +43,6 @@ const landSummary = withFields({
       launch: numeric,
       steps: withFields({ submit: text, integrate: text }),
       commit: text,
-      redGaps: numeric,
     })
   ),
   check: text,
@@ -55,11 +54,6 @@ const summaryOf = (envelope: { summary: string }) => {
   return { tasks, check, only: defined(tasks[0]) };
 };
 
-const redGapShape = withFields({
-  criterion: text,
-  testsTouched: flag,
-});
-
 const landValue = withFields({
   tasks: listOf(
     withFields({
@@ -67,7 +61,6 @@ const landValue = withFields({
       launch: numeric,
       steps: withFields({ submit: text, integrate: text }),
       commit: text,
-      redGaps: listOf(redGapShape),
     })
   ),
   check: nullable(
@@ -616,16 +609,6 @@ const reviewOnly = planSource.replace(
   "  - Evidence: review"
 );
 
-const redProof = planSource
-  .replace(
-    "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.",
-    "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.\n#### [NEW] src/file.test.ts\n- Purpose: proves behavior."
-  )
-  .replace(
-    '  - Changes: src/file.ts\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check',
-    '  - Changes: src/file.ts, src/file.test.ts\n  - Tests: src/file.test.ts\n  - RED: `node -e "process.exit(1)"`\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: red'
-  );
-
 const writeTo = async (
   r: Repo,
   task: string,
@@ -649,36 +632,6 @@ const writeTo = async (
 
 const criteriaOf = (value: Awaited<ReturnType<typeof call>>["value"]) =>
   narrow(defined(value), landValue).check?.checks.map((row) => row.criterion);
-
-const briefs = (r: Repo) => path.join(r.session, ".state/briefs");
-
-const gapsOf = async (prepare?: (r: Repo) => void, touched = false) => {
-  const r = await toolkitRepo(redProof);
-
-  try {
-    await r.level();
-    await writeTo(r, "T1", "src/file.ts", "proof\n");
-
-    if (touched) {
-      fs.writeFileSync(
-        path.join(r.session, ".state/worktrees/T1-1/src/file.test.ts"),
-        "test\n"
-      );
-    }
-
-    prepare?.(r);
-
-    const landedOnce = await call(r, ["worktree", "land", "T1"]);
-
-    assert.equal(landedOnce.exit, 0, JSON.stringify(landedOnce));
-    assert.equal(landedOnce.envelope.ok, true);
-
-    return defined(narrow(defined(landedOnce.value), landValue).tasks[0])
-      .redGaps;
-  } finally {
-    r.cleanup();
-  }
-};
 
 describe("worktree land across tasks", () => {
   it("lands comma-separated tasks in order with one check run over their union", async () => {
@@ -841,60 +794,5 @@ describe("worktree land across tasks", () => {
     } finally {
       r.cleanup();
     }
-  });
-
-  it("reports advisory red gaps per task without refusing", async () => {
-    assert.deepEqual(await gapsOf(), [
-      { criterion: "SC1", testsTouched: false },
-    ]);
-    assert.deepEqual(await gapsOf(undefined, true), [
-      { criterion: "SC1", testsTouched: true },
-    ]);
-    assert.deepEqual(
-      await gapsOf((r) => {
-        fs.mkdirSync(briefs(r), { recursive: true });
-        fs.writeFileSync(
-          path.join(briefs(r), "T1-1.report.md"),
-          "## Observed RED failures\nSC1 failed\n"
-        );
-      }),
-      []
-    );
-  });
-
-  it("lands with no red gaps when the advisory RED read fails", async () => {
-    // A directory at the exit path makes the read throw EISDIR, not ENOENT.
-    assert.deepEqual(
-      await gapsOf((r) => {
-        fs.mkdirSync(path.join(briefs(r), "T1-1.red", "SC1.exit"), {
-          recursive: true,
-        });
-      }),
-      []
-    );
-  });
-
-  it("keeps each red gap with testsTouched false when only the advisory Git diff fails", async () => {
-    let faulted = false;
-
-    // A touched test file makes `testsTouched: true` the answer of a working diff, so `false` comes only from the fault.
-    assert.deepEqual(
-      await gapsOf((r) => {
-        const { run } = r.deps;
-
-        // Only the launch-to-candidate diff faults; integrate and submit Git calls pass through.
-        r.deps.run = async (command, options) => {
-          if (command.includes("--name-only") && command.at(-4) === "-z") {
-            faulted = true;
-
-            return { exit: 128, stdout: "", stderr: "fatal: bad object" };
-          }
-
-          return await run(command, options);
-        };
-      }, true),
-      [{ criterion: "SC1", testsTouched: false }]
-    );
-    assert.ok(faulted, "the diff fault was injected");
   });
 });

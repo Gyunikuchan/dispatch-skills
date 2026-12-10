@@ -2,15 +2,13 @@ import { isRecord } from "../lib/json.ts";
 import { checkRun } from "./check.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { cleanupBinding, skipsCheckEvidence } from "./evidence.ts";
-import { gitPaths } from "./git.ts";
 import type { HandlerContext, HandlerResult } from "./handler.ts";
 import { integrate } from "./integrate.ts";
 import { foldLedger } from "./ledger.ts";
 import { present, strings, textValue } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
 import { checks, loadPlan, taskCriteria } from "./plan-view.ts";
-import { launchRedGaps } from "./red.ts";
-import { completion, launches, launchBase, submit } from "./writers.ts";
+import { completion, launches, submit } from "./writers.ts";
 
 const checkRows = (value: unknown) => {
   const rows: unknown = isRecord(value) ? value["checks"] : undefined;
@@ -106,45 +104,11 @@ interface LandedTask {
   launch: number;
   steps: { submit: string; integrate: string };
   commit: string;
-  redGaps: { criterion: string; testsTouched: boolean }[];
 }
-
-/** Advisory: the RED criteria of the task's landed launch that its writer report and RED exits do not show failing. */
-const redGapsOf = async (
-  ctx: HandlerContext,
-  plan: ParsedPlan,
-  task: string,
-  launch: NonNullable<ReturnType<typeof launches>[number]>
-) => {
-  const input = { session: ctx.session, plan, task, launch: launch.launch };
-  const open = launchRedGaps({ ...input, changed: [] });
-
-  if (open.length === 0) {
-    return [];
-  }
-
-  // NOTE: the changed paths decide `testsTouched`, so the diff runs only when a gap exists; a Git fault keeps each gap with `testsTouched: false`.
-  const changed = await gitPaths(ctx.deps, ctx.manifest.repositoryRoot, [
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    textValue(launchBase(launch.record)["commit"]),
-    textValue(
-      present(launch.finished, "the finished launch").data["candidate"]
-    ),
-    "--",
-  ]).catch(() => []);
-
-  return launchRedGaps({ ...input, changed }).map(
-    ({ criterion, testsTouched }) => ({ criterion, testsTouched })
-  );
-};
 
 /** Runs submit and integrate for one task. Each step reads the ledger first and skips when its durable record exists; `label` names the task in a failure of a multi-task call. */
 const landTask = async (
   ctx: HandlerContext,
-  plan: ParsedPlan,
   id: string,
   label: string | undefined
 ): Promise<{ failure: HandlerResult } | { landed: LandedTask }> => {
@@ -209,9 +173,6 @@ const landTask = async (
 
   const done = present(completion(fold, launch), "the integrate done record");
 
-  // NOTE: red gaps are advisory, so an exit or report read error after the durable integrate record yields none instead of failing land.
-  const redGaps = await redGapsOf(ctx, plan, id, launch).catch(() => []);
-
   return {
     landed: {
       task: id,
@@ -221,7 +182,6 @@ const landTask = async (
         integrate: ended === undefined ? "done" : "skipped",
       },
       commit: textValue(done.data["commit"]),
-      redGaps,
     },
   };
 };
@@ -275,7 +235,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
 
   for (const id of ids) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- tasks land in the given order; each step reads the ledger the previous one wrote.
-    const step = await landTask(ctx, plan, id, named ? id : undefined);
+    const step = await landTask(ctx, id, named ? id : undefined);
 
     if ("failure" in step) {
       return step.failure;
@@ -326,10 +286,7 @@ export const land = async (ctx: HandlerContext): Promise<HandlerResult> => {
     ok: true,
     exit: 0,
     summary: JSON.stringify({
-      tasks: landed.map(({ redGaps, ...row }) => ({
-        ...row,
-        redGaps: redGaps.length,
-      })),
+      tasks: landed,
       check: checkLabel,
     }),
     value: { tasks: landed, check: checked?.value ?? null },

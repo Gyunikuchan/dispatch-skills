@@ -79,7 +79,7 @@ flowchart TD
     Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (medium+)"]
     Scope -->|No| Plan
     Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
-    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🔴 RED → 🟢 GREEN)"]
+    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
     Checks --> Verify["🧪 Runtime verification<br/>(verifier)"]
     Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
@@ -94,7 +94,7 @@ flowchart TD
 
 1. **Understand:** explorers read the relevant code. Dispatch asks only the questions that change the outcome, each with options and a recommendation, then writes a short **spec**.
 2. **Plan and review:** Dispatch writes the **plan** (or a **design** for large work), and reviewers on other platforms try to break it. `plan` and `design` stop here.
-3. **Build:** writers implement each task in its own worktree, showing a failing test before the fix.
+3. **Build:** writers implement each task in its own worktree, working to each criterion's `Check:` command.
 4. **Prove:** Dispatch runs the checks, proves the behaviour by running it, removes redundant tests and has the code reviewed. A fix that changes proved behaviour is proved again.
 5. **Deliver:** you get one local commit on your branch and a walkthrough. A design repeats steps 2–5 for each increment.
 

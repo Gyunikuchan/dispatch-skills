@@ -90,7 +90,7 @@ export type { LintDefect } from "./document-lint.ts";
 
 // SECTION: Plan
 
-export type EvidenceClass = "red" | "check" | "review" | "inspect";
+export type EvidenceClass = "check" | "review" | "inspect";
 
 /** The classes whose criteria never run a tool command: a person or the orchestrator completes them from artifacts. */
 export const skipsToolEvidence = (evidence: EvidenceClass | null) =>
@@ -108,16 +108,12 @@ export interface PlanCriterion {
   title: string;
   line: number;
   changes: readonly string[];
-  /** Declared `Tests:` paths, a subset of `changes`; RED capture and brief rendering use these. */
+  /** Declared `Tests:` paths, a subset of `changes`. */
   tests: readonly string[];
   verify: readonly PlanCommand[];
   evidence: EvidenceClass | null;
-  preExisting: boolean | null;
   /** `Parallel: yes` opts into the concurrent `check run` wave; absent unless declared, so task-section hashes of plans without the field stay unchanged. */
   parallel?: boolean;
-  redException: string | null;
-  /** Focused failing-test command from `RED:`; `{files}` expands to declared `Tests:` paths. A missing command downgrades red evidence to check. */
-  red: string | null;
   review: string | null;
   enforcementInfeasibility: string | null;
 }

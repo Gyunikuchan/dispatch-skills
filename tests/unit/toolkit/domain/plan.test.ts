@@ -52,8 +52,7 @@ const PLAN = `# Add retry budget
   - Changes: src/fetch.ts, tests/fetch.test.ts
   - Tests: tests/fetch.test.ts
   - Check: \`node --test tests/fetch.test.ts\`
-  - RED: \`node --test {files}\`
-  - Evidence: red
+  - Evidence: check
 - [SC2] Whole suite stays green
   - Satisfies: REQ-1
   - Changes: src/fetch.ts
@@ -79,14 +78,7 @@ const defects = (source: string) => {
   return [
     ...(result.ok ? [] : result.defects),
     ...result.warnings.filter(
-      (item) =>
-        ![
-          "missing-seams",
-          "criterion-red-test-path",
-          "undeclared-test-path",
-          "red-downgraded",
-          "overlap",
-        ].includes(item.code)
+      (item) => !["missing-seams", "overlap"].includes(item.code)
     ),
   ].map((item) => item.code);
 };
@@ -399,7 +391,7 @@ test("implement-plan-lint: parsePlan extracts box, criteria, changes, verificati
   assert.deepEqual(
     plan.criteria.map((item) => [item.id, item.evidence]),
     [
-      ["SC1", "red"],
+      ["SC1", "check"],
       ["SC2", "check"],
     ]
   );
@@ -578,17 +570,9 @@ test("implement-plan-lint: a fence line with an info string inside a fence keeps
   assert.equal(commentFences[3]?.text, "## Real");
 });
 
-test("implement-plan-lint: rejects fenced automated commands, invalid Pre-existing, and blank review fields", () => {
+test("implement-plan-lint: rejects fenced automated commands and blank review fields", () => {
   const fenced = PLAN.replace("- `npm run lint`", "```sh\nnpm run lint\n```");
   assert.ok(defects(fenced).includes("automated-command"));
-  assert.ok(
-    defects(
-      PLAN.replace(
-        "  - Evidence: red\n",
-        "  - Evidence: red\n  - Pre-existing: maybe\n"
-      )
-    ).includes("criterion-format")
-  );
 
   const review = PLAN.replace(
     "  - Evidence: check\n",
@@ -609,8 +593,8 @@ const flags = (source: string) => {
 test("Parallel field parses and validates: stored only when declared, invalid use blocked", () => {
   const withParallel = (value: string) =>
     PLAN.replace(
-      "  - Evidence: check\n",
-      `  - Evidence: check\n  - Parallel: ${value}\n`
+      "  - Check: `npm test`\n  - Evidence: check\n",
+      `  - Check: \`npm test\`\n  - Evidence: check\n  - Parallel: ${value}\n`
     );
 
   // An absent key keeps the task-section hash of plans without the field unchanged.
@@ -660,7 +644,7 @@ test("inspect evidence parses with review fields, refuses parallel runs and skip
   const inspected = parsed(withClass("inspect", REVIEW));
   assert.deepEqual(
     inspected.criteria.map((criterion) => criterion.evidence),
-    ["red", "inspect"]
+    ["check", "inspect"]
   );
   assert.deepEqual(inspected.criteria[1]?.verify, []);
 
@@ -696,7 +680,7 @@ test("inspect evidence parses with review fields, refuses parallel runs and skip
   // the class lists in Evidence messages name inspect
   assert.match(
     defectsOf(withClass("bogus"), "criterion-evidence")[0]?.message ?? "",
-    /accepted classes are red, check, review, inspect/u
+    /accepted classes are check, review, inspect/u
   );
 });
 
@@ -1650,7 +1634,7 @@ test("seam advisory parses declarations, rejecting decoys and empty declarations
 
 test("seam advisory accounts for review-only and verify-backed criteria", () => {
   const reviewOnly = PLAN.replaceAll(/ {2}- Check:.*\n/gu, "").replaceAll(
-    / {2}- Evidence: (?<g2>red|verify)/gu,
+    / {2}- Evidence: check/gu,
     "  - Evidence: review\n  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit"
   );
 
@@ -1660,16 +1644,14 @@ test("seam advisory accounts for review-only and verify-backed criteria", () => 
     "  - Check: `node --test tests/fetch.test.ts`\n",
     ""
   ).replace(
-    "  - Evidence: red",
+    "  - Evidence: check",
     "  - Evidence: review\n  - Review: artifact: src/fetch.ts; scenario: bounded inspection; pass: retry cap is explicit"
   );
 
   assert.equal(seamWarnings(laterVerify).length, 1);
 });
 
-// SECTION: Declared tests and RED command
-
-const RED_LINE = "  - RED: `node --test {files}`\n";
+// SECTION: Declared tests
 
 const NEW_FETCH_TEST =
   "#### [NEW] tests/fetch.test.ts\n- Purpose: pins the retry cap.";
@@ -1701,7 +1683,7 @@ const withFinding = (id: string) =>
   );
 
 // oxlint-disable-next-line eslint/complexity -- grammar matrix covers paths, commands and cross-references; splitting would scatter the assertions
-test("declared test paths, RED commands and check cross-references share one grammar", () => {
+test("declared test paths and check cross-references share one grammar", () => {
   for (const path of [
     "test_x.py",
     "pkg/x_unit_test.go",
@@ -1759,19 +1741,6 @@ test("declared test paths, RED commands and check cross-references share one gra
     1,
     "unsafe path"
   );
-  assert.deepEqual(warningsOf(PLAN, "criterion-red-test-path"), []);
-
-  const downgradeFound = warningsOf(
-    PLAN.replace(TESTS_LINE, ""),
-    "criterion-red-test-path"
-  );
-
-  assert.equal(downgradeFound.length, 1);
-  assert.equal(downgradeFound[0]?.severity, "warning");
-  assert.match(
-    JSON.stringify(downgradeFound[0]),
-    /red evidence downgrades to check/u
-  );
   const named = PLAN.replaceAll("tests/fetch.test.ts", "tests/sc1.test.ts");
   const heading = criterionLine(named, "#### [NEW] tests/sc1.test.ts");
   assert.ok(namedDefects(named).some((item) => item.line === heading));
@@ -1780,87 +1749,6 @@ test("declared test paths, RED commands and check cross-references share one gra
       (item) => item.line === heading
     )
   );
-
-  // RED parses one inline-code command per criterion; a missing RED downgrades.
-  assert.deepEqual(
-    parsed(PLAN).criteria.map((criterion) => criterion.red),
-    ["node --test {files}", null]
-  );
-
-  const [exception] = parsed(
-    PLAN.replace(RED_LINE, "  - RED exception: behavior-preserving\n")
-  ).criteria;
-
-  assert.equal(exception?.red, null);
-  assert.equal(exception?.redException, "behavior-preserving");
-
-  const [both] = parsed(
-    PLAN.replace(RED_LINE, `${RED_LINE}  - RED exception: already-satisfied\n`)
-  ).criteria;
-
-  assert.equal(both?.red, "node --test {files}");
-  assert.equal(both?.redException, "already-satisfied");
-
-  for (const line of [
-    "  - RED: node --test {files}\n",
-    "  - RED: `node --test` `{files}`\n",
-    "  - RED:\n",
-    `${RED_LINE}${RED_LINE}`,
-  ]) {
-    const redSource = PLAN.replace(RED_LINE, line);
-    assert.equal(defectsOf(redSource, "criterion-red-command").length, 1, line);
-  }
-
-  assert.equal(
-    namedDefects(
-      PLAN.replace(
-        RED_LINE,
-        '  - RED: `node --test --test-name-pattern="sc1" {files}`\n'
-      )
-    ).length,
-    1
-  );
-  const downgradeSource = PLAN.replace(RED_LINE, "");
-  const redFound = warningsOf(downgradeSource, "red-downgraded");
-  assert.equal(redFound.length, 1);
-  assert.equal(redFound[0]?.severity, "warning");
-  assert.equal(
-    redFound[0]?.line,
-    criterionLine(downgradeSource, "- [SC1] Fetch stops after three attempts")
-  );
-  assert.match(redFound[0]?.message ?? "", /SC1/u);
-  assert.deepEqual(warningsOf(PLAN, "red-downgraded"), []);
-  assert.deepEqual(
-    warningsOf(
-      PLAN.replace(RED_LINE, "  - RED exception: behavior-preserving\n"),
-      "red-downgraded"
-    ),
-    []
-  );
-
-  // A test-like Changes path outside every Tests warns; support files stay exempt.
-  assert.deepEqual(warningsOf(PLAN, "undeclared-test-path"), []);
-  const undeclaredSource = PLAN.replace(TESTS_LINE, "");
-  const undeclared = warningsOf(undeclaredSource, "undeclared-test-path");
-  assert.equal(undeclared.length, 1);
-  assert.equal(undeclared[0]?.severity, "warning");
-  assert.match(undeclared[0]?.message ?? "", /tests\/fetch\.test\.ts/u);
-
-  const support = [
-    "tests/fixtures/fetch.ts",
-    "tests/helpers/fetch.ts",
-    "tests/mocks/fetch.ts",
-  ];
-
-  const exemptSource = PLAN.replace(
-    NEW_FETCH_TEST,
-    `${NEW_FETCH_TEST}\n${support.map((path) => `#### [NEW] ${path}\n- Purpose: adds the shared retry ${path.split("/")[1]} module.`).join("\n")}`
-  ).replace(
-    "  - Changes: src/fetch.ts, tests/fetch.test.ts\n",
-    `  - Changes: src/fetch.ts, tests/fetch.test.ts, ${support.join(", ")}\n`
-  );
-
-  assert.deepEqual(warningsOf(exemptSource, "undeclared-test-path"), []);
 
   // Check warns only when it names a test file that no Tests path lists.
   const checkSource = PLAN.replace(
@@ -2695,7 +2583,7 @@ test("plan human layout keeps At a Glance, glance fields and wrappers parse-stab
   );
 });
 
-test("plan parser rejects retired Verify: and Evidence: verify with Check: and check hints", () => {
+test("plan parser rejects Verify: as an unknown field and Evidence: verify with check hints", () => {
   const legacyVerify = parsePlan(
     PLAN.replace(
       "  - Check: `node --test tests/fetch.test.ts`",
@@ -2707,11 +2595,12 @@ test("plan parser rejects retired Verify: and Evidence: verify with Check: and c
 
   if (!legacyVerify.ok) {
     const defect = legacyVerify.defects.find(
-      (d) => d.code === "criterion-check"
+      (d) => d.code === "criterion-format"
     );
 
     assert.ok(defect, JSON.stringify(legacyVerify.defects));
-    assert.match(defect.message, /Check:/u);
+    assert.match(defect.message, /"Verify"/u);
+    assert.match(defect.message, /Check/u);
   }
 
   const legacyEvidence = parsePlan(
@@ -2728,6 +2617,38 @@ test("plan parser rejects retired Verify: and Evidence: verify with Check: and c
     assert.ok(defect, JSON.stringify(legacyEvidence.defects));
     assert.match(defect.message, /check/u);
   }
+});
+
+test("plan parser names each unknown criterion field and rejects Evidence: red", () => {
+  for (const field of ["RED", "RED exception", "Pre-existing", "Verify"]) {
+    const found = defectsOf(
+      PLAN.replace(
+        "  - Evidence: check\n",
+        `  - Evidence: check\n  - ${field}: \`value\`\n`
+      ),
+      "criterion-format"
+    );
+
+    assert.equal(found.length, 1, field);
+    assert.match(found[0]?.message ?? "", new RegExp(`"${field}"`, "u"));
+  }
+
+  const red = parsePlan(
+    PLAN.replace("  - Evidence: check", "  - Evidence: red")
+  );
+
+  assert.equal(red.ok, false);
+  assert.ok(
+    !red.ok &&
+      red.defects.some(
+        (item) =>
+          item.code === "criterion-evidence" && /"red"/u.test(item.message)
+      ),
+    JSON.stringify(red)
+  );
+
+  // The accepted field names carry no defect.
+  assert.deepEqual(defectsOf(PLAN, "criterion-format"), []);
 });
 
 // SECTION: Fresh-reader layout

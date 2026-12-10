@@ -32,7 +32,7 @@ Prune stale, redundant, and over-tiered tests under the rules below.
 - **reliability** — Cover reachable failure states, such as edge/boundary/empty/zero inputs, unhandled branches, partial failures and updates, atomicity/crash consistency, idempotency, races/TOCTOU, floating promises, fail-closed behavior, data loss and destructive-operation guards.
 - Run no Git write commands (add, stash, commit, checkout, reset, restore).
 
-- **testing** — Proof tests drive TDD and fail RED for the right reason. A durable regression-spec test changes only with intended behaviour, fails only on a real regression, and meets four gates:
+- **testing** — A durable regression-spec test changes only with intended behaviour, fails only on a real regression, and meets four gates:
   1. Contract: observable unit interface behaviour (returns, errors, persisted state, payloads, effects, invariants) for any consumer, internal included, traced to a REQ, DEC, doc or past defect.
   2. Defect: named plausible regression—severe (contract breakage, state corruption, data loss, security-boundary violation, broken protocol transition) or non-obvious (past defect or review-missed surprise).
   3. Oracle: requirement-derived and discriminating—exact for deterministic output, else a property, invariant, relation or tolerance; fails on broken behaviour, passes behaviour-preserving refactors; pair each never-happens assertion with a case where it happens, and assert the error type callers branch on, not its wording.

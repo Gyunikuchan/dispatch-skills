@@ -41,7 +41,7 @@ export interface ReporterEvent {
   data?: Data;
 }
 
-export interface ReporterOptions {
+interface ReporterOptions {
   stderr?: { write: (text: string) => void };
   exit?: (code: number) => void;
   projectRoot?: string;
@@ -49,7 +49,7 @@ export interface ReporterOptions {
 
 // SECTION: Formatting
 
-export const formatDuration = (ms = 0) =>
+const formatDuration = (ms = 0) =>
   ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
 
 const rel = (file: string, root: string) =>
@@ -93,7 +93,7 @@ const describeBareFailure = (error: Data, data: Data) => {
   return `Failure: ${text}`;
 };
 
-export const formatFailure = (data: Data, projectRoot = process.cwd()) => {
+const formatFailure = (data: Data, projectRoot = process.cwd()) => {
   const name = isString(data.name) ? data.name : "unnamed test";
 
   let location = isString(data.file) ? rel(data.file, projectRoot) : "";
@@ -131,12 +131,7 @@ export const formatFailure = (data: Data, projectRoot = process.cwd()) => {
   return `${lines.join("\n")}\n`;
 };
 
-export interface SlowFiles {
-  slowest: [string, number][];
-  overBudget: string[];
-}
-
-export const slowFiles = (fileDurations: ReadonlyMap<string, number>) => {
+const slowFiles = (fileDurations: ReadonlyMap<string, number>) => {
   const slowest = [...fileDurations]
     .toSorted((a, b) => b[1] - a[1])
     .slice(0, SLOW_FILE_LIMIT);

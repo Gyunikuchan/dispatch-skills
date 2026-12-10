@@ -73,8 +73,7 @@ Private out-of-scope detail.
   - Changes: src/first.ts
   - Tests: src/first.ts
   - Check: \`node first-check\`
-  - RED: \`node first-red\`
-  - Evidence: red
+  - Evidence: check
 - [SC2] Second works
   - Changes: src/second.ts
   - Check: \`node second-check\`
@@ -87,14 +86,6 @@ Shared constraint detail.
 - \`node second-check\`
 - \`node contract-check\`
 `;
-
-const CAPTURE_PLAN = PLAN.replace(
-  "#### [NEW] src/first.ts\n- Purpose: First implementation detail.",
-  "#### [NEW] src/first.ts\n- Purpose: First implementation detail.\n#### [NEW] `tests/with space.test.ts`\n- Purpose: Exercise command capture."
-).replace(
-  "  - Changes: src/first.ts\n  - Tests: src/first.ts\n  - Check: `node first-check`\n  - RED: `node first-red`\n",
-  "  - Changes: src/first.ts, `tests/with space.test.ts`\n  - Tests: `tests/with space.test.ts`\n  - Check: `node first-check`\n  - RED: `node first-red {files}`\n"
-);
 
 /** Rendered brief paths use `/` on every platform. */
 const slash = (value: string) => value.split(path.sep).join("/");
@@ -301,44 +292,6 @@ const fixture = async (design = false, source = PLAN) => {
   };
 };
 
-const captureSection = (brief: string) => {
-  const marker = "## RED capture commands\n";
-  const start = brief.indexOf(marker);
-  assert.notEqual(start, -1, "brief includes the RED capture section");
-
-  return defined(
-    brief.slice(start + marker.length).split(/\n## /u, 1)[0]
-  ).trim();
-};
-
-const captureCommand = (section: string) => {
-  const match = /`(?<g1>node [^`]+)`/u.exec(section);
-  assert.ok(match, "applicable RED criterion has a runnable capture command");
-
-  return defined(match[1]);
-};
-
-const captureDataCheck = withFields({
-  command: text,
-  cwd: text,
-  logDir: text,
-  criterion: text,
-});
-
-const captureData = (command: string) => {
-  const match = /(?<g2>[A-Za-z0-9_-]+)$/u.exec(command);
-  assert.ok(match, "outer command ends with a base64url payload");
-  const [, payload] = match;
-  assert.ok((payload ?? "").length > 0);
-
-  return {
-    data: parseJson(
-      Buffer.from(defined(payload), "base64url").toString("utf-8"),
-      captureDataCheck
-    ),
-  };
-};
-
 /** Shared completeness properties for a rendered brief file: byte count, no placeholders, summary names the path. */
 const assertCompleteBrief = (
   brief: string,
@@ -537,7 +490,7 @@ describe("writer brief", () => {
   });
 
   test("gated snapshot supplies scoped context criteria quality and short report", async () => {
-    const f = await fixture(false, CAPTURE_PLAN);
+    const f = await fixture(false);
 
     try {
       await f.approve();
@@ -546,10 +499,7 @@ describe("writer brief", () => {
         assert.equal(point, "brief:after-gate");
         fs.writeFileSync(
           f.planPath,
-          CAPTURE_PLAN.replace(
-            "node first-red {files}",
-            "node poison-red {files}"
-          )
+          PLAN.replaceAll("node first-check", "node poison-check")
         );
       };
 
@@ -564,28 +514,6 @@ describe("writer brief", () => {
       assert.ok(result.output.summary.includes(result.value.path));
       // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const brief = fs.readFileSync(result.value.path, "utf-8");
-      const command = captureCommand(captureSection(brief));
-      const payload = captureData(command);
-      assert.match(payload.data.command, /node first-red/u);
-      assert.doesNotMatch(payload.data.command, /node poison-red/u);
-
-      const quotedPath =
-        process.platform === "win32"
-          ? '"tests/with space.test.ts"'
-          : "'tests/with space.test.ts'";
-
-      assert.equal(payload.data.criterion, "SC1");
-      assert.equal(
-        payload.data.logDir,
-        path.join(f.session, ".state", "briefs", "T1-1.red")
-      );
-      assert.ok(payload.data.command.includes(quotedPath));
-      assert.ok(
-        !payload.data.command.includes("src/first.ts"),
-        "Changes paths do not become {files}"
-      );
-      assert.ok(command.includes("capture.cjs"));
-      assert.doesNotMatch(command, /[$%]/u);
       const quality = getQuality(f.deps.skillRoot);
 
       const specStage = fs.readFileSync(
@@ -621,7 +549,6 @@ describe("writer brief", () => {
         "First implementation detail",
         "SC1",
         "node first-check",
-        "node first-red",
         "src/first.ts",
         "node contract-check",
       ]) {
@@ -629,7 +556,7 @@ describe("writer brief", () => {
       }
 
       for (const forbidden of [
-        "poison-red",
+        "poison-check",
         "### T2",
         "Private second detail",
         "node second-check",
@@ -650,14 +577,8 @@ describe("writer brief", () => {
         "T1-1.report.md"
       );
 
-      const logDir = path.join(f.session, ".state", "briefs", "T1-1.red");
-      assert.ok(template.includes("{{redCapture}}"));
       assert.ok(template.includes("{{reportPath}}"));
-      assert.ok(template.includes("{{redLogDir}}"));
       assert.ok(brief.includes(reportPath));
-      assert.ok(brief.includes(logDir));
-      assert.ok(template.includes("## Observed RED failures"));
-      assert.ok(brief.includes("## Observed RED failures"));
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(result.value.bytes, Buffer.byteLength(brief));
     } finally {
@@ -726,129 +647,28 @@ describe("writer brief", () => {
     }
   });
 
-  test("RED capture commands share one bootstrap file", async () => {
-    const source = CAPTURE_PLAN.replace(
-      "none | SC1 |",
-      "none | SC1, SC3 |"
-    ).replace(
-      "## Constraints",
-      `- [SC3] Another check
-  - Changes: src/first.ts
-  - Tests: src/first.ts
-  - Check: \`node second-check\`
-  - RED: \`node second-red\`
-  - Evidence: red
-## Constraints`
-    );
-
-    const f = await fixture(false, source);
+  test("the writer brief has no RED capture section, log directory or Observed RED heading", async () => {
+    const f = await fixture(false);
 
     try {
       await f.approve();
       await f.launch();
       const result = await f.call();
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
+      assert.equal(result.exit, 0);
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      const brief = fs.readFileSync(result.value.path, "utf-8");
+      const template = getWriterTemplate(f.deps.skillRoot);
 
-      const section = captureSection(
-        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        fs.readFileSync(result.value.path, "utf-8")
-      );
-
-      const commands = [...section.matchAll(/`(?<g6>node [^`]+)`/gu)].map(
-        (match) => defined(match[1])
-      );
-
-      assert.equal(commands.length, 2);
-
-      const capture = path.join(
-        f.session,
-        ".state",
-        "briefs",
-        "T1-1.red",
-        "capture.cjs"
-      );
-
-      for (const command of commands) {
-        assert.ok(command.includes(capture), command);
+      for (const rendered of [template, brief]) {
+        assert.doesNotMatch(
+          rendered,
+          /RED capture|Observed RED|redLogDir|\.red\b/u
+        );
       }
 
-      assert.doesNotMatch(section, /node -e/u);
+      assert.doesNotMatch(template, /redCapture/u);
     } finally {
       f.cleanup();
-    }
-  });
-
-  test("empty test paths produce an inline diagnostic and no capture command", async () => {
-    for (const item of [
-      {
-        source: CAPTURE_PLAN.replace(
-          "  - Tests: `tests/with space.test.ts`\n",
-          ""
-        ),
-        pattern: /no test paths/iu,
-      },
-      {
-        source: CAPTURE_PLAN.replaceAll(
-          "tests/with space.test.ts",
-          "tests/bad;touch marker.test.ts"
-        ),
-        pattern: /tests\/bad;touch marker\.test\.ts/u,
-      },
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const f = await fixture(false, item.source);
-
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.approve();
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.launch();
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        const result = await f.call();
-        assert.equal(result.exit, 0);
-
-        const section = captureSection(
-          // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-          fs.readFileSync(result.value.path, "utf-8")
-        );
-
-        assert.match(section, /T1/u);
-        assert.match(section, /SC1/u);
-        assert.match(section, item.pattern);
-        assert.doesNotMatch(section, /node -e/u);
-      } finally {
-        f.cleanup();
-      }
-    }
-
-    // Verify-only and excepted criteria leave the capture slot empty.
-    for (const item of [
-      { task: "T2", source: PLAN },
-      {
-        task: "T1",
-        source: CAPTURE_PLAN.replace(
-          "  - Evidence: red\n",
-          "  - Evidence: red\n  - RED exception: already-satisfied\n"
-        ),
-      },
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const f = await fixture(false, item.source);
-
-      try {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.approve();
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await f.launch(item.task);
-        // oxlint-disable-next-line eslint/no-await-in-loop, eslint/no-useless-call -- sequential fixture await via the f.call invocation method, not Function.prototype.call
-        const result = await f.call(item.task);
-        assert.equal(result.exit, 0);
-        // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        const brief = fs.readFileSync(result.value.path, "utf-8");
-        assert.equal(captureSection(brief), "");
-      } finally {
-        f.cleanup();
-      }
     }
   });
 });
@@ -897,8 +717,7 @@ test("writer brief keeps the task behaviour and criterion fields of collapsed pl
       "  - Changes: src/first.ts",
       "  - Tests: src/first.ts",
       "  - Check: `node first-check`",
-      "  - RED: `node first-red`",
-      "  - Evidence: red",
+      "  - Evidence: check",
     ]) {
       assert.ok(collapsedBrief.includes(text), text);
     }
@@ -1092,9 +911,7 @@ describe("explorer brief", () => {
       );
 
       const splitResearchBrief = fs.readFileSync(
-        // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8"))
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+        readJson(defined(f.output().path), withFields({ briefPath: text }))
           .briefPath,
         "utf-8"
       );
@@ -1226,9 +1043,7 @@ describe("explorer brief", () => {
       assert.equal(arrayExit, 0, JSON.stringify(f.lines));
 
       const arrayBrief = fs.readFileSync(
-        // eslint-disable-next-line typescript/no-unsafe-argument -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
-        JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8"))
-          // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+        readJson(defined(f.output().path), withFields({ briefPath: text }))
           .briefPath,
         "utf-8"
       );
@@ -2412,7 +2227,10 @@ test("brief results name the host model and effort", async () => {
       const valuesPath = path.join(f.session, `cleanup-${host}.json`);
       fs.writeFileSync(
         valuesPath,
-        JSON.stringify({ base: "a".repeat(40), integrationPath: "integration" })
+        JSON.stringify({
+          base: "a".repeat(40),
+          integrationPath: "integration",
+        })
       );
       f.deps.orchestrator = { platform: host, model: null };
       f.lines.length = 0;
@@ -2836,7 +2654,6 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
 
   assert.match(criterionMarkdown, /- \[SC99\] Fenced criterion bullet/u);
   assert.match(criterionMarkdown, /node first-check/u);
-  assert.match(criterionMarkdown, /node first-red/u);
 
   const g = await fixture(false, fencedCriterionPlan);
 
@@ -2849,7 +2666,6 @@ test("task markdown and brief render preserve fenced heading blocks and file ent
     const criterionBrief = fs.readFileSync(criterionResult.value.path, "utf-8");
     assert.match(criterionBrief, /- \[SC99\] Fenced criterion bullet/u);
     assert.match(criterionBrief, /node first-check/u);
-    assert.match(criterionBrief, /node first-red/u);
   } finally {
     g.cleanup();
   }
@@ -3997,9 +3813,16 @@ const EDIT_SCOPE =
 
 const NO_EDITS =
   // NOTE: parity: verifier-brief.md states this rule, and the brief keeps it only for a slot without `testEdits`.
-  "Edit no tests; this overrides any focus text.";
+  "Edit no tests and add no checks; this overrides any focus text.";
 
 const TESTING_BAR = "Apply the embedded testing bar";
+
+const MISSED_CHECK_RULES = [
+  "a static check before a test",
+  "add missed tests directly",
+  "report each missed static check",
+  "as a concern naming it in `alternative`",
+];
 
 const STOP_RULE = (number: number) =>
   `Before a claim binds or changes a mutable resource that entry ${number} does not list in resources, stop that claim, grade it not proved and report a concern.`;
@@ -5367,6 +5190,12 @@ test("brief verifier carries test scope only for testEdits true, whatever the fo
         assert.ok(brief.includes(NO_EDITS), label);
         assert.equal(brief.includes(EDIT_SCOPE), false, label);
         assert.equal(brief.includes(TESTING_BAR), false, label);
+
+        for (const rule of MISSED_CHECK_RULES) {
+          assert.equal(brief.includes(rule), false, `${label}: ${rule}`);
+        }
+
+        assert.equal(brief.includes("proposes a missed check"), false);
         assert.equal(brief.includes("**testing**"), false, label);
         assert.ok(brief.includes("**correctness**"), label);
       }
@@ -5375,6 +5204,12 @@ test("brief verifier carries test scope only for testEdits true, whatever the fo
       const allowed = await render({ testEdits: true }, focus);
       assert.ok(allowed.includes(EDIT_SCOPE), focus);
       assert.ok(allowed.includes(TESTING_BAR), focus);
+
+      for (const rule of MISSED_CHECK_RULES) {
+        assert.ok(allowed.includes(rule), `${focus}: ${rule}`);
+      }
+
+      assert.ok(allowed.includes("proposes a missed check"), focus);
       assert.ok(allowed.includes("**testing**"), focus);
       assert.equal(allowed.includes(NO_EDITS), false, focus);
     }

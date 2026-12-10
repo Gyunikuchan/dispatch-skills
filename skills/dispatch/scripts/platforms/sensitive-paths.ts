@@ -164,8 +164,7 @@ export const formatSafetyPrompt = (
 
 const basename = (file: string) => file.split(/[/\\]/u).pop() ?? file;
 
-export const worktreeRoot = (root: string) =>
-  path.join(root, SESSION_WORKTREES);
+const worktreeRoot = (root: string) => path.join(root, SESSION_WORKTREES);
 
 /** 'file' | 'dir' when `file` or its realpath (symlink target) matches the denylist, else null. */
 // oxlint-disable-next-line eslint/complexity -- denylist checks enumerate every file, directory, and path-key branch; refactor deferred.

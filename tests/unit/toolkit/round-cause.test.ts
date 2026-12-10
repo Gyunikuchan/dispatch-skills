@@ -140,12 +140,3 @@ test("roundCause: failed needs a failed slot and either no done reply or no find
     counts: { ...noCounts, new: 1, failed: 1 },
   });
 });
-
-test("roundCause: a failed slot beside a done reply that kept a missing-RED gap is not failed", () => {
-  const gap = finding("R2-RED01", { origin: "unknown", category: "testing" });
-
-  assert.deepEqual(cause([gap], [done, failed]), {
-    primary: "unknown-origin",
-    counts: { ...noCounts, unknownOrigin: 1, failed: 1 },
-  });
-});

@@ -13,7 +13,6 @@ import {
   parseLiteNoteKey,
   parseRepositoryNoteKey,
   parseReviewSubject,
-  redGapId,
   reviewSubject,
   STEP_BACK_SUBJECT,
   stepBackSubject,
@@ -44,17 +43,17 @@ describe("document IDs", () => {
 });
 
 describe("ledger subjects and keys", () => {
-  test("a review subject round-trips for reviewer and gap findings", () => {
-    for (const finding of [findingId(3, 1), redGapId(3, 1)]) {
-      assert.deepEqual(
-        parseReviewSubject(reviewSubject("plan-a.plan", finding)),
-        {
-          review: "plan-a.plan",
-          finding,
-          round: 3,
-        }
-      );
-    }
+  test("a review subject round-trips for a reviewer finding", () => {
+    assert.deepEqual(
+      parseReviewSubject(reviewSubject("plan-a.plan", findingId(3, 1))),
+      {
+        review: "plan-a.plan",
+        finding: findingId(3, 1),
+        round: 3,
+      }
+    );
+
+    assert.equal(parseReviewSubject("review:plan-a.plan:R3-RED01"), null);
 
     assert.equal(parseReviewSubject("review:../x:R1-F001"), null);
     assert.equal(parseReviewSubject("review:plan-a:R1-F1"), null);

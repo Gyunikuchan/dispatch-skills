@@ -7,7 +7,7 @@ An objective first settles the spec, and you confirm its exact contents before p
 ## What happens
 
 1. **Plan & tasks:** After spec settlement, a plain-language requirement starts with a plan and its configured review/fix rounds. Tasks define outcomes, criteria, owned paths, and prerequisites; each runs in an isolated worktree with a native host writer (up to `write-concurrency`, default `5`). One call creates a task's worktree and renders its brief.
-2. **Test-first & integration:** For each ready task, the writer adds discriminating tests and captures the expected failing result (**RED**) before production edits (missing RED is a review finding), then implements the behavior (**GREEN**) and runs task checks. Your host agent checks each delta and lands ready results with `worktree land`, which submits and integrates each task, then runs one check over their criteria. Disjoint tasks can land in one call, and `--no-check` defers the check to a single wave run before verification. The result lists RED criteria that show no failing run yet, so the host can ask the live writer for them.
+2. **Build & integration:** For each ready task, the writer implements the behavior with tests it judges useful, in any order, and runs task checks. Your host agent checks each delta and lands ready results with `worktree land`, which submits and integrates each task, then runs one check over their criteria. Disjoint tasks can land in one call, and `--no-check` defers the check to a single wave run before verification.
 3. **Verify, clean up & review:** After all tasks integrate, Dispatch runs the plan checks across all criteria, then **runtime verification**. Next, **test cleanup** prunes redundant tests without losing criterion coverage and records its result, even a no-change one. Then **code review** runs with fix rounds; checks rerun only when the tree changed since their passing evidence. If a check repair or accepted review fix changes behaviour that verification already proved, one targeted re-check covers those fixes before delivery.
 4. **Your review-only criteria:** When the plan marks a criterion `Evidence: review`, your host agent gathers its evidence after code review and asks you to decide all such criteria in one request.
 5. **Deliver & clean up worktrees:** Dispatch lands the verified result as **one local commit** on your current branch, then cleans up internal worktrees. It never pushes or opens a PR. If your branch moved while Dispatch worked, it merges your commits into its integration worktree, re-runs checks and reviews any hand-resolved conflict before it lands; your checkout stays untouched until the commit.
@@ -26,7 +26,7 @@ flowchart TD
     Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (medium+)"]
     Scope -->|No| Plan
     Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
-    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🔴 RED → 🟢 GREEN)"]
+    Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
     Checks --> Verify["🧪 Runtime verification<br/>(verifier)"]
     Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
@@ -49,7 +49,7 @@ Describe the change you want, or pass the path to a settled plan or approved des
 /dispatch implement: <approved design path>
 ```
 
-Implementation follows the artifact's prerequisites and recorded decisions. Independent tasks may run concurrently when `write-concurrency` is above one. The writer records observed RED failures before production edits and runs one focused post-GREEN self-clean check on its own production diff before checks and reporting; no separate refactor stage is required. If the host platform has no configured writer, see [Configure Dispatch](configuration.md).
+Implementation follows the artifact's prerequisites and recorded decisions. Independent tasks may run concurrently when `write-concurrency` is above one. The writer runs one focused self-clean check on its own production diff before checks and reporting; no separate refactor stage is required. Runtime verification adds tests the writers missed and proposes static checks they missed. If the host platform has no configured writer, see [Configure Dispatch](configuration.md).
 
 Session ids: `session init` prints `sessionIdSource`. `env` means your host or `--session-id` supplied the id, so a later `init` in the same chat reuses the session. `generated` means Dispatch had no id and drew a random one; the result carries a warning, and you reactivate that session by its folder instead.
 

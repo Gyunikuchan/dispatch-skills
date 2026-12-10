@@ -75,7 +75,6 @@ export const finalizeRound = (input: {
   level: string;
   startSeq: number;
   replies: readonly SlotOutcome[];
-  redGaps?: readonly Finding[];
   prior: readonly FindingsValue[];
   priorTargets: Record<number, ReviewTarget>;
   changedSince?: Record<number, readonly string[]>;
@@ -150,10 +149,9 @@ export const finalizeRound = (input: {
 
   const omitted = primaries.filter(({ id }) => !keptGroups.has(id));
 
-  const findings: RoundFinding[] = [
-    ...primaries.filter(({ id }) => keptGroups.has(id)),
-    ...(input.redGaps ?? []),
-  ];
+  const findings: RoundFinding[] = primaries.filter(({ id }) =>
+    keptGroups.has(id)
+  );
 
   const escalations: RecordInput[] = [];
 
@@ -391,7 +389,6 @@ export const stepBackMark = (input: {
 interface UnitFinding {
   id: string;
   locus: string;
-  defect?: string;
 }
 
 interface UnitRound {
@@ -447,17 +444,12 @@ export const findingUnits = (input: {
   kind: ReviewKind;
   round: number;
   rounds: readonly UnitRound[];
-  planPath: string;
   ruling: (id: string, seq: number) => string | undefined;
 }) => {
   const allSections = input.rounds.map((r) => markdownSections(r.text));
 
   const classify = (finding: UnitFinding, index: number) => {
     if (input.kind === "code") {
-      if (finding.defect?.startsWith("missing-red:") === true) {
-        return input.planPath.replaceAll("\\", "/");
-      }
-
       if (
         isUnresolvedLocus(finding.locus) ||
         !finding.locus.trim() ||

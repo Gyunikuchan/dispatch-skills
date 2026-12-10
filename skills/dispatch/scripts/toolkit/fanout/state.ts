@@ -83,7 +83,7 @@ export const nativeSummaryItems = (
   ),
 ];
 
-export const normalizeNative = (outcome: SlotOutcome) => {
+const normalizeNative = (outcome: SlotOutcome) => {
   if (outcome.state !== "native") {
     return outcome;
   }
@@ -106,7 +106,7 @@ const isFanoutState = (value: unknown): value is FanoutState =>
     (flag) => value[flag] === undefined || value[flag] === true
   );
 
-export const parseSavedOutcome = (text: string) => {
+const parseSavedOutcome = (text: string) => {
   const parsed: unknown = parseJson(text);
 
   if (!isSavedOutcome(parsed)) {

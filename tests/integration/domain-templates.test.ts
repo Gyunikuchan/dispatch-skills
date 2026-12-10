@@ -374,7 +374,6 @@ test("templates: skeletons parse under layered lint", async (t) => {
 
       // NOTE: parity: plan-graph.ts and plan-parse.ts parse these criterion and verification field labels.
       for (const label of [
-        "Pre-existing:",
         "Enforcement infeasibility:",
         "Integration:",
         "Overlap:",
@@ -547,6 +546,19 @@ const VERIFIER_MARKER =
 
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
+
+test("templates: the verifier brief's no-testEdits branch forbids test and check edits", () => {
+  const text = readFileSync(new URL("verifier-brief.md", root), "utf-8");
+
+  const branch = defined(
+    /<!--\s*no-testEdits\s*-->(?<body>.*?)<!--\s*\/no-testEdits\s*-->/u.exec(
+      text
+    )?.groups?.["body"]
+  );
+
+  assert.match(branch, /Edit no tests and add no checks/u);
+  assert.ok(!/<!--\s*testEdits\s*-->/u.test(branch));
+});
 
 test("templates: kept templates hold only audience, selector and role comment markers", () => {
   for (const name of KEPT) {

@@ -35,15 +35,10 @@ import {
   toolkitRepo as createToolkitRepo,
 } from "./helpers/toolkit-repo.ts";
 
-const source = planSource
-  .replace(
-    "  - Changes: src/file.ts",
-    "  - Changes: src/file.ts, tests/file.test.ts"
-  )
-  .replace(
-    "  - Evidence: check",
-    "  - Tests: tests/file.test.ts\n  - RED: `node --test tests/file.test.ts`\n  - Evidence: red"
-  );
+const source = planSource.replace(
+  "  - Changes: src/file.ts",
+  "  - Changes: src/file.ts, tests/file.test.ts"
+);
 
 const PLATFORMS = ["claude", "codex", "opencode"];
 
@@ -698,7 +693,7 @@ test("toolkit worktree review snapshots a gitignored session without failing on 
   }
 });
 
-test("toolkit code review reports missing evidence without admission gates and tracks changed targets", async () => {
+test("toolkit code review runs without admission gates and tracks changed targets", async () => {
   const f = await toolkitRepo(
     source.replace(
       "## Success Criteria",
@@ -803,18 +798,7 @@ test("toolkit code review reports missing evidence without admission gates and t
 
     const first = await review();
 
-    assert.equal(first.findings.length, 1);
-    assert.equal(first.cause, undefined);
-
-    const gap = defined(first.findings[0], "gap");
-
-    assert.deepEqual(
-      defined(first.units, "units").map((unit) => [unit.unit, unit.findings]),
-      [["work.plan.md", [gap.id]]]
-    );
-    assert.match(gap.defect, /missing-red: T1 SC1; Tests touched: no/u);
-    assert.equal(gap.category, "testing");
-    assert.match(defined(gap.locus, "locus"), /work.plan.md:L\d+$/u);
+    assert.deepEqual(first.findings, []);
 
     const metadata = readJson(
       path.join(f.session, ".state/reviews/code-T1/round-1/round.json"),
@@ -828,46 +812,14 @@ test("toolkit code review reports missing evidence without admission gates and t
       )
     );
 
-    const unchanged = await review();
-
-    assert.deepEqual(defined(unchanged.findings[0], "finding").unresolved, {
-      of: gap.id,
-    });
-    assert.deepEqual(unchanged.cause, {
-      primary: "recurring",
-      counts: {
-        fixInduced: 0,
-        recurring: 1,
-        unknownOrigin: 0,
-        new: 0,
-        failed: 0,
-      },
-    });
-    assert.equal(defined(unchanged.escalations, "escalations").length, 0);
+    await review();
 
     await f.level("high");
 
     const next = await launch("second\n");
 
-    const third = await review();
+    await review();
 
-    // The later-round missing-RED gap has origin unknown and joins the round after finalize, so the saved cause counts it.
-    assert.deepEqual(third.cause, {
-      primary: "unknown-origin",
-      counts: {
-        fixInduced: 0,
-        recurring: 0,
-        unknownOrigin: 1,
-        new: 0,
-        failed: 0,
-      },
-    });
-    assert.equal(third.findings.length, 1);
-
-    assert.equal(
-      defined(defined(third.escalations, "escalations")[0], "escalation").key,
-      "missing-red:code-T1:T1:SC1:R3:g1"
-    );
     assert.ok(
       defined(prompts.at(-1), "prompt").includes(`comparison: ${head}..${next}`)
     );
@@ -875,7 +827,7 @@ test("toolkit code review reports missing evidence without admission gates and t
 
     const integratedReview = await review("integration");
 
-    assert.equal(integratedReview.findings.length, 1);
+    assert.deepEqual(integratedReview.findings, []);
     assert.ok(
       defined(prompts.at(-1), "prompt").includes("Integrated tasks: T1")
     );
@@ -930,7 +882,7 @@ test("toolkit code review reports missing evidence without admission gates and t
   }
 });
 
-test("toolkit code review scopes integration recurrence and gaps to committed owner changes", async () => {
+test("toolkit code review scopes integration recurrence to committed owner changes", async () => {
   const two = source
     .replace(
       "| T1 | File | Works | none | SC1 |",
@@ -1084,262 +1036,17 @@ test("toolkit code review scopes integration recurrence and gaps to committed ow
             ),
             []
           );
-          fs.mkdirSync(path.join(f.session, ".state/briefs"), {
-            recursive: true,
-          });
-          fs.writeFileSync(
-            path.join(f.session, ".state/briefs/T1-1.report.md"),
-            "## Observed RED failures\nSC1 failed before the fix\n"
-          );
-
-          const rereviewed = await review();
-
-          assert.equal(
-            rereviewed.findings.filter((row) =>
-              row.defect.startsWith("missing-red:")
-            ).length,
-            0
-          );
         } else {
           assert.deepEqual(finding.unresolved, {
             of: defined(first.findings[0], "finding").id,
           });
           assert.equal(defined(second.escalations, "escalations").length, 0);
-
-          const gap = defined(
-            second.findings.find((row) => row.id === "R2-RED01"),
-            "R2-RED01"
-          );
-
-          assert.ok(gap.unresolved !== undefined);
-          assert.deepEqual(
-            [gap.severity, gap.impact, gap.trigger],
-            ["SHOULD", "degrades", "realistic"]
-          );
-          assert.match(gap.defect, /Tests touched: no$/u);
         }
       } finally {
         f.cleanup();
       }
     })
   );
-});
-
-test("rejected missing-red ruling settles later rounds after the target moves", async () => {
-  const f = await toolkitRepo(
-    source.replace(
-      "## Success Criteria",
-      "#### [MODIFY] tests/file.test.ts\n- Purpose: tests behavior.\n\n## Success Criteria"
-    )
-  );
-
-  try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 3 } } },
-    });
-    f.deps.liveness = { claude: true };
-    f.deps.orchestrator = null;
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({ status: "CLEAN", findings: [] }),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
-
-    await f.level("high");
-    await f.approve();
-
-    const launch = async (content: string) => {
-      const made = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(made.exit, 0, JSON.stringify(made.output));
-      fs.writeFileSync(
-        path.resolve(f.session, createdPath(made), "src/file.ts"),
-        content
-      );
-
-      const landed = await f.run(["worktree", "land", "T1"]);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-    };
-
-    const review = async () => {
-      const result = await f.run(["review", "run", "T1", "--kind", "code"]);
-
-      assert.equal(result.exit, 0, JSON.stringify(result.output));
-
-      return readJson(
-        narrow(defined(reviewResult(result).path, "path"), text),
-        FindingsFileGuard
-      );
-    };
-
-    await launch("first\n");
-
-    const first = await review();
-
-    assert.ok(first.findings !== undefined, JSON.stringify(first));
-
-    const gap = defined(
-      first.findings.find((finding) =>
-        finding.defect.startsWith("missing-red: T1 SC1;")
-      ),
-      "gap"
-    );
-
-    await appendRecords(
-      f.session,
-      {
-        kind: "ruling",
-        key: "reject-missing-red",
-        by: "orchestrator",
-        data: {
-          subject: `review:${defined(first.review, "review")}:${gap.id}`,
-          ruling: "rejected",
-          rationale: "The wrapper exit proves the test failed before the fix",
-        },
-      },
-      f.deps
-    );
-
-    await launch("second\n");
-
-    const second = await review();
-
-    assert.equal(
-      second.findings.some((finding) =>
-        finding.defect.startsWith("missing-red: T1 SC1;")
-      ),
-      false
-    );
-    assert.equal(
-      defined(second.escalations, "escalations").some((row) =>
-        row.key.startsWith("missing-red:")
-      ),
-      false
-    );
-
-    await launch("third\n");
-
-    const third = await review();
-
-    assert.equal(
-      third.findings.some((finding) =>
-        finding.defect.startsWith("missing-red: T1 SC1;")
-      ),
-      false
-    );
-    assert.equal(
-      defined(third.escalations, "escalations").some((row) =>
-        row.key.startsWith("missing-red:")
-      ),
-      false
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("wrapper RED exit suppresses missing-red without a report section", async () => {
-  const f = await toolkitRepo(
-    source.replace(
-      "## Success Criteria",
-      "#### [MODIFY] tests/file.test.ts\n- Purpose: tests behavior.\n\n## Success Criteria"
-    )
-  );
-
-  try {
-    f.deps.skillRoot = setupTestSkill(f.deps, f.session, "skill", {
-      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
-      phases: { "code-review": { targets: { low: 1 }, rounds: { low: 3 } } },
-    });
-    f.deps.liveness = { claude: true };
-    f.deps.orchestrator = null;
-    f.deps.delegate = async () => {
-      await Promise.resolve();
-
-      return {
-        outcome: {
-          status: "ok",
-          text: JSON.stringify({ status: "CLEAN", findings: [] }),
-          sessionId: null,
-        },
-        invocations: [],
-      };
-    };
-
-    await f.level("high");
-    await f.approve();
-
-    const made = await f.run(["worktree", "create", "T1"]);
-
-    assert.equal(made.exit, 0, JSON.stringify(made.output));
-    fs.writeFileSync(
-      path.resolve(f.session, createdPath(made), "src/file.ts"),
-      "changed\n"
-    );
-
-    const submitted = await submitOnly(f);
-
-    assert.equal(submitted.exit, 0);
-
-    const launch = narrow(
-      defined(
-        defined(
-          foldLedger(f.session).records.findLast(
-            (row) => row.kind === "writer" && row.data.phase === "finished"
-          ),
-          "launch"
-        ).data["launch"],
-        "launch"
-      ),
-      numeric
-    );
-
-    const redDir = path.join(f.session, ".state", "briefs", `T1-${launch}.red`);
-
-    fs.mkdirSync(redDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(redDir, "SC1.exit"),
-      `${JSON.stringify({ status: 1, signal: null, error: null })}\n`
-    );
-
-    const result = await f.run(["review", "run", "T1", "--kind", "code"]);
-
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-    assert.equal(
-      isRecord(result.value) && "findingsSection" in result.value,
-      false,
-      "code reviews update no document findings section"
-    );
-
-    const findings = readJson(
-      narrow(defined(reviewResult(result).path, "path"), text),
-      FindingsFileGuard
-    );
-
-    assert.equal(
-      findings.findings.some((finding) =>
-        finding.defect.startsWith("missing-red: T1 SC1;")
-      ),
-      false
-    );
-    assert.equal(
-      defined(findings.escalations, "escalations").some((row) =>
-        row.key.startsWith("missing-red:")
-      ),
-      false
-    );
-  } finally {
-    f.cleanup();
-  }
 });
 
 test("open slot rerun selects whole-target scope with the full roster after a decisive finding", async () => {

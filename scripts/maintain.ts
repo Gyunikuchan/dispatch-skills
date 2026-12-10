@@ -62,12 +62,6 @@ const contractRegions = () => {
   return regions;
 };
 
-export interface RenderedContracts {
-  text: string;
-  errors: string[];
-  drift: string[];
-}
-
 /** Validates governed delimiters and replaces only the content between each pair. */
 export const renderContractRegions = (markdown: string) => {
   const regions = contractRegions();
@@ -217,7 +211,7 @@ const resolvePlacement = (
 };
 
 /** Each toolkit action's handler module, found by export identity so the map follows `ACTION_CONTRACTS` and its imports. */
-export const toolModules = async (toolkitDir: string) => {
+const toolModules = async (toolkitDir: string) => {
   const modules = await Promise.all(
     fs
       .readdirSync(toolkitDir)
@@ -254,7 +248,7 @@ export const toolModules = async (toolkitDir: string) => {
 };
 
 /** Regenerates the H8 tool-module map; check mode reports drift instead of writing. */
-export const refreshToolModules = async (skillDir: string, check: boolean) => {
+const refreshToolModules = async (skillDir: string, check: boolean) => {
   const file = path.join(skillDir, HEURISTICS);
   const source = fs.readFileSync(file, "utf-8");
 

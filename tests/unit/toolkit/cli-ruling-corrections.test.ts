@@ -129,12 +129,12 @@ const SHOULD_FINDING: Seeded = {
 const PLAN = "plan-work.plan";
 
 describe("severity corrections through the CLI", () => {
-  test("correction recorded: plan, code-integration and tool RED findings", async () => {
+  test("correction recorded: plan and code-integration findings", async () => {
     const h = correctionHarness();
 
     try {
       await h.ready();
-      h.seed(PLAN, [SHOULD_FINDING, { ...SHOULD_FINDING, id: "R1-RED01" }]);
+      h.seed(PLAN, [SHOULD_FINDING]);
       h.seed("code-integration", [
         {
           id: "R1-F001",
@@ -147,7 +147,6 @@ describe("severity corrections through the CLI", () => {
 
       const results = [
         await h.ruling(`review:${PLAN}:R1-F001`, raise),
-        await h.ruling(`review:${PLAN}:R1-RED01`, raise),
         await h.ruling("review:code-integration:R1-F001", {
           impact: "degrades",
           trigger: "realistic",
@@ -162,7 +161,6 @@ describe("severity corrections through the CLI", () => {
       assert.deepEqual(
         rulings.map((record) => [record.data.impact, record.data.trigger]),
         [
-          ["blocks", "realistic"],
           ["blocks", "realistic"],
           ["degrades", "realistic"],
         ]

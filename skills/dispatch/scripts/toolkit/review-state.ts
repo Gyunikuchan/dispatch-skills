@@ -208,7 +208,7 @@ export interface FindingsValue {
   units: FindingUnit[];
   clusters: { file: string; findings: string[] }[];
   failed: Extract<SlotOutcome, { state: "failed" }>[];
-  // Set only for round 2 and later, after the missing-RED gaps join the findings.
+  // Set only for round 2 and later, once the round's findings are final.
   cause?: RoundCause;
   stepBack?: StepBack;
   confirmations?: RejectionReply[];

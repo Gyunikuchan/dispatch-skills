@@ -17,9 +17,6 @@ export const DEC_ID_SOURCE = "DEC-[1-9][0-9]*";
 /** A reviewer finding `R<round>-F<nnn>`, as `findingId` writes it. */
 export const FINDING_ID_SOURCE = "R[0-9]+-F[0-9]{3,}";
 
-/** A missing-RED gap finding `R<round>-RED<nn>`, as `redGapId` writes it. */
-const RED_GAP_ID_SOURCE = "R[0-9]+-RED[0-9]{2,}";
-
 const whole = (source: string) => {
   const form = new RegExp(`^(?:${source})$`, "u");
 
@@ -50,9 +47,6 @@ export const incrementId = (ordinal: number) =>
 
 export const findingId = (round: number, ordinal: number) =>
   `R${round}-F${String(ordinal).padStart(3, "0")}`;
-
-export const redGapId = (round: number, ordinal: number) =>
-  `R${round}-RED${String(ordinal).padStart(2, "0")}`;
 
 const INCREMENT_REF = new RegExp(
   String.raw`\b(?<from>${INCREMENT_ID_SOURCE})(?:\s*[–—-]\s*(?<to>${INCREMENT_ID_SOURCE}))?\b`,
@@ -144,7 +138,7 @@ export const isGitObjectId = whole(GIT_OBJECT_ID);
 export const REVIEW_SUBJECT = prefixed(
   "review:",
   "review:<review>:<finding>",
-  `(?<review>[A-Za-z0-9][A-Za-z0-9._-]*):(?<finding>${FINDING_ID_SOURCE}|${RED_GAP_ID_SOURCE})`
+  `(?<review>[A-Za-z0-9][A-Za-z0-9._-]*):(?<finding>${FINDING_ID_SOURCE})`
 );
 
 export const reviewSubject = (review: string, finding: string) =>

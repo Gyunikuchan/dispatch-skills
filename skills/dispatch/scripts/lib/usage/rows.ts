@@ -87,7 +87,7 @@ export type Counters = { input: number; output: number } & Partial<
 
 export const BANDS = ["le100k", "le200k", "le272k", "gt272k"] as const;
 
-export type Band = (typeof BANDS)[number];
+type Band = (typeof BANDS)[number];
 
 export type Bands = Partial<Record<Band, Counters>>;
 
@@ -106,7 +106,7 @@ export const HOST_RESPONSE_BASES = [
 export const RESPONSE_STAGES = [...STAGE_ORDER, "unattributed"] as const;
 export const RESPONSE_COVERAGES = ["complete", "partial", "unknown"] as const;
 
-export type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
+type HostResponseBasis = (typeof HOST_RESPONSE_BASES)[number];
 
 export type ResponseStage = (typeof RESPONSE_STAGES)[number];
 

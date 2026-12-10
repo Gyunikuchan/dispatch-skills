@@ -363,34 +363,34 @@ export const SKILL_LINKS = {
 // NOTE: current-head ceilings of the per-verb reading (the `after` model): a reset sets each to its measured figure plus 200 B rounded up to 100 B; git history records each reset.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 58_500,
-    workload: 58_500,
-    editableDistinct: 44_900,
-    editableWorkload: 44_900,
+    distinct: 58_300,
+    workload: 58_300,
+    editableDistinct: 44_700,
+    editableWorkload: 44_700,
   },
   review: {
-    distinct: 38_600,
-    workload: 38_600,
-    editableDistinct: 25_600,
-    editableWorkload: 25_600,
+    distinct: 38_200,
+    workload: 38_200,
+    editableDistinct: 25_400,
+    editableWorkload: 25_400,
   },
   verify: {
     distinct: 23_200,
     workload: 23_200,
-    editableDistinct: 21_700,
-    editableWorkload: 21_700,
+    editableDistinct: 21_600,
+    editableWorkload: 21_600,
   },
   plan: {
-    distinct: 67_100,
-    workload: 67_100,
-    editableDistinct: 48_900,
-    editableWorkload: 48_900,
+    distinct: 66_500,
+    workload: 66_500,
+    editableDistinct: 48_400,
+    editableWorkload: 48_400,
   },
   implement: {
-    distinct: 72_500,
-    workload: 72_500,
-    editableDistinct: 55_200,
-    editableWorkload: 55_200,
+    distinct: 71_700,
+    workload: 71_700,
+    editableDistinct: 54_800,
+    editableWorkload: 54_800,
   },
 };
 
@@ -980,17 +980,17 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  { label: "host brief", portable: 4884 },
-  { label: "writer brief", portable: 13_105 },
-  { label: "increment orchestrator brief", portable: 5799 },
-  { label: "explorer brief (pre-spec map)", portable: 8585 },
-  { label: "explorer brief (scope map)", portable: 9410 },
-  { label: "explorer brief (research)", portable: 3926 },
-  { label: "test-cleanup brief", portable: 7592 },
-  { label: "verifier brief", portable: 6378 },
+  { label: "host brief", portable: 4848 },
+  { label: "writer brief", portable: 12_157 },
+  { label: "increment orchestrator brief", portable: 5795 },
+  { label: "explorer brief (pre-spec map)", portable: 8574 },
+  { label: "explorer brief (scope map)", portable: 9399 },
+  { label: "explorer brief (research)", portable: 3915 },
+  { label: "test-cleanup brief", portable: 7535 },
+  { label: "verifier brief", portable: 6186 },
   { label: "fix-review-lite brief", portable: 4102 },
-  { label: "review prompt (code)", portable: 16_715 },
-  { label: "review prompt (plan)", portable: 18_123 },
+  { label: "review prompt (code)", portable: 16_658 },
+  { label: "review prompt (plan)", portable: 18_066 },
   { label: "review prompt (design)", portable: 13_140 },
 ];
 

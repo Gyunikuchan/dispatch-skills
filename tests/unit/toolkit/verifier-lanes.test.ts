@@ -210,10 +210,12 @@ describe("verifier lanes: laneFocus", () => {
       );
     }
 
-    assert.equal(
-      laneFocus("Cycle 3.", 1, 3, editLane).includes("test edits"),
-      false
-    );
+    for (const grant of ["test edits", "static check"]) {
+      assert.equal(
+        laneFocus("Cycle 3.", 1, 3, editLane).includes(grant),
+        false
+      );
+    }
   });
 
   test("an unknown lane asks for a concern per resource instead of the stop rule", () => {

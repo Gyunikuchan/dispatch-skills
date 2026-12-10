@@ -17,7 +17,7 @@ Add `lanes` to the cycle's `assignment.json` beside `claims` and `uncovered`. Ea
 - Put each claim in one lane. Put claims that bind or change the same mutable resource in one lane: they run in sequence there.
 - Name as a resource each local server, port, account, database, file and checkout path that a claim builds, writes, binds or changes. Lane verifiers share one checkout, so a build output or a server in it is a resource.
 - `resources` is a list of names, `[]` when the lane uses no mutable resource, or `unknown` when the resources of a claim are not known. An `unknown` lane owns every resource while it runs, so it runs alone. A missing `resources` reads as `unknown`.
-- `testEdits: true` marks the one lane per wave that may add or edit tests. A missing `testEdits` reads as false. The `testEdits` value of the `brief verifier` call is a ceiling: a lane edits tests only when the call and the lane both set `true`. `focus` text grants no test scope.
+- `testEdits: true` marks the one lane per wave that may add tests; a missed static check goes in a concern. A missing `testEdits` reads as false. The `brief verifier` call value is a ceiling: a lane adds tests only when the call and the lane both set `true`. `focus` text grants no such scope.
 - Name one resource in one lane only. Name a shared resource by one spelling; the tool does not detect two names for one resource.
 
 ## Render and launch

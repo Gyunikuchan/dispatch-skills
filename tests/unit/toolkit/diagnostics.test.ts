@@ -2078,7 +2078,7 @@ const savedFindings = (input: {
   scope?: "standard" | "confirmation" | "coverage";
   findings: Finding[];
 }) => {
-  const value = finalizeRound({
+  const finalized = finalizeRound({
     review: input.review,
     round: input.round,
     generation: 1,
@@ -2086,7 +2086,6 @@ const savedFindings = (input: {
     level: "high",
     startSeq: 0,
     replies: [],
-    redGaps: input.findings,
     prior: [],
     priorTargets: {},
     rulings: [],
@@ -2094,6 +2093,8 @@ const savedFindings = (input: {
     artifact: "plan.md",
     target: `sha256:${"b".repeat(64)}`,
   });
+
+  const value = { ...finalized, findings: input.findings };
 
   return {
     ...value,

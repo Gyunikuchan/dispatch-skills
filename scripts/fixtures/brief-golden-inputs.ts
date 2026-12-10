@@ -15,7 +15,6 @@ const SPEC = [
   "",
 ].join("\n");
 
-// NOTE: the first criterion carries `Evidence: red` with a `{files}` RED command, so the writer golden shows the RED capture section.
 const PLAN = [
   "# Fixture work",
   "",
@@ -54,8 +53,7 @@ const PLAN = [
   "  - Changes: src/first.ts, tests/first.test.ts",
   "  - Tests: tests/first.test.ts",
   "  - Check: `node first-check`",
-  "  - RED: `node first-red {files}`",
-  "  - Evidence: red",
+  "  - Evidence: check",
   "- [SC2] Second works",
   "  - Changes: src/second.ts",
   "  - Check: `node second-check`",

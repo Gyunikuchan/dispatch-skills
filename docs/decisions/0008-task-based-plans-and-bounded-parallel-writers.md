@@ -21,7 +21,7 @@ Group tightly coupled changes under one owner. Separate substantial independent 
 
 Give concurrent writers separate task worktrees for attribution and isolation. Writer submissions remain claims: independently inspect changes and evidence and verify interactions.
 
-Setup and landing take one call per step. `worktree create <task> --brief --host <platform>` runs the launch-independent brief gates, creates the worktree and renders the writer brief; a render failure keeps the worktree and open launch, and a rerun renders for them. `worktree land T1,T2` lands disjoint ready tasks in the given order and stops at the first refusal with earlier tasks kept. It runs one check over the union of their automated criteria; `--no-check` defers it to one wave `check run`, and `--reuse` passes through. It lists `redGaps` per task while the writer handle is live. Deferral and reuse never lower the bar: `worktree deliver` and `report complete` still require current evidence for every criterion.
+Setup and landing take one call per step. `worktree create <task> --brief --host <platform>` runs the launch-independent brief gates, creates the worktree and renders the writer brief; a render failure keeps the worktree and open launch, and a rerun renders for them. `worktree land T1,T2` lands disjoint ready tasks in the given order and stops at the first refusal with earlier tasks kept. It runs one check over the union of their automated criteria; `--no-check` defers it to one wave `check run`, and `--reuse` passes through. Deferral and reuse never lower the bar: `worktree deliver` and `report complete` still require current evidence for every criterion.
 
 ### 3. Recoverable delivery
 

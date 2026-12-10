@@ -2359,14 +2359,6 @@ test("accepted findings and user decisions persist across rounds", async () => {
     );
     await escalate(
       f,
-      "missing-red:plan-work.plan:step-one:first-check:R1:g1",
-      "resolved",
-      "Accept the gap",
-      "user",
-      "ok"
-    );
-    await escalate(
-      f,
       "recurrence:plan-work.plan:R1-F006:g1",
       "resolved",
       "Keep the superseded decision",
@@ -2407,11 +2399,6 @@ test("accepted findings and user decisions persist across rounds", async () => {
         "coverage:plan-work.plan:claude",
         "accept: claude[0]",
         "accept"
-      ),
-      decisionLine(
-        "missing-red:plan-work.plan:step-one:first-check:R1:g1",
-        "Accept the gap",
-        "ok"
       ),
       decisionLine(
         "recurrence:plan-work.plan:R1-F006:g1",

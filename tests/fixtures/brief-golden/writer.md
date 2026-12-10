@@ -1,20 +1,19 @@
 # Writer task T1
 
-Work inside `<worktree>` and the task's listed paths. Outside it, write only `<session>/.state/briefs/T1-1.report.md` and files under `<session>/.state/briefs/T1-1.red`; host read tools may create or update only their own cache or index. An assigned review fix writes only in its absolute integration worktree and listed paths; reply inline with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`, changed paths and check results. Preserve the original `<session>/.state/briefs/T1-1.report.md` and RED evidence.
+Work inside `<worktree>` and the task's listed paths. Outside it, write only `<session>/.state/briefs/T1-1.report.md`; host read tools may create or update only their own cache or index. An assigned review fix writes only in its absolute integration worktree and listed paths; reply inline with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`, changed paths and check results. Preserve the original `<session>/.state/briefs/T1-1.report.md`.
 
 Read the governing spec whole: `<repo>/fixture.spec.md` (governed hash sha256:11d43f21e5c822eb0e2a50a2d1e45e4240d8f57b7d4cf0de300434f72e28dc5b). These are canonical governed hashes from the orchestrator; raw file SHA-256 values differ. Do not run the dispatch toolkit.
 
 ## Task instructions
 Governing design: `<repo>/fixture.design.md` (governed hash sha256:370790fe0e3e79126dfb94b75e2007020d1d6b34b445c4289eff92d11ed3353a).
-Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:80dccfe6ab844766fb9a8d960f2866c0e2ccc50602cbb6f8a2844b7567263274). Use the plan slice embedded below: shared sections and the Task Map rows of this task, its prerequisites and its dependents. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside the slice; writer-binding decisions sit in `Constraints:` or `Invariants:`, not in Key Decisions.
+Governing plan: `<repo>/fixture.plan.md` (governed hash sha256:0d13be01f6b286bfdc95257a897815aa1a7410a6ea8e3ee60389147d2b04046a). Use the plan slice embedded below: shared sections and the Task Map rows of this task, its prerequisites and its dependents. Read the whole plan only when `Constraints:`, `Overlap:`, or `Invariants:` references another task or shared interface outside the slice; writer-binding decisions sit in `Constraints:` or `Invariants:`, not in Key Decisions.
 
 For agent-consumed documents, read authoring references named in Shared plan context or Task scope (resolved from repo/worktree or plan base); report NEEDS_CONTEXT if missing or unreadable.
 
-1. For each `RED:` criterion, write failing tests first; run its RED command (via the RED capture command when present) and observe the failures. The RED command runs as written in the platform's subprocess shell.
-2. Treat plan `Constraints:`, `Overlap:`, `Invariants:` and stated exact algorithms as binding; decide routine implementation choices yourself. You own the changed outcome and its Changes; the orchestrator runs post-integration `Evidence: review` checks.
-3. After tests pass GREEN, run one focused self-clean pass over your production diff (names, comments, safe DRY) against the quality bar, preserving scope, external contracts, `Shortcut:` records, and `Writer focus` (leave test pruning, merging, and tier downgrades to post-integration test cleanup).
-4. Apply the quality bar below (local coverage is optional feedback). Run full modified test files and impacted consumers before aggregate checks; pass every Check and contract command. Report out-of-scope paths or wrong/infeasible plan details to the orchestrator; keep plan edits there.
-5. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`.
+1. Treat plan `Constraints:`, `Overlap:`, `Invariants:` and stated exact algorithms as binding; decide routine implementation choices yourself. You own the changed outcome and its Changes; the orchestrator runs post-integration `Evidence: review` checks.
+2. After the checks pass, run one focused self-clean pass over your production diff (names, comments, safe DRY) against the quality bar, preserving scope, external contracts, `Shortcut:` records, and `Writer focus` (leave test pruning, merging, and tier downgrades to post-integration test cleanup).
+3. Apply the quality bar below (local coverage is optional feedback). Run full modified test files and impacted consumers before aggregate checks; pass every Check and contract command. Report out-of-scope paths or wrong/infeasible plan details to the orchestrator; keep plan edits there.
+4. For the ordinary task, reply only with status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; `<session>/.state/briefs/T1-1.report.md`; a one-line summary; and `concerns: <n>`.
 
 ## Shared plan context
 
@@ -45,20 +44,15 @@ For agent-consumed documents, read authoring references named in Shared plan con
   - Changes: src/first.ts, tests/first.test.ts
   - Tests: tests/first.test.ts
   - Check: `node first-check`
-  - RED: `node first-red {files}`
-  - Evidence: red
+  - Evidence: check
 
 ## Contract commands
 
 - `node contract-check`
 
-## RED capture commands
-
-- SC1: `node "<session>/.state/briefs/T1-1.red/capture.cjs" eyJjb21tYW5kIjoibm9kZSBmaXJzdC1yZWQgXCJ0ZXN0cy9maXJzdC50ZXN0LnRzXCIiLCJjd2QiOiI8d29ya3RyZWU-IiwibG9nRGlyIjoiPHNlc3Npb24-Ly5zdGF0ZS9icmllZnMvVDEtMS5yZWQiLCJjcml0ZXJpb24iOiJTQzEifQ`
-
 ## Writer report
 
-Report changed files, commands/results, observed RED failures and concerns only to `<session>/.state/briefs/T1-1.report.md`. List each deliberate shortcut under concerns as `Shortcut: <what>; limit: <limit>; upgrade when: <trigger>`. A shortcut never crosses the simplicity floor. Include the exact heading ## Observed RED failures. Put criterion or test-path attribution and log paths on plain-text lines directly below the heading. Do not add # or ## headings inside that section.
+Report changed files, commands/results and concerns only to `<session>/.state/briefs/T1-1.report.md`. List each deliberate shortcut under concerns as `Shortcut: <what>; limit: <limit>; upgrade when: <trigger>`. A shortcut never crosses the simplicity floor.
 
 ## Quality
 
@@ -83,11 +77,11 @@ Report changed files, commands/results, observed RED failures and concerns only 
 - Naming & comments: one concept per term; give names domain meaning with units/qualifiers, avoiding filler (`data`, `info`, `manager`, `helper`, `util`, `temp`) and numeric suffixes. Rename for meaning, never taste; keep external contracts (public APIs, persisted schemas/keys, events, env vars, CLI flags) intact and align glossaries. Comment rationale or external facts only; lift facts into names before deleting narrating, section-label or dead-code comments, keeping host dividers (`// SECTION:`), active `TODO:`/`FIXME:` and linter/doc directives.
 - Safe DRY: match duplicates by intent, not text; drop pass-through wrappers and generic `utils`/`helpers` destinations. Unify only after verifying identical behavior on boundaries/rounding/units, empty/null/invalid inputs, timezone/locale/text, errors and side-effect ordering/logging, and testing call-site nuances before migrating callers. Leave copies separate and report them (never auto-unify or gate) when they differ on any of these, look coincidental, need >2–3 options, or touch high-stakes domains (money, auth/permissions, migrations, concurrency/locking).
 
-- **testing** — Proof tests drive TDD and fail RED for the right reason. A durable regression-spec test changes only with intended behaviour, fails only on a real regression, and meets four gates:
+- **testing** — A durable regression-spec test changes only with intended behaviour, fails only on a real regression, and meets four gates:
   1. Contract: observable unit interface behaviour (returns, errors, persisted state, payloads, effects, invariants) for any consumer, internal included, traced to a REQ, DEC, doc or past defect.
   2. Defect: named plausible regression—severe (contract breakage, state corruption, data loss, security-boundary violation, broken protocol transition) or non-obvious (past defect or review-missed surprise).
   3. Oracle: requirement-derived and discriminating—exact for deterministic output, else a property, invariant, relation or tolerance; fails on broken behaviour, passes behaviour-preserving refactors; pair each never-happens assertion with a case where it happens, and assert the error type callers branch on, not its wording.
   4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or state transitions.
 - Shape: one case per equivalence class and boundary; push failures down the fastest-first ladder (pure logic > unit/service > integration/route/component > end-to-end/browser); merge only within one consumer scenario (tabulating is not merging). Use typed boundary fakes verified by shared contract/round-trip checks, asserting state over call counts, and exact values or format patterns over type-only matchers. Amortize expensive setup at the highest viable level (`Run > File > Test`); prefer FIRST tests with diagnostic failures; never add a browser/E2E harness to a repository without one. When setup or mocks outweigh regression risk, use closest executable or review evidence and record the limit.
-- Writer focus (task writers only; ignored by reviewers and test-cleanup): author failing RED proof tests first, implement to GREEN, and write TDD/exploratory/proof tests freely, deferring pruning, merging and tier downgrades to post-integration test cleanup.
+- Writer focus (task writers only; ignored by reviewers and test-cleanup): write exploratory tests freely; test cleanup prunes, merges and downgrades tiers after integration.
 - Naming: name tests, describe blocks, files, comments, headers and fixtures for behaviour.

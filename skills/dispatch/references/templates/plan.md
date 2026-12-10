@@ -103,11 +103,8 @@ _Include inspected callers or consumers the plan leaves unchanged when they matt
   - Changes: <relative-path>[, <relative-path>...]
   - Tests: <relative-path>[, <relative-path>...]
   - Check: `<command>`
-  - RED: `<focused command>`
-  - Evidence: <red|check|inspect|review>
-  - Pre-existing: <yes|no>
+  - Evidence: <check|inspect|review>
   - Parallel: <yes|no>
-  - RED exception: <behavior-preserving|already-satisfied>
   - Review: <artifact: path; scenario: bounded inspection; pass: observable condition>
   - Enforcement infeasibility: <why deterministic enforcement is infeasible>
   - Integration: <why this criterion spans tasks>
@@ -172,7 +169,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Task Map titles must match the task headings. Put task-specific Constraints and Overlap in the matching task's `Worker spec & file changes` block. Put mandatory file constraints and exceptions under Invariants:; these labels and their continuation bullets enter owned writer briefs. Other notes remain in full-plan context.
 
-- Shared range: At a Glance, Background, Task Map and optional Key Interfaces & Data precede Proposed Changes, while Constraints follows Success Criteria. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria, Contract commands and RED capture commands. Background, Key Decisions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
+- Shared range: At a Glance, Background, Task Map and optional Key Interfaces & Data precede Proposed Changes, while Constraints follows Success Criteria. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria and Contract commands. Background, Key Decisions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
 
 - Visual placement: put common orientation in the shared range, data shapes in Key Interfaces & Data, and task-local views after behaviour bullets. A task diagram's text summary is a `Text summary:` line and not a bullet. A depicted unchanged component is context, not a writer-owned path. A plan may include diagrams with or without a parent design; judge each visual with the [visual-aid guide](../artifact-readability.md).
 
@@ -186,7 +183,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.
 
-- Optional: Pre-existing `yes` identifies a baseline red failure; RED exception (red only) records a no-failing-state rationale; Review is required for inspect and review; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
+- Optional: Review is required for inspect and review; Parallel `yes` (default: sequential) asserts the Check commands never write the worktree and runs them beside adjacent such criteria.
 
 - Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries, which decisions the plan binds and shared-resource prerequisites.
 
@@ -201,7 +198,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module, or type, apply the [quality bar's shared reuse criterion](quality-bar.md#shared). Record the names searched and why none was reused, or write `none found`. Writer briefs omit `Reuse:`; put a reuse decision that binds the writer in `Changes:` or `Purpose:`.
 
-- Affected checks: criterion RED/Check selectors give fast feedback; list other fast affected-file checks under Automated Tests (lint rejects an exact repeat). Writers run affected checks per the [writer brief](writer-brief.md).
+- Affected checks: criterion Check selectors give fast feedback; list other fast affected-file checks under Automated Tests (lint rejects an exact repeat). Writers run affected checks per the [writer brief](writer-brief.md).
 
 - Automated Tests: list fast commands. Each one that no criterion lists is a contract command: writers run it before they submit, and `check run` records it against the integrated tree.
 

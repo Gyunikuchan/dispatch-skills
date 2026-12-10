@@ -20,7 +20,6 @@ import { parseIncrementGraph } from "./domain/design.ts";
 import {
   ceilingId,
   isArtifactReviewKind,
-  redGapId,
   reviewSubject,
   INTEGRATION_REVIEW,
 } from "./domain/ids.ts";
@@ -34,7 +33,6 @@ import {
   refutedRating,
   reviewRulings,
   SEVERITIES,
-  severityOf,
 } from "./domain/severity.ts";
 import type { Finding, ReviewKind, RosterSlot } from "./domain/types.ts";
 import {
@@ -66,7 +64,6 @@ import {
   currentRuntimeVerification,
   integratedTasks,
   integrationRecord,
-  taskIntegrated,
 } from "./integration-state.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
 import { lintArtifact } from "./lint.ts";
@@ -81,7 +78,6 @@ import {
 } from "./prompts.ts";
 import { ceilingOptions, latest } from "./records.ts";
 import type { LedgerRecord } from "./records.ts";
-import { launchRedGaps } from "./red.ts";
 import {
   captureReviewTarget,
   writeReviewerInput,
@@ -137,7 +133,6 @@ import type {
   ReviewTarget,
   Round,
 } from "./review-state.ts";
-import { launches } from "./writers.ts";
 
 interface Replacement {
   targets: readonly RosterSlot[];
@@ -1209,7 +1204,7 @@ const reviewerArtifactFor = (
 // SECTION: Finding units
 
 const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
-  const { session, manifest, kind, review, directory } = view.env;
+  const { kind, review, directory } = view.env;
   const { n, prior } = view;
   const rows = rulingRows(view.env);
 
@@ -1241,19 +1236,10 @@ const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
     };
   });
 
-  const bind = latest(foldLedger(session), "bind");
-
   return findingUnits({
     kind,
     round: n,
     rounds: units,
-    planPath:
-      kind === "code" && typeof bind?.data["plan"] === "string"
-        ? path.relative(
-            manifest.repositoryRoot,
-            path.resolve(manifest.repositoryRoot, bind.data["plan"])
-          )
-        : "",
     ruling: (id, seq) => {
       const row = rows.findLast(
         (candidate) =>
@@ -1573,7 +1559,7 @@ const fanOutRound = async (
 
 // SECTION: Settle and finalize
 
-/** Compares the checkout, finalizes the replies into the pending findings with RED gaps and the round cause, and saves them. */
+/** Compares the checkout, finalizes the replies into the pending findings with the round cause, and saves them. */
 // oxlint-disable-next-line eslint/complexity -- settling branches per all-failed state, integration target, checkout report and round cause scope.
 const settleRound = async (
   view: RoundView,
@@ -1725,10 +1711,6 @@ const settleRound = async (
     // Best effort; findings.json already carries the report.
   }
 
-  if (target === "integration" || target === "task") {
-    addRedGaps(view, round, pending, captured, changedSince);
-  }
-
   if (n >= 2) {
     let scope: RoundCauseScope = "standard";
 
@@ -1754,132 +1736,6 @@ const settleRound = async (
   await deps.hook?.("review:after-pending");
 
   return pending;
-};
-
-/** Missing-RED findings for the reviewed tasks; a gap a ruling rejected stays closed, and a repeat on changed code escalates. */
-const addRedGaps = (
-  view: RoundView,
-  round: Round,
-  pending: Finalized,
-  captured: Capture,
-  changedSince: Record<number, string[]>
-) => {
-  const { session, manifest, review, requested, target } = view.env;
-  const { n, prior, priorTargets, settledRulings } = view;
-
-  const currentFold = foldLedger(session);
-  const plan = loadPlan(currentFold, manifest);
-
-  const codeBind = present(latest(currentFold, "bind"), "the bind record");
-
-  const tasks =
-    target === "integration" ? integratedTasks(currentFold) : [requested];
-
-  let redCount = 0;
-
-  for (const task of tasks) {
-    const integrated = taskIntegrated(currentFold, task);
-
-    const launch = launches(currentFold, task).findLast(
-      (entry) =>
-        entry.finished !== undefined &&
-        (target !== "integration" ||
-          entry.finished.seq < (integrated?.seq ?? 0))
-    );
-
-    for (const gap of launchRedGaps({
-      session,
-      plan,
-      task,
-      launch: launch?.launch,
-      changed: captured.changed,
-    })) {
-      const defect = `missing-red: ${task} ${gap.criterion}`;
-
-      const priorGaps = [...prior]
-        .toReversed()
-        .flatMap((value) =>
-          value.findings.map((finding) => ({
-            round: value.round,
-            finding,
-          }))
-        )
-        .filter((value) => value.finding.defect.startsWith(`${defect};`));
-
-      if (
-        priorGaps.some(({ finding }) =>
-          settledRulings.some(
-            (row) =>
-              row.data["subject"] === reviewSubject(review, finding.id) &&
-              row.data["ruling"] === "rejected"
-          )
-        )
-      ) {
-        continue;
-      }
-
-      const file = path.resolve(
-        manifest.repositoryRoot,
-        textValue(codeBind.data["plan"])
-      );
-
-      redCount += 1;
-
-      const finding: Finding & { unresolved?: { of: string } } = {
-        id: redGapId(n, redCount),
-        impact: "degrades",
-        trigger: "realistic",
-        severity: severityOf("degrades", "realistic"),
-        category: "testing",
-        locus: `${file}:L${gap.line}`,
-        defect: `${defect}; Tests touched: ${gap.testsTouched ? "yes" : "no"}`,
-        proposedFix:
-          "Show the criterion's test failing before the fix in the writer report",
-        sources: ["tool"],
-        scope: "in",
-        origin: n === 1 ? "original" : "unknown",
-      };
-
-      const [previous] = priorGaps;
-
-      if (previous) {
-        const previousTarget = priorTargets[previous.round];
-
-        const changed =
-          target === "integration"
-            ? (changedSince[previous.round] ?? []).some((candidate) =>
-                ownedPaths(plan, task).includes(candidate)
-              )
-            : typeof previousTarget !== "string" &&
-              previousTarget?.head !== headOf(round.target);
-
-        if (changed) {
-          const id = `missing-red:${review}:${task}:${gap.criterion}:R${
-            n
-          }:g${round.generation}`;
-
-          pending.escalations.push({
-            kind: "escalation",
-            by: "tool",
-            key: id,
-            data: { id, state: "open", summary: finding.defect },
-          });
-        } else {
-          finding.unresolved = { of: previous.finding.id };
-        }
-      }
-
-      pending.findings.push(finding);
-
-      const cluster = pending.clusters.find((entry) => entry.file === file);
-
-      if (cluster) {
-        cluster.findings.push(finding.id);
-      } else {
-        pending.clusters.push({ file, findings: [finding.id] });
-      }
-    }
-  }
 };
 
 // SECTION: Publish and summary

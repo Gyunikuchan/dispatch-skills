@@ -564,11 +564,7 @@ test("plan field notes document each plan lint code", () => {
     "section-order",
     "task-behaviour",
     "plan-id-in-test-name",
-    "criterion-red-test-path",
     "criterion-tests-path",
-    "undeclared-test-path",
-    "criterion-red-command",
-    "red-downgraded",
     "overlap",
     "duplicate-change-path",
     "criterion-task-changes",
@@ -770,6 +766,33 @@ test("re-check, code-review target and child-routing steps name their required f
   // A child requests a user record; it never writes one.
   assert.ok(increment.includes("`manual-complete`"));
   assert.ok(increment.includes("`gate-request`"));
+});
+
+test("static-check concerns route through the verify ruling and the re-check adds no tests or checks", () => {
+  const verify = read(`${root}references/verbs/verify.md`);
+  const implement = read(`${root}references/verbs/implement.md`);
+  const toolkit = read(`${root}references/toolkit.md`);
+  const lanes = read(`${root}references/verifier-lanes.md`);
+  const concernStep = guideStep(verify, 6);
+
+  for (const term of [
+    "static-check",
+    "`testEdits: true`",
+    "`late-fix:",
+    "`unaffected`",
+    "`covers`",
+  ]) {
+    assert.ok(concernStep.includes(term), `verify step 6: ${term}`);
+  }
+
+  assert.match(concernStep, /target `other`[^.]*uncommitted/u);
+  assert.ok(guideStep(implement, 9).includes("add tests or checks"));
+  assert.ok(toolkit.includes("report missed static checks as concerns"));
+  assert.ok(!lanes.includes("tests or checks"));
+
+  for (const text of [verify, implement]) {
+    assert.ok(!/\bRED\b|redGaps/u.test(text));
+  }
 });
 
 test("late fix toolkit reference", () => {

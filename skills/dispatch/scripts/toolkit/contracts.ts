@@ -71,7 +71,7 @@ export interface ActionContract {
   ) => string;
 }
 
-export const CALL_TABLE_INTRO: readonly string[] = [
+const CALL_TABLE_INTRO: readonly string[] = [
   "A subagent assigned a map may run `lint run` on that map only, without `--edit`; the host runs other tools. Paths: artifact from repo root, record/question from cwd.",
   `Stdout is \`{ok, summary, path, reason?}\` (\`hint\` <=${HINT_MAX_BYTES} B on \`ok: true\`); \`summary\` <=${SUMMARY_MAX_BYTES} B; \`path\` is session JSON or null on usage/write failure. Items: counts, \`first <k>:\` (<=5), \`+<n> more in result\`. Exit: 0 returned, 1 invalid input/usage, 2 fault, 3 lock held, 4 gate or \`native-pending\`.`,
   "`node <skills-dir>/dispatch/scripts/dispatch.ts help <heading words...>` prints raw text (exit 0, no session); an unknown or empty heading returns `usage` with valid headings, unreadable help `fault` (2). Refusals may include `help` (next heading), except `native-pending`.",
@@ -217,9 +217,9 @@ export const ACTION_CONTRACTS = {
   },
 } as const satisfies Readonly<Record<string, ActionContract>>;
 
-export type ToolAction = keyof typeof ACTION_CONTRACTS;
+type ToolAction = keyof typeof ACTION_CONTRACTS;
 
-export const isToolAction = (action: string): action is ToolAction =>
+const isToolAction = (action: string): action is ToolAction =>
   Object.hasOwn(ACTION_CONTRACTS, action);
 
 export const TOOL_ACTIONS: readonly string[] = Object.keys(ACTION_CONTRACTS);
@@ -230,7 +230,7 @@ export const actionContract = (action: string): ActionContract | undefined =>
 
 // SECTION: Flag grammar
 // The action grammar governs both generated help and CLI flag registration: a flag followed by a value token takes a string, a trailing `...` repeats it, and any other flag is boolean.
-export interface FlagGrammar {
+interface FlagGrammar {
   readonly type: "boolean" | "string";
   readonly multiple: boolean;
   readonly actions: readonly string[];
@@ -399,7 +399,7 @@ export const SESSION_CONTRACTS = {
   },
 } as const satisfies Readonly<Record<string, SessionContract>>;
 
-export type SessionAction = keyof typeof SESSION_CONTRACTS;
+type SessionAction = keyof typeof SESSION_CONTRACTS;
 
 export const isSessionAction = (action: string): action is SessionAction =>
   Object.hasOwn(SESSION_CONTRACTS, action);

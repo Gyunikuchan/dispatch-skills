@@ -1469,11 +1469,19 @@ test("verifier quality without test edits renders the shared slice only and requ
     withTesting
   );
 
-  // NOTE: gate: the TDD-authoring rules (RED order, durable-test gates, test naming) leave a verifier that may not edit tests.
-  for (const rule of ["**testing**", "4. Unique kill:"]) {
+  // NOTE: gate: the test-authoring rules (durable-test gates, test naming) leave a verifier that may not edit tests.
+  for (const rule of [
+    "**testing**",
+    "1. Contract:",
+    "2. Defect:",
+    "3. Oracle:",
+    "4. Unique kill:",
+  ]) {
     assert.ok(withTesting.includes(rule), `verifier with testing has ${rule}`);
     assert.ok(!withoutTesting.includes(rule), `no ${rule}`);
   }
+
+  assert.ok(!/\bTDD\b|\bRED\b/u.test(withTesting), "no TDD or RED wording");
 
   assert.ok(withoutTesting.includes("Host rule files"));
   assert.ok(withoutTesting.includes("**correctness**"));

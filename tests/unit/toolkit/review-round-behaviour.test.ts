@@ -1350,7 +1350,7 @@ test("code review without a bound plan names no literal undefined plan path", as
       Promise.resolve({
         outcome: {
           status: "ok",
-          text: report("src.ts:L1", "missing-red: SC1 has no failing test"),
+          text: report("src.ts:L1", "The function returns a stale value"),
           sessionId: null,
         },
         invocations: [],
