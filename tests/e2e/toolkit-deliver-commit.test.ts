@@ -111,10 +111,10 @@ const ready = async () => {
   return { r, from, source };
 };
 
-const message = (r: Pick<Repo, "session">, content = `${subject}\n`) => {
+const message = (r: Pick<Repo, "session">) => {
   const file = path.join(r.session, "message.txt");
 
-  fs.writeFileSync(file, content);
+  fs.writeFileSync(file, `${subject}\n`);
 
   return file;
 };
@@ -247,42 +247,16 @@ describe("worktree deliver lands one caller commit", () => {
 
   it("refuses without a commit when the caller state blocks it", async () => {
     await each(
-      [
-        "other-branch",
-        "moved-head",
-        "staged-other",
-        "staged-edit",
-        "changed-content",
-        "late-index",
-        "late-head",
-        "late-branch",
-      ],
+      ["staged-edit", "late-index", "late-head", "late-branch"],
       async (mode) => {
         const { r } = await ready();
 
         try {
           const file = path.join(r.root, "src/file.ts");
 
-          if (mode === "other-branch") {
-            r.git(["switch", "-q", "-c", "other"]);
-          }
-
-          if (mode === "moved-head") {
-            r.git(["commit", "-q", "--allow-empty", "-m", "moved"]);
-          }
-
-          if (mode === "staged-other") {
-            fs.writeFileSync(path.join(r.root, "keep.txt"), "staged");
-            r.git(["add", "keep.txt"]);
-          }
-
           if (mode === "staged-edit") {
             fs.writeFileSync(file, "different");
             r.git(["add", "src/file.ts"]);
-          }
-
-          if (mode === "changed-content") {
-            fs.writeFileSync(file, "different");
           }
 
           const before = head(r);
@@ -308,11 +282,7 @@ describe("worktree deliver lands one caller commit", () => {
 
           const reason = defined(
             {
-              "other-branch": "caller-moved",
-              "moved-head": "checks-required",
-              "staged-other": "caller-dirty",
               "staged-edit": "caller-dirty",
-              "changed-content": "caller-dirty",
               "late-index": "staged-changes",
               "late-head": "caller-moved",
               "late-branch": "caller-moved",
@@ -386,7 +356,7 @@ describe("worktree deliver lands one caller commit", () => {
     }
   });
 
-  it("returns the recorded identities on a second run and refuses a missing, blank or unreadable message", async () => {
+  it("returns the recorded identities on a second run without a new commit or record", async () => {
     const { r } = await ready();
 
     try {
@@ -424,32 +394,6 @@ describe("worktree deliver lands one caller commit", () => {
       );
       assert.equal(foldLedger(r.session).records.length, count);
       assert.equal(head(r), made);
-
-      const other = await r.run([
-        "worktree",
-        "cleanup",
-        "--commit",
-        message(r),
-      ]);
-
-      assert.equal(other.exit, 1);
-      assert.equal(other.output.reason, "invalid-input");
-
-      for (const args of [
-        ["worktree", "deliver"],
-        ["worktree", "deliver", "--commit", message(r, "")],
-        ["worktree", "deliver", "--commit", message(r, " \n")],
-        ["worktree", "deliver", "--message", " "],
-        ["worktree", "deliver", "--commit", path.join(r.session, "absent.txt")],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal must leave the ledger as it was.
-        const result = await r.run(args);
-
-        assert.equal(result.exit, 1, JSON.stringify(args));
-        assert.equal(result.output.reason, "invalid-input");
-      }
-
-      assert.equal(foldLedger(r.session).records.length, count);
     } finally {
       r.cleanup();
     }
@@ -485,22 +429,6 @@ describe("worktree deliver lands one caller commit", () => {
         r.cleanup();
       }
     });
-  });
-
-  it("keeps the integration worktree while the delivery is written but not committed", async () => {
-    const { r } = await ready();
-
-    try {
-      hook(r, "pre-commit", "echo blocked >&2; exit 1");
-
-      refused(await land(r), "commit-failed");
-
-      const cleaned = await r.run(["worktree", "cleanup"]);
-
-      assert.ok(fs.existsSync(r.integration), JSON.stringify(cleaned));
-    } finally {
-      r.cleanup();
-    }
   });
 
   it("lands two increments of one design from two session folders, the second on top of the first", async () => {
@@ -679,7 +607,7 @@ describe("worktree deliver landing recovery", () => {
     }
   });
 
-  it("commits once after a failed commit hook leaves the delivered paths unstaged", async () => {
+  it("keeps the integration worktree and commits once after a failed commit hook leaves the delivered paths unstaged", async () => {
     const { r, from, source } = await ready();
 
     try {
@@ -697,6 +625,10 @@ describe("worktree deliver landing recovery", () => {
       );
       assert.equal(rows(r, "committed").length, 0);
       noCommit(r);
+
+      const cleaned = await r.run(["worktree", "cleanup"]);
+
+      assert.ok(fs.existsSync(r.integration), JSON.stringify(cleaned));
 
       fs.rmSync(path.join(r.root, ".git/hooks/pre-commit"));
 

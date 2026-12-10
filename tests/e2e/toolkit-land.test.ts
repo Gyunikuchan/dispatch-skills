@@ -228,7 +228,7 @@ const failingCheck = planSource.replace(
 const ledgerEvidence = (r: Repo) => rows(r, "evidence");
 
 describe("worktree land", () => {
-  it("lands a finished task in one call and leaves the records of the separate calls", async () => {
+  it("lands a finished task and a later launch in one call each and leaves the records of the separate calls", async () => {
     const landed = await toolkitRepo(twoTasks);
     const twin = await toolkitRepo(twoTasks);
 
@@ -286,46 +286,28 @@ describe("worktree land", () => {
         landed.git(["rev-parse", "HEAD^{tree}"], landed.integration),
         twin.git(["rev-parse", "HEAD^{tree}"], twin.integration)
       );
+
+      await write(landed, "T1", "second\n");
+
+      const second = await call(landed, ["worktree", "land", "T1"]);
+
+      assert.equal(second.exit, 0, JSON.stringify(second));
+
+      const secondSummary = summaryOf(second.envelope).only;
+
+      assert.equal(secondSummary.launch, 2);
+      assert.deepEqual(secondSummary.steps, {
+        submit: "done",
+        integrate: "done",
+      });
+      assert.equal(rows(landed, "integrate", "done").length, 2);
     } finally {
       landed.cleanup();
       twin.cleanup();
     }
   });
 
-  it("refuses at submit with the submit step and its help heading", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-
-      const noLaunch = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(noLaunch.exit, 4);
-      assert.equal(noLaunch.envelope.ok, false);
-      assert.equal(noLaunch.envelope.reason, "no-open-launch");
-      assert.equal(noLaunch.envelope.step, "submit");
-      assert.equal(noLaunch.envelope.help, "worktree land");
-      assert.ok(noLaunch.envelope.summary.startsWith("submit: no-open-launch"));
-
-      await r.run(["worktree", "create", "T1"]);
-
-      const noChanges = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(noChanges.exit, 4);
-      assert.equal(noChanges.envelope.reason, "no-changes");
-      assert.equal(noChanges.envelope.step, "submit");
-      assert.equal(rows(r, "writer", "finished").length, 0);
-
-      const unknown = await call(r, ["worktree", "land", "T9"]);
-
-      assert.equal(unknown.exit, 1);
-      assert.equal(unknown.envelope.step, undefined);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("stops at a conflict before the check and reruns like a separate integrate retry", async () => {
+  it("stops at a conflict before the check, reruns like a separate integrate retry and stops at an abandoned integration", async () => {
     const landed = await toolkitRepo();
     const twin = await toolkitRepo();
 
@@ -368,6 +350,41 @@ describe("worktree land", () => {
       await landStep(twin, integrate);
       await landStep(twin, integrate);
       assert.deepEqual(shape(landed), shape(twin));
+
+      const aborted = await twin.run([
+        "worktree",
+        "abort",
+        "T1",
+        "--reason",
+        "reject",
+      ]);
+
+      assert.equal(aborted.exit, 0);
+
+      const beforeStop = shape(twin);
+      const stopped = await call(twin, ["worktree", "land", "T1"]);
+
+      assert.equal(stopped.exit, 0);
+      assert.equal(stopped.envelope.ok, false);
+      assert.equal(stopped.envelope.reason, "integration-abandoned");
+      assert.equal(stopped.envelope.step, "integrate");
+      assert.equal(stopped.envelope.help, "worktree create");
+      assert.match(stopped.envelope.summary, /worktree create T1/u);
+      assert.deepEqual(
+        narrow(
+          defined(stopped.value),
+          withFields({ task: text, launch: numeric, candidate: text })
+        ),
+        {
+          task: "T1",
+          launch: 1,
+          candidate: twin.git([
+            "rev-parse",
+            "refs/dispatch/test/abandoned/T1-1",
+          ]),
+        }
+      );
+      assert.deepEqual(shape(twin), beforeStop);
 
       fs.writeFileSync(
         path.join(landed.integration, "src/file.ts"),
@@ -427,36 +444,7 @@ describe("worktree land", () => {
     }
   });
 
-  it("skips the steps whose records already exist", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await submitted(r);
-
-      const afterSubmit = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(afterSubmit.exit, 0, JSON.stringify(afterSubmit));
-      assert.deepEqual(summaryOf(afterSubmit.envelope).only.steps, {
-        submit: "skipped",
-        integrate: "done",
-      });
-
-      const repeat = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(repeat.exit, 0);
-      assert.deepEqual(summaryOf(repeat.envelope).only.steps, {
-        submit: "skipped",
-        integrate: "skipped",
-      });
-      assert.equal(rows(r, "integrate", "done").length, 1);
-      assert.equal(ledgerEvidence(r).length, 2);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("recovers an interrupted pick like a separate integrate retry", async () => {
+  it("recovers an interrupted pick like a separate integrate retry and skips the recorded steps on a repeat", async () => {
     const landed = await toolkitRepo();
     const twin = await toolkitRepo();
 
@@ -499,6 +487,16 @@ describe("worktree land", () => {
         landed.git(["rev-parse", "HEAD^{tree}"], landed.integration),
         twin.git(["rev-parse", "HEAD^{tree}"], twin.integration)
       );
+
+      const repeat = await call(landed, ["worktree", "land", "T1"]);
+
+      assert.equal(repeat.exit, 0, JSON.stringify(repeat));
+      assert.deepEqual(summaryOf(repeat.envelope).only.steps, {
+        submit: "skipped",
+        integrate: "skipped",
+      });
+      assert.equal(rows(landed, "integrate", "done").length, 1);
+      assert.equal(ledgerEvidence(landed).length, 2);
     } finally {
       landed.cleanup();
       twin.cleanup();
@@ -592,78 +590,6 @@ describe("worktree land", () => {
 
       assert.equal(acked.exit, 0, JSON.stringify(acked));
       assert.equal(defined(rows(r, "ruling")[0]).data["rationale"], "reviewed");
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("lands the candidate of a second launch", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await write(r);
-      const first = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(first.exit, 0);
-
-      await write(r, "T1", "second\n");
-
-      const second = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(second.exit, 0, JSON.stringify(second));
-
-      const summary = summaryOf(second.envelope).only;
-
-      assert.equal(summary.launch, 2);
-      assert.deepEqual(summary.steps, { submit: "done", integrate: "done" });
-      assert.equal(rows(r, "integrate", "done").length, 2);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("stops at an abandoned integration and names worktree create", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await write(r);
-      await conflictInIntegration(r);
-      await r.run(["worktree", "land", "T1"]);
-
-      const aborted = await r.run([
-        "worktree",
-        "abort",
-        "T1",
-        "--reason",
-        "reject",
-      ]);
-
-      assert.equal(aborted.exit, 0);
-
-      const before = shape(r);
-      const stopped = await call(r, ["worktree", "land", "T1"]);
-
-      assert.equal(stopped.exit, 0);
-      assert.equal(stopped.envelope.ok, false);
-      assert.equal(stopped.envelope.reason, "integration-abandoned");
-      assert.equal(stopped.envelope.step, "integrate");
-      assert.equal(stopped.envelope.help, "worktree create");
-      assert.match(stopped.envelope.summary, /worktree create T1/u);
-
-      const value = narrow(
-        defined(stopped.value),
-        withFields({ task: text, launch: numeric, candidate: text })
-      );
-
-      assert.equal(value.task, "T1");
-      assert.equal(value.launch, 1);
-      assert.equal(
-        value.candidate,
-        r.git(["rev-parse", "refs/dispatch/test/abandoned/T1-1"])
-      );
-      assert.deepEqual(shape(r), before);
     } finally {
       r.cleanup();
     }
@@ -855,31 +781,6 @@ describe("worktree land across tasks", () => {
     }
   });
 
-  it("refuses --no-check with --reuse before any step", async () => {
-    const r = await toolkitRepo();
-
-    try {
-      await r.level();
-      await write(r);
-
-      const before = shape(r);
-
-      const both = await call(r, [
-        "worktree",
-        "land",
-        "T1",
-        "--no-check",
-        "--reuse",
-      ]);
-
-      assert.equal(both.exit, 1);
-      assert.equal(both.envelope.reason, "invalid-input");
-      assert.deepEqual(shape(r), before);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   it("keeps earlier tasks landed when a later task conflicts and resumes on rerun", async () => {
     const r = await toolkitRepo(twoTasks);
 
@@ -955,16 +856,6 @@ describe("worktree land across tasks", () => {
         fs.writeFileSync(
           path.join(briefs(r), "T1-1.report.md"),
           "## Observed RED failures\nSC1 failed\n"
-        );
-      }),
-      []
-    );
-    assert.deepEqual(
-      await gapsOf((r) => {
-        fs.mkdirSync(path.join(briefs(r), "T1-1.red"), { recursive: true });
-        fs.writeFileSync(
-          path.join(briefs(r), "T1-1.red", "SC1.exit"),
-          JSON.stringify({ status: 1 })
         );
       }),
       []

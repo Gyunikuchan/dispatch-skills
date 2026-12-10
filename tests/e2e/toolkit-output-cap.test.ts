@@ -200,44 +200,18 @@ describe("summary byte cap", () => {
 });
 
 describe("help command", () => {
-  test("prints the raw section from a real process without a session and writes nothing", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "help-"));
-    const entry = path.resolve("skills/dispatch/scripts/dispatch.ts");
+  test("prints the raw section with empty stderr and writes nothing for each host module type", () => {
+    const doc = stripGeneratedMarkers(
+      fs.readFileSync(
+        path.resolve("skills/dispatch/references/toolkit.md"),
+        "utf-8"
+      )
+    ).replaceAll("\r\n", "\n");
 
-    const {
-      NODE_OPTIONS: _dropNodeOptions,
-      NODE_TEST_CONTEXT: _dropTestContext,
-      ...env
-    } = process.env;
+    const afterMarker = defined(doc.split("\n### lint run\n")[1]);
+    const firstSection = defined(afterMarker.split(/\n#{1,3} /u)[0]);
+    const expected = `${`### lint run\n${firstSection}`.trimEnd()}\n`;
 
-    try {
-      const ok = spawnSync(process.execPath, [entry, "help", "lint", "run"], {
-        cwd: dir,
-        env,
-        encoding: "utf-8",
-      });
-
-      const doc = stripGeneratedMarkers(
-        fs.readFileSync(
-          path.resolve("skills/dispatch/references/toolkit.md"),
-          "utf-8"
-        )
-      ).replaceAll("\r\n", "\n");
-
-      const afterMarker = defined(doc.split("\n### lint run\n")[1]);
-      const firstSection = defined(afterMarker.split(/\n#{1,3} /u)[0]);
-      const expected = `${`### lint run\n${firstSection}`.trimEnd()}\n`;
-
-      assert.equal(ok.status, 0, ok.stderr);
-      assert.equal(ok.stdout, expected);
-      assert.doesNotMatch(ok.stdout, /<!-- (?:END )?GENERATED:/u);
-      assert.deepEqual(fs.readdirSync(dir), []);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("runs with empty stderr for each host module type", () => {
     const hosts = [
       { name: "typeless", manifest: { name: "host" } },
       { name: "commonjs", manifest: { name: "host", type: "commonjs" } },
@@ -265,7 +239,7 @@ describe("help command", () => {
 
         const result = spawnSync(
           process.execPath,
-          [entry, "help", "call", "table"],
+          [entry, "help", "lint", "run"],
           {
             cwd: dir,
             env,
@@ -275,7 +249,12 @@ describe("help command", () => {
 
         assert.equal(result.status, 0, `${host.name} stderr: ${result.stderr}`);
         assert.equal(result.stderr, "", host.name);
-        assert.ok(result.stdout.startsWith("### call table"), host.name);
+        assert.equal(result.stdout, expected, host.name);
+        assert.deepEqual(
+          fs.readdirSync(dir).toSorted(),
+          ["dispatch", "package.json"],
+          host.name
+        );
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

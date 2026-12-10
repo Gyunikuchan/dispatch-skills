@@ -300,6 +300,67 @@ test("lint edits record the explicit baseline and derive the next edit", async (
   }
 });
 
+test("lint run takes the edit fields as stdin - or inline --json and refuses an --edit file beside --json", async (t) => {
+  const { f, edits, write } = await fixture(t);
+  const file = path.join(f.root, PLAN_NAME);
+
+  const lint = async (args: string[], stdin?: string) => {
+    f.lines.length = 0;
+    f.deps.readStdin = () => defined(stdin, "stdin");
+
+    const exit = await main(
+      ["lint", "run", file, ...args, "--session", f.session],
+      f.deps
+    );
+
+    return { ...f.output(), exit };
+  };
+
+  const before = artifactHash("plan", PLAN);
+  const viaStdin = write("Stdin change");
+
+  const stdin = await lint(
+    ["--edit", "-"],
+    `\uFEFF${JSON.stringify({ ...FIELDS, rationale: "via stdin", before })}`
+  );
+
+  assert.equal(stdin.exit, 0, stdin.summary);
+
+  const viaInline = write("Inline change");
+
+  const inline = await lint([
+    "--json",
+    JSON.stringify({ ...FIELDS, rationale: "via inline" }),
+  ]);
+
+  assert.equal(inline.exit, 0, inline.summary);
+  assert.deepEqual(
+    edits().map((row) => [
+      row.data["rationale"],
+      row.data["before"],
+      row.data["after"],
+    ]),
+    [
+      ["via stdin", before, viaStdin],
+      ["via inline", viaStdin, viaInline],
+    ]
+  );
+
+  write("Conflicting change");
+  const fieldsFile = f.artifact("edit.json", JSON.stringify(FIELDS));
+
+  const conflict = await lint([
+    "--edit",
+    fieldsFile,
+    "--json",
+    JSON.stringify(FIELDS),
+  ]);
+
+  assert.equal(conflict.exit, 1);
+  assert.equal(conflict.reason, "invalid-input");
+  assert.equal(edits().length, 2);
+});
+
 test("retry and rebound edits preserve seq, baseline and approval", async (t) => {
   // retry returns the stored seq only for matching fields and baseline
   {

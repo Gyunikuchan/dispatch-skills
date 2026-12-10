@@ -338,6 +338,42 @@ test("linked state and records cannot redirect reads or writes", () => {
   }
 });
 
+test("a foreign repository root or a file in place of the quota directory cannot create quota writes", () => {
+  const f = setup();
+
+  try {
+    const quotaRoot = path.join(f.sessionDir, ".state", "quota");
+    const otherRepo = path.join(f.root, "other-repo");
+    fs.mkdirSync(otherRepo);
+
+    assert.throws(
+      () => reprobeQuota({ ...f.options, repositoryRoot: otherRepo }, key),
+      /Quota session ownership mismatch/u
+    );
+    assert.equal(fs.existsSync(quotaRoot), false);
+
+    fs.mkdirSync(path.join(f.sessionDir, ".state"), { recursive: true });
+    fs.writeFileSync(quotaRoot, "unwritable path");
+
+    const state = f.capture();
+    assert.equal(defined(state.snapshot.decisions[0]).skipped, false);
+    assert.equal(state.warnings.length, 1);
+
+    const failure = publishQuotaFailure(
+      f.options,
+      key,
+      "00000000-0000-4000-8000-000000000001",
+      now
+    );
+
+    assert.equal(failure.published, false);
+    assert.ok(failure.warning !== undefined && failure.warning !== null);
+    assert.equal(fs.readFileSync(quotaRoot, "utf-8"), "unwritable path");
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("empty-output breaker persists monotonic records and closes on a later reset", () => {
   const f = setup();
 

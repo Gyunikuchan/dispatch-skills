@@ -1195,6 +1195,427 @@ const worktreeRun = (f: ReviewFixture) => {
   };
 };
 
+test("toolkit code review refuses an empty worktree diff before launching voices", async () => {
+  const f = await fixture();
+
+  try {
+    // The snapshot holds no change against HEAD, so the diff lists no path.
+    const outputs = new Map([
+      ["rev-parse", "head-id"],
+      ["write-tree", "tree-id"],
+      ["commit-tree", "snapshot-id"],
+    ]);
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) =>
+      Promise.resolve({
+        exit: 0,
+        stdout: outputs.get(argv[1] ?? "") ?? "",
+        stderr: "",
+      });
+
+    const recordsBefore = foldLedger(f.session).records.length;
+    const result = await f.call("code", "worktree", "low");
+
+    assert.equal(result.exit, 4, JSON.stringify(result.output));
+    assert.equal(result.output.reason, "nothing-to-review");
+    assert.equal(f.launches.length, 0);
+    assert.equal(foldLedger(f.session).records.length, recordsBefore);
+
+    const reviews = path.join(f.session, ".state/reviews");
+
+    const rounds = fs.existsSync(reviews)
+      ? fs
+          .readdirSync(reviews)
+          .flatMap((review) =>
+            fs
+              .readdirSync(path.join(reviews, review))
+              .filter((name) => /^round-\d+$/u.test(name))
+          )
+      : [];
+
+    assert.deepEqual(rounds, []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: Native-first voice beside a CLI voice on a worktree target
+const PendingRun = withFields({
+  cliWave: optional(text),
+  pending: listOf(withFields({ slot: text, replyPath: text })),
+});
+
+// Writes the source as every pending native reply.
+const fillNative = (value: unknown, source: string) => {
+  for (const slot of narrow(value, PendingRun).pending) {
+    fs.writeFileSync(slot.replyPath, source);
+  }
+};
+
+const hintOf = (output: unknown) =>
+  narrow(output, withFields({ hint: optional(text) })).hint;
+
+// The host platform claude runs natively first; agy is the CLI voice and answers CLEAN.
+const nativeBesideCli = async () => {
+  const f = await fixture();
+
+  worktreeRun(f);
+  f.deps.orchestrator = { platform: "claude", model: null };
+  f.deps.delegate = async (platform, request, mode) => {
+    await Promise.resolve();
+
+    if (platform !== "agy") {
+      throw new Error(`native-first launch must not call ${platform}`);
+    }
+
+    f.launches.push({ platform, request, mode });
+
+    return {
+      outcome: { status: "ok", text: CLEAN, sessionId: null },
+      invocations: [],
+    };
+  };
+
+  const run = async () => await f.call("code", "worktree", "low");
+
+  return { f, run };
+};
+
+test("native-first round runs native beside the cli wave", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    assert.equal(launched.output.reason, "native-pending");
+
+    const first = narrow(launched.value, PendingRun);
+
+    assert.equal(first.cliWave, "pending");
+    assert.deepEqual(
+      first.pending.map((slot) => slot.slot),
+      ["claude[0]"]
+    );
+    assert.equal(f.launches.length, 0);
+
+    const waved = await run();
+
+    assert.equal(waved.output.reason, "native-pending");
+    assert.equal(narrow(waved.value, PendingRun).cliWave, "done");
+    assert.deepEqual(
+      f.launches.map((launch) => launch.platform),
+      ["agy"]
+    );
+    fillNative(waved.value, CLEAN);
+
+    const done = await run();
+
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+    assert.equal(f.launches.length, 1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a native reply that is ready after the cli wave settles and finalizes in the same call", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    assert.equal(launched.output.reason, "native-pending");
+    fillNative(launched.value, CLEAN);
+
+    const waved = await run();
+
+    assert.equal(waved.exit, 0, JSON.stringify(waved.output));
+    assert.equal(waved.output.reason, "complete");
+    assert.equal(
+      hintOf(waved.output),
+      "Review clean — help status show — status show --resume --session <session>"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a partial native reply after the cli wave stays pending and unchanged until it is complete", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    const { replyPath } = defined(
+      narrow(launched.value, PendingRun).pending[0]
+    );
+
+    const partial = '{"status":"FIND';
+
+    fs.writeFileSync(replyPath, partial);
+
+    const waved = await run();
+
+    assert.equal(waved.output.reason, "native-pending");
+    assert.equal(narrow(waved.value, PendingRun).cliWave, "done");
+    assert.equal(fs.readFileSync(replyPath, "utf-8"), partial);
+    assert.deepEqual(
+      fs
+        .readdirSync(path.dirname(replyPath))
+        .filter((name) => name.includes(".invalid-")),
+      []
+    );
+    assert.equal(hintOf(waved.output), undefined);
+    fillNative(waved.value, CLEAN);
+
+    const done = await run();
+
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a completed review round carries findingsCount, stepBackDue and the rulings hint", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    fillNative(
+      launched.value,
+      report("src.ts:L1", "Writes are unbounded", "MUST")
+    );
+
+    const done = await run();
+
+    assert.equal(done.exit, 0, JSON.stringify(done.output));
+
+    const value = narrow(
+      done.value,
+      withFields({
+        findingsCount: numeric,
+        stepBackDue: flag,
+        rulingsFile: text,
+      })
+    );
+
+    assert.equal(value.stepBackDue, false);
+    assert.equal(value.findingsCount, 1);
+    assert.equal(
+      hintOf(done.output),
+      "Adjudicate findings — help ruling — fill every ruling (fix: proposed | alternative: <reason> if accepted), then ledger append <rulingsFile> --session <session>"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a worktree target that changes during native finalization returns target-moved", async () => {
+  const { f, run } = await nativeBesideCli();
+
+  try {
+    const launched = await run();
+
+    assert.equal(launched.output.reason, "native-pending");
+
+    const waved = await run();
+
+    assert.equal(waved.output.reason, "native-pending");
+    fillNative(waved.value, CLEAN);
+
+    const captured = f.deps.run;
+
+    const snapshot = new Map([
+      ["write-tree", "moved-tree-id"],
+      ["commit-tree", "moved-snapshot-id"],
+      ["diff", "src.ts\0other.ts\0"],
+    ]);
+
+    let edited = false;
+
+    // A target edit after the pending replies settle gives Git a new snapshot.
+    f.deps.hook = (point) => {
+      if (point === "review:after-pending") {
+        edited = true;
+      }
+    };
+
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv, ...rest) => {
+      const stdout = edited ? snapshot.get(argv[1] ?? "") : undefined;
+
+      return stdout === undefined
+        ? captured(argv, ...rest)
+        : Promise.resolve({ exit: 0, stdout, stderr: "" });
+    };
+
+    const moved = await run();
+
+    assert.equal(
+      moved.output.reason,
+      "target-moved",
+      JSON.stringify(moved.output)
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a pending MUST rejection keeps its prompt ID across a native retry on a moved worktree target", async () => {
+  const f = await fixture();
+
+  try {
+    fs.writeFileSync(
+      path.join(f.deps.skillRoot, "config.jsonc"),
+      JSON.stringify({
+        reasoning: {
+          codex: {
+            nativeSubagentsOnly: true,
+            targets: [{ low: { model: "native" } }],
+          },
+        },
+        phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },
+      })
+    );
+    f.deps.orchestrator = { platform: "codex", model: "native" };
+    f.deps.liveness = {};
+
+    // Each checkout edit gives Git a new snapshot of the worktree target.
+    let snapshot = "snapshot-1";
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) => {
+      const outputs = new Map([
+        ["diff", "src.ts\0"],
+        ["write-tree", `tree-${snapshot}`],
+        ["commit-tree", snapshot],
+        ["rev-parse", "head-id"],
+      ]);
+
+      return Promise.resolve({
+        exit: 0,
+        stdout: outputs.get(argv[1] ?? "") ?? "",
+        stderr: "",
+      });
+    };
+
+    const Pending = withFields({
+      pending: listOf(withFields({ replyPath: text, promptPath: text })),
+    });
+
+    const run = async () => await f.call("code", "worktree", "low");
+
+    const slot = (value: unknown) =>
+      defined(narrow(value, Pending).pending[0], "pending");
+
+    const requestIn = (value: unknown) =>
+      defined(
+        /Request ID: `(?<request>[^`]+)`/u.exec(
+          fs.readFileSync(slot(value).promptPath, "utf-8")
+        )?.groups?.["request"],
+        "request"
+      );
+
+    const agree = (value: unknown, requestId: string) => {
+      fs.writeFileSync(
+        slot(value).replyPath,
+        JSON.stringify({
+          status: "CLEAN",
+          findings: [],
+          confirmations: [
+            {
+              requestId,
+              decision: "agree",
+              rationale: "The captured writes have a bound",
+            },
+          ],
+        })
+      );
+    };
+
+    const first = await run();
+
+    assert.equal(first.output.reason, "native-pending");
+    fs.writeFileSync(
+      slot(first.value).replyPath,
+      report("src.ts:L1", "Writes are unbounded", "MUST")
+    );
+
+    const finding = await run();
+
+    assert.equal(finding.exit, 0, JSON.stringify(finding.output));
+
+    const { review } = narrow(finding.value, withFields({ review: text }));
+    const directory = path.join(f.session, ".state/reviews", review);
+
+    // The prompt shows the finding ID; the stored request keeps its hash identity.
+    const storedRequestId = () => {
+      const newest = fs
+        .readdirSync(directory)
+        .filter((name) => /^round-\d+$/u.test(name))
+        .toSorted((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
+        .at(-1);
+
+      return defined(
+        readJson(
+          path.join(directory, defined(newest), "round.json"),
+          withFields({ requests: listOf(withFields({ requestId: text })) })
+        ).requests[0],
+        "stored request"
+      ).requestId;
+    };
+
+    await f.add("ruling", {
+      subject: `review:${review}:R1-F001`,
+      ruling: "rejected",
+      rationale: "Captured writes have a bound",
+    });
+
+    const second = await run();
+
+    assert.equal(second.output.reason, "native-pending");
+
+    const oldId = requestIn(second.value);
+    const oldStored = storedRequestId();
+
+    assert.equal(oldId, "R1-F001");
+    agree(second.value, oldId);
+    snapshot = "snapshot-2";
+
+    const moved = await run();
+
+    assert.equal(moved.output.reason, "native-pending");
+    assert.equal(requestIn(moved.value), oldId);
+    assert.notEqual(storedRequestId(), oldStored);
+    assert.equal(
+      fs.existsSync(path.join(directory, "round-2/findings.json")),
+      false
+    );
+    agree(moved.value, oldId);
+
+    const confirmed = await run();
+
+    assert.equal(confirmed.exit, 0, JSON.stringify(confirmed.output));
+    assert.equal(
+      readJson(
+        path.join(directory, "round-2/findings.json"),
+        withFields({
+          confirmations: listOf(
+            withFields({ responder: withFields({ native: flag }) })
+          ),
+        })
+      ).confirmations[0]?.responder.native,
+      true
+    );
+
+    const capped = await run();
+
+    assert.equal(capped.output.reason, "round-cap");
+  } finally {
+    f.cleanup();
+  }
+});
+
 const codeAccepted = async (
   f: ReviewFixture,
   step: number,

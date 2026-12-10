@@ -25,6 +25,7 @@ import { loadAssignment } from "../../../skills/dispatch/scripts/toolkit/verific
 import {
   anything,
   defined,
+  flag,
   listOf,
   narrow,
   nullable,
@@ -1825,6 +1826,308 @@ describe("test-cleanup brief", () => {
         : [];
 
       assert.deepEqual(after, before);
+    } finally {
+      f.cleanup();
+    }
+  });
+});
+
+// SECTION: brief test-cleanup classification
+// `brief test-cleanup` classifies the integration diff: a doc-only or empty diff appends the skip checkpoint, any other diff renders the brief.
+
+const PINNED_PLAN = PLAN.replace(
+  "#### [NEW] src/second.ts\n- Purpose: Private second detail.",
+  "#### [NEW] src/second.ts\n- Purpose: Private second detail.\n#### [NEW] docs/pinned.md\n- Purpose: Pinned doc."
+).replace(
+  "  - Changes: src/second.ts\n",
+  "  - Changes: src/second.ts, docs/pinned.md\n"
+);
+
+const RECORDED_BASE = "a".repeat(40);
+const INTEGRATION_HEAD = "b".repeat(40);
+
+const isClassified = withFields({
+  skipped: flag,
+  head: text,
+  paths: listOf(text),
+  required: listOf(text),
+  briefPath: optional(text),
+  seq: optional(numeric),
+  warnings: optional(listOf(text)),
+});
+
+// Opens an integration whose Git reads report `changed` (read at each call) since the base, one HEAD and tree id, and a clean status.
+const openedWith = async (changed: string[], source = PLAN) => {
+  const f = await fixture(false, source);
+
+  await f.approve();
+  await f.openIntegration();
+  f.deps.run = async (argv) => {
+    await Promise.resolve();
+
+    if (argv.includes("status")) {
+      return { exit: 0, stdout: "", stderr: "" };
+    }
+
+    if (argv.includes("rev-parse")) {
+      return { exit: 0, stdout: `${INTEGRATION_HEAD}\n`, stderr: "" };
+    }
+
+    assert.ok(argv.includes("diff"), JSON.stringify(argv));
+
+    return {
+      exit: 0,
+      stdout: changed.map((file) => `${file}\0`).join(""),
+      stderr: "",
+    };
+  };
+
+  return f;
+};
+
+const classify = async (
+  f: Fixture,
+  values: string[] = [
+    "--base",
+    RECORDED_BASE,
+    "--integration-path",
+    fs.realpathSync(path.join(f.session, ".state/worktrees/integration")),
+  ]
+) => {
+  f.lines.length = 0;
+
+  const exit = await main(
+    [
+      "brief",
+      "test-cleanup",
+      ...values,
+      "--session",
+      f.session,
+      "--host",
+      "codex",
+    ],
+    f.deps
+  );
+
+  const output = f.output();
+
+  return {
+    exit,
+    output,
+    value:
+      exit === 0 && (output.path ?? "").length > 0
+        ? readJson(defined(output.path), isClassified)
+        : null,
+  };
+};
+
+const skipNotes = (f: Fixture) =>
+  foldLedger(f.session).records.filter((row) =>
+    row.key.startsWith("test-cleanup:skip:")
+  );
+
+const cleanupBriefs = (f: Fixture) => {
+  const directory = path.join(f.session, ".state/briefs");
+
+  return fs.existsSync(directory) ? fs.readdirSync(directory).toSorted() : [];
+};
+
+describe("brief test-cleanup classification", () => {
+  test("brief test-cleanup skips a doc-only diff with the proving checkpoint and renders no brief", async () => {
+    const f = await openedWith(["README.txt", "docs/notes.md"]);
+
+    try {
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f);
+
+      assert.equal(done.exit, 0, JSON.stringify(done));
+
+      const value = defined(done.value);
+
+      assert.equal(value.skipped, true);
+      assert.equal(value.head, INTEGRATION_HEAD);
+      assert.deepEqual(value.paths, ["README.txt", "docs/notes.md"]);
+      assert.deepEqual(value.required, []);
+      assert.equal(value.briefPath, undefined);
+      assert.deepEqual(cleanupBriefs(f), briefs);
+
+      const [note, ...rest] = skipNotes(f);
+
+      assert.equal(rest.length, 0);
+      assert.equal(defined(note).by, "tool");
+      assert.match(
+        defined(note).key,
+        new RegExp(`^test-cleanup:skip:\\d+:${INTEGRATION_HEAD}$`, "u")
+      );
+      assert.equal(defined(note).seq, value.seq);
+
+      // The skip route is the one `ledger append - --cleanup skip` takes, so its replay dedupes onto the same record.
+      f.lines.length = 0;
+
+      const replay = await main(
+        ["ledger", "append", "-", "--cleanup", "skip", "--session", f.session],
+        { ...f.deps, readStdin: () => JSON.stringify({ head: value.head }) }
+      );
+
+      assert.equal(replay, 0, JSON.stringify(f.lines));
+      assert.equal(skipNotes(f).length, 1);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup skips a doc-only diff without reading a broken config, and a code diff refuses it before any brief", async () => {
+    const changed = ["docs/notes.md"];
+    const f = await openedWith(changed);
+    const { skillRoot } = f.deps;
+
+    try {
+      f.deps.skillRoot = workerSkill(f, "broken-cleanup-skill", "{");
+
+      const briefs = cleanupBriefs(f);
+      const skipped = await classify(f);
+
+      assert.equal(skipped.exit, 0, JSON.stringify(skipped));
+      assert.equal(defined(skipped.value).skipped, true);
+
+      changed.push("src/code.ts");
+
+      const refused = await classify(f);
+
+      assert.equal(refused.exit, 2, JSON.stringify(refused));
+      assert.equal(refused.output.reason, "config-invalid");
+      assert.deepEqual(cleanupBriefs(f), briefs);
+    } finally {
+      f.deps.skillRoot = skillRoot;
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup skips an empty diff", async () => {
+    const f = await openedWith([]);
+
+    try {
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f);
+
+      assert.equal(done.exit, 0, JSON.stringify(done));
+
+      const value = defined(done.value);
+
+      assert.equal(value.skipped, true);
+      assert.deepEqual(value.paths, []);
+      assert.equal(skipNotes(f).length, 1);
+      assert.deepEqual(cleanupBriefs(f), briefs);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup treats a doc that a check criterion pins as contract", async () => {
+    const f = await openedWith(["docs/pinned.md"], PINNED_PLAN);
+
+    try {
+      const done = await classify(f);
+      const value = defined(done.value);
+
+      assert.equal(done.exit, 0, JSON.stringify(done));
+      assert.equal(value.skipped, false);
+      assert.deepEqual(value.required, ["docs/pinned.md"]);
+      assert.equal(skipNotes(f).length, 0);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup refuses without an open integration and writes nothing", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f);
+
+      assert.equal(done.exit, 4);
+      assert.equal(done.output.reason, "nothing-to-review");
+      assert.deepEqual(cleanupBriefs(f), briefs);
+      assert.equal(skipNotes(f).length, 0);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup renders the recorded base and warns when the given base differs, on a code diff and on a doc-only skip", async () => {
+    const other = "c".repeat(40);
+
+    for (const [changed, skipped] of [
+      [["src/file.ts"], false],
+      [["docs/notes.md"], true],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const f = await openedWith([...changed]);
+      const { skillRoot } = f.deps;
+
+      try {
+        // A configured skill keeps the missing-config warning out of the warning list.
+        f.deps.skillRoot = workerSkill(
+          f,
+          "configured-cleanup-skill",
+          VALID_WORKER_CONFIG
+        );
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const done = await classify(f, [
+          "--base",
+          other,
+          "--integration-path",
+          fs.realpathSync(path.join(f.session, ".state/worktrees/integration")),
+        ]);
+
+        assert.equal(done.exit, 0, JSON.stringify(done));
+
+        const value = defined(done.value);
+
+        assert.equal(value.skipped, skipped);
+        assert.equal(skipNotes(f).length, skipped ? 1 : 0);
+
+        if (!skipped) {
+          const brief = fs.readFileSync(defined(value.briefPath), "utf-8");
+
+          assert.ok(brief.includes(`base \`${RECORDED_BASE}\``));
+          assert.ok(!brief.includes(other));
+        }
+
+        const [warning, ...rest] = value.warnings ?? [];
+
+        assert.equal(rest.length, 0, JSON.stringify(value.warnings));
+        assert.match(
+          defined(warning),
+          new RegExp(`base.*${RECORDED_BASE}`, "u")
+        );
+      } finally {
+        f.deps.skillRoot = skillRoot;
+        f.cleanup();
+      }
+    }
+  });
+
+  test("brief test-cleanup refuses when the recorded checkout no longer exists", async () => {
+    const f = await openedWith(["src/file.ts"]);
+
+    try {
+      fs.rmSync(path.join(f.session, ".state/worktrees/integration"), {
+        recursive: true,
+        force: true,
+      });
+
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f, []);
+
+      assert.equal(done.exit, 4);
+      assert.equal(done.output.reason, "nothing-to-review");
+      assert.deepEqual(cleanupBriefs(f), briefs);
+      assert.equal(skipNotes(f).length, 0);
     } finally {
       f.cleanup();
     }

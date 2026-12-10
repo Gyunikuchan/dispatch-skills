@@ -183,6 +183,81 @@ test("review rounds gate skip native pending and all failed slots", async () => 
   }
 });
 
+// Any Git call rejects in this fixture, so a check that ran would report
+// repositoryCheck unavailable.
+const unchecked = async (
+  f: Awaited<ReturnType<typeof fixture>>,
+  value: unknown
+) => {
+  const result = narrow(value, withFields({ review: text }));
+
+  assert.ok(!("repositoryChanges" in result), JSON.stringify(result));
+  assert.ok(!("repositoryCheck" in result), JSON.stringify(result));
+  f.lines.length = 0;
+  assert.equal(
+    await main(["status", "show", "--session", f.session], f.deps),
+    0
+  );
+
+  const status = readJson(defined(f.output().path), withFields({}));
+
+  assert.ok(!("openRepositoryChanges" in status), "no open report");
+};
+
+test("cli-only rounds run no repository check and carry no baseline", async () => {
+  {
+    const f = await fixture();
+
+    try {
+      const done = await f.call();
+
+      assert.equal(done.exit, 0, JSON.stringify(done.output));
+      await unchecked(f, done.value);
+    } finally {
+      f.cleanup();
+    }
+  }
+
+  // A target edit during fan-out supersedes the round to gen-2; with no
+  // native voice no baseline exists to carry.
+  {
+    const f = await fixture();
+
+    try {
+      let edit = true;
+      const { delegate } = f.deps;
+      f.deps.delegate = async (...args) => {
+        const value = await delegate(...args);
+
+        if (edit) {
+          edit = false;
+          fs.appendFileSync(f.plan, "\n## Added\nMoved.\n");
+        }
+
+        return value;
+      };
+
+      const moved = await f.call();
+
+      assert.equal(moved.output.reason, "target-moved");
+
+      const done = await f.call();
+
+      assert.equal(done.exit, 0, JSON.stringify(done.output));
+      assert.equal(
+        fs.existsSync(
+          path.join(f.directory, "round-1/gen-2/checkout-baseline.json")
+        ),
+        false,
+        "a cli-only supersede carries no baseline"
+      );
+      await unchecked(f, done.value);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
 test("review rounds reuse slots supersede generations and reject moving targets", async () => {
   const f = await fixture();
 

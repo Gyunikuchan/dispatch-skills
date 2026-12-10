@@ -6,7 +6,10 @@ import { test } from "node:test";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { deliveryReadiness } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
+import {
+  deliveryGates,
+  deliveryReadiness,
+} from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
 import {
   appendRecords,
@@ -1068,7 +1071,78 @@ test("an I/O-unreadable round file throws before an unfinalized round is skipped
 
 // SECTION: coverage
 
-test("an open failed slot or an incomplete round blocks coverage-required", async () => {
+const [SLOT_A, SLOT_B, SLOT_C, SLOT_D] = [
+  "codex[0]",
+  "opencode[1]",
+  "claude[2]",
+  "agy[3]",
+];
+
+// Saves a round of several slots as review run leaves it; failed slots carry whole-target failure entries.
+const slotsRound = (
+  s: Gates,
+  n: number,
+  slots: {
+    roster: string[];
+    done?: string[];
+    failed?: string[];
+    coverage?: "open";
+  }
+) => {
+  s.round({ n, head: REVIEWED });
+
+  const dir = s.roundDir(n);
+  const failed = slots.failed ?? [];
+
+  fs.rmSync(path.join(dir, "gen-1"), { recursive: true });
+  s.put(path.join(dir, "round.json"), {
+    ...readJson(path.join(dir, "round.json")),
+    roster: slots.roster.map((slot) => ({
+      slot,
+      platform: "codex",
+      model: null,
+      index: 0,
+      reserve: false,
+      native: false,
+    })),
+    ...(slots.coverage && { coverage: slots.coverage }),
+  });
+  s.put(path.join(dir, "findings.json"), {
+    ...readJson(path.join(dir, "findings.json")),
+    failed,
+  });
+
+  for (const slot of slots.done ?? []) {
+    s.put(path.join(dir, "gen-1/slots", `${slot}.json`), {
+      slot,
+      state: "done",
+      text: CLEAN_TEXT,
+    });
+  }
+
+  for (const slot of failed) {
+    s.put(path.join(dir, "gen-1/slots", `${slot}.json`), {
+      slot,
+      state: "failed",
+      cls: "timeout",
+      reason: "slow",
+    });
+  }
+
+  if (failed.length) {
+    s.put(
+      path.join(dir, "gen-1/attempts.json"),
+      failed.map((slot) => ({
+        slot,
+        seq: s.fold().lastSeq,
+        wholeTarget: true,
+        outcome: "timeout",
+      }))
+    );
+  }
+};
+
+test("an open failed slot, a user decision, unreadable coverage state or an incomplete round blocks coverage-required, and a majority after the rerun passes", async () => {
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     s.round({ n: 2, head: REVIEWED, outcome: "failed" });
@@ -1081,6 +1155,57 @@ test("an open failed slot or an incomplete round blocks coverage-required", asyn
       route: "review",
     });
     assert.match(block?.message ?? "", /open slots reviewer/u);
+  });
+
+  await withGates(async (s) => {
+    // The rerun failed again with half of the targets completed: only the user can proceed.
+    slotsRound(s, 1, {
+      roster: [SLOT_A, SLOT_B, SLOT_C, SLOT_D],
+      done: [SLOT_C, SLOT_D],
+      failed: [SLOT_A, SLOT_B],
+    });
+    slotsRound(s, 2, {
+      roster: [SLOT_A, SLOT_B],
+      failed: [SLOT_A, SLOT_B],
+      coverage: "open",
+    });
+    await s.verify();
+
+    const block = await s.readiness();
+
+    assert.equal(block?.reason, "coverage-required");
+    assert.match(
+      block?.message ?? "",
+      /codex\[0\].*opencode\[1\].*accept reduced coverage.*one more coverage round/u
+    );
+
+    // A failed slot file without a failure entry cannot be trusted.
+    fs.rmSync(path.join(s.roundDir(2), "gen-1/attempts.json"));
+
+    const unreadable = await s.readiness();
+
+    assert.equal(unreadable?.reason, "coverage-required");
+    assert.match(
+      unreadable?.message ?? "",
+      /Cannot establish coverage.*round-2/u
+    );
+  });
+
+  await withGates(async (s) => {
+    // More than half of the targets completed after the rerun failed again.
+    slotsRound(s, 1, {
+      roster: [SLOT_A, SLOT_B, SLOT_C],
+      done: [SLOT_B, SLOT_C],
+      failed: [SLOT_A],
+    });
+    slotsRound(s, 2, {
+      roster: [SLOT_A],
+      failed: [SLOT_A],
+      coverage: "open",
+    });
+    await s.verify();
+
+    assert.equal(await s.readiness(), null);
   });
 
   await withGates(async (s) => {
@@ -1118,6 +1243,10 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
       reason: "sync-review-required",
       route: "sync-review-pending",
     });
+    assert.ok((owed?.message ?? "").startsWith(`Sync merge ${MERGE} `));
+    assert.ok(
+      (owed?.message ?? "").endsWith("; owed for resolved src/file.ts")
+    );
     assert.deepEqual(owed?.skeleton, {
       kind: "note",
       by: "orchestrator",
@@ -1125,9 +1254,87 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
       data: { text: "" },
     });
 
+    // The skeleton appended unfilled is no review.
+    await assert.rejects(
+      s.append("note", `sync-review:${MERGE}:1`, { text: "" }, "orchestrator"),
+      { reason: "invalid-record" }
+    );
+    const unfilled = await s.readiness();
+
+    assert.equal(unfilled?.reason, "sync-review-required");
+
     await s.append(
       "note",
       `sync-review:${MERGE}:1`,
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+
+    assert.equal(await s.readiness(), null);
+  });
+});
+
+test("a repair after a clean sync owes the review, and a later repair owes it again under the next key", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    await s.sync();
+    await s.evidence();
+
+    assert.equal(await s.readiness(), null);
+
+    const repair = async (commit: string) => {
+      await s.fix(commit);
+      s.script.head = commit;
+      s.script.chain.push(commit);
+      await s.append(
+        "ruling",
+        `late-fix-ruling-${commit}`,
+        {
+          subject: `late-fix:${commit}`,
+          ruling: "unaffected",
+          rationale: "The repair touches no proven behaviour",
+        },
+        "orchestrator"
+      );
+      await s.evidence();
+
+      return await s.readiness();
+    };
+
+    const first = await repair(FIX);
+
+    assert.deepEqual(asBlock(first), {
+      reason: "sync-review-required",
+      route: "sync-review-pending",
+    });
+    assert.ok((first?.message ?? "").endsWith(`; owed for repair ${FIX}`));
+    assert.equal(first?.skeleton?.["key"], `sync-review:${MERGE}:1`);
+
+    await s.append(
+      "note",
+      `sync-review:${MERGE}:1`,
+      { text: "raised 0; confirmed 0; rejected none; mode inline" },
+      "orchestrator"
+    );
+
+    assert.equal(await s.readiness(), null);
+
+    const second = await repair(LATER_FIX);
+
+    assert.deepEqual(asBlock(second), {
+      reason: "sync-review-required",
+      route: "sync-review-pending",
+    });
+    assert.ok(
+      (second?.message ?? "").endsWith(
+        `; owed for repair ${FIX}, repair ${LATER_FIX}`
+      )
+    );
+    assert.equal(second?.skeleton?.["key"], `sync-review:${MERGE}:2`);
+
+    await s.append(
+      "note",
+      `sync-review:${MERGE}:2`,
       { text: "raised 0; confirmed 0; rejected none; mode inline" },
       "orchestrator"
     );
@@ -1226,4 +1433,308 @@ test("an unaddressed late fix on a required path blocks until a ruling addresses
 
     assert.equal(await s.readiness(), null);
   });
+});
+
+// SECTION: verification proof
+
+const VERIFICATION_BLOCK = {
+  reason: "verification-required",
+  route: "review-settled",
+};
+
+// Appends a verification record of the current head; a record without open issues names a claims file whose row implies its outcome.
+const proof = async (
+  s: Gates,
+  cycle: number,
+  outcome: "proved" | "partial" | "no-op",
+  open: string[] = [],
+  extra: JsonObject = {}
+) => {
+  const key = `proof-${s.fold().lastSeq}`;
+
+  const data: JsonObject = {
+    phase: "verification",
+    cycle,
+    outcome,
+    head: s.script.head,
+    reason: "test",
+    open,
+    ...extra,
+  };
+
+  if (outcome === "no-op") {
+    return await s.append("integrate", key, data, "orchestrator");
+  }
+
+  const claims = `verification/claims-${key}.json`;
+
+  s.put(path.join(s.f.session, "verification/report.txt"), "# Report");
+  s.put(path.join(s.f.session, claims), {
+    rows: [
+      outcome === "proved"
+        ? {
+            id: `C${cycle}`,
+            req: "REQ-1",
+            claim: "behaviour works",
+            grade: "observed",
+            action: "ran it",
+            observed: "it worked",
+            evidence: ["verification/report.txt"],
+          }
+        : {
+            id: `C${cycle}`,
+            req: "REQ-1",
+            claim: "behaviour works",
+            grade: "not proved",
+            reason: "no browser",
+          },
+    ],
+  });
+
+  const reported = { ...data, report: "verification/report.txt" };
+
+  return await s.append(
+    "integrate",
+    key,
+    open.length === 0 ? { ...reported, claims: [claims] } : reported,
+    "orchestrator"
+  );
+};
+
+const rule = async (s: Gates, subject: string, ruling = "accepted") =>
+  await s.append(
+    "ruling",
+    `ruling-${s.fold().lastSeq}`,
+    { subject, ruling, rationale: "valid" },
+    "orchestrator"
+  );
+
+test("the verification gate follows the latest integration record and later rulings", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await proof(s, 1, "proved");
+
+    assert.equal(await s.readiness(), null);
+
+    await proof(s, 2, "partial", ["2:V1"]);
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await proof(s, 2, "partial");
+    await rule(s, "verification:2:V1");
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await proof(s, 3, "partial", ["3:V1"]);
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await proof(s, 3, "partial");
+
+    assert.equal(await s.readiness(), null);
+  });
+
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await proof(s, 1, "proved");
+    await proof(s, 2, "partial", [], { target: "other" });
+    await proof(s, 3, "partial", ["3:V1"], { target: "other" });
+    // Cycle 3 holds only an other-target record, so its ruling leaves integration proof alone.
+    await rule(s, "verification:3:V1");
+
+    assert.equal(await s.readiness(), null);
+
+    // A no-op record verified nothing, so the earlier proof stands.
+    await proof(s, 4, "no-op");
+
+    assert.equal(await s.readiness(), null);
+  });
+});
+
+test("a no-op record or a cross-target ruling does not restore withdrawn proof", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await proof(s, 1, "proved");
+    await proof(s, 2, "partial", ["2:V1"]);
+    await proof(s, 3, "no-op");
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    // A ruling that invalidated proof stays withdrawn when a no-op record follows.
+    await proof(s, 4, "proved");
+    await rule(s, "verification:4:V1");
+    await proof(s, 5, "no-op");
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    // A ruling about a cycle without a record yet invalidates proof.
+    await proof(s, 6, "proved");
+    await rule(s, "verification:7:V1");
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    // A ruling about a cycle with records of both targets invalidates proof.
+    await proof(s, 8, "proved");
+    await proof(s, 8, "partial", [], { target: "other" });
+    await rule(s, "verification:8:V1");
+
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await proof(s, 9, "proved");
+
+    assert.equal(await s.readiness(), null);
+  });
+});
+
+test("a covering verification record clears a late fix, and a later verification record closes an open re-check", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await proof(s, 1, "proved");
+    await s.fix(FIX);
+    s.script.head = FIX;
+    s.script.chain = [FIX];
+
+    const late = await s.readiness();
+
+    assert.equal(late?.evidence, FIX);
+
+    await proof(s, 2, "proved", [], { covers: [FIX] });
+
+    assert.equal(await s.readiness(), null);
+
+    await s.recheck();
+
+    assert.deepEqual(asBlock(await s.readiness()), {
+      reason: "verification-required",
+      route: "verification-pending",
+    });
+
+    await proof(s, 3, "proved");
+
+    assert.equal(await s.readiness(), null);
+  });
+});
+
+// A review criterion owns the guide, so a late fix of that doc alone needs no re-check.
+const DOC_PLAN = PLAN.replace(
+  "| T1 | File | Works | none | SC1, SC2 |",
+  "| T1 | File | Works | none | SC1, SC2 |\n| T2 | Guide | Documented | none | SC3 |"
+)
+  .replace(
+    "## Success Criteria",
+    "### T2 \u2014 Guide\n#### [NEW] docs/guide.md\n- Purpose: documents the behavior.\n## Success Criteria"
+  )
+  .replace(
+    "## Verification Plan",
+    [
+      "- [SC3] Guide documents it",
+      "  - Changes: docs/guide.md",
+      "  - Evidence: review",
+      "  - Review: artifact: docs/guide.md; scenario: read it; pass: it is accurate",
+      "## Verification Plan",
+    ].join("\n")
+  );
+
+test("a late fix that changes only a declared doc passes, while an undeclared doc blocks until a ruling addresses it", async () => {
+  await withGates(async (s) => {
+    s.round({ n: 1, head: REVIEWED });
+    await proof(s, 1, "proved");
+    s.script.changed[FIX] = ["docs/guide.md"];
+    s.script.changed[LATER_FIX] = ["docs/stray.md"];
+    await s.fix(FIX);
+    s.script.head = FIX;
+    s.script.chain = [FIX];
+
+    assert.equal(await s.readiness(), null);
+
+    await s.fix(LATER_FIX);
+    s.script.head = LATER_FIX;
+    s.script.chain = [FIX, LATER_FIX];
+
+    const block = await s.readiness();
+
+    assert.deepEqual(asBlock(block), VERIFICATION_BLOCK);
+    assert.equal(block?.evidence, LATER_FIX);
+    assert.match(
+      block?.message ?? "",
+      new RegExp(`${LATER_FIX} \\(docs/stray.md\\)`, "u")
+    );
+    assert.doesNotMatch(block?.message ?? "", /docs\/guide\.md/u);
+
+    await rule(s, `late-fix:${LATER_FIX}`, "unaffected");
+
+    assert.equal(await s.readiness(), null);
+  }, DOC_PLAN);
+});
+
+// SECTION: focus
+
+const riskPlan = (risk: string) =>
+  PLAN.replace(
+    "# Work\n",
+    [
+      "# Work",
+      "",
+      `> **Parent:** \`s.spec.md\` \u00B7 sha256:${"a".repeat(64)}`,
+      "> **Decide:** none",
+      `> **Risk:** ${risk} \u2014 gate fixture`,
+      "> **Scope:** src/file.ts",
+      "",
+    ].join("\n")
+  );
+
+const openedSeq = (s: Gates) =>
+  s.fold().records.find((record) => record.data.phase === "opened")?.seq;
+
+// The deliver gates: the readiness predicate, then the focus rule.
+const gates = async (s: Gates) => {
+  await deliveryGates(
+    {
+      session: s.f.session,
+      manifest: readManifest(s.f.session),
+      deps: s.f.deps,
+      args: [],
+      values: {},
+    },
+    {
+      fold: s.fold(),
+      append: async () =>
+        await Promise.reject(new Error("the gates append nothing")),
+    },
+    path.join(s.f.session, ".state/worktrees/integration"),
+    present(openedSeq(s), "the opened record")
+  );
+};
+
+const focus = async (s: Gates, key: string, count: number) =>
+  await s.append(
+    "focus",
+    key,
+    {
+      bullets: Array.from({ length: count }, (_, index) => ({
+        text: `Review point ${index + 1}`,
+        evidence: "src/file.ts",
+      })),
+    },
+    "orchestrator"
+  );
+
+test("delivery gates refuse focus-required for a med-risk plan until three focus bullets exist, and a low-risk plan needs none", async () => {
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+
+    await assert.rejects(gates(s), { reason: "focus-required" });
+
+    await focus(s, "focus-short", 2);
+
+    await assert.rejects(gates(s), { reason: "focus-required" });
+
+    await focus(s, "focus-enough", 3);
+    await gates(s);
+  }, riskPlan("med"));
+
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    await gates(s);
+  }, riskPlan("low"));
 });

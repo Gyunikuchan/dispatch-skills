@@ -20,7 +20,6 @@ import {
   flag,
   listOf,
   narrow,
-  nullable,
   numeric,
   optional,
   text,
@@ -30,17 +29,12 @@ import {
   captureIntegrationReview,
   DELIVER,
   planSource,
-  setupTestSkill,
   toolkitRepo,
 } from "./helpers/toolkit-repo.ts";
 
 type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
 const createdGuard = withFields({ path: text, launch: optional(numeric) });
-
-const reviewGuard = withFields({
-  pending: listOf(withFields({ promptPath: text, replyPath: text })),
-});
 
 const deliverGuard = withFields({
   committed: flag,
@@ -83,11 +77,8 @@ const base = {
 
 const binary = Buffer.from([0, 255, 254, 10, 32, 32, 13, 10, 32, 32]);
 
-const prepared = async (
-  files: Record<string, string> = base,
-  source = planSource
-) => {
-  const r = await toolkitRepo(source, files);
+const prepared = async () => {
+  const r = await toolkitRepo(planSource, base);
 
   await r.level();
 
@@ -102,59 +93,6 @@ const prepared = async (
   assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
   return { r, writer };
-};
-
-/** Points the repo at a test skill with diagnostics on or off. */
-const useSkill = (r: Repo, diagnostics: boolean) => {
-  r.deps.skillRoot = setupTestSkill(r.deps, r.session, "retro-skill", {
-    diagnostics,
-    reasoning: { codex: { targets: [{ low: { model: "fake" } }] } },
-  });
-};
-
-const assertNoDiagnosticsRules = (result: Awaited<ReturnType<Repo["run"]>>) => {
-  assert.equal(result.exit, 0, JSON.stringify(result.output));
-  assert.ok(
-    !("diagnosticsRules" in narrow(result.value, withFields({}))),
-    JSON.stringify(result.value)
-  );
-  assert.doesNotMatch(result.output.summary, /diagnosticsRules/u);
-};
-
-/** A fresh delivery, its recorded-landing retry and a no-op delivery return no diagnostics rules; the host and child-orchestrator briefs carry them. */
-const checkDeliverCarriesNoRules = async (diagnostics: boolean) => {
-  const { r: fresh } = await prepared();
-
-  try {
-    useSkill(fresh, diagnostics);
-    await change(fresh);
-    assertNoDiagnosticsRules(await fresh.run(DELIVER));
-    assertNoDiagnosticsRules(await fresh.run(DELIVER));
-  } finally {
-    fresh.cleanup();
-  }
-
-  // A same-tree integration records a no-op delivery.
-  const noop = await toolkitRepo();
-
-  try {
-    useSkill(noop, diagnostics);
-    await noop.level();
-    const checked = await noop.run(["check", "run"]);
-
-    assert.equal(checked.exit, 0);
-    noop.git(
-      ["commit", "--allow-empty", "-m", "internal empty"],
-      noop.integration
-    );
-
-    const delivered = await noop.run(DELIVER);
-
-    assert.equal(narrow(delivered.value, deliverGuard).noop, true);
-    assertNoDiagnosticsRules(delivered);
-  } finally {
-    noop.cleanup();
-  }
 };
 
 // Integration fix touching add, edit, delete, mode, binary bytes and both directory/file swaps.
@@ -558,184 +496,6 @@ const sharedUncommittedSafety = async () => {
 };
 
 describe("toolkit delivery and cleanup", () => {
-  it("pending MUST rejection blocks caller writes and delivered records until native agreement", async () => {
-    const { r } = await prepared();
-
-    try {
-      r.deps.skillRoot = setupTestSkill(
-        r.deps,
-        r.session,
-        "confirmation-skill",
-        {
-          reasoning: {
-            codex: {
-              nativeSubagentsOnly: true,
-              targets: [{ low: { model: "native" } }],
-            },
-          },
-          phases: {
-            "code-review": { targets: { low: 1 }, rounds: { low: 1 } },
-          },
-        }
-      );
-      r.deps.orchestrator = { platform: "codex", model: "native" };
-      r.deps.liveness = {};
-
-      const review = async () =>
-        await r.run([
-          "review",
-          "run",
-          "integration",
-          "--kind",
-          "code",
-          "--level",
-          "low",
-          "--host",
-          "codex",
-        ]);
-
-      const first = await review();
-
-      assert.equal(first.output.reason, "native-pending");
-
-      const firstPending = defined(
-        narrow(first.value, reviewGuard).pending[0],
-        "pending"
-      );
-
-      fs.writeFileSync(
-        firstPending.replyPath,
-        JSON.stringify({
-          status: "FINDINGS",
-          findings: [
-            {
-              impact: "blocks",
-              trigger: "realistic",
-              tag: "correctness",
-              locus: "src/file.ts:L1",
-              defect: "Unbounded writes",
-              proposedFix: "Bound writes",
-            },
-          ],
-        })
-      );
-
-      const secondReview = await review();
-
-      assert.equal(secondReview.exit, 0);
-
-      await appendRecords(
-        r.session,
-        {
-          kind: "ruling",
-          by: "orchestrator",
-          key: "reject-delivery",
-          data: {
-            subject: "review:code-integration:R1-F001",
-            ruling: "rejected",
-            rationale: "Captured writes have a bound",
-          },
-        },
-        r.deps
-      );
-
-      const before = caller(r);
-
-      const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
-
-      const blocked = await r.run(DELIVER);
-
-      assert.equal(blocked.output.reason, "review-confirmation-required");
-      assert.deepEqual(caller(r), before);
-      assert.deepEqual(
-        fs.readFileSync(path.join(r.root, "src/file.ts")),
-        bytes
-      );
-      assert.equal(rows(r, "delivered").length, 0);
-      assert.equal(rows(r, "deliver-started").length, 0);
-
-      const id = "rejection:code-integration:R1-F001";
-
-      await appendRecords(
-        r.session,
-        {
-          kind: "escalation",
-          by: "tool",
-          key: "delivery-dispute",
-          data: { id, state: "open", summary: "Reviewer disputes rejection" },
-        },
-        r.deps
-      );
-
-      const reblocked = await r.run(DELIVER);
-
-      assert.equal(reblocked.output.reason, "review-confirmation-required");
-      assert.deepEqual(caller(r), before);
-
-      await appendRecords(
-        r.session,
-        {
-          kind: "escalation",
-          by: "orchestrator",
-          key: "delivery-resolution",
-          data: {
-            id,
-            state: "resolved",
-            summary:
-              "User decided the bounded writes evidence must be rechecked",
-          },
-        },
-        r.deps
-      );
-
-      const confirm = await review();
-
-      assert.equal(confirm.output.reason, "native-pending");
-
-      const confirmPending = defined(
-        narrow(confirm.value, reviewGuard).pending[0],
-        "pending"
-      );
-
-      const prompt = fs.readFileSync(confirmPending.promptPath, "utf-8");
-
-      const requestMatch = defined(
-        /Request ID: `(?<request>[^`]+)`/u.exec(prompt),
-        "request"
-      );
-
-      const requestId = defined(requestMatch.groups?.["request"], "requestId");
-
-      fs.writeFileSync(
-        confirmPending.replyPath,
-        JSON.stringify({
-          status: "CLEAN",
-          findings: [],
-          confirmations: [
-            {
-              requestId,
-              decision: "agree",
-              rationale: "The captured implementation bounds each write",
-            },
-          ],
-        })
-      );
-
-      const finalReview = await review();
-
-      assert.equal(finalReview.exit, 0);
-
-      const delivered = await r.run(DELIVER);
-
-      assert.equal(delivered.exit, 0);
-      assert.equal(rows(r, "delivered").length, 1);
-      assert.equal(rows(r, "committed").length, 1);
-      assert.equal(r.git(["rev-parse", "HEAD^"]), before.head);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   it("delivery lands the verified tree as one caller commit and retains the source ref", async () => {
     const { r, writer } = await prepared();
 
@@ -744,7 +504,9 @@ describe("toolkit delivery and cleanup", () => {
 
       const source = await change(r);
 
-      fs.writeFileSync(path.join(r.root, "keep.txt"), "dirty keep");
+      const dirty = Buffer.from([1, 2, 0, 255, 13, 10]);
+
+      fs.writeFileSync(path.join(r.root, "keep.txt"), dirty);
       fs.writeFileSync(path.join(r.root, "scratch"), "scratch");
       fs.writeFileSync(path.join(r.root, "ignored"), "ignored");
 
@@ -770,7 +532,7 @@ describe("toolkit delivery and cleanup", () => {
         r.git(["rev-parse", `${source}^{tree}`])
       );
       assert.equal(caller(r).branch, before.branch);
-      assert.deepEqual(caller(r).keep, before.keep);
+      assert.deepEqual(fs.readFileSync(path.join(r.root, "keep.txt")), dirty);
       assert.equal(r.git(["rev-parse", ref]), source);
       assertMatchesSource(r, from, source);
       assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
@@ -958,14 +720,6 @@ describe("toolkit delivery and cleanup", () => {
     }
   });
 
-  it("worktree deliver carries no diagnostics rules with diagnostics enabled", async () => {
-    await checkDeliverCarriesNoRules(true);
-  });
-
-  it("worktree deliver carries no diagnostics rules with diagnostics disabled", async () => {
-    await checkDeliverCarriesNoRules(false);
-  });
-
   it("delivery refuses overlapping caller state and keeps the caller unchanged", async () => {
     await Promise.all([
       sharedUncommittedSafety(),
@@ -980,32 +734,6 @@ describe("toolkit delivery and cleanup", () => {
         }
       }),
     ]);
-  });
-
-  it("delivery commits only its paths and preserves unrelated dirty and untracked files byte for byte", async () => {
-    const { r } = await prepared();
-
-    try {
-      await change(r);
-
-      const dirty = Buffer.from([1, 2, 0, 255, 13, 10]);
-
-      fs.writeFileSync(path.join(r.root, "keep.txt"), dirty);
-      fs.writeFileSync(path.join(r.root, "extra-untracked"), "u");
-
-      const result = await r.run(DELIVER);
-
-      assert.equal(result.exit, 0, JSON.stringify(result));
-      assert.deepEqual(fs.readFileSync(path.join(r.root, "keep.txt")), dirty);
-      assert.equal(
-        fs.readFileSync(path.join(r.root, "extra-untracked"), "utf-8"),
-        "u"
-      );
-      assert.equal(r.git(["diff", "--cached", "--name-only"]), "");
-      assert.equal(r.git(["diff", "--name-only"]), "keep.txt");
-    } finally {
-      r.cleanup();
-    }
   });
 
   it("delivery recovery resumes every durable boundary to one caller commit", async () => {
@@ -2487,42 +2215,19 @@ describe("toolkit delivery and cleanup", () => {
 });
 
 // SECTION: coverage gate over saved code-integration rounds
-const [slotA, slotB, slotC, slotD] = [
-  "codex[0]",
-  "opencode[1]",
-  "claude[2]",
-  "agy[3]",
-];
-
-interface RoundInput {
-  n: number;
-  roster: string[];
-  done?: string[];
-  failed?: string[];
-  coverage?: "open" | "full";
-  generation?: number;
-  unfinished?: boolean;
-  // Failure entries per generation; the current generation defaults to one entry per failed slot.
-  attempts?: Record<number, { slot: string; seq: number }[]>;
-}
+const [slotA, slotB, slotC] = ["codex[0]", "opencode[1]", "claude[2]"];
 
 const writeJsonFile = (file: string, value: JsonValue) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value));
 };
 
-// Writes a round as `review run` leaves it, replacing any earlier copy of the same number.
-const coverageRound = (r: Repo, input: RoundInput) => {
-  const dir = path.join(
-    r.session,
-    ".state/reviews/code-integration",
-    `round-${input.n}`
-  );
-
-  const generation = input.generation ?? 1;
-
-  fs.rmSync(dir, { recursive: true, force: true });
-
+// Writes a finished first round as `review run` leaves it, each failed slot with its failure entry.
+const coverageRound = (
+  r: Repo,
+  input: { roster: string[]; done: string[]; failed: string[] }
+) => {
+  const dir = path.join(r.session, ".state/reviews/code-integration/round-1");
   const records = foldLedger(r.session);
 
   const opener = defined(
@@ -2530,26 +2235,19 @@ const coverageRound = (r: Repo, input: RoundInput) => {
     "opened"
   );
 
-  const baseValue = defined(opener.data["base"], "base");
-
-  const seq = records.lastSeq;
-
-  const roundFields = {
-    round: input.n,
-    generation,
+  writeJsonFile(path.join(dir, "round.json"), {
+    round: 1,
+    generation: 1,
     cap: 3,
     level: "low",
     startSeq: 0,
-    scope:
-      input.n === 1
-        ? "Full review"
-        : `Re-review round ${input.n} (coverage) — changed paths: src/file.ts`,
+    scope: "Full review",
     spec: {
       path: path.join(r.root, "work.spec.md"),
       hash: `sha256:${"a".repeat(64)}`,
     },
     target: {
-      base: baseValue,
+      base: defined(opener.data["base"], "base"),
       head: r.git(["rev-parse", "HEAD"], r.integration),
     },
     roster: input.roster.map((slot) => ({
@@ -2558,246 +2256,43 @@ const coverageRound = (r: Repo, input: RoundInput) => {
       index: 0,
       reserve: false,
     })),
-  };
+  });
 
-  if (input.coverage === undefined) {
-    writeJsonFile(path.join(dir, "round.json"), roundFields);
-  } else {
-    writeJsonFile(path.join(dir, "round.json"), {
-      ...roundFields,
-      coverage: input.coverage,
+  for (const slot of input.done) {
+    writeJsonFile(path.join(dir, "gen-1/slots", `${slot}.json`), {
+      slot,
+      state: "done",
+      text: '{"status":"CLEAN","findings":[]}',
     });
   }
 
-  for (const slot of input.done ?? []) {
-    writeJsonFile(
-      path.join(dir, `gen-${generation}`, "slots", `${slot}.json`),
-      {
-        slot,
-        state: "done",
-        text: '{"status":"CLEAN","findings":[]}',
-      }
-    );
-  }
-
-  for (const slot of input.failed ?? []) {
-    writeJsonFile(
-      path.join(dir, `gen-${generation}`, "slots", `${slot}.json`),
-      {
-        slot,
-        state: "failed",
-        cls: "timeout",
-        reason: "slow",
-      }
-    );
-  }
-
-  const entryMap = new Map([
-    [`${generation}`, (input.failed ?? []).map((slot) => ({ slot, seq }))],
-  ]);
-
-  for (const [gen, list] of Object.entries(input.attempts ?? {})) {
-    entryMap.set(gen, list);
-  }
-
-  for (const [gen, list] of entryMap) {
-    writeJsonFile(
-      path.join(dir, `gen-${gen}`, "attempts.json"),
-      list.map((item) => ({ wholeTarget: true, outcome: "timeout", ...item }))
-    );
-  }
-
-  if (input.unfinished !== true) {
-    writeJsonFile(path.join(dir, "findings.json"), {
-      review: "code-integration",
-      round: input.n,
-      findings: [],
-      failed: input.failed ?? [],
+  for (const slot of input.failed) {
+    writeJsonFile(path.join(dir, "gen-1/slots", `${slot}.json`), {
+      slot,
+      state: "failed",
+      cls: "timeout",
+      reason: "slow",
     });
   }
 
-  return dir;
-};
-
-const userCoverage = async (r: Repo, summary: string, quote: string) => {
-  const seq = foldLedger(r.session).lastSeq;
-
-  return await appendRecords(
-    r.session,
-    {
-      kind: "escalation",
-      by: "user",
-      quote,
-      key: `coverage:code-integration:${seq}`,
-      data: {
-        id: `coverage:code-integration:${seq}`,
-        state: "resolved",
-        summary,
-      },
-    },
-    r.deps
+  writeJsonFile(
+    path.join(dir, "gen-1/attempts.json"),
+    input.failed.map((slot) => ({
+      slot,
+      seq: records.lastSeq,
+      wholeTarget: true,
+      outcome: "timeout",
+    }))
   );
-};
-
-// A refusal must leave the caller and the ledger untouched.
-const refused = async (r: Repo, expected: RegExp) => {
-  const before = caller(r);
-
-  const bytes = fs.readFileSync(path.join(r.root, "src/file.ts"));
-
-  const result = await r.run(DELIVER);
-
-  assert.equal(result.exit, 4, JSON.stringify(result));
-  assert.equal(result.output.reason, "coverage-required");
-  assert.match(result.output.summary, expected);
-  assert.deepEqual(caller(r), before);
-  assert.deepEqual(fs.readFileSync(path.join(r.root, "src/file.ts")), bytes);
-  assert.equal(rows(r, "deliver-started").length, 0);
-  assert.equal(rows(r, "delivered").length, 0);
+  writeJsonFile(path.join(dir, "findings.json"), {
+    review: "code-integration",
+    round: 1,
+    findings: [],
+    failed: input.failed,
+  });
 };
 
 describe("deliver coverage gate", () => {
-  it("deliver coverage gate refuses open slots, a user decision, an incomplete round and unreadable state", async () => {
-    const { r } = await prepared();
-
-    try {
-      // A slot with no whole-target rerun after its failure.
-      coverageRound(r, {
-        n: 1,
-        roster: [slotA, slotB, slotC, slotD],
-        done: [slotC, slotD],
-        failed: [slotA, slotB],
-      });
-      await refused(r, /codex\[0\].*opencode\[1\]/u);
-
-      // Rerun failed again with half of the targets completed: only the user can proceed.
-      coverageRound(r, {
-        n: 2,
-        roster: [slotA, slotB],
-        failed: [slotA, slotB],
-        coverage: "open",
-      });
-      await refused(
-        r,
-        /codex\[0\].*opencode\[1\].*accept reduced coverage.*one more coverage round/u
-      );
-
-      // A failed slot file without a failure entry cannot be trusted.
-      coverageRound(r, {
-        n: 2,
-        roster: [slotA, slotB],
-        failed: [slotA, slotB],
-        coverage: "open",
-      });
-      fs.rmSync(
-        path.join(
-          r.session,
-          ".state/reviews/code-integration/round-2/gen-1/attempts.json"
-        )
-      );
-      await refused(r, /Cannot establish coverage.*round-2/u);
-      fs.rmSync(
-        path.join(r.session, ".state/reviews/code-integration/round-2"),
-        {
-          recursive: true,
-        }
-      );
-
-      // A round still in flight can still publish a failure; the finished round 1 before it satisfies the review gate.
-      coverageRound(r, {
-        n: 1,
-        roster: [slotA, slotB],
-        done: [slotA, slotB],
-      });
-      coverageRound(r, {
-        n: 2,
-        roster: [slotA, slotB],
-        done: [slotA],
-        unfinished: true,
-      });
-      await refused(r, /round 2 is incomplete/u);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("deliver coverage gate continues when a majority completed after the rerun", async () => {
-    const { r } = await prepared();
-
-    try {
-      coverageRound(r, {
-        n: 1,
-        roster: [slotA, slotB, slotC],
-        done: [slotB, slotC],
-        failed: [slotA],
-      });
-      coverageRound(r, {
-        n: 2,
-        roster: [slotA],
-        failed: [slotA],
-        coverage: "open",
-      });
-
-      const result = await r.run(DELIVER);
-
-      assert.equal(result.exit, 0, JSON.stringify(result));
-      assert.equal(narrow(result.value, deliverGuard).committed, true);
-      assert.equal(rows(r, "delivered").length, 1);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  it("deliver coverage gate honours an override until a later failure reopens the slot", async () => {
-    const { r } = await prepared();
-
-    try {
-      coverageRound(r, {
-        n: 1,
-        roster: [slotA, slotB],
-        done: [slotB],
-        failed: [slotA],
-      });
-      await userCoverage(r, `accept: ${slotA}`, "ship without codex");
-
-      // The rerun fails after the override while the other slot is still in flight.
-      coverageRound(r, {
-        n: 2,
-        roster: [slotA, slotB],
-        coverage: "full",
-        unfinished: true,
-        failed: [slotA],
-      });
-      await refused(r, /codex\[0\]/u);
-
-      // A target-moved retry keeps the superseded generation's failure while its slots are pending.
-      coverageRound(r, {
-        n: 2,
-        roster: [slotA, slotB],
-        coverage: "full",
-        unfinished: true,
-        generation: 2,
-        attempts: { 1: [{ slot: slotA, seq: foldLedger(r.session).lastSeq }] },
-      });
-      await refused(r, /codex\[0\]/u);
-
-      // Without the later failure the override covers the slot.
-      fs.rmSync(
-        path.join(r.session, ".state/reviews/code-integration/round-2"),
-        {
-          recursive: true,
-        }
-      );
-
-      const result = await r.run(DELIVER);
-
-      assert.equal(result.exit, 0, JSON.stringify(result));
-      assert.equal(narrow(result.value, deliverGuard).committed, true);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   it("deliver coverage gate leaves a started delivery to existing recovery", async () => {
     const { r } = await prepared();
 
@@ -2812,7 +2307,6 @@ describe("deliver coverage gate", () => {
       assert.equal(rows(r, "deliver-started").length, 1);
 
       coverageRound(r, {
-        n: 1,
         roster: [slotA, slotB, slotC],
         done: [slotB, slotC],
         failed: [slotA],
@@ -2859,488 +2353,6 @@ it("deliver verification gate refuses an absent outcome before caller writes", a
   }
 });
 
-const writeSessionFile = (session: string, relative: string, body: string) => {
-  fs.mkdirSync(path.join(session, path.dirname(relative)), { recursive: true });
-  fs.writeFileSync(path.join(session, relative), body);
-};
-
-// Appends verification records and rulings for gate tests; each record gets a unique key.
-const verificationDriver = (r: Repo) => {
-  let n = 0;
-
-  const proof = async (
-    cycle: number,
-    outcome: string,
-    open: string[],
-    target?: "other",
-    extra: { [key: string]: JsonValue } = {}
-  ) => {
-    const key = `proof-${n}`;
-    const head = r.git(["rev-parse", "HEAD"], r.integration);
-
-    n += 1;
-
-    if (outcome === "no-op") {
-      return await appendRecords(
-        r.session,
-        {
-          kind: "integrate",
-          by: "orchestrator",
-          key,
-          data: {
-            phase: "verification",
-            cycle,
-            outcome,
-            head,
-            reason: "test",
-            open,
-            ...(target && { target }),
-            ...extra,
-          },
-        },
-        r.deps
-      );
-    }
-
-    // A record without open issues names a claims file whose rows imply its outcome.
-    const claims = `verification/claims-${key}.json`;
-
-    writeSessionFile(r.session, "verification/report.txt", "# Report");
-    writeSessionFile(
-      r.session,
-      claims,
-      JSON.stringify({
-        rows: [
-          outcome === "proved"
-            ? {
-                id: `C${cycle}`,
-                req: "REQ-1",
-                claim: "behaviour works",
-                grade: "observed",
-                action: "ran it",
-                observed: "it worked",
-                evidence: ["verification/report.txt"],
-              }
-            : {
-                id: `C${cycle}`,
-                req: "REQ-1",
-                claim: "behaviour works",
-                grade: "not proved",
-                reason: "no browser",
-              },
-        ],
-      })
-    );
-
-    return await appendRecords(
-      r.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        key,
-        data: {
-          phase: "verification",
-          cycle,
-          outcome,
-          head,
-          reason: "test",
-          open,
-          report: "verification/report.txt",
-          ...(open.length === 0 && { claims: [claims] }),
-          ...(target && { target }),
-          ...extra,
-        },
-      },
-      r.deps
-    );
-  };
-
-  const ruling = async (subject = "verification:2:V1", value = "accepted") => {
-    const key = `ruling-${n}`;
-
-    n += 1;
-
-    return await appendRecords(
-      r.session,
-      {
-        kind: "ruling",
-        by: "orchestrator",
-        key,
-        data: { subject, ruling: value, rationale: "valid" },
-      },
-      r.deps
-    );
-  };
-
-  const refuse = async (reason = "verification-required") => {
-    const before = caller(r);
-
-    const result = await r.run(DELIVER, undefined, false);
-
-    assert.equal(result.output.reason, reason);
-    assert.deepEqual(caller(r), before);
-    assert.equal(rows(r, "deliver-started").length, 0);
-
-    return result;
-  };
-
-  const deliver = async () => {
-    const result = await r.run(DELIVER, undefined, false);
-
-    assert.equal(result.exit, 0, JSON.stringify(result));
-  };
-
-  return { proof, ruling, refuse, deliver };
-};
-
-it("deliver verification gate follows latest outcome and later rulings", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, ruling, refuse, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await proof(2, "partial", ["2:V1"]);
-    await refuse();
-    await proof(2, "partial", []);
-    await ruling();
-    await refuse();
-    await proof(3, "partial", ["3:V1"]);
-    await refuse();
-    await proof(3, "partial", []);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("integration-target proof: other-target records leave integration proof in place", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, ruling, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await proof(2, "partial", [], "other");
-    await proof(3, "partial", ["3:V1"], "other");
-    // Cycle 3 holds only an other-target record, so its ruling leaves integration proof alone.
-    await ruling("verification:3:V1");
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("integration-target proof: a no-op record after proof leaves proof in place", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await proof(2, "no-op", []);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("integration-target proof: a no-op record or a cross-target ruling does not restore withdrawn proof", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, ruling, refuse, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await proof(2, "partial", ["2:V1"]);
-    await refuse();
-    await proof(3, "no-op", []);
-    await refuse();
-
-    // A ruling that invalidated proof stays withdrawn when a no-op record follows.
-    await proof(4, "proved", []);
-    await ruling("verification:4:V1");
-    await refuse();
-    await proof(5, "no-op", []);
-    await refuse();
-
-    // A ruling about a cycle without a record yet invalidates proof.
-    await proof(6, "proved", []);
-    await ruling("verification:7:V1");
-    await refuse();
-
-    // A ruling about a cycle with records of both targets invalidates proof.
-    await proof(8, "proved", []);
-    await proof(8, "partial", [], "other");
-    await ruling("verification:8:V1");
-    await refuse();
-
-    await proof(9, "proved", []);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-// SECTION: late fixes
-const lateFixGuard = withFields({
-  lateFixes: withFields({
-    afterProof: nullable(numeric),
-    unaddressed: numeric,
-    fixes: listOf(withFields({ commit: text, state: text })),
-  }),
-});
-
-const lateFixesOf = async (r: Repo) => {
-  const shown = await r.run(["status", "show"]);
-
-  assert.equal(shown.exit, 0);
-
-  return narrow(defined(shown.value), lateFixGuard).lateFixes;
-};
-
-// A commit through the toolkit, as a verifier or a repair makes it.
-const commitFile = async (r: Repo, name: string) => {
-  fs.mkdirSync(path.dirname(path.join(r.integration, name)), {
-    recursive: true,
-  });
-  fs.writeFileSync(
-    path.join(r.integration, name),
-    `${name}
-`
-  );
-
-  const committed = await r.run(["worktree", "commit", "--reason", name]);
-
-  assert.equal(committed.exit, 0);
-
-  return r.git(["rev-parse", "HEAD"], r.integration);
-};
-
-it("late fix after proof is counted, then refused at delivery until it is addressed", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, ruling, refuse, deliver } = verificationDriver(r);
-
-    // A verifier test commit lands before the record that names it as head.
-    await commitFile(r, "verifier.test.txt");
-
-    await proof(1, "proved", []);
-    assert.equal(
-      r.git(["rev-parse", "HEAD"], r.integration),
-      defined(rows(r, "verification").at(-1)).data["head"]
-    );
-    assert.deepEqual(await lateFixesOf(r), {
-      afterProof: 0,
-      unaddressed: 0,
-      fixes: [],
-    });
-
-    const repair = await commitFile(r, "repair.txt");
-
-    assert.deepEqual(await lateFixesOf(r), {
-      afterProof: 1,
-      unaddressed: 1,
-      decision: "re-check or record late-fix:<commit> unaffected",
-      fixes: [{ commit: repair, state: "unaddressed" }],
-    });
-
-    // The plan declares no doc, so this text file is a required path and the refusal names it.
-    const refusal = await refuse();
-
-    assert.ok(refusal.output.summary.includes(repair), refusal.output.summary);
-    assert.ok(
-      refusal.output.summary.includes("repair.txt"),
-      refusal.output.summary
-    );
-
-    await ruling(`late-fix:${repair}`, "unaffected");
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("a late fix that a covering verification record re-checked delivers", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, refuse, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-
-    const repair = await commitFile(r, "src/file.ts");
-
-    await refuse();
-    await proof(2, "proved", [], undefined, { covers: [repair] });
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-// A review criterion owns the guide, so a declared doc edit needs no re-check.
-const guidePlan = planSource
-  .replace(
-    "| T1 | File | Works | none | SC1 |",
-    "| T1 | File | Works | none | SC1 |\n| T2 | Guide | Documented | none | SC2 |"
-  )
-  .replace(
-    "## Success Criteria",
-    "### T2 — Guide\n#### [NEW] docs/guide.md\n- Purpose: documents the behavior.\n\n## Success Criteria"
-  )
-  .replace(
-    "  - Evidence: check\n\n## Verification Plan",
-    "  - Evidence: check\n- [SC2] Guide documents it\n  - Changes: docs/guide.md\n  - Evidence: review\n  - Review: artifact: docs/guide.md; scenario: read it; pass: it is accurate\n\n## Verification Plan"
-  );
-
-it("a late fix that changes only a declared doc delivers, while an undeclared doc needs a re-check", async () => {
-  const { r } = await prepared(base, guidePlan);
-
-  try {
-    const { proof, ruling, refuse, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await commitFile(r, "docs/guide.md");
-    const afterGuide = await lateFixesOf(r);
-
-    assert.equal(afterGuide.unaddressed, 1);
-
-    const stray = await commitFile(r, "docs/stray.md");
-    const refusal = await refuse();
-
-    assert.ok(refusal.output.summary.includes(stray), refusal.output.summary);
-    assert.ok(
-      !refusal.output.summary.includes("docs/guide.md"),
-      refusal.output.summary
-    );
-
-    await ruling(`late-fix:${stray}`, "unaffected");
-    // The declared doc commit still reads unaddressed, yet it needs no re-check.
-    const afterRuling = await lateFixesOf(r);
-
-    assert.equal(afterRuling.unaddressed, 1);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("an open verification-recheck blocks delivery until a verification record closes it", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, refuse, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await appendRecords(
-      r.session,
-      {
-        kind: "integrate",
-        by: "orchestrator",
-        key: "recheck-2",
-        data: {
-          phase: "verification-recheck",
-          cycle: 2,
-          head: r.git(["rev-parse", "HEAD"], r.integration),
-          reason: "re-check the repair",
-        },
-      },
-      r.deps
-    );
-    await refuse();
-    await proof(2, "proved", []);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-// SECTION: focus gate
-const riskPlan = (risk: string) =>
-  planSource.replace(
-    "# Work\n",
-    [
-      "# Work",
-      "",
-      `> **Parent:** \`work.spec.md\` · sha256:${"a".repeat(64)}`,
-      "> **Decide:** none",
-      `> **Risk:** ${risk} — gate fixture`,
-      "> **Scope:** src/file.ts",
-      "",
-    ].join("\n")
-  );
-
-const focusRecord = async (r: Repo, key: string, count: number) =>
-  await appendRecords(
-    r.session,
-    {
-      kind: "focus",
-      by: "orchestrator",
-      key,
-      data: {
-        bullets: Array.from({ length: count }, (_, index) => ({
-          text: `Review point ${index + 1}`,
-          evidence: "src/file.ts",
-        })),
-      },
-    },
-    r.deps
-  );
-
-it("deliver refuses focus-required for a med-risk plan before the caller write until three focus bullets exist", async () => {
-  const { r } = await prepared(base, riskPlan("med"));
-
-  try {
-    const { proof, refuse, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await refuse("focus-required");
-    await focusRecord(r, "focus-short", 2);
-    await refuse("focus-required");
-    await focusRecord(r, "focus-enough", 3);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("deliver needs no focus record for a low-risk plan", async () => {
-  const { r } = await prepared(base, riskPlan("low"));
-
-  try {
-    const { proof, deliver } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-    await deliver();
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("late fix committed before a covering record reads re-checked", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof } = verificationDriver(r);
-
-    await proof(1, "proved", []);
-
-    const repair = await commitFile(r, "verifier-issue.txt");
-
-    await proof(2, "proved", [], undefined, { covers: [repair] });
-    assert.equal(defined(rows(r, "verification").at(-1)).data["head"], repair);
-    assert.deepEqual(await lateFixesOf(r), {
-      afterProof: 0,
-      unaddressed: 0,
-      fixes: [{ commit: repair, state: "re-checked" }],
-    });
-  } finally {
-    r.cleanup();
-  }
-});
-
 // SECTION: review convergence at delivery
 
 it("deliver refuses review-required for a commit after the reviewed head that no record names", async () => {
@@ -3364,25 +2376,6 @@ it("deliver refuses review-required for a commit after the reviewed head that no
     assert.ok(result.output.summary.includes(stray), result.output.summary);
     assert.deepEqual(caller(r), before);
     assert.equal(rows(r, "deliver-started").length, 0);
-  } finally {
-    r.cleanup();
-  }
-});
-
-it("deliver lands a recorded fix commit after the reviewed head once a late-fix ruling addresses it", async () => {
-  const { r } = await prepared();
-
-  try {
-    const { proof, ruling, deliver } = verificationDriver(r);
-
-    captureIntegrationReview(r);
-    await proof(1, "proved", []);
-
-    const repair = await commitFile(r, "src/file.ts");
-
-    await ruling(`late-fix:${repair}`, "unaffected");
-    await deliver();
-    assert.equal(rows(r, "delivered").length, 1);
   } finally {
     r.cleanup();
   }

@@ -374,6 +374,51 @@ describe("toolkit CLI contract", () => {
     }
   });
 
+  test("--helper-cleanup refuses beside --test-cleanup or --review-fix before any write", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const before = foldLedger(f.session).lastSeq;
+      const removal = { removed: ["SC1"], deleted: 2, merged: 1 };
+      const payload = f.artifact("cleanup.json", JSON.stringify(removal));
+
+      for (const flags of [
+        ["--test-cleanup", payload],
+        ["--test-cleanup-json", JSON.stringify(removal)],
+        ["--review-fix", payload],
+        ["--review-fix-json", "{}"],
+      ]) {
+        f.lines.length = 0;
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        const exit = await main(
+          [
+            "worktree",
+            "commit",
+            "--reason",
+            "drop helpers",
+            "--helper-cleanup",
+            ...flags,
+            "--session",
+            f.session,
+          ],
+          f.deps
+        );
+
+        assert.equal(exit, 1, flags.join(" "));
+        assert.equal(f.output().reason, "invalid-input", flags.join(" "));
+        assert.match(
+          f.output().summary,
+          /--helper-cleanup is mutually exclusive/u
+        );
+      }
+
+      assert.equal(foldLedger(f.session).lastSeq, before);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("--review-fix names --review-fix-json for an unreadable file and keeps malformed JSON unlabeled", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -1956,6 +2001,43 @@ test("cleanup checkpoint flags are scoped to ledger append", async () => {
   }
 });
 
+test("ledger append refuses the retired zero cleanup mode and appends nothing", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const head = "a".repeat(40);
+    const before = foldLedger(f.session).lastSeq;
+
+    // The bare {head} payload is valid for skip, so only the mode refuses it.
+    for (const value of [
+      { head, report: { removed: [], deleted: 0, merged: 0 } },
+      { head },
+    ]) {
+      f.lines.length = 0;
+      assert.equal(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+        await main(
+          [
+            "ledger",
+            "append",
+            "-",
+            "--cleanup",
+            "zero",
+            "--session",
+            f.session,
+          ],
+          { ...f.deps, readStdin: () => JSON.stringify(value) }
+        ),
+        1
+      );
+      assert.equal(f.output().reason, "invalid-input");
+      assert.equal(foldLedger(f.session).lastSeq, before);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("accepts optional correlation on review runs only", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -2004,6 +2086,55 @@ test("accepts optional correlation on review runs only", async () => {
     f.cleanup();
   }
 });
+
+test("worktree deliver refuses a missing, blank or unreadable commit message before any record", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const message = (content: string) => f.artifact("message.txt", content);
+    const records = foldLedger(f.session).records.length;
+
+    for (const args of [
+      ["worktree", "cleanup", "--commit", message("deliver\n")],
+      ["worktree", "deliver"],
+      ["worktree", "deliver", "--commit", message("")],
+      ["worktree", "deliver", "--commit", message(" \n")],
+      ["worktree", "deliver", "--message", " "],
+      ["worktree", "deliver", "--commit", path.join(f.session, "absent.txt")],
+    ]) {
+      f.lines.length = 0;
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal must leave the ledger as it was.
+      const exit = await main([...args, "--session", f.session], f.deps);
+
+      assert.equal(exit, 1, JSON.stringify(args));
+      assert.equal(f.output().reason, "invalid-input", JSON.stringify(args));
+    }
+
+    assert.equal(foldLedger(f.session).records.length, records);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const boundSession = async () => {
+  const f = sessionFixture({ memory: true });
+
+  f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact("work.plan.md", planSource());
+  await appendRecords(
+    f.session,
+    {
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind",
+      data: { spec: "mission.spec.md", plan: "work.plan.md" },
+    },
+    f.deps
+  );
+
+  return f;
+};
 
 describe("stepped outcomes", () => {
   const stepped = withFields({
@@ -2169,6 +2300,58 @@ describe("stepped outcomes", () => {
       assert.equal(bare.out.summary, "no-open-launch");
       assert.equal(bare.out.step, undefined);
       assert.equal(bare.out.help, "worktree land");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  const land = async (f: ReturnType<typeof sessionFixture>, args: string[]) => {
+    f.lines.length = 0;
+
+    const exit = await main(
+      ["worktree", "land", ...args, "--session", f.session],
+      f.deps
+    );
+
+    return { exit, out: narrow(f.output(), stepped) };
+  };
+
+  test("worktree land names the submit step of a submit refusal and no step for an unknown task", async () => {
+    const f = await boundSession();
+
+    try {
+      const records = foldLedger(f.session).records.length;
+      const noLaunch = await land(f, ["T1"]);
+
+      assert.equal(noLaunch.exit, 4);
+      assert.equal(noLaunch.out.reason, "no-open-launch");
+      assert.equal(noLaunch.out.step, "submit");
+      assert.equal(noLaunch.out.help, "worktree land");
+      assert.ok(noLaunch.out.summary.startsWith("submit: no-open-launch"));
+
+      const unknown = await land(f, ["T9"]);
+
+      assert.equal(unknown.exit, 1);
+      assert.equal(unknown.out.reason, "invalid-input");
+      assert.equal(unknown.out.step, undefined);
+      assert.match(unknown.out.summary, /Unknown task T9/u);
+      assert.equal(foldLedger(f.session).records.length, records);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("worktree land refuses --no-check with --reuse before any step", async () => {
+    const f = await boundSession();
+
+    try {
+      const records = foldLedger(f.session).records.length;
+      const both = await land(f, ["T1", "--no-check", "--reuse"]);
+
+      assert.equal(both.exit, 1);
+      assert.equal(both.out.reason, "invalid-input");
+      assert.equal(both.out.step, undefined);
+      assert.equal(foldLedger(f.session).records.length, records);
     } finally {
       f.cleanup();
     }
@@ -2458,6 +2641,259 @@ describe("bookkeeping flags", () => {
         assert.ok(out.summary.startsWith("note: "), label);
         assert.equal(foldLedger(f.session).lastSeq, before, label);
       }
+    } finally {
+      f.cleanup();
+    }
+  });
+});
+
+const call = async (f: ReturnType<typeof sessionFixture>, args: string[]) => {
+  f.lines.length = 0;
+
+  const exit = await main([...args, "--session", f.session], f.deps);
+
+  return { exit, output: f.output() };
+};
+
+const kinds = (f: ReturnType<typeof sessionFixture>) =>
+  foldLedger(f.session).records.map((row) => row.kind);
+
+describe("refusals before any Git write", () => {
+  const TWO_TASK_PLAN = [
+    "# Work",
+    "",
+    "## Task Map",
+    "| ID | Title | Outcome | Prerequisites | Criteria |",
+    "| --- | --- | --- | --- | --- |",
+    "| T1 | First | First works | none | SC1 |",
+    "| T2 | Second | Second works | none | SC2 |",
+    "",
+    "## Proposed Changes",
+    "### T1 — First",
+    "#### [MODIFY] src/file.ts",
+    "- Purpose: updates first.",
+    "### T2 — Second",
+    "#### [NEW] src/other.ts",
+    "- Purpose: adds second.",
+    "",
+    "## Success Criteria",
+    "- [SC1] First works",
+    "  - Changes: src/file.ts",
+    '  - Check: `node -e "process.exit(0)"`',
+    "  - Evidence: check",
+    "- [SC2] Second works",
+    "  - Changes: src/other.ts",
+    "  - Evidence: check",
+    "",
+    "## Verification Plan",
+    "### Automated Tests",
+    "- `node -e \"process.stdout.write('contract')\"`",
+    "",
+  ].join("\n");
+
+  // A bound plan and no integration record: a check run that passes its refusals opens the integration worktree.
+  const bound = async () => {
+    const f = sessionFixture({ memory: true });
+
+    f.artifact("work.spec.md", "# Spec\n");
+    f.artifact("work.plan.md", TWO_TASK_PLAN);
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        key: "bind",
+        by: "orchestrator",
+        data: { spec: "work.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
+    );
+
+    return f;
+  };
+
+  test("check run refuses invalid selectors and Check-less criteria before it opens the integration worktree", async () => {
+    const f = await bound();
+
+    try {
+      for (const [args, exit, reason, summary] of [
+        [
+          ["--task", "T1", "--criteria", "SC1"],
+          1,
+          "invalid-input",
+          "check run accepts --criteria or --task, not both",
+        ],
+        [
+          ["--task", "T99"],
+          1,
+          "invalid-input",
+          "Unknown task T99; valid: T1, T2",
+        ],
+        [
+          ["--criteria", ""],
+          1,
+          "invalid-input",
+          "check run --criteria requires at least one criterion ID",
+        ],
+        [
+          ["--criteria", " , "],
+          1,
+          "invalid-input",
+          "check run --criteria requires at least one criterion ID",
+        ],
+        [
+          ["--criteria", "SC2"],
+          1,
+          "invalid-input",
+          "Criteria have no Check commands: SC2",
+        ],
+        [
+          ["--affected", "--criteria", "SC1"],
+          1,
+          "invalid-input",
+          "check run --affected excludes --criteria and --task",
+        ],
+        [
+          ["--affected", "--task", "T1"],
+          1,
+          "invalid-input",
+          "check run --affected excludes --criteria and --task",
+        ],
+        [
+          ["--affected"],
+          4,
+          "checks-required",
+          "check run --affected needs an earlier all-criteria run; run check run first",
+        ],
+      ] as const) {
+        const label = args.join(" ");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
+        const refused = await call(f, ["check", "run", ...args]);
+
+        assert.equal(refused.exit, exit, label);
+        assert.equal(refused.output.reason, reason, label);
+        assert.equal(refused.output.summary, summary, label);
+      }
+
+      // The fixture's Git throws, so every refusal came before Git; none left a record.
+      assert.deepEqual(kinds(f), ["bind"]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("worktree commit --helper-cleanup refuses an unreadable bound plan before it commits", async () => {
+    const f = await bound();
+
+    try {
+      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+        recursive: true,
+      });
+      await appendRecords(
+        f.session,
+        {
+          kind: "integrate",
+          by: "tool",
+          data: {
+            phase: "opened",
+            path: ".state/worktrees/integration",
+            branch: "dispatch/test/integration",
+            base: "a".repeat(40),
+            dest: { path: f.root, branch: "main" },
+          },
+        },
+        f.deps
+      );
+      fs.rmSync(path.join(f.root, "work.plan.md"));
+
+      const calls: string[][] = [];
+
+      // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+      f.deps.run = async (argv) => {
+        calls.push(argv);
+
+        if (argv.slice(1).join(" ") === "rev-parse HEAD") {
+          return { exit: 0, stdout: "a".repeat(40), stderr: "" };
+        }
+
+        if (argv[1] === "diff") {
+          return { exit: 0, stdout: "tests/old.test.ts\0", stderr: "" };
+        }
+
+        if (argv[1] === "ls-files") {
+          return { exit: 0, stdout: "", stderr: "" };
+        }
+
+        throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
+      };
+
+      const refused = await call(f, [
+        "worktree",
+        "commit",
+        "--helper-cleanup",
+        "--reason",
+        "drop",
+      ]);
+
+      assert.equal(refused.exit, 1);
+      assert.equal(refused.output.reason, "invalid-input");
+      assert.match(
+        refused.output.summary,
+        /^--helper-cleanup needs a readable bound plan: /u
+      );
+      assert.ok(
+        calls.every((argv) => argv[1] !== "add" && argv[1] !== "commit"),
+        JSON.stringify(calls)
+      );
+      assert.deepEqual(kinds(f), ["bind", "integrate"]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("worktree create --brief needs --host and misplaced writer flags are refused without a record", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const noHost = await call(f, ["worktree", "create", "T1", "--brief"]);
+
+      assert.equal(noHost.exit, 1);
+      assert.equal(noHost.output.reason, "invalid-input");
+      assert.equal(noHost.output.summary, "--brief needs --host <platform>");
+
+      const hostOnly = await call(f, [
+        "worktree",
+        "create",
+        "T1",
+        "--host",
+        "codex",
+      ]);
+
+      assert.equal(hostOnly.exit, 1);
+      assert.equal(hostOnly.output.reason, "usage");
+      assert.match(hostOnly.output.summary, /worktree create --brief/u);
+
+      for (const [args, message] of [
+        [["check", "run", "--brief"], /^--brief is only for /u],
+        [
+          ["worktree", "create", "T1", "--no-check"],
+          /^--no-check is only for /u,
+        ],
+        [["worktree", "land", "T1", "--brief"], /^--brief is only for /u],
+        [
+          ["worktree", "abandon", "T1", "--reason", "x", "--no-check"],
+          /^--no-check is only for /u,
+        ],
+      ] as const) {
+        const label = args.join(" ");
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
+        const refused = await call(f, [...args]);
+
+        assert.equal(refused.exit, 1, label);
+        assert.equal(refused.output.reason, "invalid-input", label);
+        assert.match(refused.output.summary, message, label);
+      }
+
+      assert.deepEqual(kinds(f), []);
     } finally {
       f.cleanup();
     }

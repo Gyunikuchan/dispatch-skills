@@ -3,22 +3,30 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { owedLiteRound } from "../../../skills/dispatch/scripts/toolkit/fix-review-lite.ts";
 import {
   appendRecords,
+  currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { clipBytes } from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { inputDiff } from "../../../skills/dispatch/scripts/toolkit/review-packet.ts";
+import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
   defined,
+  flag,
   jsonObject,
   listOf,
   narrow,
+  nullable,
+  optional,
   readJson,
   text as textCheck,
+  withFields,
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import {
@@ -84,9 +92,8 @@ const gitStub = (
   return calls;
 };
 
-const brief = async (f: Fixture, artifact = f.plan) => {
-  f.lines.length = 0;
-  // The fixture copies only the review templates; the fix-review-lite template is read from the skill root.
+// The fixture copies only the review templates; the fix-review-lite template is read from the skill root.
+const installLiteTemplate = (f: Fixture) => {
   fs.copyFileSync(
     path.resolve(
       "skills/dispatch/references/templates/fix-review-lite-brief.md"
@@ -98,6 +105,11 @@ const brief = async (f: Fixture, artifact = f.plan) => {
       "fix-review-lite-brief.md"
     )
   );
+};
+
+const brief = async (f: Fixture, artifact = f.plan) => {
+  f.lines.length = 0;
+  installLiteTemplate(f);
 
   const exit = await main(
     [
@@ -2503,6 +2515,911 @@ test("owed lite round: an unreadable newest round falls back to the newest reada
     assert.deepEqual(owedNow(f), {
       owed: { review: "plan-work.plan", round: 1 },
     });
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: combined forms: lint run --fix-review-lite and review run --note
+const KEY = "fix-review-lite:plan-work.plan:1:1";
+
+const envelopeShape = withFields({
+  ok: flag,
+  summary: textCheck,
+  path: optional(nullable(textCheck)),
+  reason: optional(textCheck),
+  step: optional(textCheck),
+  help: optional(textCheck),
+});
+
+// Reads the raw envelope, because f.output() drops `step` and `help`.
+const call = async (f: Fixture, session: string, args: string[]) => {
+  f.lines.length = 0;
+
+  const exit = await main([...args, "--session", session], f.deps);
+
+  assert.equal(f.lines.length, 1);
+
+  const raw: unknown = JSON.parse(defined(f.lines[0]));
+  const envelope = narrow(raw, envelopeShape);
+
+  assert.ok(Buffer.byteLength(envelope.summary) <= 1024);
+
+  const value =
+    envelope.path === undefined ||
+    envelope.path === null ||
+    envelope.path === ""
+      ? null
+      : readJson(envelope.path, jsonObject);
+
+  return { exit, envelope, value };
+};
+
+// Everything the ledger holds except write times, so two sessions that ran different call forms compare equal.
+const stored = (session: string) =>
+  foldLedger(session).records.map(({ kind, by, key, data }) => ({
+    kind,
+    by,
+    key,
+    data,
+  }));
+
+const rowsOf = (session: string, kind: string) =>
+  foldLedger(session).records.filter((record) => record.kind === kind);
+
+// A second session on the same repository, bound and confirmed like the fixture session.
+const twinOf = (f: Fixture) => {
+  const session = path.join(path.dirname(f.session), "20261023T0001Z-twin");
+
+  fs.mkdirSync(session, { recursive: true });
+  fs.writeFileSync(
+    path.join(session, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      folderName: path.basename(session),
+      sessionId: "twin",
+      safeSessionId: "twin",
+      repositoryRoot: fs.realpathSync(f.root),
+    })
+  );
+  fs.copyFileSync(
+    path.join(f.session, "ledger.jsonl"),
+    path.join(session, "ledger.jsonl")
+  );
+
+  return session;
+};
+
+// Reviews the plan in one session and accepts its only finding; the caller then edits the plan.
+const reviewAndAccept = async (f: Fixture, session = f.session) => {
+  const reviewedRound = await call(f, session, [
+    "review",
+    "run",
+    f.plan,
+    "--kind",
+    "plan",
+    "--level",
+    "medium",
+    "--host",
+    defaultTestHost(f.deps.skillRoot),
+  ]);
+
+  assert.equal(reviewedRound.exit, 0, JSON.stringify(reviewedRound.envelope));
+  await appendRecords(
+    session,
+    {
+      kind: "ruling",
+      by: "orchestrator",
+      key: "accept-R1-F001",
+      data: {
+        subject: "review:plan-work.plan:R1-F001",
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Serialize writes",
+      },
+    },
+    f.deps
+  );
+};
+
+// Edits the plan once for every session and writes the edit fields from the bound hash.
+const fixPlan = (f: Fixture) => {
+  const before = currentHashes(
+    f.root,
+    latest(foldLedger(f.session), "bind")
+  ).plan;
+
+  fs.writeFileSync(
+    f.plan,
+    fs
+      .readFileSync(f.plan, "utf-8")
+      .replace("Original body.", "Original body 1.")
+  );
+
+  const fields = path.join(f.root, "edit-fields.json");
+
+  fs.writeFileSync(
+    fields,
+    JSON.stringify({
+      class: "non-intent",
+      affects: ["T1"],
+      rationale: "Serialize writes",
+      diffRef: "d1",
+      before,
+    })
+  );
+
+  return fields;
+};
+
+const combined = (f: Fixture, fields: string) => [
+  "lint",
+  "run",
+  f.plan,
+  "--edit",
+  fields,
+  "--fix-review-lite",
+];
+
+const separate = async (f: Fixture, session: string, fields: string) => ({
+  edited: await call(f, session, ["lint", "run", f.plan, "--edit", fields]),
+  brief: await call(f, session, [
+    "brief",
+    "fix-review-lite",
+    f.plan,
+    "--host",
+    "opencode",
+  ]),
+});
+
+const noteFile = (f: Fixture, key: string) => {
+  const file = path.join(f.root, "note.json");
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      kind: "note",
+      by: "orchestrator",
+      key,
+      data: { text: "kind plan; raised 1; confirmed 1; mode inline" },
+    })
+  );
+
+  return file;
+};
+
+// A fixture whose plan review owes a lite round: template installed, Git scripted, round 1 accepted unless `reviewed` is false.
+const liteFixture = async ({
+  twin = false,
+  reviewed: accepted = true,
+} = {}) => {
+  const f = await fixture();
+  const config = path.join(f.deps.skillRoot, "config.jsonc");
+
+  fs.writeFileSync(
+    config,
+    JSON.stringify({
+      ...readJson(config, jsonObject),
+      utility: {
+        opencode: {
+          model: "fake-utility",
+          effort: "medium",
+          "context-limit": 150_000,
+        },
+      },
+    })
+  );
+  installLiteTemplate(f);
+  gitStub(f, []);
+
+  const g = twin ? twinOf(f) : f.session;
+
+  if (accepted) {
+    await reviewAndAccept(f);
+
+    if (twin) {
+      await reviewAndAccept(f, g);
+    }
+  }
+
+  return { f, twin: g };
+};
+
+test("lint run --fix-review-lite appends the edit and renders the brief in one call, and a twin running the separate calls holds the same records", async () => {
+  const { f, twin } = await liteFixture({ twin: true });
+
+  try {
+    const fields = fixPlan(f);
+    const one = await call(f, f.session, combined(f, fields));
+
+    assert.equal(one.exit, 0, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.ok, true);
+    assert.equal(one.envelope.step, undefined);
+    assert.equal(one.envelope.help, undefined);
+
+    const [edit] = rowsOf(f.session, "edit");
+
+    const value = narrow(
+      defined(one.value),
+      withFields({
+        brief: withFields({
+          briefPath: textCheck,
+          noteKey: textCheck,
+          launchAs: textCheck,
+        }),
+      })
+    );
+
+    assert.match(
+      one.envelope.summary,
+      new RegExp(
+        `0 errors, \\d+ warnings; .*edit seq ${defined(edit).seq} appended`,
+        "u"
+      )
+    );
+    assert.ok(one.envelope.summary.includes(value.brief.launchAs));
+    assert.ok(one.envelope.summary.includes(`"key":"${KEY}"`));
+    assert.equal(value.brief.noteKey, KEY);
+    assert.ok(fs.existsSync(value.brief.briefPath));
+
+    const retry = await call(f, f.session, combined(f, fields));
+
+    assert.equal(retry.exit, 0);
+    assert.match(retry.envelope.summary, /edit seq \d+ deduped/u);
+    assert.equal(rowsOf(f.session, "edit").length, 1);
+
+    const two = await separate(f, twin, fields);
+
+    assert.equal(two.edited.exit, 0);
+    assert.equal(two.brief.exit, 0);
+    assert.deepEqual(stored(twin), stored(f.session));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("lint run --fix-review-lite stops at lint errors with step edit and renders no brief", async () => {
+  const { f, twin } = await liteFixture({ twin: true });
+
+  try {
+    const fields = fixPlan(f);
+
+    fs.writeFileSync(
+      f.plan,
+      fs.readFileSync(f.plan, "utf-8").replace("  - Evidence: check\n", "")
+    );
+
+    const before = stored(f.session);
+    const briefsBefore = briefFiles(f);
+    const one = await call(f, f.session, combined(f, fields));
+
+    assert.equal(one.exit, 4, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.ok, false);
+    assert.equal(one.envelope.reason, "lint-errors");
+    assert.equal(one.envelope.step, "edit");
+    assert.equal(one.envelope.help, "lint run");
+    assert.ok(one.envelope.summary.startsWith("edit: lint-errors; "));
+    assert.deepEqual(stored(f.session), before);
+    assert.deepEqual(briefFiles(f), briefsBefore);
+
+    const plain = await call(f, twin, [
+      "lint",
+      "run",
+      f.plan,
+      "--edit",
+      fields,
+    ]);
+
+    assert.equal(plain.exit, 4);
+    assert.equal(plain.envelope.step, undefined);
+    assert.deepEqual(stored(twin), stored(f.session));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a brief refusal after the edit keeps the edit durable and a retry dedupes it", async () => {
+  const { f, twin } = await liteFixture({ twin: true, reviewed: false });
+
+  try {
+    const fields = fixPlan(f);
+    const one = await call(f, f.session, combined(f, fields));
+
+    assert.equal(one.exit, 4, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.reason, "nothing-to-review");
+    assert.equal(one.envelope.step, "fix-review-lite");
+    assert.equal(one.envelope.help, "brief fix-review-lite");
+    assert.ok(
+      one.envelope.summary.startsWith("fix-review-lite: nothing-to-review: ")
+    );
+
+    const [edit] = rowsOf(f.session, "edit");
+
+    assert.ok(
+      one.envelope.summary.includes(`edit seq ${defined(edit).seq} appended`)
+    );
+
+    const retry = await call(f, f.session, combined(f, fields));
+
+    assert.equal(retry.exit, 4);
+    assert.equal(retry.envelope.step, "fix-review-lite");
+    assert.ok(retry.envelope.summary.includes("deduped"));
+    assert.equal(rowsOf(f.session, "edit").length, 1);
+
+    const two = await separate(f, twin, fields);
+
+    assert.equal(two.edited.exit, 0);
+    assert.equal(two.brief.exit, 4);
+    assert.equal(two.brief.envelope.step, undefined);
+    assert.deepEqual(stored(twin), stored(f.session));
+  } finally {
+    f.cleanup();
+  }
+});
+
+const nextRound = (f: Fixture, level = "medium") => [
+  "review",
+  "run",
+  f.plan,
+  "--kind",
+  "plan",
+  "--level",
+  level,
+  "--host",
+  "opencode",
+];
+
+const notesUnder = (session: string, key: string) =>
+  rowsOf(session, "note").filter((row) => row.key === key);
+
+test("review run --note appends the note before the next round and a final batch uses ledger append", async () => {
+  const { f, twin } = await liteFixture({ twin: true });
+
+  try {
+    const fields = fixPlan(f);
+
+    await call(f, f.session, combined(f, fields));
+    await separate(f, twin, fields);
+
+    const file = noteFile(f, KEY);
+    const one = await call(f, f.session, [...nextRound(f), "--note", file]);
+
+    assert.equal(one.exit, 0, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.step, undefined);
+    assert.equal(notesUnder(f.session, KEY).length, 1);
+    assert.ok(fs.existsSync(path.join(f.directory, "round-2")));
+
+    const appended = await call(f, twin, ["ledger", "append", file]);
+    const plain = await call(f, twin, nextRound(f));
+
+    assert.equal(appended.exit, 0);
+    assert.equal(plain.exit, 0);
+    assert.deepEqual(stored(twin), stored(f.session));
+
+    // A final batch has no further round, so its note stays a plain append.
+    const final = await call(f, f.session, [
+      "ledger",
+      "append",
+      noteFile(f, "fix-review-lite:plan-work.plan:2:1"),
+    ]);
+
+    assert.equal(final.exit, 0);
+    assert.equal(final.envelope.step, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --note refuses a foreign review, stale round, bad ordinal or same-basename artifact with step note", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    const sub = path.join(f.root, "sub", "work.plan.md");
+
+    fs.mkdirSync(path.dirname(sub));
+    fs.copyFileSync(f.plan, sub);
+
+    const before = stored(f.session);
+
+    const cases: [string, string, string][] = [
+      ["foreign review", f.plan, "fix-review-lite:plan-other.plan:1:1"],
+      ["stale round", f.plan, "fix-review-lite:plan-work.plan:2:1"],
+      ["zero ordinal", f.plan, "fix-review-lite:plan-work.plan:1:0"],
+      ["same basename at another path", sub, KEY],
+    ];
+
+    for (const [label, target, key] of cases) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits keep one envelope per call
+      const refused = await call(f, f.session, [
+        "review",
+        "run",
+        target,
+        "--kind",
+        "plan",
+        "--host",
+        "opencode",
+        "--note",
+        noteFile(f, key),
+      ]);
+
+      assert.equal(refused.exit, 1, label);
+      assert.equal(refused.envelope.reason, "invalid-input", label);
+      assert.equal(refused.envelope.step, "note", label);
+      assert.equal(refused.envelope.help, "ledger append", label);
+      assert.deepEqual(stored(f.session), before, label);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a gate refusal after the note append carries step review and the note seq, and a retry dedupes", async () => {
+  const { f, twin } = await liteFixture({ twin: true });
+
+  try {
+    const file = noteFile(f, KEY);
+    const gated = nextRound(f, "xhigh");
+    const one = await call(f, f.session, [...gated, "--note", file]);
+
+    assert.equal(one.exit, 4, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.reason, "level-unapproved");
+    assert.equal(one.envelope.step, "review");
+    assert.equal(one.envelope.help, "review run");
+
+    const [row] = notesUnder(f.session, KEY);
+
+    assert.ok(
+      one.envelope.summary.startsWith(
+        `review: level-unapproved: note seq ${defined(row).seq} appended`
+      )
+    );
+
+    const retry = await call(f, f.session, [...gated, "--note", file]);
+
+    assert.equal(retry.envelope.step, "review");
+    assert.ok(retry.envelope.summary.includes("deduped"));
+    assert.equal(notesUnder(f.session, KEY).length, 1);
+
+    await call(f, twin, ["ledger", "append", file]);
+
+    const plain = await call(f, twin, gated);
+
+    assert.equal(plain.exit, 4);
+    assert.equal(plain.envelope.step, undefined);
+    assert.deepEqual(stored(twin), stored(f.session));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --note retried after its round completed dedupes the note instead of refusing it as stale", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    const file = noteFile(f, KEY);
+    const one = await call(f, f.session, [...nextRound(f), "--note", file]);
+
+    assert.equal(one.exit, 0, JSON.stringify(one.envelope));
+    assert.ok(fs.existsSync(path.join(f.directory, "round-2")));
+
+    // Round 2 is now the latest, so the recorded round-1 note would be stale if it were new.
+    const retry = await call(f, f.session, [...nextRound(f), "--note", file]);
+
+    assert.notEqual(
+      retry.envelope.step,
+      "note",
+      JSON.stringify(retry.envelope)
+    );
+    assert.equal(notesUnder(f.session, KEY).length, 1);
+
+    const other = path.join(f.root, "other-note.json");
+
+    fs.writeFileSync(
+      other,
+      JSON.stringify({
+        kind: "note",
+        by: "orchestrator",
+        key: KEY,
+        data: { text: "different content" },
+      })
+    );
+
+    const conflict = await call(f, f.session, [
+      ...nextRound(f),
+      "--note",
+      other,
+    ]);
+
+    assert.equal(conflict.envelope.reason, "key-conflict");
+    assert.equal(conflict.envelope.step, "note");
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: step naming for faults and payload failures
+const ledgerLine = (kind: string) => `"kind":"${kind}"`;
+
+// The ledger writes a record as a string (edit transaction) or a buffer (batch append).
+const writesRecord = (data: unknown, kind: string) =>
+  (typeof data === "string" || Buffer.isBuffer(data)) &&
+  data.toString().includes(ledgerLine(kind));
+
+// Fails the ledger write of one record kind; the memory file system stays the pass-through, so capture it after the fixture installs it.
+const failRecordWrite = (t: TestContext, kind: string, message: string) => {
+  const memoryWriteSync = fs.writeSync;
+
+  return t.mock.method(
+    fs,
+    "writeSync",
+    (fd: number, data: string | Buffer, offset?: number, length?: number) => {
+      if (writesRecord(data, kind)) {
+        throw new Error(message);
+      }
+
+      return typeof data === "string"
+        ? memoryWriteSync(fd, data)
+        : memoryWriteSync(fd, data, offset, length);
+    }
+  );
+};
+
+const failBriefWrite = (t: TestContext, message: string) => {
+  const memoryWriteFileSync = fs.writeFileSync;
+
+  return t.mock.method(
+    fs,
+    "writeFileSync",
+    (
+      file: fs.PathOrFileDescriptor,
+      data: string | NodeJS.ArrayBufferView,
+      options?: fs.WriteFileOptions
+    ) => {
+      if (typeof file === "string" && file.endsWith(".governed.md")) {
+        throw new Error(message);
+      }
+
+      memoryWriteFileSync(file, data, options);
+    }
+  );
+};
+
+const failReviewDirectory = (t: TestContext, f: Fixture, message: string) => {
+  const memoryMkdirSync = fs.mkdirSync;
+
+  return t.mock.method(
+    fs,
+    "mkdirSync",
+    (
+      target: fs.PathLike,
+      options?: fs.MakeDirectoryOptions & { recursive: true }
+    ) => {
+      if (target === f.directory) {
+        throw new Error(message);
+      }
+
+      return memoryMkdirSync(target, options);
+    }
+  );
+};
+
+const noteRun = (f: Fixture, file: string) => [
+  "review",
+  "run",
+  f.plan,
+  "--kind",
+  "plan",
+  "--host",
+  "opencode",
+  "--note",
+  file,
+];
+
+test("lint run --fix-review-lite names step edit when the edit append faults", async (t) => {
+  const { f } = await liteFixture();
+  const fault = failRecordWrite(t, "edit", "simulated edit write failure");
+
+  try {
+    const fields = fixPlan(f);
+    const before = stored(f.session);
+    const one = await call(f, f.session, combined(f, fields));
+
+    fault.mock.restore();
+    assert.equal(one.exit, 2, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.reason, "fault");
+    assert.equal(one.envelope.step, "edit");
+    assert.ok(one.envelope.summary.includes("simulated edit write failure"));
+    assert.deepEqual(stored(f.session), before);
+  } finally {
+    fault.mock.restore();
+    f.cleanup();
+  }
+});
+
+test("lint run --fix-review-lite names step fix-review-lite and keeps the edit seq when the brief faults", async (t) => {
+  const { f } = await liteFixture();
+  const fault = failBriefWrite(t, "simulated brief write failure");
+
+  try {
+    const fields = fixPlan(f);
+    const one = await call(f, f.session, combined(f, fields));
+
+    fault.mock.restore();
+
+    const [edit] = rowsOf(f.session, "edit");
+
+    assert.equal(one.exit, 2, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.reason, "fault");
+    assert.equal(one.envelope.step, "fix-review-lite");
+    assert.ok(one.envelope.summary.includes("simulated brief write failure"));
+    assert.ok(
+      one.envelope.summary.includes(`edit seq ${defined(edit).seq} appended`)
+    );
+    assert.equal(rowsOf(f.session, "edit").length, 1);
+  } finally {
+    fault.mock.restore();
+    f.cleanup();
+  }
+});
+
+test("review run --note names step note when the note append faults", async (t) => {
+  const { f } = await liteFixture();
+  const fault = failRecordWrite(t, "note", "simulated note write failure");
+
+  try {
+    const file = noteFile(f, KEY);
+    const before = stored(f.session);
+    const one = await call(f, f.session, noteRun(f, file));
+
+    fault.mock.restore();
+    assert.equal(one.exit, 2, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.reason, "fault");
+    assert.equal(one.envelope.step, "note");
+    assert.ok(one.envelope.summary.includes("simulated note write failure"));
+    assert.deepEqual(stored(f.session), before);
+  } finally {
+    fault.mock.restore();
+    f.cleanup();
+  }
+});
+
+test("review run --note names step review and keeps the note seq when the review faults", async (t) => {
+  const { f } = await liteFixture();
+  const fault = failReviewDirectory(t, f, "simulated review directory failure");
+
+  try {
+    const one = await call(f, f.session, noteRun(f, noteFile(f, KEY)));
+
+    fault.mock.restore();
+
+    const [row] = notesUnder(f.session, KEY);
+
+    assert.equal(one.exit, 2, JSON.stringify(one.envelope));
+    assert.equal(one.envelope.reason, "fault");
+    assert.equal(one.envelope.step, "review");
+    assert.ok(
+      one.envelope.summary.includes(`note seq ${defined(row).seq} appended`)
+    );
+    assert.ok(
+      one.envelope.summary.includes("simulated review directory failure")
+    );
+  } finally {
+    fault.mock.restore();
+    f.cleanup();
+  }
+});
+
+test("lint run --fix-review-lite names step edit for a malformed, unreadable or schema-invalid payload", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    const before = stored(f.session);
+    const malformed = path.join(f.root, "malformed.json");
+    const invalid = path.join(f.root, "invalid.json");
+
+    fs.writeFileSync(malformed, "{not json");
+    fs.writeFileSync(invalid, JSON.stringify({ class: "non-intent" }));
+
+    const cases: [string, string][] = [
+      ["malformed", malformed],
+      ["unreadable", path.join(f.root, "missing.json")],
+      ["schema-invalid", invalid],
+    ];
+
+    for (const [label, payload] of cases) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits keep one envelope per call
+      const refused = await call(f, f.session, combined(f, payload));
+
+      assert.equal(refused.exit, 1, label);
+      assert.equal(refused.envelope.reason, "invalid-input", label);
+      assert.equal(refused.envelope.step, "edit", label);
+      assert.equal(refused.envelope.help, "lint run", label);
+      assert.deepEqual(stored(f.session), before, label);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits keep one envelope per call
+      const plain = await call(f, f.session, [
+        "lint",
+        "run",
+        f.plan,
+        "--edit",
+        payload,
+      ]);
+
+      assert.equal(plain.exit, 1, label);
+      assert.equal(plain.envelope.step, undefined, label);
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+// SECTION: note binding, argument order and receipt budget
+test("review run --note dedupes an existing key only for the artifact its round recorded", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    const sub = path.join(f.root, "sub", "work.plan.md");
+
+    fs.mkdirSync(path.dirname(sub));
+    fs.copyFileSync(f.plan, sub);
+
+    const file = noteFile(f, KEY);
+    const recorded = await call(f, f.session, ["ledger", "append", file]);
+
+    assert.equal(recorded.exit, 0, JSON.stringify(recorded.envelope));
+
+    const before = stored(f.session);
+
+    const refused = await call(f, f.session, [
+      "review",
+      "run",
+      sub,
+      "--kind",
+      "plan",
+      "--host",
+      "opencode",
+      "--note",
+      file,
+    ]);
+
+    assert.equal(refused.exit, 1, JSON.stringify(refused.envelope));
+    assert.equal(refused.envelope.reason, "invalid-input");
+    assert.equal(refused.envelope.step, "note");
+    assert.deepEqual(stored(f.session), before);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run --note with malformed --pins refuses before any append", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    const before = stored(f.session);
+
+    const refused = await call(f, f.session, [
+      "review",
+      "run",
+      f.plan,
+      "--kind",
+      "plan",
+      "--host",
+      "opencode",
+      "--pins",
+      "not-pins",
+      "--note",
+      noteFile(f, KEY),
+    ]);
+
+    assert.equal(refused.exit, 1, JSON.stringify(refused.envelope));
+    assert.equal(refused.envelope.reason, "invalid-input");
+    assert.equal(refused.envelope.step, undefined);
+    assert.deepEqual(stored(f.session), before);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review run without --note keeps the level gate ahead of malformed --pins", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    const before = stored(f.session);
+
+    const refused = await call(f, f.session, [
+      ...nextRound(f, "xhigh"),
+      "--pins",
+      "not-pins",
+    ]);
+
+    assert.equal(refused.exit, 4, JSON.stringify(refused.envelope));
+    assert.equal(refused.envelope.reason, "level-unapproved");
+    assert.equal(refused.envelope.step, undefined);
+    assert.deepEqual(stored(f.session), before);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a combined-form failure with an oversized message keeps the step, reason and receipt in the summary", async (t) => {
+  const { f } = await liteFixture();
+  const huge = `simulated ${"x".repeat(4000)}`;
+  const directoryFault = failReviewDirectory(t, f, huge);
+  let briefFault: ReturnType<typeof failBriefWrite> | undefined;
+
+  try {
+    const noted = await call(f, f.session, noteRun(f, noteFile(f, KEY)));
+
+    directoryFault.mock.restore();
+
+    const [row] = rowsOf(f.session, "note");
+
+    assert.equal(noted.envelope.step, "review");
+    assert.ok(
+      noted.envelope.summary.startsWith(
+        `review: fault: note seq ${defined(row).seq} appended; simulated`
+      ),
+      noted.envelope.summary
+    );
+
+    const fields = fixPlan(f);
+
+    briefFault = failBriefWrite(t, huge);
+
+    const edited = await call(f, f.session, combined(f, fields));
+
+    briefFault.mock.restore();
+
+    const [edit] = rowsOf(f.session, "edit");
+
+    assert.equal(edited.envelope.step, "fix-review-lite");
+    assert.ok(
+      edited.envelope.summary.startsWith(
+        `fix-review-lite: fault: edit seq ${defined(edit).seq} appended; simulated`
+      ),
+      edited.envelope.summary
+    );
+  } finally {
+    directoryFault.mock.restore();
+    briefFault?.mock.restore();
+    f.cleanup();
+  }
+});
+
+test("review run accepts a one-item note array and refuses a longer one with the shape", async () => {
+  const { f } = await liteFixture();
+
+  try {
+    await call(f, f.session, combined(f, fixPlan(f)));
+
+    const file = noteFile(f, KEY);
+    const record: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+
+    const wrap = (...items: unknown[]) => {
+      fs.writeFileSync(file, JSON.stringify(items));
+
+      return file;
+    };
+
+    const two = await call(f, f.session, [
+      ...nextRound(f),
+      "--note",
+      wrap(record, record),
+    ]);
+
+    assert.equal(two.exit, 1, JSON.stringify(two.envelope));
+    assert.equal(two.envelope.step, "note");
+    assert.match(two.envelope.summary, /a JSON object or a one-item array/u);
+    assert.equal(rowsOf(f.session, "note").length, 0);
+
+    const one = await call(f, f.session, [
+      ...nextRound(f),
+      "--note",
+      wrap(record),
+    ]);
+
+    assert.equal(one.exit, 0, JSON.stringify(one.envelope));
+    assert.equal(notesUnder(f.session, KEY).length, 1);
   } finally {
     f.cleanup();
   }

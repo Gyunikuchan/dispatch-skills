@@ -632,30 +632,6 @@ describe("toolkit integrate step", () => {
     }
   });
 
-  it("refuses a helper cleanup without a readable bound plan", async () => {
-    const r = await toolkitRepo(helperPlan, helperFiles);
-
-    try {
-      await r.run(["worktree", "create", "T1"]);
-      fs.rmSync(path.join(r.integration, "tests/old.test.ts"));
-      fs.rmSync(path.join(r.root, "work.plan.md"));
-
-      const refused = await r.run([
-        "worktree",
-        "commit",
-        "--helper-cleanup",
-        "--reason",
-        "drop",
-      ]);
-
-      assert.equal(refused.exit, 1);
-      assert.equal(refused.output.reason, "invalid-input");
-      assert.equal(rows(r, "helper-cleanup").length, 0);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   it("splits a CRLF commit message when it recovers a fix record", async () => {
     const r = await toolkitRepo();
 

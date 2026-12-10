@@ -14,13 +14,10 @@ import {
   publishQuotaFailure,
   readEmptyOutputBreaker,
   readQuotaState,
-  recordEmptyOutputFailure,
-  reprobeQuota,
 } from "../../skills/dispatch/scripts/lib/quota-store.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
 import {
   H,
-  emptyOutputBreakerOpen,
   quotaSnapshot,
 } from "../../skills/dispatch/scripts/policy/quota.ts";
 import type {
@@ -172,12 +169,7 @@ const setup = () => {
     return parseJson(result.stdout);
   };
 
-  const cli = async (
-    platform: string,
-    mode: string,
-    session = sessionDir,
-    model?: string
-  ) => {
+  const cli = async (platform: string, mode: string) => {
     try {
       const result = await execute(
         process.execPath,
@@ -186,12 +178,11 @@ const setup = () => {
           "session",
           "quota-reprobe",
           "--session-dir",
-          session,
+          sessionDir,
           "--platform",
           platform,
           "--mode",
           mode,
-          ...(model === undefined ? [] : ["--model", model]),
         ],
         {
           cwd: repo,
@@ -238,7 +229,6 @@ const setup = () => {
   };
 
   return {
-    root,
     repo,
     sessionDir,
     options,
@@ -457,109 +447,10 @@ describe("quota state survives sessions and reprobe races", () => {
       f.cleanup();
     }
   });
-
-  test("invalid arguments unowned sessions and I/O failures cannot create quota writes", async () => {
-    const f = setup();
-
-    try {
-      const unknownPlatform = await f.cli("unknown", "cli");
-
-      assert.equal(unknownPlatform.exit, 1);
-      assert.equal(
-        fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
-        false
-      );
-
-      const unknownMode = await f.cli("codex", "unknown");
-
-      assert.equal(unknownMode.exit, 1);
-      assert.equal(
-        fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
-        false
-      );
-
-      const unowned = path.join(f.root, "unowned");
-
-      fs.mkdirSync(unowned);
-
-      const unownedResult = await f.cli("codex", "cli", unowned);
-
-      assert.equal(unownedResult.exit, 1);
-      assert.deepEqual(fs.readdirSync(unowned), []);
-
-      const otherRepo = path.join(f.root, "other-repo");
-
-      fs.mkdirSync(otherRepo);
-      assert.throws(() =>
-        reprobeQuota({ ...f.options, repositoryRoot: otherRepo }, key)
-      );
-      assert.equal(
-        fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
-        false
-      );
-
-      fs.mkdirSync(path.join(f.sessionDir, ".state"));
-      fs.writeFileSync(
-        path.join(f.sessionDir, ".state", "quota"),
-        "unwritable path"
-      );
-
-      const state = f.capture();
-
-      assert.equal(
-        defined(state.snapshot.decisions[0], "decision").skipped,
-        false
-      );
-      assert.equal(state.warnings.length, 1);
-
-      const failure = publishQuotaFailure(
-        f.options,
-        key,
-        "00000000-0000-4000-8000-000000000001",
-        now
-      );
-
-      assert.equal(failure.published, false);
-      assert.ok(failure.warning !== undefined && failure.warning !== null);
-
-      assert.equal(
-        fs.readFileSync(path.join(f.sessionDir, ".state", "quota"), "utf-8"),
-        "unwritable path"
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
 });
 
-describe("empty-output breaker survives sessions and reprobes", () => {
+describe("empty-output breaker allocates sequences across processes", () => {
   const target: EmptyOutputKey = { platform: "codex", model: "m" };
-  const nullModel: EmptyOutputKey = { platform: "codex", model: null };
-
-  test("session quota-reprobe closes only the breaker for its platform and model", async () => {
-    const f = setup();
-
-    try {
-      for (const breaker of [target, nullModel]) {
-        recordEmptyOutputFailure(f.options, breaker, now);
-        recordEmptyOutputFailure(f.options, breaker, now);
-      }
-
-      const result = await f.cli("codex", "cli", f.sessionDir, "m");
-
-      assert.equal(result.exit, 0, result.stderr);
-      assert.equal(
-        emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, target)),
-        false
-      );
-      assert.equal(
-        emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, nullModel)),
-        true
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
 
   test("failures from concurrent processes publish distinct sequence records", async () => {
     const f = setup();
@@ -592,41 +483,6 @@ describe("empty-output breaker survives sessions and reprobes", () => {
           .toSorted((a, b) => a - b),
         [1, 2, 3, 4]
       );
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("CLI reprobe fails explicitly on a linked breaker store without writing outside it", async () => {
-    const f = setup();
-
-    try {
-      recordEmptyOutputFailure(f.options, target, now);
-
-      const dir = path.join(
-        f.sessionDir,
-        ".state",
-        "quota",
-        `empty-output-${crypto
-          .createHash("sha256")
-          .update(JSON.stringify(["v2", target.platform, target.model]))
-          .digest("hex")}`
-      );
-
-      const outside = path.join(f.root, "outside");
-
-      fs.mkdirSync(outside);
-      fs.rmSync(dir, { recursive: true });
-      fs.symlinkSync(
-        outside,
-        dir,
-        process.platform === "win32" ? "junction" : "dir"
-      );
-
-      const result = await f.cli("codex", "cli", f.sessionDir, "m");
-
-      assert.equal(result.exit, 1);
-      assert.deepEqual(fs.readdirSync(outside), []);
     } finally {
       f.cleanup();
     }

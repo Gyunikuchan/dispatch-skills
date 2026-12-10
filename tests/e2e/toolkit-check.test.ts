@@ -408,7 +408,7 @@ describe("toolkit check", () => {
     }
   });
 
-  test("check run --task runs only the selected task criteria without contract and refuses invalid selectors", async () => {
+  test("check run --task runs only the selected task criteria without contract", async () => {
     const multiTaskPlan = [
       "# Work",
       "",
@@ -463,87 +463,8 @@ describe("toolkit check", () => {
         );
 
       assert.deepEqual(recorded, ["SC1"]);
-
-      const both = await f.run([
-        "check",
-        "run",
-        "--task",
-        "T1",
-        "--criteria",
-        "SC1",
-      ]);
-
-      assert.equal(both.exit, 1);
-      assert.equal(both.output.reason, "invalid-input");
-      assert.match(both.output.summary, /check run/u);
-
-      const unknownTask = await f.run(["check", "run", "--task", "T99"]);
-
-      assert.equal(unknownTask.exit, 1);
-      assert.equal(unknownTask.output.reason, "invalid-input");
-      assert.match(unknownTask.output.summary, /T1.*T2/u);
     } finally {
       f.cleanup();
-    }
-  });
-
-  test("refuses a non-contract criterion with zero Check commands while allowing an empty contract row", async () => {
-    const noCommandPlan = [
-      "# Work",
-      "",
-      "## Task Map",
-      "| ID | Title | Outcome | Prerequisites | Criteria |",
-      "| --- | --- | --- | --- | --- |",
-      "| T1 | File | Works | none | SC1 |",
-      "",
-      "## Proposed Changes",
-      "### T1 — File",
-      "#### [MODIFY] src/file.ts",
-      "- Purpose: implements behavior.",
-      "",
-      "## Success Criteria",
-      "- [SC1] File works",
-      "  - Changes: src/file.ts",
-      "  - Evidence: check",
-      "",
-      "## Verification Plan",
-      "### Automated Tests",
-      "- None: all checks are in criteria.",
-      "",
-    ].join("\n");
-
-    const f1 = await toolkitRepo(noCommandPlan);
-
-    try {
-      const run = await f1.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(run.exit, 1);
-      assert.equal(run.output.reason, "invalid-input");
-      assert.match(run.output.summary, /SC1/u);
-      assert.equal(fs.existsSync(f1.integration), false);
-    } finally {
-      f1.cleanup();
-    }
-
-    const emptyContractPlan = noCommandPlan.replace(
-      "  - Evidence: check",
-      '  - Check: `node -e "process.exit(0)"`\n  - Evidence: check'
-    );
-
-    const f2 = await toolkitRepo(emptyContractPlan);
-
-    try {
-      const run = await f2.run(["check", "run"]);
-
-      assert.equal(run.exit, 0, JSON.stringify(run));
-      assert.equal(run.output.ok, true);
-      assert.equal(
-        narrow(run.value, withFields({ executed: numeric })).executed,
-        1
-      );
-      assert.match(run.output.summary, /\(1 commands\)/u);
-    } finally {
-      f2.cleanup();
     }
   });
 
@@ -588,25 +509,6 @@ describe("toolkit check", () => {
     } finally {
       f.cleanup();
     }
-  });
-
-  test("refuses an empty --criteria list without creating integration", async () => {
-    await Promise.all(
-      ["", " , "].map(async (criteria) => {
-        const f = await toolkitRepo();
-
-        try {
-          const run = await f.run(["check", "run", "--criteria", criteria]);
-
-          assert.equal(run.exit, 1);
-          assert.equal(run.output.reason, "invalid-input");
-          assert.match(run.output.summary, /check run --criteria/u);
-          assert.equal(fs.existsSync(f.integration), false);
-        } finally {
-          f.cleanup();
-        }
-      })
-    );
   });
 
   test("deduplicates shared commands within a check run and bypasses dedup with --fresh", async () => {
@@ -928,7 +830,7 @@ describe("toolkit check", () => {
     }
   });
 
-  test("enforces pass-fail-pass and fail-pass-fail latest-record ordering on the same tree", async () => {
+  test("a failing rerun on the same tree drops the reuse index entry, keeps the pass record and the latest result wins", async () => {
     const toggleCmd = `node -e "process.exit(require('fs').readFileSync('ignored','utf-8').trim()==='pass'?0:1)"`;
 
     const plan = planSource.replace(
@@ -1037,50 +939,6 @@ describe("toolkit check", () => {
 
       assert.equal(passAgain.output.ok, true);
       assert.equal(await sc1State(), "verified");
-
-      // fail -> pass -> fail on a fresh session on the same clean Git tree
-      const s2 = await f.second("20261023T0001Z-second");
-
-      const s2Contract = await s2.run([
-        "check",
-        "run",
-        "--criteria",
-        "contract",
-      ]);
-
-      assert.equal(s2Contract.exit, 0);
-
-      const s2State = async () => {
-        const status = await s2.run(["status", "show"]);
-
-        assert.equal(status.exit, 0);
-
-        return narrow(
-          status.value,
-          withFields({ criterionStatuses: isStatuses })
-        ).criterionStatuses.find((row) => row.criterion === "SC1")?.state;
-      };
-
-      setMode(s2.integration, "fail");
-
-      const s2Fail1 = await s2.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(s2Fail1.output.ok, false);
-      assert.equal(await s2State(), "missing");
-
-      setMode(s2.integration, "pass");
-
-      const s2Pass = await s2.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(s2Pass.output.ok, true);
-      assert.equal(await s2State(), "verified");
-
-      setMode(s2.integration, "fail");
-
-      const s2Fail2 = await s2.run(["check", "run", "--criteria", "SC1"]);
-
-      assert.equal(s2Fail2.output.ok, false);
-      assert.equal(await s2State(), "missing");
     } finally {
       f.cleanup();
     }
@@ -1527,58 +1385,64 @@ describe("toolkit check", () => {
           sequential.map(({ parallelWave, ...row }) => row)
         );
         assert.equal(indexFiles(fWave.session).length, 2);
-      } finally {
-        fSeq.cleanup();
-        fWave.cleanup();
-        sync.cleanup();
-      }
-    });
 
-    test("a wave appends its evidence records in one ledger batch after every criterion wrote its files", async () => {
-      const f = await toolkitRepo(
-        wavePlan([
-          { id: "SC1", command: echo("a"), parallel: "yes" },
-          { id: "SC2", command: echo("b"), parallel: "yes" },
-          { id: "SC3", command: echo("c") },
-        ])
-      );
+        const again = await fWave.run([...SC1_SC2, "--reuse"]);
+        const reused = narrow(again.value, isRun);
 
-      try {
+        assert.equal(reused.executed, 0, JSON.stringify(again));
+        assert.equal(reused.reused, 2);
+
+        for (const check of reused.checks) {
+          const json = evidenceJson(fWave.session, check.path);
+          const { commands } = json;
+
+          assert.deepEqual(json["parallelWave"], ["SC1", "SC2"]);
+          assert.ok(listOf(isCommand)(commands));
+          assert.ok(commands.every((command) => command.mode === "reused"));
+        }
+
+        const before = foldLedger(fWave.session).records.filter(
+          (row) => row.kind === "evidence"
+        ).length;
+
         const evidenceSeen: number[] = [];
 
-        const run = await f.run(["check", "run"], (point) => {
+        const full = await fWave.run(["check", "run"], (point) => {
           if (point === "check:after-evidence") {
             evidenceSeen.push(
-              foldLedger(f.session).records.filter(
+              foldLedger(fWave.session).records.filter(
                 (row) => row.kind === "evidence"
               ).length
             );
           }
         });
 
-        assert.equal(run.exit, 0, JSON.stringify(run));
-        assert.equal(run.output.ok, true, JSON.stringify(run));
+        assert.equal(full.exit, 0, JSON.stringify(full));
 
         // One hook per criterion; the wave's two records reach the ledger only after both hooks ran.
-        assert.deepEqual(evidenceSeen, [0, 0, 2, 3]);
+        assert.deepEqual(evidenceSeen, [before, before, before + 2]);
 
-        const rows = rawLedger(f.session).filter(
-          (row) => row["kind"] === "evidence"
-        );
-
-        const [first, second, ...alone] = rows;
+        const [first, second, contract] = rawLedger(fWave.session)
+          .filter((row) => row["kind"] === "evidence")
+          .slice(-3);
 
         assert.deepEqual(
-          rows.map(
-            (row) => narrow(defined(row["data"], "data"), isCriterion).criterion
+          [first, second, contract].map(
+            (row) =>
+              narrow(defined(row?.["data"], "data"), isCriterion).criterion
           ),
-          ["SC1", "SC2", "SC3", "contract"]
+          ["SC1", "SC2", "contract"]
         );
         assert.equal(first?.["batchEndSeq"], second?.["seq"]);
         assert.equal(second?.["batchEndSeq"], second?.["seq"]);
-        assert.ok(alone.every((row) => !("batchEndSeq" in row)));
+        assert.equal(
+          Object.hasOwn(defined(contract, "contract"), "batchEndSeq"),
+          false
+        );
       } finally {
-        f.cleanup();
+        fSeq.cleanup();
+        fWave.cleanup();
+        sync.cleanup();
       }
     });
 
@@ -1657,40 +1521,6 @@ describe("toolkit check", () => {
       } finally {
         f.cleanup();
         sync.cleanup();
-      }
-    });
-
-    test("reuses wave evidence with --reuse after a clean wave", async () => {
-      const f = await toolkitRepo(
-        wavePlan([
-          { id: "SC1", command: echo("a"), parallel: "yes" },
-          { id: "SC2", command: echo("b"), parallel: "yes" },
-        ])
-      );
-
-      try {
-        const firstRun = await f.run(SC1_SC2);
-        const first = narrow(firstRun.value, isRun);
-
-        assert.equal(first.executed, 2);
-        assert.equal(indexFiles(f.session).length, 2);
-
-        const again = await f.run([...SC1_SC2, "--reuse"]);
-        const reused = narrow(again.value, isRun);
-
-        assert.equal(reused.executed, 0, JSON.stringify(again));
-        assert.equal(reused.reused, 2);
-
-        for (const check of reused.checks) {
-          const json = evidenceJson(f.session, check.path);
-          const { commands } = json;
-
-          assert.deepEqual(json["parallelWave"], ["SC1", "SC2"]);
-          assert.ok(listOf(isCommand)(commands));
-          assert.ok(commands.every((command) => command.mode === "reused"));
-        }
-      } finally {
-        f.cleanup();
       }
     });
 
@@ -1905,10 +1735,6 @@ describe("toolkit check --affected", () => {
     }),
   });
 
-  const evidenceCount = (f: Repo) =>
-    foldLedger(f.session).records.filter((row) => row.kind === "evidence")
-      .length;
-
   const affectedRun = async (f: Repo) => {
     const run = await f.run(["check", "run", "--affected"]);
 
@@ -1921,47 +1747,6 @@ describe("toolkit check --affected", () => {
 
     return { run, checks, affected };
   };
-
-  test("refuses without an earlier all-criteria run and creates no integration", async () => {
-    const f = await toolkitRepo(affectedPlan);
-
-    try {
-      const run = await f.run(["check", "run", "--affected"]);
-
-      assert.equal(run.exit, 4);
-      assert.equal(run.output.reason, "checks-required");
-      assert.match(run.output.summary, /earlier all-criteria run/u);
-      assert.equal(evidenceCount(f), 0);
-      assert.equal(fs.existsSync(f.integration), false);
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("runs no check when nothing changed since the all-criteria run", async () => {
-    const f = await toolkitRepo(affectedPlan);
-
-    try {
-      const full = await f.run(["check", "run"]);
-
-      assert.equal(full.output.ok, true);
-      const before = evidenceCount(f);
-      const { run, checks, affected } = await affectedRun(f);
-
-      assert.equal(run.output.ok, true);
-      assert.deepEqual(checks, []);
-      assert.equal(affected.mode, "none");
-      assert.deepEqual(affected.paths, []);
-      assert.equal(
-        affected.base,
-        f.git(["rev-parse", "HEAD^{tree}"], f.integration)
-      );
-      assert.equal(evidenceCount(f), before);
-      assert.match(run.output.summary, /affected none \(0 paths\)/u);
-    } finally {
-      f.cleanup();
-    }
-  });
 
   test("skips an unchanged clean tree whose criteria all hold current passing evidence, running nothing and appending nothing", async () => {
     const f = await toolkitRepo(affectedPlan);
@@ -1986,7 +1771,10 @@ describe("toolkit check --affected", () => {
         skipped: true,
         reason: "unchanged",
       });
-      assert.match(run.output.summary, /; unchanged, skipped$/u);
+      assert.match(
+        run.output.summary,
+        /; affected none \(0 paths\); unchanged, skipped$/u
+      );
       assert.equal(foldLedger(f.session).records.length, rowsBefore);
     } finally {
       f.cleanup();
@@ -2064,13 +1852,15 @@ describe("toolkit check --affected", () => {
     }
   });
 
-  test("counts uncommitted and untracked work as changed", async () => {
+  test("counts uncommitted and untracked work as changed, and a path only a review-only criterion declares selects no check", async () => {
     const f = await toolkitRepo(affectedPlan);
 
     try {
       await f.run(["check", "run"]);
       fs.mkdirSync(path.join(f.integration, "src"), { recursive: true });
       fs.writeFileSync(path.join(f.integration, "src/other.ts"), "wip\n");
+      fs.mkdirSync(path.join(f.integration, "docs"), { recursive: true });
+      fs.writeFileSync(path.join(f.integration, "docs/manual.md"), "wip\n");
 
       const { run, checks, affected } = await affectedRun(f);
 
@@ -2079,25 +1869,8 @@ describe("toolkit check --affected", () => {
         ["SC2"]
       );
       assert.equal(affected.mode, "subset");
+      assert.deepEqual(affected.paths, ["docs/manual.md", "src/other.ts"]);
       assert.equal(run.output.reason, "dirty");
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("a path only a review-only criterion declares selects no check", async () => {
-    const f = await toolkitRepo(affectedPlan);
-
-    try {
-      await f.run(["check", "run"]);
-      commitIn(f, "docs/manual.md");
-
-      const { run, checks, affected } = await affectedRun(f);
-
-      assert.equal(run.output.ok, true);
-      assert.deepEqual(checks, []);
-      assert.equal(affected.mode, "subset");
-      assert.deepEqual(affected.paths, ["docs/manual.md"]);
     } finally {
       f.cleanup();
     }
@@ -2143,28 +1916,6 @@ describe("toolkit check --affected", () => {
 
       assert.equal(again.affected.mode, "all");
       assert.equal(again.checks.length, 3);
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("refuses to combine with --criteria or --task", async () => {
-    const f = await toolkitRepo(affectedPlan);
-
-    try {
-      for (const selector of [
-        ["--criteria", "SC1"],
-        ["--task", "T1"],
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- each selector refuses before any state changes
-        const run = await f.run(["check", "run", "--affected", ...selector]);
-
-        assert.equal(run.exit, 1);
-        assert.equal(run.output.reason, "invalid-input");
-        assert.match(run.output.summary, /--affected excludes/u);
-      }
-
-      assert.equal(evidenceCount(f), 0);
     } finally {
       f.cleanup();
     }

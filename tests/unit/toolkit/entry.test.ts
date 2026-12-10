@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
@@ -12,10 +13,15 @@ import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts"
 import {
   publishDeadCli,
   readDeadCliBreaker,
+  readEmptyOutputBreaker,
+  recordEmptyOutputFailure,
 } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
-import { H } from "../../../skills/dispatch/scripts/policy/quota.ts";
+import {
+  H,
+  emptyOutputBreakerOpen,
+} from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { main as toolkitMain } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   CALL_TABLE_MAX_BYTES,
@@ -42,6 +48,7 @@ import {
   narrow,
   optional,
   parseJson,
+  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
@@ -275,6 +282,112 @@ test("quota-reprobe resets the dead-CLI breaker", async () => {
     const newest = readDeadCliBreaker(store, target).records.at(-1);
 
     assert.ok(newest?.kind === "round-reset" && newest.reason === "reprobe");
+  } finally {
+    f.cleanup();
+  }
+});
+
+const reprobeArgs = (sessionDir: string, model?: string) => [
+  "session",
+  "quota-reprobe",
+  "--session-dir",
+  sessionDir,
+  "--platform",
+  "codex",
+  "--mode",
+  "cli",
+  ...(model === undefined ? [] : ["--model", model]),
+];
+
+test("quota-reprobe refuses a folder without a session manifest as usage and writes nothing", async () => {
+  const f = sessionFixture({ memory: true });
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  try {
+    const unowned = path.join(f.root, "unowned");
+    fs.mkdirSync(unowned);
+
+    assert.equal(await entryMain(reprobeArgs(unowned), deps), 1);
+    assert.equal(f.output().reason, "usage");
+    assert.deepEqual(fs.readdirSync(unowned), []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("quota-reprobe closes only the empty-output breaker of its platform and model", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const store = {
+    sessionDir: f.session,
+    repositoryRoot: f.root,
+    bucketWidth: H,
+  };
+
+  const target = { platform: "codex", model: "m" };
+  const nullModel = { platform: "codex", model: null };
+
+  try {
+    for (const breaker of [target, nullModel]) {
+      recordEmptyOutputFailure(store, breaker, 1);
+      recordEmptyOutputFailure(store, breaker, 1);
+    }
+
+    assert.equal(await entryMain(reprobeArgs(f.session, "m"), deps), 0);
+    assert.equal(
+      emptyOutputBreakerOpen(readEmptyOutputBreaker(store, target)),
+      false
+    );
+    assert.equal(
+      emptyOutputBreakerOpen(readEmptyOutputBreaker(store, nullModel)),
+      true
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("quota-reprobe refuses a linked empty-output breaker store as usage without writing outside it", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const store = {
+    sessionDir: f.session,
+    repositoryRoot: f.root,
+    bucketWidth: H,
+  };
+
+  const target = { platform: "codex", model: "m" };
+
+  try {
+    recordEmptyOutputFailure(store, target, 1);
+
+    const dir = path.join(
+      f.session,
+      ".state",
+      "quota",
+      `empty-output-${crypto
+        .createHash("sha256")
+        .update(JSON.stringify(["v2", target.platform, target.model]))
+        .digest("hex")}`
+    );
+
+    const outside = path.join(f.root, "outside");
+    fs.mkdirSync(outside);
+    fs.rmSync(dir, { recursive: true });
+    fs.symlinkSync(
+      outside,
+      dir,
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    assert.equal(await entryMain(reprobeArgs(f.session, "m"), deps), 1);
+    assert.equal(f.output().reason, "usage");
+    assert.deepEqual(fs.readdirSync(outside), []);
   } finally {
     f.cleanup();
   }
@@ -1600,6 +1713,167 @@ test("session seed-increment names its refusal reason through the entry", async 
     const refused = await run(seed(design), 1);
     assert.equal(refused.reason, "design-approval-pending");
     assert.equal(refused.ok, false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+// A design with I01 ready and I02 waiting on it.
+const TWO_INCREMENT_DESIGN = [
+  "# Importer design",
+  "",
+  `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
+  "> **Decide:** none",
+  "> **Risk:** med — touches ingestion",
+  "> **Increments:** 2",
+  "",
+  "## At a Glance",
+  "- Stage the importer.",
+  "",
+  "## Approach",
+  "REQ-1 strategy",
+  "",
+  "## Architecture & Boundaries",
+  "How.",
+  "",
+  "## Alternatives & Decisions",
+  "Chosen.",
+  "",
+  "## Risks, Security & Operations",
+  "Risks.",
+  "",
+  "## Increment Dependency Graph",
+  "| ID | Priority | Summary | Prerequisites | Paths |",
+  "| --- | --- | --- | --- | --- |",
+  "| I01 | 1 | Step I01 | none | src/i01.ts |",
+  "| I02 | 2 | Step I02 | I01 | src/i02.ts |",
+  "",
+  "## Increment Details",
+  ...["I01", "I02"].flatMap((id) => [
+    `### ${id} Step`,
+    `- ${id} behaviour is implemented.`,
+    "<details>",
+    "<summary>Increment contract</summary>",
+    "",
+    `- Scope: src/${id.toLowerCase()}.ts`,
+    "- Non-scope: other modules",
+    `- Affected contracts: ${id} contract`,
+    `- Validation: node --test ${id}`,
+    `- Rollback boundary: revert ${id}`,
+    "- Parallel safety: Safe",
+    "</details>",
+    "",
+  ]),
+  "## Final Integration",
+  "Run everything.",
+  "",
+  "## Review Findings & Resolutions",
+  "*No reviews conducted yet.*",
+  "",
+].join("\n");
+
+test("status show --resume on a design session lists the ready increment, then reports it active once session seed-increment seeds it", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
+  fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const run = async (args: string[]) => {
+    f.lines.length = 0;
+    const exit = await entryMain(args, deps);
+    assert.equal(exit, 0, f.lines.join(""));
+
+    return f.output();
+  };
+
+  try {
+    const opened = await run([
+      "session",
+      "init",
+      "--objective",
+      "Design the importer",
+      "--session-id",
+      "design-1",
+      "--host",
+      "claude",
+    ]);
+
+    const design = defined(opened.path);
+
+    const append = async (record: Parameters<typeof appendRecords>[1]) =>
+      await appendRecords(design, record, f.deps);
+
+    await append({
+      kind: "bind",
+      key: "bind",
+      by: "tool",
+      data: { spec: "mission.spec.md", design: "work.design.md" },
+    });
+    await append({
+      kind: "level",
+      key: "level",
+      by: "orchestrator",
+      data: { level: "medium" },
+    });
+
+    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+
+    await append({
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "confirmed",
+      data: { spec: defined(hashes.spec) },
+    });
+    await append({
+      kind: "approval",
+      key: "approval",
+      by: "user",
+      quote: "approved",
+      data: { spec: defined(hashes.spec), design: defined(hashes.design) },
+    });
+
+    const resumed = async () => {
+      const shown = await run([
+        "status",
+        "show",
+        "--resume",
+        "--session",
+        design,
+      ]);
+
+      return readJson(defined(shown.path), jsonObject);
+    };
+
+    assert.deepEqual(await resumed(), {
+      next: "continue",
+      reason: "increment-ready",
+      action: "session seed-increment",
+      increments: [
+        {
+          id: "I01",
+          state: "ready",
+          action:
+            "session seed-increment --design-session <session> --increment I01 --host <platform>",
+        },
+      ],
+    });
+
+    await run(["session", ...seed(design)]);
+
+    assert.deepEqual(await resumed(), {
+      next: "inspect",
+      reason: "increment-active",
+      action: "brief orchestrator",
+      increments: [
+        {
+          id: "I01",
+          state: "seeded",
+          action: "brief orchestrator --increment I01",
+        },
+      ],
+    });
   } finally {
     f.cleanup();
   }

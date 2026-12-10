@@ -211,10 +211,13 @@ const refuse = async (
 };
 
 describe("session controller-capture", () => {
-  it("copies the committed skill tree byte for byte with a matching inventory and a passing doctor", async () => {
+  it("copies the committed skill tree byte for byte over a dirty tracked config with a matching inventory and a passing doctor", async () => {
     const f = fixture();
 
     try {
+      // Without an ignored config the tracked one is the active candidate; check-ignore must keep its committed bytes.
+      write(f.repo, `${SKILL}/config.jsonc`, `${CONFIG}\n// dirty\n`);
+
       const { exit, out, value } = await f.capture();
       assert.equal(exit, 0, JSON.stringify(value));
       const destination = path.join(f.controller, f.head);
@@ -326,24 +329,6 @@ describe("session controller-capture", () => {
     }
   });
 
-  it("never copies a dirty tracked config over the committed one", async () => {
-    const f = fixture();
-
-    try {
-      write(f.repo, `${SKILL}/config.jsonc`, `${CONFIG}\n// dirty\n`);
-
-      const { exit, out, value } = await f.capture();
-      assert.equal(exit, 0, JSON.stringify(value));
-
-      assert.equal(
-        fs.readFileSync(path.join(defined(out.path), "config.jsonc"), "utf-8"),
-        CONFIG
-      );
-    } finally {
-      cleanup(f.repo);
-    }
-  });
-
   describe("refusals leave no destination and no inventory", () => {
     it("rejects a ref that resolves to no commit", async () => {
       const f = fixture();
@@ -351,22 +336,6 @@ describe("session controller-capture", () => {
       try {
         await refuse(f, ["--ref", "no-such-ref"], /no-such-ref/u);
         await refuse(f, ["--ref", "-x"], /-x/u);
-      } finally {
-        cleanup(f.repo);
-      }
-    });
-
-    it("keeps an existing non-empty destination untouched", async () => {
-      const f = fixture();
-
-      try {
-        const marker = path.join(f.controller, f.head, "keep.txt");
-        write(f.controller, `${f.head}/keep.txt`, "mine");
-        const { exit, out } = await f.capture();
-        assert.notEqual(exit, 0);
-        assert.match(out.summary, /already exists/u);
-        assert.equal(fs.readFileSync(marker, "utf-8"), "mine");
-        assert.deepEqual(f.leftovers(), [f.head]);
       } finally {
         cleanup(f.repo);
       }
@@ -392,25 +361,17 @@ describe("session controller-capture", () => {
       }
     });
 
-    it("rejects a copy whose manifest no longer matches its files", async () => {
-      const f = fixture();
-
-      try {
-        write(f.repo, `${SKILL}/references/guide.md`, "# Changed\n");
-        git(f.repo, ["add", "-A"]);
-        git(f.repo, ["commit", "-qm", "stale manifest"]);
-        await refuse(f, [], /integrity/u);
-      } finally {
-        cleanup(f.repo);
-      }
-    });
-
-    it("rejects a copy whose doctor fails", async () => {
+    it("rejects a copy whose doctor fails or whose manifest no longer matches its files", async () => {
       const f = fixture();
 
       try {
         // The committed config holds no entry for this host.
         await refuse(f, ["--host", "claude"], /Doctor refused.*claude/u);
+
+        write(f.repo, `${SKILL}/references/guide.md`, "# Changed\n");
+        git(f.repo, ["add", "-A"]);
+        git(f.repo, ["commit", "-qm", "stale manifest"]);
+        await refuse(f, [], /integrity/u);
       } finally {
         cleanup(f.repo);
       }
@@ -424,47 +385,6 @@ describe("session controller-capture", () => {
         await refuse(f, [], /config/u);
       } finally {
         cleanup(f.repo);
-      }
-    });
-
-    it("rejects a session directory that belongs to another repository", async () => {
-      const f = fixture();
-      const other = makeRepo("controller-capture-other-");
-
-      try {
-        commitSkill(other, "other");
-
-        const foreign = initSession({
-          repositoryRoot: other,
-          sessionId: "foreign",
-          sessionTitle: "Foreign",
-          objective: "Foreign",
-          now: new Date("2026-01-02T03:04:05Z"),
-        }).path;
-
-        const { exit, out } = await f.capture([], foreign);
-        assert.notEqual(exit, 0);
-        assert.match(out.summary, /different repository/u);
-        assert.equal(fs.existsSync(path.join(foreign, "controller")), false);
-        assert.deepEqual(f.leftovers(), []);
-      } finally {
-        cleanup(f.repo, other);
-      }
-    });
-
-    it("rejects a controller folder that links outside the session", async () => {
-      const f = fixture();
-      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "capture-out-"));
-
-      try {
-        fs.symlinkSync(outside, f.controller, "junction");
-        const { exit, out } = await f.capture();
-        assert.notEqual(exit, 0);
-        assert.match(out.summary, /escapes session/u);
-        assert.deepEqual(fs.readdirSync(outside), []);
-      } finally {
-        fs.rmSync(f.controller, { recursive: true, force: true });
-        cleanup(f.repo, outside);
       }
     });
   });

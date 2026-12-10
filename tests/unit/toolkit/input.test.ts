@@ -4,13 +4,8 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
-import {
-  renderExplorerBrief,
-  renderTestCleanupBrief,
-} from "../../../skills/dispatch/scripts/toolkit/brief-utility.ts";
 import { renderVerifierBrief } from "../../../skills/dispatch/scripts/toolkit/brief-verifier.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { delegateRun } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
 import { deliver } from "../../../skills/dispatch/scripts/toolkit/deliver.ts";
 import type { HandlerContext } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
@@ -27,7 +22,16 @@ import {
   checks as checkPlan,
   loadPlan,
 } from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
-import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
+import {
+  defined,
+  jsonObject,
+  listOf,
+  narrow,
+  optional,
+  readJson,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const MINIMAL_PLAN = [
@@ -96,6 +100,187 @@ const renderedBriefText = (rendered: { value?: unknown }) =>
 
 const kindOf = (rendered: { value?: unknown }) =>
   narrow(rendered.value, withFields({ briefPath: text, kind: text }));
+
+const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
+  f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact("work.plan.md", MINIMAL_PLAN);
+  await appendRecords(
+    f.session,
+    {
+      kind: "bind",
+      key: "bind-brief",
+      by: "orchestrator",
+      data: { spec: "mission.spec.md", plan: "work.plan.md" },
+    },
+    f.deps
+  );
+  f.deps.orchestrator = { platform: "codex", model: null };
+
+  // test-cleanup classifies the open integration's diff through Git; this stub reports one code path.
+  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+    recursive: true,
+  });
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "integration",
+        base: "a".repeat(40),
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+  f.deps.run = async (argv) => {
+    await Promise.resolve();
+
+    return {
+      exit: 0,
+      stdout: argv.includes("rev-parse")
+        ? `${"b".repeat(40)}\n`
+        : "src/file.ts\0",
+      stderr: "",
+    };
+  };
+};
+
+const openCommitSession = async (f: ReturnType<typeof sessionFixture>) => {
+  const from = "a".repeat(40);
+  const to = "b".repeat(40);
+  const tree = "c".repeat(40);
+
+  fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
+    recursive: true,
+  });
+  f.artifact("mission.spec.md", "# Mission\n");
+  f.artifact(
+    "work.plan.md",
+    [
+      "# Work",
+      "## Task Map",
+      "| ID | Title | Outcome | Prerequisites | Criteria |",
+      "| --- | --- | --- | --- | --- |",
+      "| T1 | Tests | Tests pass | none | SC1 |",
+      "## Proposed Changes",
+      "### T1 — Tests",
+      "#### [MODIFY] tests/step.ts",
+      "- Purpose: Tests behavior.",
+      "## Success Criteria",
+      "- [SC1] Tests pass",
+      "  - Changes: tests/step.ts",
+      "  - Tests: tests/step.ts",
+      "  - Check: `node --version`",
+      "  - Evidence: check",
+      "## Verification Plan",
+      "### Automated Tests",
+      "- `node --version`",
+    ].join("\n")
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "bind",
+      key: "bind-brief",
+      by: "orchestrator",
+      data: { spec: "mission.spec.md", plan: "work.plan.md" },
+    },
+    f.deps
+  );
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      key: "opened-1",
+      by: "tool",
+      data: {
+        phase: "opened",
+        path: ".state/worktrees/integration",
+        branch: "dispatch/test/integration",
+        base: from,
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+  const check = defined(
+    checkPlan(loadPlan(foldLedger(f.session), readManifest(f.session))).find(
+      (row) => row.criterion === "SC1"
+    )
+  );
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "evidence",
+      key: "ev-1",
+      by: "tool",
+      data: {
+        criterion: "SC1",
+        commandDigest: check.commandDigest,
+        tree,
+        before: tree,
+        after: tree,
+        clean: true,
+        exit: 0,
+        path: ".state/evidence/test.json",
+      },
+    },
+    f.deps
+  );
+
+  let head = from;
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv) => {
+    const args = argv.slice(1);
+
+    if (args[0] === "rev-parse") {
+      let stdout: string;
+
+      if (args[1] === "HEAD") {
+        stdout = head;
+      } else if (args[1] === "HEAD^") {
+        stdout = from;
+      } else {
+        stdout = tree;
+      }
+
+      return Promise.resolve({
+        exit: 0,
+        stdout,
+        stderr: "",
+      });
+    }
+
+    if (args[0] === "diff") {
+      return Promise.resolve({
+        exit: 0,
+        stdout: "tests/step.ts\0",
+        stderr: "",
+      });
+    }
+
+    if (args[0] === "commit") {
+      head = to;
+
+      return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
+    }
+
+    if (args[0] === "ls-files" || args[0] === "add" || args[0] === "log") {
+      return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
+    }
+
+    throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
+  };
+
+  return { from };
+};
 
 describe("unified payload input reader and handlers", () => {
   test("readTextPayload reads file, stdin -, and inline flags with UTF-8 BOM stripping and fail-closed conflicts", () => {
@@ -403,281 +588,6 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
-  test("brief explorer renders a research brief from direct flags, a map brief with an output path, and writes nothing when the forms mix", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      f.deps.orchestrator = { platform: "codex", model: null };
-
-      const research = await renderExplorerBrief(
-        makeContext(f, [], { objective: "Explore inputs", questions: "How?" })
-      );
-
-      assert.equal(research.ok, true);
-      assert.equal(kindOf(research).kind, "research");
-
-      assert.match(
-        fs.readFileSync(kindOf(research).briefPath, "utf-8"),
-        /Explore inputs[\s\S]*How\?/u
-      );
-
-      const map = await renderExplorerBrief(
-        makeContext(f, [], {
-          objective: "Explore inputs",
-          questions: "How?",
-          "output-path": "inputs.context.md",
-        })
-      );
-
-      assert.equal(kindOf(map).kind, "map");
-      assert.match(
-        fs.readFileSync(kindOf(map).briefPath, "utf-8"),
-        /inputs\.context\.md/u
-      );
-
-      const briefs = path.join(f.session, ".state", "briefs");
-      const before = fs.readdirSync(briefs);
-      f.deps.readStdin = () => "{}";
-
-      for (const mixed of [
-        makeContext(f, [], {
-          objective: "Explore",
-          questions: "How?",
-          json: "{}",
-        }),
-        makeContext(f, ["-"], { objective: "Explore", questions: "How?" }),
-        makeContext(f, [], { "output-path": "inputs.context.md" }),
-        makeContext(f, [], { objective: "Explore" }),
-      ]) {
-        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await assertInvalidInputAsync(
-          async () => await renderExplorerBrief(mixed)
-        );
-        assert.deepEqual(fs.readdirSync(briefs), before);
-      }
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("delegateRun accepts stdin - with BOM and inline --text while rejecting conflicts and blanks", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      const skill = path.join(f.root, "skill");
-      fs.mkdirSync(skill);
-      fs.writeFileSync(
-        path.join(skill, "config.jsonc"),
-        JSON.stringify({
-          reasoning: {
-            codex: { targets: [{ medium: { model: "answer" } }] },
-          },
-        })
-      );
-      f.deps.skillRoot = skill;
-      f.deps.orchestrator = { platform: "opencode", model: null };
-      f.script("codex", "answer", "Answer from delegate");
-
-      f.deps.readStdin = () => "\uFEFFQuestion from stdin?";
-      const stdinResult = await delegateRun(makeContext(f, ["-"]));
-      assert.equal(stdinResult.ok, true);
-      assert.match(
-        fs.readFileSync(defined(f.launches[0]).request.promptPath, "utf-8"),
-        /Question from stdin\?/u
-      );
-
-      const inlineResult = await delegateRun(
-        makeContext(f, [], { text: "Inline delegate question?" })
-      );
-
-      assert.equal(inlineResult.ok, true);
-      assert.match(
-        fs.readFileSync(defined(f.launches[1]).request.promptPath, "utf-8"),
-        /Inline delegate question\?/u
-      );
-
-      const qFile = f.artifact("q.md", "File question?");
-      await assertInvalidInputAsync(
-        async () =>
-          await delegateRun(makeContext(f, [qFile], { text: "Conflict" }))
-      );
-      await assertInvalidInputAsync(
-        async () => await delegateRun(makeContext(f, [], { text: "   " }))
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("brief handlers accept stdin -, inline --json, and test-cleanup co-required direct flags", async () => {
-    const f = sessionFixture({ memory: true });
-
-    try {
-      f.artifact("mission.spec.md", "# Mission\n");
-      f.artifact("work.plan.md", MINIMAL_PLAN);
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          key: "bind-brief",
-          by: "orchestrator",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
-      f.deps.orchestrator = { platform: "codex", model: null };
-
-      // test-cleanup classifies the open integration's diff through Git; this stub reports one code path.
-      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
-        recursive: true,
-      });
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "integration",
-            base: "a".repeat(40),
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
-
-      f.deps.run = async (argv) => {
-        await Promise.resolve();
-
-        return {
-          exit: 0,
-          stdout: argv.includes("rev-parse")
-            ? `${"b".repeat(40)}\n`
-            : "src/file.ts\0",
-          stderr: "",
-        };
-      };
-
-      // explorer via stdin - (BOM) and --json
-      f.deps.readStdin = () =>
-        '\uFEFF{"objective":"Explore","questions":["- How?"]}';
-      const expStdin = await renderExplorerBrief(makeContext(f, ["-"]));
-      assert.equal(expStdin.ok, true);
-
-      const expInline = await renderExplorerBrief(
-        makeContext(f, [], {
-          json: '{"objective":"Explore","questions":["- How?"]}',
-        })
-      );
-
-      assert.equal(expInline.ok, true);
-      assert.equal(
-        fs.readFileSync(
-          narrow(expStdin.value, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        ),
-        fs.readFileSync(
-          narrow(expInline.value, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        )
-      );
-      await assertInvalidInputAsync(
-        async () =>
-          await renderExplorerBrief(makeContext(f, ["-"], { json: "{}" }))
-      );
-      await assertInvalidInputAsync(
-        async () =>
-          await renderExplorerBrief(makeContext(f, [], { json: "[]" }))
-      );
-      await assertInvalidInputAsync(
-        async () =>
-          await renderExplorerBrief(
-            makeContext(f, [], {
-              json: '{"objective":"Explore","questions":"- How?","extra":"x"}',
-            })
-          )
-      );
-
-      // verifier via stdin - and --json
-      f.deps.readStdin = () =>
-        '\uFEFF{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","cycle":"1","focus":"Check SC1"}';
-      const verStdin = await renderVerifierBrief(makeContext(f, ["-"]));
-      assert.equal(verStdin.ok, true);
-
-      const verInline = await renderVerifierBrief(
-        makeContext(f, [], {
-          json: '{"checkoutPath":"chk","base":"abc","specPath":"mission.spec.md","cycle":"1","focus":"Check SC1"}',
-        })
-      );
-
-      assert.equal(verInline.ok, true);
-      assert.equal(
-        fs.readFileSync(
-          narrow(verStdin.value, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        ),
-        fs.readFileSync(
-          narrow(verInline.value, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        )
-      );
-
-      // test-cleanup via --json, stdin -, and co-required --base + --integration-path
-      const base = "a".repeat(40);
-      const integrationPath = ".state/worktrees/integration";
-
-      const cleanJson = await renderTestCleanupBrief(
-        makeContext(f, [], { json: JSON.stringify({ base, integrationPath }) })
-      );
-
-      const cleanDirect = await renderTestCleanupBrief(
-        makeContext(f, [], { base, "integration-path": integrationPath })
-      );
-
-      assert.equal(cleanJson.ok, true);
-      assert.equal(cleanDirect.ok, true);
-      assert.equal(
-        fs.readFileSync(
-          narrow(cleanJson.value, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        ),
-        fs.readFileSync(
-          narrow(cleanDirect.value, withFields({ briefPath: text })).briefPath,
-          "utf-8"
-        )
-      );
-      await assertInvalidInputAsync(
-        async () => await renderTestCleanupBrief(makeContext(f, [], { base }))
-      );
-      await assertInvalidInputAsync(
-        async () =>
-          await renderTestCleanupBrief(
-            makeContext(f, [], { "integration-path": integrationPath })
-          )
-      );
-      await assertInvalidInputAsync(
-        async () =>
-          await renderTestCleanupBrief(
-            makeContext(f, ["-"], { base, "integration-path": integrationPath })
-          )
-      );
-      await assertInvalidInputAsync(
-        async () =>
-          await renderTestCleanupBrief(
-            makeContext(f, [], {
-              json: "{}",
-              base,
-              "integration-path": integrationPath,
-            })
-          )
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("verifier cycle accepts a positive integer or a digit string and refuses every other form naming the expected form", async () => {
     const f = sessionFixture({ memory: true });
 
@@ -720,133 +630,7 @@ describe("unified payload input reader and handlers", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      const from = "a".repeat(40);
-      const to = "b".repeat(40);
-      const tree = "c".repeat(40);
-
-      fs.mkdirSync(path.join(f.session, ".state/worktrees/integration"), {
-        recursive: true,
-      });
-      f.artifact("mission.spec.md", "# Mission\n");
-      f.artifact(
-        "work.plan.md",
-        [
-          "# Work",
-          "## Task Map",
-          "| ID | Title | Outcome | Prerequisites | Criteria |",
-          "| --- | --- | --- | --- | --- |",
-          "| T1 | Tests | Tests pass | none | SC1 |",
-          "## Proposed Changes",
-          "### T1 — Tests",
-          "#### [MODIFY] tests/step.ts",
-          "- Purpose: Tests behavior.",
-          "## Success Criteria",
-          "- [SC1] Tests pass",
-          "  - Changes: tests/step.ts",
-          "  - Tests: tests/step.ts",
-          "  - Check: `node --version`",
-          "  - Evidence: check",
-          "## Verification Plan",
-          "### Automated Tests",
-          "- `node --version`",
-        ].join("\n")
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "bind",
-          key: "bind-brief",
-          by: "orchestrator",
-          data: { spec: "mission.spec.md", plan: "work.plan.md" },
-        },
-        f.deps
-      );
-      await appendRecords(
-        f.session,
-        {
-          kind: "integrate",
-          key: "opened-1",
-          by: "tool",
-          data: {
-            phase: "opened",
-            path: ".state/worktrees/integration",
-            branch: "dispatch/test/integration",
-            base: from,
-            dest: { path: f.root, branch: "main" },
-          },
-        },
-        f.deps
-      );
-
-      const check = defined(
-        checkPlan(
-          loadPlan(foldLedger(f.session), readManifest(f.session))
-        ).find((row) => row.criterion === "SC1")
-      );
-
-      await appendRecords(
-        f.session,
-        {
-          kind: "evidence",
-          key: "ev-1",
-          by: "tool",
-          data: {
-            criterion: "SC1",
-            commandDigest: check.commandDigest,
-            tree,
-            before: tree,
-            after: tree,
-            clean: true,
-            exit: 0,
-            path: ".state/evidence/test.json",
-          },
-        },
-        f.deps
-      );
-
-      let head = from;
-      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
-      f.deps.run = (argv) => {
-        const args = argv.slice(1);
-
-        if (args[0] === "rev-parse") {
-          let stdout: string;
-
-          if (args[1] === "HEAD") {
-            stdout = head;
-          } else if (args[1] === "HEAD^") {
-            stdout = from;
-          } else {
-            stdout = tree;
-          }
-
-          return Promise.resolve({
-            exit: 0,
-            stdout,
-            stderr: "",
-          });
-        }
-
-        if (args[0] === "diff") {
-          return Promise.resolve({
-            exit: 0,
-            stdout: "tests/step.ts\0",
-            stderr: "",
-          });
-        }
-
-        if (args[0] === "commit") {
-          head = to;
-
-          return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
-        }
-
-        if (args[0] === "ls-files" || args[0] === "add" || args[0] === "log") {
-          return Promise.resolve({ exit: 0, stdout: "", stderr: "" });
-        }
-
-        throw new Error(`Unexpected Git call: ${JSON.stringify(argv)}`);
-      };
+      const { from } = await openCommitSession(f);
 
       const reviewFix = {
         review: "code-integration",
@@ -1075,6 +859,392 @@ describe("unified payload input reader and handlers", () => {
       );
     } finally {
       f.cleanup();
+    }
+  });
+});
+
+// Runs one CLI call; stdin is readable only when the call passes it.
+const cli = async (
+  f: ReturnType<typeof sessionFixture>,
+  args: string[],
+  stdin?: string
+) => {
+  f.lines.length = 0;
+  f.deps.readStdin = () => {
+    if (stdin === undefined) {
+      throw new Error("unexpected stdin read");
+    }
+
+    return stdin;
+  };
+
+  const exit = await main([...args, "--session", f.session], f.deps);
+  const output = f.output();
+
+  return {
+    exit,
+    output,
+    value: output.path === null ? null : readJson(output.path, jsonObject),
+  };
+};
+
+const briefOf = (value: unknown) =>
+  fs.readFileSync(
+    narrow(value, withFields({ briefPath: text })).briefPath,
+    "utf-8"
+  );
+
+const warningsOf = (value: unknown) =>
+  narrow(value, withFields({ warnings: optional(listOf(text)) })).warnings;
+
+// The file, stdin and inline forms of one worktree commit payload.
+const payloadForms = (flag: string, json: string, file: string) =>
+  [
+    ["file", [`--${flag}`, file], undefined],
+    ["stdin", [`--${flag}`, "-"], `\uFEFF${json}`],
+    ["inline", [`--${flag}-json`, json], undefined],
+  ] as const;
+
+describe("CLI payload forms", () => {
+  test("brief explorer, brief test-cleanup and brief verifier take a file, stdin - and inline json, and refuse mixed forms", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      await openBriefSession(f);
+
+      const host = ["--host", "codex"];
+      const base = "a".repeat(40);
+      // A base other than the recorded one proves each form's values reach the brief.
+      const given = "c".repeat(40);
+      const baseWarning = `base ${given} differs from the recorded integration base; used ${base}`;
+
+      // The recorded checkout, so only the base differs.
+      const checkout = path.join(f.session, ".state/worktrees/integration");
+      const integration = ["--integration-path", checkout];
+
+      const cases = [
+        {
+          action: ["brief", "explorer"],
+          payload: {
+            objective: "Map inputs",
+            questions: ["How do inputs parse?"],
+          },
+          marker: "How do inputs parse?",
+          warnings: undefined,
+        },
+        {
+          action: ["brief", "test-cleanup"],
+          payload: { base: given, integrationPath: checkout },
+          marker: base,
+          warnings: [baseWarning],
+        },
+        {
+          action: ["brief", "verifier"],
+          payload: {
+            checkoutPath: "chk",
+            base: "abc",
+            specPath: "mission.spec.md",
+            cycle: "1",
+            focus: "Check CLI inputs",
+          },
+          marker: "Check CLI inputs",
+          warnings: undefined,
+        },
+      ];
+
+      for (const { action, payload, marker, warnings } of cases) {
+        const json = JSON.stringify(payload);
+        const file = f.artifact(`${defined(action[1])}.json`, json);
+
+        for (const [form, args, stdin] of [
+          ["file", [file], undefined],
+          ["stdin", ["-"], `\uFEFF${json}`],
+          ["inline", ["--json", json], undefined],
+        ] as const) {
+          // oxlint-disable-next-line eslint/no-await-in-loop -- each form renders against the same session
+          const rendered = await cli(f, [...action, ...args, ...host], stdin);
+          const label = `${action.join(" ")} ${form}`;
+
+          assert.equal(
+            rendered.exit,
+            0,
+            `${label}: ${rendered.output.summary}`
+          );
+          assert.ok(briefOf(rendered.value).includes(marker), label);
+          assert.deepEqual(warningsOf(rendered.value), warnings, label);
+        }
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
+        const mixed = await cli(f, [...action, file, "--json", json, ...host]);
+
+        assert.equal(mixed.exit, 1, action.join(" "));
+        assert.equal(mixed.output.reason, "invalid-input", action.join(" "));
+      }
+
+      // Explorer refuses inline json beside stdin -, a non-object payload and an unknown key.
+      const explorer = JSON.stringify({
+        objective: "Explore",
+        questions: ["- How?"],
+      });
+
+      for (const [args, stdin] of [
+        [["-", "--json", "{}"], explorer],
+        [["--json", "[]"], undefined],
+        [
+          [
+            "--json",
+            JSON.stringify({
+              objective: "Explore",
+              questions: "- How?",
+              extra: "x",
+            }),
+          ],
+          undefined,
+        ],
+      ] as const) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
+        const refused = await cli(
+          f,
+          ["brief", "explorer", ...args, ...host],
+          stdin
+        );
+
+        assert.equal(refused.exit, 1, args.join(" "));
+        assert.equal(refused.output.reason, "invalid-input", args.join(" "));
+      }
+
+      const direct = await cli(f, [
+        "brief",
+        "test-cleanup",
+        "--base",
+        given,
+        ...integration,
+        ...host,
+      ]);
+
+      assert.equal(direct.exit, 0, direct.output.summary);
+      assert.ok(briefOf(direct.value).includes(base));
+      assert.deepEqual(warningsOf(direct.value), [baseWarning]);
+
+      const cleanupFile = f.artifact(
+        "cleanup.json",
+        JSON.stringify({
+          base,
+          integrationPath: ".state/worktrees/integration",
+        })
+      );
+
+      for (const bad of [
+        ["--base", base],
+        integration,
+        [cleanupFile, "--base", base, ...integration],
+        ["--json", "{}", "--base", base, ...integration],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
+        const refused = await cli(f, [
+          "brief",
+          "test-cleanup",
+          ...bad,
+          ...host,
+        ]);
+
+        assert.equal(refused.exit, 1, bad.join(" "));
+        assert.equal(refused.output.reason, "invalid-input", bad.join(" "));
+      }
+
+      const stdinBeside = await cli(
+        f,
+        ["brief", "test-cleanup", "-", "--base", base, ...integration, ...host],
+        JSON.stringify({ base, integrationPath: checkout })
+      );
+
+      assert.equal(stdinBeside.exit, 1);
+      assert.equal(stdinBeside.output.reason, "invalid-input");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief explorer direct flags render a research or map brief, and mixed forms write no brief", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.deps.orchestrator = { platform: "codex", model: null };
+
+      const direct = ["--objective", "Map inputs", "--questions", "How?"];
+      const host = ["--host", "codex"];
+
+      const research = await cli(f, ["brief", "explorer", ...direct, ...host]);
+
+      assert.equal(research.exit, 0, research.output.summary);
+      assert.match(briefOf(research.value), /Map inputs[\s\S]*How\?/u);
+      assert.equal(kindOf(research).kind, "research");
+
+      const map = await cli(f, [
+        "brief",
+        "explorer",
+        ...direct,
+        "--output-path",
+        "inputs.context.md",
+        ...host,
+      ]);
+
+      assert.equal(map.exit, 0, map.output.summary);
+      assert.equal(kindOf(map).kind, "map");
+      assert.match(briefOf(map.value), /inputs\.context\.md/u);
+
+      const briefs = path.join(f.session, ".state", "briefs");
+      const written = fs.readdirSync(briefs);
+
+      const file = f.artifact(
+        "explorer.json",
+        JSON.stringify({ objective: "o", questions: "q" })
+      );
+
+      for (const mixed of [
+        [...direct, "--json", '{"objective":"o","questions":"q"}'],
+        [file, ...direct],
+        ["-", ...direct],
+        ["--output-path", "inputs.context.md"],
+        ["--objective", "Map inputs"],
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
+        const refused = await cli(
+          f,
+          ["brief", "explorer", ...mixed, ...host],
+          "{}"
+        );
+
+        assert.equal(refused.exit, 1, mixed.join(" "));
+        assert.equal(refused.output.reason, "invalid-input", mixed.join(" "));
+        assert.deepEqual(fs.readdirSync(briefs), written, mixed.join(" "));
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("worktree commit takes --review-fix and --test-cleanup as a file, stdin - or inline json, and refuses both forms of one payload", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const { from } = await openCommitSession(f);
+
+      const reviewFix = JSON.stringify({
+        review: "code-integration",
+        round: 1,
+        generation: 1,
+        findings: ["R1-F001"],
+        from,
+      });
+
+      const fixFile = f.artifact("fix.json", reviewFix);
+
+      const fixes = () =>
+        foldLedger(f.session).records.filter((row) => row.data.phase === "fix");
+
+      for (const [form, args, stdin] of payloadForms(
+        "review-fix",
+        reviewFix,
+        fixFile
+      )) {
+        const before = fixes().length;
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each commit appends to the same ledger in order
+        const committed = await cli(
+          f,
+          ["worktree", "commit", "--reason", `fix ${form}`, ...args],
+          stdin
+        );
+
+        assert.equal(committed.exit, 0, `${form}: ${committed.output.summary}`);
+        assert.equal(fixes().length, before + 1, form);
+        assert.equal(
+          narrow(
+            fixes().at(-1)?.data["reviewFix"],
+            withFields({ review: text })
+          ).review,
+          "code-integration",
+          form
+        );
+      }
+
+      const fixConflict = await cli(f, [
+        "worktree",
+        "commit",
+        "--reason",
+        "fix both",
+        "--review-fix",
+        fixFile,
+        "--review-fix-json",
+        reviewFix,
+      ]);
+
+      assert.equal(fixConflict.exit, 1);
+      assert.equal(fixConflict.output.reason, "invalid-input");
+    } finally {
+      f.cleanup();
+    }
+
+    const cleanup = JSON.stringify({ removed: ["SC1"], deleted: 1, merged: 0 });
+
+    // One test cleanup is recorded per integration, so each form gets its own session.
+    for (const form of ["file", "stdin", "inline"] as const) {
+      const g = sessionFixture({ memory: true });
+
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
+        await openCommitSession(g);
+
+        const file = g.artifact("cleanup.json", cleanup);
+
+        const [, args, stdin] = defined(
+          payloadForms("test-cleanup", cleanup, file).find(
+            ([name]) => name === form
+          )
+        );
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
+        const committed = await cli(
+          g,
+          ["worktree", "commit", "--reason", `cleanup ${form}`, ...args],
+          stdin
+        );
+
+        assert.equal(committed.exit, 0, `${form}: ${committed.output.summary}`);
+        assert.deepEqual(
+          narrow(committed.value, withFields({ removed: listOf(text) }))
+            .removed,
+          ["SC1"],
+          form
+        );
+      } finally {
+        g.cleanup();
+      }
+    }
+
+    const h = sessionFixture({ memory: true });
+
+    try {
+      await openCommitSession(h);
+
+      const file = h.artifact("cleanup.json", cleanup);
+
+      const both = await cli(h, [
+        "worktree",
+        "commit",
+        "--reason",
+        "cleanup both",
+        "--test-cleanup",
+        file,
+        "--test-cleanup-json",
+        cleanup,
+      ]);
+
+      assert.equal(both.exit, 1);
+      assert.equal(both.output.reason, "invalid-input");
+    } finally {
+      h.cleanup();
     }
   });
 });

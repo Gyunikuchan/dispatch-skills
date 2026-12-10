@@ -3162,6 +3162,12 @@ test("report render standalone summary writes only the summary without a bound p
       ),
       summary
     );
+    assert.ok(
+      summary.includes(
+        "- **Report:** [verification/report.txt](verification/report.txt)"
+      ),
+      summary
+    );
     assertLinksResolve(f, summary);
     assert.deepEqual(
       fs

@@ -597,49 +597,6 @@ describe("toolkit writer worktrees with a brief", () => {
     brief: withFields({ path: text, task: text, launch: numeric }),
   });
 
-  it("keeps plain create free of --host and refuses misplaced flags", async (t) => {
-    const r = await toolkitRepo();
-
-    t.after(r.cleanup);
-
-    const noHost = await r.run(["worktree", "create", "T1", "--brief"]);
-
-    assert.equal(noHost.exit, 1);
-    assert.equal(noHost.output.reason, "invalid-input");
-
-    const hostOnly = await r.run([
-      "worktree",
-      "create",
-      "T1",
-      "--host",
-      "codex",
-    ]);
-
-    assert.equal(hostOnly.exit, 1);
-    assert.equal(hostOnly.output.reason, "usage");
-    assert.match(hostOnly.output.summary, /worktree create --brief/u);
-
-    for (const args of [
-      ["check", "run", "--brief"],
-      ["worktree", "create", "T1", "--no-check"],
-      ["worktree", "land", "T1", "--brief"],
-      ["worktree", "abandon", "T1", "--reason", "x", "--no-check"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
-      const refused = await r.run(args);
-
-      assert.equal(refused.exit, 1, args.join(" "));
-      assert.equal(refused.output.reason, "invalid-input", args.join(" "));
-    }
-
-    assert.equal(records(r).length, 0);
-
-    const plain = await r.run(["worktree", "create", "T1"]);
-
-    assert.equal(plain.exit, 0, JSON.stringify(plain));
-    assert.equal(records(r).length, 1);
-  });
-
   it("creates the worktree, renders its brief and returns briefPath in one call", async (t) => {
     const r = await toolkitRepo();
 
@@ -664,21 +621,7 @@ describe("toolkit writer worktrees with a brief", () => {
     );
   });
 
-  it("refuses a failing gate before any worktree or record", async (t) => {
-    const r = await toolkitRepo();
-
-    t.after(r.cleanup);
-
-    const unapproved = await r.run(BRIEF);
-
-    assert.equal(unapproved.exit, 4);
-    assert.equal(unapproved.output.reason, "missing-approval");
-    assert.equal(records(r).length, 0);
-    assert.equal(fs.existsSync(r.integration), false);
-    assert.deepEqual(briefFiles(r), []);
-  });
-
-  it("renders on rerun after a render failure without a second worktree or launch", async (t) => {
+  it("renders on rerun after a render failure without a second worktree or launch, and relaunches only a launch with its brief file", async (t) => {
     const r = await toolkitRepo();
 
     t.after(r.cleanup);
@@ -698,6 +641,20 @@ describe("toolkit writer worktrees with a brief", () => {
     assert.equal(records(r).length, 1);
     assert.equal(launchPath(r), cwd);
     assert.deepEqual(briefFiles(r), ["T1-1.md"]);
+
+    const relaunchFailed = await r.run([...BRIEF, "--relaunch"], failAfterGate);
+
+    assert.equal(relaunchFailed.exit, 2, JSON.stringify(relaunchFailed));
+    assert.equal(records(r).length, 2);
+    assert.deepEqual(briefFiles(r), ["T1-1.md"]);
+
+    // The second launch has no brief file, so the call renders it without a new record.
+    const unrendered = await r.run([...BRIEF, "--relaunch"]);
+
+    assert.equal(unrendered.exit, 0, JSON.stringify(unrendered));
+    assert.equal(narrow(unrendered.value, created).launch, 2);
+    assert.equal(records(r).length, 2);
+    assert.deepEqual(briefFiles(r), ["T1-1.md", "T1-2.md"]);
   });
 
   it("refuses a rerun whose directory moved on or went missing", async (t) => {
@@ -737,35 +694,5 @@ describe("toolkit writer worktrees with a brief", () => {
 
     assert.equal(rendered.exit, 0, JSON.stringify(rendered));
     assert.equal(records(r).length, 1);
-  });
-
-  it("relaunches with a brief only when the open launch has its brief file", async (t) => {
-    const r = await toolkitRepo();
-
-    t.after(r.cleanup);
-    await r.level();
-
-    const none = await r.run([...BRIEF, "--relaunch"]);
-
-    assert.equal(none.exit, 4);
-    assert.equal(none.output.reason, "no-open-launch");
-    assert.equal(records(r).length, 0);
-
-    await r.run(BRIEF, failAfterGate);
-
-    // The first launch has no brief file, so the call renders it without a new record.
-    const unrendered = await r.run([...BRIEF, "--relaunch"]);
-
-    assert.equal(unrendered.exit, 0, JSON.stringify(unrendered));
-    assert.equal(narrow(unrendered.value, created).launch, 1);
-    assert.equal(records(r).length, 1);
-    assert.deepEqual(briefFiles(r), ["T1-1.md"]);
-
-    const relaunched = await r.run([...BRIEF, "--relaunch"]);
-
-    assert.equal(relaunched.exit, 0, JSON.stringify(relaunched));
-    assert.equal(narrow(relaunched.value, created).launch, 2);
-    assert.equal(records(r).length, 2);
-    assert.deepEqual(briefFiles(r), ["T1-1.md", "T1-2.md"]);
   });
 });

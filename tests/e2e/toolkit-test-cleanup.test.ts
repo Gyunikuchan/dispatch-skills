@@ -386,13 +386,17 @@ test("zero-count test cleanup on a dirty tree commits the rewrite and records an
   }
 });
 
-test("zero-count test cleanup on a clean tree records the head without a commit", async () => {
+test("test cleanup on a clean tree refuses non-zero counts without a trailer and records zero counts without a commit", async () => {
   const r = await integrated();
 
   try {
     const head = r.git(["rev-parse", "HEAD"], r.integration);
     const tree = r.git(["rev-parse", `${head}^{tree}`], r.integration);
+    const refused = await commit(r, removal);
 
+    assert.equal(refused.output.reason, "no-changes");
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(cleanups(r).length, 0);
     assert.equal(await hasCheckpoint(r), false);
 
     const done = await commit(r, zeroCounts);
@@ -413,21 +417,6 @@ test("zero-count test cleanup on a clean tree records the head without a commit"
       ]
     );
     assert.equal(await hasCheckpoint(r), true);
-  } finally {
-    r.cleanup();
-  }
-});
-
-test("test cleanup with non-zero counts refuses no-changes on a clean tree without a cleanup trailer", async () => {
-  const r = await integrated();
-
-  try {
-    const head = r.git(["rev-parse", "HEAD"], r.integration);
-    const refused = await commit(r, removal);
-
-    assert.equal(refused.output.reason, "no-changes");
-    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
-    assert.equal(cleanups(r).length, 0);
   } finally {
     r.cleanup();
   }
@@ -463,28 +452,6 @@ test("an interrupted zero-count test cleanup commit records on retry without a s
       before
     );
     assert.equal(await hasCheckpoint(r), true);
-  } finally {
-    r.cleanup();
-  }
-});
-
-test("ledger append refuses the retired zero cleanup mode", async () => {
-  const r = await integrated();
-
-  try {
-    const head = r.git(["rev-parse", "HEAD"], r.integration);
-
-    const refused = await r.run(
-      ["ledger", "append", "-", "--cleanup", "zero"],
-      undefined,
-      true,
-      undefined,
-      { readStdin: () => JSON.stringify({ head, report: zeroCounts }) }
-    );
-
-    assert.equal(refused.exit, 1);
-    assert.equal(refused.output.reason, "invalid-input");
-    assert.equal(cleanups(r).length, 0);
   } finally {
     r.cleanup();
   }
@@ -696,7 +663,18 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
   }
 });
 
-test("test cleanup commit refuses after a declared, renamed, or undeclared path changed", async () => {
+test("test cleanup commit refuses after a declared, renamed, undeclared or leading-whitespace path changed", async () => {
+  // SC2 declares foo.ts, so a committed " foo.ts" must stay distinct from it.
+  const plan = twoCriteriaSource
+    .replace(
+      "### T2 — Other",
+      "### T2 — Other\n#### [NEW] foo.ts\n- Purpose: implements foo."
+    )
+    .replace(
+      "  - Changes: src/other.ts, tests/other.test.ts",
+      "  - Changes: foo.ts, src/other.ts, tests/other.test.ts"
+    );
+
   const cases: { label: string; change: (r: Repo) => void }[] = [
     {
       label: "changes path",
@@ -739,11 +717,22 @@ test("test cleanup commit refuses after a declared, renamed, or undeclared path 
         fs.rmSync(path.join(r.integration, "tests/other.test.ts"));
       },
     },
+    {
+      label: "leading-whitespace path",
+      change: (r) => {
+        fs.writeFileSync(
+          path.join(r.integration, " foo.ts"),
+          "undeclared leading space\n"
+        );
+        r.git(["add", " foo.ts"], r.integration);
+        r.git(["commit", "-m", "add leading space file"], r.integration);
+      },
+    },
   ];
 
   await Promise.all(
     cases.map(async ({ label, change }) => {
-      const r = await integrated(false, twoCriteriaSource);
+      const r = await integrated(false, plan);
 
       try {
         const scoped = await r.run(["check", "run", "--criteria", "SC1"]);
@@ -773,47 +762,6 @@ test("test cleanup commit refuses after a declared, renamed, or undeclared path 
       }
     })
   );
-});
-
-test("test cleanup commit treats a leading-whitespace path as distinct from a trimmed declared path", async () => {
-  const plan = twoCriteriaSource
-    .replace(
-      "### T2 — Other",
-      "### T2 — Other\n#### [NEW] foo.ts\n- Purpose: implements foo."
-    )
-    .replace(
-      "  - Changes: src/other.ts, tests/other.test.ts",
-      "  - Changes: foo.ts, src/other.ts, tests/other.test.ts"
-    );
-
-  const r = await integrated(false, plan);
-
-  try {
-    const scoped = await r.run(["check", "run", "--criteria", "SC1"]);
-
-    assert.equal(scoped.output.ok, true);
-
-    fs.writeFileSync(
-      path.join(r.integration, " foo.ts"),
-      "undeclared leading space\n"
-    );
-
-    r.git(["add", " foo.ts"], r.integration);
-    r.git(["commit", "-m", "add leading space file"], r.integration);
-
-    const head = r.git(["rev-parse", "HEAD"], r.integration);
-
-    fs.rmSync(path.join(r.integration, target));
-
-    const refused = await commit(r, removal);
-
-    assert.equal(refused.output.reason, "test-cleanup-evidence-required");
-    assert.match(refused.output.summary, /\bSC1\b/u);
-    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
-    assert.equal(cleanups(r).length, 0);
-  } finally {
-    r.cleanup();
-  }
 });
 
 test("test cleanup commit accepts a directory-valued Tests path when a file under it changes", async () => {
@@ -919,143 +867,7 @@ const briefFiles = (r: Repo) => {
   return fs.existsSync(directory) ? fs.readdirSync(directory) : [];
 };
 
-test("--helper-cleanup refuses beside --test-cleanup or --review-fix before any write", async () => {
-  const r = await toolkitRepo();
-
-  try {
-    const before = fs.readFileSync(
-      path.join(r.session, "ledger.jsonl"),
-      "utf-8"
-    );
-
-    const payload = cleanupFile(r, removal);
-
-    for (const flags of [
-      ["--test-cleanup", payload],
-      ["--test-cleanup-json", JSON.stringify(removal)],
-      ["--review-fix", payload],
-      ["--review-fix-json", "{}"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential runs share one ledger
-      const done = await r.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "drop helpers",
-        "--helper-cleanup",
-        ...flags,
-      ]);
-
-      assert.equal(done.exit, 1, flags.join(" "));
-      assert.equal(done.output.reason, "invalid-input", flags.join(" "));
-      assert.match(
-        done.output.summary,
-        /--helper-cleanup is mutually exclusive/u
-      );
-    }
-
-    assert.equal(
-      fs.readFileSync(path.join(r.session, "ledger.jsonl"), "utf-8"),
-      before
-    );
-  } finally {
-    r.cleanup();
-  }
-});
-
 describe("brief test-cleanup classification", () => {
-  test("brief test-cleanup skips a doc-only diff with the proving checkpoint and renders no brief", async () => {
-    const r = await openedWith("docs/notes.md", "README.txt");
-
-    try {
-      const done = await classify(r);
-
-      assert.equal(done.exit, 0, JSON.stringify(done));
-
-      const value = narrow(defined(done.value), isClassified);
-      const head = r.git(["rev-parse", "HEAD"], r.integration);
-
-      assert.equal(value.skipped, true);
-      assert.equal(value.head, head);
-      assert.deepEqual(value.paths, ["README.txt", "docs/notes.md"]);
-      assert.deepEqual(value.required, []);
-      assert.equal(value.briefPath, undefined);
-      assert.deepEqual(briefFiles(r), []);
-
-      const [note, ...rest] = skipNotes(r);
-
-      assert.equal(rest.length, 0);
-      assert.equal(defined(note).by, "tool");
-      assert.match(
-        defined(note).key,
-        new RegExp(`^test-cleanup:skip:\\d+:${head}$`, "u")
-      );
-      assert.equal(defined(note).seq, value.seq);
-
-      // The skip route is the one `ledger append - --cleanup skip` takes, so its replay dedupes onto the same record.
-      const replay = await r.run(
-        ["ledger", "append", "-", "--cleanup", "skip"],
-        undefined,
-        true,
-        undefined,
-        { readStdin: () => JSON.stringify({ head }) }
-      );
-
-      assert.equal(replay.exit, 0, JSON.stringify(replay));
-      assert.equal(skipNotes(r).length, 1);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup skips a doc-only diff without reading a broken config, and a code diff refuses it before any brief", async () => {
-    const r = await openedWith("docs/notes.md");
-
-    try {
-      const skill = setupTestSkill(r.deps, r.session, "broken-skill");
-
-      fs.writeFileSync(path.join(skill, "config.jsonc"), "{");
-      r.deps.skillRoot = skill;
-
-      const skipped = await classify(r);
-
-      assert.equal(skipped.exit, 0, JSON.stringify(skipped));
-      assert.equal(narrow(defined(skipped.value), isClassified).skipped, true);
-
-      fs.mkdirSync(path.join(r.integration, "src"), { recursive: true });
-      fs.writeFileSync(path.join(r.integration, "src/code.ts"), "code\n");
-      r.git(["add", "."], r.integration);
-      r.git(["commit", "-m", "code"], r.integration);
-
-      const refused = await classify(r);
-
-      assert.equal(refused.exit, 2, JSON.stringify(refused));
-      assert.equal(refused.output.reason, "config-invalid");
-      assert.deepEqual(briefFiles(r), []);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup skips an empty diff", async () => {
-    const r = await openedWith();
-
-    try {
-      const done = await classify(r);
-
-      assert.equal(done.exit, 0, JSON.stringify(done));
-
-      const value = narrow(defined(done.value), isClassified);
-
-      assert.equal(value.skipped, true);
-      assert.deepEqual(value.paths, []);
-      assert.equal(skipNotes(r).length, 1);
-      assert.deepEqual(briefFiles(r), []);
-    } finally {
-      r.cleanup();
-    }
-  });
-
   test("brief test-cleanup renders the brief for a code diff and lists the paths that need cleanup", async () => {
     const r = await openedWith("src/file.ts", "docs/notes.md");
 
@@ -1072,21 +884,20 @@ describe("brief test-cleanup classification", () => {
       assert.ok(fs.existsSync(defined(value.briefPath)));
       assert.equal(skipNotes(r).length, 0);
       assert.match(done.output.summary, /1 path\(s\) need cleanup/u);
-    } finally {
-      r.cleanup();
-    }
-  });
 
-  test("brief test-cleanup treats a doc that a check criterion pins as contract", async () => {
-    const r = await openedWith("docs/pinned.md");
+      // With no values the brief renders the recorded base and the absolute integration checkout.
+      const recorded = await r.run(["brief", "test-cleanup"]);
 
-    try {
-      const done = await classify(r);
-      const value = narrow(defined(done.value), isClassified);
+      assert.equal(recorded.exit, 0, JSON.stringify(recorded));
 
-      assert.equal(value.skipped, false);
-      assert.deepEqual(value.required, ["docs/pinned.md"]);
-      assert.equal(skipNotes(r).length, 0);
+      const brief = fs.readFileSync(
+        defined(narrow(defined(recorded.value), isClassified).briefPath),
+        "utf-8"
+      );
+
+      assert.ok(brief.includes(`base \`${r.git(["rev-parse", "HEAD"])}\``));
+      assert.ok(brief.includes(`\`${fs.realpathSync(r.integration)}\``));
+      assert.deepEqual(warningsOf(recorded), []);
     } finally {
       r.cleanup();
     }
@@ -1109,92 +920,7 @@ describe("brief test-cleanup classification", () => {
     }
   });
 
-  test("brief test-cleanup refuses without an open integration and writes nothing", async () => {
-    const r = await toolkitRepo(pinnedPlan);
-
-    try {
-      await r.level();
-
-      const done = await classify(r);
-
-      assert.equal(done.exit, 4);
-      assert.equal(done.output.reason, "nothing-to-review");
-      assert.deepEqual(briefFiles(r), []);
-      assert.equal(skipNotes(r).length, 0);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup with no values renders the recorded base and the absolute integration checkout", async () => {
-    const r = await openedWith("src/file.ts");
-
-    try {
-      const done = await r.run(["brief", "test-cleanup"]);
-
-      assert.equal(done.exit, 0, JSON.stringify(done));
-
-      const value = narrow(defined(done.value), isClassified);
-      const brief = fs.readFileSync(defined(value.briefPath), "utf-8");
-
-      assert.equal(value.skipped, false);
-      assert.ok(brief.includes(`base \`${r.git(["rev-parse", "HEAD"])}\``));
-      assert.ok(brief.includes(`\`${fs.realpathSync(r.integration)}\``));
-      assert.deepEqual(warningsOf(done), []);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup renders the recorded base and warns when the given base differs", async () => {
-    const r = await openedWith("src/file.ts");
-
-    try {
-      const recorded = r.git(["rev-parse", "HEAD"]);
-      const other = r.git(["rev-parse", "HEAD"], r.integration);
-      const done = await classify(r, other);
-
-      assert.equal(done.exit, 0, JSON.stringify(done));
-
-      const value = narrow(defined(done.value), isClassified);
-      const brief = fs.readFileSync(defined(value.briefPath), "utf-8");
-
-      assert.ok(brief.includes(`base \`${recorded}\``));
-      assert.ok(!brief.includes(other));
-
-      const [warning, ...rest] = warningsOf(done);
-
-      assert.equal(rest.length, 0);
-      assert.match(defined(warning), new RegExp(`base.*${recorded}`, "u"));
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup skips a doc-only diff and warns when the given base differs", async () => {
-    const r = await openedWith("docs/notes.md");
-
-    try {
-      const recorded = r.git(["rev-parse", "HEAD"]);
-
-      const done = await classify(
-        r,
-        r.git(["rev-parse", "HEAD"], r.integration)
-      );
-
-      assert.equal(done.exit, 0, JSON.stringify(done));
-      assert.equal(narrow(defined(done.value), isClassified).skipped, true);
-      assert.equal(skipNotes(r).length, 1);
-      assert.match(
-        defined(warningsOf(done)[0]),
-        new RegExp(`base.*${recorded}`, "u")
-      );
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup gives no warning for a branch-name base or another spelling of the checkout path", async () => {
+  test("brief test-cleanup gives no warning for a branch-name base or another spelling of the checkout path, and warns for each that does not resolve", async () => {
     const r = await openedWith("src/file.ts");
 
     try {
@@ -1206,45 +932,20 @@ describe("brief test-cleanup classification", () => {
 
       assert.equal(done.exit, 0, JSON.stringify(done));
       assert.deepEqual(warningsOf(done), []);
-    } finally {
-      r.cleanup();
-    }
-  });
 
-  test("brief test-cleanup warns when a given base or checkout path does not resolve", async () => {
-    const r = await openedWith("src/file.ts");
-
-    try {
-      const done = await classify(
+      const unresolved = await classify(
         r,
         "no-such-ref",
         path.join(r.session, "no-such-checkout")
       );
 
-      assert.equal(done.exit, 0, JSON.stringify(done));
+      assert.equal(unresolved.exit, 0, JSON.stringify(unresolved));
 
-      const warnings = warningsOf(done);
+      const warnings = warningsOf(unresolved);
 
       assert.equal(warnings.length, 2);
       assert.match(defined(warnings[0]), /base/u);
       assert.match(defined(warnings[1]), /integrationPath/u);
-    } finally {
-      r.cleanup();
-    }
-  });
-
-  test("brief test-cleanup refuses when the recorded checkout no longer exists", async () => {
-    const r = await openedWith("src/file.ts");
-
-    try {
-      fs.rmSync(r.integration, { recursive: true, force: true });
-
-      const done = await r.run(["brief", "test-cleanup"]);
-
-      assert.equal(done.exit, 4);
-      assert.equal(done.output.reason, "nothing-to-review");
-      assert.deepEqual(briefFiles(r), []);
-      assert.equal(skipNotes(r).length, 0);
     } finally {
       r.cleanup();
     }

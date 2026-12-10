@@ -1678,6 +1678,8 @@ const checkTerminalResumeState = async (
     | "committed"
     | "completed"
     | "closed"
+    | "delivered-then-closed"
+    | "closed-then-delivered"
     | "sync-clean"
     | "sync-conflict"
     | "sync-unmerged"
@@ -1992,6 +1994,34 @@ const checkTerminalResumeState = async (
       await appendCompletionNote();
       assert.deepEqual(await resumeCompact(f), complete);
     } else {
+      // A delivery recorded before or after the close never reopens the session.
+      const delivery = async (round: number) => {
+        await appendRecords(
+          f.session,
+          {
+            kind: "integrate",
+            key: `delivered-${round}`,
+            by: "tool",
+            data: { phase: "delivered", dest, from: base, source },
+          },
+          f.deps
+        );
+        await appendRecords(
+          f.session,
+          {
+            kind: "integrate",
+            key: `committed-${round}`,
+            by: "tool",
+            data: { phase: "committed", commit: commitHash, source },
+          },
+          f.deps
+        );
+      };
+
+      if (terminal === "delivered-then-closed") {
+        await delivery(1);
+      }
+
       await appendRecords(
         f.session,
         {
@@ -2002,6 +2032,12 @@ const checkTerminalResumeState = async (
         },
         f.deps
       );
+
+      if (terminal === "closed-then-delivered") {
+        await delivery(1);
+        await delivery(2);
+      }
+
       assert.deepEqual(await resumeCompact(f), {
         next: "inspect",
         reason: "closed",
@@ -2101,6 +2137,8 @@ test("compact status distinguishes pre-integration approval, baseline, and lande
   await checkTerminalResumeState("committed");
   await checkTerminalResumeState("completed");
   await checkTerminalResumeState("closed");
+  await checkTerminalResumeState("delivered-then-closed");
+  await checkTerminalResumeState("closed-then-delivered");
   await checkTerminalResumeState("sync-clean");
   await checkTerminalResumeState("sync-conflict");
   await checkTerminalResumeState("sync-unmerged");
@@ -4329,6 +4367,53 @@ test("resume after a sync with no saved round and missing evidence asks for chec
   }
 });
 
+test("resume keeps checks-pending while one criterion's evidence stays on the tree before a later commit", async () => {
+  const s = await syncFixture();
+
+  try {
+    await s.evidence();
+    await s.repair(SYNC.repair);
+
+    const tree = defaultTree(SYNC.repair);
+
+    const checks = planChecks(
+      loadPlan(foldLedger(s.f.session), readManifest(s.f.session))
+    );
+
+    const evidenceOnHead = async (criterion: string) => {
+      const check = defined(checks.find((c) => c.criterion === criterion));
+
+      await s.append("evidence", `ev-head-${criterion}`, {
+        criterion,
+        commandDigest: check.commandDigest,
+        tree,
+        clean: true,
+        before: tree,
+        after: tree,
+        exit: 0,
+        path: `.state/evidence/${criterion}.json`,
+      });
+    };
+
+    await evidenceOnHead("SC2");
+    await evidenceOnHead("contract");
+
+    assert.deepEqual(await s.resume(), {
+      reason: "checks-pending",
+      action: "check run",
+    });
+
+    await evidenceOnHead("SC1");
+
+    assert.deepEqual(await s.resume(), {
+      reason: "verification-pending",
+      action: "brief verifier",
+    });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
 const SOURCE_FIX_ONE = "133e1c4a".padEnd(40, "0");
 const SOURCE_FIX_TWO = "fa702b16".padEnd(40, "0");
 
@@ -5563,5 +5648,418 @@ test("an owed design round routes after spec confirmation and ahead of design ap
     assert.deepEqual(await designResume(approved), owed);
   } finally {
     approved.f.cleanup();
+  }
+});
+
+// SECTION: Open repository changes over seeded checkout reports
+const OpenChangeCheck = withFields({
+  review: text,
+  round: numeric,
+  reportSeq: numeric,
+  rerunPending: optional(flag),
+  repositoryChanges: optional(
+    listOf(withFields({ cwd: text, paths: listOf(text) }))
+  ),
+  repositoryCheck: optional(withFields({ state: text })),
+});
+
+const putJson = (file: string, value: JsonObject) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(value));
+};
+
+// The sorted changed paths across one open entry's repository changes.
+const changedPaths = (entry: {
+  repositoryChanges?: { paths: string[] }[] | undefined;
+}) =>
+  (entry.repositoryChanges ?? [])
+    .flatMap((change) => change.paths)
+    .toSorted((left, right) => left.localeCompare(right));
+
+const reportSession = async () => {
+  const f = sessionFixture({ memory: true });
+
+  const level = async () =>
+    await appendRecords(
+      f.session,
+      {
+        kind: "level",
+        by: "orchestrator",
+        key: `level:${foldLedger(f.session).lastSeq}`,
+        data: { level: "low" },
+      },
+      f.deps
+    );
+
+  // Identity 0 is the fallback for a report without asOfSeq, so seeded
+  // reports start past it.
+  await level();
+  await level();
+
+  const roundDir = (review: string, round = 1) =>
+    path.join(f.session, ".state/reviews", review, `round-${round}`);
+
+  const report = (
+    review: string,
+    file: string,
+    asOfSeq: number,
+    paths: string[]
+  ) => {
+    putJson(path.join(roundDir(review), file), {
+      repositoryChanges: [{ cwd: "c", paths }],
+      asOfSeq,
+    });
+  };
+
+  const note = async (key: string, user = false) =>
+    await appendRecords(
+      f.session,
+      {
+        kind: "note",
+        by: user ? "user" : "orchestrator",
+        key,
+        data: { text: key },
+        ...(user && { quote: "Rerun after inspection" }),
+      },
+      f.deps
+    );
+
+  const open = async () => {
+    f.lines.length = 0;
+    assert.equal(
+      await main(["status", "show", "--session", f.session], f.deps),
+      0
+    );
+
+    return (
+      readJson(
+        defined(f.output().path),
+        withFields({ openRepositoryChanges: optional(listOf(OpenChangeCheck)) })
+      ).openRepositoryChanges ?? []
+    );
+  };
+
+  const seq = () => foldLedger(f.session).lastSeq;
+
+  return {
+    f,
+    level,
+    roundDir,
+    put: putJson,
+    report,
+    note,
+    open,
+    paths: changedPaths,
+    seq,
+  };
+};
+
+test("checkout reports gate sequences on content and order generations numerically", async () => {
+  const s = await reportSession();
+
+  try {
+    const review = "demo-review";
+
+    s.report(review, "gen-1/checkout-report.json", 1, ["old-path"]);
+    s.report(review, "gen-2/checkout-report.json", 2, ["mid-path"]);
+    await s.note(`repository-changes:${review}:1:1`);
+    await s.note(`repository-changes:${review}:1:2`);
+    assert.deepEqual(
+      await s.open(),
+      [],
+      "the acknowledged report stays closed"
+    );
+
+    // A clean later generation must not inflate the sequence past the note.
+    s.put(path.join(s.roundDir(review), "gen-10/checkout-report.json"), {
+      asOfSeq: 999,
+    });
+    assert.deepEqual(
+      await s.open(),
+      [],
+      "a clean generation keeps the report closed"
+    );
+
+    // A newer content report under a reused number reopens; attempts merge.
+    s.report(review, "gen-10/checkout-report-2.json", 1000, ["new-path"]);
+    s.report(review, "gen-10/checkout-report-10.json", 1001, ["late-path"]);
+
+    const open = await s.open();
+
+    assert.equal(open.length, 1, JSON.stringify(open));
+    assert.deepEqual(s.paths(defined(open[0])), ["late-path", "new-path"]);
+    assert.equal(defined(open[0]).reportSeq, 1001);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("two separately closed reports in one reused round stay closed", async () => {
+  const s = await reportSession();
+
+  try {
+    const review = "demo-report-close2";
+    const seqA = s.seq();
+
+    s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
+
+    let open = await s.open();
+
+    assert.equal(open.length, 1, JSON.stringify(open));
+    assert.equal(defined(open[0]).reportSeq, seqA);
+    await s.note(`repository-changes:${review}:1:${seqA}`);
+    assert.deepEqual(await s.open(), [], "the first per-report close holds");
+
+    const seqB = s.seq();
+
+    s.report(review, "gen-2/checkout-report.json", seqB, ["b-path"]);
+    open = await s.open();
+    assert.equal(open.length, 1, JSON.stringify(open));
+    assert.deepEqual(s.paths(defined(open[0])), ["b-path"]);
+    await s.note(`repository-changes:${review}:1:${seqB}`);
+    assert.deepEqual(
+      await s.open(),
+      [],
+      "the second per-report close holds while the first stays closed"
+    );
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("later changed paths merge with the finalized findings report", async () => {
+  const s = await reportSession();
+
+  try {
+    const review = "demo-merge-paths";
+    const seqA = s.seq();
+
+    s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
+    s.put(path.join(s.roundDir(review), "findings.json"), {
+      review,
+      round: 1,
+      cap: 1,
+      level: "low",
+      findings: [],
+      clusters: [],
+      failed: [],
+      repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+      budget: { asOfSeq: seqA + 1 },
+    });
+
+    const open = await s.open();
+
+    assert.equal(open.length, 1, JSON.stringify(open));
+    assert.deepEqual(s.paths(defined(open[0])), ["a-path", "b-path"]);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+// A finalized clean round-1 findings report as of asOfSeq.
+const findingsOf = (review: string, asOfSeq: number) => ({
+  review,
+  round: 1,
+  cap: 1,
+  level: "low",
+  findings: [],
+  clusters: [],
+  failed: [],
+  budget: { asOfSeq },
+});
+
+test("later unavailable checks merge with earlier changed paths", async () => {
+  const s = await reportSession();
+
+  try {
+    const entry = async (review: string) => {
+      const rows = await s.open();
+
+      return defined(
+        rows.find((row) => row.review === review),
+        `open ${review}`
+      );
+    };
+
+    // A finalized unavailable check keeps the earlier attempt paths.
+    const first = "demo-merge-check";
+    const seqA = s.seq();
+
+    s.report(first, "gen-1/checkout-report.json", seqA, ["a-path"]);
+    s.put(path.join(s.roundDir(first), "findings.json"), {
+      ...findingsOf(first, seqA + 1),
+      repositoryCheck: { state: "unavailable", reason: "compare failed" },
+    });
+
+    const firstOpen = await entry(first);
+
+    assert.deepEqual(s.paths(firstOpen), ["a-path"]);
+    assert.equal(firstOpen.repositoryCheck?.state, "unavailable");
+
+    // An earlier unavailable attempt survives a later finalized path report.
+    const second = "demo-merge-check2";
+    const seqC = s.seq();
+
+    s.put(path.join(s.roundDir(second), "gen-1/checkout-report.json"), {
+      repositoryCheck: { state: "unavailable", reason: "capture failed" },
+      asOfSeq: seqC,
+    });
+    s.put(path.join(s.roundDir(second), "findings.json"), {
+      ...findingsOf(second, seqC + 1),
+      repositoryChanges: [{ cwd: "c", paths: ["b-path"] }],
+    });
+
+    const secondOpen = await entry(second);
+
+    assert.deepEqual(s.paths(secondOpen), ["b-path"]);
+    assert.equal(secondOpen.repositoryCheck?.state, "unavailable");
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("two failed generations with different paths both stay open", async () => {
+  const s = await reportSession();
+
+  try {
+    const review = "demo-merge-gens";
+    const seq = s.seq();
+
+    s.report(review, "gen-1/checkout-report.json", seq, ["a-path"]);
+    s.report(review, "gen-2/checkout-report.json", seq + 1, ["b-path"]);
+
+    const open = await s.open();
+
+    assert.equal(open.length, 1, JSON.stringify(open));
+    assert.deepEqual(s.paths(defined(open[0])), ["a-path", "b-path"]);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+// Two reports in round 1, then a finalized round 2 opened at `scope`.
+const siblings = async (review: string, rerunFor: "A" | "B", scope: string) => {
+  const s = await reportSession();
+  const roster = [{ slot: "claude[0]", provider: "claude", index: 0 }];
+
+  s.put(path.join(s.roundDir(review), "round.json"), {
+    round: 1,
+    cap: 1,
+    startSeq: s.seq(),
+    generation: 1,
+    roster,
+    scope: "Full review",
+  });
+
+  const seqA = s.seq();
+
+  s.report(review, "gen-1/checkout-report.json", seqA, ["a-path"]);
+  await s.level();
+
+  const seqB = s.seq();
+
+  s.report(review, "gen-2/checkout-report.json", seqB, ["b-path"]);
+  assert.ok(seqB > seqA, "the two reports carry distinct identities");
+  await s.note(
+    `repository-rerun:${review}:1:${rerunFor === "A" ? seqA : seqB}`,
+    true
+  );
+  s.put(path.join(s.roundDir(review, 2), "round.json"), {
+    round: 2,
+    cap: 1,
+    startSeq: s.seq(),
+    generation: 1,
+    roster,
+    scope,
+  });
+  s.put(path.join(s.roundDir(review, 2), "findings.json"), {
+    review,
+    round: 2,
+    findings: [],
+    clusters: [],
+    failed: [],
+  });
+
+  const roundOne = async () => {
+    const rows = await s.open();
+
+    return rows.filter((entry) => entry.review === review && entry.round === 1);
+  };
+
+  return { s, seqA, seqB, roundOne };
+};
+
+test("sibling reports stay open with correct rerun bindings", async () => {
+  // A rerun for the earlier report, then round 2 at differential scope.
+  {
+    const review = "demo-sibling-close";
+
+    const { s, seqA, seqB, roundOne } = await siblings(
+      review,
+      "A",
+      "Re-review round 2 (full) — changed: x; comparison: a..b"
+    );
+
+    try {
+      await s.note(`repository-changes:${review}:1:${seqB}`);
+
+      const [open] = await roundOne();
+
+      assert.equal(defined(open).reportSeq, seqA, "binds the remaining report");
+      assert.equal(
+        defined(open).rerunPending,
+        undefined,
+        "a finalized round 2 leaves no rerun binding"
+      );
+      await s.note(`repository-changes:${review}:1:${seqA}`);
+      assert.deepEqual(
+        await roundOne(),
+        [],
+        "a changes note closes the remaining report"
+      );
+    } finally {
+      s.f.cleanup();
+    }
+  }
+
+  // A rerun for the later report finalizes round 2 at whole-target scope.
+  {
+    const review = "demo-sibling-final-window";
+
+    const { s, seqA, roundOne } = await siblings(
+      review,
+      "B",
+      "Full review — changed paths: b-path; comparison: a..b"
+    );
+
+    try {
+      const [open] = await roundOne();
+
+      assert.equal(defined(open).reportSeq, seqA, "binds the earlier report");
+      assert.equal(
+        defined(open).rerunPending,
+        undefined,
+        "the remaining sibling carries no rerun binding"
+      );
+
+      // A rerun decision recorded after round 2 finalized cannot execute.
+      await s.note(`repository-rerun:${review}:1:${seqA}`, true);
+
+      const [late] = await roundOne();
+
+      assert.equal(
+        defined(late).rerunPending,
+        undefined,
+        "a late rerun note offers only the changes-note close"
+      );
+      await s.note(`repository-changes:${review}:1:${seqA}`);
+      assert.deepEqual(
+        await roundOne(),
+        [],
+        "a changes note closes the remaining report"
+      );
+    } finally {
+      s.f.cleanup();
+    }
   }
 });

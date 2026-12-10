@@ -471,74 +471,6 @@ test("OpenCode inspection uses a private server and releases its directory", asy
   });
 });
 
-test("OpenCode inspection timeout settles its owned descendant and rejects unsupported standalone", async () => {
-  await withServiceSentinel(async () => {
-    await untilStarted(async (budgetMs) => {
-      const hanging = makeFixture("hang");
-
-      try {
-        const startedAt = Date.now();
-
-        const inspect = nativeOpencodeIntrospection(
-          hanging.binary,
-          hanging.request,
-          process.env,
-          budgetMs
-        );
-
-        try {
-          await inspect("config");
-
-          assert.fail("expected introspection timeout");
-        } catch (error) {
-          assert.match(
-            String(error),
-            /effective-config-unverified: opencode-lifecycle-timeout/u
-          );
-        }
-
-        assert.ok(Date.now() - startedAt < budgetMs + TEARDOWN_SLACK_MS);
-
-        if (!pidWritten(hanging.childPidPath)) {
-          return null;
-        }
-
-        const childPid = await readChildPid(hanging.childPidPath);
-
-        await assertOwnedProcessExited(childPid);
-        fs.rmSync(hanging.worktree, RELEASED_TREE_RM);
-
-        return true;
-      } finally {
-        await hanging.cleanup();
-      }
-    });
-
-    const unsupported = makeFixture("unsupported");
-
-    try {
-      const inspect = nativeOpencodeIntrospection(
-        unsupported.binary,
-        unsupported.request,
-        process.env,
-        SETTLE_CEILING_MS
-      );
-
-      await assert.rejects(
-        inspect("config"),
-        /OpenCode binary does not support --standalone/iu
-      );
-      assert.equal(
-        fs.existsSync(`${unsupported.request.logPath}.introspect-config`),
-        false
-      );
-      fs.rmSync(unsupported.worktree, RELEASED_TREE_RM);
-    } finally {
-      await unsupported.cleanup();
-    }
-  });
-});
-
 test("OpenCode private runs settle success, failure, timeout, and output cap", async () => {
   await withServiceSentinel(async () => {
     const scenarios = [
@@ -806,7 +738,7 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
             budgetMs,
             steps
           )("config"),
-          /opencode-lifecycle-timeout/u
+          /effective-config-unverified: opencode-lifecycle-timeout/u
         );
         assert.ok(
           Date.now() - startedAt < budgetMs + TEARDOWN_SLACK_MS,
@@ -880,8 +812,23 @@ test("OpenCode lifecycle diagnostics preserve deadlines and exit uncertainty", a
         );
       };
 
+      await assert.rejects(
+        nativeOpencodeIntrospection(
+          unsupported.binary,
+          unsupported.request,
+          process.env,
+          SETTLE_CEILING_MS
+        )("config"),
+        /OpenCode binary does not support --standalone/iu
+      );
+      assert.equal(
+        fs.existsSync(`${unsupported.request.logPath}.introspect-config`),
+        false
+      );
+
       await checkLifecycle(true);
       await checkLifecycle(false);
+      fs.rmSync(unsupported.worktree, RELEASED_TREE_RM);
     } finally {
       process.env["PATH"] = originalPath;
 

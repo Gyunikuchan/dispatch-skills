@@ -18,6 +18,7 @@ import {
   reviewGenerationDirectory,
   reviewRoundDirectory,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import { defined } from "../../helpers/guards.ts";
 
 // A fake Git answers only the reads the checkout capture issues; tiers 1-5 spawn nothing.
 interface FakeRepo {
@@ -266,6 +267,81 @@ test("a task target's worktree lookup surfaces a corrupt ledger instead of compa
       {
         reason: "ledger-corrupt",
       }
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("repository changes detect a second edit of an already dirty path", async () => {
+  const { root, checkout, own, round } = sessionFixture();
+  const file = path.join(checkout, "src", "a.ts");
+
+  try {
+    fs.writeFileSync(file, "first dirty edit\n");
+
+    // Git reports the same status record for both edits.
+    const repo: FakeRepo = {
+      head: "h1",
+      untracked: ["src/a.ts"],
+      diffNames: [],
+    };
+
+    const report = await roundReport(round, repo, [checkout], own, () => {
+      fs.writeFileSync(file, "second dirty edit\n");
+    });
+
+    assert.deepEqual(
+      report.repositoryChanges?.map((change) => change.paths),
+      [["src/a.ts"]]
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("repository changes list a changed root path named __proto__", async () => {
+  const { root, checkout, own, round } = sessionFixture();
+
+  try {
+    const repo: FakeRepo = { head: "h1", untracked: [], diffNames: [] };
+
+    const report = await roundReport(round, repo, [checkout], own, () => {
+      fs.writeFileSync(path.join(checkout, "__proto__"), "proto edit\n");
+      repo.untracked = ["__proto__"];
+    });
+
+    assert.deepEqual(
+      report.repositoryChanges?.map((change) => change.paths),
+      [["__proto__"]]
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("repository changes detect a change beyond the first hash chunk of a file", async () => {
+  const { root, checkout, own, round } = sessionFixture();
+  const file = path.join(checkout, "src", "big.bin");
+  const bytes = Buffer.from("x".repeat(200 * 1024));
+
+  try {
+    fs.writeFileSync(file, bytes);
+
+    const repo: FakeRepo = {
+      head: "h1",
+      untracked: ["src/big.bin"],
+      diffNames: [],
+    };
+
+    const report = await roundReport(round, repo, [checkout], own, () => {
+      bytes[100 * 1024] = defined("y".codePointAt(0));
+      fs.writeFileSync(file, bytes);
+    });
+
+    assert.deepEqual(
+      report.repositoryChanges?.map((change) => change.paths),
+      [["src/big.bin"]]
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

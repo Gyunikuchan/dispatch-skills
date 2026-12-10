@@ -175,6 +175,51 @@ test("delegate run returns sanitized source answers and launches a new completed
   }
 });
 
+test("delegate run takes the question from stdin - or inline --text and refuses a question file beside --text or a blank --text", async () => {
+  const f = fixture();
+
+  try {
+    f.script("codex", "answer", "Answer");
+
+    const host = defaultTestHost(f.deps.skillRoot);
+
+    const run = async (args: string[], stdin?: string) => {
+      f.lines.length = 0;
+      f.deps.readStdin = () => defined(stdin, "stdin");
+
+      return await main(
+        ["delegate", "run", ...args, "--session", f.session, "--host", host],
+        f.deps
+      );
+    };
+
+    assert.equal(await run(["-"], "\uFEFFQuestion via stdin?"), 0);
+    assert.equal(await run(["--text", "Question via inline?"]), 0);
+    assert.deepEqual(
+      f.launches.map(
+        ({ request }) =>
+          /Question via (?<form>\w+)\?/u.exec(
+            fs.readFileSync(request.promptPath, "utf-8")
+          )?.groups?.["form"]
+      ),
+      ["stdin", "inline"]
+    );
+
+    for (const refused of [
+      [f.question, "--text", "Conflict?"],
+      ["--text", "   "],
+    ]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same session
+      assert.equal(await run(refused), 1, refused.join(" "));
+      assert.equal(f.output().reason, "invalid-input", refused.join(" "));
+    }
+
+    assert.equal(f.launches.length, 2);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("delegate run launches without stableBriefPath and spills beside the slot log", async () => {
   const f = fixture();
 
