@@ -37,6 +37,34 @@ import type {
 import { defined } from "../../helpers/guards.ts";
 
 const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
+
+test("a linked ancestor above an existing store refuses reads and writes", () => {
+  const f = setup();
+
+  try {
+    const marker = defined(f.capture().generations[0]);
+    const state = path.join(f.sessionDir, ".state");
+    const moved = path.join(f.root, "moved-state");
+
+    // Every record still resolves through the link, so only the ancestor check can refuse it.
+    fs.renameSync(state, moved);
+    fs.symlinkSync(
+      moved,
+      state,
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    assert.equal(f.capture().warnings.length, 1);
+    assert.equal(
+      publishQuotaFailure(f.options, key, marker.generation, now).published,
+      false
+    );
+    assert.throws(() => reprobeQuota(f.options, key));
+  } finally {
+    f.cleanup();
+  }
+});
+
 const emptyKey: EmptyOutputKey = { platform: "codex", model: "m" };
 const now = 100 * H + 100;
 

@@ -76,39 +76,44 @@ const validKey = (key: QuotaKey) =>
 
 const missing = (error: unknown) => nodeErrorCode(error) === "ENOENT";
 
+/** Refuses a path whose existing part holds a link: the deepest existing ancestor must not be a link and must resolve to itself, so one resolution covers every ancestor. */
 const realAncestors = (file: string) => {
-  const target = path.resolve(file);
-  const { root } = path.parse(target);
+  let existing = path.resolve(file);
 
-  let current = root;
-
-  for (const part of target
-    .slice(root.length)
-    .split(path.sep)
-    .filter(Boolean)) {
-    current = path.join(current, part);
+  for (;;) {
+    let info: fs.Stats;
 
     try {
-      const info = fs.lstatSync(current);
-
-      if (
-        info.isSymbolicLink() ||
-        !samePath(fs.realpathSync(current), current)
-      ) {
-        throw quotaScopeError("Linked quota path");
-      }
+      info = fs.lstatSync(existing);
     } catch (error) {
       if (!missing(error)) {
         throw error;
       }
+
+      const parent = path.dirname(existing);
+
+      if (parent === existing) {
+        return;
+      }
+
+      existing = parent;
+      continue;
     }
+
+    if (
+      info.isSymbolicLink() ||
+      !samePath(fs.realpathSync(existing), existing)
+    ) {
+      throw quotaScopeError("Linked quota path");
+    }
+
+    return;
   }
 };
 
 const ownedSession = (options: QuotaStoreOptions) => {
   const session = path.resolve(options.sessionDir);
 
-  realAncestors(session);
   realAncestors(path.join(session, MANIFEST));
 
   if (

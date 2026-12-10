@@ -70,7 +70,7 @@
   "scripts/lib/platform.ts": "284506c7e81b6b94dba03e1cadb025a26737417f8b23287b729296048ca3f5da",
   "scripts/lib/pricing.ts": "8131e7637c47266a66dbecfb25d8a38c6d25c642f6135f748941f90958a5efd8",
   "scripts/lib/quota-record.ts": "5c519e92623852415ed3838a817fda5ff7b4b18bcdccff43a31e9b94ca69f6ed",
-  "scripts/lib/quota-store.ts": "3829bcab21729c6c503c9bd58fceed87eaddd5e5d73325aab3a19d4f11876f00",
+  "scripts/lib/quota-store.ts": "ea8764b93112aa36439b3ed115d7d43bc1c606a405c0e1d08702751517097cc4",
   "scripts/lib/session-paths.ts": "48fc44c960a19cb54ae0085008706d7d265d13e57027d09b8852557e6155ec26",
   "scripts/lib/session.ts": "3c663e52b44950c1c5b60d182093de5e0d0708fee62405ff4122d86b8421512f",
   "scripts/lib/settle-bounded.ts": "01a065757717e082c86272b3c8eea3997325212087b5811a6787c06bb05a23da",
