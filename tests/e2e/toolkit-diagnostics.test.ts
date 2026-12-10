@@ -16,7 +16,11 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import { DELIVER, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import {
+  DELIVER,
+  captureIntegrationReview,
+  toolkitRepo,
+} from "./helpers/toolkit-repo.ts";
 
 const outputGuard = withFields({
   summary: text,
@@ -243,6 +247,7 @@ test("diagnostics stay observational across CLI recovery and report completion",
     );
 
     run(["ledger", "append", proof]);
+    captureIntegrationReview(f);
     run(DELIVER);
 
     const complete = run(["report", "complete"]);

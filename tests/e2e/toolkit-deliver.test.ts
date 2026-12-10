@@ -27,6 +27,7 @@ import {
   withFields,
 } from "../helpers/guards.ts";
 import {
+  captureIntegrationReview,
   DELIVER,
   planSource,
   setupTestSkill,
@@ -2702,14 +2703,19 @@ describe("deliver coverage gate", () => {
         }
       );
 
-      // A round still in flight can still publish a failure.
+      // A round still in flight can still publish a failure; the finished round 1 before it satisfies the review gate.
       coverageRound(r, {
         n: 1,
+        roster: [slotA, slotB],
+        done: [slotA, slotB],
+      });
+      coverageRound(r, {
+        n: 2,
         roster: [slotA, slotB],
         done: [slotA],
         unfinished: true,
       });
-      await refused(r, /round 1 is incomplete/u);
+      await refused(r, /round 2 is incomplete/u);
     } finally {
       r.cleanup();
     }
@@ -3330,6 +3336,53 @@ it("late fix committed before a covering record reads re-checked", async () => {
       unaddressed: 0,
       fixes: [{ commit: repair, state: "re-checked" }],
     });
+  } finally {
+    r.cleanup();
+  }
+});
+
+// SECTION: review convergence at delivery
+
+it("deliver refuses review-required for a commit after the reviewed head that no record names", async () => {
+  const { r } = await prepared();
+
+  try {
+    await change(r);
+    captureIntegrationReview(r);
+
+    // A commit made outside the toolkit leaves no fix record.
+    fs.writeFileSync(path.join(r.integration, "src/file.ts"), "stray\n");
+    r.git(["add", "."], r.integration);
+    r.git(["commit", "-m", "stray"], r.integration);
+
+    const stray = r.git(["rev-parse", "HEAD"], r.integration);
+    const before = caller(r);
+    const result = await r.run(DELIVER);
+
+    assert.equal(result.exit, 4, JSON.stringify(result));
+    assert.equal(result.output.reason, "review-required");
+    assert.ok(result.output.summary.includes(stray), result.output.summary);
+    assert.deepEqual(caller(r), before);
+    assert.equal(rows(r, "deliver-started").length, 0);
+  } finally {
+    r.cleanup();
+  }
+});
+
+it("deliver lands a recorded fix commit after the reviewed head once a late-fix ruling addresses it", async () => {
+  const { r } = await prepared();
+
+  try {
+    const { proof, ruling, deliver } = verificationDriver(r);
+
+    captureIntegrationReview(r);
+    await proof(1, "proved", []);
+
+    const repair = await commitFile(r, "src/file.ts");
+
+    await ruling(`late-fix:${repair}`, "unaffected");
+    await deliver();
+    assert.equal(rows(r, "delivered").length, 1);
   } finally {
     r.cleanup();
   }

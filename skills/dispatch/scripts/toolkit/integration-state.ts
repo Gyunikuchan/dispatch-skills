@@ -136,7 +136,7 @@ interface OwedSyncReview {
 }
 
 /** A fix commit without review-fix metadata, made after a sync: it repairs the merged content. */
-export const isSyncRepair = (row: LedgerRecord) =>
+const isSyncRepair = (row: LedgerRecord) =>
   isPhase(row, "integrate", "fix") && !Object.hasOwn(row.data, "reviewFix");
 
 /** The oldest sync whose lite review is owed: a hand-resolved path or a repair commit has no later `sync-review:<merge>:<n>` note. A later sync never clears it. `generated` lists the plan paths marked `[GENERATED]`; an empty set (no readable plan) owes every resolved path. */

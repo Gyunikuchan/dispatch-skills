@@ -1086,9 +1086,9 @@ test("retro observations: validates ids, components, categories, content, and si
   );
   assert.equal(
     retroObservations([
-      observation({ component: "scripts/toolkit/review-identity.ts" }),
+      observation({ component: "scripts/toolkit/review-state.ts" }),
     ]).values[0]?.component,
-    "scripts/toolkit/review-identity.ts"
+    "scripts/toolkit/review-state.ts"
   );
   assert.equal(
     retroObservations([

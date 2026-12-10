@@ -1,5 +1,13 @@
+import { isRecord } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
+import { boundRejections, roundApplies } from "./confirmations.ts";
 import { coverageState } from "./coverage.ts";
-import { syncReviewKeyPrefix, INTEGRATION_REVIEW } from "./domain/ids.ts";
+import { INTEGRATION_REVIEW, syncReviewKeyPrefix } from "./domain/ids.ts";
+import {
+  effectiveSeverity,
+  findingRulings,
+  gatingSeverity,
+} from "./domain/severity.ts";
 import {
   cleanupBinding,
   criterionStatuses,
@@ -7,7 +15,7 @@ import {
   unaddressedRequiredFixes,
 } from "./evidence.ts";
 import { admission } from "./findings.ts";
-import { headTree, testedTree } from "./git.ts";
+import { gitOk, headTree, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import {
   currentRuntimeVerification,
@@ -16,81 +24,439 @@ import {
   syncedRecords,
 } from "./integration-state.ts";
 import type { LedgerTransaction } from "./ledger.ts";
-import { refuse } from "./output.ts";
+import { present, textValue } from "./narrow.ts";
+import { ToolError, refuse } from "./output.ts";
 import { checks, loadPlan } from "./plan-view.ts";
-import { focusRefusal } from "./proof-view.ts";
+import { focusRefusal, openRechecks } from "./proof-view.ts";
+import { isPhase, openEscalations } from "./records.ts";
+import type { Fold } from "./records.ts";
+import { completedReviewRounds } from "./review-state.ts";
+import type { CompletedRound } from "./review-state.ts";
 
-// After a sync, the merged tree needs current check evidence for every criterion and contract row, and any owed lite review of the merge needs its note.
-const syncGates = async (
-  ctx: HandlerContext,
-  tx: LedgerTransaction,
-  cwd: string
+/** The status route that a block selects; `review` routes by the round state, the others name the step that clears the gate. */
+type DeliveryRoute =
+  | "review"
+  | "checks-pending"
+  | "inspection-pending"
+  | "sync-review-pending"
+  | "verification-pending"
+  | "review-settled";
+
+interface DeliveryBlock {
+  /** The refusal reason of `worktree deliver`; absent for a route that only status takes. */
+  reason?: string;
+  route: DeliveryRoute;
+  message?: string;
+  evidence?: string;
+  /** The record that clears the block, for a refusal to carry. */
+  skeleton?: JsonObject;
+}
+
+const reviewBlock = (reason: string, message: string): DeliveryBlock => ({
+  reason,
+  route: "review",
+  message,
+});
+
+// SECTION: review convergence
+
+const reportsFinding = (round: CompletedRound, id: string) =>
+  round.findings.some(
+    (finding) =>
+      finding.id === id ||
+      finding.unresolvedOf === id ||
+      finding.recurrenceOf === id
+  );
+
+const namesFinding = (fold: Fold, round: CompletedRound, id: string) =>
+  fold.records.some((row) => {
+    const fix: unknown = row.data["reviewFix"];
+
+    return (
+      row.seq > round.startSeq &&
+      isPhase(row, "integrate", "fix") &&
+      isRecord(fix) &&
+      fix["review"] === INTEGRATION_REVIEW &&
+      Array.isArray(fix["findings"]) &&
+      fix["findings"].includes(id)
+    );
+  });
+
+/** The first MUST finding without a settling ruling, if any. */
+const unsettledMust = (
+  fold: Fold,
+  rounds: readonly CompletedRound[],
+  reviewed: CompletedRound,
+  confirmed: ReadonlySet<string>
 ) => {
-  if (!syncedRecords(tx.fold).length) {
-    return;
+  const last = present(rounds.at(-1), "the last review round");
+
+  const reports = rounds.flatMap((round) =>
+    round.findings.map((finding) => ({ finding, round }))
+  );
+
+  const rulingsOf = (id: string) =>
+    findingRulings(fold.records, INTEGRATION_REVIEW, id);
+
+  // Stricter than status `findings-pending`: an acceptance settles a MUST only once a later review of a changed head has not reported it again.
+  const settled = (
+    { finding, round }: (typeof reports)[number],
+    seen = new Set<string>()
+  ): boolean => {
+    if (seen.has(finding.id)) {
+      return false;
+    }
+
+    seen.add(finding.id);
+
+    const history = rulingsOf(finding.id);
+    const ruling = history.at(-1);
+    const rationale: unknown = ruling?.data["rationale"];
+
+    if (!ruling || typeof rationale !== "string" || !rationale.trim()) {
+      return false;
+    }
+
+    const kind = ruling.data["ruling"];
+
+    if (kind === "rejected") {
+      return (
+        effectiveSeverity(finding, history) !== "MUST" ||
+        confirmed.has(finding.id)
+      );
+    }
+
+    if (kind === "duplicate") {
+      const original = reports.find(
+        (report) =>
+          report.finding.id !== finding.id &&
+          rationale.includes(report.finding.id)
+      );
+
+      return original !== undefined && settled(original, seen);
+    }
+
+    return (
+      kind === "accepted" &&
+      ruling.seq <= reviewed.startSeq &&
+      reviewed.head !== round.head &&
+      !reportsFinding(reviewed, finding.id) &&
+      !reportsFinding(last, finding.id) &&
+      !namesFinding(fold, reviewed, finding.id)
+    );
+  };
+
+  return reports.find(
+    (report) =>
+      gatingSeverity(report.finding, rulingsOf(report.finding.id)) === "MUST" &&
+      !settled(report)
+  );
+};
+
+const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
+  const recorded = new Set(
+    fold.records.flatMap((row) => {
+      if (isPhase(row, "integrate", "fix")) {
+        return [row.data["commit"]];
+      }
+
+      return isPhase(row, "integrate", "synced") ? [row.data["merge"]] : [];
+    })
+  );
+
+  return commits.find((commit) => !recorded.has(commit));
+};
+
+/** The reviewed head must lead to HEAD through recorded commits, and every MUST finding must be settled; any other state sends the work back to review. */
+const convergence = async (
+  ctx: Pick<HandlerContext, "deps" | "session">,
+  fold: Fold,
+  cwd: string,
+  confirmed: ReadonlySet<string>
+) => {
+  const rounds = completedReviewRounds(ctx.session, {
+    applies: roundApplies(ctx.session, fold, INTEGRATION_REVIEW),
+    strict: true,
+  });
+
+  const reviewed = rounds.findLast(
+    (round) => round.done && !round.confirmationOnly
+  );
+
+  if (!reviewed) {
+    return reviewBlock(
+      "review-required",
+      "no review round has finished for this integration; run review run, then rerun worktree deliver"
+    );
   }
 
-  const plan = loadPlan(tx.fold, ctx.manifest);
+  const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"], readOnlyEnv());
 
-  const planChecks = checks(plan);
+  if (!(await isAncestor(ctx.deps, cwd, reviewed.head, head))) {
+    return reviewBlock(
+      "review-required",
+      `the reviewed head ${reviewed.head} is not an ancestor of HEAD ${head}; run review run`
+    );
+  }
 
-  const missing = criterionStatuses(
-    tx.fold,
+  if (head !== reviewed.head) {
+    const listing = await gitOk(
+      ctx.deps,
+      cwd,
+      ["rev-list", "--reverse", "--first-parent", `${reviewed.head}..${head}`],
+      readOnlyEnv()
+    );
+
+    const stray = unrecordedCommit(
+      fold,
+      listing.split(/\r?\n/u).filter(Boolean)
+    );
+
+    if (stray !== undefined) {
+      return reviewBlock(
+        "review-required",
+        `commit ${stray} follows the reviewed head ${reviewed.head} with no fix or sync record; run review run`
+      );
+    }
+  }
+
+  const unsettled = unsettledMust(fold, rounds, reviewed, confirmed);
+
+  if (unsettled) {
+    return reviewBlock(
+      "review-required",
+      `MUST finding ${unsettled.finding.id} of round ${unsettled.round.round} is not settled; rule on it, fix it, and run review run on the fixed head`
+    );
+  }
+
+  const open = openEscalations(fold);
+
+  if (open.length) {
+    return reviewBlock(
+      "review-required",
+      `open escalation ${open.map((row) => textValue(row.data["id"])).join(", ")}; record the decision first`
+    );
+  }
+
+  return null;
+};
+
+// SECTION: coverage
+
+const coverageBlock = (
+  ctx: Pick<HandlerContext, "session">,
+  fold: Fold
+): DeliveryBlock | null => {
+  let coverage;
+
+  try {
+    coverage = coverageState(ctx.session, fold, INTEGRATION_REVIEW);
+  } catch (error) {
+    if (error instanceof ToolError && error.reason === "coverage-required") {
+      return reviewBlock("coverage-required", error.message);
+    }
+
+    throw error;
+  }
+
+  if (coverage.decision !== "rerun" && coverage.decision !== "user") {
+    return null;
+  }
+
+  // The message follows launch admission, which can stop a rerun for a user decision once the coverage round is used.
+  const budget = coverage.open.length
+    ? admission(ctx.session, fold, INTEGRATION_REVIEW, 0).budget
+    : null;
+
+  const user = budget?.state === "requires-coverage-decision";
+
+  return reviewBlock(
+    "coverage-required",
+    `Review coverage: ${
+      coverage.open.length
+        ? `open slots ${coverage.open.join(", ")}${
+            user
+              ? `; needs a user decision: accept reduced coverage${
+                  budget.nextRound > budget.ceiling
+                    ? ""
+                    : " or grant one more coverage round"
+                }`
+              : "; rerun them"
+          }`
+        : `round ${coverage.incomplete} is incomplete`
+    }`
+  );
+};
+
+// SECTION: evidence gates
+
+/** The criterion rows that have no current evidence for the head tree. */
+const missingCriteria = async (
+  ctx: Pick<HandlerContext, "deps" | "session">,
+  fold: Fold,
+  planChecks: ReturnType<typeof checks>,
+  cwd: string
+) =>
+  criterionStatuses(
+    fold,
     planChecks,
     {
       headTree: await headTree(ctx.deps, cwd),
       testedTree: await testedTree(ctx.deps, ctx.session, cwd),
     },
-    cleanupBinding(tx.fold)
+    cleanupBinding(fold)
   )
     .filter((row) => row.state === "missing")
     .map((row) => row.criterion);
 
-  if (missing.length) {
-    const rulings = inspectionSubjects(planChecks, missing);
+const checksBlock = (
+  planChecks: ReturnType<typeof checks>,
+  missing: readonly string[]
+): DeliveryBlock => {
+  const inspections = inspectionSubjects(planChecks, missing);
 
-    const steps = [
-      ...(rulings.length < missing.length ? ["run check run"] : []),
-      ...(rulings.length
-        ? [`append an inspection ruling for ${rulings.join(", ")}`]
-        : []),
-    ].join(", then ");
+  const steps = [
+    ...(inspections.length < missing.length ? ["run check run"] : []),
+    ...(inspections.length
+      ? [`append an inspection ruling for ${inspections.join(", ")}`]
+      : []),
+  ].join(", then ");
 
-    refuse(
-      "checks-required",
-      `The merged tree has no current evidence for ${missing.join(", ")}; ${steps}, then rerun worktree deliver`
+  const message = `The merged tree has no current evidence for ${missing.join(", ")}; ${steps}, then rerun worktree deliver`;
+
+  // Any other missing row, review criteria included, keeps routing to checks first.
+  return missing.length > inspections.length
+    ? { reason: "checks-required", route: "checks-pending", message }
+    : {
+        reason: "checks-required",
+        route: "inspection-pending",
+        message,
+        evidence: inspections.join(", "),
+      };
+};
+
+const syncReviewBlock = (
+  fold: Fold,
+  owed: NonNullable<ReturnType<typeof owedSyncReview>>
+): DeliveryBlock => {
+  const prefix = syncReviewKeyPrefix(owed.merge);
+
+  // An earlier note of this merge keeps its key, so a review owed again after a later repair takes the next number.
+  const next =
+    Math.max(
+      0,
+      ...fold.records
+        .filter((row) => row.kind === "note" && row.key.startsWith(prefix))
+        .map((row) => Number(row.key.slice(prefix.length)))
+        .filter(Number.isSafeInteger)
+    ) + 1;
+
+  return {
+    reason: "sync-review-required",
+    route: "sync-review-pending",
+    message: `Sync merge ${owed.merge} needs a lite review; brief an explorer, rule on its claims, fill the skeleton text as "raised <n>; confirmed <n>; rejected <id: evidence | none>", append it, then rerun worktree deliver; owed for ${[
+      ...owed.paths.map((file) => `resolved ${file}`),
+      ...owed.repairs.map((commit) => `repair ${commit}`),
+    ].join(", ")}`,
+    skeleton: {
+      kind: "note",
+      by: "orchestrator",
+      key: `${prefix}${next}`,
+      data: { text: "" },
+    },
+  };
+};
+
+// SECTION: predicate
+
+/**
+ * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
+ * Both callers read the same gates in one order, so status routes the step that deliver would refuse. Focus stays with deliver, since status never checks it.
+ * An unsynced opening without criterion evidence passes deliver, which does not read the trees then; status routes it to `review-settled`.
+ */
+export const deliveryReadiness = async (
+  ctx: Pick<HandlerContext, "deps" | "session" | "manifest">,
+  fold: Fold,
+  cwd: string,
+  opening: number,
+  { caller }: { caller: "deliver" | "status" }
+): Promise<DeliveryBlock | null> => {
+  const states = boundRejections(ctx, fold);
+  const pending = states.find((state) => state.state !== "confirmed");
+
+  if (pending) {
+    return reviewBlock(
+      "review-confirmation-required",
+      `MUST rejection ${pending.request.review}/${pending.request.finding} is ${pending.state}; confirm it through a confirmation-only round before delivery`
     );
   }
 
-  const owed = owedSyncReview(tx.fold, generatedPaths(plan));
+  const converged = await convergence(
+    ctx,
+    fold,
+    cwd,
+    new Set(
+      states
+        .filter((state) => state.request.review === INTEGRATION_REVIEW)
+        .map((state) => state.request.finding)
+    )
+  );
+
+  if (converged) {
+    return converged;
+  }
+
+  const coverage = coverageBlock(ctx, fold);
+
+  if (coverage) {
+    return coverage;
+  }
+
+  const plan = loadPlan(fold, ctx.manifest);
+  const planChecks = checks(plan);
+  const synced = syncedRecords(fold).length > 0;
+
+  if (synced || caller === "status") {
+    const missing = await missingCriteria(ctx, fold, planChecks, cwd);
+
+    if (missing.length) {
+      return synced
+        ? checksBlock(planChecks, missing)
+        : { route: "review-settled" };
+    }
+  }
+
+  const owed = owedSyncReview(fold, generatedPaths(plan));
 
   if (owed) {
-    const prefix = syncReviewKeyPrefix(owed.merge);
-
-    // An earlier note of this merge keeps its key, so a review owed again after a later repair takes the next number.
-    const next =
-      Math.max(
-        0,
-        ...tx.fold.records
-          .filter((row) => row.kind === "note" && row.key.startsWith(prefix))
-          .map((row) => Number(row.key.slice(prefix.length)))
-          .filter(Number.isSafeInteger)
-      ) + 1;
-
-    refuse(
-      "sync-review-required",
-      `Sync merge ${owed.merge} needs a lite review; brief an explorer, rule on its claims, fill the skeleton text as "raised <n>; confirmed <n>; rejected <id: evidence | none>", append it, then rerun worktree deliver; owed for ${[
-        ...owed.paths.map((file) => `resolved ${file}`),
-        ...owed.repairs.map((commit) => `repair ${commit}`),
-      ].join(", ")}`,
-      {
-        kind: "note",
-        by: "orchestrator",
-        key: `${prefix}${next}`,
-        data: { text: "" },
-      }
-    );
+    return syncReviewBlock(fold, owed);
   }
+
+  if (!currentRuntimeVerification(fold, opening)) {
+    return {
+      reason: "verification-required",
+      route: openRechecks(fold, opening).length
+        ? "verification-pending"
+        : "review-settled",
+    };
+  }
+
+  const unproven = await unaddressedRequiredFixes(ctx.deps, cwd, fold, plan);
+
+  if (unproven.length) {
+    return {
+      reason: "verification-required",
+      route: "review-settled",
+      evidence: unproven.map(({ commit }) => commit).join(", "),
+      message: `Late fixes touch required paths with no re-check: ${unproven
+        .map(({ commit, paths }) => `${commit} (${paths.join(", ")})`)
+        .join(
+          "; "
+        )}; record a verification with covers <commit>, or a late-fix:<commit> unaffected ruling, then rerun worktree deliver`,
+    };
+  }
+
+  return null;
 };
 
 /** The policy gates a new delivery passes before any caller-branch write; a rerun of the same write skips them. */
@@ -100,58 +466,22 @@ export const deliveryGates = async (
   cwd: string,
   opening: number
 ) => {
-  await syncGates(ctx, tx, cwd);
+  const block = await deliveryReadiness(ctx, tx.fold, cwd, opening, {
+    caller: "deliver",
+  });
 
-  if (!currentRuntimeVerification(tx.fold, opening)) {
-    refuse("verification-required");
-  }
-
-  // Both gates refuse before any caller-branch write, so a late fix or a missing focus never lands unproven.
-  const plan = loadPlan(tx.fold, ctx.manifest);
-  const unproven = await unaddressedRequiredFixes(ctx.deps, cwd, tx.fold, plan);
-
-  if (unproven.length) {
+  if (block) {
     refuse(
-      "verification-required",
-      `Late fixes touch required paths with no re-check: ${unproven
-        .map(({ commit, paths }) => `${commit} (${paths.join(", ")})`)
-        .join(
-          "; "
-        )}; record a verification with covers <commit>, or a late-fix:<commit> unaffected ruling, then rerun worktree deliver`
+      present(block.reason, "the refusal reason of a delivery block"),
+      block.message,
+      block.skeleton
     );
   }
 
-  const focus = focusRefusal(tx.fold, plan);
+  // The gates refuse before any caller-branch write, so a missing focus never lands unproven.
+  const focus = focusRefusal(tx.fold, loadPlan(tx.fold, ctx.manifest));
 
   if (focus) {
     throw focus;
-  }
-
-  const c = coverageState(ctx.session, tx.fold, INTEGRATION_REVIEW);
-
-  // The message follows launch admission, which can stop a rerun for a user decision once the coverage round is used.
-  const budget = c.open.length
-    ? admission(ctx.session, tx.fold, INTEGRATION_REVIEW, 0).budget
-    : null;
-
-  const user = budget?.state === "requires-coverage-decision";
-
-  if (c.decision === "rerun" || c.decision === "user") {
-    refuse(
-      "coverage-required",
-      `Review coverage: ${
-        c.open.length
-          ? `open slots ${c.open.join(", ")}${
-              user
-                ? `; needs a user decision: accept reduced coverage${
-                    budget.nextRound > budget.ceiling
-                      ? ""
-                      : " or grant one more coverage round"
-                  }`
-                : "; rerun them"
-            }`
-          : `round ${c.incomplete} is incomplete`
-      }`
-    );
   }
 };

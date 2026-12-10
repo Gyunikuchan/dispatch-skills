@@ -14,7 +14,7 @@ import {
   optionalDiagnostics,
   retroWarning,
 } from "./diagnostics.ts";
-import { CEILING_ID, INTEGRATION_REVIEW, isGitObjectId } from "./domain/ids.ts";
+import { CEILING_ID, INTEGRATION_REVIEW } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parseGlance } from "./domain/plan.ts";
 import type { ParsedPlan } from "./domain/types.ts";
@@ -33,7 +33,6 @@ import {
   currentBase,
   integrationRecord,
   landedDelivery,
-  openingBases,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger, withLedger } from "./ledger.ts";
 import { present, stringList, stringMap, textValue } from "./narrow.ts";
@@ -54,16 +53,7 @@ import {
 } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { reviewRows } from "./review-findings.ts";
-import { reviewIdentity } from "./review-identity.ts";
-import {
-  entriesOrEmpty,
-  listRounds,
-  readStored,
-  reviewDirectory,
-  reviewFindingsFile,
-  reviewRoundFile,
-  reviewSlotsDirectory,
-} from "./review-state.ts";
+import { completedReviewRounds } from "./review-state.ts";
 import { renderVerificationSummary, renderWalkthrough } from "./walkthrough.ts";
 import type { ReviewFixReport, WalkthroughView } from "./walkthrough.ts";
 import { deliveredSourceRef } from "./writers.ts";
@@ -95,7 +85,6 @@ interface Snapshot {
   rejectionConfirmations: RejectionState[];
   confirmationError: string | undefined;
   coverage: WalkthroughView["coverage"];
-  reviewedCodeBaseline: string | undefined;
   reviewFixes: ReviewFixReport[];
   testCleanup: WalkthroughView["testCleanup"];
 }
@@ -123,64 +112,13 @@ const destinationOf = (record: LedgerRecord) => {
 };
 
 /** Heads of completed integration review rounds that reviewed their own target and kept a done slot; a missing or malformed file drops its round. */
-const completedReviewHeads = (session: string) => {
-  const reviewDir = reviewDirectory(session, INTEGRATION_REVIEW);
-  const heads = new Set<string>();
-
-  for (const { name } of listRounds(reviewDir)) {
-    const directory = path.join(reviewDir, name);
-    const findings = readStored(reviewFindingsFile(directory));
-    const saved = readStored(reviewRoundFile(directory));
-
-    if (saved.state === "unreadable") {
-      throw saved.error;
-    }
-
-    const round =
-      saved.state === "ok" && isRecord(saved.value) ? saved.value : undefined;
-
-    const target = round?.["target"];
-    const head = isRecord(target) ? target["head"] : undefined;
-    const generation = round?.["generation"];
-
-    if (
-      findings.state === "missing" ||
-      !isGitObjectId(head) ||
-      round?.["confirmationOnly"] === true ||
-      typeof generation !== "number" ||
-      !Number.isSafeInteger(generation) ||
-      generation < 1
-    ) {
-      continue;
-    }
-
-    const slots = reviewSlotsDirectory(directory, generation);
-
-    if (
-      entriesOrEmpty(slots).some((file) => {
-        if (!file.isFile() || !file.name.endsWith(".json")) {
-          return false;
-        }
-
-        const slot = readStored(path.join(slots, file.name));
-
-        if (slot.state === "unreadable") {
-          throw slot.error;
-        }
-
-        return (
-          slot.state === "ok" &&
-          isRecord(slot.value) &&
-          slot.value["state"] === "done"
-        );
-      })
-    ) {
-      heads.add(head);
-    }
-  }
-
-  return [...heads];
-};
+const completedReviewHeads = (session: string) => [
+  ...new Set(
+    completedReviewRounds(session)
+      .filter((round) => round.done)
+      .map((round) => round.head)
+  ),
+];
 
 const countValue = (value: unknown) => {
   if (typeof value !== "number") {
@@ -249,34 +187,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
       typeof record.data["reviewFix"] === "object" &&
       record.data["reviewFix"] !== null
   );
-
-  let reviewedCodeBaseline: string | undefined;
-
-  if (
-    fixRecords.length &&
-    typeof integrationPath === "string" &&
-    integrationPath !== "" &&
-    integration &&
-    typeof head === "string" &&
-    head !== "" &&
-    typeof integration.data["base"] === "string"
-  ) {
-    try {
-      const identity = await reviewIdentity(
-        ctx,
-        fold,
-        integrationPath,
-        head,
-        openingBases(fold)
-      );
-
-      reviewedCodeBaseline = identity.baseline;
-    } catch (error) {
-      if (!(error instanceof ToolError && error.reason === "review-required")) {
-        throw error;
-      }
-    }
-  }
 
   const reviewHeads = fixRecords.length
     ? completedReviewHeads(ctx.session)
@@ -449,7 +359,6 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     rejectionConfirmations,
     confirmationError,
     coverage,
-    reviewedCodeBaseline,
     reviewFixes,
     testCleanup: cleanupRecord ? testCleanupView(cleanupRecord) : undefined,
   };
@@ -766,10 +675,6 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     reviewRounds: review.rounds,
     reviewFixes: snapshot.reviewFixes,
     ...(snapshot.coverage !== undefined && { coverage: snapshot.coverage }),
-    ...(snapshot.reviewedCodeBaseline !== undefined &&
-      snapshot.reviewedCodeBaseline !== "" && {
-        reviewedCodeBaseline: snapshot.reviewedCodeBaseline,
-      }),
     ...(snapshot.testCleanup && { testCleanup: snapshot.testCleanup }),
   };
 
@@ -793,7 +698,6 @@ const resultValue = (facts: ReportFacts, relativePath: string) => ({
   delivered: facts.view.delivered,
   rejectionConfirmations: facts.rejectionConfirmations,
   confirmationError: facts.confirmationError,
-  reviewedCodeBaseline: facts.reviewedCodeBaseline,
   reviewFixes: facts.reviewFixes,
 });
 
@@ -1041,7 +945,6 @@ export const reportComplete = async (ctx: HandlerContext) => {
           .split(path.sep)
           .join("/"),
         statuses: snapshot.statuses,
-        reviewedCodeBaseline: snapshot.reviewedCodeBaseline,
         reviewFixes: snapshot.reviewFixes,
         reason: captured.refusal.reason,
         message: captured.refusal.message,

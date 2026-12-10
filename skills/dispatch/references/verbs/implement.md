@@ -28,8 +28,7 @@ Resolve the [governing spec](../spec-stage.md#readers-and-document-layers) and p
    - Resolve findings, rejection confirmations and duplicates under [adjudication](../review-rules.md#adjudicate) and [fix steps](../review-rules.md#fix), and follow [review fixes](../review-fixes.md) when accepted fixes run.
    - Require a completed review with settled [failed-slot coverage](../review-coverage.md#failed-slot-coverage), no open escalations and no unresolved accepted fixes.
    - Route a `coverage-decision` refusal or `user` decision to the user through the [Decision Frame](../decision-frame.md#review-escalation) with a recommendation.
-   - Normally it must cover the exact integration HEAD; recorded, verified accepted SHOULD fixes from a final completed round at or above the saved round-1 cap may use the exception in [final-round rule](../review-rules.md#rounds-and-convergence); record and verify them per [worktree commit](../toolkit.md#worktree-commit) and [edit record](../toolkit.md#edit).
-   - The exception requires current checks.
+   - It covers the exact integration HEAD, or each later commit is a recorded fix; only a SHOULD fix from the final round needs no later round ([final-round rule](../review-rules.md#rounds-and-convergence)). Record and verify fixes per [worktree commit](../toolkit.md#worktree-commit); an accepted SHOULD fix also per [edit record](../toolkit.md#edit).
    - The no-fix path reuses the exact completed review.
 9. When all review rounds settle, if check-failure repairs or accepted review fixes changed proved behaviour, append an `integrate` `verification-recheck` record naming `cycle` (the next cycle, `<cycle>`), `head` (the integration HEAD) and `reason`; it needs no report file. Then launch one fresh targeted re-check in that cycle covering those fixes together. Never re-check between rounds or add tests in a re-check; report a test gap as a limit.
    - The re-check closes with a non-`no-op` verification record at the integration HEAD that has no open issue and lists each unaddressed fix in `covers`, or with a `late-fix:<commit>` `unaffected` ruling and a reason for each when the fixes leave proof intact and no commit follows.
@@ -61,7 +60,7 @@ On re-entry, call `status show --resume` before starting implementation steps, r
 | `fix-review-lite-pending` | Run `action` for the round `owedLite` names. |
 | `inspection-pending` | Inspect the artifacts of each criterion in `evidence` on the current tree, then `ledger append` one `met` ruling per subject; a repair after an inspection makes it stale and routes back here. |
 | `cleanup-pending` | Rerun `brief test-cleanup` (step 7: it launches cleanup or records the doc-only skip); before review, recover a matched live cleanup result or rerun cleanup if completion cannot be established. |
-| `state-unreadable`, `gate-blocked` | Use detailed status and existing refusal/escalation procedure. |
+| `state-unreadable`, `gate-blocked`, `delivery-blocked` | Use detailed status and existing refusal/escalation procedure; `evidence` names the gate. |
 | `native-pending` | Read `evidence` for `slot`, `state`, `attempt`, `replyPath`; reconcile host handle or saved reply before consume/failure handling. |
 | `arguments-unavailable` | Recover legacy invocation from host context or ask user to confirm arguments. |
 | `complete` | Run `worktree cleanup` if not yet run, then end the run; never rerun `report complete`. |

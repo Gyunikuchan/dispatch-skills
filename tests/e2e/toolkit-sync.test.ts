@@ -1436,6 +1436,7 @@ describe("delivery after a sync", () => {
     const r = await prepared();
 
     try {
+      resumableReview(r);
       callerCommit(r, { "other.txt": "changed\n" });
       refused(await deliver(r), "checks-required");
       await repairInIntegration(r, { "keep.txt": "repaired\n" });

@@ -316,8 +316,32 @@ export const toolkitRepo = async (
       return [...args, "--host", host];
     };
 
+    // Delivery needs a completed review of the integration; a test that saved no round gets a clean one at HEAD.
+    const seedReviewed = () => {
+      const fold = foldLedger(target);
+      const reviews = path.join(target, ".state/reviews/code-integration");
+
+      if (
+        fold.records.some(
+          (r) => r.kind === "integrate" && r.data.phase === "opened"
+        ) &&
+        fs.existsSync(path.join(target, ".state/worktrees/integration")) &&
+        !(
+          fs.existsSync(reviews) &&
+          fs.readdirSync(reviews).some((name) => /^round-\d+$/u.test(name))
+        )
+      ) {
+        captureIntegrationReview({
+          session: target,
+          root,
+          git,
+          integration: path.join(target, ".state/worktrees/integration"),
+        });
+      }
+    };
+
     // Delivery needs a current verification outcome; tests that drive the CLI directly seed it here.
-    const seedVerified = async () => {
+    const seedProof = async () => {
       const fold = foldLedger(target);
 
       const opened = fold.records.findLast(
@@ -352,6 +376,11 @@ export const toolkitRepo = async (
       }
     };
 
+    const seedVerified = async () => {
+      seedReviewed();
+      await seedProof();
+    };
+
     const run = async (
       args: string[],
       hook?: CliDeps["hook"],
@@ -359,8 +388,12 @@ export const toolkitRepo = async (
       gitRun = deps.run,
       overrides: Partial<CliDeps> = {}
     ) => {
-      if (seedVerification && args[0] === "worktree" && args[1] === "deliver") {
-        await seedVerified();
+      if (args[0] === "worktree" && args[1] === "deliver") {
+        seedReviewed();
+
+        if (seedVerification) {
+          await seedProof();
+        }
       }
 
       const lines: string[] = [];
@@ -538,7 +571,12 @@ export const ruleFixesUnaffected = async (
 };
 
 export const captureIntegrationReview = (
-  r: Awaited<ReturnType<typeof toolkitRepo>>,
+  r: {
+    session: string;
+    root: string;
+    git: (args: string[], cwd?: string) => string;
+    integration: string;
+  },
   round = 1,
   findings: JsonObject[] = []
 ) => {

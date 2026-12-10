@@ -100,10 +100,6 @@ const sampleField = (
     return ["SC1"];
   }
 
-  if (kind === "ruling" && field === "paths") {
-    return ["src/file.ts", "tests/file.test.ts"];
-  }
-
   if (kind === "ruling" && field === "fix") {
     return "proposed";
   }
@@ -332,10 +328,7 @@ describe("contracts and help call table", () => {
             [field]: sampleField(schema.kind, undefined, field),
           };
 
-          if (
-            schema.kind === "ruling" &&
-            (field === "paths" || field === "fix")
-          ) {
+          if (schema.kind === "ruling" && field === "fix") {
             withOptional["subject"] = "review:code-integration:R1-F001";
             withOptional["fix"] = sampleField(schema.kind, undefined, "fix");
           }

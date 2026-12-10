@@ -21,6 +21,7 @@ import {
   currentHashes,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { textValue } from "../../../skills/dispatch/scripts/toolkit/narrow.ts";
 import {
   checks as planChecks,
   loadPlan,
@@ -1498,6 +1499,7 @@ test("compact status points to the active round as history grows and rejects unr
       next: "inspect",
       reason: "gate-blocked",
       action: "status show",
+      evidence: "level",
       cleanup: "unbound",
     });
     write(roundFile, { ...metadata, round: 20 });
@@ -3069,6 +3071,7 @@ test("compact status reports gate-blocked in open integration before review roun
       next: "inspect",
       reason: "gate-blocked",
       action: "status show",
+      evidence: "approval",
       cleanup: "unbound",
     });
   } finally {
@@ -3589,7 +3592,13 @@ const syncGit = (script: GitScript) => {
     }
 
     if (command === "rev-list") {
-      return out(`${script.chain.map((row) => row.join(" ")).join("\n")}\n`);
+      const parents = args.includes("--parents");
+
+      return out(
+        `${script.chain
+          .map((row) => (parents ? row.join(" ") : row[0]))
+          .join("\n")}\n`
+      );
     }
 
     if (command === "diff-tree") {
@@ -3722,6 +3731,44 @@ const syncFixture = async (plan = PLAN) => {
       findings,
     });
     put(`${round}/gen-1/slots/${slot}.json`, {
+      slot,
+      state: "done",
+      text: '{"status":"CLEAN","findings":[]}',
+    });
+  };
+
+  // A round at the current head: clean, or with its only slot failed and no findings file.
+  const laterRound = (n: number, failed = false) => {
+    const dir = `${series}/round-${n}`;
+
+    put(`${dir}/round.json`, {
+      ...metadata,
+      round: n,
+      startSeq: foldLedger(f.session).lastSeq,
+      target: { base: SYNC.base, head: script.head },
+    });
+
+    if (failed) {
+      put(`${dir}/gen-1/slots/${slot}.json`, {
+        slot,
+        state: "failed",
+        cls: "timeout",
+        reason: "slow",
+      });
+      put(`${dir}/gen-1/attempts.json`, [
+        { slot, seq: 2, wholeTarget: true, outcome: "timeout" },
+      ]);
+
+      return;
+    }
+
+    put(`${dir}/findings.json`, {
+      review: "code-integration",
+      round: n,
+      failed: [],
+      findings: [],
+    });
+    put(`${dir}/gen-1/slots/${slot}.json`, {
       slot,
       state: "done",
       text: '{"status":"CLEAN","findings":[]}',
@@ -3890,7 +3937,6 @@ const syncFixture = async (plan = PLAN) => {
         ruling: kind,
         fix: "proposed",
         rationale: "Judged against the spec",
-        paths: ["src/file.ts"],
       },
       "orchestrator"
     );
@@ -3907,6 +3953,7 @@ const syncFixture = async (plan = PLAN) => {
     script,
     append,
     completeRound,
+    laterRound,
     incompleteRound,
     sync,
     repair,
@@ -3952,7 +3999,7 @@ test("resume after a clean sync with a completed review asks for checks, then de
   }
 });
 
-test("resume after a sync with a repair commit waits for the open verification, then the review note, then delivery", async () => {
+test("resume after a sync with a repair commit asks for the review note first, then the open verification, then delivery", async () => {
   const s = await syncFixture();
 
   try {
@@ -3963,18 +4010,18 @@ test("resume after a sync with a repair commit waits for the open verification, 
     await s.verification(true);
 
     assert.deepEqual(await s.resume(), {
-      reason: "review-settled",
-      action: "re-check",
-    });
-
-    await s.verification();
-
-    assert.deepEqual(await s.resume(), {
       reason: "sync-review-pending",
       action: "brief explorer",
     });
 
     await s.note(SYNC.merge);
+
+    assert.deepEqual(await s.resume(), {
+      reason: "review-settled",
+      action: "re-check",
+    });
+
+    await s.verification();
 
     assert.deepEqual(await s.resume(), {
       reason: "delivery-pending",
@@ -4277,6 +4324,100 @@ test("resume after a sync with no saved round and missing evidence asks for chec
       reason: "checks-pending",
       action: "check run",
     });
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+const SOURCE_FIX_ONE = "133e1c4a".padEnd(40, "0");
+const SOURCE_FIX_TWO = "fa702b16".padEnd(40, "0");
+
+test("resume returns delivery-pending after recorded fix commits and all-failed rounds that follow the last completed review", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.repair(SOURCE_FIX_ONE);
+    s.laterRound(2);
+    await s.verification();
+    await s.repair(SOURCE_FIX_TWO);
+    await s.append(
+      "ruling",
+      "late-fix-ruling",
+      {
+        subject: `late-fix:${SOURCE_FIX_TWO}`,
+        ruling: "unaffected",
+        rationale: "The repair touches no proven behaviour",
+      },
+      "orchestrator"
+    );
+    s.laterRound(3, true);
+    s.laterRound(4, true);
+    // The user accepted the reduced coverage of the failed rounds.
+    await s.append(
+      "escalation",
+      "coverage-accept",
+      {
+        id: `coverage:code-integration:${s.fold().lastSeq}`,
+        state: "resolved",
+        summary: "accept: codex[0]",
+      },
+      "user"
+    );
+    await s.evidence();
+
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume returns delivery-blocked with the gate when the review budget needs a user decision", async () => {
+  const s = await syncFixture();
+
+  try {
+    // Three completed rounds reach the cap; an unrecorded commit then needs a round that the budget does not allow.
+    s.completeRound();
+    s.laterRound(2);
+    s.laterRound(3);
+    await s.verification();
+    s.script.chain.push([SYNC.loose, SYNC.reviewed]);
+    s.script.head = SYNC.loose;
+
+    const view = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      { reason: view["reason"], action: view["action"] },
+      { reason: "delivery-blocked", action: "status show" }
+    );
+    assert.match(textValue(view["evidence"]), /^review-required: .*8{40}/u);
+  } finally {
+    s.f.cleanup();
+  }
+});
+
+test("resume names the open-escalation gate when a ceiling escalation blocks review routing", async () => {
+  const s = await syncFixture();
+
+  try {
+    s.completeRound();
+    await s.append(
+      "escalation",
+      "ceiling:code-integration:5:open",
+      {
+        id: "ceiling:code-integration:5",
+        state: "open",
+        summary: "the round ceiling is reached",
+      },
+      "tool"
+    );
+
+    const view = await resumeCompact(s.f);
+
+    assert.deepEqual(
+      { reason: view["reason"], evidence: view["evidence"] },
+      { reason: "gate-blocked", evidence: "escalation-open" }
+    );
   } finally {
     s.f.cleanup();
   }

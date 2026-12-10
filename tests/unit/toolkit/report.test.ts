@@ -1038,7 +1038,6 @@ test("review fix status: no current verification leaves the fix not verified", a
             status: jsonText,
           })
         ),
-        reviewedCodeBaseline: optional(jsonText),
       })
     );
 
@@ -1049,7 +1048,6 @@ test("review fix status: no current verification leaves the fix not verified", a
       reviewFix
     );
     assert.equal(defined(defined(value.reviewFixes[0])).status, "not verified");
-    assert.equal(value.reviewedCodeBaseline, undefined);
 
     const text = fs.readFileSync(
       path.join(f.session, "report.walkthrough.md"),
@@ -1278,7 +1276,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
           ruling: "accepted",
           fix: "proposed",
           rationale: "The bounded correction is needed",
-          paths: ["src/task-1.ts", "src/shared.ts"],
         },
       },
       f.deps
@@ -1370,7 +1367,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
     const value = readJson(
       defined(result.output.path),
       withFields({
-        reviewedCodeBaseline: optional(jsonText),
         reviewFixes: listOf(
           withFields({
             status: jsonText,
@@ -1386,7 +1382,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
       })
     );
 
-    assert.equal(defined(value.reviewedCodeBaseline), baseline);
     assert.equal(
       defined(defined(value.reviewFixes[0])).status,
       "verified but not re-reviewed"
@@ -1540,8 +1535,6 @@ test("review fix status: completed re-review retains earlier fixes and their pat
         fs.readFileSync(defined(rendered.output.path), "utf-8")
       );
 
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      assert.equal(value.reviewedCodeBaseline, undefined);
       // eslint-disable-next-line typescript/no-unsafe-assignment, typescript/no-unsafe-member-access -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       const [fix] = value.reviewFixes;
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions

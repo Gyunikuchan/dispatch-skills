@@ -186,6 +186,18 @@ export const effectiveSeverity = (
   return corrected;
 };
 
+/** The rating that delivery and review admission gate on: the higher of the stored and corrected severity, so a lowered rating never skips the re-review of a fix. */
+export const gatingSeverity = (
+  finding: { severity: Severity; impact?: unknown; trigger?: unknown },
+  rulings: readonly Ruling[]
+) => {
+  const corrected = effectiveSeverity(finding, rulings);
+
+  return RANK[corrected] > RANK[finding.severity]
+    ? corrected
+    : finding.severity;
+};
+
 export const currentRating = (
   finding: { impact?: unknown; trigger?: unknown },
   rulings: readonly Ruling[]

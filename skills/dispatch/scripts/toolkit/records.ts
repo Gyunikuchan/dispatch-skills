@@ -184,16 +184,6 @@ const repositoryPath = check(
   isRepositoryPath
 );
 
-const correctionPaths = check(
-  "a non-empty array of unique, normalized repository-relative file paths with forward slashes",
-  (value) =>
-    Array.isArray(value) &&
-    value.length > 0 &&
-    new Set(value).size === value.length &&
-    // SAFETY: the Array.isArray guard in this conjunction narrows value to an array; unknown[] adds no element claim.
-    [...(value as unknown[])].every(isRepositoryPath)
-);
-
 const incrementId = check("an increment ID I<nn>", isIncrementId);
 
 const treeMap: Rule = shaped(
@@ -534,13 +524,6 @@ const checkRuling = (data: JsonObject) => {
     );
   }
 
-  if ("paths" in data && !acceptedReview) {
-    invalid(
-      "data.paths",
-      "absent unless an accepted ruling names a review finding"
-    );
-  }
-
   const { fix } = data;
   const given = isNonBlank(fix);
 
@@ -636,6 +619,8 @@ type PhaseAuthor = "agent" | "tool-only";
 interface DataContract {
   readonly fields: Readonly<Record<string, Rule>>;
   readonly optional?: readonly string[];
+  /** Fields that an older toolkit stored: a stored row drops them before validation, so the ledger still folds; an append naming one refuses as an unknown field. */
+  readonly retired?: readonly string[];
   /** Cross-field rules on data that passed its field rules; `stored` marks a row read back from the ledger. */
   readonly check?: (data: JsonObject, stored: boolean) => void;
 }
@@ -726,11 +711,11 @@ const LEDGER_KINDS = {
       rationale: text,
       impact: choice(...IMPACTS),
       trigger: choice(...TRIGGERS),
-      paths: correctionPaths,
       fix: string,
       tree: text,
     },
-    optional: ["impact", "trigger", "paths", "fix", "tree"],
+    optional: ["impact", "trigger", "fix", "tree"],
+    retired: ["paths"],
     check: (data) => {
       checkRuling(data);
     },
@@ -1060,11 +1045,12 @@ export function validateRecord(
   const { fields } = data;
   const optional = data.optional ?? [];
   const shape = describe(fields, optional);
+  const record = stored ? withoutRetired(value, data.retired) : value;
 
   try {
-    object(value.data, fields, optional);
-    data.check?.(value.data, stored);
-    authorize(contract, value);
+    object(record.data, fields, optional);
+    data.check?.(record.data, stored);
+    authorize(contract, record);
   } catch (error) {
     if (
       error instanceof ToolError &&
@@ -1085,8 +1071,24 @@ export function validateRecord(
     checkKey(contract, value);
   }
 
-  return value;
+  return record;
 }
+
+const withoutRetired = <T extends { data: unknown }>(
+  value: T,
+  retired: readonly string[] = []
+): T => {
+  const { data } = value;
+
+  return isRecord(data) && retired.some((key) => Object.hasOwn(data, key))
+    ? {
+        ...value,
+        data: Object.fromEntries(
+          Object.entries(data).filter(([key]) => !retired.includes(key))
+        ),
+      }
+    : value;
+};
 
 /** The authorship rules of a kind: its allowed authors, the user-only gate, then the rules that follow the gate. */
 const authorize = (contract: Authorship, value: Authored) => {

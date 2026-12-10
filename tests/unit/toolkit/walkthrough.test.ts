@@ -740,7 +740,6 @@ test("walkthrough appendix keeps evidence, user records, deviations, findings, p
           },
         },
       ],
-      reviewedCodeBaseline: "c".repeat(40),
       testCleanup: {
         from: "123456abcdef7890",
         trees: { SC1: "fedcba6543210987" },
@@ -965,6 +964,7 @@ const coverage = (overrides: Partial<CoverageState> = {}): CoverageState => ({
   targets: ["codex[0]", "opencode[1]", "claude[2]", "agy[3]"],
   completed: ["claude[2]", "agy[3]"],
   open: [],
+  reran: [],
   overridden: [],
   coverageRounds: [],
   freeUsed: false,

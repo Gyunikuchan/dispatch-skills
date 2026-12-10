@@ -8,7 +8,7 @@ import {
   requestAliases,
 } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
-import { coverageState } from "./coverage.ts";
+import { coverageState, liveCoverageSlots } from "./coverage.ts";
 import type { CoverageDecision, CoverageState } from "./coverage.ts";
 import {
   ceilingIdPrefix,
@@ -25,8 +25,8 @@ import {
   parseReport,
 } from "./domain/report.ts";
 import {
-  effectiveSeverity,
   findingRulings,
+  gatingSeverity,
   isOmittedRating,
 } from "./domain/severity.ts";
 import type {
@@ -1033,7 +1033,7 @@ export const admission = (
         const ruling = history.at(-1);
 
         return (
-          effectiveSeverity(finding, history) === "MUST" &&
+          gatingSeverity(finding, history) === "MUST" &&
           ruling?.data["ruling"] === "accepted" &&
           (number === n - 1 || ruling.seq > startSeq)
         );
@@ -1105,7 +1105,12 @@ export const admission = (
       } else if (!fixed && !pending && folded.open.length && n !== last) {
         const grant = folded.unusedGrant ? ("grant" as const) : undefined;
 
-        if (folded.decision === "user") {
+        // A round that would run only dead slots reads nothing, so such a slot admits neither a free nor a granted round; a user decision still opens the accept escalation.
+        if (!liveCoverageSlots(session, folded, review, n).live.length) {
+          if (folded.decision === "user") {
+            state = "requires-coverage-decision";
+          }
+        } else if (folded.decision === "user") {
           [state, use] = grant
             ? ["allowed", grant]
             : ["requires-coverage-decision", undefined];

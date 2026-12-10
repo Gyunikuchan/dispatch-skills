@@ -14,7 +14,7 @@ import {
 } from "./confirmations.ts";
 import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
-import { appendAttempt, coverageState } from "./coverage.ts";
+import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
 import { parseIncrementGraph } from "./domain/design.ts";
 import {
@@ -143,6 +143,8 @@ interface Replacement {
   targets: readonly RosterSlot[];
   narrowed: boolean;
   coverage?: "open" | "full";
+  // open coverage slots left out because a launch would only fail them
+  skipped?: readonly string[];
 }
 
 const UNCHANGED_TARGET =
@@ -265,7 +267,7 @@ interface RoundView {
   contextMapFile: string | undefined;
 }
 
-/** The saved round, replaced by each supersede, and the grant notices that join the target warning. */
+/** The saved round, replaced by each supersede, and the grant and skip notices that join the target warning. */
 interface RoundState {
   round: Round | null;
   grantWarnings: Set<string>;
@@ -634,14 +636,22 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
     }
   }
 
-  const target = previous?.metadata.roster.find((slot) => !slot.reserve);
-  const decisive = decisiveRound(view, previous);
-
-  // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope.
-  const open =
+  // Open coverage replaces the narrowed slot, and a decisive finding keeps the full roster; both run at whole-target scope. A slot that only fails at launch replaces nothing, nor serves as the narrowed target.
+  const { live: open, skipped } =
     review === INTEGRATION_REVIEW
-      ? coverageState(session, foldLedger(session), review).open
-      : [];
+      ? liveCoverageSlots(
+          session,
+          coverageState(session, foldLedger(session), review),
+          review,
+          n
+        )
+      : { live: [], skipped: [] };
+
+  const target = previous?.metadata.roster.find(
+    (slot) => !slot.reserve && !skipped.includes(slot.slot)
+  );
+
+  const decisive = decisiveRound(view, previous);
 
   if (open.length && n > 1) {
     return {
@@ -655,12 +665,14 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
           : roster.targets,
       narrowed: false,
       coverage: target && !decisive ? "open" : "full",
+      skipped,
     };
   }
 
   return {
     targets: target && !decisive ? [target] : roster.targets,
     narrowed: !!target && !decisive,
+    skipped,
   };
 };
 
@@ -770,7 +782,15 @@ const startGeneration = async (
   } = view;
 
   const rerun = isRerunRound(view);
-  const { targets, narrowed, coverage } = replacement(view, roundState.round);
+
+  const { targets, narrowed, coverage, skipped } = replacement(
+    view,
+    roundState.round
+  );
+
+  for (const slot of skipped ?? []) {
+    roundState.grantWarnings.add(`${slot} skipped (dead-cli-breaker)`);
+  }
 
   const requests = rejectionStates(view.env)
     .filter((state) => state.state === "pending")

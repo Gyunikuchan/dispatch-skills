@@ -6,6 +6,7 @@ import {
   currentSeverity,
   effectiveSeverity,
   findingRulings,
+  gatingSeverity,
   IMPACTS,
   isOmittedRating,
   isSeverity,
@@ -60,6 +61,24 @@ describe("currentRating", () => {
       { impact: "degrades", trigger: "realistic" }
     );
     assert.deepEqual(currentRating({}, []), {});
+  });
+});
+
+describe("gatingSeverity", () => {
+  test("keeps MUST for an accepted MUST that a correction lowers to SHOULD", () => {
+    const lowered = [ruling("accepted", { impact: "degrades" })];
+
+    assert.equal(effectiveSeverity(MUST, lowered), "SHOULD");
+    assert.equal(gatingSeverity(MUST, lowered), "MUST");
+  });
+
+  test("follows a raised rating and equals the stored rating without a correction", () => {
+    assert.equal(
+      gatingSeverity(SHOULD, [ruling("accepted", { impact: "blocks" })]),
+      "MUST"
+    );
+    assert.equal(gatingSeverity(SHOULD, []), "SHOULD");
+    assert.equal(gatingSeverity(MUST, []), "MUST");
   });
 });
 

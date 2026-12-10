@@ -10,6 +10,7 @@ import {
   pendingRejectionWarnings,
 } from "./confirmations.ts";
 import { containedSessionPath } from "./contained-path.ts";
+import { deliveryReadiness } from "./delivery-gates.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import {
   INTEGRATION_REVIEW as REVIEW,
@@ -31,7 +32,6 @@ import {
   inspectionSubjects,
   skipsCheckEvidence,
   strictEvidence,
-  unaddressedRequiredFixes,
 } from "./evidence.ts";
 import type { CriterionStatus } from "./evidence.ts";
 import { parsePinsFlag } from "./fanout.ts";
@@ -58,14 +58,11 @@ import type { IncrementState } from "./increments.ts";
 import {
   currentBase,
   currentRuntimeVerification,
-  generatedPaths,
   integrationClosed,
   integrationRecord,
   landedDelivery,
   lateFixes,
-  openingBases,
   openingSeq,
-  owedSyncReview,
   pendingIntegration,
   pendingSync,
   syncedRecords,
@@ -87,14 +84,12 @@ import { ToolError } from "./output.ts";
 import { boundPlan, boundPlanPath, checks, taskCriteria } from "./plan-view.ts";
 import {
   completionNote,
-  openRechecks,
   pendingBriefWarnings,
   proofView,
 } from "./proof-view.ts";
 import { isPhase, latest, openEscalations } from "./records.ts";
 import type { Fold, LedgerRecord } from "./records.ts";
 import { captureReviewTarget } from "./review-capture.ts";
-import { reviewIdentity } from "./review-identity.ts";
 import {
   isFinalizedFindings,
   isRecoveryRound,
@@ -807,6 +802,7 @@ export const RESUME_ROUTES = {
   // existing reasons: next unchanged
   "state-unreadable": { next: "inspect", action: "status show" },
   "gate-blocked": { next: "inspect", action: "status show" },
+  "delivery-blocked": { next: "inspect", action: "status show" },
   "native-pending": { next: "inspect", action: "review run" },
   "arguments-unavailable": { next: "inspect", action: "arguments" },
   "findings-pending": { next: "adjudicate", action: "adjudicate" },
@@ -1351,7 +1347,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       );
 
       if (!gate(fold, current).allowed) {
-        return result("gate-blocked");
+        return result("gate-blocked", { evidence: "approval" });
       }
 
       if (!Array.isArray(derived.sections?.writers)) {
@@ -1434,11 +1430,17 @@ export const resumeStatus = async (ctx: SessionScope) => {
       current.plan === "" ||
       current.spec === undefined ||
       current.spec === null ||
-      current.spec === "" ||
-      !gate(fold, current).allowed ||
-      !levelGate(fold, saved.level).allowed
+      current.spec === ""
     ) {
       return result("gate-blocked");
+    }
+
+    if (!gate(fold, current).allowed) {
+      return result("gate-blocked", { evidence: "approval" });
+    }
+
+    if (!levelGate(fold, saved.level).allowed) {
+      return result("gate-blocked", { evidence: "level" });
     }
 
     const applies = applicableReviewIds(manifest, fold).get(REVIEW);
@@ -1450,11 +1452,12 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     const rejections = loadRejections(session, fold, [REVIEW]);
 
-    if (
-      rejections.some((state) => state.state === "escalated") ||
-      budget.state === "escalation-open"
-    ) {
-      return result("gate-blocked");
+    if (rejections.some((state) => state.state === "escalated")) {
+      return result("gate-blocked", { evidence: "escalated-rejection" });
+    }
+
+    if (budget.state === "escalation-open") {
+      return result("gate-blocked", { evidence: "escalation-open" });
     }
 
     const target = { base, head };
@@ -1631,7 +1634,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       ? [...prior, { value: findings, metadata: saved, pointer: evidence }]
       : prior;
 
-    // Unlike the delivery gate's `settled` (review-identity.ts), this asks only whether the orchestrator owes a ruling or a fix: accepted findings of the last round wait until the target moves.
+    // Unlike the delivery gate's `settled` (delivery-gates.ts), this asks only whether the orchestrator owes a ruling or a fix: accepted findings of the last round wait until the target moves.
     const awaitsAdjudication = (
       finding: FindingsValue["findings"][number],
       metadata: Round
@@ -1664,79 +1667,26 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("findings-pending", { evidence: pending.pointer });
     }
 
-    // After a completed review, every gate must hold before delivery: current checks and inspections, a closed re-check, proof, no unaddressed required late fix and, after a sync, its lite review notes. An unsynced opening keeps `review-settled` for a gap in checks. `worktree deliver` and `report complete` refuse `focus-required`; status does not check focus.
-    const settledStep = async () => {
-      const { criterionStatuses: rows } = await derived.loadCriteria();
+    // After the findings are adjudicated, the delivery predicate names the first gate that `worktree deliver` would refuse. Only a `review` route depends on the round state.
+    const block = await deliveryReadiness(ctx, fold, cwd, opened.seq, {
+      caller: "status",
+    });
 
-      const missing = rows
-        .filter((row) => row.state === "missing")
-        .map((row) => row.criterion);
+    if (!block) {
+      return result("delivery-pending");
+    }
 
-      if (synced) {
-        if (!rows.length) {
-          return result("state-unreadable");
-        }
-
-        const inspections = inspectionSubjects(
-          derived.plan ? checks(derived.plan) : [],
-          missing
-        );
-
-        // Any other missing row, review criteria included, keeps routing to checks first.
-        if (missing.length > inspections.length) {
-          return result("checks-pending");
-        }
-
-        if (inspections.length) {
-          return result("inspection-pending", {
-            evidence: inspections.join(", "),
-          });
-        }
-      } else if (!rows.length || missing.length) {
-        return result("review-settled");
-      }
-
-      if (!currentRuntimeVerification(fold, opened.seq)) {
-        return result(
-          openRechecks(fold, opened.seq).length
-            ? "verification-pending"
-            : "review-settled"
-        );
-      }
-
-      const unproven = derived.plan
-        ? await unaddressedRequiredFixes(deps, cwd, fold, derived.plan)
-        : [];
-
-      if (unproven.length) {
-        return result("review-settled", {
-          evidence: unproven.map(({ commit }) => commit).join(", "),
-        });
-      }
-
+    if (block.route !== "review") {
       return result(
-        owedSyncReview(fold, generatedPaths(derived.plan))
-          ? "sync-review-pending"
-          : "delivery-pending"
+        block.route,
+        block.evidence === undefined ? {} : { evidence: block.evidence }
       );
-    };
-
-    if (findings) {
-      try {
-        await reviewIdentity(ctx, fold, cwd, head, openingBases(fold));
-
-        return await settledStep();
-      } catch (error) {
-        if (!(
-          error instanceof ToolError && error.reason === "review-required"
-        )) {
-          throw error;
-        }
-      }
     }
 
     if (budget.state !== "allowed") {
-      return result("gate-blocked");
+      return result("delivery-blocked", {
+        evidence: `${block.reason}: ${block.message ?? block.evidence}`,
+      });
     }
 
     if (legacy) {
@@ -1755,13 +1705,17 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     return result(finding, { round, recoverySelection: selection() });
   } catch (error) {
+    if (error instanceof ToolError && error.reason === "nothing-to-review") {
+      return result("gate-blocked");
+    }
+
     if (
       error instanceof ToolError &&
-      ["nothing-to-review", "review-confirmation-required"].includes(
-        error.reason
-      )
+      error.reason === "review-confirmation-required"
     ) {
-      return result("gate-blocked");
+      return result("delivery-blocked", {
+        evidence: `${error.reason}: ${error.message}`,
+      });
     }
 
     return result("state-unreadable");

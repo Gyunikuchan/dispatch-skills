@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { readDeadCliBreaker } from "../lib/quota-store.ts";
+import { readManifest } from "../lib/session.ts";
+import { deadCliBreakerOpen, H } from "../policy/quota.ts";
 import { roundApplies } from "./confirmations.ts";
 import { coverageIdPrefix } from "./domain/ids.ts";
 import type { SlotOutcome } from "./fanout.ts";
@@ -32,6 +35,8 @@ export interface CoverageState {
   completed: string[];
   // failed targets with no later whole-target completion and no override
   open: string[];
+  // open slots whose failures after the first include a whole-target failure
+  reran: string[];
   overridden: { slot: string; quote: string; seq: number }[];
   // round numbers that carry a `coverage` field
   coverageRounds: number[];
@@ -288,6 +293,7 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
     targets,
     completed,
     open,
+    reran: open.filter(rerun),
     overridden,
     coverageRounds: rounds
       .filter((round) => round.metadata.coverage !== undefined)
@@ -303,5 +309,62 @@ export const coverageState = (session: string, fold: Fold, review: string) => {
         ({ decision: outcome }) => !!outcome && "grant" in outcome
       ).length >
       rounds.filter((round) => round.metadata.coverageUse === "grant").length,
+  };
+};
+
+/**
+ * Splits the open slots of review round `round` into the ones a launch can still serve and the ones it would only fail: a slot whose physical CLI breaker is open, that already counts a whole-target rerun, and that has no reserve to substitute for it. Skipping leaves the slot open in the coverage state, so the coverage decision does not change.
+ * A breaker store fault reads the breaker closed, as at launch; a slot with no saved roster entry stays live.
+ */
+export const liveCoverageSlots = (
+  session: string,
+  state: Pick<CoverageState, "open" | "reran">,
+  review: string,
+  round: number
+) => {
+  const unchanged = { live: state.open, skipped: [] };
+  const candidates = state.open.filter((slot) => state.reran.includes(slot));
+
+  if (!candidates.length) {
+    return unchanged;
+  }
+
+  const root = reviewDirectory(session, review);
+
+  const rosters = listRounds(root)
+    .toReversed()
+    .flatMap(({ name }) => {
+      const saved = readRound(path.join(root, name));
+
+      return saved ? [saved.roster] : [];
+    });
+
+  if (rosters[0]?.some((slot) => slot.reserve) !== false) {
+    return unchanged;
+  }
+
+  const store = {
+    sessionDir: session,
+    repositoryRoot: readManifest(session).repositoryRoot,
+    bucketWidth: H,
+  };
+
+  const skipped = candidates.filter((slot) => {
+    const platform = rosters
+      .map((roster) => roster.find((entry) => entry.slot === slot))
+      .find((entry) => entry !== undefined)?.platform;
+
+    return (
+      platform !== undefined &&
+      deadCliBreakerOpen(readDeadCliBreaker(store, { platform, slot }), {
+        review,
+        round,
+      })
+    );
+  });
+
+  return {
+    live: state.open.filter((slot) => !skipped.includes(slot)),
+    skipped,
   };
 };

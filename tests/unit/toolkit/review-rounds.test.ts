@@ -45,7 +45,8 @@ const roundCheck = withFields({
   round: numeric,
   scope: text,
   startSeq: numeric,
-  roster: listOf(withFields({ slot: text, reserve: flag })),
+  roster: listOf(withFields({ slot: text, platform: text, reserve: flag })),
+  coverage: optional(text),
   rulingSnapshot: optional(text),
   interRound: optional(
     withFields({
@@ -535,7 +536,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
   // corrected severity governs continuation and roster past the round cap
   // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
   {
-    // MUST downgraded to SHOULD earns no continuation past cap
+    // MUST downgraded to SHOULD still earns continuation past cap
     {
       const f = await fixture();
 
@@ -554,9 +555,8 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
           fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
         }
 
-        const refused = await f.call();
-        assert.equal(refused.exit, 4);
-        assert.equal(refused.output.reason, "round-cap");
+        const continued = await f.call();
+        assert.equal(continued.exit, 0);
       } finally {
         f.cleanup();
       }
@@ -596,7 +596,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
     }
   }
 
-  // the ruling snapshot lists a raised severity and omits a lowered one
+  // the ruling snapshot lists a finding at its higher stored or corrected severity
   // oxlint-disable-next-line eslint/no-lone-blocks -- scoped block keeps fixture bindings isolated
   {
     for (const [stored, to] of [
@@ -621,7 +621,7 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
         assert.equal(callResult15.exit, 0);
         assert.equal(
           readRound(f, 2).rulingSnapshot,
-          stored === "SHOULD" ? JSON.stringify([["R1-F001", ruling.seq]]) : "[]"
+          JSON.stringify([["R1-F001", ruling.seq]])
         );
       } finally {
         f.cleanup();
@@ -4084,6 +4084,296 @@ test("review run refuses lint errors on a superseded plan round and keeps the ro
     );
   } finally {
     f.cleanup();
+  }
+});
+
+// SECTION: Dead-slot coverage
+
+// A code-integration review of three reviewers with no reserve: the `silent` providers (default `agy`) return no output, so its breaker opens once two rounds failed it.
+const deadCoverage = async (
+  rounds: number,
+  silent = ["agy"],
+  providers = ["claude", "agy", "codex"]
+) => {
+  const f = await fixture();
+
+  fs.writeFileSync(
+    path.join(f.deps.skillRoot, "config.jsonc"),
+    JSON.stringify({
+      reasoning: Object.fromEntries(
+        providers.map((provider) => [
+          provider,
+          { targets: [{ low: { model: "fake" } }] },
+        ])
+      ),
+      phases: {
+        "plan-review": {
+          targets: { low: 0, medium: 2 },
+          rounds: { low: 0, medium: 6 },
+        },
+        "code-review": { targets: { low: 3 }, rounds: { low: rounds } },
+      },
+    })
+  );
+
+  const checkout = ".state/worktrees/integration";
+  fs.mkdirSync(path.join(f.session, checkout), { recursive: true });
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "integrate:opened",
+      data: {
+        phase: "opened",
+        path: checkout,
+        branch: "dispatch/test/integration",
+        base: "a".repeat(40),
+        dest: { path: f.root, branch: "main" },
+      },
+    },
+    f.deps
+  );
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "integrate",
+      by: "tool",
+      key: "integrate:done:T1",
+      data: { phase: "done", task: "T1", commit: "b".repeat(40) },
+    },
+    f.deps
+  );
+
+  let head = "head-0";
+
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv) =>
+    Promise.resolve({
+      exit: 0,
+      stdout: (() => {
+        if (argv[1] === "rev-parse") {
+          return head;
+        }
+
+        return argv[1] === "diff" ? "src/a.ts\0" : "";
+      })(),
+      stderr: "",
+    });
+
+  const replies = new Map<string, string>(
+    silent.map((provider) => [provider, ""])
+  );
+
+  script(f, (platform) => replies.get(platform) ?? CLEAN);
+
+  // Installed last: a setup failure above must not leave the mocks behind.
+  const restoreStore = memoryQuotaStore(f);
+  const review = "code-integration";
+  let round = 0;
+
+  return {
+    f,
+    replies,
+    restoreStore,
+    // One review round on a new head; reports which providers launched.
+    run: async () => {
+      round += 1;
+      head = `head-${round}`;
+      f.launches.length = 0;
+      const result = await f.call("code", "integration", "low");
+
+      return {
+        result,
+        platforms: f.launches.map((launch) => launch.platform).toSorted(),
+      };
+    },
+    accept: async (id: string) =>
+      await f.add("ruling", {
+        subject: `review:${review}:${id}`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fixed",
+      }),
+    round: (number: number) =>
+      narrow(
+        readJson(
+          path.join(
+            f.session,
+            ".state/reviews",
+            review,
+            `round-${number}`,
+            "round.json"
+          ),
+          jsonObject
+        ),
+        roundCheck
+      ),
+  };
+};
+
+type DeadCoverage = Awaited<ReturnType<typeof deadCoverage>>;
+
+// Rounds 1 and 2 fail `agy` as the whole-target runs that make it a rerun, and round 2 reports `severity` for the accepted fix; round 3 follows that fix.
+const reachDeadContinuation = async (d: DeadCoverage, severity: string) => {
+  d.replies.set(
+    "claude",
+    report("src/a.ts:L3", "Retries never stop", "SHOULD")
+  );
+  const first = await d.run();
+
+  assert.equal(first.result.exit, 0);
+  await d.accept("R1-F001");
+  d.replies.set("claude", report("src/a.ts:L9", "Name is vague", severity));
+
+  const second = await d.run();
+
+  assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
+  await d.accept("R2-F001");
+  d.replies.delete("claude");
+};
+
+const deadSlot = (d: DeadCoverage) =>
+  defined(
+    d.round(1).roster.find((slot) => slot.platform === "agy"),
+    "dead slot"
+  ).slot;
+
+test("coverage: a continuation whose only open slot is dead runs the narrowed live target and names the skipped slot", async () => {
+  const d = await deadCoverage(6);
+
+  try {
+    await reachDeadContinuation(d, "CONSIDER");
+    const third = await d.run();
+    assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
+    assert.deepEqual(third.platforms, ["claude"]);
+    assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
+    assert.equal(d.round(3).coverage, undefined);
+    assert.ok(
+      third.result.output.summary.includes(
+        `${deadSlot(d)} skipped (dead-cli-breaker)`
+      ),
+      third.result.output.summary
+    );
+
+    // A skipped slot stays open, so the decision that delivery reads is unchanged.
+    assert.ok(
+      third.result.output.summary.includes(
+        `coverage majority, open: ${deadSlot(d)}`
+      ),
+      third.result.output.summary
+    );
+  } finally {
+    d.restoreStore();
+    d.f.cleanup();
+  }
+});
+
+test("coverage: a dead slot first in the previous roster is not the narrowed target", async () => {
+  const d = await deadCoverage(6, ["agy"], ["agy", "claude", "codex"]);
+
+  try {
+    await reachDeadContinuation(d, "CONSIDER");
+    assert.equal(
+      d.round(2).roster.find((slot) => !slot.reserve)?.platform,
+      "agy"
+    );
+    const third = await d.run();
+    assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
+    assert.deepEqual(third.platforms, ["claude"]);
+    assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
+  } finally {
+    d.restoreStore();
+    d.f.cleanup();
+  }
+});
+
+test("coverage: a decisive finding keeps the full roster while the dead slot is skipped from coverage", async () => {
+  const d = await deadCoverage(6);
+
+  try {
+    await reachDeadContinuation(d, "SHOULD");
+    const third = await d.run();
+    assert.equal(third.result.exit, 0, JSON.stringify(third.result.output));
+    assert.deepEqual(third.platforms, ["claude", "codex"]);
+    assert.deepEqual(
+      d.round(3).roster.map((slot) => slot.platform),
+      ["claude", "agy", "codex"]
+    );
+    assert.match(d.round(3).scope, /^Re-review round 3 \(full\)/u);
+    assert.equal(d.round(3).coverage, undefined);
+    assert.ok(
+      third.result.output.summary.includes(
+        `${deadSlot(d)} skipped (dead-cli-breaker)`
+      ),
+      third.result.output.summary
+    );
+  } finally {
+    d.restoreStore();
+    d.f.cleanup();
+  }
+});
+
+test("coverage: past the cap a dead slot admits no free or granted coverage round", async () => {
+  const d = await deadCoverage(2);
+
+  try {
+    const first = await d.run();
+    assert.equal(first.result.exit, 0);
+
+    const second = await d.run();
+    assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
+    assert.deepEqual(second.platforms, ["agy"]);
+
+    const stopped = await d.run();
+    assert.equal(stopped.result.output.reason, "round-cap");
+
+    await appendRecords(
+      d.f.session,
+      {
+        kind: "escalation",
+        by: "user",
+        quote: "one more try",
+        key: "coverage:code-integration:1",
+        data: {
+          id: "coverage:code-integration:1",
+          state: "resolved",
+          summary: "grant: platform restored",
+        },
+      },
+      d.f.deps
+    );
+
+    const granted = await d.run();
+    assert.equal(granted.result.output.reason, "round-cap");
+    assert.deepEqual(granted.platforms, []);
+  } finally {
+    d.restoreStore();
+    d.f.cleanup();
+  }
+});
+
+test("coverage: when every open slot is dead and the decision is user, past the cap the round asks for the user's accept", async () => {
+  // Only claude completes, so two dead slots leave no coverage majority.
+  const d = await deadCoverage(2, ["agy", "codex"]);
+
+  try {
+    const first = await d.run();
+    assert.equal(first.result.exit, 0, JSON.stringify(first.result.output));
+
+    const second = await d.run();
+    assert.equal(second.result.exit, 0, JSON.stringify(second.result.output));
+    assert.deepEqual(second.platforms, ["agy", "codex"]);
+
+    const stopped = await d.run();
+    assert.equal(stopped.result.output.reason, "coverage-decision");
+    assert.match(stopped.result.output.summary, /accept/u);
+    assert.deepEqual(stopped.platforms, []);
+  } finally {
+    d.restoreStore();
+    d.f.cleanup();
   }
 });
 

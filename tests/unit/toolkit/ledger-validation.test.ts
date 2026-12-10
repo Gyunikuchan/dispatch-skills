@@ -1727,7 +1727,7 @@ test("test-cleanup records require trees", () => {
   }
 });
 
-test("only accepted review rulings can declare unique normalized correction paths", async () => {
+test("a ruling append with retired `paths` refuses while a stored one folds", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1740,7 +1740,7 @@ test("only accepted review rulings can declare unique normalized correction path
       fix: "proposed",
     };
 
-    const paths = ["src/file.ts", "tests/file with spaces.test.ts"];
+    const paths = ["src/file.ts"];
 
     const append = async (data: JsonObject) => {
       f.lines.length = 0;
@@ -1762,55 +1762,34 @@ test("only accepted review rulings can declare unique normalized correction path
       return { exit, output: f.output() };
     };
 
-    for (const invalid of [
-      null,
-      "src/file.ts",
-      [],
-      [1],
-      [""],
-      ["/src/file.ts"],
-      ["C:/src/file.ts"],
-      ["C:file.ts"],
-      ["src/../file.ts"],
-      ["src/./file.ts"],
-      ["src//file.ts"],
-      ["src/file.ts/"],
-      [String.raw`src\file.ts`],
-      ["src/file.ts", "src/file.ts"],
-    ]) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, output } = await append({ ...ruling, paths: invalid });
-      assert.equal(exit, 1, JSON.stringify(invalid));
-      assert.equal(output.reason, "invalid-record");
-      assert.match(
-        output.summary,
-        // NOTE: parity: records.ts emits this path rule that review-fixes.md states.
-        /data\.paths.*non-empty array of unique, normalized repository-relative file paths with forward slashes/u
-      );
-    }
-
     for (const data of [
-      { ...ruling, ruling: "rejected" },
-      { ...ruling, subject: "verification:1:V1" },
+      { ...ruling, paths },
+      { ...ruling, ruling: "rejected", paths },
+      { ...ruling, paths: [] },
     ]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const { exit, output } = await append({ ...data, paths });
-      assert.equal(exit, 1);
+      const { exit, output } = await append(data);
+      assert.equal(exit, 1, JSON.stringify(data));
       assert.equal(output.reason, "invalid-record");
-      assert.match(
-        output.summary,
-        /data\.paths.*accepted ruling names a review finding/u
-      );
+      assert.match(output.summary, /data\.paths.*no such field/u);
     }
 
-    const accepted = await append({ ...ruling, paths });
-    assert.equal(accepted.exit, 0, accepted.output.summary);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8"))
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .data.paths,
-      paths
+    fs.writeFileSync(
+      path.join(f.session, "ledger.jsonl"),
+      `${JSON.stringify({
+        seq: 1,
+        at: "2026-01-01T00:00:00.000Z",
+        kind: "ruling",
+        by: "orchestrator",
+        key: "correction",
+        data: { ...ruling, paths },
+      })}\n`
     );
+
+    const [row] = foldLedger(f.session).records;
+    assert.equal(row?.kind, "ruling");
+    assert.equal(row?.data["subject"], ruling.subject);
+    assert.equal(row?.data["paths"], undefined);
   } finally {
     f.cleanup();
   }
@@ -2224,7 +2203,7 @@ test("refusal lists every missing field with its shape after the first", () => {
       data: { subject: "x" },
     }),
     // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-    "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?, tree?"
+    "data.ruling is invalid; expected required a non-blank string; also missing: data.rationale (a non-blank string); allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, fix?, tree?"
   );
 
   const several = refusalMessage({
@@ -2248,7 +2227,7 @@ test("refusal lists every missing field with its shape after the first", () => {
       data: { subject: "x", ruling: "y" },
     }),
     // NOTE: parity: records.ts emits this allowed-field list that toolkit.md documents.
-    "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, paths?, fix?, tree?"
+    "data.rationale is invalid; expected required a non-blank string; allowed for ruling: an object with subject, ruling, rationale, impact?, trigger?, fix?, tree?"
   );
 
   // An invalid earlier field refuses before any missing field is named.

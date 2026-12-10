@@ -9,12 +9,17 @@ import { isLevel } from "../lib/level.ts";
 import type { Level } from "../lib/level.ts";
 import { statePath } from "../lib/session-paths.ts";
 import type { Underfill } from "../policy/roster.ts";
-import { isGitObjectId, isSlotLabel } from "./domain/ids.ts";
+import {
+  INTEGRATION_REVIEW,
+  isGitObjectId,
+  isSlotLabel,
+} from "./domain/ids.ts";
 import type { InterRound } from "./domain/prompt.ts";
 import type { ConfirmationDecision } from "./domain/report.ts";
 import {
-  effectiveSeverity,
   findingRulings,
+  gatingSeverity,
+  isSeverity,
   shapesRound,
 } from "./domain/severity.ts";
 import type { refutedRating } from "./domain/severity.ts";
@@ -22,6 +27,7 @@ import type {
   Finding,
   RosterSlot,
   RoundCause,
+  Severity,
   StepBack,
 } from "./domain/types.ts";
 import { SLOTS_DIR } from "./fanout/state.ts";
@@ -271,7 +277,7 @@ export const reviewRulingSnapshot = (
       value.findings.flatMap((finding) => {
         const history = findingRulings(rows, review, finding.id);
 
-        return effectiveSeverity(finding, history) === "MUST"
+        return gatingSeverity(finding, history) === "MUST"
           ? [[finding.id, history.findLast(shapesRound)?.seq ?? 0]]
           : [];
       })
@@ -379,6 +385,8 @@ type RoundFile = Pick<Round, "round" | "generation" | "cap"> & {
 interface FindingsFileEntry {
   id: string;
   severity?: string;
+  impact?: unknown;
+  trigger?: unknown;
   sources?: string[];
   recurrence?: { of: string };
   unresolved?: { of: string };
@@ -472,6 +480,187 @@ export const isFindingsFile = (value: unknown): value is FindingsFile =>
 /** A finalized round's findings: finalization always writes the failed slots beside the findings. */
 export const isFinalizedFindings = (value: unknown): value is FindingsValue =>
   isFindingsFile(value) && isRecord(value) && Array.isArray(value["failed"]);
+
+// SECTION: Completed rounds
+
+/** One finding of a saved round, reduced to what delivery gates read. */
+interface RoundedFinding {
+  id: string;
+  severity: Severity;
+  impact?: unknown;
+  trigger?: unknown;
+  recurrenceOf?: string;
+  unresolvedOf?: string;
+}
+
+export interface CompletedRound {
+  round: number;
+  head: string;
+  startSeq: number;
+  confirmationOnly: boolean;
+  /** Whether a slot of the current generation finished; a confirmation-only round never has one. */
+  done: boolean;
+  findings: RoundedFinding[];
+}
+
+const corruptReview = (file: string): never => {
+  throw new ToolError(2, "review-corrupt", `Malformed review JSON at ${file}`);
+};
+
+/** The round fields that `applies` reads: the bound spec and the target. */
+const isAppliedRound = (value: unknown): value is Round =>
+  isRecord(value) &&
+  isRecord(value["spec"]) &&
+  Boolean(value["spec"]["path"]) &&
+  Boolean(value["target"]);
+
+/** Whether any slot file of the round's generation holds a finished review; the first one that does ends the read. */
+const hasDoneSlot = (dir: string, generation: number, strict: boolean) => {
+  const slots = reviewSlotsDirectory(dir, generation);
+
+  return entriesOrEmpty(slots).some((entry) => {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) {
+      return false;
+    }
+
+    const file = path.join(slots, entry.name);
+    const slot = readStored(file);
+
+    if (slot.state === "unreadable") {
+      throw slot.error;
+    }
+
+    if (slot.state === "malformed" && strict) {
+      corruptReview(file);
+    }
+
+    return (
+      slot.state === "ok" &&
+      isRecord(slot.value) &&
+      slot.value["state"] === "done"
+    );
+  });
+};
+
+const roundedFindings = (value: StoredJson, strict: boolean) => {
+  if (value.state === "unreadable" && strict) {
+    throw value.error;
+  }
+
+  if (value.state !== "ok" || !isFindingsFile(value.value)) {
+    return strict ? corruptReview(value.file) : [];
+  }
+
+  return value.value.findings.flatMap((entry): RoundedFinding[] => {
+    const { id, severity, impact, trigger } = entry;
+
+    if (!isSeverity(severity)) {
+      return strict ? corruptReview(value.file) : [];
+    }
+
+    return [
+      {
+        id,
+        severity,
+        impact,
+        trigger,
+        ...(entry.recurrence && { recurrenceOf: entry.recurrence.of }),
+        ...(entry.unresolved && { unresolvedOf: entry.unresolved.of }),
+      },
+    ];
+  });
+};
+
+/** The reviewed head, generation and start of one saved round, or null when a lenient read drops it or `applies` rejects it. */
+const roundHeader = (
+  saved: StoredJson,
+  applies: (round: Round) => boolean,
+  strict: boolean
+) => {
+  const drop = () => (strict ? corruptReview(saved.file) : null);
+  const value = saved.state === "ok" ? saved.value : undefined;
+
+  if (!isRecord(value)) {
+    return drop();
+  }
+
+  // A lenient read keeps a round that lacks the spec and target that `applies` reads.
+  const shaped = isAppliedRound(value);
+
+  if (strict && !shaped) {
+    return corruptReview(saved.file);
+  }
+
+  if (shaped && !applies(value)) {
+    return null;
+  }
+
+  const { target, generation, startSeq } = value;
+  const head = isRecord(target) ? target["head"] : undefined;
+
+  if (
+    !isGitObjectId(head) ||
+    !isPositiveInteger(generation) ||
+    (strict && !(Number.isSafeInteger(startSeq) && Number(startSeq) >= 0))
+  ) {
+    return drop();
+  }
+
+  return {
+    head,
+    generation,
+    startSeq: typeof startSeq === "number" ? startSeq : 0,
+    confirmationOnly: value["confirmationOnly"] === true,
+  };
+};
+
+/**
+ * Every integration-review round that kept a findings file, oldest first, with its reviewed head, start and findings.
+ * A round without a findings file never finalized and is skipped. Strict reads refuse a stored file that cannot be trusted as `review-corrupt`;
+ * lenient reads drop such a round (or finding) instead. An I/O error on a round file is rethrown in both modes.
+ */
+export const completedReviewRounds = (
+  session: string,
+  {
+    applies = () => true,
+    strict = false,
+  }: {
+    applies?: (round: Round) => boolean;
+    strict?: boolean;
+  } = {}
+) => {
+  const reviewDir = reviewDirectory(session, INTEGRATION_REVIEW);
+  const rounds: CompletedRound[] = [];
+
+  for (const { name, number } of listRounds(reviewDir)) {
+    const dir = path.join(reviewDir, name);
+    const saved = readStored(reviewRoundFile(dir));
+
+    if (saved.state === "unreadable") {
+      throw saved.error;
+    }
+
+    const findings = readStored(reviewFindingsFile(dir));
+
+    const header =
+      findings.state === "missing" ? null : roundHeader(saved, applies, strict);
+
+    if (header) {
+      const { head, generation, startSeq, confirmationOnly } = header;
+
+      rounds.push({
+        round: number,
+        head,
+        startSeq,
+        confirmationOnly,
+        done: !confirmationOnly && hasDoneSlot(dir, generation, strict),
+        findings: roundedFindings(findings, strict),
+      });
+    }
+  }
+
+  return rounds;
+};
 
 // SECTION: Review tree
 

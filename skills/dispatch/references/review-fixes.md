@@ -8,8 +8,6 @@ Start each new fix set in a clean integration worktree with recorded HEAD; keep 
 
 For a cross-ownership fix, assign all approved paths to the task owning the defective behaviour; resolve unclear ownership from the plan and integration evidence before writes.
 
-For the final-round SHOULD exception, declare the full correction set in the accepted ruling’s `paths` field as a non-empty array of unique, normalized repository-relative file paths with forward slashes. For each finding, use the latest accepted ruling that declares `paths` or fall back to the single-file locus when none does. Before launch, check assigned paths against the union of those sets. If scope is unresolved or exceeded, review the new HEAD under current rules and escalate if review cannot run.
-
 ## Handle recovery
 
 Use the retained task writer when available. If its handle is lost, recover the actual launch result from the retained reference or `.state/results/` by task and launch, and use its model candidates, effort and platform options only when the original route is established; keep an ambiguous route or unsupported host launch open for recovery.

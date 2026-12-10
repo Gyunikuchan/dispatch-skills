@@ -103,7 +103,6 @@ export interface WalkthroughView {
   reviewRounds: readonly RoundLink[];
   reviewFixes?: readonly ReviewFixReport[];
   coverage?: CoverageState | "unreadable";
-  reviewedCodeBaseline?: string;
   runtimeProof?: ProofView;
   /** Criteria whose tests the cleanup commit removed keep evidence at their recorded `trees` entry. */
   testCleanup?: {
