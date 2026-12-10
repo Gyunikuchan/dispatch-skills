@@ -983,9 +983,10 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4848 },
   { label: "writer brief", portable: 12_157 },
   { label: "increment orchestrator brief", portable: 5795 },
-  { label: "explorer brief (pre-spec map)", portable: 8574 },
-  { label: "explorer brief (scope map)", portable: 9399 },
-  { label: "explorer brief (research)", portable: 3915 },
+  // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
+  { label: "explorer brief (pre-spec map)", portable: 8642 },
+  { label: "explorer brief (scope map)", portable: 9467 },
+  { label: "explorer brief (research)", portable: 3970 },
   { label: "test-cleanup brief", portable: 7535 },
   { label: "verifier brief", portable: 6186 },
   { label: "fix-review-lite brief", portable: 4102 },

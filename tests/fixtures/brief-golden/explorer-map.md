@@ -19,7 +19,7 @@ Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) of about 15 files or 60 KB of expected reading. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon), such as one part of a very large topic. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
@@ -53,7 +53,7 @@ Set the Agent tool's `model` and `effort` from the launch line; omit `effort` wh
 
 ## Host rules and tools
 
-Use repository read tools and skills named by applicable host rules before the generic tool order below (for example, a wiki reader or code index).
+Use repository read tools and skills named by applicable host rules (for example, a wiki reader) before the tool order below.
 
 ## Tool order
 
@@ -97,7 +97,7 @@ When inspecting a file for a pre-spec map (`Commit: <sha>`), resolve any symlink
 
 For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. Carry forward an entry from the spec-phase map only when its recorded `Commit: <sha>` is present and every cited and resolved target path passes the cited-path check above; otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 
-When the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
+When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
 Assign each nested explorer a partial map path in the session directory `<session>`. Consolidate the partial maps into the one phase map at `<repo>/fixture.context.md` within 16,384 UTF-8 bytes; keep partial maps as evidence.
 

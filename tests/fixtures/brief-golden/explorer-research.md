@@ -17,7 +17,7 @@ Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) of about 15 files or 60 KB of expected reading. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon), such as one part of a very large topic. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
@@ -51,7 +51,7 @@ Set the Agent tool's `model` and `effort` from the launch line; omit `effort` wh
 
 ## Host rules and tools
 
-Use repository read tools and skills named by applicable host rules before the generic tool order below (for example, a wiki reader or code index).
+Use repository read tools and skills named by applicable host rules (for example, a wiki reader) before the tool order below.
 
 ## Tool order
 
