@@ -5,7 +5,7 @@ import { within } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
-import { nodeLinkFs } from "../lib/node-fs-ext.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { parseClaimDocument } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
@@ -603,7 +603,7 @@ export const fixPlan = (file: string, locked: () => string | undefined) => {
       );
     }
 
-    nodeLinkFs.writeAtomic(fs.realpathSync(file), parts.join(""));
+    writeAtomic(fs.realpathSync(file), parts.join(""));
   }
 
   return fixed;

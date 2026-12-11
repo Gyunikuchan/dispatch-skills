@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
-import { nodeLinkFs } from "../lib/node-fs-ext.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import { loadRejections } from "./confirmations.ts";
 import type { RejectionState } from "./confirmations.ts";
@@ -495,7 +495,7 @@ export const refreshFindingsSection = (
       return "unchanged";
     }
 
-    nodeLinkFs.writeAtomic(artifact, updated);
+    writeAtomic(artifact, updated);
 
     return "updated";
   } catch (error) {

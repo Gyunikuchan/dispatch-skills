@@ -2,15 +2,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mock } from "node:test";
 
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
-import { nodeLinkFs } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   createSessionDb,
-  deleteDocs,
   listDocs,
   putDoc,
   readDb,
@@ -54,7 +51,9 @@ export const listCaptures = (session: string) =>
 /** Removes every capture row of `session`. */
 export const clearCaptures = (session: string) => {
   writeDb(session, (tx) => {
-    deleteDocs(tx, "diagnostics", CAPTURE_PREFIX);
+    tx.prepare(
+      "DELETE FROM docs WHERE store = 'diagnostics' AND substr(key, 1, length(?)) = ?"
+    ).run(CAPTURE_PREFIX, CAPTURE_PREFIX);
   });
 };
 
@@ -109,21 +108,6 @@ export const copyDispatchRulesSources = (skill: string, skillRoot: string) => {
       path.join(references, file)
     );
   }
-};
-
-export const useMemoryAtomicWrite = () => {
-  // Route artifact updates through the active in-memory filesystem.
-  const write = mock.method(
-    nodeLinkFs,
-    "writeAtomic",
-    (file: string, text: string) => {
-      fs.writeFileSync(file, text);
-    }
-  );
-
-  return () => {
-    write.mock.restore();
-  };
 };
 
 /** The names of the lease rows a session holds. */

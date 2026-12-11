@@ -9,10 +9,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import {
-  sessionFixture,
-  useMemoryAtomicWrite as mockAtomicWrite,
-} from "./helpers/session.ts";
+import { sessionFixture } from "./helpers/session.ts";
 
 interface Seeded {
   id: string;
@@ -23,7 +20,6 @@ interface Seeded {
 
 const correctionHarness = () => {
   const f = sessionFixture({ memory: true });
-  const restoreAtomicWrite = mockAtomicWrite();
   let keyCount = 0;
 
   const append = async (record: JsonObject) => {
@@ -102,7 +98,6 @@ const correctionHarness = () => {
     ready,
     stored,
     cleanup: () => {
-      restoreAtomicWrite();
       f.cleanup();
     },
   };

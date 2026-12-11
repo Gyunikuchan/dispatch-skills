@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { sha256 } from "../lib/hash.ts";
 import { isRecord } from "../lib/json.ts";
-import { nodeLinkFs } from "../lib/node-fs-ext.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { settleBounded } from "../lib/settle-bounded.ts";
 import { stableValue } from "./domain/stable-value.ts";
@@ -218,9 +218,9 @@ const recordCacheableCommand = (
   };
 
   defer(() => {
-    nodeLinkFs.writeAtomic(files.log, logText);
-    nodeLinkFs.writeAtomic(files.exec, JSON.stringify(execRecord));
-    nodeLinkFs.writeAtomic(
+    writeAtomic(files.log, logText);
+    writeAtomic(files.exec, JSON.stringify(execRecord));
+    writeAtomic(
       commandIndexFile(session, cacheHex),
       JSON.stringify({ execId })
     );
@@ -389,7 +389,7 @@ const runCriterion = async (
         `${runId}-${safeCriterion}-${idx}.log`
       );
 
-      nodeLinkFs.writeAtomic(runLogFile, cmdLog);
+      writeAtomic(runLogFile, cmdLog);
       commandEntries.push({
         command,
         mode: "fresh",
@@ -440,8 +440,8 @@ const writeEvidence = async (
   const evidenceHex = sha256(stableValue({ runId, ...ledgerData }));
   const file = path.join(directory, `${evidenceHex}.json`);
   const logPath = path.join(directory, `${evidenceHex}.log`);
-  nodeLinkFs.writeAtomic(logPath, combinedLog);
-  nodeLinkFs.writeAtomic(
+  writeAtomic(logPath, combinedLog);
+  writeAtomic(
     file,
     JSON.stringify({
       ...ledgerData,

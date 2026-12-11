@@ -18,12 +18,11 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
+import { sessionFixture } from "./helpers/session.ts";
 
 describe("toolkit CLI rulings contract", () => {
   test("plan and design ruling appends update only the matching findings section", async () => {
     const f = sessionFixture({ memory: true });
-    const restoreAtomicWrite = useMemoryAtomicWrite();
 
     try {
       const spec = f.artifact(
@@ -149,14 +148,12 @@ describe("toolkit CLI rulings contract", () => {
       );
       assert.equal(fs.readFileSync(plan, "utf-8"), planAfter);
     } finally {
-      restoreAtomicWrite();
       f.cleanup();
     }
   });
 
   test("deduped ruling retry refreshes a skipped findings section", async () => {
     const f = sessionFixture({ memory: true });
-    const restoreAtomicWrite = useMemoryAtomicWrite();
 
     try {
       const spec = f.artifact(
@@ -255,7 +252,6 @@ describe("toolkit CLI rulings contract", () => {
         /Round 1 \(plan-work\.plan\): 1 findings/u
       );
     } finally {
-      restoreAtomicWrite();
       f.cleanup();
     }
   });
@@ -264,7 +260,6 @@ describe("toolkit CLI rulings contract", () => {
     // bind after a completed review renders its findings section
     {
       const f = sessionFixture({ memory: true });
-      const restoreAtomicWrite = useMemoryAtomicWrite();
 
       try {
         f.artifact("mission.spec.md", "# Mission\n");
@@ -323,7 +318,6 @@ describe("toolkit CLI rulings contract", () => {
           /Round 1 \(plan-work\.plan\): 1 findings/u
         );
       } finally {
-        restoreAtomicWrite();
         f.cleanup();
       }
     }

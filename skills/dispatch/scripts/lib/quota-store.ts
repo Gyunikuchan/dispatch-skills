@@ -268,11 +268,6 @@ export const reprobeQuota = (
 
 // SECTION: Empty-output breaker
 
-export interface EmptyOutputSnapshot {
-  records: EmptyOutputRecord[];
-  warnings: string[];
-}
-
 const emptyOutputKeyValid = (key: EmptyOutputKey) =>
   isNonBlank(key.platform) &&
   (key.model === null || isNonBlank(key.model)) &&
@@ -355,6 +350,10 @@ const emptyOutputRecordOf = (
   };
 };
 
+/** The rows of one key's sequence store, newest first. */
+const keyRows = (session: string, store: DocStore, base: string) =>
+  readDb(session, (db) => sequenceGroups(db, store, `${base}/`).get("") ?? []);
+
 // Stops at the latest reset (every reset kind ends in "-reset"): older records cannot change the open state and are never judged.
 const readSinceReset = <T extends { kind: string }>(
   rows: readonly SequenceRow[],
@@ -383,18 +382,14 @@ const readSinceReset = <T extends { kind: string }>(
 export const readEmptyOutputBreaker = (
   options: QuotaStoreOptions,
   key: EmptyOutputKey
-): EmptyOutputSnapshot => {
+) => {
   try {
     const { session, base } = emptyOutputScope(options, key);
 
-    const rows = readDb(
-      session,
-      (db) => sequenceGroups(db, "empty_output", `${base}/`).get("") ?? []
-    );
-
     return {
-      records: readSinceReset(rows, (value, seq) =>
-        emptyOutputRecordOf(value, key, seq)
+      records: readSinceReset(
+        keyRows(session, "empty_output", base),
+        (value, seq) => emptyOutputRecordOf(value, key, seq)
       ),
       warnings: [],
     };
@@ -410,12 +405,7 @@ const claimSeq = <T extends object>(
   base: string,
   record: (seq: number) => T
 ): T => {
-  const newest = readDb(
-    session,
-    (db) => sequenceGroups(db, store, `${base}/`).get("")?.[0]?.seq
-  );
-
-  for (let seq = (newest ?? 0) + 1; ; seq += 1) {
+  for (let seq = (keyRows(session, store, base)[0]?.seq ?? 0) + 1; ; seq += 1) {
     const row = record(seq);
 
     if (
@@ -530,12 +520,12 @@ export const readDeadCliBreaker = (
   try {
     const { session, base } = deadCliScope(options, key);
 
-    const rows = readDb(
-      session,
-      (db) => sequenceGroups(db, "dead_cli", `${base}/`).get("") ?? []
-    );
-
-    return { records: readSinceReset(rows, deadCliRecordOf) };
+    return {
+      records: readSinceReset(
+        keyRows(session, "dead_cli", base),
+        deadCliRecordOf
+      ),
+    };
   } catch {
     return { records: [] };
   }

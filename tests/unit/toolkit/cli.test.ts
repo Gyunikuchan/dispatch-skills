@@ -42,11 +42,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
-import {
-  patchManifest,
-  sessionFixture,
-  useMemoryAtomicWrite,
-} from "./helpers/session.ts";
+import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
 describe("toolkit CLI contract", () => {
   test("test cleanup trailer: clips a multiline reason and recovers the interrupted commit", async () => {
@@ -1300,7 +1296,6 @@ test("cli ledger append summarises a refusal that names every row gap", async ()
 
 test("cli ledger append formats array summary and refreshes findings for new and deduplicated ruling batches", async () => {
   const f = sessionFixture({ memory: true });
-  const restoreAtomicWrite = useMemoryAtomicWrite();
 
   try {
     const spec = f.artifact(
@@ -1585,7 +1580,6 @@ test("cli ledger append formats array summary and refreshes findings for new and
       `seq 8 appended, outcome partial; 2 warnings; first 2: cycle 2 holds no claim row of its own; covers ${covers} in cycle 2 matches no late fix`
     );
   } finally {
-    restoreAtomicWrite();
     f.cleanup();
   }
 });

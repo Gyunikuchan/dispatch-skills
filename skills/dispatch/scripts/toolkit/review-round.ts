@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
-import { nodeLinkFs, renameRetrying } from "../lib/node-fs-ext.ts";
+import { renameRetrying, writeAtomic } from "../lib/node-fs-ext.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
@@ -1798,7 +1798,7 @@ const publishRound = async (
     ? `${relativeDir}/rulings.json`
     : undefined;
 
-  nodeLinkFs.writeAtomic(
+  writeAtomic(
     path.join(session, findingsFile),
     renderFindingsFile(pending.findings)
   );

@@ -17,12 +17,10 @@ const BUSY_TIMEOUT_MS = 2000;
 /** SQLite's `SQLITE_BUSY` result code; extended codes keep it in their low byte. */
 const SQLITE_BUSY = 5;
 
-export type SessionDbMode = "existing" | "create";
-
 /** Opens and closes session databases; tests swap in an in-memory factory. */
 export interface SessionDbFactory {
   exists: (session: string) => boolean;
-  open: (session: string, mode: SessionDbMode) => DatabaseSync;
+  open: (session: string, mode: "existing" | "create") => DatabaseSync;
   close: (db: DatabaseSync) => void;
 }
 
@@ -45,11 +43,6 @@ export type SeedRow = JsonObject & {
   at: string;
 };
 
-export interface SessionDbInit {
-  manifest: JsonObject;
-  records?: readonly SeedRow[];
-}
-
 const SCHEMA = [
   "CREATE TABLE ledger(seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL UNIQUE, by TEXT NOT NULL, at TEXT NOT NULL, record TEXT NOT NULL)",
   "CREATE VIEW ledger_rows AS SELECT seq, kind, key, by, at, json_extract(record, '$.data') AS data FROM ledger",
@@ -62,6 +55,13 @@ const SCHEMA = [
   "CREATE TABLE leases(name TEXT PRIMARY KEY, pid INTEGER NOT NULL, host TEXT NOT NULL, at TEXT NOT NULL)",
   `PRAGMA user_version = ${SESSION_DB_VERSION}`,
 ].join(";\n");
+
+const applySettings = (db: DatabaseSync) => {
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  db.exec("PRAGMA journal_mode = DELETE");
+  db.exec("PRAGMA synchronous = FULL");
+  db.exec("PRAGMA foreign_keys = ON");
+};
 
 const dbFile = (session: string) => path.join(session, SESSION_DB);
 
@@ -112,16 +112,12 @@ export const isBusy = (error: unknown) => {
 
   const { errcode, message } = error;
 
-  if (typeof errcode === "number") {
-    // oxlint-disable-next-line no-bitwise -- extended result codes keep the primary code in the low byte.
-    return (errcode & 0xff) === SQLITE_BUSY;
-  }
-
-  return (
-    errcode === undefined &&
-    typeof message === "string" &&
-    /database is locked/iu.test(message)
-  );
+  return typeof errcode === "number"
+    ? // oxlint-disable-next-line no-bitwise -- extended result codes keep the primary code in the low byte.
+      (errcode & 0xff) === SQLITE_BUSY
+    : errcode === undefined &&
+        typeof message === "string" &&
+        /database is locked/iu.test(message);
 };
 
 /** The refusal for a version that this Dispatch cannot read, or null for the current version. */
@@ -225,21 +221,13 @@ export const insertLedgerRows = (
 
 // SECTION: connections
 
-const applySettings = (db: DatabaseSync) => {
-  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
-  db.exec("PRAGMA journal_mode = DELETE");
-  db.exec("PRAGMA synchronous = FULL");
-  db.exec("PRAGMA foreign_keys = ON");
-};
-
-const readUserVersion = (db: DatabaseSync) => {
-  const version = db.prepare("PRAGMA user_version").get()?.["user_version"];
-
-  if (typeof version !== "number") {
-    throw unreadable("Session database schema version is unreadable.");
+/** Runs `fn` on `db` with SQLite errors mapped, then closes `db`. */
+const closing = <T>(db: DatabaseSync, fn: (db: DatabaseSync) => T) => {
+  try {
+    return mapped(() => fn(db));
+  } finally {
+    factory.close(db);
   }
-
-  return version;
 };
 
 /** Opens an existing database with the shared settings; `refuse` judges the schema version, and a refusal closes the handle first. */
@@ -253,7 +241,12 @@ const connect = (
     try {
       applySettings(db);
 
-      const version = readUserVersion(db);
+      const version = db.prepare("PRAGMA user_version").get()?.["user_version"];
+
+      if (typeof version !== "number") {
+        throw unreadable("Session database schema version is unreadable.");
+      }
+
       const refusal = refuse(version);
 
       if (refusal) {
@@ -275,26 +268,15 @@ export const openSessionDb = (session: string) =>
 export const peekSessionDb = (session: string) => {
   const { db, version } = connect(session, () => null);
 
-  try {
-    return mapped(() => ({
-      version,
-      manifest: version >= 1 ? readManifestBody(db) : undefined,
-    }));
-  } finally {
-    factory.close(db);
-  }
+  return closing(db, () => ({
+    version,
+    manifest: version >= 1 ? readManifestBody(db) : undefined,
+  }));
 };
 
 /** Runs `fn` on a fresh connection without a transaction and closes it. */
-export const readDb = <T>(session: string, fn: (db: DatabaseSync) => T) => {
-  const db = openSessionDb(session);
-
-  try {
-    return mapped(() => fn(db));
-  } finally {
-    factory.close(db);
-  }
-};
+export const readDb = <T>(session: string, fn: (db: DatabaseSync) => T) =>
+  closing(openSessionDb(session), fn);
 
 const isThenable = (value: unknown) =>
   typeof value === "object" &&
@@ -302,68 +284,54 @@ const isThenable = (value: unknown) =>
   "then" in value &&
   typeof value.then === "function";
 
-const rollback = (db: DatabaseSync) => {
-  try {
-    db.exec("ROLLBACK");
-  } catch {
-    // NOTE: the original failure explains the rollback; a failed rollback must not replace it.
-  }
-};
-
-/** Runs `fn` in one `BEGIN IMMEDIATE` transaction and closes the connection; `fn` stays synchronous so no transaction spans an `await`. */
-export const writeDb = <T>(session: string, fn: (tx: DatabaseSync) => T) => {
-  const db = openSessionDb(session);
+/** Runs `fn` in one `BEGIN IMMEDIATE` transaction; a throw rolls it back. `fn` stays synchronous so no transaction spans an `await`. */
+const transact = <T>(db: DatabaseSync, fn: (tx: DatabaseSync) => T) => {
+  // NOTE: `BEGIN` sits outside the rollback scope, so a busy `BEGIN` surfaces as busy, not as a failed rollback.
+  db.exec("BEGIN IMMEDIATE");
 
   try {
-    // NOTE: `BEGIN` sits outside the rollback scope, so a busy `BEGIN` surfaces as busy, not as a failed rollback.
-    mapped(() => {
-      db.exec("BEGIN IMMEDIATE");
-    });
+    const result = fn(db);
 
-    try {
-      const result = fn(db);
-
-      if (isThenable(result)) {
-        throw new Error("writeDb callback must be synchronous");
-      }
-
-      db.exec("COMMIT");
-
-      return result;
-    } catch (error) {
-      rollback(db);
-      throw mapSqliteError(error);
+    if (isThenable(result)) {
+      throw new Error("writeDb callback must be synchronous");
     }
-  } finally {
-    factory.close(db);
+
+    db.exec("COMMIT");
+
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // NOTE: the original failure explains the rollback; a failed rollback must not replace it.
+    }
+
+    throw error;
   }
 };
+
+/** Runs `fn` in one transaction on a fresh connection and closes it. */
+export const writeDb = <T>(session: string, fn: (tx: DatabaseSync) => T) =>
+  closing(openSessionDb(session), (db) => transact(db, fn));
 
 /** Creates `<dir>/session.db` with its schema, the manifest and the seed rows in one transaction; the caller removes the folder on failure. */
-export const createSessionDb = (dir: string, init: SessionDbInit) => {
+export const createSessionDb = (
+  dir: string,
+  init: { manifest: JsonObject; records?: readonly SeedRow[] }
+) => {
   mapped(() => {
-    const db = factory.open(dir, "create");
-
-    try {
+    closing(factory.open(dir, "create"), (db) => {
       applySettings(db);
-      db.exec("BEGIN IMMEDIATE");
 
-      try {
+      transact(db, () => {
         db.exec(SCHEMA);
         db.prepare("INSERT INTO manifest(id, body) VALUES (1, ?)").run(
           JSON.stringify(init.manifest)
         );
 
         insertLedgerRows(db, init.records ?? []);
-
-        db.exec("COMMIT");
-      } catch (error) {
-        rollback(db);
-        throw error;
-      }
-    } finally {
-      factory.close(db);
-    }
+      });
+    });
   });
 };
 
@@ -420,17 +388,3 @@ export const listDocs = (db: DatabaseSync, store: DocStore, prefix: string) =>
       key: String(row["key"]),
       body: parseJson(String(row["body"])),
     }));
-
-export const deleteDocs = (
-  db: DatabaseSync,
-  store: DocStore,
-  prefix: string
-) => {
-  requireTransaction(db, "deleteDocs");
-
-  return Number(
-    db
-      .prepare(`DELETE FROM docs WHERE store = ? AND ${PREFIX_MATCH}`)
-      .run(store, prefix, prefix).changes
-  );
-};

@@ -23,7 +23,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
-import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
+import { sessionFixture } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
 
@@ -1311,8 +1311,6 @@ const FIX_NAME = "fix.plan.md";
 const fixFixture = async (t: { after: (fn: () => void) => void }) => {
   const f = sessionFixture({ memory: true });
   t.after(f.cleanup);
-  const restore = useMemoryAtomicWrite();
-  t.after(restore);
   const file = f.artifact(FIX_NAME, FIX_PLAN);
   f.artifact("s.spec.md", SPEC);
 

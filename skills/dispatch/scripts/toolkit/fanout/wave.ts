@@ -1,7 +1,6 @@
 import fs from "node:fs";
 
-import { publishExclusive } from "../../lib/fs-ext.ts";
-import { nodeLinkFs } from "../../lib/node-fs-ext.ts";
+import { publishExclusive } from "../../lib/node-fs-ext.ts";
 import { parseBlockedReply } from "../domain/blocker.ts";
 import type { RosterSlot } from "../domain/types.ts";
 import type { NativeFailure } from "../handler.ts";
@@ -36,8 +35,7 @@ const settled = (outcomes: readonly (SlotOutcome | undefined)[]) =>
   outcomes.flatMap((outcome) => (outcome ? [outcome] : []));
 
 // Claims the once-per-slot replay emit; the marker file keeps the claim across processes.
-const claimReplayEmit = (marker: string) =>
-  publishExclusive(nodeLinkFs, marker, "");
+const claimReplayEmit = (marker: string) => publishExclusive(marker, "");
 
 // oxlint-disable-next-line eslint/complexity -- wave fold branches per failure report, attempt match, and pending state.
 export const runNativeWave = async (

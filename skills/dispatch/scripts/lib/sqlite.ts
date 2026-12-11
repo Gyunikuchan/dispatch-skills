@@ -1,16 +1,3 @@
-import { createRequire } from "node:module";
-import type { DatabaseSync } from "node:sqlite";
-
-export interface SqliteModule {
-  DatabaseSync: typeof DatabaseSync;
-}
-
-const isSqliteModule = (value: unknown): value is SqliteModule =>
-  typeof value === "object" &&
-  value !== null &&
-  "DatabaseSync" in value &&
-  typeof value.DatabaseSync === "function";
-
 const warningType = (warning: unknown, args: readonly unknown[]) => {
   const [typeOrOptions] = args;
 
@@ -65,21 +52,9 @@ const installWarningFilter = () => {
   };
 };
 
-let sqliteModule: SqliteModule | null = null;
-
 /** Loads `node:sqlite` on first use only, so runs that never open a database do not pay for it. */
 export const getSqlite = () => {
-  if (!sqliteModule) {
-    installWarningFilter();
+  installWarningFilter();
 
-    const loaded: unknown = createRequire(import.meta.url)("node:sqlite");
-
-    if (!isSqliteModule(loaded)) {
-      throw new Error("node:sqlite does not provide DatabaseSync");
-    }
-
-    sqliteModule = loaded;
-  }
-
-  return sqliteModule;
+  return process.getBuiltinModule("node:sqlite");
 };

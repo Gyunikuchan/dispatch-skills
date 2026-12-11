@@ -1,11 +1,8 @@
-// Real `LinkFs` over node:fs.
-
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isSharingRefusal } from "./fs-ext.ts";
-import type { LinkFs } from "./fs-ext.ts";
+import { isEexist, isSharingRefusal } from "./fs-ext.ts";
 
 const writeSynced = (file: string, text: string) => {
   // Effect folders appear lazily, so the first write into one creates it.
@@ -66,34 +63,25 @@ export const writeAtomic = (file: string, text: string) => {
   }
 };
 
-export const nodeLinkFs: LinkFs = {
-  writeTemp(near, text) {
-    const temp = tempBeside(near);
-    writeSynced(temp, text);
+/**
+ * Publishes `text` at `final` only when no file holds that name: temp write, fsync, then hard link, so a
+ * reader never sees partial content. Returns false on `EEXIST`; the temp file is always removed.
+ */
+export const publishExclusive = (final: string, text: string) => {
+  const temp = tempBeside(final);
+  writeSynced(temp, text);
 
-    return temp;
-  },
-  link: (temp, final) => {
+  try {
     fs.linkSync(temp, final);
-  },
-  writeAtomic: (file, text) => {
-    writeAtomic(file, text);
-  },
-  readText(file) {
-    try {
-      return fs.readFileSync(file, "utf-8");
-    } catch {
-      return null;
+
+    return true;
+  } catch (error) {
+    if (isEexist(error)) {
+      return false;
     }
-  },
-  list(dir) {
-    try {
-      return fs.readdirSync(dir);
-    } catch {
-      return [];
-    }
-  },
-  remove: (file) => {
-    fs.rmSync(file, { force: true });
-  },
+
+    throw error;
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 };

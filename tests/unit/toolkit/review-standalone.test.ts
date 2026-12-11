@@ -21,13 +21,11 @@ import {
   designSource,
   fixture,
 } from "../../helpers/review-fixture.ts";
-import { useMemoryAtomicWrite } from "./helpers/session.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
 test("plan and design review rounds update the bound findings section", async () => {
   const f = await fixture();
-  const restoreWrite = useMemoryAtomicWrite();
 
   try {
     const design = f.artifact(
@@ -83,7 +81,6 @@ test("plan and design review rounds update the bound findings section", async ()
       );
     }
   } finally {
-    restoreWrite();
     f.cleanup();
   }
 });

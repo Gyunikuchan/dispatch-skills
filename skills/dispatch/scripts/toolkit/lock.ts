@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 
 import { isSharingRefusal, nodeErrorCode } from "../lib/fs-ext.ts";
 import { isNonBlank, isRecord } from "../lib/json.ts";
@@ -206,28 +205,10 @@ export const withLockFile = async <T>(
 
 // SECTION: session database leases
 
-export interface LeaseOwner {
-  pid: number;
-  host: string;
-  at: string;
-}
+export type LeaseOwner = Omit<LockOwner, "tool">;
 
 const isLockHeld = (error: unknown) =>
   error instanceof ToolError && error.reason === "lock-held";
-
-const leaseRow = (db: DatabaseSync, name: string) => {
-  const row = db
-    .prepare("SELECT pid, host, at FROM leases WHERE name = ?")
-    .get(name);
-
-  return row
-    ? {
-        pid: Number(row["pid"]),
-        host: String(row["host"]),
-        at: String(row["at"]),
-      }
-    : null;
-};
 
 /** One claim attempt in one transaction: a free or same-host dead-owner lease becomes ours; `previous` is the row it found, the dead owner on takeover or the live holder on refusal. */
 const claimLease = (
@@ -237,7 +218,17 @@ const claimLease = (
   deps: LockDeps
 ) =>
   writeDb(session, (db) => {
-    const holder = leaseRow(db, name);
+    const row = db
+      .prepare("SELECT pid, host, at FROM leases WHERE name = ?")
+      .get(name);
+
+    const holder = row
+      ? {
+          pid: Number(row["pid"]),
+          host: String(row["host"]),
+          at: String(row["at"]),
+        }
+      : null;
 
     if (holder && !(holder.host === deps.host && !deps.isAlive(holder.pid))) {
       return { acquired: false, previous: holder };

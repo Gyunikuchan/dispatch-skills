@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest change lowered the budget to the measured total after the quota store, breaker records, build cache and diagnostics captures moved onto the database, their file-durability code was deleted, and the review and delegate claims moved from lock files to lease rows.
-  const driverLocBudget = 75_009;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest change lowered the budget to the measured total after the session database helpers, the loader, the breaker reads, the lease row and the link-capable filesystem port were collapsed into shared code.
+  const driverLocBudget = 74_866;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`

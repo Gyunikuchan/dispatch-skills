@@ -10,7 +10,6 @@ import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   closeSessionDb,
   createSessionDb,
-  deleteDocs,
   fileSessionDbFactory,
   getDoc,
   insertLedgerRows,
@@ -453,7 +452,7 @@ describe("docs API", () => {
     ]);
   });
 
-  test("listDocs and deleteDocs match a literal prefix in key order", (t) => {
+  test("listDocs matches a literal prefix in key order", (t) => {
     const session = withDocs(t);
 
     writeDb(session, (tx) => {
@@ -477,20 +476,6 @@ describe("docs API", () => {
       );
       assert.deepEqual(listDocs(db, "quota", ""), []);
     });
-    assert.equal(
-      writeDb(session, (tx) => deleteDocs(tx, "diagnostics", "b/")),
-      2
-    );
-    assert.equal(
-      writeDb(session, (tx) => deleteDocs(tx, "diagnostics", "a_")),
-      1
-    );
-    assert.deepEqual(
-      readDb(session, (db) => listDocs(db, "diagnostics", "")).map(
-        (doc) => doc.key
-      ),
-      ["B/3", "a%x", "ab"]
-    );
   });
 
   test("doc writes outside a writeDb transaction throw a plain error", (t) => {
@@ -502,9 +487,6 @@ describe("docs API", () => {
       }, isPlainError);
       assert.throws(() => {
         putDocOnce(db, "quota", "k", 1);
-      }, isPlainError);
-      assert.throws(() => {
-        deleteDocs(db, "quota", "");
       }, isPlainError);
       assert.deepEqual(listDocs(db, "quota", ""), []);
     });
