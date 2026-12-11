@@ -535,7 +535,6 @@ export type SessionReply =
       action: "quota-reprobe";
       key: ReturnType<typeof reprobeQuota>["key"];
       appliesTo: "future-waves";
-      warning?: string;
     }
   | {
       ok: boolean;
@@ -596,7 +595,6 @@ export const quotaReprobe = ({ command, repo }: SessionInput): SessionReply => {
     action: "quota-reprobe",
     key: result.key,
     appliesTo: "future-waves",
-    ...(result.warning !== undefined && { warning: result.warning }),
   };
 };
 

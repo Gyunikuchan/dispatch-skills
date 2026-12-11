@@ -52,7 +52,10 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { readReviews } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
+import {
+  readReviews,
+  recoveryTargetHash,
+} from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import {
   defined,
   listOf,
@@ -65,8 +68,13 @@ import { usageFs } from "../../helpers/usage-fs.ts";
 import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
 import {
   captureRuns,
+  clearCaptures,
+  dropDocs,
+  failCaptureWrites,
+  listCaptures,
   patchManifest,
   sessionFixture,
+  writeCapture,
   writeJson,
 } from "./helpers/session.ts";
 
@@ -89,11 +97,20 @@ const requestForLog = (logPath: string) => {
   };
 };
 
-const readCapture = (file: string) => {
-  const captured: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
-  assert.ok(isRecord(captured));
+/** The capture bodies of `session` in name order. */
+const captureBodies = (session: string) =>
+  listCaptures(session).map(({ body }) => {
+    assert.ok(isRecord(body));
 
-  return captured;
+    return body;
+  });
+
+/** The one capture of `session`. */
+const onlyCapture = (session: string) => {
+  const [capture, ...rest] = captureBodies(session);
+  assert.deepEqual(rest, []);
+
+  return defined(capture);
 };
 
 const launchEntry = withFields({ role: text, file: text });
@@ -349,10 +366,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       summary: "pending",
       value: null,
     });
-    const directory = path.join(f.session, ".state", "diagnostics");
-    const [file] = fs.readdirSync(directory);
-    assert.ok((file ?? "").length > 0);
-    const capture = readCapture(path.join(directory, defined(file)));
+    const capture = onlyCapture(f.session);
     assert.ok(Array.isArray(capture["invocations"]));
     const invocations: unknown[] = capture["invocations"];
 
@@ -1058,7 +1072,78 @@ const roundSubject = (
     .digest("hex")
     .slice(0, 16);
 
-test("diagnostic storage failure preserves durable attempts and reports one bounded failure", async (t) => {
+test("recovery offers a stored capture only up to 128 KiB of UTF-8 bytes", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    f.deps.skillRoot = skill;
+    const target = { base: "a".repeat(40), head: "b".repeat(40) };
+
+    const actual = {
+      review: "code-integration" as const,
+      target,
+      round: 2,
+      generation: 1,
+    };
+
+    const ref = defined(
+      defined(
+        observeTool(f.session, "status", "show", undefined, f.deps)
+      ).finish({
+        ok: true,
+        exit: 0,
+        summary: "ok",
+        value: { next: "review", reason: "round-pending" },
+        recoverySelection: {
+          review: actual.review,
+          targetHash: recoveryTargetHash(target),
+          round: 2,
+          generation: 1,
+        },
+      })
+    );
+
+    const stored = onlyCapture(f.session);
+
+    const review = defined(
+      observeTool(f.session, "review", "run", "code", f.deps)
+    );
+
+    // The pad field rides along unread; only the stored body size decides.
+    const offered = (pad: string) => {
+      writeCapture(f.session, `${ref}.json`, { ...stored, pad });
+
+      return (
+        defined(review.deps.recovery)(ref, actual, f.session) !== undefined
+      );
+    };
+
+    const limit = 128 * 1024;
+
+    const room =
+      limit - Buffer.byteLength(JSON.stringify({ ...stored, pad: "" }));
+
+    assert.equal(offered("a".repeat(room)), true, "exactly at the bound");
+    assert.equal(offered("a".repeat(room + 1)), false, "one byte over");
+    assert.equal(
+      offered("é".repeat(Math.floor(room / 2))),
+      true,
+      "multi-byte body within the byte bound"
+    );
+    assert.equal(
+      offered("é".repeat(room - 1)),
+      false,
+      "fewer characters than the bound, more bytes"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("diagnostic storage failure preserves durable attempts and reports one bounded failure", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1097,35 +1182,9 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
       "cli"
     );
 
-    const directory = path.join(f.session, ".state", "diagnostics");
-    const file = path.join(directory, defined(fs.readdirSync(directory)[0]));
+    const previous = listCaptures(f.session);
+    const restoreWrites = failCaptureWrites(f.session);
 
-    const previous = fs.readFileSync(file);
-
-    const rename = fs.renameSync;
-    const write = fs.writeFileSync;
-
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-      if (String(to) === file) {
-        throw new Error("rename failure");
-      }
-
-      rename(from, to);
-    }) as typeof fs.renameSync);
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    t.mock.method(fs, "writeFileSync", ((
-      target: fs.PathOrFileDescriptor,
-      ...args: unknown[]
-    ) => {
-      if (String(target) === file) {
-        write(file, "{partial");
-        throw new Error("partial write");
-      }
-
-      //oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion, typescript/no-unsafe-type-assertion -- test fixture establishes this shape before the assertion; test restores the static fixture type the double was built with; the runtime shape is asserted below
-      (write as (...args: unknown[]) => void)(target, ...args);
-    }) as typeof fs.writeFileSync);
     defined(defined(observer).deps.diagnostics)({
       kind: "routing",
       state: "stop",
@@ -1136,15 +1195,17 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
       attempt: 1,
     });
     assert.deepEqual(
-      fs.readFileSync(file),
+      listCaptures(f.session).filter(
+        ({ name }) => !name.endsWith(".failure.json")
+      ),
       previous,
-      "failed optional update cannot truncate the durable capture"
+      "failed optional update leaves the durable capture row as it was"
     );
     const fold = { records: [], lastSeq: 0 };
     let facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 1);
     assert.equal(facts.collection?.storageFailed, 1);
-    t.mock.restoreAll();
+    restoreWrites();
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
     facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 1);
@@ -1154,7 +1215,6 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
       "capture and marker describe one storage failure"
     );
   } finally {
-    t.mock.restoreAll();
     f.cleanup();
   }
 });
@@ -1342,10 +1402,7 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
       sessionFacts(f.session, fold, "complete").collection?.completed,
       1
     );
-    fs.writeFileSync(
-      path.join(f.session, ".state", "diagnostics", "bad.json"),
-      "{bad"
-    );
+    writeCapture(f.session, "bad.json", { notACapture: true });
     assert.match(render(), /Collection health: partial/u);
   } finally {
     f.cleanup();
@@ -1357,7 +1414,7 @@ const writeTimedCapture = (
   name: string,
   capture: { state: string; start?: number; end?: number }
 ) => {
-  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+  writeCapture(session, `${name}.json`, {
     capture,
     phases: [],
     invocations: [],
@@ -1481,12 +1538,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       });
     }
 
-    const directory = path.join(f.session, ".state", "diagnostics");
-    const files = fs.readdirSync(directory);
-
-    const captures = files.map((file) =>
-      readCapture(path.join(directory, file))
-    );
+    const captures = captureBodies(f.session);
 
     const versions = captures.map((capture) => capture["version"]);
     assert.equal(versions.length, 2);
@@ -1541,9 +1593,9 @@ test("diagnostics aggregate subjects provenance and partial collection determini
       o.finish({ ok: true, exit: 0, summary: "done", value: null });
     }
 
-    fs.writeFileSync(path.join(directory, "corrupt.json"), "{bad");
-    writeJson(path.join(directory, "invalid.json"), null);
-    writeJson(path.join(directory, "open.json"), {
+    writeCapture(f.session, "corrupt.json", { notACapture: true });
+    writeCapture(f.session, "invalid.json", null);
+    writeCapture(f.session, "open.json", {
       phases: [],
       invocations: [],
       reviews: [],
@@ -1635,11 +1687,11 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     assert.match(report, /review-[a-f0-9]{16}/u);
     assert.match(report, /unknown historical/u);
 
-    for (let i = 0; i < files.length; i += 1) {
-      fs.renameSync(
-        path.join(directory, defined(files[i])),
-        path.join(directory, `shuffled-${files.length - i}.json`)
-      );
+    const stored = listCaptures(f.session);
+    clearCaptures(f.session);
+
+    for (const [i, { body }] of stored.entries()) {
+      writeCapture(f.session, `shuffled-${stored.length - i}.json`, body);
     }
 
     assert.deepEqual(
@@ -1766,11 +1818,7 @@ test("refusal capture keeps refused-request reasons only", () => {
       });
     }
 
-    const directory = path.join(f.session, ".state", "diagnostics");
-
-    const captured = fs
-      .readdirSync(directory)
-      .map((file) => readCapture(path.join(directory, file)));
+    const captured = captureBodies(f.session);
 
     const capturedReasons = captured.flatMap((capture) =>
       Array.isArray(capture["rejectedTools"])
@@ -2501,11 +2549,9 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
       facts.phases.reduce((n, p) => n + (p.wallMs ?? 0), 0),
       2400
     );
-    const dir = path.join(f.session, ".state", "diagnostics");
 
-    const bytes = fs
-      .readdirSync(dir)
-      .map((file) => fs.readFileSync(path.join(dir, file), "utf-8"))
+    const bytes = listCaptures(f.session)
+      .map(({ body }) => JSON.stringify(body))
       .join("");
 
     assert.doesNotMatch(bytes, /private|promptPath|logPath|sessionId/u);
@@ -2528,11 +2574,7 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
       f.deps.skillRoot = skill;
 
       if (enabled) {
-        fs.mkdirSync(path.join(f.session, ".state"), { recursive: true });
-        fs.writeFileSync(
-          path.join(f.session, ".state", "diagnostics"),
-          "blocked"
-        );
+        dropDocs(f.session);
       }
 
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
@@ -2560,10 +2602,7 @@ test("disabled toolkit diagnostics add no fields or artifacts and diagnostic I/O
       assert.doesNotMatch(defined(f.lines[0]), /diagnostic|retro/u);
 
       if (!enabled) {
-        assert.equal(
-          fs.existsSync(path.join(f.session, ".state", "diagnostics")),
-          false
-        );
+        assert.deepEqual(listCaptures(f.session), []);
       }
     } finally {
       f.cleanup();
@@ -2676,8 +2715,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
       ),
       2
     );
-    const dir = path.join(f.session, ".state", "diagnostics");
-    fs.writeFileSync(path.join(dir, "corrupt.json"), "{invalid");
+    writeCapture(f.session, "corrupt.json", { notACapture: true });
 
     const facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "fault");
 
@@ -2734,11 +2772,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
       observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
-    const directory = path.join(f.session, ".state", "diagnostics");
-    const files = fs.readdirSync(directory);
-    const [file] = files;
-    assert.equal(files.length, 1);
-    assert.ok((file ?? "").length > 0);
+    assert.equal(listCaptures(f.session).length, 1);
     await assert.rejects(
       observer.deps.delegate(
         "claude",
@@ -2747,7 +2781,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
       ),
       (e) => e === error
     );
-    const opened = readCapture(path.join(directory, defined(file)));
+    const opened = onlyCapture(f.session);
     assert.ok(Array.isArray(opened["invocations"]));
     assert.equal(opened["invocations"].length, 1);
     assert.ok(isRecord(opened["capture"]));
@@ -2759,7 +2793,7 @@ test("diagnostics preserve exception attempts and durable capture boundaries", a
       summary: "/private/path",
       value: null,
     });
-    const completed = readCapture(path.join(directory, defined(file)));
+    const completed = onlyCapture(f.session);
     assert.ok(isRecord(completed["capture"]));
     assert.equal(completed["capture"]["state"], "completed");
     assert.deepEqual(completed["rejectedTools"], [
@@ -2919,16 +2953,13 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         .digest("hex")
         .slice(0, 16);
 
-      const diagDir = path.join(f.session, ".state", "diagnostics");
-      fs.mkdirSync(diagDir, { recursive: true });
-
       const writeCap = (
         name: string,
         subject: string,
         attempt: number,
         start: number
       ) => {
-        writeJson(path.join(diagDir, `${name}.json`), {
+        writeCapture(f.session, `${name}.json`, {
           os: "linux",
           capture: { state: "completed", start, end: start + 500 },
           phases: [{ key: "review-run-code", name: "code review" }],
@@ -3089,7 +3120,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         .digest("hex")
         .slice(0, 16);
 
-      writeJson(path.join(f.session, ".state", "diagnostics", "run-1.json"), {
+      writeCapture(f.session, "run-1.json", {
         capture: { state: "completed", start: 0, end: 1 },
         host: "claude",
         phases: [],
@@ -3116,7 +3147,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           },
         ],
       });
-      writeJson(path.join(f.session, ".state", "diagnostics", "run-2.json"), {
+      writeCapture(f.session, "run-2.json", {
         capture: {
           state: "completed",
           start: Date.parse("2026-12-05T10:00:00Z"),
@@ -3172,15 +3203,12 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
 
       try {
         patchManifest(f2.session, { createdAt: "2026-11-20T08:00:00Z" });
-        writeJson(
-          path.join(f2.session, ".state", "diagnostics", "run-0.json"),
-          {
-            capture: { state: "completed", start: 0, end: 1 },
-            phases: [],
-            reviews: [],
-            invocations: [],
-          }
-        );
+        writeCapture(f2.session, "run-0.json", {
+          capture: { state: "completed", start: 0, end: 1 },
+          phases: [],
+          reviews: [],
+          invocations: [],
+        });
         assert.equal(
           sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
             .startedAt,
@@ -3188,15 +3216,12 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         );
 
         // Out-of-range capture start does not throw RangeError and falls back to manifest createdAt
-        writeJson(
-          path.join(f2.session, ".state", "diagnostics", "run-0.json"),
-          {
-            capture: { state: "completed", start: 1e100, end: 1 },
-            phases: [],
-            reviews: [],
-            invocations: [],
-          }
-        );
+        writeCapture(f2.session, "run-0.json", {
+          capture: { state: "completed", start: 1e100, end: 1 },
+          phases: [],
+          reviews: [],
+          invocations: [],
+        });
         assert.equal(
           sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
             .startedAt,
@@ -3253,7 +3278,7 @@ const workloadCapture = (
   invocations: unknown[] = [],
   meta: { host?: string; hostThread?: string } = {}
 ) => {
-  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+  writeCapture(session, `${name}.json`, {
     ...(!(meta.host === undefined) && { host: meta.host }),
     ...(!(meta.hostThread === undefined) && { hostThread: meta.hostThread }),
     capture: {
@@ -3345,19 +3370,15 @@ test("capture records the raw host id beside an unchanged host thread", () => {
     f.deps.skillRoot = skill;
     f.deps.orchestrator = { platform: "claude", model: "m" };
 
-    const diagDir = path.join(f.session, ".state", "diagnostics");
-
     const captureWith = (env: Record<string, string>) => {
-      fs.rmSync(diagDir, { recursive: true, force: true });
+      clearCaptures(f.session);
       f.deps.env = env;
 
       defined(
         observeTool(f.session, "delegate", "run", undefined, f.deps)
       ).finish({ ok: true, exit: 0, summary: "done", value: null });
 
-      const [file] = fs.readdirSync(diagDir);
-
-      return readCapture(path.join(diagDir, defined(file)));
+      return onlyCapture(f.session);
     };
 
     const valid = captureWith({ CLAUDE_CODE_SESSION_ID: "host-thread-1" });
@@ -3389,15 +3410,15 @@ test("capture records the raw host id beside an unchanged host thread", () => {
       );
     }
 
-    // Diagnostics off: no capture file, so no raw id lands in session state.
+    // Diagnostics off: no capture row, so no raw id lands in session state.
     writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
-    fs.rmSync(diagDir, { recursive: true, force: true });
+    clearCaptures(f.session);
     f.deps.env = { CLAUDE_CODE_SESSION_ID: "host-thread-1" };
     assert.equal(
       observeTool(f.session, "delegate", "run", undefined, f.deps),
       undefined
     );
-    assert.equal(fs.existsSync(diagDir), false);
+    assert.deepEqual(listCaptures(f.session), []);
   } finally {
     f.cleanup();
   }
@@ -3802,10 +3823,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
       );
       observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
-      const diagDir = path.join(f.session, ".state", "diagnostics");
-      const [file] = fs.readdirSync(diagDir);
-      assert.ok((file ?? "").length > 0);
-      const persisted = readCapture(path.join(diagDir, defined(file)));
+      const persisted = onlyCapture(f.session);
       assert.equal(persisted["hostThread"], expectedThread);
       assert.equal(persisted["hostId"], "host-thread-1");
       assert.doesNotMatch(JSON.stringify(persisted), /secret-session-1/u);
@@ -4947,13 +4965,9 @@ test("refusal message is captured when enabled and absent when disabled", () => 
         value: null,
       });
 
-      const directory = path.join(f.session, ".state", "diagnostics");
+      const captures = captureBodies(f.session);
 
-      return fs.existsSync(directory)
-        ? fs
-            .readdirSync(directory)
-            .map((file) => readCapture(path.join(directory, file)))
-        : undefined;
+      return captures.length > 0 ? captures : undefined;
     } finally {
       f.cleanup();
     }
@@ -5379,7 +5393,7 @@ test("verification stage attributes host and subagent rows to each cycle interva
   const f = sessionFixture({ memory: true });
 
   try {
-    writeJson(path.join(f.session, ".state", "diagnostics", "review.json"), {
+    writeCapture(f.session, "review.json", {
       os: "linux",
       capture: {
         state: "completed",
@@ -5676,12 +5690,8 @@ test("verification stage names a brief verifier capture and collects nothing whe
         1
       );
 
-      const diagnostics = path.join(f.session, ".state", "diagnostics");
-
       if (enabled) {
-        const [file] = fs.readdirSync(diagnostics);
-
-        const { phases } = readCapture(path.join(diagnostics, defined(file)));
+        const { phases } = onlyCapture(f.session);
 
         assert.ok(Array.isArray(phases));
         assert.deepEqual(
@@ -5691,7 +5701,7 @@ test("verification stage names a brief verifier capture and collects nothing whe
           [["brief-verifier", "verification"]]
         );
       } else {
-        assert.equal(fs.existsSync(diagnostics), false);
+        assert.deepEqual(listCaptures(f.session), []);
         assert.equal(/diagnostic|retro/iu.test(output), false, output);
       }
     } finally {
@@ -5754,7 +5764,7 @@ const launchCapture = (
   start: number,
   invocations: unknown[]
 ) => {
-  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+  writeCapture(session, `${name}.json`, {
     capture: { state: "completed", start, end: start + 1 },
     phases: [],
     invocations,
@@ -5923,13 +5933,6 @@ test("repeated launch row followed by a nudge row gives the recovery figures of 
 const launchDigest = (relativePath: string) =>
   crypto.createHash("sha256").update(relativePath).digest("hex").slice(0, 16);
 
-const onlyCapture = (session: string) => {
-  const directory = path.join(session, ".state", "diagnostics");
-  const [file] = fs.readdirSync(directory);
-
-  return readCapture(path.join(directory, defined(file)));
-};
-
 test("launch record: a capture stores the role and a digest of each launched file", () => {
   const f = sessionFixture({ memory: true });
 
@@ -5970,10 +5973,7 @@ test("launch record: a disabled capture opens no observer and writes no record",
       observeTool(f.session, "brief", "explorer", undefined, f.deps),
       undefined
     );
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "diagnostics")),
-      false
-    );
+    assert.deepEqual(listCaptures(f.session), []);
   } finally {
     f.cleanup();
   }
@@ -6077,19 +6077,8 @@ interface LaunchEntry {
 
 const byFile = (a: LaunchEntry, b: LaunchEntry) => a.file.localeCompare(b.file);
 
-const launchesOfSession = (session: string): LaunchEntry[] => {
-  const directory = path.join(session, ".state", "diagnostics");
-
-  if (!fs.existsSync(directory)) {
-    return [];
-  }
-
-  return fs
-    .readdirSync(directory)
-    .flatMap(
-      (name) => launchesOf(readCapture(path.join(directory, name))) ?? []
-    );
-};
+const launchesOfSession = (session: string): LaunchEntry[] =>
+  captureBodies(session).flatMap((capture) => launchesOf(capture) ?? []);
 
 const { orchestrator } = BRIEF_GOLDEN_INPUTS;
 
@@ -6307,10 +6296,7 @@ test("launch record: a failed brief orchestrator and a disabled capture write no
       0,
       disabled.lines.join(" | ")
     );
-    assert.equal(
-      fs.existsSync(path.join(disabled.session, ".state", "diagnostics")),
-      false
-    );
+    assert.deepEqual(listCaptures(disabled.session), []);
   } finally {
     disabled.cleanup();
   }

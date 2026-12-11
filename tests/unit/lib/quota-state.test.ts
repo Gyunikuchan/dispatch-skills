@@ -3,12 +3,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { after, before, describe, test } from "node:test";
+import { test } from "node:test";
 
-import {
-  nodeLinkFs,
-  renameRetrying,
-} from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import { renameRetrying } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   publishDeadCli,
   publishQuotaFailure,
@@ -21,7 +18,16 @@ import {
   reprobeQuota,
   resetEmptyOutputBreaker,
 } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
-import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
+import {
+  createSessionDb,
+  listDocs,
+  putDoc,
+  readDb,
+  setSessionDbFactory,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import {
   H,
   emptyOutputBreakerOpen,
@@ -35,35 +41,174 @@ import type {
   QuotaKey,
 } from "../../../skills/dispatch/scripts/toolkit/types.ts";
 import { defined } from "../../helpers/guards.ts";
+import { memoryFs } from "../../helpers/memory-fs.ts";
+import { memorySessionDbFactory } from "../../helpers/session-db.ts";
 
 const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
+const emptyKey: EmptyOutputKey = { platform: "codex", model: "m" };
+const now = 100 * H + 100;
 
-test("a linked ancestor above an existing store refuses reads and writes", () => {
+const deadFailure: DeadCliEntry = {
+  kind: "round-failure",
+  review: "A",
+  round: 1,
+  cls: "empty-output",
+};
+
+// SECTION: fixture
+
+// Independent of the store: these helpers spell the docs keys the way the former files were named.
+const hashOf = (parts: readonly (string | null)[]) =>
+  crypto
+    .createHash("sha256")
+    .update(JSON.stringify(["v2", ...parts]))
+    .digest("hex");
+
+const quotaBase = (target: QuotaKey = key) =>
+  `.state/quota/${hashOf([target.platform, target.model, target.mode])}`;
+
+const emptyOutputBase = (target: EmptyOutputKey) =>
+  `.state/quota/empty-output-${hashOf([target.platform, target.model])}`;
+
+const deadCliBase = (target: DeadCliKey) =>
+  `.state/quota/dead-cli/${hashOf([target.platform, target.slot])}`;
+
+/** A session whose files and database both live in memory, so the test creates nothing on disk. */
+const setup = () => {
+  const root = path.join(
+    path.parse(os.tmpdir()).root,
+    `quota-state-${crypto.randomUUID()}`
+  );
+
+  const restoreFs = memoryFs(root);
+  const memory = memorySessionDbFactory();
+
+  setSessionDbFactory(memory.factory);
+
+  const repo = path.join(root, "repo");
+
+  const sessionDir = path.join(
+    repo,
+    ".scratch",
+    "dispatch-skills",
+    "20261023T0000Z-test"
+  );
+
+  fs.mkdirSync(sessionDir, { recursive: true });
+  createSessionDb(sessionDir, {
+    manifest: {
+      schemaVersion: 1,
+      folderName: path.basename(sessionDir),
+      sessionId: "test",
+      safeSessionId: "test",
+      repositoryRoot: canonicalRepositoryRoot(repo),
+    },
+  });
+
+  const options = { sessionDir, repositoryRoot: repo, bucketWidth: H };
+
+  const capture = (keys: QuotaKey[] = [key], clock = now) => {
+    const state = readQuotaState(options, keys, clock);
+
+    return {
+      ...state,
+      snapshot: quotaSnapshot(
+        keys,
+        state.generations,
+        state.observations,
+        clock
+      ),
+    };
+  };
+
+  const docs = (store: DocStore, prefix = "") =>
+    readDb(sessionDir, (db) => listDocs(db, store, prefix));
+
+  const put = (store: DocStore, docKey: string, body: unknown) => {
+    writeDb(sessionDir, (tx) => {
+      putDoc(tx, store, docKey, body);
+    });
+  };
+
+  return {
+    root,
+    repo,
+    sessionDir,
+    options,
+    memory,
+    capture,
+    docs,
+    put,
+    cleanup: () => {
+      setSessionDbFactory(null);
+      memory.dispose();
+      restoreFs();
+    },
+  };
+};
+
+type Fixture = ReturnType<typeof setup>;
+
+/** Runs `body` on a fresh fixture and always cleans it up. */
+const withFixture = (body: (f: Fixture) => void) => () => {
   const f = setup();
 
   try {
-    const marker = defined(f.capture().generations[0]);
-    const state = path.join(f.sessionDir, ".state");
-    const moved = path.join(f.root, "moved-state");
-
-    // Every record still resolves through the link, so only the ancestor check can refuse it.
-    fs.renameSync(state, moved);
-    fs.symlinkSync(
-      moved,
-      state,
-      process.platform === "win32" ? "junction" : "dir"
-    );
-
-    assert.equal(f.capture().warnings.length, 1);
-    assert.equal(
-      publishQuotaFailure(f.options, key, marker.generation, now).published,
-      false
-    );
-    assert.throws(() => reprobeQuota(f.options, key));
+    body(f);
   } finally {
     f.cleanup();
   }
-});
+};
+
+const marker = (f: Fixture, target: QuotaKey = key) =>
+  defined(f.capture([target]).generations[0]);
+
+const busy = () =>
+  Object.assign(new Error("database is locked"), { errcode: 5 });
+
+/** Refuses every new connection as a busy database. */
+const refuseConnections = (f: Fixture) => {
+  const { factory } = f.memory;
+
+  setSessionDbFactory({
+    ...factory,
+    open: () => {
+      throw busy();
+    },
+  });
+};
+
+/** Lets connections open and read but refuses every write transaction as busy. */
+const refuseWrites = (f: Fixture) => {
+  const raw = f.memory.factory.open(f.sessionDir, "existing");
+  const exec = raw.exec.bind(raw);
+
+  raw.exec = (sql: string) => {
+    if (sql === "BEGIN IMMEDIATE") {
+      throw busy();
+    }
+
+    exec(sql);
+  };
+};
+
+const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+/** Makes the first claim of `docKey` meet `body`, as if another process had inserted it between the claimer's read and its insert; a claim that then finds the row keeps it. */
+const competeFor = (
+  f: Fixture,
+  store: DocStore,
+  docKey: string,
+  body: unknown
+) => {
+  writeDb(f.sessionDir, (tx) => {
+    tx.exec(
+      `CREATE TRIGGER compete BEFORE INSERT ON docs WHEN NEW.store = ${literal(store)} AND NEW.key = ${literal(docKey)} AND NOT EXISTS (SELECT 1 FROM docs WHERE store = NEW.store AND key = NEW.key) BEGIN INSERT INTO docs(store, key, body) VALUES (NEW.store, NEW.key, ${literal(JSON.stringify(body))}); END`
+    );
+  });
+};
+
+// SECTION: session access
 
 test("a legacy session without session.db refuses quota access as legacy-session", () => {
   const f = setup();
@@ -90,82 +235,77 @@ test("a legacy session without session.db refuses quota access as legacy-session
   }
 });
 
-const emptyKey: EmptyOutputKey = { platform: "codex", model: "m" };
-const now = 100 * H + 100;
+test(
+  "a foreign repository root refuses every quota access and writes no row",
+  withFixture((f) => {
+    const otherRepo = path.join(f.root, "other-repo");
+    const foreign = { ...f.options, repositoryRoot: otherRepo };
 
-const hash = (value: unknown) =>
-  crypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    fs.mkdirSync(otherRepo);
 
-const emptyOutputDir = (sessionDir: string, target: EmptyOutputKey) =>
-  path.join(
-    sessionDir,
-    ".state",
-    "quota",
-    `empty-output-${hash(["v2", target.platform, target.model])}`
-  );
-
-const setup = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "quota-state-"));
-  const repo = path.join(root, "repo");
-  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-
-  const sessionDir = initSession({
-    repositoryRoot: repo,
-    sessionId: crypto.randomUUID(),
-    sessionTitle: "Quota fixture",
-    now: new Date("2026-10-19T00:00:00Z"),
-  }).path;
-
-  const options = { sessionDir, repositoryRoot: repo, bucketWidth: H };
-
-  const capture = (keys: QuotaKey[] = [key], clock = now) => {
-    const state = readQuotaState(options, keys, clock);
-
-    return {
-      ...state,
-      snapshot: quotaSnapshot(
-        keys,
-        state.generations,
-        state.observations,
-        clock
-      ),
-    };
-  };
-
-  const quotaDir = () =>
-    path.join(
-      sessionDir,
-      ".state",
-      "quota",
-      crypto
-        .createHash("sha256")
-        .update(JSON.stringify(["v2", key.platform, key.model, key.mode]))
-        .digest("hex")
+    assert.throws(
+      () => reprobeQuota(foreign, key),
+      /Quota session ownership mismatch/u
+    );
+    assert.throws(
+      () => reprobeEmptyOutputBreaker(foreign, emptyKey, now),
+      /Quota session ownership mismatch/u
+    );
+    assert.deepEqual(readQuotaState(foreign, [key], now).generations, []);
+    assert.equal(readQuotaState(foreign, [key], now).warnings.length, 1);
+    assert.equal(
+      publishQuotaFailure(
+        foreign,
+        key,
+        "00000000-0000-4000-8000-000000000001",
+        now
+      ).published,
+      false
+    );
+    assert.equal(
+      recordEmptyOutputFailure(foreign, emptyKey, now).published,
+      false
+    );
+    assert.throws(() =>
+      publishDeadCli(
+        foreign,
+        { platform: "codex", slot: "codex[0]" },
+        deadFailure,
+        now
+      )
     );
 
-  return {
-    root,
-    repo,
-    sessionDir,
-    options,
-    capture,
-    quotaDir,
-    cleanup: () => {
-      try {
-        fs.rmSync(root, {
-          recursive: true,
-          force: true,
-          maxRetries: 5,
-          retryDelay: 100,
-        });
-      } catch {
-        /* Windows locked handle */
-      }
-    },
-  };
-};
+    for (const store of ["quota", "empty_output", "dead_cli"] as const) {
+      assert.deepEqual(f.docs(store), [], store);
+    }
+  })
+);
 
-test("reprobe race: Windows can replace the generation after a prolonged sharing lock", ({
+const invalidScope = { message: /Invalid quota key or bucket width/u };
+
+test(
+  "an invalid key or bucket width raises the quota scope error and writes no row",
+  withFixture((f) => {
+    const blankTarget = { ...key, platform: " " };
+    const longModel = { ...key, model: "m".repeat(2048) };
+
+    for (const target of [blankTarget, longModel]) {
+      assert.throws(() => reprobeQuota(f.options, target), invalidScope);
+      assert.equal(f.capture([target]).warnings.length, 1);
+    }
+
+    for (const bucketWidth of [0, -1, 1.5]) {
+      assert.throws(
+        () => reprobeQuota({ ...f.options, bucketWidth }, key),
+        invalidScope
+      );
+    }
+
+    assert.deepEqual(f.docs("quota"), []);
+  })
+);
+
+test("a transient sharing refusal on rename is retried before the rename succeeds", ({
   mock,
 }) => {
   let waited = 0;
@@ -198,11 +338,27 @@ test("reprobe race: Windows can replace the generation after a prolonged sharing
   assert.equal(generation, "new");
 });
 
-test("old bucket volume cannot hide valid current and previous bucket evidence", () => {
-  const f = setup();
+// SECTION: generations and buckets
 
-  try {
-    const { generation } = defined(f.capture().generations[0]);
+test(
+  "a first read claims one generation and later reads return it without writing",
+  withFixture((f) => {
+    const first = marker(f);
+
+    assert.equal(first.schemaVersion, 2);
+    assert.deepEqual(first.key, key);
+    assert.deepEqual(f.docs("quota"), [
+      { key: `${quotaBase()}/generation.json`, body: first },
+    ]);
+    assert.deepEqual(marker(f), first);
+    assert.equal(f.docs("quota").length, 1);
+  })
+);
+
+test(
+  "old bucket volume cannot hide valid current and previous bucket evidence",
+  withFixture((f) => {
+    const { generation } = marker(f);
 
     for (let bucket = 1; bucket <= 10; bucket += 1) {
       assert.equal(
@@ -217,59 +373,150 @@ test("old bucket volume cannot hide valid current and previous bucket evidence",
     const state = f.capture([key], 100 * H + 1);
     assert.equal(defined(state.snapshot.decisions[0]).skipped, true);
     assert.equal(state.observations.length, 2);
-    assert.equal(fs.readdirSync(f.quotaDir()).length, 13);
-    fs.writeFileSync(path.join(f.quotaDir(), `${generation}.100.json`), "{");
+    assert.equal(f.docs("quota", `${quotaBase()}/`).length, 13);
+
+    f.put("quota", `${quotaBase()}/${generation}.100.json`, "{");
     assert.equal(
       defined(f.capture([key], 100 * H + 1).snapshot.decisions[0]).skipped,
       true
     );
-  } finally {
-    f.cleanup();
-  }
-});
+  })
+);
 
-test("malformed oversized unsupported and future records use normal routing", () => {
-  const f = setup();
+test(
+  "same-bucket failures coalesce into the first row and a new bucket adds one",
+  withFixture((f) => {
+    const { generation } = marker(f);
+    const bucketKey = `${quotaBase()}/${generation}.${Math.floor(now / H)}.json`;
 
-  try {
-    const keyDir = (target: QuotaKey) =>
-      path.join(
-        f.sessionDir,
-        ".state",
-        "quota",
-        crypto
-          .createHash("sha256")
-          .update(
-            JSON.stringify(["v2", target.platform, target.model, target.mode])
-          )
-          .digest("hex")
-      );
+    assert.equal(
+      publishQuotaFailure(f.options, key, generation, now).published,
+      true
+    );
 
-    const badGenerations: [string, (target: QuotaKey) => string][] = [
+    const [stored] = f.docs("quota", bucketKey);
+
+    assert.equal(
+      publishQuotaFailure(f.options, key, generation, now + 10).published,
+      false
+    );
+    assert.deepEqual(f.docs("quota", bucketKey), [stored]);
+    assert.equal(
+      publishQuotaFailure(f.options, key, generation, now + H).published,
+      true
+    );
+    assert.equal(f.docs("quota", `${quotaBase()}/`).length, 3);
+  })
+);
+
+test(
+  "a marker row inserted between the read and the claim is adopted, not the creator's generation",
+  withFixture((f) => {
+    const competitor = {
+      schemaVersion: 2,
+      key,
+      generation: crypto.randomUUID(),
+    };
+
+    competeFor(f, "quota", `${quotaBase()}/generation.json`, competitor);
+
+    const state = f.capture();
+
+    assert.deepEqual(state.generations, [competitor]);
+    assert.deepEqual(f.docs("quota"), [
+      { key: `${quotaBase()}/generation.json`, body: competitor },
+    ]);
+  })
+);
+
+test(
+  "a stale-generation completion adds a row beside the marker and never changes it",
+  withFixture((f) => {
+    const old = marker(f);
+    const fresh = reprobeQuota(f.options, key);
+
+    assert.equal(
+      publishQuotaFailure(f.options, key, old.generation, now).published,
+      true
+    );
+    assert.deepEqual(marker(f), fresh);
+    assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, false);
+  })
+);
+
+test(
+  "reprobe replaces the marker with one upsert and returns the stored generation without a warning",
+  withFixture((f) => {
+    const old = marker(f);
+
+    publishQuotaFailure(f.options, key, old.generation, now);
+    assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
+
+    const fresh = reprobeQuota(f.options, key);
+
+    assert.deepEqual(Object.keys(fresh).toSorted(), [
+      "generation",
+      "key",
+      "schemaVersion",
+    ]);
+    assert.notEqual(fresh.generation, old.generation);
+    assert.deepEqual(
+      f.docs("quota", `${quotaBase()}/generation.json`).map((row) => row.body),
+      [fresh]
+    );
+    assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, false);
+    assert.equal(
+      fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
+      false
+    );
+  })
+);
+
+test(
+  "reprobe creates the marker for a key that has none",
+  withFixture((f) => {
+    const fresh = reprobeQuota(f.options, key);
+
+    assert.deepEqual(marker(f), fresh);
+  })
+);
+
+test(
+  "malformed, oversized, unsupported and future records use normal routing",
+  withFixture((f) => {
+    const badGenerations: [string, (target: QuotaKey) => unknown][] = [
       ["malformed", () => "{"],
-      ["oversized", () => "x".repeat(8193)],
-      ["schemaVersion 1", () => JSON.stringify({ schemaVersion: 1 })],
-      ["schemaVersion 3", () => JSON.stringify({ schemaVersion: 3 })],
+      [
+        "oversized",
+        (target) => ({
+          schemaVersion: 2,
+          key: target,
+          generation: crypto.randomUUID(),
+          padding: "x".repeat(8193),
+        }),
+      ],
+      ["schemaVersion 1", () => ({ schemaVersion: 1 })],
+      ["schemaVersion 3", () => ({ schemaVersion: 3 })],
       [
         "legacy provider key",
-        (target) =>
-          JSON.stringify({
-            schemaVersion: 2,
-            key: {
-              provider: target.platform,
-              model: target.model,
-              mode: target.mode,
-            },
-            generation: "00000000-0000-4000-8000-000000000001",
-          }),
+        (target) => ({
+          schemaVersion: 2,
+          key: {
+            provider: target.platform,
+            model: target.model,
+            mode: target.mode,
+          },
+          generation: "00000000-0000-4000-8000-000000000001",
+        }),
       ],
     ];
 
     for (const [index, [label, makeCorrupt]] of badGenerations.entries()) {
       const target: QuotaKey = { ...key, model: `bad-gen-${index}` };
       f.capture([target]);
-      fs.writeFileSync(
-        path.join(keyDir(target), "generation.json"),
+      f.put(
+        "quota",
+        `${quotaBase(target)}/generation.json`,
         makeCorrupt(target)
       );
       const state = f.capture([target]);
@@ -279,159 +526,80 @@ test("malformed oversized unsupported and future records use normal routing", ()
 
     const badObservations: [
       string,
-      (marker: { generation: string }, target: QuotaKey) => string,
+      (generation: { generation: string }, target: QuotaKey) => unknown,
     ][] = [
       ["malformed", () => "{"],
-      ["oversized", () => "x".repeat(4097)],
-      ["schemaVersion 1", () => JSON.stringify({ schemaVersion: 1 })],
-      ["schemaVersion 3", () => JSON.stringify({ schemaVersion: 3 })],
+      [
+        "oversized",
+        (generation, target) => ({
+          schemaVersion: 2,
+          key: target,
+          generation: generation.generation,
+          bucket: Math.floor(now / H),
+          observedAt: now,
+          padding: "x".repeat(4097),
+        }),
+      ],
+      ["schemaVersion 1", () => ({ schemaVersion: 1 })],
+      ["schemaVersion 3", () => ({ schemaVersion: 3 })],
       [
         "legacy provider key",
-        (marker, target) =>
-          JSON.stringify({
-            schemaVersion: 2,
-            key: {
-              provider: target.platform,
-              model: target.model,
-              mode: target.mode,
-            },
-            generation: marker.generation,
-            bucket: Math.floor(now / H),
-            observedAt: now,
-          }),
+        (generation, target) => ({
+          schemaVersion: 2,
+          key: {
+            provider: target.platform,
+            model: target.model,
+            mode: target.mode,
+          },
+          generation: generation.generation,
+          bucket: Math.floor(now / H),
+          observedAt: now,
+        }),
       ],
       [
         "future",
-        (marker) =>
-          JSON.stringify({
-            ...marker,
-            bucket: Math.floor(now / H),
-            observedAt: now + 1,
-          }),
+        (generation, target) => ({
+          schemaVersion: 2,
+          key: target,
+          generation: generation.generation,
+          bucket: Math.floor(now / H),
+          observedAt: now + 1,
+        }),
       ],
     ];
 
     for (const [index, [label, makeCorrupt]] of badObservations.entries()) {
       const target: QuotaKey = { ...key, model: `bad-obs-${index}` };
-      const marker = defined(f.capture([target]).generations[0]);
+      const stored = marker(f, target);
 
-      const observation = path.join(
-        keyDir(target),
-        `${marker.generation}.${Math.floor(now / H)}.json`
+      f.put(
+        "quota",
+        `${quotaBase(target)}/${stored.generation}.${Math.floor(now / H)}.json`,
+        makeCorrupt(stored, target)
       );
-
-      fs.writeFileSync(observation, makeCorrupt(marker, target));
       const state = f.capture([target]);
       assert.equal(defined(state.snapshot.decisions[0]).skipped, false, label);
       assert.equal(state.warnings.length, 1, label);
     }
-  } finally {
-    f.cleanup();
-  }
+  })
+);
+
+// SECTION: empty-output breaker
+
+/** A well-formed failure record at seq 2 for `target`; corrupt cases spread it and break one field. */
+const failureRecord = (target: EmptyOutputKey) => ({
+  schemaVersion: 2,
+  kind: "empty-output-failure",
+  platform: target.platform,
+  model: target.model,
+  seq: 2,
+  observedAt: now,
 });
 
-test("linked state and records cannot redirect reads or writes", () => {
-  for (const locus of [".state", "quota", "key", "generation", "observation"]) {
-    const f = setup();
-
-    try {
-      const marker = defined(f.capture().generations[0]);
-      const outside = path.join(f.root, "outside");
-      fs.mkdirSync(outside);
-      const sentinel = path.join(outside, "sentinel");
-      fs.writeFileSync(sentinel, "intact");
-
-      const target =
-        // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-        locus === ".state"
-          ? path.join(f.sessionDir, ".state")
-          : // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-            locus === "quota"
-            ? path.join(f.sessionDir, ".state", "quota")
-            : // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-              locus === "key"
-              ? f.quotaDir()
-              : locus === "generation"
-                ? path.join(f.quotaDir(), "generation.json")
-                : path.join(
-                    f.quotaDir(),
-                    `${marker.generation}.${Math.floor(now / H)}.json`
-                  );
-
-      const isFile = locus === "generation" || locus === "observation";
-
-      if (fs.existsSync(target)) {
-        fs.rmSync(target, { recursive: !isFile });
-      }
-
-      fs.symlinkSync(
-        isFile ? sentinel : outside,
-        target,
-        // eslint-disable-next-line eslint/no-nested-ternary -- compact fixture expectation table.
-        isFile ? "file" : process.platform === "win32" ? "junction" : "dir"
-      );
-      const state = f.capture();
-      assert.equal(defined(state.snapshot.decisions[0]).skipped, false, locus);
-      assert.equal(state.warnings.length, 1, locus);
-      assert.equal(
-        publishQuotaFailure(f.options, key, marker.generation, now).published,
-        false,
-        locus
-      );
-
-      if (locus !== "observation") {
-        assert.throws(() => reprobeQuota(f.options, key), locus);
-      }
-
-      assert.equal(fs.readFileSync(sentinel, "utf-8"), "intact");
-      assert.deepEqual(fs.readdirSync(outside), ["sentinel"]);
-    } finally {
-      f.cleanup();
-    }
-  }
-});
-
-test("a foreign repository root or a file in place of the quota directory cannot create quota writes", () => {
-  const f = setup();
-
-  try {
-    const quotaRoot = path.join(f.sessionDir, ".state", "quota");
-    const otherRepo = path.join(f.root, "other-repo");
-    fs.mkdirSync(otherRepo);
-
-    assert.throws(
-      () => reprobeQuota({ ...f.options, repositoryRoot: otherRepo }, key),
-      /Quota session ownership mismatch/u
-    );
-    assert.equal(fs.existsSync(quotaRoot), false);
-
-    fs.mkdirSync(path.join(f.sessionDir, ".state"), { recursive: true });
-    fs.writeFileSync(quotaRoot, "unwritable path");
-
-    const state = f.capture();
-    assert.equal(defined(state.snapshot.decisions[0]).skipped, false);
-    assert.equal(state.warnings.length, 1);
-
-    const failure = publishQuotaFailure(
-      f.options,
-      key,
-      "00000000-0000-4000-8000-000000000001",
-      now
-    );
-
-    assert.equal(failure.published, false);
-    assert.ok(failure.warning !== undefined && failure.warning !== null);
-    assert.equal(fs.readFileSync(quotaRoot, "utf-8"), "unwritable path");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("empty-output breaker persists monotonic records and closes on a later reset", () => {
-  const f = setup();
-
-  try {
-    const dir = emptyOutputDir(f.sessionDir, emptyKey);
+test(
+  "empty-output breaker persists monotonic records and closes on a later reset",
+  withFixture((f) => {
+    const base = emptyOutputBase(emptyKey);
     const snapshot = () => readEmptyOutputBreaker(f.options, emptyKey);
 
     assert.deepEqual(snapshot(), { records: [], warnings: [] });
@@ -444,7 +612,10 @@ test("empty-output breaker persists monotonic records and closes on a later rese
       recordEmptyOutputFailure(f.options, emptyKey, now).published,
       true
     );
-    assert.deepEqual(fs.readdirSync(dir).toSorted(), ["1.json", "2.json"]);
+    assert.deepEqual(
+      f.docs("empty_output").map((row) => row.key),
+      [`${base}/1.json`, `${base}/2.json`]
+    );
     assert.equal(emptyOutputBreakerOpen(snapshot()), true);
 
     resetEmptyOutputBreaker(f.options, emptyKey, now);
@@ -452,32 +623,30 @@ test("empty-output breaker persists monotonic records and closes on a later rese
 
     recordEmptyOutputFailure(f.options, emptyKey, now);
     assert.equal(emptyOutputBreakerOpen(snapshot()), false);
-    assert.deepEqual(fs.readdirSync(dir).toSorted(), [
-      "1.json",
-      "2.json",
-      "3.json",
-      "4.json",
-    ]);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(path.join(dir, "3.json"), "utf-8")),
+    assert.equal(f.docs("empty_output").length, 4);
+    assert.deepEqual(f.docs("empty_output", `${base}/3.json`), [
       {
-        schemaVersion: 2,
-        kind: "empty-output-reset",
-        platform: "codex",
-        model: "m",
-        seq: 3,
-        observedAt: now,
-      }
+        key: `${base}/3.json`,
+        body: {
+          schemaVersion: 2,
+          kind: "empty-output-reset",
+          platform: "codex",
+          model: "m",
+          seq: 3,
+          observedAt: now,
+        },
+      },
+    ]);
+    assert.equal(
+      fs.existsSync(path.join(f.sessionDir, ".state", "quota")),
+      false
     );
-  } finally {
-    f.cleanup();
-  }
-});
+  })
+);
 
-test("empty-output keys keep a null model and the string null apart", () => {
-  const f = setup();
-
-  try {
+test(
+  "empty-output keys keep a null model and the string null apart",
+  withFixture((f) => {
     const nullKey: EmptyOutputKey = { platform: "codex", model: null };
     const stringKey: EmptyOutputKey = { platform: "codex", model: "null" };
 
@@ -492,81 +661,124 @@ test("empty-output keys keep a null model and the string null apart", () => {
       emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, stringKey)),
       false
     );
-    assert.equal(fs.existsSync(emptyOutputDir(f.sessionDir, stringKey)), false);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("empty-output sequence allocation skips an existing record without overwriting it", () => {
-  const f = setup();
-
-  try {
-    const dir = emptyOutputDir(f.sessionDir, emptyKey);
-
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "2.json"), "pre-existing");
-
-    const result = recordEmptyOutputFailure(f.options, emptyKey, now);
-
-    assert.equal(result.published, true);
-    assert.equal(
-      fs.readFileSync(path.join(dir, "2.json"), "utf-8"),
-      "pre-existing"
+    assert.deepEqual(
+      f.docs("empty_output", `${emptyOutputBase(stringKey)}/`),
+      []
     );
+  })
+);
+
+test(
+  "empty-output sequence allocation takes the seq after the highest stored row without changing it",
+  withFixture((f) => {
+    const base = emptyOutputBase(emptyKey);
+
+    f.put("empty_output", `${base}/2.json`, "pre-existing");
+
     assert.equal(
-      fs.existsSync(path.join(dir, "3.json")),
-      true,
-      "the new failure takes the seq after the highest existing name"
+      recordEmptyOutputFailure(f.options, emptyKey, now).published,
+      true
     );
-  } finally {
-    f.cleanup();
-  }
-});
+    assert.deepEqual(
+      f
+        .docs("empty_output")
+        .map((row) => [row.key, row.body === "pre-existing"]),
+      [
+        [`${base}/2.json`, true],
+        [`${base}/3.json`, false],
+      ]
+    );
+  })
+);
 
-test("malformed, oversized, unsupported and linked empty-output records fail open", () => {
-  const f = setup();
+test(
+  "a row inserted at the next seq between the read and the claim stays unchanged and the record lands one seq later",
+  withFixture((f) => {
+    const base = emptyOutputBase(emptyKey);
 
-  try {
-    const cases: [string, (target: EmptyOutputKey) => string][] = [
+    recordEmptyOutputFailure(f.options, emptyKey, now);
+
+    const competitor = {
+      schemaVersion: 2,
+      kind: "empty-output-failure",
+      platform: "codex",
+      model: "m",
+      seq: 2,
+      observedAt: now + 7,
+    };
+
+    competeFor(f, "empty_output", `${base}/2.json`, competitor);
+
+    assert.equal(
+      recordEmptyOutputFailure(f.options, emptyKey, now).published,
+      true
+    );
+    assert.deepEqual(
+      f.docs("empty_output").map((row) => [row.key, row.body]),
+      [
+        [`${base}/1.json`, { ...competitor, seq: 1, observedAt: now }],
+        [`${base}/2.json`, competitor],
+        [`${base}/3.json`, { ...competitor, seq: 3, observedAt: now }],
+      ]
+    );
+  })
+);
+
+test(
+  "sequence order is numeric past 9 to 10, for both the next seq and the reset boundary",
+  withFixture((f) => {
+    const base = emptyOutputBase(emptyKey);
+
+    for (let count = 0; count < 9; count += 1) {
+      recordEmptyOutputFailure(f.options, emptyKey, now);
+    }
+
+    assert.equal(reprobeEmptyOutputBreaker(f.options, emptyKey, now).seq, 10);
+    recordEmptyOutputFailure(f.options, emptyKey, now);
+
+    assert.equal(f.docs("empty_output").length, 11);
+    assert.equal(
+      f.docs("empty_output", `${base}/11.json`).length,
+      1,
+      "the record after seq 10 takes seq 11, not a repeat of text-order 10"
+    );
+
+    const snapshot = readEmptyOutputBreaker(f.options, emptyKey);
+
+    assert.deepEqual(
+      snapshot.records.map((record) => record.seq),
+      [10, 11]
+    );
+    assert.equal(emptyOutputBreakerOpen(snapshot), false);
+  })
+);
+
+test(
+  "malformed, oversized, unsupported and wrong-shape empty-output records fail open",
+  withFixture((f) => {
+    const cases: [string, (target: EmptyOutputKey) => unknown][] = [
       ["malformed", () => "{"],
-      ["oversized", () => "x".repeat(4097)],
+      [
+        "oversized",
+        (target) => ({ ...failureRecord(target), padding: "x".repeat(4097) }),
+      ],
       [
         "schemaVersion 1",
-        (target) =>
-          JSON.stringify({
-            schemaVersion: 1,
-            kind: "empty-output-failure",
-            platform: target.platform,
-            model: target.model,
-            seq: 2,
-            observedAt: now,
-          }),
+        (target) => ({ ...failureRecord(target), schemaVersion: 1 }),
       ],
       [
         "schemaVersion 3",
-        (target) =>
-          JSON.stringify({
-            schemaVersion: 3,
-            kind: "empty-output-failure",
-            platform: target.platform,
-            model: target.model,
-            seq: 2,
-            observedAt: now,
-          }),
+        (target) => ({ ...failureRecord(target), schemaVersion: 3 }),
       ],
       [
         "legacy provider field",
-        (target) =>
-          JSON.stringify({
-            schemaVersion: 2,
-            kind: "empty-output-failure",
-            provider: target.platform,
-            model: target.model,
-            seq: 2,
-            observedAt: now,
-          }),
+        (target) => ({
+          ...failureRecord(target),
+          platform: undefined,
+          provider: "codex",
+        }),
       ],
+      ["wrong seq", (target) => ({ ...failureRecord(target), seq: 9 })],
     ];
 
     for (const [index, [label, makeCorrupt]] of cases.entries()) {
@@ -577,8 +789,14 @@ test("malformed, oversized, unsupported and linked empty-output records fail ope
 
       recordEmptyOutputFailure(f.options, target, now);
       recordEmptyOutputFailure(f.options, target, now);
-      fs.writeFileSync(
-        path.join(emptyOutputDir(f.sessionDir, target), "2.json"),
+      assert.equal(
+        emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, target)),
+        true,
+        label
+      );
+      f.put(
+        "empty_output",
+        `${emptyOutputBase(target)}/2.json`,
         makeCorrupt(target)
       );
 
@@ -587,41 +805,12 @@ test("malformed, oversized, unsupported and linked empty-output records fail ope
       assert.equal(emptyOutputBreakerOpen(snapshot), false, label);
       assert.equal(snapshot.warnings.length, 1, label);
     }
+  })
+);
 
-    recordEmptyOutputFailure(f.options, emptyKey, now);
-    recordEmptyOutputFailure(f.options, emptyKey, now);
-
-    const dir = emptyOutputDir(f.sessionDir, emptyKey);
-    const outside = path.join(f.root, "outside");
-
-    fs.mkdirSync(outside);
-    fs.writeFileSync(path.join(outside, "sentinel"), "intact");
-    fs.rmSync(dir, { recursive: true });
-    fs.symlinkSync(
-      outside,
-      dir,
-      process.platform === "win32" ? "junction" : "dir"
-    );
-
-    const snapshot = readEmptyOutputBreaker(f.options, emptyKey);
-
-    assert.equal(emptyOutputBreakerOpen(snapshot), false);
-    assert.equal(snapshot.warnings.length, 1);
-
-    const write = recordEmptyOutputFailure(f.options, emptyKey, now);
-
-    assert.equal(write.published, false);
-    assert.ok(write.warning !== undefined);
-    assert.deepEqual(fs.readdirSync(outside), ["sentinel"]);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("reprobe appends a reset that closes the breaker and throws on a linked store", () => {
-  const f = setup();
-
-  try {
+test(
+  "reprobe appends a reset that closes the breaker",
+  withFixture((f) => {
     recordEmptyOutputFailure(f.options, emptyKey, now);
     recordEmptyOutputFailure(f.options, emptyKey, now);
     assert.equal(
@@ -637,86 +826,27 @@ test("reprobe appends a reset that closes the breaker and throws on a linked sto
       emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, emptyKey)),
       false
     );
+  })
+);
 
-    const dir = emptyOutputDir(f.sessionDir, emptyKey);
-    const outside = path.join(f.root, "outside");
-
-    fs.mkdirSync(outside);
-    fs.rmSync(dir, { recursive: true });
-    fs.symlinkSync(
-      outside,
-      dir,
-      process.platform === "win32" ? "junction" : "dir"
-    );
-
-    assert.throws(
-      () => reprobeEmptyOutputBreaker(f.options, emptyKey, now),
-      /Linked quota path/u
-    );
-    assert.deepEqual(fs.readdirSync(outside), []);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("empty-output records leave mode-keyed quota state unchanged", () => {
-  const f = setup();
-
-  try {
-    const { generation } = defined(f.capture().generations[0]);
+test(
+  "empty-output records leave mode-keyed quota state unchanged",
+  withFixture((f) => {
+    const { generation } = marker(f);
 
     publishQuotaFailure(f.options, key, generation, now);
     recordEmptyOutputFailure(f.options, emptyKey, now);
     recordEmptyOutputFailure(f.options, emptyKey, now);
 
     assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
-  } finally {
-    f.cleanup();
-  }
-});
+  })
+);
 
-// SECTION: Dead-CLI store
+// SECTION: dead-CLI store
 
-const deadFailure: DeadCliEntry = {
-  kind: "round-failure",
-  review: "A",
-  round: 1,
-  cls: "empty-output",
-};
-
-const deadStoreDir = (sessionDir: string, target: DeadCliKey) =>
-  path.join(
-    sessionDir,
-    ".state",
-    "quota",
-    "dead-cli",
-    crypto
-      .createHash("sha256")
-      .update(JSON.stringify(["v2", target.platform, target.slot]))
-      .digest("hex")
-  );
-
-const allPaths = (dir: string): string[] =>
-  fs
-    .readdirSync(dir, { withFileTypes: true })
-    .flatMap((entry) => [
-      entry.name,
-      ...(entry.isDirectory() ? allPaths(path.join(dir, entry.name)) : []),
-    ]);
-
-// One session serves the cases below; each case keeps its own platform so the stores stay apart.
-describe("dead-CLI store", () => {
-  let f: ReturnType<typeof setup>;
-
-  before(() => {
-    f = setup();
-  });
-
-  after(() => {
-    f.cleanup();
-  });
-
-  test("hashes the slot into the directory name and gives each publish its own seq", () => {
+test(
+  "dead-CLI store hashes the slot into the key and gives each publish its own seq",
+  withFixture((f) => {
     const target: DeadCliKey = { platform: "codex", slot: "codex[0]" };
     const first = publishDeadCli(f.options, target, deadFailure, now);
     const second = publishDeadCli(f.options, target, deadFailure, now);
@@ -731,32 +861,51 @@ describe("dead-CLI store", () => {
     assert.equal(second.seq, 2);
 
     assert.deepEqual(
-      fs.readdirSync(deadStoreDir(f.sessionDir, target)).toSorted(),
-      ["1.json", "2.json"]
+      f.docs("dead_cli").map((row) => row.key),
+      [`${deadCliBase(target)}/1.json`, `${deadCliBase(target)}/2.json`]
     );
-
-    assert.ok(
-      allPaths(path.join(f.sessionDir, ".state")).every(
-        (name) => !name.includes("codex[0]")
-      )
-    );
-
+    assert.ok(f.docs("dead_cli").every((row) => !row.key.includes("codex[0]")));
     assert.deepEqual(readDeadCliBreaker(f.options, target).records, [
       first,
       second,
     ]);
-
     assert.deepEqual(
       readDeadCliBreaker(f.options, { platform: "codex", slot: "codex[1]" })
         .records,
       []
     );
-  });
+  })
+);
 
-  test("reads only the records since the latest reset", () => {
+test(
+  "dead-CLI store reads only the records since the latest reset",
+  withFixture((f) => {
     const target: DeadCliKey = { platform: "claude", slot: "claude[0]" };
 
     publishDeadCli(f.options, target, deadFailure, now);
+    publishDeadCli(
+      f.options,
+      target,
+      { kind: "round-reset", reason: "settled" },
+      now
+    );
+    publishDeadCli(f.options, target, deadFailure, now);
+
+    assert.deepEqual(
+      readDeadCliBreaker(f.options, target).records.map((record) => record.seq),
+      [2, 3]
+    );
+  })
+);
+
+test(
+  "dead-CLI sequence order is numeric past 9 to 10",
+  withFixture((f) => {
+    const target: DeadCliKey = { platform: "codex", slot: "codex[0]" };
+
+    for (let count = 0; count < 9; count += 1) {
+      publishDeadCli(f.options, target, deadFailure, now);
+    }
 
     publishDeadCli(
       f.options,
@@ -764,45 +913,37 @@ describe("dead-CLI store", () => {
       { kind: "round-reset", reason: "settled" },
       now
     );
-
     publishDeadCli(f.options, target, deadFailure, now);
 
     assert.deepEqual(
       readDeadCliBreaker(f.options, target).records.map((record) => record.seq),
-      [2, 3]
+      [10, 11]
     );
-  });
+  })
+);
 
-  test("reads corrupt, oversized, unsupported, wrong-seq and incomplete records as closed", () => {
-    const rows: [string, (valid: DeadCliRecord) => string][] = [
+test(
+  "dead-CLI store reads corrupt, oversized, unsupported, wrong-seq and incomplete records as closed",
+  withFixture((f) => {
+    const rows: [string, (valid: DeadCliRecord) => unknown][] = [
       ["malformed", () => "{"],
-      ["oversized", () => "x".repeat(4097)],
-      [
-        "legacy schemaVersion 1",
-        (valid) => JSON.stringify({ ...valid, schemaVersion: 1 }),
-      ],
+      ["oversized", (valid) => ({ ...valid, padding: "x".repeat(4097) })],
+      ["legacy schemaVersion 1", (valid) => ({ ...valid, schemaVersion: 1 })],
       [
         "unsupported schemaVersion 3",
-        (valid) => JSON.stringify({ ...valid, schemaVersion: 3 }),
+        (valid) => ({ ...valid, schemaVersion: 3 }),
       ],
       [
         "legacy provider field",
-        (valid) =>
-          JSON.stringify({
-            ...valid,
-            platform: undefined,
-            provider: valid.platform,
-          }),
+        (valid) => ({
+          ...valid,
+          platform: undefined,
+          provider: valid.platform,
+        }),
       ],
-      ["wrong seq", (valid) => JSON.stringify({ ...valid, seq: 7 })],
-      [
-        "failure without review",
-        (valid) => JSON.stringify({ ...valid, review: undefined }),
-      ],
-      [
-        "failure without round",
-        (valid) => JSON.stringify({ ...valid, round: undefined }),
-      ],
+      ["wrong seq", (valid) => ({ ...valid, seq: 7 })],
+      ["failure without review", (valid) => ({ ...valid, review: undefined })],
+      ["failure without round", (valid) => ({ ...valid, round: undefined })],
     ];
 
     for (const [index, [label, corrupt]] of rows.entries()) {
@@ -811,23 +952,21 @@ describe("dead-CLI store", () => {
       publishDeadCli(f.options, target, deadFailure, now);
 
       const valid = publishDeadCli(f.options, target, deadFailure, now);
-      const file = path.join(deadStoreDir(f.sessionDir, target), "2.json");
 
       assert.equal(readDeadCliBreaker(f.options, target).records.length, 2);
-      fs.writeFileSync(file, corrupt(valid));
+      f.put("dead_cli", `${deadCliBase(target)}/2.json`, corrupt(valid));
       assert.deepEqual(
         readDeadCliBreaker(f.options, target).records,
         [],
         label
       );
     }
-  });
-});
+  })
+);
 
-test("timed-out round failure is stored and reads back", () => {
-  const f = setup();
-
-  try {
+test(
+  "a timed-out round failure is stored and reads back",
+  withFixture((f) => {
     const target: DeadCliKey = { platform: "codex", slot: "codex[0]" };
 
     const stored = publishDeadCli(
@@ -839,15 +978,12 @@ test("timed-out round failure is stored and reads back", () => {
 
     assert.deepEqual(readDeadCliBreaker(f.options, target).records, [stored]);
     assert.ok(stored.kind === "round-failure" && stored.cls === "timeout");
-  } finally {
-    f.cleanup();
-  }
-});
+  })
+);
 
-test("dead-CLI store reprobe resets only the slots of the named platform", () => {
-  const f = setup();
-
-  try {
+test(
+  "dead-CLI reprobe resets only the slots of the named platform",
+  withFixture((f) => {
     const targets: DeadCliKey[] = [
       { platform: "codex", slot: "codex[0]" },
       { platform: "codex", slot: "codex[1]" },
@@ -879,30 +1015,21 @@ test("dead-CLI store reprobe resets only the slots of the named platform", () =>
 
     assert.ok(reset?.kind === "round-reset" && reset.reason === "reprobe");
     assert.equal("round" in reset, false);
-  } finally {
-    f.cleanup();
-  }
-});
+  })
+);
 
-test("dead-CLI store reprobe is a no-op without a store, skips a corrupt sibling and throws on a quota file", () => {
-  const f = setup();
-
-  try {
+test(
+  "dead-CLI reprobe writes nothing without a store and skips a wrong-shape sibling",
+  withFixture((f) => {
     reprobeDeadCliBreaker(f.options, "codex", now);
-    assert.equal(
-      fs.existsSync(path.join(f.sessionDir, ".state", "quota", "dead-cli")),
-      false
-    );
+    assert.deepEqual(f.docs("dead_cli"), []);
 
     const live: DeadCliKey = { platform: "codex", slot: "codex[0]" };
     const corrupt: DeadCliKey = { platform: "codex", slot: "codex[1]" };
 
     publishDeadCli(f.options, live, deadFailure, now);
     publishDeadCli(f.options, corrupt, deadFailure, now);
-    fs.writeFileSync(
-      path.join(deadStoreDir(f.sessionDir, corrupt), "1.json"),
-      "{"
-    );
+    f.put("dead_cli", `${deadCliBase(corrupt)}/1.json`, { not: "a record" });
 
     reprobeDeadCliBreaker(f.options, "codex", now + 1);
 
@@ -911,514 +1038,78 @@ test("dead-CLI store reprobe is a no-op without a store, skips a corrupt sibling
       ["round-reset"]
     );
     assert.deepEqual(readDeadCliBreaker(f.options, corrupt).records, []);
+    assert.equal(f.docs("dead_cli", `${deadCliBase(corrupt)}/`).length, 1);
+  })
+);
 
-    fs.rmSync(path.join(f.sessionDir, ".state", "quota"), { recursive: true });
-    fs.writeFileSync(path.join(f.sessionDir, ".state", "quota"), "blocks");
-    assert.throws(() => {
-      reprobeDeadCliBreaker(f.options, "codex", now);
-    });
-  } finally {
-    f.cleanup();
-  }
-});
+// SECTION: database refusals
 
-test("v2 quota, empty-output and dead-CLI stores isolate from sibling legacy v1 provider directories", ({
-  mock,
-}) => {
-  const f = setup();
+test(
+  "fail-open reads and publishes survive a busy database while the reprobe surfaces it",
+  withFixture((f) => {
+    const { generation } = marker(f);
+    const deadTarget: DeadCliKey = { platform: "codex", slot: "codex[0]" };
 
-  try {
-    const v1QuotaDir = path.join(
-      f.sessionDir,
-      ".state",
-      "quota",
-      hash([key.platform, key.model, key.mode])
-    );
+    recordEmptyOutputFailure(f.options, emptyKey, now);
+    refuseConnections(f);
 
-    const v1EmptyDir = path.join(
-      f.sessionDir,
-      ".state",
-      "quota",
-      `empty-output-${hash([emptyKey.platform, emptyKey.model])}`
-    );
+    const state = readQuotaState(f.options, [key], now);
 
-    const deadKey: DeadCliKey = { platform: "codex", slot: "codex[0]" };
-
-    const v1DeadDir = path.join(
-      f.sessionDir,
-      ".state",
-      "quota",
-      "dead-cli",
-      hash([deadKey.platform, deadKey.slot])
-    );
-
-    assert.notEqual(v1QuotaDir, f.quotaDir());
-    assert.notEqual(v1EmptyDir, emptyOutputDir(f.sessionDir, emptyKey));
-    assert.notEqual(v1DeadDir, deadStoreDir(f.sessionDir, deadKey));
-
-    // Seed legacy v1 provider-keyed stores with active failure records.
-    const legacyGen = "00000000-0000-4000-8000-000000000009";
-    const legacyBucket = Math.floor(now / H);
-
-    const v1GenJson = JSON.stringify({
-      schemaVersion: 1,
-      key: { provider: key.platform, model: key.model, mode: key.mode },
-      generation: legacyGen,
-    });
-
-    const v1ObsJson = JSON.stringify({
-      schemaVersion: 1,
-      key: { provider: key.platform, model: key.model, mode: key.mode },
-      generation: legacyGen,
-      bucket: legacyBucket,
-      observedAt: now,
-    });
-
-    fs.mkdirSync(v1QuotaDir, { recursive: true });
-    fs.writeFileSync(path.join(v1QuotaDir, "generation.json"), v1GenJson);
-    fs.writeFileSync(
-      path.join(v1QuotaDir, `${legacyGen}.${legacyBucket}.json`),
-      v1ObsJson
-    );
-
-    const v1Empty1 = JSON.stringify({
-      schemaVersion: 1,
-      kind: "empty-output-failure",
-      provider: emptyKey.platform,
-      model: emptyKey.model,
-      seq: 1,
-      observedAt: now,
-    });
-
-    const v1Empty2 = JSON.stringify({
-      schemaVersion: 1,
-      kind: "empty-output-failure",
-      provider: emptyKey.platform,
-      model: emptyKey.model,
-      seq: 2,
-      observedAt: now,
-    });
-
-    fs.mkdirSync(v1EmptyDir, { recursive: true });
-    fs.writeFileSync(path.join(v1EmptyDir, "1.json"), v1Empty1);
-    fs.writeFileSync(path.join(v1EmptyDir, "2.json"), v1Empty2);
-
-    const v1Dead1 = JSON.stringify({
-      schemaVersion: 1,
-      kind: "round-failure",
-      provider: deadKey.platform,
-      slot: deadKey.slot,
-      review: "A",
-      round: 1,
-      cls: "empty-output",
-      seq: 1,
-      observedAt: now,
-    });
-
-    const v1Dead2 = JSON.stringify({
-      schemaVersion: 1,
-      kind: "round-failure",
-      provider: deadKey.platform,
-      slot: deadKey.slot,
-      review: "A",
-      round: 2,
-      cls: "empty-output",
-      seq: 2,
-      observedAt: now,
-    });
-
-    fs.mkdirSync(v1DeadDir, { recursive: true });
-    fs.writeFileSync(path.join(v1DeadDir, "1.json"), v1Dead1);
-    fs.writeFileSync(path.join(v1DeadDir, "2.json"), v1Dead2);
-
-    // Quota v2 ignores legacy v1, writes v2 cleanly, and reprobes without touching v1.
-    const initialQuota = f.capture();
-    assert.deepEqual(initialQuota.warnings, []);
-    assert.equal(defined(initialQuota.snapshot.decisions[0]).skipped, false);
-    const v2Gen = defined(initialQuota.generations[0]);
-    assert.equal(v2Gen.schemaVersion, 2);
-    assert.deepEqual(v2Gen.key, key);
+    assert.deepEqual(state.generations, []);
+    assert.equal(state.warnings.length, 1);
     assert.equal(
-      publishQuotaFailure(f.options, key, v2Gen.generation, now).published,
-      true
+      publishQuotaFailure(f.options, key, generation, now).published,
+      false
     );
+    assert.equal(
+      recordEmptyOutputFailure(f.options, emptyKey, now).published,
+      false
+    );
+    assert.equal(
+      resetEmptyOutputBreaker(f.options, emptyKey, now).published,
+      false
+    );
+    assert.deepEqual(readEmptyOutputBreaker(f.options, emptyKey).records, []);
+    assert.equal(
+      readEmptyOutputBreaker(f.options, emptyKey).warnings.length,
+      1
+    );
+    assert.deepEqual(readDeadCliBreaker(f.options, deadTarget).records, []);
+
+    for (const refused of [
+      () => reprobeQuota(f.options, key),
+      () => reprobeEmptyOutputBreaker(f.options, emptyKey, now),
+      () => publishDeadCli(f.options, deadTarget, deadFailure, now),
+      () => {
+        reprobeDeadCliBreaker(f.options, "codex", now);
+      },
+    ]) {
+      assert.throws(refused, { reason: "lock-held", exit: 3 });
+    }
+  })
+);
+
+test(
+  "a database that refuses writes stays readable, fails open on publish and throws lock-held on reprobe",
+  withFixture((f) => {
+    const { generation } = marker(f);
+
+    publishQuotaFailure(f.options, key, generation, now);
+    refuseWrites(f);
+
     assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
-    // The injected replace keeps the oracle independent of real rename timing under Windows file sharing.
-
-    const replace = mock.method(
-      nodeLinkFs,
-      "writeAtomic",
-      (file: string, text: string) => {
-        fs.writeFileSync(file, text);
-      }
-    );
-
-    const reprobed = reprobeQuota(f.options, key);
-    assert.equal(replace.mock.callCount(), 1);
-    replace.mock.restore();
-    assert.equal(reprobed.schemaVersion, 2);
-    assert.notEqual(reprobed.generation, v2Gen.generation);
-    assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, false);
-
-    // Empty-output v2 ignores legacy v1, opens on v2 failures, and reprobes cleanly.
-    assert.deepEqual(readEmptyOutputBreaker(f.options, emptyKey), {
-      records: [],
-      warnings: [],
-    });
     assert.equal(
-      recordEmptyOutputFailure(f.options, emptyKey, now).published,
-      true
+      publishQuotaFailure(f.options, key, generation, now + H).published,
+      false
     );
     assert.equal(
       recordEmptyOutputFailure(f.options, emptyKey, now).published,
-      true
-    );
-    assert.equal(
-      emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, emptyKey)),
-      true
-    );
-    const emptyReset = reprobeEmptyOutputBreaker(f.options, emptyKey, now + 1);
-    assert.equal(emptyReset.schemaVersion, 2);
-    assert.equal(emptyReset.platform, emptyKey.platform);
-    assert.equal(
-      emptyOutputBreakerOpen(readEmptyOutputBreaker(f.options, emptyKey)),
       false
     );
-
-    // Dead-CLI v2 ignores legacy v1, writes v2, and reprobes v2 without failing on sibling v1.
-    assert.deepEqual(readDeadCliBreaker(f.options, deadKey).records, []);
-    const storedDead = publishDeadCli(f.options, deadKey, deadFailure, now);
-    assert.equal(storedDead.schemaVersion, 2);
-    assert.equal(storedDead.platform, deadKey.platform);
-    reprobeDeadCliBreaker(f.options, deadKey.platform, now + 1);
-    assert.deepEqual(
-      readDeadCliBreaker(f.options, deadKey).records.map((r) => [
-        r.schemaVersion,
-        r.kind,
-        r.platform,
-      ]),
-      [[2, "round-reset", deadKey.platform]]
-    );
-
-    // Legacy v1 files remain completely untouched.
-    assert.equal(
-      fs.readFileSync(path.join(v1QuotaDir, "generation.json"), "utf-8"),
-      v1GenJson
-    );
-    assert.equal(
-      fs.readFileSync(
-        path.join(v1QuotaDir, `${legacyGen}.${legacyBucket}.json`),
-        "utf-8"
-      ),
-      v1ObsJson
-    );
-    assert.deepEqual(fs.readdirSync(v1EmptyDir).toSorted(), [
-      "1.json",
-      "2.json",
-    ]);
-    assert.equal(
-      fs.readFileSync(path.join(v1EmptyDir, "1.json"), "utf-8"),
-      v1Empty1
-    );
-    assert.deepEqual(fs.readdirSync(v1DeadDir).toSorted(), [
-      "1.json",
-      "2.json",
-    ]);
-    assert.equal(
-      fs.readFileSync(path.join(v1DeadDir, "1.json"), "utf-8"),
-      v1Dead1
-    );
-  } finally {
-    f.cleanup();
-  }
-});
-
-// SECTION: reprobe under Windows transient contention
-
-const asOs = (osId: NodeJS.Platform) => {
-  const original = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: osId });
-
-  return () => {
-    if (original) {
-      Object.defineProperty(process, "platform", original);
-    }
-  };
-};
-
-const withCode = (code: string) =>
-  Object.assign(new Error(`${code}: injected`), { code });
-
-const storedGeneration = (f: ReturnType<typeof setup>) =>
-  defined(f.capture().generations[0]).generation;
-
-const TRANSIENT_CODES = ["EPERM", "EACCES", "EBUSY"];
-let codeUnderTest = "EPERM";
-
-test("a racing reset that completed satisfies a refused reprobe", ({
-  mock,
-}) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    for (const code of TRANSIENT_CODES) {
-      const old = storedGeneration(f);
-      const racing = crypto.randomUUID();
-
-      const replace = mock.method(nodeLinkFs, "writeAtomic", (file: string) => {
-        fs.writeFileSync(
-          file,
-          JSON.stringify({ schemaVersion: 2, key, generation: racing })
-        );
-        throw withCode(code);
-      });
-
-      const result = reprobeQuota(f.options, key);
-      assert.equal(result.generation, racing, code);
-      assert.notEqual(result.generation, old, code);
-      assert.equal(storedGeneration(f), racing, code);
-      replace.mock.restore();
-    }
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("a refused fallback read retries the replace once", ({ mock }) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    const marker = path.join(f.quotaDir(), "generation.json");
-    const { openSync } = fs;
-    let replaces = 0;
-
-    mock.method(nodeLinkFs, "writeAtomic", (file: string, text: string) => {
-      replaces += 1;
-
-      if (replaces === 1) {
-        throw withCode(codeUnderTest);
-      }
-
-      fs.writeFileSync(file, text);
+    assert.throws(() => reprobeQuota(f.options, key), {
+      reason: "lock-held",
+      exit: 3,
     });
-
-    mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
-      if (replaces === 1 && args[0] === marker) {
-        throw withCode(codeUnderTest);
-      }
-
-      return openSync(...args);
-    });
-
-    for (const code of TRANSIENT_CODES) {
-      codeUnderTest = code;
-      replaces = 0;
-      const old = storedGeneration(f);
-      const result = reprobeQuota(f.options, key);
-      assert.equal(replaces, 2, code);
-      assert.notEqual(result.generation, old, code);
-      assert.equal(storedGeneration(f), result.generation, code);
-    }
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("a marker that refuses every replace is deleted and republished", ({
-  mock,
-}) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    for (const code of TRANSIENT_CODES) {
-      const old = storedGeneration(f);
-      publishQuotaFailure(f.options, key, old, now);
-
-      const replace = mock.method(nodeLinkFs, "writeAtomic", () => {
-        throw withCode(code);
-      });
-
-      const result = reprobeQuota(f.options, key);
-      assert.equal(replace.mock.callCount(), 2, code);
-      assert.equal(result.warning, undefined, code);
-      assert.notEqual(result.generation, old, code);
-      assert.equal(storedGeneration(f), result.generation, code);
-      assert.equal(
-        defined(f.capture([key], now).snapshot.decisions[0]).skipped,
-        false,
-        code
-      );
-      replace.mock.restore();
-    }
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("a marker a reader recreates after the delete wins over the republish", ({
-  mock,
-}) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    const old = storedGeneration(f);
-    const racing = crypto.randomUUID();
-    const { unlinkSync } = fs;
-
-    mock.method(nodeLinkFs, "writeAtomic", () => {
-      throw withCode("EPERM");
-    });
-    mock.method(fs, "unlinkSync", (file: fs.PathLike) => {
-      unlinkSync(file);
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ schemaVersion: 2, key, generation: racing })
-      );
-    });
-
-    const result = reprobeQuota(f.options, key);
-    assert.equal(result.generation, racing);
-    assert.notEqual(result.generation, old);
-    assert.equal(result.warning, undefined);
-    assert.equal(storedGeneration(f), racing);
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("a deleted marker whose republish is refused reports no generation and never revives", ({
-  mock,
-}) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    const old = storedGeneration(f);
-    publishQuotaFailure(f.options, key, old, now);
-
-    mock.method(nodeLinkFs, "writeAtomic", () => {
-      throw withCode("EPERM");
-    });
-
-    const link = mock.method(nodeLinkFs, "link", () => {
-      throw withCode("EPERM");
-    });
-
-    const result = reprobeQuota(f.options, key);
-    assert.equal(result.generation, null);
-    assert.match(String(result.warning), /\S/u);
-    assert.equal(
-      fs.existsSync(path.join(f.quotaDir(), "generation.json")),
-      false
-    );
-    link.mock.restore();
-    assert.notEqual(storedGeneration(f), old);
-    assert.equal(
-      defined(f.capture([key], now).snapshot.decisions[0]).skipped,
-      false
-    );
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("exhausted replaces and a refused delete keep the prior generation with a warning", ({
-  mock,
-}) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    const old = storedGeneration(f);
-    publishQuotaFailure(f.options, key, old, now);
-
-    for (const code of TRANSIENT_CODES) {
-      const replace = mock.method(nodeLinkFs, "writeAtomic", () => {
-        throw withCode(code);
-      });
-
-      const remove = mock.method(fs, "unlinkSync", () => {
-        throw withCode(code);
-      });
-
-      const result = reprobeQuota(f.options, key);
-      assert.equal(replace.mock.callCount(), 2, code);
-      assert.equal(result.generation, old, code);
-      assert.match(String(result.warning), /\S/u, code);
-      assert.equal(storedGeneration(f), old, code);
-      assert.equal(defined(f.capture().snapshot.decisions[0]).skipped, true);
-      replace.mock.restore();
-      remove.mock.restore();
-    }
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("a refused reprobe with no prior generation warns without inventing one", ({
-  mock,
-}) => {
-  const f = setup();
-  const restoreOs = asOs("win32");
-
-  try {
-    mock.method(nodeLinkFs, "writeAtomic", () => {
-      throw withCode("EPERM");
-    });
-    mock.method(nodeLinkFs, "link", () => {
-      throw withCode("EPERM");
-    });
-
-    const result = reprobeQuota(f.options, key);
-    assert.match(String(result.warning), /\S/u);
-    assert.equal(result.generation, null);
-    assert.equal(
-      fs.existsSync(path.join(f.quotaDir(), "generation.json")),
-      false
-    );
-  } finally {
-    restoreOs();
-    f.cleanup();
-  }
-});
-
-test("a non-transient replace error and a transient code off Windows still throw", ({
-  mock,
-}) => {
-  const f = setup();
-
-  try {
-    storedGeneration(f);
-
-    for (const [osId, code] of [
-      ["win32", "EIO"],
-      ["linux", "EPERM"],
-    ] as const) {
-      const restoreOs = asOs(osId);
-
-      const replace = mock.method(nodeLinkFs, "writeAtomic", () => {
-        throw withCode(code);
-      });
-
-      try {
-        assert.throws(() => reprobeQuota(f.options, key), { code });
-        assert.equal(replace.mock.callCount(), 1);
-      } finally {
-        replace.mock.restore();
-        restoreOs();
-      }
-    }
-  } finally {
-    f.cleanup();
-  }
-});
+    assert.deepEqual(marker(f).generation, generation);
+  })
+);

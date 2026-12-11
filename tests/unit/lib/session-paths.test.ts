@@ -19,7 +19,7 @@ test("statePath and stateRel name the same entry", () => {
   const session = path.join("root", "session");
 
   assert.equal(
-    statePath(session, "build-cache.json"),
-    path.join(session, ...stateRel("build-cache.json").split("/"))
+    statePath(session, "retro.json"),
+    path.join(session, ...stateRel("retro.json").split("/"))
   );
 });

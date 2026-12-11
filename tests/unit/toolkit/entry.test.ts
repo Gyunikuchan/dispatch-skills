@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
@@ -9,7 +8,6 @@ import {
   isEntry,
   main as entryMain,
 } from "../../../skills/dispatch/scripts/dispatch.ts";
-import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import {
   publishDeadCli,
   readDeadCliBreaker,
@@ -59,6 +57,7 @@ import {
 } from "../../helpers/guards.ts";
 import {
   copyDispatchRulesSources,
+  listCaptures,
   patchManifest,
   sessionFixture,
 } from "./helpers/session.ts";
@@ -202,7 +201,7 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
 
     assert.equal(readManifest(defined(explicit.path)).sessionId, "chosen");
 
-    // Quota preconditions and filesystem faults
+    // Quota preconditions and store faults
     const quotaArgs = [
       "session",
       "quota-reprobe",
@@ -214,21 +213,21 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
       "cli",
     ];
 
-    // Init already wrote the host brief under `.state`; replace the directory with a file.
-    fs.rmSync(path.join(defined(explicit.path), ".state"), {
-      recursive: true,
+    // A docs write that aborts leaves the manifest read intact, so the reprobe reaches the store and surfaces its fault.
+    writeDb(defined(explicit.path), (tx) => {
+      tx.exec(
+        "CREATE TRIGGER fault_docs BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT, 'docs store faulted'); END"
+      );
     });
-    fs.writeFileSync(
-      path.join(defined(explicit.path), ".state"),
-      "blocks quota directory creation"
-    );
     f.lines.length = 0;
     assert.equal(await entryMain(quotaArgs, deps), 2);
     const fault = f.output();
-    assert.equal(fault.reason, "fault");
+    assert.equal(fault.reason, "state-unreadable");
     assert.equal(fault.path, null);
-    assert.match(fault.summary, /ENOTDIR/u);
-    fs.unlinkSync(path.join(defined(explicit.path), ".state"));
+    assert.match(fault.summary, /docs store faulted/u);
+    writeDb(defined(explicit.path), (tx) => {
+      tx.exec("DROP TRIGGER fault_docs");
+    });
 
     patchManifest(defined(explicit.path), {
       repositoryRoot: "another-repository",
@@ -351,108 +350,6 @@ test("quota-reprobe closes only the empty-output breaker of its platform and mod
       true
     );
   } finally {
-    f.cleanup();
-  }
-});
-
-test("quota-reprobe refuses a linked empty-output breaker store as usage without writing outside it", async () => {
-  const f = sessionFixture();
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
-
-  const store = {
-    sessionDir: f.session,
-    repositoryRoot: f.root,
-    bucketWidth: H,
-  };
-
-  const target = { platform: "codex", model: "m" };
-
-  try {
-    recordEmptyOutputFailure(store, target, 1);
-
-    const dir = path.join(
-      f.session,
-      ".state",
-      "quota",
-      `empty-output-${crypto
-        .createHash("sha256")
-        .update(JSON.stringify(["v2", target.platform, target.model]))
-        .digest("hex")}`
-    );
-
-    const outside = path.join(f.root, "outside");
-    fs.mkdirSync(outside);
-    fs.rmSync(dir, { recursive: true });
-    fs.symlinkSync(
-      outside,
-      dir,
-      process.platform === "win32" ? "junction" : "dir"
-    );
-
-    assert.equal(await entryMain(reprobeArgs(f.session, "m"), deps), 1);
-    assert.equal(f.output().reason, "usage");
-    assert.deepEqual(fs.readdirSync(outside), []);
-  } finally {
-    f.cleanup();
-  }
-});
-
-const sharingRefusal = () =>
-  Object.assign(new Error("EPERM: injected"), { code: "EPERM" });
-
-test("quota-reprobe prints the warning when the reprobe persisted no generation", async (t) => {
-  const f = sessionFixture();
-  fs.mkdirSync(path.join(f.root, ".git"));
-  const deps = { ...f.deps, cwd: () => f.root };
-  const original = Object.getOwnPropertyDescriptor(process, "platform");
-
-  try {
-    // The transient-refusal fallback is Windows-only; a refused replace and a refused publish exhaust it with no prior generation.
-    Object.defineProperty(process, "platform", { value: "win32" });
-
-    const { link } = nodeLinkFs;
-
-    t.mock.method(nodeLinkFs, "writeAtomic", () => {
-      throw sharingRefusal();
-    });
-    // Breaker records still publish; only the generation marker is refused.
-    t.mock.method(nodeLinkFs, "link", (temp: string, final: string) => {
-      if (path.basename(final) === "generation.json") {
-        throw sharingRefusal();
-      }
-
-      link(temp, final);
-    });
-
-    const exit = await entryMain(
-      [
-        "session",
-        "quota-reprobe",
-        "--session-dir",
-        f.session,
-        "--platform",
-        "codex",
-        "--mode",
-        "cli",
-      ],
-      deps
-    );
-
-    assert.equal(exit, 0);
-    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
-      v: 1,
-      action: "quota-reprobe",
-      key: { platform: "codex", model: null, mode: "cli" },
-      appliesTo: "future-waves",
-      warning:
-        "Quota reprobe not applied; kept the prior generation after repeated file-sharing refusals.",
-    });
-  } finally {
-    if (original) {
-      Object.defineProperty(process, "platform", original);
-    }
-
     f.cleanup();
   }
 });
@@ -1289,10 +1186,7 @@ test("disabled diagnostics add neither lifecycle collection requests nor capture
       requests.map((r) => [r.collectUsage, r.collectLifecycle]),
       [[undefined, undefined]]
     );
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state", "diagnostics")),
-      false
-    );
+    assert.deepEqual(listCaptures(f.session), []);
   } finally {
     f.cleanup();
   }

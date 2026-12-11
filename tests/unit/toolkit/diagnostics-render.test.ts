@@ -53,8 +53,11 @@ import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
 import {
   captureRuns,
+  dropDocs,
+  listCaptures,
   patchManifest,
   sessionFixture,
+  writeCapture,
   writeJson,
 } from "./helpers/session.ts";
 
@@ -764,9 +767,9 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         text,
         /^\| Platform delegates \| — \| — \| — \| — \| — \| n\/a \| — \| — \| no recorded launches/mu
       );
-      assert.equal(
-        fs.existsSync(path.join(f.session, ".state", "diagnostics")),
-        false,
+      assert.deepEqual(
+        listCaptures(f.session),
+        [],
         "render is not captured as a tool observation"
       );
 
@@ -1441,11 +1444,44 @@ test("reserve responder renders beside the failed target slot on the critical-pa
   }
 });
 
+test("a failed capture-row read leaves the render partial with one unreadable issue", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    f.deps.skillRoot = skill;
+    captureRuns(f.session, []);
+    dropDocs(f.session);
+
+    assert.equal(
+      await main(["diagnostics", "render", "--session", f.session], f.deps),
+      0
+    );
+    assert.match(
+      fs.readFileSync(path.join(f.session, "diagnostics.md"), "utf-8"),
+      /Collection health: partial/u
+    );
+
+    const { collection } = toolkitDiagnostics.sessionFacts(
+      f.session,
+      { records: [], lastSeq: 0 },
+      "complete"
+    );
+
+    assert.equal(collection?.unreadable, 1);
+    assert.equal(collection?.completed, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("Overview lists each zero-invocation phase without folding", () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    writeJson(path.join(f.session, ".state", "diagnostics", "run-1.json"), {
+    writeCapture(f.session, "run-1.json", {
       capture: { state: "completed", start: 1000, end: 5000 },
       phases: [
         {
@@ -1644,7 +1680,7 @@ test("round workload render reads each host session once and flags over-budget t
       };
 
       const writeRun = () => {
-        writeJson(path.join(f.session, ".state", "diagnostics", "run.json"), {
+        writeCapture(f.session, "run.json", {
           capture: { state: "completed", start: 1500, end: 1600 },
           phases: [{ key: "review-run-plan", name: "plan review" }],
           invocations: [
@@ -2564,46 +2600,43 @@ const renderHostSessions = (
           ? undefined
           : reviewRoundSubject(f.session, capture.review);
 
-      writeJson(
-        path.join(f.session, ".state", "diagnostics", `${capture.name}.json`),
-        {
-          ...(capture.host !== undefined && { host: capture.host }),
-          ...(capture.host !== undefined &&
-            capture.hostId !== undefined && {
-              hostId: capture.hostId,
-              hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
-            }),
-          ...(capture.host !== undefined &&
-            capture.hashOf !== undefined && {
-              hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
-            }),
-          capture: {
-            state: capture.end === undefined ? "opened" : "completed",
-            start: capture.start,
-            ...(capture.end !== undefined && { end: capture.end }),
-          },
-          phases:
-            subject === undefined
-              ? []
-              : [{ key: "review-run-plan", name: "plan review" }],
-          invocations:
-            subject === undefined
-              ? []
-              : [
-                  {
-                    phase: "review-run-plan",
-                    subject,
-                    attempt: 1,
-                    platform: "claude",
-                    model: "m",
-                    surface: "cli",
-                    launched: true,
-                    outcome: "ok",
-                  },
-                ],
-          reviews: [],
-        }
-      );
+      writeCapture(f.session, `${capture.name}.json`, {
+        ...(capture.host !== undefined && { host: capture.host }),
+        ...(capture.host !== undefined &&
+          capture.hostId !== undefined && {
+            hostId: capture.hostId,
+            hostThread: hostThreadOf(capture.host, capture.hostId, f.session),
+          }),
+        ...(capture.host !== undefined &&
+          capture.hashOf !== undefined && {
+            hostThread: hostThreadOf(capture.host, capture.hashOf, f.session),
+          }),
+        capture: {
+          state: capture.end === undefined ? "opened" : "completed",
+          start: capture.start,
+          ...(capture.end !== undefined && { end: capture.end }),
+        },
+        phases:
+          subject === undefined
+            ? []
+            : [{ key: "review-run-plan", name: "plan review" }],
+        invocations:
+          subject === undefined
+            ? []
+            : [
+                {
+                  phase: "review-run-plan",
+                  subject,
+                  attempt: 1,
+                  platform: "claude",
+                  model: "m",
+                  surface: "cli",
+                  launched: true,
+                  outcome: "ok",
+                },
+              ],
+        reviews: [],
+      });
     }
 
     const hostFs = usageFs(spec.transcripts);
@@ -3001,9 +3034,8 @@ test("multi-host report holds no raw host id", () => {
     ({ facts, session }) => {
       assert.equal(tokensOf(facts.hostUsages?.[1], "host"), 15);
 
-      const capture = fs.readFileSync(
-        path.join(session, ".state", "diagnostics", "earlier.json"),
-        "utf-8"
+      const capture = JSON.stringify(
+        listCaptures(session).find(({ name }) => name === "earlier.json")?.body
       );
 
       assert.ok(capture.includes(rawEarlier));

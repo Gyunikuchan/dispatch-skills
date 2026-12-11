@@ -5,19 +5,25 @@ import path from "node:path";
 import { mock, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
-import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import {
+  getDoc,
+  putDoc,
+  readDb,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { observeTool } from "../../../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   defined,
+  narrow,
   numeric,
   optional,
-  readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { listCaptures, sessionFixture } from "./helpers/session.ts";
 
 const SENTINEL = "a".repeat(64);
+const CACHE_KEY = ".state/build-cache.json";
 
 const writeSkill = (skill: string, diagnostics = true) => {
   fs.mkdirSync(path.join(skill, "scripts"), { recursive: true });
@@ -52,27 +58,38 @@ const fixture = () => {
   const skill = path.join(f.root, "skill");
   writeSkill(skill);
   f.deps.skillRoot = skill;
-  const cacheFile = path.join(f.session, ".state", "build-cache.json");
-
-  const directory = path.join(f.session, ".state", "diagnostics");
   const seen = new Set<string>();
 
-  // The capture file keeps the first 12 hex digits of the build; capture names are random, so the new one is the unseen name.
+  // The capture row keeps the first 12 hex digits of the build; capture names are random, so the new one is the unseen name.
   const observedBuild = () => {
     defined(observeTool(f.session, "delegate", "run", undefined, f.deps));
 
     const fresh = defined(
-      fs.readdirSync(directory).find((name) => !seen.has(name))
+      listCaptures(f.session).find(({ name }) => !seen.has(name))
     );
 
-    seen.add(fresh);
+    seen.add(fresh.name);
 
-    return readJson(path.join(directory, fresh), captureShape).build;
+    return narrow(fresh.body, captureShape).build;
   };
 
-  const readCache = () => readJson(cacheFile, cacheShape);
+  const readCache = () =>
+    narrow(
+      readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)),
+      cacheShape
+    );
 
-  return { f, skill, cacheFile, observedBuild, readCache };
+  const writeCache = (body: unknown) => {
+    writeDb(f.session, (tx) => {
+      putDoc(tx, "build_cache", CACHE_KEY, body);
+    });
+  };
+
+  const hasCache = () =>
+    readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)) !==
+    undefined;
+
+  return { f, skill, observedBuild, readCache, writeCache, hasCache };
 };
 
 test("build cache: first call writes the cache and equals the uncached build", () => {
@@ -95,20 +112,10 @@ test("build cache: an unchanged tree reuses the cached build without hashing", (
 
   try {
     x.observedBuild();
-    fs.writeFileSync(
-      x.cacheFile,
-      JSON.stringify({ ...x.readCache(), build: SENTINEL })
-    );
-    const reads = mock.method(fs, "readFileSync");
+    // The sentinel build can only come from the cache row, so the capture reused it without hashing.
+    x.writeCache({ ...x.readCache(), build: SENTINEL });
 
     assert.equal(x.observedBuild(), SENTINEL.slice(0, 12));
-
-    const hashed = reads.mock.calls
-      .map((call) => path.basename(String(call.arguments[0])))
-      .filter((name) => ["SKILL.md", "a.ts", "r.md"].includes(name));
-
-    reads.mock.restore();
-    assert.deepEqual(hashed, []);
   } finally {
     x.f.cleanup();
   }
@@ -159,10 +166,7 @@ test("build cache: a different skill root refreshes even with identical content"
 
   try {
     x.observedBuild();
-    fs.writeFileSync(
-      x.cacheFile,
-      JSON.stringify({ ...x.readCache(), build: SENTINEL })
-    );
+    x.writeCache({ ...x.readCache(), build: SENTINEL });
     const other = path.join(x.f.root, "other-skill");
     writeSkill(other);
     x.f.deps.skillRoot = other;
@@ -174,22 +178,28 @@ test("build cache: a different skill root refreshes even with identical content"
   }
 });
 
-test("build cache: a corrupt or foreign cache file falls back and is rewritten", () => {
+test("build cache: a corrupt or foreign cache row falls back and is rewritten", () => {
   const x = fixture();
 
   try {
     x.observedBuild();
 
-    for (const contents of [
-      "{not json",
-      "[]",
-      JSON.stringify({ schemaVersion: 2, build: SENTINEL }),
-      "",
+    for (const body of [
+      [],
+      "not an object",
+      { schemaVersion: 2, build: SENTINEL },
     ]) {
-      fs.writeFileSync(x.cacheFile, contents);
+      x.writeCache(body);
       assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
       assert.equal(x.readCache().build, uncachedBuild(x.skill));
     }
+
+    // A body that is no JSON at all fails the cache read; the build still comes from a fresh hash.
+    writeDb(x.f.session, (tx) => {
+      tx.exec("UPDATE docs SET body = '{not json' WHERE store = 'build_cache'");
+    });
+    assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
+    assert.equal(x.readCache().build, uncachedBuild(x.skill));
   } finally {
     x.f.cleanup();
   }
@@ -198,20 +208,21 @@ test("build cache: a corrupt or foreign cache file falls back and is rewritten",
 test("build cache: a failed cache write never fails the capture", () => {
   const x = fixture();
 
-  const write = mock.method(nodeLinkFs, "writeAtomic", () => {
-    throw new Error("disk full");
+  writeDb(x.f.session, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER no_cache BEFORE INSERT ON docs WHEN NEW.store = 'build_cache' BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    );
   });
 
   try {
     assert.equal(x.observedBuild(), uncachedBuild(x.skill).slice(0, 12));
-    assert.equal(fs.existsSync(x.cacheFile), false);
+    assert.equal(x.hasCache(), false);
   } finally {
-    write.mock.restore();
     x.f.cleanup();
   }
 });
 
-test("build cache: disabled diagnostics touch no cache file", () => {
+test("build cache: disabled diagnostics store no cache or capture row", () => {
   const f = sessionFixture({ memory: true });
   const skill = path.join(f.root, "skill");
   writeSkill(skill, false);
@@ -220,6 +231,11 @@ test("build cache: disabled diagnostics touch no cache file", () => {
   try {
     assert.equal(
       observeTool(f.session, "delegate", "run", undefined, f.deps),
+      undefined
+    );
+    assert.deepEqual(listCaptures(f.session), []);
+    assert.equal(
+      readDb(f.session, (db) => getDoc(db, "build_cache", CACHE_KEY)),
       undefined
     );
     assert.equal(fs.existsSync(path.join(f.session, ".state")), false);

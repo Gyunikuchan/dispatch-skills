@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 
-import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
+import {
+  listDocs,
+  readDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -3501,69 +3504,11 @@ test("step-back: the clause names units and the fix-induced share, and unit name
 
 // SECTION: Dead-CLI breaker
 
-// The quota store needs a canonical session root, read descriptors and hard links; the memory filesystem has none of them, so this adds them for one test. Call the returned restore before the fixture cleanup.
-const memoryQuotaStore = (f: RoundFixture) => {
+// The quota store checks the manifest's repository root against the canonical root.
+const canonicalQuotaRoot = (f: RoundFixture) => {
   patchManifest(f.session, {
     repositoryRoot: canonicalRepositoryRoot(f.root),
   });
-
-  const reads = new Map<number, { bytes: Buffer; position: number }>();
-  let next = -1000;
-  const { openSync, readSync, closeSync } = fs;
-
-  const mocks = [
-    mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
-      if (args[1] !== "r") {
-        return openSync(...args);
-      }
-
-      const descriptor = next;
-      next -= 1;
-      reads.set(descriptor, { bytes: fs.readFileSync(args[0]), position: 0 });
-
-      return descriptor;
-    }),
-    mock.method(
-      fs,
-      "readSync",
-      (descriptor: number, buffer: Buffer, offset: number, length: number) => {
-        const read = reads.get(descriptor);
-
-        if (read === undefined) {
-          return readSync(descriptor, buffer, offset, length, null);
-        }
-
-        const size = read.bytes.copy(
-          buffer,
-          offset,
-          read.position,
-          read.position + length
-        );
-
-        read.position += size;
-
-        return size;
-      }
-    ),
-    mock.method(fs, "closeSync", (descriptor: number) => {
-      if (!reads.delete(descriptor)) {
-        closeSync(descriptor);
-      }
-    }),
-    mock.method(nodeLinkFs, "link", (temp: string, final: string) => {
-      if (fs.existsSync(final)) {
-        throw Object.assign(new Error(`EEXIST: ${final}`), { code: "EEXIST" });
-      }
-
-      fs.writeFileSync(final, fs.readFileSync(temp));
-    }),
-  ];
-
-  return () => {
-    for (const installed of mocks.toReversed()) {
-      installed.mock.restore();
-    }
-  };
 };
 
 // claude returns no output on every alias; every other provider reports one defect per step.
@@ -3572,14 +3517,11 @@ const deadClaude = (
   step: () => number,
   providers = ["claude", "agy", "copilot"]
 ) => {
-  const restore = memoryQuotaStore(f);
-
+  canonicalQuotaRoot(f);
   roomy(f, providers);
   script(f, (platform) =>
     platform === "claude" ? "" : report("§ Work", `Defect ${step()}`, "SHOULD")
   );
-
-  return restore;
 };
 
 // One review round: run it and report which providers launched.
@@ -3624,21 +3566,16 @@ const settleRound = async (f: RoundFixture, step: number) => {
 const count = (platforms: readonly string[], platform: string) =>
   platforms.filter((name) => name === platform).length;
 
-// The round-level breaker keeps one verdict file per voice call under each physical slot's directory.
-const deadCliVerdicts = (f: RoundFixture) => {
-  const root = path.join(f.session, ".state/quota/dead-cli");
+// The round-level breaker keeps one verdict row per voice call under each physical slot's key.
+const deadCliDocs = (f: RoundFixture) =>
+  readDb(f.session, (db) => listDocs(db, "dead_cli", ".state/quota/dead-cli/"));
 
-  return fs.existsSync(root)
-    ? fs
-        .readdirSync(root)
-        .flatMap((slot) => fs.readdirSync(path.join(root, slot))).length
-    : 0;
-};
+const deadCliVerdicts = (f: RoundFixture) => deadCliDocs(f).length;
 
 test("dead-CLI breaker routes round 3 to the reserve", async () => {
   const f = await fixture();
   let step = 0;
-  const restoreStore = deadClaude(f, () => step);
+  deadClaude(f, () => step);
 
   try {
     const claudeLaunches: number[] = [];
@@ -3661,7 +3598,6 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
     // Only the two full-cascade rounds write verdicts; the routed round writes none.
     assert.equal(deadCliVerdicts(f), 2);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -3669,7 +3605,7 @@ test("dead-CLI breaker routes round 3 to the reserve", async () => {
 test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async () => {
   const f = await fixture();
   let step = 0;
-  const restoreStore = deadClaude(f, () => step);
+  deadClaude(f, () => step);
 
   try {
     for (step = 1; step <= 2; step += 1) {
@@ -3681,7 +3617,6 @@ test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async 
 
     assert.equal(count(await deadRound(f, "(claude, agy)"), "claude"), 1);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -3689,7 +3624,7 @@ test("dead-CLI breaker is bypassed in round 3 by pins naming the target", async 
 test("dead-CLI breaker holds in a later review", async () => {
   const f = await fixture();
   let step = 0;
-  const restoreStore = deadClaude(f, () => step);
+  deadClaude(f, () => step);
 
   try {
     for (step = 1; step <= 3; step += 1) {
@@ -3719,7 +3654,6 @@ test("dead-CLI breaker holds in a later review", async () => {
       "copilot",
     ]);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -3727,7 +3661,7 @@ test("dead-CLI breaker holds in a later review", async () => {
 test("dead-CLI breaker ignores a same-round supersede", async () => {
   const f = await fixture();
   let step = 0;
-  const restoreStore = deadClaude(f, () => step, ["claude", "copilot"]);
+  deadClaude(f, () => step, ["claude", "copilot"]);
 
   try {
     // The host runs codex natively, so claude's reserve is a native slot that keeps each round open.
@@ -3813,7 +3747,6 @@ After.
     // Rounds 1 and 2 ran claude in both generations; round 3 is the first to skip it.
     assert.deepEqual(claudeLaunches, [1, 1, 0, 1, 1, 0, 0]);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -3828,7 +3761,7 @@ const timedOutClaude = (
   step: () => number,
   claudeReply: (model: string | null) => RunOutcome
 ) => {
-  const restore = memoryQuotaStore(f);
+  canonicalQuotaRoot(f);
 
   fs.writeFileSync(
     path.join(f.deps.skillRoot, "config.jsonc"),
@@ -3864,8 +3797,6 @@ const timedOutClaude = (
       invocations: [],
     });
   };
-
-  return restore;
 };
 
 const slowCli = (cls: FailureClass): RunOutcome => ({
@@ -3874,39 +3805,29 @@ const slowCli = (cls: FailureClass): RunOutcome => ({
   detail: `claude ${cls}`,
 });
 
-// Verdicts of the breaker store as `<kind>:<round>:<class or reason>`, per slot directory in write order.
-const deadCliRows = (f: RoundFixture) => {
-  const root = path.join(f.session, ".state/quota/dead-cli");
-
-  if (!fs.existsSync(root)) {
-    return [];
-  }
-
-  return fs.readdirSync(root).flatMap((slotDir) =>
-    fs
-      .readdirSync(path.join(root, slotDir))
-      .toSorted((a, b) => Math.trunc(Number(a)) - Math.trunc(Number(b)))
-      .map((file) => {
-        const row = readJson(
-          path.join(root, slotDir, file),
-          withFields({
-            kind: text,
-            round: optional(numeric),
-            cls: optional(text),
-            reason: optional(text),
-          })
-        );
-
-        return `${row.kind}:${row.round}:${row.cls ?? row.reason}`;
-      })
-  );
-};
+// Verdicts of the breaker store as `<kind>:<round>:<class or reason>`, per slot in write order.
+const deadCliRows = (f: RoundFixture) =>
+  deadCliDocs(f)
+    .map(({ body }) =>
+      narrow(
+        body,
+        withFields({
+          seq: numeric,
+          kind: text,
+          round: optional(numeric),
+          cls: optional(text),
+          reason: optional(text),
+        })
+      )
+    )
+    .toSorted((a, b) => a.seq - b.seq)
+    .map((row) => `${row.kind}:${row.round}:${row.cls ?? row.reason}`);
 
 test("timed-out cascade trips the breaker after two rounds", async () => {
   const f = await fixture();
   let step = 0;
 
-  const restoreStore = timedOutClaude(
+  timedOutClaude(
     f,
     () => step,
     () => slowCli("timeout")
@@ -3936,7 +3857,6 @@ test("timed-out cascade trips the breaker after two rounds", async () => {
       "round-failure:2:timeout",
     ]);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -3947,7 +3867,7 @@ test("timed-out deadline exit records a round failure", async () => {
   f.deps.clock = () => now;
 
   // The first claude attempt outlasts the voice deadline, so the cascade ends at the loop top before model `b`.
-  const restoreStore = timedOutClaude(
+  timedOutClaude(
     f,
     () => 1,
     () => {
@@ -3963,7 +3883,6 @@ test("timed-out deadline exit records a round failure", async () => {
     assert.equal(count(providers, "claude"), 1);
     assert.deepEqual(deadCliRows(f), ["round-failure:1:timeout"]);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -3973,7 +3892,7 @@ test("timed-out cascade with another failure class resets the breaker", async ()
   let step = 0;
 
   // Round 1 times out on both models; round 2 times out on `a` and ends on a capacity failure on `b`.
-  const restoreStore = timedOutClaude(
+  timedOutClaude(
     f,
     () => step,
     (model) => slowCli(step === 2 && model === "b" ? "capacity" : "timeout")
@@ -3998,7 +3917,6 @@ test("timed-out cascade with another failure class resets the breaker", async ()
       "round-failure:3:timeout",
     ]);
   } finally {
-    restoreStore();
     f.cleanup();
   }
 });
@@ -4158,15 +4076,13 @@ const deadCoverage = async (
 
   script(f, (platform) => replies.get(platform) ?? CLEAN);
 
-  // Installed last: a setup failure above must not leave the mocks behind.
-  const restoreStore = memoryQuotaStore(f);
+  canonicalQuotaRoot(f);
   const review = "code-integration";
   let round = 0;
 
   return {
     f,
     replies,
-    restoreStore,
     // One review round on a new head; reports which providers launched.
     run: async () => {
       round += 1;
@@ -4255,7 +4171,6 @@ test("coverage: a continuation whose only open slot is dead runs the narrowed li
       third.result.output.summary
     );
   } finally {
-    d.restoreStore();
     d.f.cleanup();
   }
 });
@@ -4274,7 +4189,6 @@ test("coverage: a dead slot first in the previous roster is not the narrowed tar
     assert.deepEqual(third.platforms, ["claude"]);
     assert.match(d.round(3).scope, /^Re-review round 3 \(narrowed\)/u);
   } finally {
-    d.restoreStore();
     d.f.cleanup();
   }
 });
@@ -4300,7 +4214,6 @@ test("coverage: a decisive finding keeps the full roster while the dead slot is 
       third.result.output.summary
     );
   } finally {
-    d.restoreStore();
     d.f.cleanup();
   }
 });
@@ -4339,7 +4252,6 @@ test("coverage: past the cap a dead slot admits no free or granted coverage roun
     assert.equal(granted.result.output.reason, "round-cap");
     assert.deepEqual(granted.platforms, []);
   } finally {
-    d.restoreStore();
     d.f.cleanup();
   }
 });
@@ -4361,7 +4273,6 @@ test("coverage: when every open slot is dead and the decision is user, past the 
     assert.match(stopped.result.output.summary, /accept/u);
     assert.deepEqual(stopped.platforms, []);
   } finally {
-    d.restoreStore();
     d.f.cleanup();
   }
 });

@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
+import {
+  closeSessionDb,
+  createSessionDb,
+  openSessionDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   canonicalRepositoryRoot,
   readManifest,
@@ -34,7 +40,16 @@ const LEGACY_FILES = [
   ["manifest.json", "ledger.jsonl"],
 ] as const;
 
-/** A repository whose session root holds legacy folders: one per file combination, each with the identity `legacy-id`. */
+/** Every table, view and row of `db`, so a refusal proves a database changed nothing. */
+const dumpDb = (db: DatabaseSync) => [
+  db.prepare("PRAGMA user_version").get(),
+  db.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY name").all(),
+  ...["manifest", "ledger", "docs", "leases"].map((table) =>
+    db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()
+  ),
+];
+
+/** A repository whose session root holds legacy folders: one per file combination and one database of an older version, each with the identity `legacy-id`. */
 const legacyRepo = (memory: boolean) => {
   const f = sessionFixture({ memory });
   fs.mkdirSync(path.join(f.root, ".git"), { recursive: true });
@@ -48,6 +63,15 @@ const legacyRepo = (memory: boolean) => {
     return { exit, ...f.output() };
   };
 
+  const legacyManifest = (name: string) => ({
+    schemaVersion: 1,
+    folderName: name,
+    sessionId: "legacy-id",
+    safeSessionId: "legacy-id",
+    repositoryRoot: canonicalRepositoryRoot(f.root),
+    objective: "Retired objective",
+  });
+
   const legacy = (name: string, files: readonly string[]) => {
     const dir = path.join(sessions, name);
     fs.mkdirSync(dir, { recursive: true });
@@ -55,24 +79,32 @@ const legacyRepo = (memory: boolean) => {
     for (const file of files) {
       fs.writeFileSync(
         path.join(dir, file),
-        file === "manifest.json"
-          ? JSON.stringify({
-              schemaVersion: 1,
-              folderName: name,
-              sessionId: "legacy-id",
-              safeSessionId: "legacy-id",
-              repositoryRoot: canonicalRepositoryRoot(f.root),
-              objective: "Retired objective",
-            })
-          : ""
+        file === "manifest.json" ? JSON.stringify(legacyManifest(name)) : ""
       );
     }
 
     return dir;
   };
 
-  /** The files and bytes of each legacy folder, so a refusal proves it changed nothing. */
-  const snapshot = () =>
+  const outdated = new Map<string, DatabaseSync>();
+
+  // The in-memory factory keeps a handle usable after `closeSessionDb`, so the dump can compare it before and after a refusal.
+  const legacyDatabase = (name: string) => {
+    const dir = path.join(sessions, name);
+    fs.mkdirSync(dir, { recursive: true });
+    createSessionDb(dir, { manifest: legacyManifest(name) });
+
+    const db = openSessionDb(dir);
+
+    db.exec("PRAGMA user_version = 1");
+    closeSessionDb(db);
+    outdated.set(name, db);
+
+    return dir;
+  };
+
+  /** The files and bytes of each legacy folder and the rows of each outdated database, so a refusal proves it changed nothing. */
+  const snapshot = () => [
     fs
       .readdirSync(sessions)
       .filter((name) => name.endsWith("-legacy"))
@@ -86,12 +118,14 @@ const legacyRepo = (memory: boolean) => {
             file,
             fs.readFileSync(path.join(sessions, name, file), "utf-8"),
           ]),
-      ]);
+      ]),
+    [...outdated].map(([name, db]) => [name, dumpDb(db)]),
+  ];
 
-  return { f, deps, sessions, invoke, legacy, snapshot };
+  return { f, deps, sessions, invoke, legacy, legacyDatabase, snapshot };
 };
 
-test("status, ledger append and session reactivate refuse a legacy folder and change no file", async () => {
+test("status, ledger append and session reactivate refuse a legacy folder or an older database and change nothing", async () => {
   const r = legacyRepo(true);
 
   try {
@@ -105,9 +139,12 @@ test("status, ledger append and session reactivate refuse a legacy folder and ch
       })
     );
 
-    const dirs = LEGACY_FILES.map((files, index) =>
-      r.legacy(`2026092${index}T1754Z-legacy`, files)
-    );
+    const dirs = [
+      ...LEGACY_FILES.map((files, index) =>
+        r.legacy(`2026092${index}T1754Z-legacy`, files)
+      ),
+      r.legacyDatabase("20260923T1754Z-legacy"),
+    ];
 
     const before = r.snapshot();
 
@@ -134,53 +171,65 @@ test("status, ledger append and session reactivate refuse a legacy folder and ch
   }
 });
 
-test("session init refuses a same-identity legacy folder and skips legacy folders of other identities", async () => {
-  const r = legacyRepo(false);
+for (const [kind, make] of [
+  [
+    "folder",
+    (r: ReturnType<typeof legacyRepo>, name: string) =>
+      r.legacy(name, ["manifest.json"]),
+  ],
+  [
+    "database",
+    (r: ReturnType<typeof legacyRepo>, name: string) => r.legacyDatabase(name),
+  ],
+] as const) {
+  test(`session init refuses a same-identity legacy ${kind} and skips legacy folders of other identities`, async () => {
+    const r = legacyRepo(false);
 
-  try {
-    r.legacy("20260929T1754Z-legacy", ["manifest.json"]);
-    const before = r.snapshot();
+    try {
+      make(r, "20260929T1754Z-legacy");
+      const before = r.snapshot();
 
-    const refused = await r.invoke([
-      "session",
-      "init",
-      "--objective",
-      "Fresh work",
-      "--host",
-      "claude",
-      "--session-id",
-      "legacy-id",
-    ]);
+      const refused = await r.invoke([
+        "session",
+        "init",
+        "--objective",
+        "Fresh work",
+        "--host",
+        "claude",
+        "--session-id",
+        "legacy-id",
+      ]);
 
-    assert.deepEqual(
-      [refused.exit, refused.ok, refused.reason],
-      [4, false, "legacy-session"]
-    );
-    assert.deepEqual(r.snapshot(), before);
+      assert.deepEqual(
+        [refused.exit, refused.ok, refused.reason],
+        [4, false, "legacy-session"]
+      );
+      assert.deepEqual(r.snapshot(), before);
 
-    const created = await r.invoke([
-      "session",
-      "init",
-      "--objective",
-      "Fresh work",
-      "--host",
-      "claude",
-      "--session-id",
-      "other-id",
-    ]);
+      const created = await r.invoke([
+        "session",
+        "init",
+        "--objective",
+        "Fresh work",
+        "--host",
+        "claude",
+        "--session-id",
+        "other-id",
+      ]);
 
-    assert.equal(created.exit, 0, created.summary);
+      assert.equal(created.exit, 0, created.summary);
 
-    const child = readManifest(defined(created.path));
-    assert.equal(child.sessionId, "other-id");
-    assert.equal(scanSession(defined(created.path)).kind, "current");
-    assert.deepEqual(r.snapshot(), before);
-  } finally {
-    r.f.cleanup();
-  }
-});
+      const child = readManifest(defined(created.path));
+      assert.equal(child.sessionId, "other-id");
+      assert.equal(scanSession(defined(created.path)).kind, "current");
+      assert.deepEqual(r.snapshot(), before);
+    } finally {
+      r.f.cleanup();
+    }
+  });
+}
 
-test("session list marks every legacy folder and keeps listing the current one", async () => {
+test("session list marks every legacy folder and older database and keeps listing the current one", async () => {
   const r = legacyRepo(false);
 
   try {
@@ -203,6 +252,9 @@ test("session list marks every legacy folder and keeps listing the current one",
 
       return name;
     });
+
+    r.legacyDatabase("20260923T1754Z-legacy");
+    names.push("20260923T1754Z-legacy");
 
     r.f.lines.length = 0;
     assert.equal(await entryMain(["session", "list"], r.deps), 0);

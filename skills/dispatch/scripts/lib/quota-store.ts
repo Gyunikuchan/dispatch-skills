@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 
 import type {
   DeadCliEntry,
@@ -12,18 +12,10 @@ import type {
   QuotaKey,
   QuotaObservation,
 } from "../toolkit/types.ts";
-import {
-  isSharingRefusal,
-  nodeErrorCode,
-  publishExclusive,
-  samePath,
-} from "./fs-ext.ts";
+import { nodeErrorCode } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
-import { isNonBlank, isRecord, parseJson } from "./json.ts";
-import type { JsonValue } from "./json.ts";
-import { nodeLinkFs } from "./node-fs-ext.ts";
+import { isNonBlank, isRecord } from "./json.ts";
 import {
-  GENERATION_LIMIT,
   isGenerationId,
   isQuotaGeneration,
   isQuotaObservation,
@@ -31,7 +23,16 @@ import {
   RECORD_LIMIT,
   quotaKeyTuple,
 } from "./quota-record.ts";
-import { statePath } from "./session-paths.ts";
+import {
+  getDoc,
+  listDocs,
+  putDoc,
+  putDocOnce,
+  readDb,
+  writeDb,
+} from "./session-db.ts";
+import type { DocStore } from "./session-db.ts";
+import { STATE_DIR } from "./session-paths.ts";
 import { readManifest, sessionOwnershipFault } from "./session.ts";
 
 const QUOTA_SCOPE = "EQUOTA_SCOPE";
@@ -39,7 +40,7 @@ const QUOTA_SCOPE = "EQUOTA_SCOPE";
 const quotaScopeError = (message: string) =>
   Object.assign(new Error(message), { code: QUOTA_SCOPE });
 
-/** The caller named a quota store it may not use: a linked path, a foreign session or an invalid key. */
+/** The caller named a quota store it may not use: a foreign session or an invalid key. */
 export const isQuotaScopeError = (error: unknown): error is Error =>
   error instanceof Error && nodeErrorCode(error) === QUOTA_SCOPE;
 
@@ -47,8 +48,6 @@ interface QuotaStoreOptions {
   sessionDir: string;
   repositoryRoot: string;
   bucketWidth: number;
-  /** Selects the Windows sharing-refusal retry; defaults to the running OS. */
-  os?: NodeJS.Platform;
 }
 
 interface QuotaState {
@@ -59,8 +58,9 @@ interface QuotaState {
 
 const WARNING = "Quota state unavailable; use the normal platform cascade.";
 
-const REPROBE_WARNING =
-  "Quota reprobe not applied; kept the prior generation after repeated file-sharing refusals.";
+/** Docs keys keep the session-relative name each record had as a file. */
+const QUOTA_ROOT = `${STATE_DIR}/quota`;
+const DEAD_CLI_ROOT = `${QUOTA_ROOT}/dead-cli`;
 
 const copyKey = (key: QuotaKey) => ({
   platform: key.platform,
@@ -74,47 +74,15 @@ const validKey = (key: QuotaKey) =>
   (key.model === null || isNonBlank(key.model)) &&
   Buffer.byteLength(quotaKeyTuple(key)) <= 2048;
 
-const missing = (error: unknown) => nodeErrorCode(error) === "ENOENT";
+const freshGeneration = (key: QuotaKey): QuotaGeneration => ({
+  schemaVersion: 2,
+  key: copyKey(key),
+  generation: crypto.randomUUID(),
+});
 
-/** Refuses a path whose existing part holds a link: the deepest existing ancestor must not be a link and must resolve to itself, so one resolution covers every ancestor. */
-const realAncestors = (file: string) => {
-  let existing = path.resolve(file);
-
-  for (;;) {
-    let info: fs.Stats;
-
-    try {
-      info = fs.lstatSync(existing);
-    } catch (error) {
-      if (!missing(error)) {
-        throw error;
-      }
-
-      const parent = path.dirname(existing);
-
-      if (parent === existing) {
-        return;
-      }
-
-      existing = parent;
-      continue;
-    }
-
-    if (
-      info.isSymbolicLink() ||
-      !samePath(fs.realpathSync(existing), existing)
-    ) {
-      throw quotaScopeError("Linked quota path");
-    }
-
-    return;
-  }
-};
-
+/** Resolves the session before any database opens, because a nested open on a real file waits on its own lock. */
 const ownedSession = (options: QuotaStoreOptions) => {
   const session = path.resolve(options.sessionDir);
-
-  realAncestors(session);
 
   if (
     sessionOwnershipFault(
@@ -129,7 +97,8 @@ const ownedSession = (options: QuotaStoreOptions) => {
   return session;
 };
 
-const directory = (options: QuotaStoreOptions, key: QuotaKey) => {
+/** The owned session and the docs-key prefix of one quota key's marker and bucket rows. */
+const quotaScope = (options: QuotaStoreOptions, key: QuotaKey) => {
   if (
     !Number.isSafeInteger(options.bucketWidth) ||
     options.bucketWidth <= 0 ||
@@ -138,78 +107,22 @@ const directory = (options: QuotaStoreOptions, key: QuotaKey) => {
     throw quotaScopeError("Invalid quota key or bucket width");
   }
 
-  const dir = statePath(
-    ownedSession(options),
-    "quota",
-    sha256(quotaKeyTuple(key))
-  );
-
-  realAncestors(dir);
-
-  return dir;
+  return {
+    session: ownedSession(options),
+    base: `${QUOTA_ROOT}/${sha256(quotaKeyTuple(key))}`,
+  };
 };
 
-const readRecord = (file: string, limit: number) => {
-  realAncestors(file);
-  let fd: number;
+/** The key's generation marker; the first reader claims a fresh one and every racer adopts the stored winner. */
+const adoptGeneration = (session: string, base: string, key: QuotaKey) => {
+  const markerKey = `${base}/generation.json`;
 
-  try {
-    if (!fs.lstatSync(file).isFile()) {
-      throw new Error("Quota record is not a file");
-    }
-
-    fd = fs.openSync(file, "r");
-  } catch (error) {
-    if (missing(error)) {
-      return null;
-    }
-
-    throw error;
-  }
-
-  try {
-    const bytes = Buffer.alloc(limit + 1);
-
-    let count: number;
-    let total = 0;
-
-    while (
-      total < bytes.length &&
-      (count = fs.readSync(fd, bytes, total, bytes.length - total, null)) > 0
-    ) {
-      total += count;
-    }
-
-    if (total > limit) {
-      throw new Error("Oversized quota record");
-    }
-
-    return parseJson(bytes.subarray(0, total).toString("utf-8"));
-  } finally {
-    fs.closeSync(fd);
-  }
-};
-
-const marker = (dir: string, key: QuotaKey, create: boolean) => {
-  const file = path.join(dir, "generation.json");
-  let value = readRecord(file, GENERATION_LIMIT);
-
-  if (value === null && create) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-
-    const fresh: QuotaGeneration = {
-      schemaVersion: 2,
-      key: copyKey(key),
-      generation: crypto.randomUUID(),
-    };
-
-    publishExclusive(nodeLinkFs, file, JSON.stringify(fresh));
-    value = readRecord(file, GENERATION_LIMIT);
-  }
-
-  if (value === null) {
-    return null;
-  }
+  const value =
+    readDb(session, (db) => getDoc(db, "quota", markerKey)) ??
+    writeDb(
+      session,
+      (tx) => putDocOnce(tx, "quota", markerKey, freshGeneration(key)).body
+    );
 
   if (!isQuotaGeneration(value, key)) {
     throw new Error("Invalid quota generation");
@@ -236,13 +149,8 @@ export const readQuotaState = (
 
   for (const key of keys) {
     try {
-      const dir = directory(options, key);
-      const generation = marker(dir, key, true);
-
-      if (generation === null) {
-        continue;
-      }
-
+      const { session, base } = quotaScope(options, key);
+      const generation = adoptGeneration(session, base, key);
       const observations: QuotaObservation[] = [];
       const bucket = Math.floor(now / options.bucketWidth);
 
@@ -252,12 +160,15 @@ export const readQuotaState = (
         }
 
         try {
-          const value = readRecord(
-            path.join(dir, `${generation.generation}.${number}.json`),
-            RECORD_LIMIT
+          const value = readDb(session, (db) =>
+            getDoc(
+              db,
+              "quota",
+              `${base}/${generation.generation}.${number}.json`
+            )
           );
 
-          if (value === null) {
+          if (value === undefined) {
             continue;
           }
 
@@ -321,125 +232,38 @@ export const publishQuotaFailure = (
       throw new Error("Invalid quota observation");
     }
 
-    const dir = directory(options, key);
-    const file = path.join(dir, `${generation}.${row.bucket}.json`);
-
-    realAncestors(path.join(dir, "generation.json"));
-    realAncestors(file);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const { session, base } = quotaScope(options, key);
 
     return {
-      published: publishExclusive(nodeLinkFs, file, JSON.stringify(row)),
+      published: writeDb(
+        session,
+        (tx) =>
+          putDocOnce(
+            tx,
+            "quota",
+            `${base}/${generation}.${row.bucket}.json`,
+            row
+          ).inserted
+      ),
     };
   } catch {
     return { published: false, warning: WARNING };
   }
 };
 
-/** Reset one exact key; concurrent replacements retain the last complete generation. */
+/** Reset one exact key with one upsert; the last committed generation wins. */
 export const reprobeQuota = (
   options: QuotaStoreOptions,
   key: QuotaKey
-): Omit<QuotaGeneration, "generation"> & {
-  generation: string | null;
-  warning?: string;
-} => {
-  const dir = directory(options, key);
-  const file = path.join(dir, "generation.json");
+): QuotaGeneration => {
+  const { session, base } = quotaScope(options, key);
+  const generation = freshGeneration(key);
 
-  realAncestors(file);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  let previous: JsonValue | null;
+  writeDb(session, (tx) => {
+    putDoc(tx, "quota", `${base}/generation.json`, generation);
+  });
 
-  try {
-    previous = readRecord(file, GENERATION_LIMIT);
-  } catch {
-    previous = null;
-  }
-
-  const generation: QuotaGeneration = {
-    schemaVersion: 2,
-    key: copyKey(key),
-    generation: crypto.randomUUID(),
-  };
-
-  /* oxlint-disable anti-slop/no-known-value-widening -- previous is parsed JSON of the same generation schema; the unknown shape guard is intentional. */
-  const prior: QuotaGeneration | null = isQuotaGeneration(previous, key)
-    ? previous
-    : null;
-
-  // NOTE: Windows can refuse an overlapping rename; a completed concurrent reset satisfies this reprobe.
-  const concurrent = () => {
-    let current: JsonValue | null;
-
-    try {
-      current = readRecord(file, GENERATION_LIMIT);
-    } catch {
-      return null;
-    }
-
-    return isQuotaGeneration(current, key) &&
-      (prior === null || current.generation !== prior.generation)
-      ? current
-      : null;
-  };
-  /* oxlint-enable anti-slop/no-known-value-widening */
-
-  // NOTE: Windows can refuse to replace a marker for minutes while it still allows a delete; a reader that finds no marker creates a fresh one, so nothing old revives.
-  let deleted = false;
-
-  const deleteAndPublish = () => {
-    try {
-      fs.unlinkSync(file);
-      deleted = true;
-    } catch (error) {
-      if (!missing(error)) {
-        return concurrent();
-      }
-    }
-
-    try {
-      if (publishExclusive(nodeLinkFs, file, JSON.stringify(generation))) {
-        return generation;
-      }
-    } catch {
-      // A refused publish leaves the marker to the next reader; only a persisted generation is returned.
-    }
-
-    return concurrent();
-  };
-
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      nodeLinkFs.writeAtomic(file, JSON.stringify(generation));
-
-      return generation;
-    } catch (error) {
-      if (!isSharingRefusal(error, options.os ?? process.platform)) {
-        throw error;
-      }
-
-      const won = concurrent();
-
-      if (won !== null) {
-        return won;
-      }
-
-      if (attempt >= 1) {
-        const published = deleteAndPublish();
-
-        if (published !== null) {
-          return published;
-        }
-
-        // The prior generation stays on disk unless the delete removed it; a missing marker is recreated fresh on the next read, so nothing old revives.
-        // An unpersisted generation ID is never returned.
-        return prior === null || deleted
-          ? { ...generation, generation: null, warning: REPROBE_WARNING }
-          : { ...prior, warning: REPROBE_WARNING };
-      }
-    }
-  }
+  return generation;
 };
 
 // SECTION: Empty-output breaker
@@ -454,47 +278,47 @@ const emptyOutputKeyValid = (key: EmptyOutputKey) =>
   (key.model === null || isNonBlank(key.model)) &&
   Buffer.byteLength(keyTuple(key.platform, key.model)) <= 2048;
 
-const emptyOutputDirectory = (
-  options: QuotaStoreOptions,
-  key: EmptyOutputKey
-) => {
+const emptyOutputScope = (options: QuotaStoreOptions, key: EmptyOutputKey) => {
   if (!emptyOutputKeyValid(key)) {
     throw new Error("Invalid empty-output key");
   }
 
-  const dir = statePath(
-    ownedSession(options),
-    "quota",
-    `empty-output-${sha256(keyTuple(key.platform, key.model))}`
-  );
-
-  realAncestors(dir);
-
-  return dir;
+  return {
+    session: ownedSession(options),
+    base: `${QUOTA_ROOT}/empty-output-${sha256(keyTuple(key.platform, key.model))}`,
+  };
 };
 
-// Newest first; a store that does not exist yet holds no records.
-const recordSeqs = (dir: string) => {
-  let names: string[];
+interface SequenceRow {
+  seq: number;
+  body: unknown;
+}
 
-  try {
-    names = fs.readdirSync(dir);
-  } catch (error) {
-    if (missing(error)) {
-      return [];
+/** Rows of one sequence store grouped by the key segment between `prefix` and `<seq>.json` (`""` when none), newest first by numeric `seq`: `10.json` sorts before `9.json` as text. */
+const sequenceGroups = (db: DatabaseSync, store: DocStore, prefix: string) => {
+  const groups = new Map<string, SequenceRow[]>();
+
+  for (const { key, body } of listDocs(db, store, prefix)) {
+    const match = /^(?:(?<group>[^/]+)\/)?(?<seq>[1-9]\d*)\.json$/u.exec(
+      key.slice(prefix.length)
+    );
+
+    const seq = Number(match?.groups?.["seq"]);
+
+    if (match !== null && Number.isSafeInteger(seq)) {
+      const group = match.groups?.["group"] ?? "";
+      const rows = groups.get(group) ?? [];
+
+      rows.push({ seq, body });
+      groups.set(group, rows);
     }
-
-    throw error;
   }
 
-  return names
-    .flatMap((name) => {
-      const seq = /^(?<seq>[1-9]\d*)\.json$/u.exec(name)?.groups?.["seq"];
+  for (const rows of groups.values()) {
+    rows.sort((a, b) => b.seq - a.seq);
+  }
 
-      return seq === undefined ? [] : [Number(seq)];
-    })
-    .filter((seq) => Number.isSafeInteger(seq))
-    .toSorted((a, b) => b - a);
+  return groups;
 };
 
 const emptyOutputRecordOf = (
@@ -531,18 +355,20 @@ const emptyOutputRecordOf = (
   };
 };
 
-// Stops at the latest reset (every reset kind ends in "-reset"): older records cannot change the open state.
+// Stops at the latest reset (every reset kind ends in "-reset"): older records cannot change the open state and are never judged.
 const readSinceReset = <T extends { kind: string }>(
-  dir: string,
+  rows: readonly SequenceRow[],
   parse: (value: unknown, seq: number) => T
 ) => {
   const records: T[] = [];
 
-  for (const seq of recordSeqs(dir)) {
-    const record = parse(
-      readRecord(path.join(dir, `${seq}.json`), RECORD_LIMIT),
-      seq
-    );
+  for (const { seq, body } of rows) {
+    // A body over the record bound reads as corrupt, however well-shaped.
+    if (Buffer.byteLength(JSON.stringify(body)) > RECORD_LIMIT) {
+      throw new Error("Oversized quota record");
+    }
+
+    const record = parse(body, seq);
 
     records.push(record);
 
@@ -559,10 +385,16 @@ export const readEmptyOutputBreaker = (
   key: EmptyOutputKey
 ): EmptyOutputSnapshot => {
   try {
+    const { session, base } = emptyOutputScope(options, key);
+
+    const rows = readDb(
+      session,
+      (db) => sequenceGroups(db, "empty_output", `${base}/`).get("") ?? []
+    );
+
     return {
-      records: readSinceReset(
-        emptyOutputDirectory(options, key),
-        (value, seq) => emptyOutputRecordOf(value, key, seq)
+      records: readSinceReset(rows, (value, seq) =>
+        emptyOutputRecordOf(value, key, seq)
       ),
       warnings: [],
     };
@@ -571,21 +403,25 @@ export const readEmptyOutputBreaker = (
   }
 };
 
-// NOTE: EEXIST retries the next seq, so concurrent writers never overwrite or share a seq.
-const publishSeq = <T extends object>(
-  dir: string,
+// NOTE: a `putDocOnce` hit takes the next seq, so concurrent writers never overwrite or share a seq.
+const claimSeq = <T extends object>(
+  session: string,
+  store: DocStore,
+  base: string,
   record: (seq: number) => T
 ): T => {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const newest = readDb(
+    session,
+    (db) => sequenceGroups(db, store, `${base}/`).get("")?.[0]?.seq
+  );
 
-  for (let seq = (recordSeqs(dir)[0] ?? 0) + 1; ; seq += 1) {
+  for (let seq = (newest ?? 0) + 1; ; seq += 1) {
     const row = record(seq);
 
     if (
-      publishExclusive(
-        nodeLinkFs,
-        path.join(dir, `${seq}.json`),
-        JSON.stringify(row)
+      writeDb(
+        session,
+        (tx) => putDocOnce(tx, store, `${base}/${seq}.json`, row).inserted
       )
     ) {
       return row;
@@ -603,7 +439,9 @@ const publishEmptyOutput = (
     throw new Error("Invalid empty-output observation");
   }
 
-  return publishSeq(emptyOutputDirectory(options, key), (seq) => ({
+  const { session, base } = emptyOutputScope(options, key);
+
+  return claimSeq(session, "empty_output", base, (seq) => ({
     schemaVersion: 2,
     kind,
     platform: key.platform,
@@ -678,20 +516,11 @@ const deadCliRecordOf = (value: unknown, seq: number) => {
   return value;
 };
 
-const deadCliRoot = (options: QuotaStoreOptions) =>
-  statePath(ownedSession(options), "quota", "dead-cli");
-
-// The slot id (for example codex[0]) never reaches the filesystem: the directory name is a hash.
-const deadCliDirectory = (options: QuotaStoreOptions, key: DeadCliKey) => {
-  const dir = path.join(
-    deadCliRoot(options),
-    sha256(keyTuple(key.platform, key.slot))
-  );
-
-  realAncestors(dir);
-
-  return dir;
-};
+// The slot id (for example codex[0]) never reaches a key: the key segment is a hash.
+const deadCliScope = (options: QuotaStoreOptions, key: DeadCliKey) => ({
+  session: ownedSession(options),
+  base: `${DEAD_CLI_ROOT}/${sha256(keyTuple(key.platform, key.slot))}`,
+});
 
 // Fail open: a corrupt or unreadable store reads closed.
 export const readDeadCliBreaker = (
@@ -699,9 +528,14 @@ export const readDeadCliBreaker = (
   key: DeadCliKey
 ) => {
   try {
-    return {
-      records: readSinceReset(deadCliDirectory(options, key), deadCliRecordOf),
-    };
+    const { session, base } = deadCliScope(options, key);
+
+    const rows = readDb(
+      session,
+      (db) => sequenceGroups(db, "dead_cli", `${base}/`).get("") ?? []
+    );
+
+    return { records: readSinceReset(rows, deadCliRecordOf) };
   } catch {
     return { records: [] };
   }
@@ -713,8 +547,10 @@ export const publishDeadCli = (
   key: DeadCliKey,
   entry: DeadCliEntry,
   observedAt: number
-) =>
-  publishSeq(deadCliDirectory(options, key), (seq): DeadCliRecord => ({
+) => {
+  const { session, base } = deadCliScope(options, key);
+
+  return claimSeq(session, "dead_cli", base, (seq): DeadCliRecord => ({
     schemaVersion: 2,
     ...entry,
     platform: key.platform,
@@ -722,36 +558,36 @@ export const publishDeadCli = (
     seq,
     observedAt,
   }));
+};
 
-// Explicit reprobe resets every slot of the platform; a write failure surfaces; an absent store may create `.state/quota`, never `dead-cli`.
+// Explicit reprobe resets every slot of the platform; a write failure surfaces. Each slot is judged alone, so a slot with an invalid record reads closed and never stops another slot's reset.
 export const reprobeDeadCliBreaker = (
   options: QuotaStoreOptions,
   platform: string,
   observedAt: number
 ) => {
-  const root = deadCliRoot(options);
+  const session = ownedSession(options);
 
-  realAncestors(root);
-  // A regular file at the quota path fails here on every OS; an absent store gains `.state/quota` only, and `dead-cli` stays absent.
-  fs.mkdirSync(path.dirname(root), { recursive: true, mode: 0o700 });
+  const slots = readDb(session, (db) =>
+    [...sequenceGroups(db, "dead_cli", `${DEAD_CLI_ROOT}/`).values()].flatMap(
+      (rows) => {
+        try {
+          const newest = readSinceReset(rows, deadCliRecordOf).at(-1);
 
-  for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
-    let newest: DeadCliRecord | undefined;
+          return newest?.platform === platform ? [newest] : [];
+        } catch {
+          return [];
+        }
+      }
+    )
+  );
 
-    try {
-      newest = readSinceReset(path.join(root, name), deadCliRecordOf).at(-1);
-    } catch {
-      // A corrupt store reads closed, so it holds no open breaker to reset.
-      continue;
-    }
-
-    if (newest?.platform === platform) {
-      publishDeadCli(
-        options,
-        newest,
-        { kind: "round-reset", reason: "reprobe" },
-        observedAt
-      );
-    }
+  for (const newest of slots) {
+    publishDeadCli(
+      options,
+      newest,
+      { kind: "round-reset", reason: "reprobe" },
+      observedAt
+    );
   }
 };

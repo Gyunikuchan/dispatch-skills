@@ -13,11 +13,16 @@ import {
   runMeasureRuns,
 } from "../../scripts/measure-runs.ts";
 import type { Comparison } from "../../scripts/measure-runs.ts";
+import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { orchestratorFor } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
 import {
   createSessionDb,
+  getDoc,
   insertLedgerRows,
+  putDoc,
+  readDb,
   writeDb,
   writeManifestBody,
 } from "../../skills/dispatch/scripts/lib/session-db.ts";
@@ -202,6 +207,15 @@ const writeRound = (session: string, round: number, completed: boolean) => {
   }
 };
 
+const CAPTURE_PREFIX = ".state/diagnostics/";
+
+/** Stores one capture row named like its former file (`<ref>.json` or `<ref>.json.failure.json`). */
+const storeCapture = (session: string, name: string, body: unknown) => {
+  writeDb(session, (tx) => {
+    putDoc(tx, "diagnostics", `${CAPTURE_PREFIX}${name}`, body);
+  });
+};
+
 const writeCapture = (
   session: string,
   name: string,
@@ -209,7 +223,7 @@ const writeCapture = (
   phase: string | undefined,
   invocations: unknown[] = []
 ) => {
-  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+  storeCapture(session, `${name}.json`, {
     capture: {
       state: capture.end === undefined ? "opened" : "completed",
       ...capture,
@@ -668,17 +682,16 @@ test("nativeId selects the host transcript instead of the manifest session id", 
 
 // Marks a stored capture as written by one claude host session, as diagnostics captures are.
 const tagHostSession = (session: string, name: string, hostId: string) => {
-  const file = path.join(session, ".state", "diagnostics", `${name}.json`);
-  // eslint-disable-next-line typescript/no-unsafe-assignment -- the fixture capture is untyped JSON that only gains fields.
-  const capture = JSON.parse(fs.readFileSync(file, "utf-8"));
+  const capture = readDb(session, (db) =>
+    getDoc(db, "diagnostics", `${CAPTURE_PREFIX}${name}.json`)
+  );
 
-  writeJson(file, {
-    // eslint-disable-next-line typescript/no-unsafe-return, typescript/no-misused-spread -- the fixture capture is an object.
-    ...capture,
-    host: "claude",
-    hostId,
-    hostThread: hostThreadOf("claude", hostId, session),
-  });
+  const tagged: JsonObject = isRecord(capture) ? { ...capture } : {};
+
+  tagged["host"] = "claude";
+  tagged["hostId"] = hostId;
+  tagged["hostThread"] = hostThreadOf("claude", hostId, session);
+  storeCapture(session, `${name}.json`, tagged);
 };
 
 test("captures from a second host session leave the measurement on the rendering host session only", () => {
@@ -1173,9 +1186,7 @@ test("a corrupt capture marks cost partial and calls and host tokens partial in 
     const session = makeSession(fx);
     writeRoundFixture(session);
     writeClaudeTranscript(fx, "host-1", [usageLine("a", E0 + 1500, 100, 50)]);
-    writeJson(path.join(session, ".state", "diagnostics", "broken.json"), {
-      unexpected: true,
-    });
+    storeCapture(session, "broken.json", { unexpected: true });
     const side = measureOne(fx, { session, host: "claude" });
     assert.equal(side.cost.priced, true);
     assert.equal(side.cost.partial, true);
@@ -1920,7 +1931,7 @@ const writeTimedCapture = (
   capture: { start: number; end?: number },
   phases: { key: string; wallMs?: number }[]
 ) => {
-  writeJson(path.join(session, ".state", "diagnostics", `${name}.json`), {
+  storeCapture(session, `${name}.json`, {
     capture: {
       state: capture.end === undefined ? "opened" : "completed",
       start: E0 + capture.start,
@@ -2219,10 +2230,7 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
         name: "malformed capture",
         build: (session) => {
           writeLedgerAt(session, [atOffset(10_000)]);
-          writeText(
-            path.join(session, ".state", "diagnostics", "bad.json"),
-            "{["
-          );
+          storeCapture(session, "bad.json", { notACapture: true });
         },
         end: 10_000,
         present: [/malformed or unreadable captures: 1/u],
@@ -2237,7 +2245,7 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
         present: [/opened captures without an end: 1/u],
       },
       {
-        name: "older valid capture with a newer storage-failure marker",
+        name: "valid capture with a storage-failure marker",
         build: (session) => {
           writeCaptureAt(
             session,
@@ -2246,15 +2254,10 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
             "check-run"
           );
 
-          const marker = path.join(
-            session,
-            ".state",
-            "diagnostics",
-            "c1.json.failure.json"
-          );
-
-          writeJson(marker, { kind: "storage-failure", count: 2 });
-          touch(marker, 99_000);
+          storeCapture(session, "c1.json.failure.json", {
+            kind: "storage-failure",
+            count: 2,
+          });
         },
         end: 10_000,
         present: [/capture storage-failure markers: 1/u],
@@ -2437,15 +2440,15 @@ test("a malformed capture or a storage-failure marker marks the summed tool-call
     const malformed = wallSession(fx, 0);
     timed(malformed);
 
-    writeText(path.join(malformed, ".state", "diagnostics", "bad.json"), "{[");
+    storeCapture(malformed, "bad.json", { notACapture: true });
 
     const failed = wallSession(fx, 1);
     timed(failed);
 
-    writeJson(
-      path.join(failed, ".state", "diagnostics", "c1.json.failure.json"),
-      { kind: "storage-failure", count: 1 }
-    );
+    storeCapture(failed, "c1.json.failure.json", {
+      kind: "storage-failure",
+      count: 1,
+    });
 
     const clean = wallSession(fx, 2);
     timed(clean);
@@ -2480,6 +2483,27 @@ test("a malformed capture or a storage-failure marker marks the summed tool-call
   }
 });
 
+test("a side whose capture rows cannot be read counts one malformed scan and is still measured", () => {
+  const fx = fixture();
+
+  try {
+    const session = wallSession(fx, 0);
+
+    writeTimedCapture(session, "c1", { start: 1000, end: 3000 }, [
+      { key: "check-run", wallMs: 2000 },
+    ]);
+    writeDb(session, (tx) => {
+      tx.exec("DROP TABLE docs");
+    });
+
+    const side = measureOne(fx, { session, host: "claude" });
+
+    assert.ok(hasLimit(side, /malformed or unreadable captures: 1/u));
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test("a capture missing a required array is malformed, gives no timing evidence and marks the duration partial", () => {
   const fx = fixture();
 
@@ -2490,7 +2514,7 @@ test("a capture missing a required array is malformed, gives no timing evidence 
       { key: "check-run", wallMs: 2000 },
     ]);
 
-    writeJson(path.join(session, ".state", "diagnostics", "c2.json"), {
+    storeCapture(session, "c2.json", {
       capture: { state: "completed", start: E0 + 5000, end: E0 + 90_000 },
       phases: [{ name: "plan review", key: "check-run", wallMs: 1000 }],
       reviews: [],

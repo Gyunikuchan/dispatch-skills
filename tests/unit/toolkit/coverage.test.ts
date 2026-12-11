@@ -3,12 +3,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 
-import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { publishDeadCli } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
   createSessionDb,
+  listDocs,
+  putDoc,
   writeDb,
   writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
@@ -627,8 +628,8 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
   });
 });
 
-// The quota store needs a canonical session root, read descriptors and hard links; the memory filesystem has none of them, so this adds them for one test.
-const memoryQuotaStore = (t: ReturnType<typeof tree>) => {
+// The quota store checks the manifest's repository root against the canonical root.
+const quotaStore = (t: ReturnType<typeof tree>) => {
   const manifest = {
     schemaVersion: 1,
     folderName: path.basename(t.session),
@@ -640,58 +641,6 @@ const memoryQuotaStore = (t: ReturnType<typeof tree>) => {
   writeDb(t.session, (tx) => {
     writeManifestBody(tx, manifest);
   });
-
-  const reads = new Map<number, { bytes: Buffer; position: number }>();
-  let next = -1000;
-  const { openSync, readSync, closeSync } = fs;
-
-  const mocks = [
-    mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => {
-      if (args[1] !== "r") {
-        return openSync(...args);
-      }
-
-      const descriptor = next;
-      next -= 1;
-      reads.set(descriptor, { bytes: fs.readFileSync(args[0]), position: 0 });
-
-      return descriptor;
-    }),
-    mock.method(
-      fs,
-      "readSync",
-      (descriptor: number, buffer: Buffer, offset: number, length: number) => {
-        const read = reads.get(descriptor);
-
-        if (read === undefined) {
-          return readSync(descriptor, buffer, offset, length, null);
-        }
-
-        const size = read.bytes.copy(
-          buffer,
-          offset,
-          read.position,
-          read.position + length
-        );
-
-        read.position += size;
-
-        return size;
-      }
-    ),
-    mock.method(fs, "closeSync", (descriptor: number) => {
-      if (!reads.delete(descriptor)) {
-        closeSync(descriptor);
-      }
-    }),
-    mock.method(nodeLinkFs, "link", (temp: string, final: string) => {
-      if (fs.existsSync(final)) {
-        throw Object.assign(new Error(`EEXIST: ${final}`), { code: "EEXIST" });
-      }
-
-      fs.writeFileSync(final, fs.readFileSync(temp));
-    }),
-  ];
 
   const options = {
     sessionDir: t.session,
@@ -712,11 +661,6 @@ const memoryQuotaStore = (t: ReturnType<typeof tree>) => {
         );
       }
     },
-    restore: () => {
-      for (const installed of mocks.toReversed()) {
-        installed.mock.restore();
-      }
-    },
   };
 };
 
@@ -726,23 +670,19 @@ const deadSlotTree = (
   run: (t: ReturnType<typeof tree>) => void
 ) => {
   withTree((t) => {
-    const store = memoryQuotaStore(t);
+    const store = quotaStore(t);
 
-    try {
-      t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], reserve });
-      t.put({
-        n: 2,
-        roster: [A, B, C],
-        failed: [A],
-        done: [B, C],
-        coverage: "full",
-        reserve,
-      });
-      store.trip(A, 1, 2);
-      run(t);
-    } finally {
-      store.restore();
-    }
+    t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A], reserve });
+    t.put({
+      n: 2,
+      roster: [A, B, C],
+      failed: [A],
+      done: [B, C],
+      coverage: "full",
+      reserve,
+    });
+    store.trip(A, 1, 2);
+    run(t);
   });
 };
 
@@ -785,54 +725,46 @@ test("liveCoverageSlots keeps a dead slot that a saved reserve can replace", () 
 
 test("liveCoverageSlots reads the latest saved roster for the reserve", () => {
   withTree((t) => {
-    const store = memoryQuotaStore(t);
+    const store = quotaStore(t);
 
-    try {
-      // An earlier round had a reserve; the latest roster has none.
-      t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A] });
-      t.put({
-        n: 2,
-        roster: [A, B, C],
-        failed: [A],
-        done: [B, C],
-        coverage: "full",
-        reserve: false,
-      });
-      store.trip(A, 1, 2);
+    // An earlier round had a reserve; the latest roster has none.
+    t.put({ n: 1, roster: [A, B, C], done: [B, C], failed: [A] });
+    t.put({
+      n: 2,
+      roster: [A, B, C],
+      failed: [A],
+      done: [B, C],
+      coverage: "full",
+      reserve: false,
+    });
+    store.trip(A, 1, 2);
 
-      const state = coverageState(t.session, fold(), REVIEW);
-      assert.deepEqual(liveCoverageSlots(t.session, state, REVIEW, 3).skipped, [
-        A,
-      ]);
-    } finally {
-      store.restore();
-    }
+    const state = coverageState(t.session, fold(), REVIEW);
+    assert.deepEqual(liveCoverageSlots(t.session, state, REVIEW, 3).skipped, [
+      A,
+    ]);
   });
 });
 
 test("liveCoverageSlots keeps a dead slot without a whole-target rerun", () => {
   withTree((t) => {
-    const store = memoryQuotaStore(t);
+    const store = quotaStore(t);
 
-    try {
-      t.put({
-        n: 1,
-        roster: [A, B, C],
-        done: [B, C],
-        failed: [A],
-        reserve: false,
-      });
-      store.trip(A, 1, 2);
+    t.put({
+      n: 1,
+      roster: [A, B, C],
+      done: [B, C],
+      failed: [A],
+      reserve: false,
+    });
+    store.trip(A, 1, 2);
 
-      const state = coverageState(t.session, fold(), REVIEW);
-      assert.deepEqual([state.open, state.reran], [[A], []]);
-      assert.deepEqual(liveCoverageSlots(t.session, state, REVIEW, 3), {
-        live: [A],
-        skipped: [],
-      });
-    } finally {
-      store.restore();
-    }
+    const state = coverageState(t.session, fold(), REVIEW);
+    assert.deepEqual([state.open, state.reran], [[A], []]);
+    assert.deepEqual(liveCoverageSlots(t.session, state, REVIEW, 3), {
+      live: [A],
+      skipped: [],
+    });
   });
 });
 
@@ -844,13 +776,15 @@ test("liveCoverageSlots keeps an open slot when the breaker store cannot be read
       A,
     ]);
 
-    const store = path.join(t.session, ".state/quota/dead-cli");
-
-    for (const dir of fs.readdirSync(store)) {
-      for (const file of fs.readdirSync(path.join(store, dir))) {
-        fs.writeFileSync(path.join(store, dir, file), "not json");
+    writeDb(t.session, (tx) => {
+      for (const { key } of listDocs(
+        tx,
+        "dead_cli",
+        ".state/quota/dead-cli/"
+      )) {
+        putDoc(tx, "dead_cli", key, "not a record");
       }
-    }
+    });
 
     assert.deepEqual(liveCoverageSlots(t.session, state, REVIEW, 3), {
       live: [A],

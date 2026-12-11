@@ -15,7 +15,12 @@ import { normalizeUsage } from "../../../skills/dispatch/scripts/toolkit/domain/
 import { renderDiagnostics } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-render.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, narrow, text, withFields } from "../../helpers/guards.ts";
-import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
+import {
+  captureRuns,
+  sessionFixture,
+  writeCapture,
+  writeJson,
+} from "./helpers/session.ts";
 
 const rosterSlot = (
   slot: string,
@@ -625,8 +630,7 @@ test("review yield credits the last attempted responder across captures", () => 
       outcomes: [{ slot: "claude[0]", state: "failed", cls: "timeout" }],
     });
     const subject = roundSubject(f.session, review, 1);
-    const directory = path.join(f.session, ".state", "diagnostics");
-    writeJson(path.join(directory, "run-1.json"), {
+    writeCapture(f.session, "run-1.json", {
       capture: { state: "completed", start: 1, end: 2 },
       phases: [],
       reviews: [],
@@ -649,7 +653,7 @@ test("review yield credits the last attempted responder across captures", () => 
         }),
       ],
     });
-    writeJson(path.join(directory, "run-2.json"), {
+    writeCapture(f.session, "run-2.json", {
       capture: { state: "completed", start: 3, end: 4 },
       phases: [],
       reviews: [],

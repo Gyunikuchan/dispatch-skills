@@ -7,6 +7,12 @@ import { test } from "node:test";
 import { measureRuns, parsePairs } from "../../scripts/measure-runs.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
+  listDocs,
+  putDoc,
+  readDb,
+  writeDb,
+} from "../../skills/dispatch/scripts/lib/session-db.ts";
+import {
   readManifest,
   recordHost,
 } from "../../skills/dispatch/scripts/lib/session.ts";
@@ -151,20 +157,22 @@ test("diagnostics stay observational across CLI recovery and report completion",
 
     fs.writeFileSync(reply, "Retained native answer");
 
-    const captures = path.join(f.session, ".state/diagnostics");
+    const captures = ".state/diagnostics/";
 
-    assert.ok(fs.readdirSync(captures).length > 0);
+    assert.ok(
+      readDb(f.session, (db) => listDocs(db, "diagnostics", captures)).length >
+        0
+    );
 
     // An interrupted optional collection must survive process readback as partial evidence.
-    fs.writeFileSync(
-      path.join(captures, "interrupted.json"),
-      JSON.stringify({
+    writeDb(f.session, (tx) => {
+      putDoc(tx, "diagnostics", `${captures}interrupted.json`, {
         phases: [],
         invocations: [],
         reviews: [],
         capture: { state: "opened", start: 1 },
-      })
-    );
+      });
+    });
 
     const answered = run(["delegate", "run", question, "--host", "codex"]);
 
@@ -196,6 +204,14 @@ test("diagnostics stay observational across CLI recovery and report completion",
     );
 
     assert.match(report, /Collection warning: partial[\s\S]*incomplete 1/iu);
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state/diagnostics")),
+      false
+    );
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state/build-cache.json")),
+      false
+    );
     assert.match(report, /completed/iu);
     assert.doesNotMatch(
       report,

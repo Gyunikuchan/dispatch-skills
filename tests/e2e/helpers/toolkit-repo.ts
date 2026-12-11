@@ -135,6 +135,38 @@ export const initRepo = (
   }
 };
 
+/** Spawns node with `args`, waits for the process to close and returns its output and exit code. */
+const spawnNode = async (args: string[], env?: NodeJS.ProcessEnv) => {
+  const child = spawn(process.execPath, args, {
+    windowsHide: true,
+    env: env ?? process.env,
+  });
+
+  let stdout = "";
+  let stderr = "";
+  let spawnError: Error | undefined;
+
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+  });
+
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+
+  child.on("error", (cause) => {
+    spawnError = cause;
+  });
+
+  await once(child, "close");
+
+  if (spawnError !== undefined) {
+    throw spawnError;
+  }
+
+  return { stdout, stderr, exit: child.exitCode ?? 1 };
+};
+
 let baseTemplate: string | null = null;
 
 const getBaseTemplate = () => {
@@ -445,36 +477,10 @@ export const toolkitRepo = async (
       entry = path.resolve("skills/dispatch/scripts/dispatch.ts"),
       env?: NodeJS.ProcessEnv
     ) => {
-      const child = spawn(
-        process.execPath,
+      const { stdout, stderr, exit } = await spawnNode(
         [entry, ...withHost(args), "--session", target],
-        {
-          windowsHide: true,
-          env: env ?? process.env,
-        }
+        env
       );
-
-      let stdout = "";
-      let stderr = "";
-      let spawnError: Error | undefined;
-
-      child.stdout.on("data", (chunk) => {
-        stdout += chunk;
-      });
-
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk;
-      });
-
-      child.on("error", (cause) => {
-        spawnError = cause;
-      });
-
-      await once(child, "close");
-
-      if (spawnError !== undefined) {
-        throw spawnError;
-      }
 
       const lines = stdout.trim().split(/\r?\n/u);
       assert.equal(lines.length, 1, stderr);
@@ -491,7 +497,7 @@ export const toolkitRepo = async (
           : parseJson(fs.readFileSync(output.path, "utf-8"));
 
       const result: ConcurrentResult = {
-        exit: child.exitCode ?? 1,
+        exit,
         output,
         value,
       };
@@ -499,12 +505,17 @@ export const toolkitRepo = async (
       return result;
     };
 
+    /** Runs `script` as a node process on this session with `job` as its JSON argument; the script judges its own work by exit code. */
+    const publish = async (script: string, job: JsonObject) =>
+      await spawnNode([script, target, JSON.stringify(job)]);
+
     return {
       session: target,
       run,
       seedVerified,
       spawned,
       concurrent,
+      publish,
       approve,
       level,
       edit,

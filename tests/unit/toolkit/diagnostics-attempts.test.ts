@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { agyUsage } from "../../../skills/dispatch/scripts/lib/usage/agy.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
@@ -22,13 +23,22 @@ import { buildGenMetadataBlob } from "../../helpers/agy-blob.ts";
 import {
   defined,
   flag,
+  jsonObject,
   narrow,
+  numeric,
   text,
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonValue } from "../../helpers/guards.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
-import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
+import {
+  captureRuns,
+  failCaptureWrites,
+  listCaptures,
+  sessionFixture,
+  writeCapture,
+  writeJson,
+} from "./helpers/session.ts";
 
 const rosterSlot = (
   slot: string,
@@ -272,11 +282,9 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
       [kept, kept],
       "failed launches keep only bounded, unique, allowlisted steps"
     );
-    const directory = path.join(f.session, ".state", "diagnostics");
     assert.doesNotMatch(
-      fs
-        .readdirSync(directory)
-        .map((file) => fs.readFileSync(path.join(directory, file), "utf-8"))
+      listCaptures(f.session)
+        .map(({ body }) => JSON.stringify(body))
         .join(""),
       /private|secret|detail/u
     );
@@ -952,7 +960,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
   }
 });
 
-test("attempt persistence retries a failed write without repeating successful writes", async (t) => {
+test("attempt persistence retries a failed write without repeating successful writes", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -965,27 +973,29 @@ test("attempt persistence retries a failed write without repeating successful wr
       observeTool(f.session, "delegate", "run", undefined, f.deps)
     );
 
-    const rename = fs.renameSync;
+    // Counts each stored capture write; a failed write rolls back and leaves no entry.
+    writeDb(f.session, (tx) => {
+      tx.exec(
+        "CREATE TABLE capture_writes(key TEXT NOT NULL);\nCREATE TRIGGER log_insert AFTER INSERT ON docs WHEN NEW.key NOT LIKE '%.failure.json' BEGIN INSERT INTO capture_writes VALUES (NEW.key); END;\nCREATE TRIGGER log_update AFTER UPDATE ON docs WHEN NEW.key NOT LIKE '%.failure.json' BEGIN INSERT INTO capture_writes VALUES (NEW.key); END"
+      );
+    });
 
-    let fail = true;
-    let writes = 0;
+    const takeWrites = () =>
+      writeDb(f.session, (tx) => {
+        const { n } = narrow(
+          tx.prepare("SELECT count(*) AS n FROM capture_writes").get(),
+          withFields({ n: numeric })
+        );
 
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-      if (
-        String(to).endsWith(".json") &&
-        !String(to).endsWith(".failure.json")
-      ) {
-        writes += 1;
+        tx.exec("DELETE FROM capture_writes");
 
-        if (fail) {
-          fail = false;
-          throw new Error("storage");
-        }
-      }
+        return n;
+      });
 
-      rename(from, to);
-    }) as typeof fs.renameSync);
+    takeWrites();
+
+    // The first callback write fails; the stub restores writes as the call returns.
+    const restoreWrites = failCaptureWrites(f.session);
 
     const row = {
       platform: "claude" as const,
@@ -1001,6 +1011,7 @@ test("attempt persistence retries a failed write without repeating successful wr
     f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
       request.onInvocation?.(row);
+      restoreWrites();
 
       return {
         outcome: {
@@ -1017,7 +1028,14 @@ test("attempt persistence retries a failed write without repeating successful wr
       delegateReq(path.join(f.session, "logs", "claude[0].log")),
       "cli"
     );
-    assert.equal(writes, 2, "return retries failed callback persistence");
+    assert.equal(takeWrites(), 1, "return retries failed callback persistence");
+    assert.equal(
+      listCaptures(f.session).filter(({ name }) =>
+        name.endsWith(".failure.json")
+      ).length,
+      1,
+      "the failed callback write leaves one storage-failure marker"
+    );
     assert.deepEqual(
       sessionFacts(
         f.session,
@@ -1026,7 +1044,6 @@ test("attempt persistence retries a failed write without repeating successful wr
       ).invocations.map((i) => [i.startMs, i.endMs]),
       [[0, 30]]
     );
-    writes = 0;
     const second = { ...row };
     f.deps.delegate = async (_platform, request) => {
       await Promise.resolve();
@@ -1048,12 +1065,11 @@ test("attempt persistence retries a failed write without repeating successful wr
       "cli"
     );
     assert.equal(
-      writes,
+      takeWrites(),
       1,
       "return does not repeat successful callback persistence"
     );
   } finally {
-    t.mock.restoreAll();
     f.cleanup();
   }
 });
@@ -1340,13 +1356,12 @@ test("response evidence retains verified aliases across captures and distinguish
     });
     assert.equal(observed.get("legacy"), undefined);
     assert.equal(observed.get("unsafe"), undefined);
-    const directory = path.join(f.session, ".state", "diagnostics");
 
-    for (const file of fs
-      .readdirSync(directory)
-      .filter((name) => name !== "run-1.json")) {
+    for (const { body } of listCaptures(f.session).filter(
+      ({ name }) => name !== "run-1.json"
+    )) {
       assert.doesNotMatch(
-        fs.readFileSync(path.join(directory, file), "utf-8"),
+        JSON.stringify(body),
         /private-session|private-event/u
       );
     }
@@ -2306,15 +2321,14 @@ test("links a completed explicit selection to observed logical slot work", async
       ),
       undefined
     );
-    const directory = path.join(f.session, ".state", "diagnostics");
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const capture = JSON.parse(
-      fs.readFileSync(path.join(directory, `${ref}.json`), "utf-8")
+    const capture = narrow(
+      listCaptures(f.session).find(({ name }) => name === `${ref}.json`)?.body,
+      jsonObject
     );
 
     const incomplete = crypto.randomUUID();
-    writeJson(path.join(directory, `${incomplete}.json`), {
+    writeCapture(f.session, `${incomplete}.json`, {
       ...capture,
       capture: { state: "opened", start: 0 },
     });
@@ -2404,7 +2418,6 @@ test("status returns a recovery ref only after an enabled capture completes", as
     const skill = path.join(f.root, "skill");
     const config = path.join(skill, "config.jsonc");
 
-    const diagnosticDir = path.join(f.session, ".state", "diagnostics");
     const value = { next: "review", reason: "round-pending" };
 
     const recoverySelection = {
@@ -2449,26 +2462,27 @@ test("status returns a recovery ref only after an enabled capture completes", as
     writeJson(config, { diagnostics: false });
     assert.equal(await run(), 0);
     assert.deepEqual(result, value);
-    assert.equal(fs.existsSync(diagnosticDir), false);
+    assert.deepEqual(listCaptures(f.session), []);
 
     writeJson(config, { diagnostics: true });
-    fs.mkdirSync(path.dirname(diagnosticDir), { recursive: true });
-    fs.writeFileSync(diagnosticDir, "occupied");
+    const restoreWrites = failCaptureWrites(f.session);
     assert.equal(await run(), 0);
     assert.deepEqual(result, value);
 
-    fs.unlinkSync(diagnosticDir);
+    restoreWrites();
     assert.equal(await run(), 0);
     const { resumeRef } = narrow(result, withFields({ resumeRef: text }));
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const capture = JSON.parse(
-      fs.readFileSync(path.join(diagnosticDir, `${resumeRef}.json`), "utf-8")
+    const capture = narrow(
+      listCaptures(f.session).find(({ name }) => name === `${resumeRef}.json`)
+        ?.body,
+      withFields({
+        recoverySelection: jsonObject,
+        capture: withFields({ state: text }),
+      })
     );
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(capture.recoverySelection, recoverySelection);
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(capture.capture.state, "completed");
     assert.deepEqual(result, { ...value, resumeRef });
   } finally {

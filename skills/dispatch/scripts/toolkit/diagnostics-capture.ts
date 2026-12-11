@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
 import { loadCandidateConfig } from "../lib/config.ts";
@@ -10,9 +9,15 @@ import {
   skillFingerprint,
 } from "../lib/integrity.ts";
 import { isRecord } from "../lib/json.ts";
-import { nodeLinkFs, writeAtomic } from "../lib/node-fs-ext.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { statePath, stateRel } from "../lib/session-paths.ts";
+import {
+  getDoc,
+  listDocs,
+  putDoc,
+  readDb,
+  writeDb,
+} from "../lib/session-db.ts";
+import { STATE_DIR } from "../lib/session-paths.ts";
 import {
   delegateAgentsDropped,
   delegateResponseActor,
@@ -28,7 +33,6 @@ import type { HostStage } from "../lib/usage/rows.ts";
 import { SPECS } from "../platforms/index.ts";
 import { launchMarksOf } from "../platforms/types.ts";
 import type { Invocation } from "../platforms/types.ts";
-import { containedSessionPath } from "./contained-path.ts";
 import {
   opt,
   recoveryRef,
@@ -50,10 +54,20 @@ import { recoveryTargetHash } from "./review-state.ts";
 
 export const CAPTURE_FAILURE_SUFFIX = ".failure.json";
 
-export const captureDirectory = (session: string) =>
-  statePath(session, "diagnostics");
+/** Largest stored capture body, in UTF-8 bytes, that recovery reads. */
+const MAX_RECOVERY_BYTES = 128 * 1024;
 
-const capturePointer = (ref: string) => stateRel("diagnostics", `${ref}.json`);
+/** Docs keys keep the session-relative name each record had as a file. */
+const CAPTURE_PREFIX = `${STATE_DIR}/diagnostics/`;
+const BUILD_CACHE_KEY = `${STATE_DIR}/build-cache.json`;
+
+const captureKey = (ref: string) => `${CAPTURE_PREFIX}${ref}.json`;
+
+/** Every capture row of the session with its file-style name (`<ref>.json` or `<ref>.json.failure.json`) and parsed body, in name order; a failed read throws. */
+export const listCaptureRows = (session: string) =>
+  readDb(session, (db) => listDocs(db, "diagnostics", CAPTURE_PREFIX))
+    .map(({ key, body }) => ({ name: key.slice(CAPTURE_PREFIX.length), body }))
+    .filter(({ name }) => name.endsWith(".json"));
 
 // Diagnostics are optional evidence: a capture failure never changes a workflow outcome.
 const contained = <T>(body: () => T | undefined): T | undefined => {
@@ -110,12 +124,13 @@ const computeBuild = (skillRoot: string) =>
 
 // The build hash reads every skill file; reuse it while the stat fingerprint of the hashed set is unchanged.
 const cachedBuild = (session: string, skillRoot: string) => {
-  const file = statePath(session, "build-cache.json");
   const fingerprint = contained(() => skillFingerprint(skillRoot));
 
   // A missing, corrupt, or unreadable cache falls through to a fresh hash.
   const cached = contained(() => {
-    const value: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+    const value = readDb(session, (db) =>
+      getDoc(db, "build_cache", BUILD_CACHE_KEY)
+    );
 
     return isRecord(value) &&
       value["schemaVersion"] === 1 &&
@@ -133,10 +148,14 @@ const cachedBuild = (session: string, skillRoot: string) => {
 
   if (fingerprint !== undefined) {
     contained(() => {
-      nodeLinkFs.writeAtomic(
-        file,
-        `${JSON.stringify({ schemaVersion: 1, skillRoot, fingerprint, build })}\n`
-      );
+      writeDb(session, (tx) => {
+        putDoc(tx, "build_cache", BUILD_CACHE_KEY, {
+          schemaVersion: 1,
+          skillRoot,
+          fingerprint,
+          build,
+        });
+      });
     });
   }
 
@@ -220,7 +239,7 @@ export const observeTool = (
     };
 
     const ref = crypto.randomUUID();
-    const file = path.join(session, capturePointer(ref));
+    const rowKey = captureKey(ref);
     facts.capture = { state: "opened", start: started };
     facts.config = config;
 
@@ -238,7 +257,9 @@ export const observeTool = (
 
     const persist = () => {
       try {
-        writeAtomic(file, `${JSON.stringify(sanitizeFacts(facts))}\n`);
+        writeDb(session, (tx) => {
+          putDoc(tx, "diagnostics", rowKey, sanitizeFacts(facts));
+        });
         pendingPersistence = false;
       } catch {
         pendingPersistence = true;
@@ -250,13 +271,12 @@ export const observeTool = (
 
         // Preserve the previous capture when an optional update fails; `pendingPersistence` still records the loss when the marker fails too.
         contained(() => {
-          writeAtomic(
-            file + CAPTURE_FAILURE_SUFFIX,
-            `${JSON.stringify({
+          writeDb(session, (tx) => {
+            putDoc(tx, "diagnostics", rowKey + CAPTURE_FAILURE_SUFFIX, {
               kind: "storage-failure",
               count: capture.storageFailed,
-            })}\n`
-          );
+            });
+          });
         });
       }
     };
@@ -437,23 +457,14 @@ export const observeTool = (
           }
 
           return contained(() => {
-            const relative = capturePointer(candidate);
-            const stat = fs.lstatSync(path.join(session, relative));
-
-            if (!stat.isFile() || stat.size > 128 * 1024) {
-              // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
-              return undefined;
-            }
-
-            const saved: unknown = JSON.parse(
-              fs.readFileSync(containedSessionPath(session, relative), "utf-8")
+            const saved = readDb(session, (db) =>
+              getDoc(db, "diagnostics", captureKey(candidate))
             );
 
+            // NOTE: re-serializing the parsed body reproduces the stored text byte for byte.
             if (
-              saved === null ||
-              saved === false ||
-              saved === 0 ||
-              saved === ""
+              !isRecord(saved) ||
+              Buffer.byteLength(JSON.stringify(saved)) > MAX_RECOVERY_BYTES
             ) {
               // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the invalid-pointer and handler branches.
               return undefined;

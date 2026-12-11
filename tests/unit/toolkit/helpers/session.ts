@@ -10,6 +10,9 @@ import { nodeLinkFs } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.
 import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
   createSessionDb,
+  deleteDocs,
+  listDocs,
+  putDoc,
   readDb,
   writeDb,
   writeManifestBody,
@@ -33,9 +36,53 @@ export const writeJson = (file: string, value: unknown) => {
   fs.writeFileSync(file, `${JSON.stringify(value)}\n`);
 };
 
+const CAPTURE_PREFIX = ".state/diagnostics/";
+
+/** Stores one capture row named like its former file (`<ref>.json` or `<ref>.json.failure.json`). */
+export const writeCapture = (session: string, name: string, body: unknown) => {
+  writeDb(session, (tx) => {
+    putDoc(tx, "diagnostics", `${CAPTURE_PREFIX}${name}`, body);
+  });
+};
+
+/** The capture rows of `session` as file-style names and bodies, in name order. */
+export const listCaptures = (session: string) =>
+  readDb(session, (db) => listDocs(db, "diagnostics", CAPTURE_PREFIX)).map(
+    ({ key, body }) => ({ name: key.slice(CAPTURE_PREFIX.length), body })
+  );
+
+/** Removes every capture row of `session`. */
+export const clearCaptures = (session: string) => {
+  writeDb(session, (tx) => {
+    deleteDocs(tx, "diagnostics", CAPTURE_PREFIX);
+  });
+};
+
+/** Drops the `docs` table, so every later capture, cache or quota read and write of `session` fails while the manifest and ledger stay readable. */
+export const dropDocs = (session: string) => {
+  writeDb(session, (tx) => {
+    tx.exec("DROP TABLE docs");
+  });
+};
+
+/** Makes every capture write fail, though not the storage-failure marker write; the returned function restores capture writes. */
+export const failCaptureWrites = (session: string) => {
+  writeDb(session, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER fail_capture_writes BEFORE INSERT ON docs WHEN NEW.store = 'diagnostics' AND NEW.key NOT LIKE '%.failure.json' BEGIN SELECT RAISE(ABORT, 'storage failure'); END"
+    );
+  });
+
+  return () => {
+    writeDb(session, (tx) => {
+      tx.exec("DROP TRIGGER fail_capture_writes");
+    });
+  };
+};
+
 /** Stores one completed diagnostics run that holds `invocations`. */
 export const captureRuns = (session: string, invocations: unknown[]) => {
-  writeJson(path.join(session, ".state", "diagnostics", "run-1.json"), {
+  writeCapture(session, "run-1.json", {
     capture: { state: "completed", start: 0, end: 1 },
     phases: [],
     invocations,

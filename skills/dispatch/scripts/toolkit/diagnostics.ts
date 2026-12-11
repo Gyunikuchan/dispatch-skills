@@ -30,10 +30,10 @@ import type {
 } from "../lib/usage/rows.ts";
 import {
   CAPTURE_FAILURE_SUFFIX,
-  captureDirectory,
   diagnosticSubject,
   diagnosticsEnabled,
   hostThreadOf,
+  listCaptureRows,
 } from "./diagnostics-capture.ts";
 import {
   recoveryRef,
@@ -76,7 +76,6 @@ import {
   isFindingsFile,
   isRoundFile,
   isSlotOutcome,
-  readStored,
   readStoredJson,
   reviewDirectory,
   reviewGenerationDirectory,
@@ -1398,7 +1397,7 @@ const captureSpanOf = (
     : { start, end, ...(open && { lowerBound: true as const }) };
 };
 
-/** The shape a parsed capture file needs before any fact is read from it; others count as corrupt. */
+/** The shape a stored capture body needs before any fact is read from it; others count as corrupt. */
 export const isCaptureShape = (
   raw: unknown
 ): raw is JsonObject &
@@ -1436,9 +1435,9 @@ export const sessionFacts = (
     collection[key] = Math.min(1_000_000, collection[key] + 1);
   };
 
-  const entries = (directory: string) => {
+  const captureRows = () => {
     try {
-      return entriesOrEmpty(directory).toSorted((a, b) =>
+      return listCaptureRows(session).toSorted((a, b) =>
         a.name.localeCompare(b.name)
       );
     } catch {
@@ -1464,7 +1463,6 @@ export const sessionFacts = (
     return undefined;
   };
 
-  const read = (file: string) => counted(readStored(file));
   const scan = scanReviews(session);
 
   for (const _ of scan.unreadable) {
@@ -1537,26 +1535,17 @@ export const sessionFacts = (
   const storageFailures = new Map<string, number>();
   const recoverySelections: NonNullable<RunFacts["recoverySelections"]> = [];
   const recoveryExecutions: NonNullable<RunFacts["recoveryExecutions"]> = [];
-  const directory = captureDirectory(session);
 
-  for (const entry of entries(directory).filter(
-    (e) => e.isFile() && e.name.endsWith(".json")
-  )) {
-    const raw = read(path.join(directory, entry.name));
-
-    if (raw === undefined) {
-      continue;
-    }
-
+  for (const { name, body: raw } of captureRows()) {
     if (
       isRecord(raw) &&
       raw["kind"] === "storage-failure" &&
-      entry.name.endsWith(`.json${CAPTURE_FAILURE_SUFFIX}`)
+      name.endsWith(`.json${CAPTURE_FAILURE_SUFFIX}`)
     ) {
       const failures = raw["count"];
 
       if (isPositiveInteger(failures)) {
-        const captureName = entry.name.slice(0, -CAPTURE_FAILURE_SUFFIX.length);
+        const captureName = name.slice(0, -CAPTURE_FAILURE_SUFFIX.length);
         storageFailures.set(
           captureName,
           Math.max(
@@ -1587,7 +1576,7 @@ export const sessionFacts = (
       issue("incomplete");
     } else {
       issue("completed");
-      const ref = entry.name.slice(0, -5);
+      const ref = name.slice(0, -5);
 
       if (
         capture.recoverySelection &&
@@ -1605,15 +1594,15 @@ export const sessionFacts = (
     }
 
     storageFailures.set(
-      entry.name,
+      name,
       Math.max(
-        storageFailures.get(entry.name) ?? 0,
+        storageFailures.get(name) ?? 0,
         capture.capture?.storageFailed ?? 0
       )
     );
   }
 
-  // Capture filenames are random; order by capture clock so a retry's later attempt wins, then by content for determinism.
+  // Capture names are random; order by capture clock so a retry's later attempt wins, then by content for determinism.
   measured.sort(
     (a, b) =>
       (a.capture?.start ?? 0) - (b.capture?.start ?? 0) ||

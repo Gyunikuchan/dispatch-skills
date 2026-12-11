@@ -38,6 +38,7 @@ import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.t
 import {
   CAPTURE_FAILURE_SUFFIX,
   diagnosticSubject,
+  listCaptureRows,
 } from "../skills/dispatch/scripts/toolkit/diagnostics-capture.ts";
 import {
   isCaptureShape,
@@ -546,18 +547,17 @@ const scanCaptures = (folder: string) => {
     untimed: 0,
   };
 
-  const directory = statePath(folder, "diagnostics");
-  let names: string[];
+  let rows: ReturnType<typeof listCaptureRows>;
 
   try {
-    names = listDir(directory).filter((name) => name.endsWith(".json"));
+    rows = listCaptureRows(folder);
   } catch {
     scan.malformed += 1;
 
     return scan;
   }
 
-  for (const name of names) {
+  for (const { name, body: raw } of rows) {
     if (name.endsWith(`.json${CAPTURE_FAILURE_SUFFIX}`)) {
       scan.failures += 1;
       scan.untimed += 1;
@@ -565,17 +565,6 @@ const scanCaptures = (folder: string) => {
     }
 
     scan.files += 1;
-    let raw: unknown;
-
-    try {
-      raw = JSON.parse(
-        stripBom(fs.readFileSync(path.join(directory, name), "utf-8"))
-      );
-    } catch {
-      scan.malformed += 1;
-      scan.untimed += 1;
-      continue;
-    }
 
     if (!isCaptureShape(raw)) {
       scan.malformed += 1;

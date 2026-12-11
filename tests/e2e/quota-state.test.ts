@@ -15,6 +15,10 @@ import {
   readEmptyOutputBreaker,
   readQuotaState,
 } from "../../skills/dispatch/scripts/lib/quota-store.ts";
+import {
+  listDocs,
+  readDb,
+} from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../skills/dispatch/scripts/lib/session.ts";
 import {
   H,
@@ -28,7 +32,6 @@ import {
   defined,
   flag,
   narrow,
-  nullable,
   numeric,
   text,
   withFields,
@@ -108,6 +111,11 @@ const jsonKey = (value: QuotaKey): JsonValue => ({
 });
 
 const now = 100 * H + 100;
+
+const quotaPrefix = `.state/quota/${crypto
+  .createHash("sha256")
+  .update(JSON.stringify(["v2", key.platform, key.model, key.mode]))
+  .digest("hex")}/`;
 
 const storeUrl = new URL(
   "../../skills/dispatch/scripts/lib/quota-store.ts",
@@ -203,16 +211,17 @@ const setup = () => {
     }
   };
 
-  const quotaDir = () =>
-    path.join(
-      sessionDir,
-      ".state",
-      "quota",
-      crypto
-        .createHash("sha256")
-        .update(JSON.stringify(["v2", key.platform, key.model, key.mode]))
-        .digest("hex")
+  /** Quota rows of the session's database under `prefix`. */
+  const quotaRows = (prefix = ".state/quota/") =>
+    readDb(sessionDir, (db) => listDocs(db, "quota", prefix));
+
+  /** The quota records live in the database; the folder never gains a quota directory. */
+  const assertNoQuotaFolder = () => {
+    assert.equal(
+      fs.existsSync(path.join(sessionDir, ".state", "quota")),
+      false
     );
+  };
 
   const cleanup = () => {
     try {
@@ -235,7 +244,8 @@ const setup = () => {
     capture,
     subprocess,
     cli,
-    quotaDir,
+    quotaRows,
+    assertNoQuotaFolder,
     cleanup,
   };
 };
@@ -277,13 +287,14 @@ describe("quota state survives sessions and reprobe races", () => {
         false
       );
 
-      const records = fs
-        .readdirSync(f.quotaDir())
-        .map((name) => fs.readFileSync(path.join(f.quotaDir(), name), "utf-8"))
+      const records = f
+        .quotaRows(quotaPrefix)
+        .map((row) => JSON.stringify(row.body))
         .join("");
 
       assert.equal(records.includes(f.repo), false);
       assert.equal(records.includes("prompt"), false);
+      f.assertNoQuotaFolder();
     } finally {
       f.cleanup();
     }
@@ -353,9 +364,9 @@ describe("quota state survives sessions and reprobe races", () => {
         [true, true]
       );
       assert.equal(
-        fs
-          .readdirSync(f.quotaDir())
-          .filter((name) => name !== "generation.json").length,
+        f
+          .quotaRows(quotaPrefix)
+          .filter((row) => !row.key.endsWith("/generation.json")).length,
         2
       );
       assert.equal(
@@ -364,11 +375,12 @@ describe("quota state survives sessions and reprobe races", () => {
         true
       );
       assert.equal(
-        fs
-          .readdirSync(path.join(f.sessionDir, ".state", "quota"))
-          .every((name) => /^[a-f0-9]{64}$/u.test(name)),
+        f
+          .quotaRows()
+          .every((row) => /^\.state\/quota\/[a-f0-9]{64}\//u.test(row.key)),
         true
       );
+      f.assertNoQuotaFolder();
     } finally {
       f.cleanup();
     }
@@ -406,8 +418,8 @@ describe("quota state survives sessions and reprobe races", () => {
       assert.ok(
         results.some(
           (result) =>
-            narrow(result, withFields({ generation: nullable(text) }))
-              .generation === active
+            narrow(result, withFields({ generation: text })).generation ===
+            active
         )
       );
       assert.notEqual(active, old);
@@ -483,6 +495,7 @@ describe("empty-output breaker allocates sequences across processes", () => {
           .toSorted((a, b) => a - b),
         [1, 2, 3, 4]
       );
+      f.assertNoQuotaFolder();
     } finally {
       f.cleanup();
     }

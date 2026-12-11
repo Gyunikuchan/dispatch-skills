@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 
 import {
   createSessionDb,
+  SESSION_DB_VERSION,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
@@ -386,13 +387,13 @@ test("scanSession classifies current, legacy and unreadable folders", (t) => {
   assert.equal(scanned.kind, "current");
   assert.equal(scanned.kind === "current" && scanned.manifest.sessionId, "s1");
 
-  // A version-1 database read against version 2 is legacy and keeps its manifest.
-  const older = scanSession(current, 2);
+  // A database older than the version asked for is legacy and keeps its manifest; a newer one is unreadable.
+  const older = scanSession(current, SESSION_DB_VERSION + 1);
 
   assert.equal(older.kind, "legacy");
   assert.equal(older.kind === "legacy" && older.manifest?.sessionId, "s1");
-  assert.equal(scanSession(current, 1).kind, "current");
-  assert.equal(scanSession(current, 0).kind, "unreadable");
+  assert.equal(scanSession(current, SESSION_DB_VERSION).kind, "current");
+  assert.equal(scanSession(current, SESSION_DB_VERSION - 1).kind, "unreadable");
 
   const legacy = legacyFolder(root, { "manifest.json": legacyManifestText });
   const legacyScan = scanSession(legacy);

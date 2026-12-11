@@ -33,7 +33,7 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture, writeCapture } from "./helpers/session.ts";
 
 const gitOutput = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
 
@@ -881,13 +881,7 @@ test("diagnostics damage cannot suppress successful report completion", async ()
     );
     await completeFixture(f);
     fs.writeFileSync(path.join(f.session, ".state", "retro.json"), "{bad");
-    fs.mkdirSync(path.join(f.session, ".state", "diagnostics"), {
-      recursive: true,
-    });
-    fs.writeFileSync(
-      path.join(f.session, ".state", "diagnostics", "broken.json"),
-      "{bad"
-    );
+    writeCapture(f.session, "broken.json", { notACapture: true });
     const rendered = await invoke(f, "report", "render");
     assert.equal(rendered.exit, 0);
     assert.match(

@@ -296,6 +296,7 @@ describe("session database on the in-memory factory", () => {
 
   for (const [version, refusal] of [
     [0, { exit: 2, reason: "state-unreadable" }],
+    [1, { exit: 4, reason: "legacy-session" }],
     [SESSION_DB_VERSION + 1, { exit: 2, reason: "state-unreadable" }],
   ] as const) {
     test(`user_version ${version} refuses ${refusal.reason} on every entry point and closes each handle`, (t) => {

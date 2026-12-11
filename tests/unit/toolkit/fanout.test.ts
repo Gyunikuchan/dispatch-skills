@@ -4,6 +4,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  listDocs,
+  putDoc,
+  readDb,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
@@ -36,6 +43,39 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
+
+/** Rows of one docs store under `prefix` in the fixture session's database. */
+const docRows = (
+  f: { session: string },
+  store: DocStore,
+  prefix = ".state/quota/"
+) => readDb(f.session, (db) => listDocs(db, store, prefix));
+
+/** Cooldown observation rows: every quota row except the generation markers. */
+const observationRows = (f: { session: string }) =>
+  docRows(f, "quota").filter((row) => !row.key.endsWith("/generation.json"));
+
+const keyHash = (...parts: (string | null)[]) =>
+  createHash("sha256")
+    .update(JSON.stringify(["v2", ...parts]))
+    .digest("hex");
+
+/** Seeds a wrong-shape row at each key, so reading it fails validation, then makes every later insert into `store` abort, so only the breaker store faults and the manifest read still passes. */
+const faultStore = (
+  f: { session: string },
+  store: DocStore,
+  keys: string[]
+) => {
+  writeDb(f.session, (tx) => {
+    for (const key of keys) {
+      putDoc(tx, store, key, { wrongShape: true });
+    }
+
+    tx.exec(
+      `CREATE TRIGGER fault_${store} BEFORE INSERT ON docs WHEN NEW.store = '${store}' BEGIN SELECT RAISE(ABORT, 'store faulted'); END`
+    );
+  });
+};
 
 const slot = (
   platform: string,
@@ -471,19 +511,9 @@ test("fan-out cascades validation models modes quota and one reserve", async () 
     const outcome = defined(outcomes[2]);
 
     assert.equal(outcome.state === "done" && outcome.text, "reserve answer");
-    const quotaDir = path.join(f.session, ".state", "quota");
 
-    // Empty-output breaker directories hold streak records, not cooldown observations.
-    const observations = fs
-      .readdirSync(quotaDir)
-      .filter((name) => !name.startsWith("empty-output-"))
-      .flatMap((name) =>
-        fs
-          .readdirSync(path.join(quotaDir, name))
-          .filter((file) => file !== "generation.json")
-      );
-
-    assert.equal(observations.length, 1);
+    // Empty-output breaker rows hold streak records, not cooldown observations.
+    assert.equal(observationRows(f).length, 1);
     f.deps.modes = () => ["cli", "desktop"];
     // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
     f.deps.delegate = async (_platform, _request, mode) => ({
@@ -1401,23 +1431,13 @@ test("terminal failures take no reserve and publish no cooldown", async () => {
       outcomes[0]?.state === "failed" && outcomes[0].cls,
       "capacity"
     );
-    const quotaDir = path.join(f.session, ".state", "quota");
     assert.ok(
-      fs.existsSync(quotaDir),
+      docRows(f, "quota").length > 0,
       "the quota store is consulted before the failure"
     );
 
-    // Empty-output breaker directories hold streak records, not cooldown observations.
-    const observations = fs
-      .readdirSync(quotaDir)
-      .filter((name) => !name.startsWith("empty-output-"))
-      .flatMap((name) =>
-        fs
-          .readdirSync(path.join(quotaDir, name))
-          .filter((file) => file !== "generation.json")
-      );
-
-    assert.deepEqual(observations, []);
+    // Empty-output breaker rows hold streak records, not cooldown observations.
+    assert.deepEqual(observationRows(f), []);
   } finally {
     f.cleanup();
   }
@@ -9328,9 +9348,14 @@ test("empty-output breaker faults fail open and keep the alias cascade", async (
   const f = sessionFixture();
 
   try {
-    // A regular file where the breaker's quota directory belongs makes every breaker read and write fail.
-    fs.mkdirSync(path.join(f.session, ".state"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, ".state", "quota"), "blocked");
+    // The rows the voices read hold the wrong shape and every breaker write aborts, so every breaker read and write fails.
+    faultStore(
+      f,
+      "empty_output",
+      ["a", "b"].map(
+        (model) => `.state/quota/empty-output-${keyHash("codex", model)}/1.json`
+      )
+    );
     f.script("codex", "a", "");
     f.script("codex", "b", "b answer");
     const slots = [slot("codex", ["a", "b"])];
@@ -9388,43 +9413,29 @@ const deadRound = async (
   );
 
 // Verdicts of one physical slot in write order, as `<kind>:<round>:<class or reason>`.
-const deadRows = (f: Fixture, slotId: string) => {
-  const root = path.join(f.session, ".state", "quota", "dead-cli");
-
-  if (!fs.existsSync(root)) {
-    return [];
-  }
-
-  return fs
-    .readdirSync(root)
-    .flatMap((hashed) =>
-      fs
-        .readdirSync(path.join(root, hashed))
-        .toSorted((a, b) => Math.trunc(Number(a)) - Math.trunc(Number(b)))
-        .map((file) =>
-          readJson(
-            path.join(root, hashed, file),
-            withFields({
-              slot: stringField,
-              kind: stringField,
-              round: optional(numeric),
-              cls: optional(stringField),
-              reason: optional(stringField),
-            })
-          )
-        )
+const deadRows = (f: Fixture, slotId: string) =>
+  docRows(f, "dead_cli")
+    .map(({ body }) =>
+      narrow(
+        body,
+        withFields({
+          slot: stringField,
+          seq: numeric,
+          kind: stringField,
+          round: optional(numeric),
+          cls: optional(stringField),
+          reason: optional(stringField),
+        })
+      )
     )
     .filter((row) => row.slot === slotId)
+    .toSorted((a, b) => a.seq - b.seq)
     .map((row) => `${row.kind}:${row.round}:${row.cls ?? row.reason}`);
-};
 
 const launched = (f: Fixture, platform: string) =>
   f.launches
     .filter((launch) => launch.platform === platform)
     .map((launch) => launch.request.model);
-
-const deadCliDirectory = (f: Fixture) =>
-  path.join(f.session, ".state", "quota", "dead-cli");
 
 test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () => {
   const f = sessionFixture();
@@ -9454,9 +9465,7 @@ test("dead-CLI breaker sends a dead slot to its reserve from round 3", async () 
       "round-failure:2:empty-output",
     ]);
     assert.deepEqual(
-      fs
-        .readdirSync(path.join(f.session, ".state", "quota"))
-        .filter((name) => name.startsWith("empty-output")),
+      docRows(f, "empty_output"),
       [],
       "review rounds leave the attempt-level streak untouched"
     );
@@ -9542,7 +9551,7 @@ test("dead-CLI breaker writes nothing for a healthy slot", async () => {
       await deadRound(f, `healthy-${round}`, [slot("codex")], round);
     }
 
-    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+    assert.deepEqual(docRows(f, "dead_cli"), []);
   } finally {
     f.cleanup();
   }
@@ -9863,9 +9872,10 @@ test("dead-CLI breaker faults fail open and keep the cascade", async () => {
   const f = sessionFixture();
 
   try {
-    // A regular file where the quota directory belongs makes every store read and write fail.
-    fs.mkdirSync(path.join(f.session, ".state"), { recursive: true });
-    fs.writeFileSync(path.join(f.session, ".state", "quota"), "blocked");
+    // The slot's rows hold the wrong shape and every dead-CLI write aborts, so every store read and write fails.
+    faultStore(f, "dead_cli", [
+      `.state/quota/dead-cli/${keyHash("codex", "codex[0]")}/1.json`,
+    ]);
     f.script("codex", "a", "");
     f.script("codex", "b", "b answer");
     const slots = [slot("codex", ["a", "b"])];
@@ -9920,7 +9930,7 @@ test("dead-CLI breaker leaves a native-first CLI fallback under the attempt-leve
     assert.equal(reasons[2], "empty-output-breaker");
     assert.ok(!reasons.includes("dead-cli-breaker"));
     assert.deepEqual(launched(f, "codex"), ["good", "good"]);
-    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+    assert.deepEqual(docRows(f, "dead_cli"), []);
   } finally {
     f.cleanup();
   }
@@ -9949,7 +9959,7 @@ test("dead-CLI breaker stays off without a review round", async () => {
     }
 
     assert.deepEqual(launched(f, "codex"), ["a", "a"]);
-    assert.equal(fs.existsSync(deadCliDirectory(f)), false);
+    assert.deepEqual(docRows(f, "dead_cli"), []);
   } finally {
     f.cleanup();
   }
