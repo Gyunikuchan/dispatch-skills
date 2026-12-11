@@ -120,10 +120,16 @@ export const hashes = (root: string, check = false) => {
 
   const entries = generateSkillHashes(skill);
   refreshComponents(skill, entries);
-  fs.writeFileSync(
-    path.join(skill, MANIFEST_NAME),
-    `${JSON.stringify({ ...packageVersion(root), ...entries }, null, 2)}\n`
-  );
+  const manifest = path.join(skill, MANIFEST_NAME);
+  const generated = `${JSON.stringify({ ...packageVersion(root), ...entries }, null, 2)}\n`;
+
+  // NOTE: Windows can refuse to truncate the manifest during the pre-commit hook (UNKNOWN), so skip a same-bytes rewrite.
+  if (
+    !fs.existsSync(manifest) ||
+    fs.readFileSync(manifest, "utf-8") !== generated
+  ) {
+    fs.writeFileSync(manifest, generated);
+  }
 
   return [];
 };
