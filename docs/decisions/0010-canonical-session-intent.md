@@ -13,7 +13,7 @@ Scattering temporary files across the repository or moving sessions to OS temp c
 
 ### Session artifact governance
 
-Keep human deliverables (`.spec.md`, `.design.md`, `.plan.md`, `.walkthrough.md`, context maps) and machine evidence (`ledger.jsonl`, `.state/`) together in one authoritative workspace session folder (`.scratch/dispatch-skills/<session>/`), identified in the handoff and retained until deliberate cleanup. An existing resolved spec keeps its path rather than copying into the session.
+Keep human deliverables (`.spec.md`, `.design.md`, `.plan.md`, `.walkthrough.md`, context maps) and machine evidence (`session.db`, `.state/`) together in one authoritative workspace session folder (`.scratch/dispatch-skills/<session>/`), identified in the handoff and retained until deliberate cleanup. An existing resolved spec keeps its path rather than copying into the session.
 
 ### Layered governing documents
 

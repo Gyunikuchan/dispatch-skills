@@ -20,7 +20,9 @@
 | platform | Agent harness (`claude`, `agy`, `copilot`, `opencode`, `codex`) that hosts sessions or runs platform delegates. | provider CLI, provider controls |
 | model provider | Upstream model provider inside a multi-provider platform (e.g., OpenCode `provider/model`). | harness provider |
 | tool | Deterministic CLI operation invoked by the orchestrator. |  |
-| ledger | Append-only record of approvals, edits, evidence, writers and integration. |  |
+| ledger | Append-only record of approvals, edits, evidence, writers and integration, stored in the session database. |  |
+| session database | One `session.db` per session folder; it stores the ledger, manifest, tool-internal records and leases. Read records through `ledger query`, never the file (ADR 0025). |  |
+| lease | A `session.db` row that serializes a critical section longer than one transaction: the `session`, `review:<review>` and `delegate run` claims; a same-host dead owner is taken over. |  |
 | increment record | Ledger record (`increment`, phase `seeded`, `launched`, `completed` or `blocked`) in a design session that tracks one design increment session. |  |
 | result file | Full output artifact named by a tool's compact stdout path. |  |
 | controller capture | Frozen copy of the committed `skills/dispatch/` tree that `session controller-capture` writes under the session for a self-build. |  |
