@@ -1518,7 +1518,7 @@ describe("test-cleanup brief", () => {
         "work.plan.md",
         "Run no Git write commands",
         "- Prune:",
-        '{"removed": ["SC1"], "deleted": 0, "merged": 0}',
+        '{"removed": [], "deleted": 0, "merged": 0}',
       ]);
       assert.ok(
         !brief.includes("Writer focus (task writers only"),

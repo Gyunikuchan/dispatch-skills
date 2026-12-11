@@ -887,7 +887,7 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     "{{quality}}",
   ]);
   // NOTE: parity: integrate.ts parses this JSON object from the cleanup reply.
-  assert.ok(brief.includes('{"removed": ["SC1"], "deleted": 0, "merged": 0}'));
+  assert.ok(brief.includes('{"removed": [], "deleted": 0, "merged": 0}'));
   assert.doesNotMatch(brief, /\]\(/u);
 
   // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.

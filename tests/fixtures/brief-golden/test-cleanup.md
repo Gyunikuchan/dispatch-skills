@@ -15,7 +15,7 @@ Prune stale, redundant, and over-tiered tests under the rules below.
 ## Rules
 
 - Apply `## Quality` below (executing `- Prune:` and ignoring `- Writer focus`) to in-scope tests.
-- Before a coverage-preserving deletion or downgrade, cite the exact surviving test path and contract oracle (cite the prune reason instead only for `- Prune:` `the past`/`nothing` prunes with no surviving coverage); downgrade an over-tiered test only when every retained criterion's `Check:` still runs at least one test and every replacement test path is already executed by an existing non-removed `Check:` or `contract` command. Keep uncited or uncertain tests intact and flag them (including `Check:`-pinned downgrades leaving a `Check:` empty) under concerns.
+- Delete or downgrade a test only when its coverage survives: cite the surviving test path and contract oracle, or the prune reason for a `- Prune:` `the past`/`nothing` prune. A downgrade must leave every retained criterion's `Check:` running a test, through replacement paths a non-removed `Check:` or `contract` command already runs. Keep uncited or uncertain tests intact and flag them, and any downgrade that would empty a `Check:`, under concerns.
 - Merges/renames keep every name a retained criterion `Check` selects.
 - Run only edited test files after edits; fix tests you broke and revert unjustified deletions.
 - Flag needed production fixes, test-only production helpers, or apparent pre-existing defects under concerns without silently altering production or expected test behavior.
@@ -48,8 +48,8 @@ Report status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; one-line summary; changed fi
 End with one fenced `json` block and nothing after:
 
 ```json
-{"removed": ["SC1"], "deleted": 0, "merged": 0}
+{"removed": [], "deleted": 0, "merged": 0}
 ```
 
-- `removed`: criterion IDs whose Check runs no test, original or replacement, after edits (`[]` if none).
+- `removed`: criteria whose `Check:` your edits left running no test (`[]` if none). The toolkit skips their checks and keeps their pre-cleanup evidence, so a wrong entry hides a check; a missed one fails at `check run`.
 - `deleted`/`merged`: non-negative integer counts.
