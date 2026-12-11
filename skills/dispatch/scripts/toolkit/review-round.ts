@@ -371,7 +371,7 @@ const admit = async (env: ReviewRoundEnv) => {
 
   if (admitted.state === "requires-ceiling-resolution") {
     const id = ceilingId(review, admitted.ceiling);
-    await withLedger(session, "review ceiling", deps, async (tx) => {
+    await withLedger(session, deps, async (tx) => {
       await tx.append({
         kind: "escalation",
         by: "tool",
@@ -1095,7 +1095,7 @@ const supersede = async (
   const pending = readStoredJson<Finalized>(pendingFile);
 
   if (pending) {
-    await withLedger(session, "review supersede", deps, async (tx) => {
+    await withLedger(session, deps, async (tx) => {
       for (const escalation of pending.escalations) {
         // oxlint-disable-next-line typescript/no-base-to-string -- record data fields are schema-validated scalars; stringification renders their scalar text.
         if (String(escalation.data["id"]).startsWith("rejection:")) {
@@ -1764,7 +1764,7 @@ const publishRound = async (
     );
   }
 
-  await withLedger(session, "review finalize", deps, async (tx) => {
+  await withLedger(session, deps, async (tx) => {
     for (const escalation of pending.escalations) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
       await tx.append(escalation);

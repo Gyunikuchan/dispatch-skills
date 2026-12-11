@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   canonicalRepositoryRoot,
   initSession,
@@ -244,10 +245,10 @@ const seedRepo = async (
 
 type SeedRepo = Awaited<ReturnType<typeof seedRepo>>;
 
-/** What a refused seed must leave untouched: the session folders and the design ledger bytes. */
+/** What a refused seed must leave untouched: the session folders and the design ledger rows. */
 const snapshot = (r: SeedRepo) => ({
   folders: tree(r.sessionRoot),
-  ledger: fs.readFileSync(path.join(r.design, "ledger.jsonl"), "utf-8"),
+  ledger: foldLedger(r.design),
 });
 
 const seededRecords = (r: SeedRepo) =>
@@ -448,15 +449,17 @@ test("a missing increment is reseeded into a new folder and the new directory is
   }
 });
 
-test("a rerun after a crash between rename and record appends the seeded record once", async () => {
+test("a rerun after a crash between creating the session and recording it appends the seeded record once", async () => {
   const r = await seedRepo();
 
   try {
-    const ledger = path.join(r.design, "ledger.jsonl");
-    const before = fs.readFileSync(ledger);
+    const { lastSeq } = foldLedger(r.design);
     const seeded = await r.seed("I01");
-    // The crash left the renamed session without its record in the design ledger.
-    fs.writeFileSync(ledger, before);
+
+    // The crash left the created session without its record in the design ledger.
+    writeDb(r.design, (tx) => {
+      tx.prepare("DELETE FROM ledger WHERE seq > ?").run(lastSeq);
+    });
     assert.equal(seededRecords(r).length, 0);
 
     const recovered = await r.seed("I01");
@@ -475,10 +478,12 @@ test("an existing session that differs from the design refuses with session-mism
 
   try {
     const seeded = await r.seed("I01");
-    const ledger = path.join(seeded.path, "ledger.jsonl");
-    const original = fs.readFileSync(ledger, "utf-8");
 
-    fs.writeFileSync(ledger, original.replace("confirmed", "other quote"));
+    writeDb(seeded.path, (tx) => {
+      tx.exec(
+        "UPDATE ledger SET record = replace(record, 'confirmed', 'other quote')"
+      );
+    });
     await assert.rejects(
       r.seed("I01"),
       (error) =>
@@ -487,7 +492,9 @@ test("an existing session that differs from the design refuses with session-mism
         /session-mismatch/u.test(error.message)
     );
 
-    fs.writeFileSync(ledger, "{torn");
+    writeDb(seeded.path, (tx) => {
+      tx.exec("UPDATE ledger SET record = 'not json'");
+    });
     await assert.rejects(
       r.seed("I01"),
       (error) => toolFailure(error) && /session-mismatch/u.test(error.message)
@@ -550,7 +557,6 @@ test("session list orders by the last ledger time then the manifest time and app
     );
 
     await l.create("late", new Date("2026-12-08T10:00:00Z"));
-    fs.mkdirSync(path.join(l.sessionRoot, ".seed-abc"));
 
     const rows = await l.list();
     assert.deepEqual(
@@ -590,11 +596,14 @@ test("session list reports an unreadable ledger or manifest as a row and keeps l
       new Date("2026-12-08T08:00:00Z")
     );
 
-    fs.writeFileSync(
-      path.join(badLedger, "ledger.jsonl"),
-      "not json\nnot json\n"
-    );
-    fs.writeFileSync(path.join(badManifest, "manifest.json"), "{");
+    writeDb(badLedger, (tx) => {
+      tx.exec(
+        "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (1, 'note', 'bad', 'tool', 'now', 'not json')"
+      );
+    });
+    writeDb(badManifest, (tx) => {
+      tx.exec("UPDATE manifest SET body = '{'");
+    });
 
     const rows = await l.list();
     assert.deepEqual(
@@ -621,6 +630,75 @@ test("session list reports an unreadable ledger or manifest as a row and keeps l
       unreadable: true,
       error: defined(rows[2]?.error),
     });
+  } finally {
+    l.f.cleanup();
+    fs.rmSync(l.root, { recursive: true, force: true });
+  }
+});
+
+test("session list marks legacy folders without opening them and keeps listing the rest", async () => {
+  const l = listRepo();
+
+  try {
+    const current = await l.create("current", new Date("2026-12-08T10:00:00Z"));
+    const dir = (name: string) => path.join(l.sessionRoot, name);
+    const manifestOnly = "20261208T0900Z-old-manifest";
+    const ledgerOnly = "20261208T0800Z-old-ledger";
+    const both = "20261208T0700Z-old-both";
+
+    const manifestText = (name: string) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        folderName: name,
+        sessionId: "old",
+        safeSessionId: "old",
+        repositoryRoot: l.root,
+        sessionTitle: "old title",
+        objective: "Retired objective",
+        createdAt: "2026-12-08T06:00:00.000Z",
+        lastUsedAt: "2026-12-08T06:30:00.000Z",
+        location: "workspace",
+      });
+
+    for (const [name, files] of [
+      [manifestOnly, ["manifest.json"]],
+      [ledgerOnly, ["ledger.jsonl"]],
+      [both, ["manifest.json", "ledger.jsonl"]],
+    ] as const) {
+      fs.mkdirSync(dir(name));
+
+      for (const file of files) {
+        fs.writeFileSync(
+          path.join(dir(name), file),
+          file === "manifest.json" ? manifestText(name) : ""
+        );
+      }
+    }
+
+    const rows = await l.list();
+    const row = (name: string) => rows.find((item) => item.folderName === name);
+
+    assert.deepEqual(
+      rows.map((item) => item.folderName).toSorted(),
+      [path.basename(current), manifestOnly, ledgerOnly, both].toSorted()
+    );
+    assert.equal(row(path.basename(current))?.legacy, undefined);
+    assert.deepEqual(row(both), {
+      folderName: both,
+      objective: "Retired objective",
+      lastUsedAt: "2026-12-08T06:30:00.000Z",
+      status: null,
+      legacy: true,
+    });
+    assert.deepEqual(row(ledgerOnly), {
+      folderName: ledgerOnly,
+      objective: null,
+      lastUsedAt: null,
+      status: null,
+      legacy: true,
+    });
+    assert.equal(row(manifestOnly)?.legacy, true);
+    assert.deepEqual(fs.readdirSync(dir(ledgerOnly)), ["ledger.jsonl"]);
   } finally {
     l.f.cleanup();
     fs.rmSync(l.root, { recursive: true, force: true });

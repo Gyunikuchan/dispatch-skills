@@ -3,7 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
@@ -34,8 +39,6 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
       data: { spec: "s.spec.md", plan: "p.plan.md", design: "d.design.md" },
     };
 
-    const ledger = path.join(f.session, "ledger.jsonl");
-
     for (const [kind, file] of [
       ["spec", "p.plan.md"],
       ["plan", "s.spec.md"],
@@ -54,14 +57,14 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
         f.output().summary,
         new RegExp(String.raw`data\.` + kind, "u")
       );
-      assert.equal(fs.existsSync(ledger), false);
+      assert.deepEqual(foldLedger(f.session).records, []);
     }
 
     assert.equal(await append(bind), 0);
-    const bytes = fs.readFileSync(ledger, "utf-8");
+    const stored = foldLedger(f.session).records;
     fs.unlinkSync(path.join(f.root, "s.spec.md"));
     assert.equal(await append(bind), 0);
-    assert.equal(fs.readFileSync(ledger, "utf-8"), bytes);
+    assert.deepEqual(foldLedger(f.session).records, stored);
 
     const legacy = {
       ...bind,
@@ -69,15 +72,19 @@ test("ledger bind suffixes match their keys while prior retries stay write-free"
       data: { spec: "p.plan.md", plan: "p.plan.md" },
     };
 
-    const prior = `${bytes + JSON.stringify({ ...legacy, seq: 2, at: "now" })}\n`;
-    fs.writeFileSync(ledger, prior);
+    // The stored row holds a bind link that validateRecord now refuses, as an earlier version allowed.
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [{ ...legacy, seq: 2, at: "now" }]);
+    });
+
+    const prior = foldLedger(f.session);
     assert.equal(await append(legacy), 0);
     assert.equal(
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")).deduped,
       true
     );
-    assert.equal(fs.readFileSync(ledger, "utf-8"), prior);
+    assert.deepEqual(foldLedger(f.session), prior);
   } finally {
     f.cleanup();
   }

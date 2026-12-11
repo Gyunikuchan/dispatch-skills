@@ -5,9 +5,19 @@ import path from "node:path";
 import { mock } from "node:test";
 
 import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import { nodeLinkFs } from "../../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import type { PlatformId } from "../../../../skills/dispatch/scripts/lib/platform-registry.ts";
-import { canonicalRepositoryRoot } from "../../../../skills/dispatch/scripts/lib/session.ts";
+import {
+  createSessionDb,
+  readDb,
+  writeDb,
+  writeManifestBody,
+} from "../../../../skills/dispatch/scripts/lib/session-db.ts";
+import {
+  canonicalRepositoryRoot,
+  readManifest,
+} from "../../../../skills/dispatch/scripts/lib/session.ts";
 import type {
   DelegateRequest,
   ModeId,
@@ -15,6 +25,7 @@ import type {
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { memoryFs } from "../../../helpers/memory-fs.ts";
+import { useMemorySessionDb } from "../../../helpers/session-db.ts";
 
 /** Writes `value` as one JSON line, creating its directory. */
 export const writeJson = (file: string, value: unknown) => {
@@ -68,6 +79,24 @@ export const useMemoryAtomicWrite = () => {
   };
 };
 
+/** The names of the lease rows a session holds. */
+export const leaseNames = (session: string) =>
+  readDb(session, (db) =>
+    db
+      .prepare("SELECT name FROM leases ORDER BY name")
+      .all()
+      .map(({ name }) => name)
+  );
+
+/** Merges `patch` into the manifest row of `session`. */
+export const patchManifest = (session: string, patch: JsonObject) => {
+  const manifest = { ...readManifest(session), ...patch };
+
+  writeDb(session, (tx) => {
+    writeManifestBody(tx, manifest);
+  });
+};
+
 export const sessionFixture = (options: { memory?: boolean } = {}) => {
   const root =
     options.memory === true
@@ -84,16 +113,18 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
   );
 
   fs.mkdirSync(session, { recursive: true });
-  fs.writeFileSync(
-    path.join(session, "manifest.json"),
-    JSON.stringify({
+
+  const restoreDb = useMemorySessionDb(root);
+
+  createSessionDb(session, {
+    manifest: {
       schemaVersion: 1,
       folderName: path.basename(session),
       sessionId: "test",
       safeSessionId: "test",
       repositoryRoot: canonicalRepositoryRoot(root),
-    })
-  );
+    },
+  });
   const lines: string[] = [];
   const sleeps: number[] = [];
   const replies = new Map<string, RunOutcome>();
@@ -202,6 +233,8 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
       };
     },
     cleanup: () => {
+      restoreDb();
+
       if (restore) {
         restore();
       } else {

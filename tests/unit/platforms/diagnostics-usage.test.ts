@@ -1055,11 +1055,7 @@ test("wrapUp and delegate turns/toolCalls/toolTurns survive runner -> observeToo
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
     const facts = sanitizeFacts(
-      sessionFacts(
-        f.session,
-        { records: [], lastSeq: 0, torn: null },
-        "complete"
-      )
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
     );
 
     const inv = defined(facts.invocations[0]);

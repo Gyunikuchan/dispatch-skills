@@ -1,29 +1,91 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import {
+  createSessionDb,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import {
+  createSession,
   findRepoRoot,
   folderName,
   FOLDER_NAME,
   initSession,
+  isManifestError,
   readManifest,
   reactivateSession,
   recordHost,
+  scanSession,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
+import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { ToolError } from "../../../skills/dispatch/scripts/lib/tool-error.ts";
+import { memoryFs } from "../../helpers/memory-fs.ts";
+import { useMemorySessionDb } from "../../helpers/session-db.ts";
 
 const now = new Date("2026-09-29T17:54:00.000Z");
 
-const repo = () => {
+const seed = (seq: number) => ({
+  seq,
+  kind: "note",
+  key: `k${seq}`,
+  by: "tool",
+  at: now.toISOString(),
+});
+
+/** A repository on a temporary folder with its session databases in memory, so only empty session folders reach the disk. */
+const repo = (t: TestContext) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "session-"));
   const root = path.join(base, "repo");
-  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
-  const temp = path.join(base, "tmp");
-  fs.mkdirSync(temp);
+  const restoreDb = useMemorySessionDb(base);
 
-  return { root, temp };
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+  t.after(() => {
+    restoreDb();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  return { root, temp: path.join(base, "tmp") };
+};
+
+/** A folder root held entirely in memory; the real path of a memory entry reads back lowercased on Windows, so only tests that never resolve it use this. */
+const memoryRoot = (t: TestContext) => {
+  const root = path.join(os.tmpdir(), `session-${crypto.randomUUID()}`);
+  const restoreFs = memoryFs(root);
+  const restoreDb = useMemorySessionDb(root);
+
+  t.after(() => {
+    restoreDb();
+    restoreFs();
+  });
+
+  return root;
+};
+
+const manifestFor = (name: string, sessionId: string): Manifest => ({
+  schemaVersion: 1,
+  folderName: name,
+  sessionId,
+  safeSessionId: sessionId,
+  repositoryRoot: "/repo",
+  sessionTitle: "demo",
+  createdAt: now.toISOString(),
+  lastUsedAt: now.toISOString(),
+  location: "workspace",
+});
+
+const refusalOf = (action: () => unknown) => {
+  try {
+    action();
+  } catch (error) {
+    return error;
+  }
+
+  return assert.fail("expected a refusal");
 };
 
 // SECTION: Session directory and lifecycle
@@ -50,8 +112,8 @@ test("repository root: ancestor Git metadata identifies the root; absence return
   );
 });
 
-test("session matching skips corrupt unrelated directories and matches by manifest", () => {
-  const { root } = repo();
+test("session matching skips corrupt unrelated directories and matches by manifest", (t) => {
+  const { root } = repo(t);
 
   const created = initSession({
     repositoryRoot: root,
@@ -117,7 +179,7 @@ test("session matching skips corrupt unrelated directories and matches by manife
 });
 
 test("held claim waits for the winner and reuses its folder", (t) => {
-  const { root } = repo();
+  const { root } = repo(t);
 
   const first = initSession({
     repositoryRoot: root,
@@ -130,13 +192,14 @@ test("held claim waits for the winner and reuses its folder", (t) => {
   fs.mkdirSync(claim);
   const winner = path.join(path.dirname(first), "20260929T1754Z-demo-1");
   fs.mkdirSync(winner);
-  fs.writeFileSync(
-    path.join(winner, "manifest.json"),
-    fs
-      .readFileSync(path.join(first, "manifest.json"), "utf-8")
-      .replaceAll('"c1"', '"c2"')
-      .replace("20260929T1754Z-demo", "20260929T1754Z-demo-1")
-  );
+  createSessionDb(winner, {
+    manifest: {
+      ...readManifest(first),
+      sessionId: "c2",
+      safeSessionId: "c2",
+      folderName: path.basename(winner),
+    },
+  });
   assert.equal(
     initSession({
       repositoryRoot: root,
@@ -168,8 +231,8 @@ test("held claim waits for the winner and reuses its folder", (t) => {
   );
 });
 
-test("session reactivate validates repository and rejects external locations", () => {
-  const { root, temp } = repo();
+test("session reactivate validates repository and rejects external locations", (t) => {
+  const { root, temp } = repo(t);
 
   const dir = initSession({
     repositoryRoot: root,
@@ -181,7 +244,7 @@ test("session reactivate validates repository and rejects external locations", (
   assert.equal(reactivateSession(dir, root), dir);
 
   // Different repository root is rejected.
-  const otherRepo = fs.mkdtempSync(path.join(os.tmpdir(), "other-repo-"));
+  const otherRepo = path.join(root, "other-repo");
   fs.mkdirSync(path.join(otherRepo, ".git"), { recursive: true });
   assert.throws(
     () => reactivateSession(dir, otherRepo),
@@ -191,20 +254,165 @@ test("session reactivate validates repository and rejects external locations", (
   // External location with valid repo in manifest is rejected.
   const external = path.join(temp, path.basename(dir));
   fs.mkdirSync(external, { recursive: true });
-  fs.writeFileSync(
-    path.join(external, "manifest.json"),
-    fs.readFileSync(path.join(dir, "manifest.json"), "utf-8")
-  );
+  createSessionDb(external, { manifest: { ...readManifest(dir) } });
   assert.throws(
     () => reactivateSession(external, root),
     /outside the workspace session root/u
   );
 });
 
-// SECTION: Manifest writes
+// SECTION: Creation
 
-const sessionDir = () => {
-  const { root } = repo();
+test("two sessions with one objective in one minute land in distinct folders", (t) => {
+  const { root } = repo(t);
+
+  const names = ["a", "b", "c"].map((sessionId) =>
+    path.basename(
+      initSession({
+        repositoryRoot: root,
+        sessionId,
+        sessionTitle: "same objective",
+        now,
+      }).path
+    )
+  );
+
+  assert.deepEqual(names, [
+    "20260929T1754Z-same-objective",
+    "20260929T1754Z-same-objective-1",
+    "20260929T1754Z-same-objective-2",
+  ]);
+});
+
+test("a failed database creation removes the reserved folder", (t) => {
+  const root = memoryRoot(t);
+  const sessions = path.join(root, "sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+
+  const name = "20260929T1754Z-demo";
+
+  const refusal = refusalOf(() =>
+    // The duplicate seq violates the ledger primary key after the folder is reserved.
+    createSession(sessions, name, (folder) => manifestFor(folder, "s1"), [
+      seed(1),
+      seed(1),
+    ])
+  );
+
+  assert.ok(refusal instanceof ToolError);
+  assert.equal(refusal.reason, "state-unreadable");
+  assert.equal(fs.existsSync(path.join(sessions, name)), false);
+
+  const retry = createSession(sessions, name, (folder) =>
+    manifestFor(folder, "s1")
+  );
+
+  assert.equal(retry, path.join(sessions, name));
+  assert.equal(readManifest(retry).folderName, name);
+});
+
+// SECTION: Gate and scan
+
+const legacyFolder = (root: string, files: Record<string, string>) => {
+  const dir = path.join(root, "20260929T1754Z-old");
+  fs.mkdirSync(dir, { recursive: true });
+
+  for (const [file, text] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+
+  return dir;
+};
+
+const legacyManifestText = JSON.stringify(
+  manifestFor("20260929T1754Z-old", "old")
+);
+
+test("a folder with a legacy file and no database refuses legacy-session and a folder with neither keeps the manifest error", (t) => {
+  const root = memoryRoot(t);
+
+  for (const files of [
+    { "manifest.json": legacyManifestText },
+    { "ledger.jsonl": "" },
+    { "manifest.json": legacyManifestText, "ledger.jsonl": "" },
+  ]) {
+    const dir = legacyFolder(root, files);
+    const refusal = refusalOf(() => readManifest(dir));
+
+    assert.ok(refusal instanceof ToolError);
+    assert.deepEqual([refusal.exit, refusal.reason], [4, "legacy-session"]);
+    assert.deepEqual(
+      fs.readdirSync(dir).toSorted(),
+      Object.keys(files).toSorted()
+    );
+    fs.rmSync(dir, { recursive: true });
+  }
+
+  const empty = legacyFolder(root, {});
+  const missing = refusalOf(() => readManifest(empty));
+
+  assert.ok(isManifestError(missing));
+  assert.ok(!(missing instanceof ToolError));
+  assert.deepEqual(fs.readdirSync(empty), []);
+});
+
+test("a manifest row whose body is not JSON keeps the manifest error", (t) => {
+  const root = memoryRoot(t);
+  const name = "20260929T1754Z-demo";
+  const dir = createSession(root, name, (folder) => manifestFor(folder, "s1"));
+
+  writeDb(dir, (tx) => {
+    tx.prepare("UPDATE manifest SET body = ? WHERE id = 1").run("{not json");
+  });
+
+  const refusal = refusalOf(() => readManifest(dir));
+
+  assert.ok(isManifestError(refusal));
+  assert.ok(!(refusal instanceof ToolError));
+  assert.match(refusal.message, /missing or invalid/u);
+  assert.ok(refusal.message.endsWith(path.join(dir, "session.db")));
+});
+
+test("scanSession classifies current, legacy and unreadable folders", (t) => {
+  const root = memoryRoot(t);
+  const name = "20260929T1754Z-demo";
+
+  const current = createSession(root, name, (folder) =>
+    manifestFor(folder, "s1")
+  );
+
+  const scanned = scanSession(current);
+
+  assert.equal(scanned.kind, "current");
+  assert.equal(scanned.kind === "current" && scanned.manifest.sessionId, "s1");
+
+  // A version-1 database read against version 2 is legacy and keeps its manifest.
+  const older = scanSession(current, 2);
+
+  assert.equal(older.kind, "legacy");
+  assert.equal(older.kind === "legacy" && older.manifest?.sessionId, "s1");
+  assert.equal(scanSession(current, 1).kind, "current");
+  assert.equal(scanSession(current, 0).kind, "unreadable");
+
+  const legacy = legacyFolder(root, { "manifest.json": legacyManifestText });
+  const legacyScan = scanSession(legacy);
+
+  assert.equal(legacyScan.kind, "legacy");
+  assert.equal(
+    legacyScan.kind === "legacy" && legacyScan.manifest?.sessionId,
+    "old"
+  );
+
+  const reserved = path.join(root, "20260929T1754Z-reserved");
+  fs.mkdirSync(reserved);
+
+  assert.equal(scanSession(reserved).kind, "unreadable");
+});
+
+// SECTION: Host
+
+const sessionDir = (t: TestContext) => {
+  const { root } = repo(t);
 
   return initSession({
     repositoryRoot: root,
@@ -214,51 +422,31 @@ const sessionDir = () => {
   }).path;
 };
 
-test("manifest write survives a transient Windows rename refusal", (t) => {
-  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
-  assert.ok(descriptor);
-  Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
-  t.after(() => Object.defineProperty(process, "platform", descriptor));
-  const dir = sessionDir();
-  const rename = fs.renameSync;
-  let refusals = 0;
-
-  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  t.mock.method(fs, "renameSync", ((from: fs.PathLike, to: fs.PathLike) => {
-    if (String(to).endsWith("manifest.json") && refusals < 2) {
-      refusals += 1;
-
-      throw Object.assign(new Error("manifest held open"), { code: "EPERM" });
-    }
-
-    rename(from, to);
-  }) as typeof fs.renameSync);
-
+test("recording a host writes the manifest row once and only when it changes", (t) => {
+  const dir = sessionDir(t);
   recordHost(dir, "claude");
-
-  assert.equal(refusals, 2);
   assert.equal(readManifest(dir).host, "claude");
-  assert.deepEqual(
-    fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")),
-    []
-  );
-});
 
-test("recording the host already on the manifest writes nothing", () => {
-  const dir = sessionDir();
-  recordHost(dir, "claude");
-  const manifest = path.join(dir, "manifest.json");
-  const before = fs.readFileSync(manifest, "utf-8");
-  fs.utimesSync(manifest, new Date(0), new Date(0));
+  // Any later manifest write aborts, so an unchanged host proves no write was attempted.
+  writeDb(dir, (tx) => {
+    tx.exec(
+      "CREATE TRIGGER no_manifest_write BEFORE UPDATE ON manifest BEGIN SELECT RAISE(ABORT, 'manifest written'); END"
+    );
+  });
 
   recordHost(dir, "claude");
 
-  assert.equal(fs.statSync(manifest).mtimeMs, 0);
-  assert.equal(fs.readFileSync(manifest, "utf-8"), before);
+  const refusal = refusalOf(() => {
+    recordHost(dir, "codex");
+  });
+
+  assert.ok(refusal instanceof ToolError);
+  assert.equal(refusal.reason, "state-unreadable");
+  assert.equal(readManifest(dir).host, "claude");
 });
 
-test("recording a different host replaces the manifest host", () => {
-  const dir = sessionDir();
+test("recording a different host replaces the manifest host", (t) => {
+  const dir = sessionDir(t);
   recordHost(dir, "claude");
   recordHost(dir, "codex");
 

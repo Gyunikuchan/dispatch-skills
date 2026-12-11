@@ -51,7 +51,12 @@ import type { JsonObject } from "../../helpers/guards.ts";
 import { lines, usageFs, query } from "../../helpers/usage-fs.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
-import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
+import {
+  captureRuns,
+  patchManifest,
+  sessionFixture,
+  writeJson,
+} from "./helpers/session.ts";
 
 const copilotCalls = (model: string) => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
@@ -824,7 +829,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
           usage: { input: 1_000_000, output: 0 },
         },
       ]);
-      const fold = { records: [], lastSeq: 0, torn: null };
+      const fold = { records: [], lastSeq: 0 };
       const skill = path.join(f.root, "skill");
       fs.mkdirSync(skill);
       f.deps.skillRoot = skill;
@@ -947,12 +952,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
       fs.mkdirSync(skill);
       const config = path.join(skill, "config.local.jsonc");
       f.deps.skillRoot = skill;
-      const manifestPath = path.join(f.session, "manifest.json");
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      manifest.createdAt = new Date(1000).toISOString();
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
       f.deps.orchestrator = { platform: "claude", model: null };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
       f.deps.clock = () => 2000;
@@ -1040,9 +1040,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
         /host unavailable: read-error:EACCES/u
       );
       f.lines.splice(0);
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      manifest.createdAt = "invalid";
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      patchManifest(f.session, { createdAt: "invalid" });
       assert.equal(
         await main(["diagnostics", "render", "--session", f.session], f.deps),
         0
@@ -1062,12 +1060,7 @@ test("diagnostics render honors the enabled toggle across render, cost, failure 
     const f = await hostTest_fixture();
 
     try {
-      const manifestPath = path.join(f.session, "manifest.json");
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      manifest.createdAt = new Date(1000).toISOString();
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
       f.deps.clock = () => 2000;
       f.deps.orchestrator = { platform: "claude", model: null };
       f.deps.env = { CLAUDE_CODE_SESSION_ID: "thread" };
@@ -1489,7 +1482,7 @@ test("Overview lists each zero-invocation phase without folding", () => {
       ],
       reviews: [],
     });
-    const fold = { records: [], lastSeq: 0, torn: null };
+    const fold = { records: [], lastSeq: 0 };
 
     const facts = sessionFacts(f.session, fold, "complete", {
       manifest: readManifest(f.session),
@@ -1538,7 +1531,7 @@ test("legend defines symbols and units, and empty Grounding and Top findings are
   const f = sessionFixture({ memory: true });
 
   try {
-    const fold = { records: [], lastSeq: 0, torn: null };
+    const fold = { records: [], lastSeq: 0 };
 
     const facts = sessionFacts(f.session, fold, "complete", {
       manifest: readManifest(f.session),
@@ -1592,12 +1585,7 @@ test("round workload render reads each host session once and flags over-budget t
         path.join(skill, "config.local.jsonc"),
         '{"diagnostics":true}'
       );
-      const manifestPath = path.join(f.session, "manifest.json");
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
-      // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-      manifest.createdAt = new Date(1000).toISOString();
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      patchManifest(f.session, { createdAt: new Date(1000).toISOString() });
 
       const roundDir = path.join(
         f.session,
@@ -2631,7 +2619,7 @@ const renderHostSessions = (
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete",
       {
         manifest: {

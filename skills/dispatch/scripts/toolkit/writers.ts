@@ -489,7 +489,6 @@ export const create = async (
 
   const { value, postFold } = await withPostFold(
     ctx.session,
-    "worktree create",
     ctx.deps,
     async (tx) => {
       if (withBrief) {
@@ -545,101 +544,96 @@ export const create = async (
 export const submit = async (ctx: HandlerContext) => {
   const { id, paths } = taskId(ctx);
 
-  return await withPostFold(
-    ctx.session,
-    "worktree land",
-    ctx.deps,
-    async (tx) => {
-      const launch = launches(tx.fold, id).at(-1);
+  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    const launch = launches(tx.fold, id).at(-1);
 
-      if (!open(launch)) {
-        refuse("no-open-launch");
+    if (!open(launch)) {
+      refuse("no-open-launch");
+    }
+
+    const cwd = path.resolve(
+      ctx.session,
+      textValue(launch.record.data["path"])
+    );
+
+    const base = textValue(launchBase(launch.record)["commit"]);
+    let head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+
+    if (head === base) {
+      const changed = await changedPaths(ctx.deps, cwd, base);
+      const outside = changed.filter((p) => !paths.includes(p));
+
+      if (outside.length) {
+        refuse("out-of-scope", JSON.stringify({ paths: outside }));
       }
 
-      const cwd = path.resolve(
-        ctx.session,
-        textValue(launch.record.data["path"])
-      );
-
-      const base = textValue(launchBase(launch.record)["commit"]);
-      let head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
-
-      if (head === base) {
-        const changed = await changedPaths(ctx.deps, cwd, base);
-        const outside = changed.filter((p) => !paths.includes(p));
-
-        if (outside.length) {
-          refuse("out-of-scope", JSON.stringify({ paths: outside }));
-        }
-
-        if (!changed.length) {
-          refuse("no-changes");
-        }
-
-        await gitOk(ctx.deps, cwd, ["add", "-A"]);
-        // NOTE: plumbing skips host hooks, which may stage unowned generated files; integration commits still run them.
-        head = await gitOk(ctx.deps, cwd, [
-          "commit-tree",
-          await gitOk(ctx.deps, cwd, ["write-tree"]),
-          "-p",
-          base,
-          "-m",
-          `chore(dispatch): ${id} launch ${launch.launch}`,
-        ]);
-        await gitOk(ctx.deps, cwd, ["reset", "--soft", head]);
-        await ctx.deps.hook?.("submit:after-commit");
-      } else {
-        const parent = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD^"]);
-
-        if (parent !== base) {
-          refuse(
-            "submit-pending",
-            "Writer HEAD is not one commit beyond its base"
-          );
-        }
-
-        const diff = await gitPaths(ctx.deps, cwd, [
-          "diff",
-          "--name-only",
-          "--no-renames",
-          "-z",
-          base,
-          head,
-          "--",
-        ]);
-
-        const outside = diff.filter((p) => !paths.includes(p));
-
-        if (outside.length) {
-          await gitOk(ctx.deps, cwd, ["reset", "--soft", base]);
-          refuse("out-of-scope", JSON.stringify({ paths: outside }));
-        }
+      if (!changed.length) {
+        refuse("no-changes");
       }
 
-      await gitOk(ctx.deps, cwd, [
-        "update-ref",
-        candidateRef(ctx.manifest.safeSessionId, id, launch.launch),
-        head,
+      await gitOk(ctx.deps, cwd, ["add", "-A"]);
+      // NOTE: plumbing skips host hooks, which may stage unowned generated files; integration commits still run them.
+      head = await gitOk(ctx.deps, cwd, [
+        "commit-tree",
+        await gitOk(ctx.deps, cwd, ["write-tree"]),
+        "-p",
+        base,
+        "-m",
+        `chore(dispatch): ${id} launch ${launch.launch}`,
       ]);
-      await tx.append({
-        kind: "writer",
-        by: "tool",
-        data: {
-          phase: "finished",
-          task: id,
-          launch: launch.launch,
-          candidate: head,
-        },
-      });
+      await gitOk(ctx.deps, cwd, ["reset", "--soft", head]);
+      await ctx.deps.hook?.("submit:after-commit");
+    } else {
+      const parent = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD^"]);
 
-      return result({
+      if (parent !== base) {
+        refuse(
+          "submit-pending",
+          "Writer HEAD is not one commit beyond its base"
+        );
+      }
+
+      const diff = await gitPaths(ctx.deps, cwd, [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        base,
+        head,
+        "--",
+      ]);
+
+      const outside = diff.filter((p) => !paths.includes(p));
+
+      if (outside.length) {
+        await gitOk(ctx.deps, cwd, ["reset", "--soft", base]);
+        refuse("out-of-scope", JSON.stringify({ paths: outside }));
+      }
+    }
+
+    await gitOk(ctx.deps, cwd, [
+      "update-ref",
+      candidateRef(ctx.manifest.safeSessionId, id, launch.launch),
+      head,
+    ]);
+    await tx.append({
+      kind: "writer",
+      by: "tool",
+      data: {
+        phase: "finished",
         task: id,
         launch: launch.launch,
         candidate: head,
-        uncommitted: await changedPaths(ctx.deps, cwd, head),
-      });
-    }
-  );
+      },
+    });
+
+    return result({
+      task: id,
+      launch: launch.launch,
+      candidate: head,
+      uncommitted: await changedPaths(ctx.deps, cwd, head),
+    });
+  });
 };
 
 export const abandon = async (ctx: HandlerContext) => {
@@ -650,56 +644,51 @@ export const abandon = async (ctx: HandlerContext) => {
     throw new ToolError(1, "invalid-input", "A non-blank --reason is required");
   }
 
-  return await withPostFold(
-    ctx.session,
-    "worktree abandon",
-    ctx.deps,
-    async (tx) => {
-      const launch = launches(tx.fold, id).at(-1);
+  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    const launch = launches(tx.fold, id).at(-1);
 
-      if (!open(launch)) {
-        refuse("no-open-launch");
-      }
-
-      const worktreePath = textValue(launch.record.data["path"]);
-      const cwd = path.resolve(ctx.session, worktreePath);
-      const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
-
-      if (head !== launchBase(launch.record)["commit"]) {
-        refuse("submit-pending");
-      }
-
-      const tree = await testedTree(ctx.deps, ctx.session, cwd);
-
-      if (tree !== (await headTree(ctx.deps, cwd))) {
-        const commit = await gitOk(ctx.deps, cwd, [
-          "commit-tree",
-          tree,
-          "-p",
-          head,
-          "-m",
-          `dispatch abandoned: ${id}`,
-        ]);
-
-        await gitOk(ctx.deps, cwd, [
-          "update-ref",
-          abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),
-          commit,
-        ]);
-      }
-
-      await tx.append({
-        kind: "writer",
-        by: "tool",
-        data: { phase: "abandoned", task: id, launch: launch.launch, reason },
-      });
-
-      return result({
-        task: id,
-        launch: launch.launch,
-        path: worktreePath,
-        abandoned: true,
-      });
+    if (!open(launch)) {
+      refuse("no-open-launch");
     }
-  );
+
+    const worktreePath = textValue(launch.record.data["path"]);
+    const cwd = path.resolve(ctx.session, worktreePath);
+    const head = await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"]);
+
+    if (head !== launchBase(launch.record)["commit"]) {
+      refuse("submit-pending");
+    }
+
+    const tree = await testedTree(ctx.deps, ctx.session, cwd);
+
+    if (tree !== (await headTree(ctx.deps, cwd))) {
+      const commit = await gitOk(ctx.deps, cwd, [
+        "commit-tree",
+        tree,
+        "-p",
+        head,
+        "-m",
+        `dispatch abandoned: ${id}`,
+      ]);
+
+      await gitOk(ctx.deps, cwd, [
+        "update-ref",
+        abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),
+        commit,
+      ]);
+    }
+
+    await tx.append({
+      kind: "writer",
+      by: "tool",
+      data: { phase: "abandoned", task: id, launch: launch.launch, reason },
+    });
+
+    return result({
+      task: id,
+      launch: launch.launch,
+      path: worktreePath,
+      abandoned: true,
+    });
+  });
 };

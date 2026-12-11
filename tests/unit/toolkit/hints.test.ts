@@ -6,6 +6,10 @@ import { describe, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -32,6 +36,7 @@ import type {
   LedgerRecord,
 } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined } from "../../helpers/guards.ts";
+import { seedRows } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const SPEC_SOURCE =
@@ -94,7 +99,6 @@ const rec = (
 const makeFold = (...records: LedgerRecord[]) => ({
   records,
   lastSeq: records.at(-1)?.seq ?? 0,
-  torn: null,
 });
 
 const SPEC_HASH = `sha256:${"1".repeat(64)}`;
@@ -2946,10 +2950,11 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       // Corrupt ledger + explicit --level on doctor run still succeeds (fail-open hint omission); excluded actions also omit without folding
-      fs.writeFileSync(
-        path.join(f.session, "ledger.jsonl"),
-        '{"broken": true\n{"more":"broken"\n'
-      );
+      writeDb(f.session, (tx) => {
+        tx.prepare(
+          "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
+        ).run();
+      });
       f.lines.length = 0;
       assert.equal(
         await main(
@@ -2995,10 +3000,9 @@ describe("stepHint state machine and router hint envelope", () => {
           ),
         ];
 
-        fs.writeFileSync(
-          path.join(f500.session, "ledger.jsonl"),
-          `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`
-        );
+        writeDb(f500.session, (tx) => {
+          insertLedgerRows(tx, seedRows(rows));
+        });
         const manifest500 = readManifest(f500.session);
         const start = performance.now();
         const folded = foldLedger(f500.session);

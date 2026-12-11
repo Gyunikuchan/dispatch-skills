@@ -4685,7 +4685,7 @@ const runPlan = async (
 };
 
 const durableState = (f: ReviewFixture) => ({
-  ledger: fs.readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8"),
+  ledger: foldLedger(f.session).records,
   review: treeSnapshot(f.directory),
 });
 

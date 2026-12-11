@@ -4,7 +4,10 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { optional, parseJson, text, withFields } from "../../helpers/guards.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import {
   sessionFixture,
@@ -17,11 +20,6 @@ interface Seeded {
   impact?: string;
   trigger?: string;
 }
-
-const storedRow = withFields({
-  kind: text,
-  data: withFields({ impact: optional(text), trigger: optional(text) }),
-});
 
 const correctionHarness = () => {
   const f = sessionFixture({ memory: true });
@@ -76,34 +74,25 @@ const correctionHarness = () => {
     });
 
   const ready = async () => {
-    await Promise.resolve();
     f.artifact("mission.spec.md", "# Mission\n");
     f.artifact(
       "work.plan.md",
       "# Work\n\n## Review Findings & Resolutions\nDriver note.\n"
     );
 
-    const bind = {
-      seq: 1,
-      at: new Date().toISOString(),
-      kind: "bind",
-      by: "orchestrator",
-      key: "bind",
-      data: { spec: "mission.spec.md", plan: "work.plan.md" },
-    };
-
-    fs.writeFileSync(
-      path.join(f.session, "ledger.jsonl"),
-      `${JSON.stringify(bind)}\n`
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        by: "orchestrator",
+        key: "bind",
+        data: { spec: "mission.spec.md", plan: "work.plan.md" },
+      },
+      f.deps
     );
   };
 
-  const stored = () =>
-    fs
-      .readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8")
-      .trim()
-      .split(/\r?\n/u)
-      .map((row) => parseJson(row, storedRow));
+  const stored = () => foldLedger(f.session).records;
 
   return {
     f,
@@ -159,7 +148,10 @@ describe("severity corrections through the CLI", () => {
 
       const rulings = h.stored().filter((record) => record.kind === "ruling");
       assert.deepEqual(
-        rulings.map((record) => [record.data.impact, record.data.trigger]),
+        rulings.map((record) => [
+          record.data["impact"],
+          record.data["trigger"],
+        ]),
         [
           ["blocks", "realistic"],
           ["degrades", "realistic"],

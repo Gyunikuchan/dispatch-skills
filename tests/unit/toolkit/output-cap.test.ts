@@ -5,6 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  createSessionDb,
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
@@ -33,6 +38,8 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
 import { planSource } from "../../helpers/review-fixture.ts";
+import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { seedRows } from "./helpers/ledger-row.ts";
 import { copyDispatchRulesSources } from "./helpers/session.ts";
 
 const sessionFixture = () => {
@@ -50,16 +57,18 @@ const sessionFixture = () => {
   );
 
   fs.mkdirSync(session, { recursive: true });
-  fs.writeFileSync(
-    path.join(session, "manifest.json"),
-    JSON.stringify({
+
+  const restoreDb = useMemorySessionDb(root);
+
+  createSessionDb(session, {
+    manifest: {
       schemaVersion: 1,
       folderName: path.basename(session),
       sessionId: "test",
       safeSessionId: "test",
       repositoryRoot: fs.realpathSync(root),
-    })
-  );
+    },
+  });
 
   const lines: string[] = [];
   const replies = new Map<string, string>();
@@ -108,7 +117,10 @@ const sessionFixture = () => {
     session,
     lines,
     deps,
-    cleanup,
+    cleanup: () => {
+      restoreDb();
+      cleanup();
+    },
     artifact: (name: string, source: string) => {
       const file = path.join(root, name);
       fs.writeFileSync(file, source);
@@ -486,10 +498,9 @@ test("summary byte cap applies to every tool with full result files including re
         data: { id: `e${i}`, state: "open", summary: "pending" },
       }))
     );
-    fs.writeFileSync(
-      path.join(f.session, "ledger.jsonl"),
-      `${records.map((r) => JSON.stringify(r)).join("\n")}\n`
-    );
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, seedRows(records));
+    });
 
     const input = f.artifact(
       "record.json",
@@ -635,10 +646,9 @@ test("summary byte cap keeps all report rows in its result file", async () => {
       })),
     ];
 
-    fs.appendFileSync(
-      path.join(f.session, "ledger.jsonl"),
-      `${records.map((record) => JSON.stringify(record)).join("\n")}\n`
-    );
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, seedRows(records));
+    });
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
     fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":false}');

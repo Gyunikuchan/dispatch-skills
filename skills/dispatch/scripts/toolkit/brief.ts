@@ -117,39 +117,34 @@ export const renderBrief = async (ctx: HandlerContext) => {
     throw new ToolError(1, "invalid-input", "One task ID is required");
   }
 
-  const gated = await withLedger(
-    ctx.session,
-    "brief render",
-    ctx.deps,
-    async (tx) => {
-      const { bind, snapshot, source, parsed, selected } = writerBriefGates(
-        tx.fold,
-        ctx,
-        task
-      );
+  const gated = await withLedger(ctx.session, ctx.deps, async (tx) => {
+    const { bind, snapshot, source, parsed, selected } = writerBriefGates(
+      tx.fold,
+      ctx,
+      task
+    );
 
-      const launch = launches(tx.fold, task).at(-1);
+    const launch = launches(tx.fold, task).at(-1);
 
-      if (!launch || launch.finished || launch.abandoned || launch.superseded) {
-        throw new ToolError(4, "no-open-launch", `No open launch for ${task}`);
-      }
-
-      await ctx.deps.hook?.("brief:after-gate");
-      const recorded = selectedLevel(tx.fold);
-      const level = isLevel(recorded) ? recorded : DEFAULT_LEVEL;
-
-      return {
-        bind,
-        snapshot,
-        launch,
-        source,
-        parsed,
-        selected,
-        level,
-        postFold: tx.fold,
-      };
+    if (!launch || launch.finished || launch.abandoned || launch.superseded) {
+      throw new ToolError(4, "no-open-launch", `No open launch for ${task}`);
     }
-  );
+
+    await ctx.deps.hook?.("brief:after-gate");
+    const recorded = selectedLevel(tx.fold);
+    const level = isLevel(recorded) ? recorded : DEFAULT_LEVEL;
+
+    return {
+      bind,
+      snapshot,
+      launch,
+      source,
+      parsed,
+      selected,
+      level,
+      postFold: tx.fold,
+    };
+  });
 
   const { bind, snapshot, launch, source, parsed, selected, level, postFold } =
     gated;

@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  createSessionDb,
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { fanoutStateFile } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import { contentReports } from "../../../skills/dispatch/scripts/toolkit/findings.ts";
 import type { GitDeps } from "../../../skills/dispatch/scripts/toolkit/git.ts";
@@ -19,6 +24,7 @@ import {
   reviewRoundDirectory,
 } from "../../../skills/dispatch/scripts/toolkit/review-state.ts";
 import { defined } from "../../helpers/guards.ts";
+import { useMemorySessionDb } from "../../helpers/session-db.ts";
 
 // A fake Git answers only the reads the checkout capture issues; tiers 1-5 spawn nothing.
 interface FakeRepo {
@@ -258,9 +264,29 @@ test("round content reports read each generation's checkout reports but surface 
 
 test("a task target's worktree lookup surfaces a corrupt ledger instead of comparing the checkout only", () => {
   const { root, checkout, own } = sessionFixture();
+  const restoreDb = useMemorySessionDb(root);
 
   try {
-    fs.writeFileSync(path.join(own, "ledger.jsonl"), "{\n{}\n");
+    createSessionDb(own, {
+      manifest: {
+        schemaVersion: 1,
+        folderName: path.basename(own),
+        sessionId: "test",
+        safeSessionId: "test",
+        repositoryRoot: checkout,
+      },
+    });
+    writeDb(own, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq: 1,
+          kind: "not-a-ledger-kind",
+          key: "corrupt",
+          by: "orchestrator",
+          at: "2026-12-11T00:00:00.000Z",
+        },
+      ]);
+    });
 
     assert.throws(
       () => comparedDirsFor(own, checkout, checkout, "task", "T1"),
@@ -269,6 +295,7 @@ test("a task target's worktree lookup surfaces a corrupt ledger instead of compa
       }
     );
   } finally {
+    restoreDb();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

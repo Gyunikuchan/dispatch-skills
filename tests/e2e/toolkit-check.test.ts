@@ -77,20 +77,6 @@ const evidenceJson = (session: string, evidencePath: string) => {
 
 const isCriterion = withFields({ criterion: text });
 
-// Raw rows keep the batch marker that the folded ledger drops.
-const rawLedger = (session: string) =>
-  fs
-    .readFileSync(path.join(session, "ledger.jsonl"), "utf-8")
-    .split(/\r?\n/u)
-    .filter(Boolean)
-    .map((line) => {
-      const row = parseJson(line);
-
-      assert.ok(isRecord(row));
-
-      return row;
-    });
-
 // Each command waits for the other's marker, so a sequential run times out and fails.
 const rendezvous = () => {
   const dir = fs
@@ -1422,22 +1408,20 @@ describe("toolkit check", () => {
         // One hook per criterion; the wave's two records reach the ledger only after both hooks ran.
         assert.deepEqual(evidenceSeen, [before, before, before + 2]);
 
-        const [first, second, contract] = rawLedger(fWave.session)
-          .filter((row) => row["kind"] === "evidence")
+        const [first, second, contract] = foldLedger(fWave.session)
+          .records.filter((row) => row.kind === "evidence")
           .slice(-3);
 
         assert.deepEqual(
           [first, second, contract].map(
-            (row) =>
-              narrow(defined(row?.["data"], "data"), isCriterion).criterion
+            (row) => narrow(defined(row?.data, "data"), isCriterion).criterion
           ),
           ["SC1", "SC2", "contract"]
         );
-        assert.equal(first?.["batchEndSeq"], second?.["seq"]);
-        assert.equal(second?.["batchEndSeq"], second?.["seq"]);
+        // The wave commits as one batch, so its two records take adjacent seqs.
         assert.equal(
-          Object.hasOwn(defined(contract, "contract"), "batchEndSeq"),
-          false
+          defined(second, "second").seq,
+          defined(first, "first").seq + 1
         );
       } finally {
         fSeq.cleanup();

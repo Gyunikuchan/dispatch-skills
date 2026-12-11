@@ -86,88 +86,79 @@ export const appendCleanupCheckpoint = async (
     );
   }
 
-  return await withLedger(
-    session,
-    "ledger append",
-    deps,
-    async ({ fold, append }) => {
-      const opened = integrationRecord(fold);
+  return await withLedger(session, deps, async ({ fold, append }) => {
+    const opened = integrationRecord(fold);
 
-      if (
-        !opened ||
-        !isGitObjectId(opened.data["base"]) ||
-        integrationClosedOrDelivered(fold)
-      ) {
-        throw new ToolError(
-          4,
-          "nothing-to-review",
-          "No open integration checkout"
-        );
-      }
-
-      const cwd = containedSessionPath(session, textValue(opened.data["path"]));
-      const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
-
-      if (head !== input["head"]) {
-        throw new ToolError(
-          4,
-          "target-moved",
-          "Cleanup requires the current clean integration HEAD"
-        );
-      }
-
-      const tree = await gitOk(deps, cwd, ["rev-parse", `${head}^{tree}`]);
-
-      if (!isGitObjectId(tree)) {
-        throw new ToolError(
-          2,
-          "fault",
-          "Cannot establish the integration tree"
-        );
-      }
-
-      const paths = await cleanupPaths(
-        deps,
-        cwd,
-        textValue(opened.data["base"]),
-        head
+    if (
+      !opened ||
+      !isGitObjectId(opened.data["base"]) ||
+      integrationClosedOrDelivered(fold)
+    ) {
+      throw new ToolError(
+        4,
+        "nothing-to-review",
+        "No open integration checkout"
       );
-
-      if (
-        head !== (await gitOk(deps, cwd, ["rev-parse", "HEAD"])) ||
-        !(await cleanCheckout(deps, cwd))
-      ) {
-        throw new ToolError(
-          4,
-          "target-moved",
-          "Cleanup requires the current clean integration HEAD"
-        );
-      }
-
-      const result = await append({
-        kind: "note",
-        by: "tool",
-        key: cleanupKey(opened.seq, head),
-        data: {
-          text: JSON.stringify({
-            openingSeq: opened.seq,
-            head,
-            tree,
-            paths,
-          }),
-        },
-      });
-
-      const warnings = result.deduped
-        ? []
-        : addedLateFixWarnings(fold, result.seq);
-
-      return {
-        result: { ...result, ...(warnings.length > 0 && { warnings }) },
-        fold,
-      };
     }
-  );
+
+    const cwd = containedSessionPath(session, textValue(opened.data["path"]));
+    const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
+
+    if (head !== input["head"]) {
+      throw new ToolError(
+        4,
+        "target-moved",
+        "Cleanup requires the current clean integration HEAD"
+      );
+    }
+
+    const tree = await gitOk(deps, cwd, ["rev-parse", `${head}^{tree}`]);
+
+    if (!isGitObjectId(tree)) {
+      throw new ToolError(2, "fault", "Cannot establish the integration tree");
+    }
+
+    const paths = await cleanupPaths(
+      deps,
+      cwd,
+      textValue(opened.data["base"]),
+      head
+    );
+
+    if (
+      head !== (await gitOk(deps, cwd, ["rev-parse", "HEAD"])) ||
+      !(await cleanCheckout(deps, cwd))
+    ) {
+      throw new ToolError(
+        4,
+        "target-moved",
+        "Cleanup requires the current clean integration HEAD"
+      );
+    }
+
+    const result = await append({
+      kind: "note",
+      by: "tool",
+      key: cleanupKey(opened.seq, head),
+      data: {
+        text: JSON.stringify({
+          openingSeq: opened.seq,
+          head,
+          tree,
+          paths,
+        }),
+      },
+    });
+
+    const warnings = result.deduped
+      ? []
+      : addedLateFixWarnings(fold, result.seq);
+
+    return {
+      result: { ...result, ...(warnings.length > 0 && { warnings }) },
+      fold,
+    };
+  });
 };
 
 // oxlint-disable-next-line eslint/complexity -- checkpoint probe branches per integration record, note kind, and ancestry exit.

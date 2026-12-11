@@ -65,6 +65,31 @@ test("a linked ancestor above an existing store refuses reads and writes", () =>
   }
 });
 
+test("a legacy session without session.db refuses quota access as legacy-session", () => {
+  const f = setup();
+
+  try {
+    const legacy = path.join(f.root, "legacy-session");
+    fs.mkdirSync(legacy, { recursive: true });
+    fs.writeFileSync(path.join(legacy, "manifest.json"), "{}");
+
+    const read = readQuotaState(
+      { ...f.options, sessionDir: legacy },
+      [key],
+      now
+    );
+
+    assert.equal(read.warnings.length, 1);
+    assert.deepEqual(read.generations, []);
+    assert.throws(
+      () => reprobeQuota({ ...f.options, sessionDir: legacy }, key),
+      { reason: "legacy-session", exit: 4 }
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 const emptyKey: EmptyOutputKey = { platform: "codex", model: "m" };
 const now = 100 * H + 100;
 

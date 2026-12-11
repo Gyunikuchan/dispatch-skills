@@ -61,7 +61,9 @@ const readLedgerLevel = (session: string, requested: unknown) => {
       recorded: undefined,
       ledger: { status: "fault", error: errorMessage(error) },
       reason:
-        error instanceof ToolError && error.reason === "ledger-corrupt"
+        error instanceof ToolError &&
+        (error.reason === "ledger-corrupt" ||
+          error.reason === "state-unreadable")
           ? "ledger-corrupt"
           : "fault",
     } as const;

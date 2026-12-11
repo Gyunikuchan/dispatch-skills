@@ -7,7 +7,6 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
   assembleTable,
@@ -28,7 +27,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined, narrow, refusal } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
 
@@ -2804,10 +2803,7 @@ const incrementDesign = () =>
 const bindIncrement = async (f: Fixture, increment: string) => {
   putRoot(f, SPEC_PATH, specSource(3));
   putRoot(f, DESIGN_PATH, incrementDesign());
-  fs.writeFileSync(
-    path.join(f.session, "manifest.json"),
-    JSON.stringify({ ...readManifest(f.session), increment })
-  );
+  patchManifest(f.session, { increment });
   await appendRecords(
     f.session,
     {

@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  createSessionDb,
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { Manifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -22,9 +28,14 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/review-findings.ts";
 import { defined, narrow } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { memoryFs } from "../../helpers/memory-fs.ts";
+import { useMemorySessionDb } from "../../helpers/session-db.ts";
+import { seedRows } from "./helpers/ledger-row.ts";
 
 const fixture = () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "review-findings-"));
+  const root = path.join(os.tmpdir(), `review-findings-${randomUUID()}`);
+  const restoreFs = memoryFs(root);
+  const restoreDb = useMemorySessionDb(root);
 
   const session = path.join(
     root,
@@ -40,8 +51,8 @@ const fixture = () => {
   const manifest: Manifest = {
     schemaVersion: 1,
     folderName: "20261028T0000Z-review-findings",
-    sessionId: "review-findings",
-    safeSessionId: "review-findings",
+    sessionId: "findings",
+    safeSessionId: "findings",
     repositoryRoot: root,
     sessionTitle: "Review findings",
     createdAt: "2026-10-28T00:00:00.000Z",
@@ -49,13 +60,16 @@ const fixture = () => {
     location: "workspace",
   };
 
+  createSessionDb(session, { manifest: { ...manifest } });
+
   return {
     root,
     session,
     docs,
     manifest,
     cleanup: () => {
-      fs.rmSync(root, { recursive: true, force: true });
+      restoreDb();
+      restoreFs();
     },
   };
 };
@@ -112,12 +126,19 @@ const addSlotOutcome = (
   );
 };
 
+/** Stores ledger rows as written, so a row may name artifacts that do not exist or hold data `validateRecord` refuses. */
+const storeRows = (f: ReturnType<typeof fixture>, rows: readonly object[]) => {
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, seedRows(rows));
+  });
+};
+
 const bind = (f: ReturnType<typeof fixture>) => {
   const plan = path.join(f.docs, "work.plan.md");
   const design = path.join(f.docs, "strategy.design.md");
-  fs.writeFileSync(
-    path.join(f.session, "ledger.jsonl"),
-    `${JSON.stringify({
+
+  storeRows(f, [
+    {
       kind: "bind",
       by: "orchestrator",
       key: "bind",
@@ -128,8 +149,8 @@ const bind = (f: ReturnType<typeof fixture>) => {
         plan: path.relative(f.root, plan),
         design: path.relative(f.root, design),
       },
-    })}\n`
-  );
+    },
+  ]);
 };
 
 test("completed CLEAN rounds render with per-round relative links", () => {
@@ -466,10 +487,7 @@ const ledgerWith = (
     data: { subject: "review:plan-work.plan:R1-F001", ...data },
   }));
 
-  fs.writeFileSync(
-    path.join(f.session, "ledger.jsonl"),
-    `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`
-  );
+  storeRows(f, rows);
 };
 
 const DEGRADES = {
@@ -540,10 +558,10 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
     ],
   ];
 
-  const f = fixture();
+  for (const [stored, impact, rulings, severity, downgradedFrom] of cases) {
+    const f = fixture();
 
-  try {
-    for (const [stored, impact, rulings, severity, downgradedFrom] of cases) {
+    try {
       addRound(f.session, "plan-work.plan", 1, [
         { id: "R1-F001", severity: stored, impact, trigger: "realistic" },
       ]);
@@ -562,9 +580,9 @@ test("corrected severity: rows reflect latest corrected severity rules across ac
         downgradedFrom,
         JSON.stringify(rulings)
       );
+    } finally {
+      f.cleanup();
     }
-  } finally {
-    f.cleanup();
   }
 });
 
@@ -647,10 +665,10 @@ test("corrected severity: single-dimension impact or trigger rulings fold agains
     ],
   ];
 
-  const f = fixture();
+  for (const [stored, impact, trigger, rulings, severity, from] of cases) {
+    const f = fixture();
 
-  try {
-    for (const [stored, impact, trigger, rulings, severity, from] of cases) {
+    try {
       addRound(f.session, "plan-work.plan", 1, [
         { id: "R1-F001", severity: stored, impact, trigger },
       ]);
@@ -665,9 +683,9 @@ test("corrected severity: single-dimension impact or trigger rulings fold agains
 
       assert.equal(defined(row).severity, severity, JSON.stringify(rulings));
       assert.equal(defined(row).downgradedFrom, from, JSON.stringify(rulings));
+    } finally {
+      f.cleanup();
     }
-  } finally {
-    f.cleanup();
   }
 });
 
@@ -696,9 +714,8 @@ test("review summary refreshes budget from current ledger", () => {
       /Budget \(plan-work\.plan\): next round 3 requires-continuation \(cap 2, ceiling 4\)/u
     );
 
-    fs.appendFileSync(
-      path.join(f.session, "ledger.jsonl"),
-      `${JSON.stringify({
+    storeRows(f, [
+      {
         kind: "ruling",
         by: "orchestrator",
         key: "accepted",
@@ -710,8 +727,8 @@ test("review summary refreshes budget from current ledger", () => {
           fix: "proposed",
           rationale: "Fixed",
         },
-      })}\n`
-    );
+      },
+    ]);
     assert.equal(
       refreshFindingsSection(f.session, f.manifest, "plan-work.plan"),
       "updated"
@@ -910,16 +927,6 @@ test("findings file: a filled batch appends and a later ruling needs a new key",
   };
 
   try {
-    fs.writeFileSync(
-      path.join(f.session, "manifest.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        folderName: path.basename(f.session),
-        sessionId: "test",
-        safeSessionId: "test",
-        repositoryRoot: f.root,
-      })
-    );
     const review = "plan-work.plan";
     const template = rulingsTemplate(review, 1, [ratedFinding, legacyFinding]);
     assert.deepEqual(

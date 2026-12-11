@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  writeDb,
+  writeManifestBody,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -52,9 +56,9 @@ import {
   REJECTED_REVIEW,
   rejectMust,
 } from "./helpers/rejection.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { leaseNames, sessionFixture } from "./helpers/session.ts";
 
-test("status report exposes bindings approval gate open escalations and torn tail without locking", async () => {
+test("status report exposes bindings approval gate open escalations without a lease", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -114,7 +118,6 @@ test("status report exposes bindings approval gate open escalations and torn tai
           gate: optional(jsonObject),
           escalations: optional(listOf(jsonObject)),
           recordCount: optional(numeric),
-          tornTail: optional(flag),
         })
       );
     };
@@ -132,23 +135,15 @@ test("status report exposes bindings approval gate open escalations and torn tai
       { id: "b", state: "open", summary: "pending" },
     ]);
     assert.equal(report.recordCount, 7);
-    assert.equal(report.tornTail, false);
     fs.writeFileSync(plan, "changed");
-    fs.appendFileSync(path.join(f.session, "ledger.jsonl"), "{torn");
     const changed = await run();
     assert.deepEqual(changed.gate, {
       allowed: false,
       reason: "unrecorded-change",
       artifact: "plan",
     });
-    assert.equal(changed.tornTail, true);
     assert.equal(changed.recordCount, 7);
-    assert.equal(fs.existsSync(path.join(f.session, ".state", "lock")), false);
-    assert.ok(
-      fs
-        .readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8")
-        .endsWith("{torn")
-    );
+    assert.deepEqual(leaseNames(f.session), []);
   } finally {
     f.cleanup();
   }
@@ -931,7 +926,7 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
   }
 });
 
-test("compact status reports plan-pending before binding, including an absent ledger, and keeps torn ledgers unreadable", async () => {
+test("compact status reports plan-pending before binding, including an empty ledger, and keeps corrupt ledgers unreadable", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -1009,7 +1004,11 @@ test("compact status reports plan-pending before binding, including an absent le
     );
 
     f.lines.length = 0;
-    fs.appendFileSync(path.join(f.session, "ledger.jsonl"), "{torn");
+    writeDb(f.session, (tx) => {
+      tx.prepare(
+        "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', 'not json')"
+      ).run();
+    });
     assert.equal(
       await main(
         ["status", "show", "--resume", "--session", f.session],
@@ -2827,39 +2826,7 @@ const checkEscapingIntegrationPath = async (
   }
 };
 
-const checkEscapingLedgerSymlink = async () => {
-  const f = sessionFixture();
-
-  try {
-    const ledger = path.join(f.session, "ledger.jsonl");
-    const outsideLedger = path.join(f.root, "outside-ledger.jsonl");
-
-    // Populate a valid external ledger so failure proves symlink rejection rather than parse failure.
-    fs.writeFileSync(
-      outsideLedger,
-      `${JSON.stringify({
-        seq: 1,
-        key: "note-1",
-        at: "2026-01-01T00:00:00.000Z",
-        kind: "note",
-        by: "tool",
-        data: { text: "outside" },
-      })}\n`
-    );
-    fs.symlinkSync(outsideLedger, ledger, "file");
-
-    assert.deepEqual(await resumeCompact(f), {
-      next: "inspect",
-      reason: "state-unreadable",
-      action: "status show",
-    });
-  } finally {
-    f.cleanup();
-  }
-};
-
-test("status refuses escaping ledger, writer, and integration paths before running Git and marks affected sections unavailable", async () => {
-  await checkEscapingLedgerSymlink();
+test("status refuses escaping writer and integration paths before running Git and marks affected sections unavailable", async () => {
   await checkEscapingWriterPath("absolute");
   await checkEscapingWriterPath("traversing");
   await checkEscapingWriterPath("symlink");
@@ -5486,11 +5453,11 @@ test("an increment session bound to a design without a plan still routes to plan
   const d = await designFixture([["I01", "none", "Safe"]]);
 
   try {
-    const file = path.join(d.f.session, "manifest.json");
-    fs.writeFileSync(
-      file,
-      JSON.stringify({ ...readJson(file, jsonObject), increment: "I01" })
-    );
+    const manifest = { ...readManifest(d.f.session), increment: "I01" };
+
+    writeDb(d.f.session, (tx) => {
+      writeManifestBody(tx, manifest);
+    });
 
     assert.deepEqual(await designResume(d), {
       next: "continue",

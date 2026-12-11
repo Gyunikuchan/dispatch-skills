@@ -5,7 +5,7 @@ import { nodeErrorCode } from "../../lib/fs-ext.ts";
 import { isRecord, parseJson } from "../../lib/json.ts";
 import { writeAtomic } from "../../lib/node-fs-ext.ts";
 import { launchLine, summaryLaunch } from "../../lib/platform.ts";
-import { MANIFEST } from "../../lib/session.ts";
+import { sessionDbExists } from "../../lib/session-db.ts";
 import type { quotaSnapshot } from "../../policy/quota.ts";
 import type { Roster } from "../../policy/roster.ts";
 import type { DiagnosticEvent } from "../domain/diagnostics-types.ts";
@@ -236,14 +236,14 @@ export const sessionOf = (directory: string) => {
   let current = path.resolve(directory);
 
   for (;;) {
-    if (fs.existsSync(path.join(current, MANIFEST))) {
+    if (sessionDbExists(current)) {
       return current;
     }
 
     const parent = path.dirname(current);
 
     if (parent === current) {
-      throw new Error("Fan-out directory has no session manifest ancestor");
+      throw new Error("Fan-out directory has no session.db ancestor");
     }
 
     current = parent;

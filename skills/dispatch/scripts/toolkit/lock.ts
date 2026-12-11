@@ -6,7 +6,6 @@ import { isSharingRefusal, nodeErrorCode } from "../lib/fs-ext.ts";
 import { isNonBlank, isRecord } from "../lib/json.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { writeDb } from "../lib/session-db.ts";
-import { statePath } from "../lib/session-paths.ts";
 import { ToolError } from "./output.ts";
 
 interface LockOwner {
@@ -25,8 +24,8 @@ export interface LockDeps {
   hostOs?: NodeJS.Platform;
 }
 
-// The session lock bound; release also waits this long, whatever the acquisition `waitMs`.
-const LOCK_WAIT_MS = 10_000;
+// The session lease wait; release also waits this long, whatever the acquisition `waitMs`.
+export const LOCK_WAIT_MS = 10_000;
 
 // A Windows sharing refusal on read or exclusive create means another process holds the file, so the contender polls again.
 const transient = (error: unknown, deps: LockDeps) =>
@@ -124,14 +123,6 @@ const activeBreaker = (breaker: string, deps: LockDeps) => {
     return { file, bytes };
   }
 };
-
-export const withLock = async <T>(
-  session: string,
-  tool: string,
-  deps: LockDeps,
-  fn: (broken: LockOwner | null) => Promise<T>
-) =>
-  await withLockFile(statePath(session, "lock"), tool, deps, LOCK_WAIT_MS, fn);
 
 // oxlint-disable-next-line eslint/complexity -- acquisition branches per breaker slot, stale-owner liveness, and deadline retry.
 export const withLockFile = async <T>(

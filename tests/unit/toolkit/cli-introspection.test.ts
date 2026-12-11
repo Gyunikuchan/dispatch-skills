@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { nodeProcess } from "../../../skills/dispatch/scripts/platforms/node-process.ts";
 import { nativeOpencodeIntrospection } from "../../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import type {
@@ -15,7 +14,7 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { defined, narrow } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
 const withSettleGroup = (port: typeof nodeProcess) =>
   narrow(
@@ -439,13 +438,8 @@ test("tool calls take the orchestrator from the recorded host and ignore env pla
   const f = sessionFixture({ memory: true });
 
   try {
-    const manifestFile = path.join(f.session, "manifest.json");
-
-    const setHost = (host: unknown) => {
-      fs.writeFileSync(
-        manifestFile,
-        JSON.stringify({ ...readManifest(f.session), host })
-      );
+    const setHost = (host: string | number | undefined) => {
+      patchManifest(f.session, { host });
     };
 
     const seen: unknown[] = [];

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 
+import { isRecord } from "../../../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import type { SeedRow } from "../../../../skills/dispatch/scripts/lib/session-db.ts";
 import { recordSchemas } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import type {
   LedgerRecord,
@@ -19,7 +21,6 @@ interface Row extends Input {
   seq: number;
   key: string;
   at: string;
-  batchEndSeq?: number;
 }
 
 /** The kind is a ledger kind and a phased kind's data names one of its phases; field rules stay unchecked. */
@@ -57,3 +58,20 @@ export const recordInput = (input: Input): RecordInput => {
 
   return input;
 };
+
+const isSeedRow = (value: unknown): value is SeedRow =>
+  isRecord(value) &&
+  typeof value["seq"] === "number" &&
+  typeof value["kind"] === "string" &&
+  typeof value["key"] === "string" &&
+  typeof value["by"] === "string" &&
+  typeof value["at"] === "string";
+
+/** Fixture records as `SeedRow`s for `insertLedgerRows`, so a fixture may hold data that `validateRecord` refuses. */
+export const seedRows = (rows: readonly unknown[]) =>
+  rows.map((row): SeedRow => {
+    const copy: unknown = structuredClone(row);
+    assert.ok(isSeedRow(copy), "fixture row lacks a seed field");
+
+    return copy;
+  });

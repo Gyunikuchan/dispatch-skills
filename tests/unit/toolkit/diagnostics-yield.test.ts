@@ -298,7 +298,6 @@ test("review yield renders per slot outcomes", () => {
         ruling(7, review, "F7", "accepted"),
       ],
       lastSeq: 7,
-      torn: null,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");
@@ -455,7 +454,7 @@ test("unconfigured native responder renders unavailable instead of the roster mo
       ],
     });
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const fold = { records: [], lastSeq: 0, torn: null } as Fold;
+    const fold = { records: [], lastSeq: 0 } as Fold;
     const facts = sessionFacts(f.session, fold, "complete");
     const row = facts.invocations.find((i) => i.slot === "codex[0]");
     assert.ok(row, "the native invocation is reported");
@@ -559,7 +558,6 @@ test("review yield counts every reserve alias attempt", () => {
         ruling(2, review, "F2", "accepted"),
       ],
       lastSeq: 2,
-      torn: null,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");
@@ -669,7 +667,7 @@ test("review yield credits the last attempted responder across captures", () => 
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -797,7 +795,6 @@ test("review yield responder change across rounds", () => {
         ruling(2, review, "F2", "accepted"),
       ],
       lastSeq: 2,
-      torn: null,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");
@@ -907,7 +904,7 @@ test("token table groups by effort and persists reasoning tokens", () => {
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -1024,7 +1021,7 @@ test("Claude per model reasoning survives the observer capture", async () => {
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -1090,7 +1087,7 @@ test("origin: a nonzero fix-induced count renders the column", () => {
       }),
     ]);
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const fold = { records: [], lastSeq: 0, torn: null } as Fold;
+    const fold = { records: [], lastSeq: 0 } as Fold;
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(
       facts.slotYield?.find((row) => row.platform === "claude")?.fixInduced,
@@ -1168,7 +1165,6 @@ test("review yield prices an observed route and keeps redacted mixed usage in th
     const fold = {
       records: [ruling(1, review, "F1", "accepted")],
       lastSeq: 1,
-      torn: null,
     } as Fold;
 
     const facts = sessionFacts(f.session, fold, "complete");

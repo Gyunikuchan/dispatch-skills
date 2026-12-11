@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, test } from "node:test";
 
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import { readDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   appendRecords,
   currentHashes,
@@ -287,7 +288,13 @@ describe("toolkit status sections", () => {
         const result = await f.run(["status", "show"]);
 
         assert.equal(result.exit, 0);
-        assert.equal(fs.existsSync(path.join(f.session, ".state/lock")), false);
+        // Reading status holds no `session` lease, and none remains afterwards.
+        assert.deepEqual(
+          readDb(f.session, (db) =>
+            db.prepare("SELECT name FROM leases WHERE name = 'session'").all()
+          ),
+          []
+        );
 
         return narrow(result.value, isStatus);
       };

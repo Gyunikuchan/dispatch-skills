@@ -272,102 +272,146 @@ const conflicts = async (
 export const integrate = async (ctx: HandlerContext) => {
   const id = task(ctx);
 
-  return await withPostFold(
-    ctx.session,
-    "worktree land",
-    ctx.deps,
-    async (tx) => {
-      checkGate(ctx, tx.fold);
-      const active = pendingIntegration(tx.fold);
+  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    checkGate(ctx, tx.fold);
+    const active = pendingIntegration(tx.fold);
 
-      if (active && active.data["task"] !== id) {
-        refuse("integration-pending", textValue(active.data["task"]));
+    if (active && active.data["task"] !== id) {
+      refuse("integration-pending", textValue(active.data["task"]));
+    }
+
+    refuseSyncPending(tx.fold);
+
+    const launch = candidate(tx.fold, id);
+
+    if (!launch) {
+      refuse("no-candidate");
+    }
+
+    const hash = textValue(
+      present(launch.finished, "the finished launch").data["candidate"]
+    );
+
+    const integration = await ensureIntegration(tx, ctx);
+    const cwd = integration.path;
+
+    const cherry = await cherryHead(ctx, cwd);
+
+    if (active && cherry === hash) {
+      return await conflicts(ctx, tx, cwd, id);
+    }
+
+    if (cherry !== undefined && cherry !== "") {
+      refuse("integration-dirty");
+    }
+
+    if (active) {
+      const commit = await pickedCommit(ctx, cwd, hash);
+
+      if (commit !== undefined && commit !== "") {
+        return await done(tx, id, commit);
+      }
+    }
+
+    const headPaths = await changedPaths(ctx.deps, cwd, "HEAD");
+
+    if (headPaths.length) {
+      refuse("integration-dirty");
+    }
+
+    if (
+      isStale(
+        tx.fold,
+        launch.record,
+        taskSection(loadPlan(tx.fold, ctx.manifest), id)
+      )
+    ) {
+      const ack = ctx.values["ack-stale"];
+
+      if (typeof ack !== "string" || !ack.trim()) {
+        refuse("stale-candidate");
       }
 
-      refuseSyncPending(tx.fold);
+      await tx.append({
+        kind: "ruling",
+        by: "orchestrator",
+        key: `ack-stale:${hash}`,
+        data: {
+          subject: `stale-candidate ${id} ${hash}`,
+          ruling: "accept",
+          rationale: ack,
+        },
+      });
+    }
 
-      const launch = candidate(tx.fold, id);
+    if (!active) {
+      await tx.append({
+        kind: "integrate",
+        by: "tool",
+        key: `integrate-started:${id}:${launch.launch}:${hash}`,
+        data: { phase: "started", task: id, candidate: hash },
+      });
+    }
 
-      if (!launch) {
-        refuse("no-candidate");
-      }
+    const picked = await git(ctx.deps, cwd, ["cherry-pick", "-x", hash]);
 
-      const hash = textValue(
-        present(launch.finished, "the finished launch").data["candidate"]
-      );
-
-      const integration = await ensureIntegration(tx, ctx);
-      const cwd = integration.path;
-
-      const cherry = await cherryHead(ctx, cwd);
-
-      if (active && cherry === hash) {
+    if (picked.exit) {
+      if (await hasUnmerged(ctx, cwd)) {
         return await conflicts(ctx, tx, cwd, id);
       }
 
-      if (cherry !== undefined && cherry !== "") {
-        refuse("integration-dirty");
+      throw new ToolError(2, "fault", picked.stderr || picked.stdout);
+    }
+
+    await ctx.deps.hook?.("integrate:after-pick");
+
+    return await done(
+      tx,
+      id,
+      await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])
+    );
+  });
+};
+
+export const continueIntegration = async (ctx: HandlerContext) => {
+  const id = task(ctx);
+
+  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    checkGate(ctx, tx.fold);
+    const active = pendingIntegration(tx.fold);
+
+    const integration = await ensureIntegration(tx, ctx);
+    const cwd = integration.path;
+
+    const cherry = await cherryHead(ctx, cwd);
+
+    if (cherry !== undefined && cherry !== "" && active?.data["task"] !== id) {
+      refuse("wrong-task");
+    }
+
+    if (!active || active.data["task"] !== id) {
+      refuse("no-pending-integration");
+    }
+
+    const hash = textValue(active.data["candidate"]);
+
+    if (cherry !== undefined && cherry !== "") {
+      if (cherry !== hash) {
+        refuse("wrong-task");
       }
 
-      if (active) {
-        const commit = await pickedCommit(ctx, cwd, hash);
-
-        if (commit !== undefined && commit !== "") {
-          return await done(tx, id, commit);
-        }
+      if (await hasUnmerged(ctx, cwd)) {
+        refuse("unresolved-conflict");
       }
 
-      const headPaths = await changedPaths(ctx.deps, cwd, "HEAD");
-
-      if (headPaths.length) {
-        refuse("integration-dirty");
-      }
-
-      if (
-        isStale(
-          tx.fold,
-          launch.record,
-          taskSection(loadPlan(tx.fold, ctx.manifest), id)
-        )
-      ) {
-        const ack = ctx.values["ack-stale"];
-
-        if (typeof ack !== "string" || !ack.trim()) {
-          refuse("stale-candidate");
-        }
-
-        await tx.append({
-          kind: "ruling",
-          by: "orchestrator",
-          key: `ack-stale:${hash}`,
-          data: {
-            subject: `stale-candidate ${id} ${hash}`,
-            ruling: "accept",
-            rationale: ack,
-          },
-        });
-      }
-
-      if (!active) {
-        await tx.append({
-          kind: "integrate",
-          by: "tool",
-          key: `integrate-started:${id}:${launch.launch}:${hash}`,
-          data: { phase: "started", task: id, candidate: hash },
-        });
-      }
-
-      const picked = await git(ctx.deps, cwd, ["cherry-pick", "-x", hash]);
-
-      if (picked.exit) {
-        if (await hasUnmerged(ctx, cwd)) {
-          return await conflicts(ctx, tx, cwd, id);
-        }
-
-        throw new ToolError(2, "fault", picked.stderr || picked.stdout);
-      }
-
-      await ctx.deps.hook?.("integrate:after-pick");
+      await gitOk(ctx.deps, cwd, ["add", "-A"]);
+      await gitOk(
+        ctx.deps,
+        cwd,
+        ["-c", "core.editor=true", "cherry-pick", "--continue"],
+        { GIT_EDITOR: "true" }
+      );
+      await ctx.deps.hook?.("continue:after-commit");
 
       return await done(
         tx,
@@ -375,73 +419,15 @@ export const integrate = async (ctx: HandlerContext) => {
         await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])
       );
     }
-  );
-};
 
-export const continueIntegration = async (ctx: HandlerContext) => {
-  const id = task(ctx);
+    const commit = await pickedCommit(ctx, cwd, hash);
 
-  return await withPostFold(
-    ctx.session,
-    "worktree continue",
-    ctx.deps,
-    async (tx) => {
-      checkGate(ctx, tx.fold);
-      const active = pendingIntegration(tx.fold);
-
-      const integration = await ensureIntegration(tx, ctx);
-      const cwd = integration.path;
-
-      const cherry = await cherryHead(ctx, cwd);
-
-      if (
-        cherry !== undefined &&
-        cherry !== "" &&
-        active?.data["task"] !== id
-      ) {
-        refuse("wrong-task");
-      }
-
-      if (!active || active.data["task"] !== id) {
-        refuse("no-pending-integration");
-      }
-
-      const hash = textValue(active.data["candidate"]);
-
-      if (cherry !== undefined && cherry !== "") {
-        if (cherry !== hash) {
-          refuse("wrong-task");
-        }
-
-        if (await hasUnmerged(ctx, cwd)) {
-          refuse("unresolved-conflict");
-        }
-
-        await gitOk(ctx.deps, cwd, ["add", "-A"]);
-        await gitOk(
-          ctx.deps,
-          cwd,
-          ["-c", "core.editor=true", "cherry-pick", "--continue"],
-          { GIT_EDITOR: "true" }
-        );
-        await ctx.deps.hook?.("continue:after-commit");
-
-        return await done(
-          tx,
-          id,
-          await gitOk(ctx.deps, cwd, ["rev-parse", "HEAD"])
-        );
-      }
-
-      const commit = await pickedCommit(ctx, cwd, hash);
-
-      if (commit !== undefined && commit !== "") {
-        return await done(tx, id, commit);
-      }
-
-      return refuse("no-pending-integration");
+    if (commit !== undefined && commit !== "") {
+      return await done(tx, id, commit);
     }
-  );
+
+    return refuse("no-pending-integration");
+  });
 };
 
 export const commit = async (ctx: HandlerContext) => {
@@ -482,7 +468,6 @@ export const commit = async (ctx: HandlerContext) => {
 
   return await withPostFold(
     ctx.session,
-    "worktree commit",
     ctx.deps,
     // oxlint-disable-next-line eslint/complexity -- integrate branches per pending state, cleanup set, and plan/check gate.
     async (tx) => {
@@ -814,68 +799,59 @@ export const abort = async (ctx: HandlerContext) => {
   const id = task(ctx);
   const why = readRequiredReason(ctx);
 
-  return await withPostFold(
-    ctx.session,
-    "worktree abort",
-    ctx.deps,
-    async (tx) => {
-      const active = pendingIntegration(tx.fold);
-      const launch = candidate(tx.fold, id);
+  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    const active = pendingIntegration(tx.fold);
+    const launch = candidate(tx.fold, id);
 
-      const integration = await ensureIntegration(tx, ctx);
-      const cwd = integration.path;
+    const integration = await ensureIntegration(tx, ctx);
+    const cwd = integration.path;
 
-      const cherry = await cherryHead(ctx, cwd);
+    const cherry = await cherryHead(ctx, cwd);
 
-      if (
-        cherry !== undefined &&
-        cherry !== "" &&
-        active?.data["task"] !== id
-      ) {
-        refuse("wrong-task");
-      }
-
-      if (!launch) {
-        refuse("no-candidate");
-      }
-
-      const hash = textValue(
-        present(launch.finished, "the finished launch").data["candidate"]
-      );
-
-      if (cherry !== undefined && cherry !== "" && cherry !== hash) {
-        refuse("wrong-task");
-      }
-
-      if (
-        (cherry === undefined || cherry === "") &&
-        active?.data["task"] === id
-      ) {
-        const picked = await pickedCommit(ctx, cwd, hash);
-
-        if (picked !== undefined && picked !== "") {
-          await done(tx, id, picked);
-          refuse("already-integrated");
-        }
-      }
-
-      if (cherry !== undefined && cherry !== "") {
-        await gitOk(ctx.deps, cwd, ["cherry-pick", "--abort"]);
-      }
-
-      await gitOk(ctx.deps, cwd, [
-        "update-ref",
-        abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),
-        hash,
-      ]);
-      await tx.append({
-        kind: "integrate",
-        by: "tool",
-        key: `integrate-abandoned:${id}:${launch.launch}:${hash}`,
-        data: { phase: "abandoned", task: id, candidate: hash, reason: why },
-      });
-
-      return result({ task: id, candidate: hash, abandoned: true });
+    if (cherry !== undefined && cherry !== "" && active?.data["task"] !== id) {
+      refuse("wrong-task");
     }
-  );
+
+    if (!launch) {
+      refuse("no-candidate");
+    }
+
+    const hash = textValue(
+      present(launch.finished, "the finished launch").data["candidate"]
+    );
+
+    if (cherry !== undefined && cherry !== "" && cherry !== hash) {
+      refuse("wrong-task");
+    }
+
+    if (
+      (cherry === undefined || cherry === "") &&
+      active?.data["task"] === id
+    ) {
+      const picked = await pickedCommit(ctx, cwd, hash);
+
+      if (picked !== undefined && picked !== "") {
+        await done(tx, id, picked);
+        refuse("already-integrated");
+      }
+    }
+
+    if (cherry !== undefined && cherry !== "") {
+      await gitOk(ctx.deps, cwd, ["cherry-pick", "--abort"]);
+    }
+
+    await gitOk(ctx.deps, cwd, [
+      "update-ref",
+      abandonedRef(ctx.manifest.safeSessionId, id, launch.launch),
+      hash,
+    ]);
+    await tx.append({
+      kind: "integrate",
+      by: "tool",
+      key: `integrate-abandoned:${id}:${launch.launch}:${hash}`,
+      data: { phase: "abandoned", task: id, candidate: hash, reason: why },
+    });
+
+    return result({ task: id, candidate: hash, abandoned: true });
+  });
 };

@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -6,13 +7,30 @@ import type { SessionDbFactory } from "../../skills/dispatch/scripts/lib/session
 import { getSqlite } from "../../skills/dispatch/scripts/lib/sqlite.ts";
 import { ToolError } from "../../skills/dispatch/scripts/lib/tool-error.ts";
 
-// Windows paths compare lowercased, as on a case-insensitive file system.
-const keyOf = (session: string) =>
-  process.platform === "win32"
-    ? path.resolve(session).toLowerCase()
-    : path.resolve(session);
+// A created path and its real path name one database; Windows paths compare lowercased, as on a case-insensitive file system.
+const keyOf = (session: string) => {
+  let resolved = path.resolve(session);
 
-/** One in-memory database per session path; `dispose` closes every database. */
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    // NOTE: a path that does not exist yet keeps its resolved form.
+  }
+
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+};
+
+const isInside = (root: string, key: string) => {
+  const relative = path.relative(keyOf(root), key);
+
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+};
+
+/** One in-memory database per session path; `drop` closes the databases under one root and `dispose` closes every database. */
 export const memorySessionDbFactory = () => {
   const databases = new Map<string, DatabaseSync>();
 
@@ -45,6 +63,15 @@ export const memorySessionDbFactory = () => {
     },
   };
 
+  const drop = (root: string) => {
+    for (const [key, db] of databases) {
+      if (isInside(root, key)) {
+        db.close();
+        databases.delete(key);
+      }
+    }
+  };
+
   const dispose = () => {
     for (const db of databases.values()) {
       db.close();
@@ -53,17 +80,43 @@ export const memorySessionDbFactory = () => {
     databases.clear();
   };
 
-  return { factory, dispose };
+  return { factory, drop, dispose };
 };
 
-/** Routes session databases to memory until the returned restore runs. */
-export const useMemorySessionDb = () => {
-  const { factory, dispose } = memorySessionDbFactory();
+let shared:
+  | { memory: ReturnType<typeof memorySessionDbFactory>; users: number }
+  | undefined;
 
-  setSessionDbFactory(factory);
+/** Routes session databases to one shared in-memory factory while any user holds it; the returned restore drops the databases under `root` (all of them when omitted), and the last restore brings back the file factory. */
+export const useMemorySessionDb = (root?: string) => {
+  if (shared === undefined) {
+    shared = { memory: memorySessionDbFactory(), users: 0 };
+    setSessionDbFactory(shared.memory.factory);
+  }
+
+  const current = shared;
+  let released = false;
+
+  current.users += 1;
 
   return () => {
+    if (released) {
+      return;
+    }
+
+    released = true;
+    current.users -= 1;
+
+    if (current.users > 0) {
+      if (root !== undefined) {
+        current.memory.drop(root);
+      }
+
+      return;
+    }
+
     setSessionDbFactory(null);
-    dispose();
+    current.memory.dispose();
+    shared = undefined;
   };
 };

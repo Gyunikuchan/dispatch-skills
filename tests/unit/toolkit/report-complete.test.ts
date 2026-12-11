@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { loadRejections } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
@@ -885,40 +886,26 @@ test("resume ends at complete after report complete and reopens on any later non
   }
 });
 
-test("a completion note append fault after publishing leaves resume at delivered and a rerun appends the note", async (t) => {
+test("a completion note write fault after publishing leaves resume at delivered and a rerun appends the note", async () => {
   const f = await landedFixture();
 
   try {
     const recordCount = foldLedger(f.session).records.length;
-    const { writeSync } = fs;
 
-    // The mock fails only the completion note's write; lock and walkthrough writes pass through.
-    //oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- the double keeps the write signature and forwards every call except the note's
-    const failNote = t.mock.method(fs, "writeSync", ((
-      fd: number,
-      data: unknown,
-      ...rest: unknown[]
-    ) => {
-      if (
-        (typeof data === "string" || Buffer.isBuffer(data)) &&
-        String(data).includes("report-complete:")
-      ) {
-        throw new Error("ledger append failed");
-      }
+    // The trigger fails only the completion note's insert; the walkthrough write passes through.
+    writeDb(f.session, (tx) => {
+      tx.exec(
+        "CREATE TRIGGER abort_note BEFORE INSERT ON ledger WHEN NEW.key LIKE 'report-complete:%' BEGIN SELECT RAISE(ABORT, 'note'); END"
+      );
+    });
 
-      //oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion, typescript/no-unsafe-type-assertion -- the double forwards every other call unchanged to the real writer it wraps
-      return (writeSync as (...args: unknown[]) => number)(fd, data, ...rest);
-    }) as typeof fs.writeSync);
+    const faulted = await invoke(f, "report", "complete");
 
-    let faulted: Awaited<ReturnType<typeof invoke>>;
+    writeDb(f.session, (tx) => {
+      tx.exec("DROP TRIGGER abort_note");
+    });
 
-    try {
-      faulted = await invoke(f, "report", "complete");
-    } finally {
-      failNote.mock.restore();
-    }
-
-    assert.equal(faulted.output.reason, "fault");
+    assert.equal(faulted.output.reason, "state-unreadable");
     assert.equal(
       fs.existsSync(path.join(f.session, "report.walkthrough.md")),
       true

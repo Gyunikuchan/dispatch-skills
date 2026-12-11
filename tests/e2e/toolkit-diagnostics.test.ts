@@ -5,7 +5,11 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { measureRuns, parsePairs } from "../../scripts/measure-runs.ts";
-import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
+import {
+  readManifest,
+  recordHost,
+} from "../../skills/dispatch/scripts/lib/session.ts";
 import {
   defined,
   listOf,
@@ -93,26 +97,11 @@ test("diagnostics stay observational across CLI recovery and report completion",
       withFields({ path: text })
     );
 
-    const manifestRaw = parseJson(
-      fs.readFileSync(path.join(initOutput.path, "manifest.json"), "utf-8")
-    );
-
-    const declared = narrow(manifestRaw, withFields({ host: text })).host;
+    const declared = defined(readManifest(initOutput.path).host);
 
     assert.equal(declared, "codex");
 
-    const manifestFile = path.join(f.session, "manifest.json");
-
-    const sessionManifest = parseJson(fs.readFileSync(manifestFile, "utf-8"));
-
-    if (!isRecord(sessionManifest)) {
-      assert.fail("session manifest must be an object");
-    }
-
-    fs.writeFileSync(
-      manifestFile,
-      JSON.stringify({ ...sessionManifest, host: declared })
-    );
+    recordHost(f.session, declared);
 
     const run = (args: string[], expected = 0) => {
       const child = f.spawned(args, entry, env);

@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
+import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
@@ -126,16 +126,7 @@ describe("summary byte cap", () => {
         defined(results[1]).output.path
       );
 
-      const rows = fs
-        .readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8")
-        .trim()
-        .split("\n")
-        .map((line) =>
-          narrow(
-            parseJson(line),
-            withFields({ seq: numeric, data: optional(isRecord) })
-          )
-        );
+      const { records: rows } = foldLedger(f.session);
 
       assert.deepEqual(
         results.map(

@@ -263,7 +263,7 @@ test("OpenCode lifecycle steps survive failure without private data", async () =
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -338,7 +338,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -392,7 +392,7 @@ test("nudge marker persists only for boolean resume launches", async () => {
 
     const facts = sessionFacts(
       g.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -459,7 +459,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -509,7 +509,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
 
       const facts = sessionFacts(
         g.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -554,7 +554,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -621,7 +621,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
 
       const facts = sessionFacts(
         g.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -689,7 +689,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -751,7 +751,7 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
 
       const facts = sessionFacts(
         g.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -794,7 +794,7 @@ test("attempt rows persist once across callback and launch failure", async () =>
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -820,11 +820,8 @@ test("attempt rows persist once across callback and launch failure", async () =>
       "cli"
     );
     assert.equal(
-      sessionFacts(
-        f.session,
-        { records: [], lastSeq: 0, torn: null },
-        "complete"
-      ).invocations.length,
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+        .invocations.length,
       1
     );
   } finally {
@@ -866,11 +863,8 @@ test("attempt rows persist once across callback and launch failure", async () =>
       /launch/u
     );
     assert.equal(
-      sessionFacts(
-        g.session,
-        { records: [], lastSeq: 0, torn: null },
-        "complete"
-      ).invocations.length,
+      sessionFacts(g.session, { records: [], lastSeq: 0 }, "complete")
+        .invocations.length,
       1
     );
   } finally {
@@ -943,7 +937,7 @@ test("the first persisted row keeps its preflight lifecycle steps", async (t) =>
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -1027,7 +1021,7 @@ test("attempt persistence retries a failed write without repeating successful wr
     assert.deepEqual(
       sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       ).invocations.map((i) => [i.startMs, i.endMs]),
       [[0, 30]]
@@ -1151,7 +1145,7 @@ test("capture reread retains selected usage sources and rejects legacy failed ze
 
     const observed = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     ).invocations;
 
@@ -1314,7 +1308,7 @@ test("response evidence retains verified aliases across captures and distinguish
     const observed = new Map(
       sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       ).invocations.map((row) => [row.model, row.responses?.[0]])
     );
@@ -1494,7 +1488,7 @@ test("agy delegate invocations render resolved model and effort in diagnostics r
     observer.finish({ ok: true, exit: 0, summary: "done", value: null });
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const fold = { records: [], lastSeq: 0, torn: null } as Fold;
+    const fold = { records: [], lastSeq: 0 } as Fold;
     const facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 2);
 
@@ -1576,7 +1570,7 @@ test("coverage list: observeTool preserves coverage list for copilot", async () 
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -1751,7 +1745,7 @@ test("review timing joins current generation and reserve attempts", async () => 
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -1852,7 +1846,7 @@ test("review timing drops a reserve responder once the target retries", async ()
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -1948,7 +1942,7 @@ test("review timing trusts a saved done outcome over a stale reserve launch", as
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -2033,7 +2027,7 @@ test("review timing takes the responder from a saved done outcome without a rese
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -2101,7 +2095,7 @@ test("native substitution preserves the legacy gap and the measured CLI span", (
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -2199,7 +2193,7 @@ test("failed native reserve remains unmeasured after terminal failure", () => {
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -2390,7 +2384,7 @@ test("links a completed explicit selection to observed logical slot work", async
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 

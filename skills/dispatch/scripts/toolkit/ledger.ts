@@ -1,9 +1,12 @@
-import fs from "node:fs";
-import path from "node:path";
-
-import { nodeErrorCode } from "../lib/fs-ext.ts";
-import { isRecord } from "../lib/json.ts";
+import { isRecord, parseJson } from "../lib/json.ts";
+import type { JsonObject } from "../lib/json.ts";
 import { DEFAULT_LEVEL, isUserLevel } from "../lib/level.ts";
+import {
+  insertLedgerRows,
+  ledgerRecords,
+  readDb,
+  writeDb,
+} from "../lib/session-db.ts";
 import { readManifest } from "../lib/session.ts";
 import {
   artifactHash,
@@ -29,7 +32,7 @@ import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import { headTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationCheckout, lateFixes } from "./integration-state.ts";
-import { withLock } from "./lock.ts";
+import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -53,107 +56,24 @@ import {
 } from "./review-state.ts";
 import { prepareVerification } from "./verification-record.ts";
 
-export const ledgerPath = (session: string) =>
-  path.join(session, "ledger.jsonl");
-
-export const foldLedger = (session: string) => {
-  let bytes: Buffer;
-
-  try {
-    bytes = fs.readFileSync(ledgerPath(session));
-  } catch (error) {
-    if (nodeErrorCode(error) === "ENOENT") {
-      return { records: [], lastSeq: 0, torn: null };
-    }
-
-    throw error;
-  }
-
+export const foldLedger = (session: string): Fold => {
   const records: LedgerRecord[] = [];
-  let lastSeq = 0;
-  let offset = 0;
-  let line = 0;
-  let torn: Buffer | null = null;
-  let batch: LedgerRecord[] = [];
-  let batchStart = -1;
-  let batchEndSeq = 0;
 
-  while (offset < bytes.length) {
-    line += 1;
-    const end = bytes.indexOf(10, offset);
-
-    if (end === -1) {
-      torn = bytes.subarray(batchStart >= 0 ? batchStart : offset);
-      break;
-    }
-
-    let parsed: unknown;
-
+  for (const { seq, record } of readDb(session, ledgerRecords)) {
     try {
-      parsed = JSON.parse(bytes.subarray(offset, end).toString("utf-8"));
-    } catch {
-      if (end === bytes.length - 1) {
-        torn = bytes.subarray(batchStart >= 0 ? batchStart : offset);
-        break;
-      }
+      const stored = validateRecord(parseJson(record), true);
 
-      throw new ToolError(2, "ledger-corrupt", `invalid JSON at line ${line}`);
-    }
-
-    try {
-      const record = validateRecord(parsed, true);
-      const pendingSeq = batch.at(-1)?.seq ?? lastSeq;
-
-      if (record.seq <= pendingSeq) {
+      if (stored.seq !== seq) {
         throw new Error("seq");
       }
 
-      if (record.batchEndSeq === undefined) {
-        if (batch.length) {
-          throw new Error("batch");
-        }
-
-        records.push(record);
-        lastSeq = record.seq;
-      } else {
-        if (!batch.length) {
-          batchStart = offset;
-          ({ batchEndSeq } = record);
-        } else if (record.batchEndSeq !== batchEndSeq) {
-          throw new Error("batch");
-        }
-
-        batch.push(record);
-
-        if (record.seq === batchEndSeq) {
-          for (const row of batch) {
-            const clean = { ...row };
-            delete clean.batchEndSeq;
-            records.push(clean);
-          }
-
-          lastSeq = record.seq;
-          batch = [];
-          batchStart = -1;
-          batchEndSeq = 0;
-        }
-      }
+      records.push(stored);
     } catch {
-      throw new ToolError(
-        2,
-        "ledger-corrupt",
-        `invalid record at line ${line}`
-      );
+      throw new ToolError(2, "ledger-corrupt", `invalid record at seq ${seq}`);
     }
-
-    offset = end + 1;
   }
 
-  if (batch.length) {
-    torn = bytes.subarray(batchStart);
-  }
-
-  return { records, lastSeq, torn };
+  return { records, lastSeq: records.at(-1)?.seq ?? 0 };
 };
 
 export const currentSnapshot = (root: string, bind: unknown) => {
@@ -610,7 +530,7 @@ const prepareRecord = (
   input: unknown,
   inspectionTree: string | null = null
 ): PreparedRecord => {
-  // `stored` defaults to false, so the envelope refuses the stored-only `seq`, `at` and `batchEndSeq`.
+  // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
   const validated = validateRecord(input);
 
   const record =
@@ -760,177 +680,35 @@ const prepareRecord = (
   };
 };
 
-// Reopen by path so a truncation made through a different descriptor is durable; directory sync is best effort.
-const syncPath = (file: string, directory = false) => {
-  let handle: number;
-
-  try {
-    handle = fs.openSync(file, directory ? "r" : "r+");
-  } catch {
-    if (directory) {
-      return;
-    }
-
-    handle = fs.openSync(file, "a");
-  }
-
-  try {
-    fs.fsyncSync(handle);
-  } finally {
-    fs.closeSync(handle);
-  }
-};
-
-const recoverTorn = (session: string, fold: Fold) => {
-  if (!fold.torn) {
-    return;
-  }
-
-  const file = ledgerPath(session);
-  let n = 1;
-
-  while (fs.existsSync(path.join(session, `ledger.torn-${n}.jsonl`))) {
-    n += 1;
-  }
-
-  fs.writeFileSync(path.join(session, `ledger.torn-${n}.jsonl`), fold.torn, {
-    flag: "wx",
-  });
-  fs.truncateSync(file, fs.statSync(file).size - fold.torn.length);
-  syncPath(file);
-
-  if (process.platform !== "win32") {
-    syncPath(session, true);
-  }
-
-  fold.torn = null;
-};
-
+// The `JsonObject` view lets the stamped record go into a ledger row.
 const stampRecord = (
   record: RecordInput,
   key: string,
   seq: number,
   at: string
-): LedgerRecord => ({ ...record, key, seq, at });
+): LedgerRecord & JsonObject => ({ ...record, key, seq, at });
 
-// A multi-record batch carries its last seq, so a reader tells a complete batch from a torn one.
-const withBatchEnd = (records: readonly LedgerRecord[]) => {
-  const batchEndSeq = present(records.at(-1), "a record to write").seq;
-
-  return records.length > 1
-    ? records.map((record) => ({ ...record, batchEndSeq }))
-    : records;
-};
-
-/** Validates and stamps one batch with consecutive seqs from `firstSeq`; it reads no manifest and takes no lock, so it runs before a session exists. */
+/** Validates and stamps one batch with consecutive seqs from `firstSeq`; it reads no manifest and takes no lease, so it runs before a session exists. */
 export const stampRecords = (
   inputs: readonly RecordInput[],
   firstSeq: number,
   at: string
 ) =>
-  withBatchEnd(
-    inputs.map((input, index) => {
-      // `stored` defaults to false, so the envelope refuses the `seq`, `at` and `batchEndSeq` this stamp sets.
-      const record = validateRecord(input);
+  inputs.map((input, index) => {
+    // `stored` defaults to false, so the envelope refuses the `seq` and `at` this stamp sets.
+    const record = validateRecord(input);
 
-      return stampRecord(
-        record,
-        record.key ?? defaultKey(record),
-        firstSeq + index,
-        at
-      );
-    })
-  );
+    return stampRecord(
+      record,
+      record.key ?? defaultKey(record),
+      firstSeq + index,
+      at
+    );
+  });
 
 interface AppendRecordsOptions {
   onCommit?: (fold: Fold) => void;
-  writeBatch?: (
-    handle: number,
-    buffer: Buffer,
-    offset: number,
-    length: number
-  ) => number;
 }
-
-// Body first without the final newline keeps an un-fsynced batch hidden from unlocked readers; the marker records its extent.
-const writeRecords = (
-  session: string,
-  fold: Fold,
-  toWrite: readonly LedgerRecord[],
-  options?: AppendRecordsOptions
-) => {
-  const file = ledgerPath(session);
-  recoverTorn(session, fold);
-  const baseSize = fs.existsSync(file) ? fs.statSync(file).size : 0;
-
-  const fullBuf = Buffer.from(
-    withBatchEnd(toWrite)
-      .map((record) => `${JSON.stringify(record)}\n`)
-      .join(""),
-    "utf-8"
-  );
-
-  const bodyBuf = fullBuf.subarray(0, -1);
-  const finalNewline = fullBuf.subarray(-1);
-  let handle: number | undefined;
-
-  try {
-    handle = fs.openSync(file, "a");
-    let written = 0;
-
-    while (written < bodyBuf.length) {
-      const n = (options?.writeBatch ?? fs.writeSync)(
-        handle,
-        bodyBuf,
-        written,
-        bodyBuf.length - written
-      );
-
-      if (n <= 0) {
-        throw new Error("short write");
-      }
-
-      written += n;
-    }
-
-    fs.fsyncSync(handle);
-
-    if (fs.writeSync(handle, finalNewline, 0, 1) !== 1) {
-      throw new Error("short write");
-    }
-
-    fs.fsyncSync(handle);
-  } catch (error) {
-    if (handle !== undefined) {
-      try {
-        fs.closeSync(handle);
-      } catch {
-        void 0;
-        /* Preserve the write failure. */
-      }
-
-      handle = undefined;
-    }
-
-    try {
-      fs.truncateSync(file, baseSize);
-      syncPath(file);
-
-      if (process.platform !== "win32") {
-        syncPath(session, true);
-      }
-    } catch {
-      void 0;
-      /* Preserve the write failure; truncation is attempted by path first. */
-    }
-
-    throw error;
-  } finally {
-    if (handle !== undefined) {
-      fs.closeSync(handle);
-    }
-  }
-};
 
 export interface LedgerTransaction {
   fold: Fold;
@@ -950,7 +728,7 @@ type AppendResult =
       results: { seq: number; deduped: boolean }[];
     });
 
-/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, writes the batch, then extends the fold. `external` refuses a hand-written cleanup checkpoint key. */
+/** The one write path: validates, dedupes and stamps `items` against the fold, refuses missing step-back rulings, commits the batch in one transaction, then extends the fold. `external` refuses a hand-written cleanup checkpoint key. */
 const commitBatch = async (
   session: string,
   fold: Fold,
@@ -966,11 +744,10 @@ const commitBatch = async (
   const working: Fold = {
     records: [...fold.records],
     lastSeq: fold.lastSeq,
-    torn: fold.torn,
   };
 
   const results: { seq: number; deduped: boolean }[] = [];
-  const toWrite: LedgerRecord[] = [];
+  const toWrite: (LedgerRecord & JsonObject)[] = [];
   const warnings: string[] = [];
 
   for (const item of items) {
@@ -1010,7 +787,9 @@ const commitBatch = async (
   checkStepBack(session, working, toWrite);
 
   if (toWrite.length) {
-    writeRecords(session, fold, toWrite, options);
+    writeDb(session, (tx) => {
+      insertLedgerRows(tx, toWrite);
+    });
   }
 
   fold.records.push(...toWrite);
@@ -1026,7 +805,7 @@ export const appendRecords = async (
   deps: LockDeps & Partial<GitDeps>,
   options?: AppendRecordsOptions
 ): Promise<AppendResult> =>
-  await withLedger(session, "ledger append", deps, async ({ fold }) => {
+  await withLedger(session, deps, async ({ fold }) => {
     const items = Array.isArray(input) ? input : [input];
 
     if (Array.isArray(input) && items.length === 0) {
@@ -1066,22 +845,20 @@ export const appendRecords = async (
 
 export const withPostFold = async <T extends object>(
   session: string,
-  tool: string,
   deps: LockDeps & Partial<GitDeps>,
   fn: (tx: LedgerTransaction) => Promise<T>
 ) =>
-  await withLedger(session, tool, deps, async (tx) => ({
+  await withLedger(session, deps, async (tx) => ({
     ...(await fn(tx)),
     postFold: tx.fold,
   }));
 
 export const withLedger = async <T>(
   session: string,
-  tool: string,
   deps: LockDeps & Partial<GitDeps>,
   fn: (tx: LedgerTransaction) => Promise<T>
 ) =>
-  await withLock(session, tool, deps, async (broken) => {
+  await withLease(session, "session", deps, LOCK_WAIT_MS, async (broken) => {
     const fold = foldLedger(session);
 
     const append = async (input: unknown) => {

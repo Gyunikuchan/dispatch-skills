@@ -915,16 +915,11 @@ export const reportComplete = async (ctx: HandlerContext) => {
     );
   }
 
-  const captured = await withLedger(
-    ctx.session,
-    "report complete",
-    ctx.deps,
-    async (tx) => {
-      const snapshot = await capture(ctx, tx.fold);
+  const captured = await withLedger(ctx.session, ctx.deps, async (tx) => {
+    const snapshot = await capture(ctx, tx.fold);
 
-      return { snapshot, refusal: refusal(snapshot) };
-    }
-  );
+    return { snapshot, refusal: refusal(snapshot) };
+  });
 
   if (captured.refusal) {
     const { snapshot } = captured;
@@ -964,7 +959,6 @@ export const reportComplete = async (ctx: HandlerContext) => {
   // The note follows the publish so a failed append leaves resume at `delivered` and a rerun republishes.
   await withLedger(
     ctx.session,
-    "report complete",
     ctx.deps,
     async (tx) => await tx.append(completionNote(facts.fold))
   );

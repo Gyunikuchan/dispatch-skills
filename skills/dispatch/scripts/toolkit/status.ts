@@ -738,7 +738,6 @@ export const statusReport = async (
     escalations: openEscalations(fold).map((record) => record.data),
     reviews,
     recordCount: fold.records.length,
-    tornTail: fold.torn !== null,
     ...(openRepositoryChanges.length && { openRepositoryChanges }),
     testCleanup: (() => {
       const row = latestCleanup(fold);
@@ -1204,15 +1203,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
   };
 
   try {
-    // An absent ledger folds empty; a present ledger must remain contained and a regular file.
-    existingRecoveryPath(session, "ledger.jsonl");
     const fold = foldLedger(session);
 
     postFold = fold;
-
-    if (fold.torn) {
-      return result("state-unreadable");
-    }
 
     const opened = integrationRecord(fold);
 

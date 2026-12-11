@@ -2,7 +2,7 @@
 
 Reviewers read the plan file with no other context.
 
-Keep deliverables at the root of `.scratch/dispatch-skills/<folder>/`, tool results in `.state/results/`, and records in `ledger.jsonl`, retaining the session in the workspace.
+Keep deliverables at the root of `.scratch/dispatch-skills/<folder>/`, tool results in `.state/results/`, and records in `session.db`, retaining the session in the workspace.
 
 Separate each box field with blank `>` lines so it renders as its own paragraph.
 

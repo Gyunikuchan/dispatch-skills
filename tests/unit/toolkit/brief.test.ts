@@ -6,7 +6,15 @@ import { after, describe, test } from "node:test";
 import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { main as dispatchMain } from "../../../skills/dispatch/scripts/dispatch.ts";
+import type { JsonObject as StoredObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import {
+  createSessionDb,
+  insertLedgerRows,
+  writeDb,
+  writeManifestBody,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import type { SeedRow } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
@@ -38,7 +46,11 @@ import {
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { treeSnapshot } from "../../helpers/review-fixture.ts";
-import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
+import {
+  copyDispatchRulesSources,
+  leaseNames,
+  sessionFixture,
+} from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
 ## At a Glance
@@ -91,11 +103,9 @@ Shared constraint detail.
 const slash = (value: string) => value.split(path.sep).join("/");
 
 const sharedFixture = sessionFixture({ memory: true });
-const bindings = new Map<boolean, string>();
+const bindings = new Map<boolean, SeedRow[]>();
 const cachedHashes = new Map<boolean, ReturnType<typeof currentHashes>>();
-const tornPath = path.join(sharedFixture.session, "ledger.torn-1.jsonl");
 const designPath = path.join(sharedFixture.root, "strategy.design.md");
-const ledgerPath = path.join(sharedFixture.session, "ledger.jsonl");
 
 sharedFixture.artifact(
   "mission.spec.md",
@@ -126,9 +136,12 @@ const fixture = async (design = false, source = PLAN) => {
   const f = { ...sharedFixture, cleanup: () => {} };
 
   // Reset scenario state while retaining the same physical session and templates.
-  if (fs.existsSync(tornPath)) {
-    fs.unlinkSync(tornPath);
-  }
+  const binding = bindings.get(design);
+
+  writeDb(f.session, (tx) => {
+    tx.exec("DELETE FROM ledger; DELETE FROM leases");
+    insertLedgerRows(tx, binding ?? []);
+  });
 
   if (design) {
     if (!fs.existsSync(designPath)) {
@@ -141,14 +154,13 @@ const fixture = async (design = false, source = PLAN) => {
   delete f.deps.hook;
   f.lines.length = 0;
   const planPath = f.artifact("work.plan.md", source);
-  const binding = bindings.get(design);
-  let key = (binding ?? "").length > 0 ? 2 : 0;
+  let key = binding === undefined ? 0 : 2;
   let lastSeq = key;
 
   const add = async (
     kind: string,
-    data: JsonObject,
-    extra: JsonObject = {}
+    data: StoredObject,
+    extra: StoredObject = {}
   ) => {
     await Promise.resolve();
     // A tool append (the verifier brief record) moves the ledger past the counter.
@@ -164,30 +176,28 @@ const fixture = async (design = false, source = PLAN) => {
       ...extra,
     };
 
-    fs.appendFileSync(ledgerPath, `${JSON.stringify(record)}\n`);
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [record]);
+    });
 
     return record;
   };
 
-  if ((binding ?? "").length > 0) {
-    fs.writeFileSync(ledgerPath, defined(binding));
-    key = 2;
-  } else {
-    if (fs.existsSync(ledgerPath)) {
-      fs.unlinkSync(ledgerPath);
-    }
+  if (binding === undefined) {
+    const seeded = [
+      await add("bind", {
+        spec: "mission.spec.md",
+        plan: "work.plan.md",
+        ...(design && { design: "strategy.design.md" }),
+      }),
+      await add(
+        "confirm",
+        { spec: currentHashes(f.root, { spec: "mission.spec.md" }).spec },
+        { by: "user", quote: "Approved" }
+      ),
+    ];
 
-    await add("bind", {
-      spec: "mission.spec.md",
-      plan: "work.plan.md",
-      ...(design && { design: "strategy.design.md" }),
-    });
-    await add(
-      "confirm",
-      { spec: currentHashes(f.root, { spec: "mission.spec.md" }).spec },
-      { by: "user", quote: "Approved" }
-    );
-    bindings.set(design, fs.readFileSync(ledgerPath, "utf-8"));
+    bindings.set(design, seeded);
   }
 
   let hashes = source === PLAN ? cachedHashes.get(design) : undefined;
@@ -447,25 +457,18 @@ describe("writer brief", () => {
       await f.approve();
       await f.launch();
       const before = foldLedger(f.session);
-      const lock = path.join(f.session, ".state", "lock");
 
-      const stale = JSON.stringify({
-        pid: 99,
-        host: f.deps.host,
-        at: "old",
-        tool: "interrupted",
+      writeDb(f.session, (tx) => {
+        tx.prepare(
+          "INSERT INTO leases(name, pid, host, at) VALUES ('session', 99, ?, 'old')"
+        ).run(f.deps.host);
       });
-
-      const ledger = path.join(f.session, "ledger.jsonl");
-      fs.appendFileSync(ledger, "{torn");
-      fs.writeFileSync(lock, stale);
       const callResult3 = await f.call();
 
       assert.equal(callResult3.exit, 0);
-      assert.equal(fs.existsSync(lock), false);
+      assert.deepEqual(leaseNames(f.session), []);
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       const after = foldLedger(f.session);
-      assert.equal(after.torn, null);
       assert.equal(after.records.length, before.records.length + 1);
       assert.deepEqual(
         after.records.slice(0, before.records.length),
@@ -479,10 +482,6 @@ describe("writer brief", () => {
       assert.equal(
         note.data["text"],
         `Broke stale lock from pid 99 on ${f.deps.host}`
-      );
-      assert.equal(
-        fs.readFileSync(path.join(f.session, "ledger.torn-1.jsonl"), "utf-8"),
-        "{torn"
       );
     } finally {
       f.cleanup();
@@ -2375,10 +2374,9 @@ const workerDesign = async (f: Awaited<ReturnType<typeof fixture>>) => {
     fs.mkdirSync(session, { recursive: true });
     const manifest = readManifest(f.session);
 
-    fs.writeFileSync(
-      path.join(session, "manifest.json"),
-      JSON.stringify({ ...manifest, folderName: path.basename(session) })
-    );
+    createSessionDb(session, {
+      manifest: { ...manifest, folderName: path.basename(session) },
+    });
 
     const design = await seedDesignSession(f, session, SAFE_INCREMENTS);
     await design.mark("I01", "seeded");
@@ -3516,7 +3514,7 @@ test("brief record: a refused assignment path appends no record", async () => {
   }
 });
 
-test("brief record: an fsync failure after the brief write keeps the brief, leaves the ledger bytes and lets a retry write a new key", async (t) => {
+test("brief record: a ledger write failure after the brief write keeps the brief, leaves the ledger and lets a retry write a new key", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -3526,47 +3524,24 @@ test("brief record: an fsync failure after the brief write keeps the brief, leav
       f.deps
     );
 
-    const ledgerFile = path.join(f.session, "ledger.jsonl");
-    const before = fs.readFileSync(ledgerFile, "utf-8");
+    const before = foldLedger(f.session).records;
 
-    // Only the ledger fsync fails; the atomic writes of the brief input and result still sync.
-    const { openSync, fsyncSync } = fs;
-    const ledgerHandles = new Set<number>();
-
-    const open = t.mock.method(
-      fs,
-      "openSync",
-      (...args: Parameters<typeof fs.openSync>) => {
-        const handle = openSync(...args);
-
-        if (args[0] === ledgerFile) {
-          ledgerHandles.add(handle);
-        }
-
-        return handle;
-      }
-    );
-
-    const fsync = t.mock.method(fs, "fsyncSync", (handle: number) => {
-      if (ledgerHandles.has(handle)) {
-        throw new Error("fsync failed");
-      }
-
-      fsyncSync(handle);
+    // Only the brief record insert fails; the atomic writes of the brief input and result still land.
+    writeDb(f.session, (tx) => {
+      tx.exec(
+        "CREATE TRIGGER abort_brief BEFORE INSERT ON ledger WHEN NEW.key LIKE 'verification-brief:%' BEGIN SELECT RAISE(ABORT, 'brief'); END"
+      );
     });
 
-    let failed: Awaited<ReturnType<typeof runVerifierBrief>>;
+    const failed = await runVerifierBrief(f, { cycle: "2" });
 
-    try {
-      failed = await runVerifierBrief(f, { cycle: "2" });
-    } finally {
-      fsync.mock.restore();
-      open.mock.restore();
-    }
+    writeDb(f.session, (tx) => {
+      tx.exec("DROP TRIGGER abort_brief");
+    });
 
     assert.notEqual(failed.exit, 0);
     assert.equal(failed.out.ok, false);
-    assert.equal(fs.readFileSync(ledgerFile, "utf-8"), before);
+    assert.deepEqual(foldLedger(f.session).records, before);
     assert.equal(briefRecords(f).length, 0);
 
     assert.ok(
@@ -5819,10 +5794,11 @@ const bindIncrementScope = async (f: Fixture) => {
 
   fs.writeFileSync(path.join(f.root, "increments.design.md"), design);
 
-  fs.writeFileSync(
-    path.join(f.session, "manifest.json"),
-    JSON.stringify({ ...readManifest(f.session), increment: "I01" })
-  );
+  const manifest = { ...readManifest(f.session), increment: "I01" };
+
+  writeDb(f.session, (tx) => {
+    writeManifestBody(tx, manifest);
+  });
 
   await appendRecords(
     f.session,

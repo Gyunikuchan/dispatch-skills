@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
+import {
+  writeDb,
+  writeManifestBody,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { actionContract } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
@@ -38,7 +42,11 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
-import { sessionFixture, useMemoryAtomicWrite } from "./helpers/session.ts";
+import {
+  patchManifest,
+  sessionFixture,
+  useMemoryAtomicWrite,
+} from "./helpers/session.ts";
 
 describe("toolkit CLI contract", () => {
   test("test cleanup trailer: clips a multiline reason and recovers the interrupted commit", async () => {
@@ -608,7 +616,9 @@ describe("toolkit CLI contract", () => {
         assert.ok(defined(f.lines[0]).endsWith("\n"));
       }
 
-      fs.writeFileSync(path.join(f.session, "manifest.json"), "{");
+      writeDb(f.session, (tx) => {
+        writeManifestBody(tx, {});
+      });
       f.lines.length = 0;
       assert.equal(
         await main(["lint", "run", "--session", f.session], f.deps),
@@ -1068,10 +1078,7 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
     ];
 
     for (const args of cases) {
-      const before = fs.readFileSync(
-        path.join(f.session, "manifest.json"),
-        "utf-8"
-      );
+      const before = readManifest(f.session);
 
       f.lines.length = 0;
       assert.equal(
@@ -1081,11 +1088,7 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
         args.join(" ")
       );
       assert.equal(f.output().reason, "usage", args.join(" "));
-      assert.equal(
-        fs.readFileSync(path.join(f.session, "manifest.json"), "utf-8"),
-        before,
-        args.join(" ")
-      );
+      assert.deepEqual(readManifest(f.session), before, args.join(" "));
       f.lines.length = 0;
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -1097,11 +1100,7 @@ test("host-sensitive actions refuse missing or unknown host without manifest cha
         args.join(" ")
       );
       assert.equal(f.output().reason, "usage", args.join(" "));
-      assert.equal(
-        fs.readFileSync(path.join(f.session, "manifest.json"), "utf-8"),
-        before,
-        args.join(" ")
-      );
+      assert.deepEqual(readManifest(f.session), before, args.join(" "));
     }
   } finally {
     f.cleanup();
@@ -1112,10 +1111,7 @@ test("host flag refused on other actions", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const before = fs.readFileSync(
-      path.join(f.session, "manifest.json"),
-      "utf-8"
-    );
+    const before = readManifest(f.session);
 
     for (const args of [
       ["status", "show"],
@@ -1141,11 +1137,7 @@ test("host flag refused on other actions", async () => {
         /--host is only for .*brief orchestrator/u,
         args.join(" ")
       );
-      assert.equal(
-        fs.readFileSync(path.join(f.session, "manifest.json"), "utf-8"),
-        before,
-        args.join(" ")
-      );
+      assert.deepEqual(readManifest(f.session), before, args.join(" "));
     }
   } finally {
     f.cleanup();
@@ -1156,14 +1148,7 @@ test("host flag replaces recorded host and reroutes voices", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const manifestFile = path.join(f.session, "manifest.json");
-    fs.writeFileSync(
-      manifestFile,
-      JSON.stringify({
-        ...JSON.parse(fs.readFileSync(manifestFile, "utf-8")),
-        host: "claude",
-      })
-    );
+    patchManifest(f.session, { host: "claude" });
 
     let seen: {
       manifestHost: string | undefined;

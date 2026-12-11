@@ -1,5 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readDb } from "../../../../skills/dispatch/scripts/lib/session-db.ts";
 
 export interface FakeGitCall {
   argv: string[];
@@ -18,12 +17,22 @@ export interface FakeGitState {
 
 const output = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
 
-/** Scripts only the Git reads used by report handlers and records their lock boundary. */
+/** Whether the `session` lease row exists, which is the ledger section's lock. */
+const leaseHeld = (session: string) =>
+  readDb(
+    session,
+    (db) =>
+      db
+        .prepare("SELECT 1 AS held FROM leases WHERE name = 'session'")
+        .get() !== undefined
+  );
+
+/** Scripts only the Git reads used by report handlers and records their lease boundary. */
 // oxlint-disable-next-line eslint/require-await, eslint/complexity -- GitDeps requires a Promise return from synchronous logic; 21 branches script every Git read the report handlers use
 export const fakeGit = (state: FakeGitState) => async (argv: string[]) => {
   const call = {
     argv: [...argv],
-    locked: fs.existsSync(path.join(state.session, ".state", "lock")),
+    locked: leaseHeld(state.session),
   };
 
   state.calls.push(call);

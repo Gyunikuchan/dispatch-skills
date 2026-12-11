@@ -14,6 +14,7 @@ import type {
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
@@ -205,17 +206,17 @@ export const toolkitRepo = async (
     git(["commit", "--amend", "-m", "base"]);
   }
 
+  // The spawned toolkit reads this file, so it is a real database, not the in-memory one.
   fs.mkdirSync(session);
-  fs.writeFileSync(
-    path.join(session, "manifest.json"),
-    JSON.stringify({
+  createSessionDb(session, {
+    manifest: {
       schemaVersion: 1,
       folderName: path.basename(session),
       sessionId: "test",
       safeSessionId: "test",
       repositoryRoot: root,
-    })
-  );
+    },
+  });
   const deps: CliDeps = nodeDeps();
   // These tests stub `delegate`, so rosters must not depend on the host sandbox.
   delete deps.sandboxSupported;

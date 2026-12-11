@@ -26,6 +26,7 @@ import {
   report,
   taskPlan,
 } from "../../helpers/review-fixture.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
@@ -923,14 +924,7 @@ test("review run reports native-pending for the recorded host when env carries n
         },
       })
     );
-    const manifestFile = path.join(f.session, "manifest.json");
-    fs.writeFileSync(
-      manifestFile,
-      JSON.stringify({
-        ...JSON.parse(fs.readFileSync(manifestFile, "utf-8")),
-        host: "copilot",
-      })
-    );
+    patchManifest(f.session, { host: "copilot" });
     f.deps.orchestrator = null;
     f.deps.env = {};
     const pending = await f.call();

@@ -25,7 +25,6 @@ const levelFold = (level?: string, by = "user") => ({
         ]
       : [],
   lastSeq: (level ?? "").length > 0 ? 1 : 0,
-  torn: null,
 });
 
 test("level gate requires the latest matching user selection for extreme levels", () => {
@@ -68,7 +67,6 @@ const record = (
 // eslint-disable-next-line typescript/no-explicit-any -- test JsonObject and LedgerRecord JsonObject are distinct types; the fold only forwards records
 const recordsFold = (records: any[]) => ({
   records,
-  torn: null,
   lastSeq: records.length,
 });
 

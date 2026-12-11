@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  insertLedgerRows,
+  ledgerRecords,
+  readDb,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecords,
@@ -264,16 +270,25 @@ test("ledger bindings preserve rulings queries and input validation", async () =
           `Record file ${path.resolve(input)} is not valid JSON: `
         )
     );
-    const ledger = path.join(f.session, "ledger.jsonl");
-    const bytes = fs.readFileSync(ledger, "utf-8");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const first = JSON.parse(defined(bytes.split("\n")[0]));
-    fs.appendFileSync(ledger, `${JSON.stringify(first)}\n`);
-    const corrupt = fs.readFileSync(ledger, "utf-8");
+    const corruptSeq = foldLedger(f.session).lastSeq + 1;
+
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq: corruptSeq,
+          kind: "not-a-ledger-kind",
+          key: "corrupt",
+          by: "orchestrator",
+          at: "2026-12-11T00:00:00.000Z",
+        },
+      ]);
+    });
+
+    const corrupt = readDb(f.session, ledgerRecords);
     await assert.rejects(add("note", { text: "n" }), {
       reason: "ledger-corrupt",
     });
-    assert.equal(fs.readFileSync(ledger, "utf-8"), corrupt);
+    assert.deepEqual(readDb(f.session, ledgerRecords), corrupt);
   } finally {
     f.cleanup();
   }

@@ -33,7 +33,6 @@ const toolFold = (data: JsonObject[]) => ({
     data: entry,
   })),
   lastSeq: data.length,
-  torn: null,
 });
 
 const evidence = (criterion: string, patch: JsonObject = {}) => ({
@@ -66,7 +65,6 @@ const ledgerFold = (
     ...(record.quote !== undefined && { quote: record.quote }),
   })),
   lastSeq: input.length,
-  torn: null,
 });
 
 describe("evidence eligibility", () => {
@@ -433,7 +431,6 @@ const patchedRow = (
 
 const rowFold = (data: JsonObject[]) => ({
   lastSeq: data.length,
-  torn: null,
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   records: data.map((data, i) => ({
     seq: i + 1,
@@ -572,7 +569,6 @@ test("review evidence never qualifies on the current or cleanup tree", () => {
 
   const fold = {
     lastSeq: records.length,
-    torn: null,
     records: records.map((data, index) => ({
       seq: index + 1,
       key: String(index),
@@ -636,7 +632,6 @@ const mkRow = (criterion: string, tree: string, patch: JsonObject = {}) => ({
 
 const mkFold = (records: JsonObject[]) => ({
   lastSeq: records.length,
-  torn: null,
   records: records.map((data, index) => ({
     seq: index + 1,
     key: `k-${index}`,
@@ -1011,7 +1006,6 @@ describe("late fix required paths", () => {
         })
       ),
       lastSeq: 3,
-      torn: null,
     };
 
     const git: GitDeps = {

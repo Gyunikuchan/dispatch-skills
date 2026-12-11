@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
 
 import { generateSkillHashes } from "../../../skills/dispatch/scripts/lib/integrity.ts";
+import {
+  writeDb,
+  writeManifestBody,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { getSqlite } from "../../../skills/dispatch/scripts/lib/sqlite.ts";
 import type { ProbeDeps } from "../../../skills/dispatch/scripts/platforms/probe.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -26,7 +33,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { leaseNames, sessionFixture } from "./helpers/session.ts";
 
 const statusCheck = withFields({ status: text, error: optional(text) });
 
@@ -176,7 +183,7 @@ test("doctor report resolves writers and level and reports integrity and config 
     report = await run();
     assert.equal(report.reason, "config-invalid");
     assert.equal(report.config.path, config);
-    assert.equal(fs.existsSync(path.join(f.session, ".state", "lock")), false);
+    assert.deepEqual(leaseNames(f.session), []);
   } finally {
     f.cleanup();
   }
@@ -487,7 +494,6 @@ test("doctor reports the session host and keeps it inside the capped summary", a
         ),
       })
     );
-    const manifestFile = path.join(f.session, "manifest.json");
 
     const run = async (host: string) => {
       f.lines.length = 0;
@@ -507,13 +513,11 @@ test("doctor reports the session host and keeps it inside the capped summary", a
       };
     };
 
-    fs.writeFileSync(
-      manifestFile,
-      JSON.stringify({
-        ...JSON.parse(fs.readFileSync(manifestFile, "utf-8")),
-        host: "copilot",
-      })
-    );
+    const manifest = { ...readManifest(f.session), host: "copilot" };
+
+    writeDb(f.session, (tx) => {
+      writeManifestBody(tx, manifest);
+    });
     const declared = await run("copilot");
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.deepEqual(declared.value.host, {
@@ -1021,12 +1025,19 @@ const doctorSkill = (
   return skill;
 };
 
-// A torn final line is recoverable, so corruption needs an invalid line before the last one.
-const corruptLedger = (session: string) => {
-  fs.writeFileSync(
-    path.join(session, "ledger.jsonl"),
-    '{"broken": true\n{"more": "broken"\n'
-  );
+// A row that holds `record` instead of a stored record corrupts the fold at seq 99.
+const corruptLedger = (session: string, record = "not json") => {
+  writeDb(session, (tx) => {
+    tx.prepare(
+      "INSERT OR REPLACE INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'tool', 'x', ?)"
+    ).run(record);
+  });
+};
+
+const repairLedger = (session: string) => {
+  writeDb(session, (tx) => {
+    tx.prepare("DELETE FROM ledger WHERE seq = 99").run();
+  });
 };
 
 test("doctor run on a declared host adds ledger status, per-level writers and delegate summary, and omits host instructions", async () => {
@@ -1159,7 +1170,7 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
     const report = readDoctorOutput(corrupt.out.path);
     assert.equal(report.reason, "ledger-corrupt");
     assert.equal(report.ledger?.status, "fault");
-    assert.match(report.ledger?.error ?? "", /invalid JSON at line 1/u);
+    assert.match(report.ledger?.error ?? "", /invalid record at seq 99/u);
     assert.equal(report.level, "medium");
     assert.deepEqual(Object.keys(report.coding ?? {}), ["codex"]);
     assert.ok(report.utility?.["codex"]);
@@ -1171,6 +1182,20 @@ test("doctor run reports a corrupt ledger as a structured finding and skips it u
     assert.deepEqual(readDoctorOutput(skipped.out.path).ledger, {
       status: "skipped",
     });
+
+    corruptLedger(f.session, "{}");
+    const invalid = await run([]);
+    assert.equal(invalid.out.reason, "ledger-corrupt");
+    repairLedger(f.session);
+    const repaired = await run([]);
+    assert.equal(repaired.out.ok, true);
+
+    // A dropped ledger table is a SQLite fault, so it reports as corruption too.
+    writeDb(f.session, (tx) => {
+      tx.exec("DROP VIEW ledger_rows; DROP TABLE ledger");
+    });
+    const dropped = await run([]);
+    assert.equal(dropped.out.reason, "ledger-corrupt");
   } finally {
     f.cleanup();
   }
@@ -1181,24 +1206,25 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
 
   try {
     const skill = doctorSkill(f.root);
-    const ledgerFile = path.join(f.session, "ledger.jsonl");
     const config = path.join(skill, "config.jsonc");
 
     const report = () =>
       doctorReport({ session: f.session, skillRoot: skill, host: "codex" });
 
     // A ledger read failure that is not corruption reports `fault`.
-    const read = fs.readFileSync;
+    const { DatabaseSync } = getSqlite();
+    // oxlint-disable-next-line typescript/unbound-method -- the replacement calls it with the receiving database as `this`
+    const { prepare } = DatabaseSync.prototype;
 
     const unreadable = mock.method(
-      fs,
-      "readFileSync",
-      (file: fs.PathOrFileDescriptor, options?: never) => {
-        if (file === ledgerFile) {
+      DatabaseSync.prototype,
+      "prepare",
+      function prepareLedger(this: DatabaseSync, sql: string) {
+        if (sql.includes("FROM ledger")) {
           throw new Error("EACCES: ledger denied");
         }
 
-        return read(file, options);
+        return prepare.call(this, sql);
       }
     );
 
@@ -1253,7 +1279,7 @@ test("doctor isolates ledger and integrity faults and ranks the reported reason"
     assert.equal(report().reason, "integrity-drift");
     fs.writeFileSync(path.join(skill, "SKILL.md"), "test");
     assert.equal(report().reason, "ledger-corrupt");
-    fs.unlinkSync(ledgerFile);
+    repairLedger(f.session);
     assert.equal(report().reason, "config-invalid");
 
     // A missing manifest stays a warning.
@@ -1324,7 +1350,7 @@ test("a failing probe keeps an earlier doctor reason", async () => {
     assert.deepEqual(await probed(), [false, "probe-failed"]);
     corruptLedger(f.session);
     assert.deepEqual(await probed(), [false, "ledger-corrupt"]);
-    fs.unlinkSync(path.join(f.session, "ledger.jsonl"));
+    repairLedger(f.session);
     fs.writeFileSync(path.join(skill, "SKILL.md"), "drift");
     assert.deepEqual(await probed(), [false, "integrity-drift"]);
   } finally {

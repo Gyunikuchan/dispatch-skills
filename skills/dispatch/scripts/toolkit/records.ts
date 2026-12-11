@@ -46,7 +46,6 @@ interface Envelope {
   at: string;
   by: string;
   quote?: string;
-  batchEndSeq?: number;
 }
 
 type DataOf<K extends Kind> = K extends PhasedKind
@@ -66,7 +65,6 @@ export type RecordInput<K extends Kind = Kind> = K extends Kind
 export interface Fold {
   records: LedgerRecord[];
   lastSeq: number;
-  torn: Buffer | null;
 }
 
 export type Hashes = Partial<Record<ArtifactKind, string | null>>;
@@ -404,15 +402,9 @@ const assertEnvelope: (
   if (stored) {
     envelope["seq"] = launch;
     envelope["at"] = text;
-    envelope["batchEndSeq"] = launch;
   }
 
-  object(
-    input,
-    envelope,
-    stored ? ["quote", "batchEndSeq"] : ["quote", "key"],
-    "record"
-  );
+  object(input, envelope, stored ? ["quote"] : ["quote", "key"], "record");
 };
 
 /** The one classifier of a ruling's `fix` choice; `validateRecord` alone checks its grammar. */
@@ -1031,14 +1023,6 @@ export function validateRecord(
 ): RecordInput | LedgerRecord {
   assertEnvelope(input, stored);
   const value = input;
-
-  if (
-    stored &&
-    value.batchEndSeq !== undefined &&
-    value.batchEndSeq < value.seq
-  ) {
-    invalid("batchEndSeq", "a ledger seq at or after record.seq");
-  }
 
   const contract = CONTRACTS[value.kind];
   const data = contract.phases ? phaseData(value, contract, stored) : contract;

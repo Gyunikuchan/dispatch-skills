@@ -15,6 +15,12 @@ import {
 import type { Comparison } from "../../scripts/measure-runs.ts";
 import { orchestratorFor } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { resolvePricing } from "../../skills/dispatch/scripts/lib/pricing.ts";
+import {
+  createSessionDb,
+  insertLedgerRows,
+  writeDb,
+  writeManifestBody,
+} from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { nodeHostUsageFs } from "../../skills/dispatch/scripts/lib/usage/index.ts";
@@ -127,24 +133,44 @@ const subjectFor = (base: string, round: number, generation = 1) =>
     )
   );
 
+const sessionBody = (fx: Fixture, name: string, sessionId: string) => ({
+  schemaVersion: 1,
+  folderName: name,
+  sessionId,
+  safeSessionId: sessionId,
+  repositoryRoot: fx.root,
+  sessionTitle: "fixture",
+  createdAt: CREATED,
+  lastUsedAt: CREATED,
+  location: "workspace",
+});
+
+const sessionFolder = (fx: Fixture, name: string) =>
+  path.join(fx.root, ".scratch", "dispatch-skills", name);
+
 const makeSession = (
   fx: Fixture,
   options: { name?: string; sessionId?: string } = {}
 ) => {
   const name = options.name ?? SESSION;
-  const sessionId = options.sessionId ?? "host-1";
-  const session = path.join(fx.root, ".scratch", "dispatch-skills", name);
-  writeJson(path.join(session, "manifest.json"), {
-    schemaVersion: 1,
-    folderName: name,
-    sessionId,
-    safeSessionId: sessionId,
-    repositoryRoot: fx.root,
-    sessionTitle: "fixture",
-    createdAt: CREATED,
-    lastUsedAt: CREATED,
-    location: "workspace",
+  const session = sessionFolder(fx, name);
+  fs.mkdirSync(session, { recursive: true });
+
+  createSessionDb(session, {
+    manifest: sessionBody(fx, name, options.sessionId ?? "host-1"),
   });
+
+  return session;
+};
+
+// A folder that holds a legacy manifest and no database: every session gate refuses it.
+const makeLegacySession = (fx: Fixture, name: string) => {
+  const session = sessionFolder(fx, name);
+
+  writeJson(
+    path.join(session, "manifest.json"),
+    sessionBody(fx, name, "host-1")
+  );
 
   return session;
 };
@@ -504,12 +530,14 @@ test("fails the run naming the side when the session folder is missing or the ma
       /pair "plan" side "side-0": session folder missing/u
     );
     const session = makeSession(fx);
-    writeJson(path.join(session, "manifest.json"), {
-      schemaVersion: 1,
-      folderName: "other-name",
-      sessionId: "host-1",
-      safeSessionId: "host-1",
-      repositoryRoot: fx.root,
+    writeDb(session, (tx) => {
+      writeManifestBody(tx, {
+        schemaVersion: 1,
+        folderName: "other-name",
+        sessionId: "host-1",
+        safeSessionId: "host-1",
+        repositoryRoot: fx.root,
+      });
     });
     assert.throws(
       () => measureSides(fx, [{ session, host: "claude" }]),
@@ -1426,6 +1454,133 @@ test("writes comparison.json and comparison.md with pair tables, per-round rows 
   }
 });
 
+// SECTION: legacy sessions are skipped, never measured
+
+const measuredDatabaseSession = (fx: Fixture, n: number) => {
+  const session = makeSession(fx, {
+    name: `20200101T000${n}Z-plan-side-${n}`,
+    sessionId: `host-${n}`,
+  });
+
+  writeRoundFixture(session);
+  writeClaudeTranscript(fx, `host-${n}`, [usageLine("a", E0 + 1500, 100, 50)]);
+
+  return session;
+};
+
+test("a legacy side beside a database side is skipped, listed apart from comparison limits and leaves its pair uncompared", () => {
+  const fx = fixture();
+
+  try {
+    const legacy = makeLegacySession(fx, "20200101T0009Z-plan-legacy");
+    const measured = measuredDatabaseSession(fx, 1);
+
+    const comparison = measureSides(fx, [
+      { session: legacy, host: "claude" },
+      { session: measured, host: "claude" },
+    ]);
+
+    assert.deepEqual(comparison.skipped, [
+      { pair: "plan", side: "side-0", reason: "legacy-session" },
+    ]);
+    assert.deepEqual(
+      defined(comparison.pairs[0]).sides.map((side) => side.label),
+      ["side-1"]
+    );
+    assert.deepEqual(defined(comparison.pairs[0]).comparisonLimits, []);
+
+    const md = renderComparison(comparison);
+    assert.match(md, /^## Skipped sides$/mu);
+    assert.match(md, /^- plan \/ side-0: legacy-session$/mu);
+    assert.match(md, /^- plan: not compared, 1 measured side\(s\)$/mu);
+    assert.doesNotMatch(md, /^## plan$/mu);
+    assert.doesNotMatch(md, /Comparison limits/u);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("three sides with one legacy compare the two measured sides under the limits those two earn", () => {
+  const fx = fixture();
+
+  try {
+    const legacy = makeLegacySession(fx, "20200101T0009Z-plan-legacy");
+    const first = measuredDatabaseSession(fx, 1);
+    const second = measuredDatabaseSession(fx, 2);
+
+    const sides = [first, second].map((session) => ({
+      session,
+      host: "claude",
+    }));
+
+    const withLegacy = measureSides(fx, [
+      { session: legacy, host: "claude" },
+      ...sides,
+    ]);
+
+    const measuredOnly = measureSides(fx, sides);
+
+    assert.deepEqual(
+      withLegacy.skipped.map(({ side }) => side),
+      ["side-0"]
+    );
+    assert.deepEqual(
+      defined(withLegacy.pairs[0]).sides.map((side) => side.label),
+      ["side-1", "side-2"]
+    );
+    assert.deepEqual(
+      defined(withLegacy.pairs[0]).comparisonLimits,
+      defined(measuredOnly.pairs[0]).comparisonLimits
+    );
+    assert.deepEqual(measuredOnly.skipped, []);
+
+    const md = renderComparison(withLegacy);
+    assert.match(md, /^## plan$/mu);
+    assert.match(md, /^\| Metric \| side-1 \| side-2 \|$/mu);
+    assert.doesNotMatch(md, /not compared/u);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("two legacy sides leave a pair with no measured side, listed and not compared", () => {
+  const fx = fixture();
+
+  try {
+    const sides = ["a", "b"].map((suffix) => ({
+      session: makeLegacySession(fx, `20200101T0009Z-plan-legacy-${suffix}`),
+      host: "claude",
+    }));
+
+    const comparison = measureSides(fx, sides);
+
+    assert.equal(comparison.skipped.length, 2);
+    assert.deepEqual(defined(comparison.pairs[0]).sides, []);
+
+    const md = renderComparison(comparison);
+    assert.match(md, /^- plan: not compared, 0 measured side\(s\)$/mu);
+    assert.doesNotMatch(md, /^## plan$/mu);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a refusal other than legacy-session still aborts the run", () => {
+  const fx = fixture();
+
+  try {
+    const notDatabase = sessionFolder(fx, "20200101T0008Z-plan-corrupt");
+    writeText(path.join(notDatabase, "session.db"), "not a database");
+
+    assert.throws(
+      () => measureSides(fx, [{ session: notDatabase, host: "claude" }]),
+      /pair "plan" side "side-0"/u
+    );
+  } finally {
+    fx.cleanup();
+  }
+});
+
 test("Efficiency measures keep their denominators and evidence", () => {
   const fx = fixture();
 
@@ -1717,22 +1872,20 @@ const wallSession = (fx: Fixture, n: number) =>
     name: `20200101T00${String(n).padStart(2, "0")}Z-wall-clock`,
   });
 
-const writeLedgerAt = (session: string, ats: string[], torn = false) => {
-  const lines = ats.map((at, index) =>
-    JSON.stringify({
-      seq: index + 1,
-      key: `note-${index}`,
-      at,
-      kind: "note",
-      by: "tool",
-      data: { text: "x" },
-    })
-  );
-
-  writeText(
-    path.join(session, "ledger.jsonl"),
-    `${lines.join("\n")}\n${torn ? '{"seq":' : ""}`
-  );
+const writeLedgerAt = (session: string, ats: string[]) => {
+  writeDb(session, (tx) => {
+    insertLedgerRows(
+      tx,
+      ats.map((at, index) => ({
+        seq: index + 1,
+        key: `note-${index}`,
+        at,
+        kind: "note",
+        by: "tool",
+        data: { text: "x" },
+      }))
+    );
+  });
 };
 
 const touch = (file: string, offsetMs: number) => {
@@ -2108,14 +2261,6 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
         absent: [/malformed or unreadable captures/u],
       },
       {
-        name: "torn ledger tail",
-        build: (session) => {
-          writeLedgerAt(session, [atOffset(10_000), atOffset(20_000)], true);
-        },
-        end: 20_000,
-        present: [/ledger has a torn tail/u],
-      },
-      {
         name: "unparsable ledger timestamp",
         build: (session) => {
           writeLedgerAt(session, [atOffset(10_000), "garbage"]);
@@ -2126,11 +2271,11 @@ test("whole-run wall clock lists missing and unusable evidence as limits", () =>
       {
         name: "invalid createdAt",
         build: (session) => {
-          const manifest = path.join(session, "manifest.json");
-
-          writeJson(manifest, {
-            ...readManifest(session),
-            createdAt: "garbage",
+          writeDb(session, (tx) => {
+            writeManifestBody(tx, {
+              ...readManifest(session),
+              createdAt: "garbage",
+            });
           });
           writeLedgerAt(session, [atOffset(10_000)]);
         },

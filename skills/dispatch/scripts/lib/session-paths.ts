@@ -12,7 +12,6 @@ type StateEntry =
   | "deliver-index"
   | "diagnostics"
   | "evidence"
-  | "lock"
   | "quota"
   | "results"
   | "retro.json"

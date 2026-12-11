@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { CONFIG_CANDIDATES } from "../skills/dispatch/scripts/lib/config.ts";
 import { isRecord } from "../skills/dispatch/scripts/lib/json.ts";
+import { createSessionDb } from "../skills/dispatch/scripts/lib/session-db.ts";
 import { statePath } from "../skills/dispatch/scripts/lib/session-paths.ts";
 import {
   canonicalRepositoryRoot,
@@ -237,34 +238,28 @@ const writeSession = (
   session: string,
   folderName: string,
   sessionId: string,
-  records: readonly object[]
+  records: readonly { kind: string }[]
 ) => {
-  writeJson(path.join(session, "manifest.json"), {
-    schemaVersion: 1,
-    folderName,
-    sessionId,
-    safeSessionId: sessionId,
-    repositoryRoot: canonicalRepositoryRoot(layout.repo),
-    sessionTitle: "brief golden fixture",
-    createdAt: FIXTURE.at,
-    lastUsedAt: FIXTURE.at,
-    location: "workspace",
+  createSessionDb(session, {
+    manifest: {
+      schemaVersion: 1,
+      folderName,
+      sessionId,
+      safeSessionId: sessionId,
+      repositoryRoot: canonicalRepositoryRoot(layout.repo),
+      sessionTitle: "brief golden fixture",
+      createdAt: FIXTURE.at,
+      lastUsedAt: FIXTURE.at,
+      location: "workspace",
+    },
+    records: records.map((entry, index) => ({
+      seq: index + 1,
+      at: FIXTURE.at,
+      key: `record-${index + 1}`,
+      by: "orchestrator",
+      ...entry,
+    })),
   });
-
-  fs.writeFileSync(
-    path.join(session, "ledger.jsonl"),
-    `${records
-      .map((entry, index) =>
-        JSON.stringify({
-          seq: index + 1,
-          at: FIXTURE.at,
-          key: `record-${index + 1}`,
-          by: "orchestrator",
-          ...entry,
-        })
-      )
-      .join("\n")}\n`
-  );
 };
 
 /** Writes the artifacts, manifest, one completed plan-review round and the ledger that opens the writer gate. */

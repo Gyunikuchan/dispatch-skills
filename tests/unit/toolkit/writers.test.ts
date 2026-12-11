@@ -39,7 +39,6 @@ const launch = row(2, "writer", {
 const fold = (...records: LedgerRecord[]) => ({
   records,
   lastSeq: records.at(-1)?.seq ?? 0,
-  torn: null,
 });
 
 const observe = () => ({ exists: true, dirty: false, head: "base" });

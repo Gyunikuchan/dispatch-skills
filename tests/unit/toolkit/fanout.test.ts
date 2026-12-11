@@ -21,6 +21,7 @@ import type {
   SlotOutcome,
   Validation,
 } from "../../../skills/dispatch/scripts/toolkit/fanout.ts";
+import { sessionOf } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import type { FanOutInput } from "../../../skills/dispatch/scripts/toolkit/fanout/state.ts";
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import {
@@ -10229,5 +10230,19 @@ test("stableBriefPath is set only on a fresh launch of a fan-out with a spill di
     } finally {
       f.cleanup();
     }
+  }
+});
+
+test("sessionOf finds the session database from a nested directory and refuses a directory outside one", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const nested = path.join(f.session, ".state", "reviews", "plan", "round-1");
+    fs.mkdirSync(nested, { recursive: true });
+    assert.equal(sessionOf(nested), f.session);
+    assert.equal(sessionOf(f.session), f.session);
+    assert.throws(() => sessionOf(f.root), /no session.db ancestor/u);
+  } finally {
+    f.cleanup();
   }
 });

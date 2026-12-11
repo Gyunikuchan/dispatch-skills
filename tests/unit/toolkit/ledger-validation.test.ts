@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { parseRepositoryNoteKey } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
@@ -291,7 +295,7 @@ test("increment records refuse a malformed id, path, commit or reason", () => {
   }
 });
 
-test("stamped records carry consecutive seqs, a shared batch end and fold back from the ledger", () => {
+test("stamped records carry consecutive seqs and fold back from the ledger", () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -306,26 +310,17 @@ test("stamped records carry consecutive seqs, a shared batch end and fold back f
     const stamped = stampRecords(inputs, 1, at);
 
     assert.deepEqual(
-      stamped.map(({ seq, at: stampedAt, batchEndSeq }) => ({
-        seq,
-        stampedAt,
-        batchEndSeq,
-      })),
-      [1, 2, 3].map((seq) => ({ seq, stampedAt: at, batchEndSeq: 3 }))
+      stamped.map(({ seq, at: stampedAt }) => ({ seq, stampedAt })),
+      [1, 2, 3].map((seq) => ({ seq, stampedAt: at }))
     );
     assert.equal(stamped[0]?.key, "n1");
     assert.equal(stamped[1]?.key, "n2");
     assert.equal(stamped[2]?.key, defaultKey(defined(inputs[2])));
     assert.equal(stampRecords(inputs.slice(0, 1), 7, at)[0]?.seq, 7);
-    assert.equal(
-      stampRecords(inputs.slice(0, 1), 7, at)[0]?.batchEndSeq,
-      undefined
-    );
 
-    fs.writeFileSync(
-      path.join(f.session, "ledger.jsonl"),
-      stamped.map((row) => `${JSON.stringify(row)}\n`).join("")
-    );
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, stamped);
+    });
 
     const fold = foldLedger(f.session);
 
@@ -636,9 +631,7 @@ test("ledger records validate closed fields and user-only input", async () => {
     const accepted = await add("note", { text: "persisted" });
     assert.equal(accepted.exit, 0);
     assert.equal(
-      JSON.parse(fs.readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8"))
-        // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-        .data.text,
+      foldLedger(f.session).records.at(-1)?.data["text"],
       "persisted"
     );
   } finally {
@@ -685,21 +678,10 @@ test("review focus records require link evidence on every bullet", async () => {
 
     assert.equal(accepted.exit, 0, accepted.output.summary);
 
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const stored = JSON.parse(
-      defined(
-        fs
-          .readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8")
-          .trim()
-          .split(/\r?\n/u)
-          .at(-1)
-      )
-    );
+    const stored = defined(foldLedger(f.session).records.at(-1));
 
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(stored.kind, "focus");
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.deepEqual(stored.data.bullets, bullets);
+    assert.deepEqual(stored.data["bullets"], bullets);
 
     const emptyUser = await append({
       kind: "focus",
@@ -1774,17 +1756,18 @@ test("a ruling append with retired `paths` refuses while a stored one folds", as
       assert.match(output.summary, /data\.paths.*no such field/u);
     }
 
-    fs.writeFileSync(
-      path.join(f.session, "ledger.jsonl"),
-      `${JSON.stringify({
-        seq: 1,
-        at: "2026-01-01T00:00:00.000Z",
-        kind: "ruling",
-        by: "orchestrator",
-        key: "correction",
-        data: { ...ruling, paths },
-      })}\n`
-    );
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq: 1,
+          at: "2026-01-01T00:00:00.000Z",
+          kind: "ruling",
+          by: "orchestrator",
+          key: "correction",
+          data: { ...ruling, paths },
+        },
+      ]);
+    });
 
     const [row] = foldLedger(f.session).records;
     assert.equal(row?.kind, "ruling");

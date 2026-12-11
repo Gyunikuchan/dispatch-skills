@@ -6,24 +6,30 @@ import type { DatabaseSync } from "node:sqlite";
 import test, { describe } from "node:test";
 import type { TestContext } from "node:test";
 
+import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
 import {
   closeSessionDb,
   createSessionDb,
   deleteDocs,
   fileSessionDbFactory,
   getDoc,
+  insertLedgerRows,
   isBusy,
+  ledgerRecords,
   listDocs,
   openSessionDb,
+  peekSessionDb,
   putDoc,
   putDocOnce,
   readDb,
+  readManifestBody,
   schemaRefusal,
   SESSION_DB,
   SESSION_DB_VERSION,
   sessionDbExists,
   setSessionDbFactory,
   writeDb,
+  writeManifestBody,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type {
   SeedRow,
@@ -329,6 +335,71 @@ describe("session database on the in-memory factory", () => {
     assert.deepEqual(counts, { opens: 1, closes: 1 });
   });
 
+  test("peekSessionDb reads the version and manifest of a current and an older database without refusing and closes each handle", (t) => {
+    const { session, counts, handles, reset } = memorySession(t);
+
+    createSessionDb(session, { manifest });
+    reset();
+
+    assert.deepEqual(peekSessionDb(session), {
+      version: SESSION_DB_VERSION,
+      manifest,
+    });
+    assert.deepEqual(counts, { opens: 1, closes: 1 });
+
+    // The shared in-memory handle sets versions that every refusing entry point would reject.
+    const raw = handles[0] ?? assert.fail("no handle");
+
+    for (const version of [SESSION_DB_VERSION + 1, 0]) {
+      raw.exec(`PRAGMA user_version = ${version}`);
+      assert.deepEqual(peekSessionDb(session), {
+        version,
+        manifest: version === 0 ? undefined : manifest,
+      });
+    }
+
+    assert.deepEqual(counts, { opens: 3, closes: 3 });
+  });
+
+  test("manifest and ledger helpers round-trip rows and refuse writes outside writeDb", (t) => {
+    const { session } = memorySession(t);
+
+    createSessionDb(session, { manifest, records: [seed(1)] });
+
+    writeDb(session, (tx) => {
+      writeManifestBody(tx, { ...manifest, host: "claude" });
+      insertLedgerRows(tx, [seed(2), seed(3)]);
+    });
+
+    readDb(session, (db) => {
+      assert.deepEqual(readManifestBody(db), { ...manifest, host: "claude" });
+      assert.deepEqual(
+        ledgerRecords(db).map(({ seq, record }) => [seq, parseJson(record)]),
+        [1, 2, 3].map((seq) => [seq, seed(seq)])
+      );
+      assert.throws(() => {
+        writeManifestBody(db, manifest);
+      }, isPlainError);
+      assert.throws(() => {
+        insertLedgerRows(db, [seed(4)]);
+      }, isPlainError);
+    });
+
+    // A batch whose second row repeats a key leaves no row of the batch behind.
+    assert.deepEqual(
+      toolError(() => {
+        writeDb(session, (tx) => {
+          insertLedgerRows(tx, [seed(4), seed(5, "k1")]);
+        });
+      }),
+      { exit: 2, reason: "state-unreadable" }
+    );
+    assert.deepEqual(
+      readDb(session, ledgerRecords).map(({ seq }) => seq),
+      [1, 2, 3]
+    );
+  });
+
   test("sessions in one factory keep separate databases", (t) => {
     const { session } = memorySession(t);
     const other = `${session}-other`;
@@ -483,6 +554,46 @@ describe("session database file", () => {
       { exit: 2, reason: "state-unreadable" }
     );
     assert.deepEqual(counts, { opens: 1, closes: 1 });
+  });
+
+  test("peekSessionDb maps a file that is not a database to state-unreadable and closes its handle", (t) => {
+    const { session, counts } = fileSession(t);
+
+    fs.writeFileSync(
+      path.join(session, SESSION_DB),
+      "this is not a database file, it is plain text padded beyond one header ".repeat(
+        8
+      )
+    );
+
+    assert.deepEqual(
+      toolError(() => peekSessionDb(session)),
+      { exit: 2, reason: "state-unreadable" }
+    );
+    assert.deepEqual(counts, { opens: 1, closes: 1 });
+  });
+
+  test("peekSessionDb on a database locked by another connection refuses lock-held and closes its handle", (t) => {
+    const { session, counts, reset } = fileSession(t);
+
+    createSessionDb(session, { manifest });
+    reset();
+
+    const holder = new (getSqlite().DatabaseSync)(
+      path.join(session, SESSION_DB)
+    );
+
+    try {
+      // An exclusive lock blocks readers as well as writers.
+      holder.exec("BEGIN EXCLUSIVE");
+      assert.deepEqual(
+        toolError(() => peekSessionDb(session)),
+        { exit: 3, reason: "lock-held" }
+      );
+      assert.deepEqual(counts, { opens: 1, closes: 1 });
+    } finally {
+      holder.close();
+    }
   });
 
   test("a writer held by another connection refuses lock-held, writes nothing and closes its handle", (t) => {

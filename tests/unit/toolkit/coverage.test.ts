@@ -8,6 +8,11 @@ import { mock, test } from "node:test";
 import { nodeLinkFs } from "../../../skills/dispatch/scripts/lib/node-fs-ext.ts";
 import { publishDeadCli } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
+  createSessionDb,
+  writeDb,
+  writeManifestBody,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import {
   canonicalRepositoryRoot,
   safePathId,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
@@ -23,6 +28,7 @@ import {
 import type { LedgerRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { memoryFs } from "../../helpers/memory-fs.ts";
+import { useMemorySessionDb } from "../../helpers/session-db.ts";
 
 // SECTION: In-memory review tree
 
@@ -70,7 +76,13 @@ const tree = () => {
     `coverage-${crypto.randomUUID()}`
   );
 
-  const cleanup = memoryFs(root);
+  const restoreFs = memoryFs(root);
+  const restoreDb = useMemorySessionDb(root);
+
+  const cleanup = () => {
+    restoreDb();
+    restoreFs();
+  };
 
   const session = path.join(
     root,
@@ -79,12 +91,14 @@ const tree = () => {
 
   fs.mkdirSync(session, { recursive: true });
   // The manifest roots the bound spec path when a test binds one.
-  writeJson(path.join(session, "manifest.json"), {
-    schemaVersion: 1,
-    folderName: path.basename(session),
-    sessionId: "test",
-    safeSessionId: safePathId("test"),
-    repositoryRoot: root,
+  createSessionDb(session, {
+    manifest: {
+      schemaVersion: 1,
+      folderName: path.basename(session),
+      sessionId: "test",
+      safeSessionId: safePathId("test"),
+      repositoryRoot: root,
+    },
   });
 
   // oxlint-disable-next-line eslint/complexity -- put helper branches over every coverage input shape; splitting would scatter the fixture
@@ -255,7 +269,6 @@ const bound: LedgerRecord[] = [
 const fold = (...records: LedgerRecord[]) => ({
   records,
   lastSeq: records.at(-1)?.seq ?? 0,
-  torn: null,
 });
 
 const [A, B, C, D] = ["codex[0]", "opencode[1]", "claude[2]", "agy[3]"];
@@ -616,14 +629,16 @@ test("reran lists the open slots that already count a whole-target rerun", () =>
 
 // The quota store needs a canonical session root, read descriptors and hard links; the memory filesystem has none of them, so this adds them for one test.
 const memoryQuotaStore = (t: ReturnType<typeof tree>) => {
-  const manifest = path.join(t.session, "manifest.json");
-
-  t.write(manifest, {
+  const manifest = {
     schemaVersion: 1,
     folderName: path.basename(t.session),
     sessionId: "test",
     safeSessionId: safePathId("test"),
     repositoryRoot: canonicalRepositoryRoot(t.root),
+  };
+
+  writeDb(t.session, (tx) => {
+    writeManifestBody(tx, manifest);
   });
 
   const reads = new Map<number, { bytes: Buffer; position: number }>();

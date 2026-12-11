@@ -276,7 +276,6 @@ export const cleanup = async (ctx: HandlerContext) => {
 
   return await withPostFold(
     ctx.session,
-    "worktree cleanup",
     ctx.deps,
     // oxlint-disable-next-line eslint/complexity -- cleanup branches per registered worktree, recovery path, and boundary containment.
     async (tx) => {

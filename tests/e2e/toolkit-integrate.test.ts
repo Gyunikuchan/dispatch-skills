@@ -278,10 +278,7 @@ describe("toolkit integrate step", () => {
 
       const beforeHead = r.git(["rev-parse", "HEAD"], r.integration);
 
-      const ledger = fs.readFileSync(
-        path.join(r.session, "ledger.jsonl"),
-        "utf-8"
-      );
+      const ledger = foldLedger(r.session);
 
       const continueWrong = await r.run(["worktree", "continue", "T2"]);
 
@@ -297,10 +294,7 @@ describe("toolkit integrate step", () => {
 
       assert.equal(abortWrong.output.reason, "wrong-task");
       assert.equal(r.git(["write-tree"], r.integration), before);
-      assert.equal(
-        fs.readFileSync(path.join(r.session, "ledger.jsonl"), "utf-8"),
-        ledger
-      );
+      assert.deepEqual(foldLedger(r.session), ledger);
       assert.equal(r.git(["rev-parse", "HEAD"], r.integration), beforeHead);
 
       const crashed = await r.run(

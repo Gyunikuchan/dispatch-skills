@@ -31,7 +31,6 @@ const ledger = (...rows: Row[]): Fold => ({
     })
   ),
   lastSeq: rows.length,
-  torn: null,
 });
 
 const opened = (): Row => ["integrate", { phase: "opened" }];

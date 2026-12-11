@@ -2,9 +2,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import {
+  createSessionDb,
+  readDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { reviewId } from "../../../skills/dispatch/scripts/toolkit/domain/ids.ts";
 import {
@@ -39,6 +45,8 @@ import {
   planSource,
   report as findingsReport,
 } from "../../helpers/review-fixture.ts";
+import { seedRows } from "./helpers/ledger-row.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -1112,14 +1120,7 @@ test("fix-review-lite consumer search excludes sessions roots and unlisted paths
       // The repository is a subfolder of the virtual root, so the session and its sessions root sit outside it.
       const repo = path.join(f.root, "repo");
       fs.mkdirSync(repo, { recursive: true });
-      const manifest = path.join(f.session, "manifest.json");
-      fs.writeFileSync(
-        manifest,
-        JSON.stringify({
-          ...JSON.parse(fs.readFileSync(manifest, "utf-8")),
-          repositoryRoot: fs.realpathSync(repo),
-        })
-      );
+      patchManifest(f.session, { repositoryRoot: fs.realpathSync(repo) });
       put(f, "repo/skills/writer.ts");
       gitStub(f, ["skills/writer.ts"]);
       const { exit, text } = await brief(f);
@@ -2170,15 +2171,12 @@ for (const [label, basename, model, keepLaunch, sessionBytes] of [
 
       fs.mkdirSync(session, { recursive: true });
 
-      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-      const manifest = JSON.parse(
-        fs.readFileSync(path.join(f.session, "manifest.json"), "utf-8")
-      );
-
-      fs.writeFileSync(
-        path.join(session, "manifest.json"),
-        JSON.stringify({ ...manifest, folderName: path.basename(session) })
-      );
+      createSessionDb(session, {
+        manifest: {
+          ...readManifest(f.session),
+          folderName: path.basename(session),
+        },
+      });
 
       const artifact = f.artifact(
         `${basename}.md`,
@@ -3360,20 +3358,16 @@ const twinOf = (f: Fixture) => {
   const session = path.join(path.dirname(f.session), "20261023T0001Z-twin");
 
   fs.mkdirSync(session, { recursive: true });
-  fs.writeFileSync(
-    path.join(session, "manifest.json"),
-    JSON.stringify({
+  createSessionDb(session, {
+    manifest: {
       schemaVersion: 1,
       folderName: path.basename(session),
       sessionId: "twin",
       safeSessionId: "twin",
       repositoryRoot: fs.realpathSync(f.root),
-    })
-  );
-  fs.copyFileSync(
-    path.join(f.session, "ledger.jsonl"),
-    path.join(session, "ledger.jsonl")
-  );
+    },
+    records: seedRows(foldLedger(f.session).records),
+  });
 
   return session;
 };
@@ -3826,30 +3820,35 @@ test("review run --note retried after its round completed dedupes the note inste
 });
 
 // SECTION: step naming for faults and payload failures
-const ledgerLine = (kind: string) => `"kind":"${kind}"`;
+// Fails the ledger insert of one record kind on the session's in-memory database; the plain error leaves the transaction rolled back, as a failed write does.
+const failRecordWrite = (
+  t: TestContext,
+  f: Fixture,
+  kind: string,
+  message: string
+) => {
+  const db = readDb(f.session, (handle) => handle);
+  const prepare = db.prepare.bind(db);
 
-// The ledger writes a record as a string (edit transaction) or a buffer (batch append).
-const writesRecord = (data: unknown, kind: string) =>
-  (typeof data === "string" || Buffer.isBuffer(data)) &&
-  data.toString().includes(ledgerLine(kind));
+  return t.mock.method(db, "prepare", (sql: string) => {
+    const statement = prepare(sql);
 
-// Fails the ledger write of one record kind; the memory file system stays the pass-through, so capture it after the fixture installs it.
-const failRecordWrite = (t: TestContext, kind: string, message: string) => {
-  const memoryWriteSync = fs.writeSync;
-
-  return t.mock.method(
-    fs,
-    "writeSync",
-    (fd: number, data: string | Buffer, offset?: number, length?: number) => {
-      if (writesRecord(data, kind)) {
-        throw new Error(message);
-      }
-
-      return typeof data === "string"
-        ? memoryWriteSync(fd, data)
-        : memoryWriteSync(fd, data, offset, length);
+    if (!sql.startsWith("INSERT INTO ledger")) {
+      return statement;
     }
-  );
+
+    const run = statement.run.bind(statement);
+
+    return Object.assign(statement, {
+      run: (...params: SQLInputValue[]) => {
+        if (params[1] === kind) {
+          throw new Error(message);
+        }
+
+        return run(...params);
+      },
+    });
+  });
 };
 
 const failBriefWrite = (t: TestContext, message: string) => {
@@ -3905,7 +3904,7 @@ const noteRun = (f: Fixture, file: string) => [
 
 test("lint run --fix-review-lite names step edit when the edit append faults", async (t) => {
   const { f } = await liteFixture();
-  const fault = failRecordWrite(t, "edit", "simulated edit write failure");
+  const fault = failRecordWrite(t, f, "edit", "simulated edit write failure");
 
   try {
     const fields = fixPlan(f);
@@ -3952,7 +3951,7 @@ test("lint run --fix-review-lite names step fix-review-lite and keeps the edit s
 
 test("review run --note names step note when the note append faults", async (t) => {
   const { f } = await liteFixture();
-  const fault = failRecordWrite(t, "note", "simulated note write failure");
+  const fault = failRecordWrite(t, f, "note", "simulated note write failure");
 
   try {
     const file = noteFile(f, KEY);

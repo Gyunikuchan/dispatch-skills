@@ -11,7 +11,7 @@ import type { PlatformId } from "../lib/platform-registry.ts";
 import { loadPricing } from "../lib/pricing.ts";
 import type { Pricer } from "../lib/pricing.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
-import { MANIFEST } from "../lib/session.ts";
+import { readManifest } from "../lib/session.ts";
 import type { LaunchRecord } from "../lib/usage/dispatch-role.ts";
 import {
   readHostUsage,
@@ -1941,12 +1941,10 @@ export const sessionFacts = (
 
   if (createdAt === undefined) {
     try {
-      createdAt = readStoredJson<{ createdAt?: unknown }>(
-        path.join(session, MANIFEST)
-      )?.createdAt;
+      ({ createdAt } = readManifest(session));
     } catch {
       void 0;
-      /* ignore */
+      /* A refused session leaves the fallback unset. */
     }
   }
 

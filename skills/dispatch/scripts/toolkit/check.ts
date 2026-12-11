@@ -570,7 +570,6 @@ const runWave = async (env: RunEnv, wave: readonly Check[]) => {
 const openIntegration = async (ctx: HandlerContext) =>
   await withLedger(
     ctx.session,
-    "check run",
     ctx.deps,
     async (tx) => await ensureIntegration(tx, ctx)
   );

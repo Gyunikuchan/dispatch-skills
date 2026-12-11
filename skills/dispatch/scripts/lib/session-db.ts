@@ -177,6 +177,52 @@ const mapped = <T>(fn: () => T) => {
   }
 };
 
+// SECTION: manifest and ledger
+
+const requireTransaction = (db: DatabaseSync, operation: string) => {
+  if (!db.isTransaction) {
+    throw new Error(`${operation} runs only inside a writeDb transaction`);
+  }
+};
+
+/** The manifest row's parsed body, or undefined when the row is absent. */
+export const readManifestBody = (db: DatabaseSync) => {
+  const body = db.prepare("SELECT body FROM manifest WHERE id = 1").get()?.[
+    "body"
+  ];
+
+  return typeof body === "string" ? parseJson(body) : undefined;
+};
+
+export const writeManifestBody = (tx: DatabaseSync, body: JsonObject) => {
+  requireTransaction(tx, "writeManifestBody");
+  tx.prepare("UPDATE manifest SET body = ? WHERE id = 1").run(
+    JSON.stringify(body)
+  );
+};
+
+/** Every ledger row in `seq` order with its stored record text, unparsed so the caller maps a bad row to its own refusal. */
+export const ledgerRecords = (db: DatabaseSync) =>
+  db
+    .prepare("SELECT seq, record FROM ledger ORDER BY seq")
+    .all()
+    .map((row) => ({ seq: Number(row["seq"]), record: String(row["record"]) }));
+
+export const insertLedgerRows = (
+  tx: DatabaseSync,
+  rows: readonly SeedRow[]
+) => {
+  requireTransaction(tx, "insertLedgerRows");
+
+  const insert = tx.prepare(
+    "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (?, ?, ?, ?, ?, ?)"
+  );
+
+  for (const row of rows) {
+    insert.run(row.seq, row.kind, row.key, row.by, row.at, JSON.stringify(row));
+  }
+};
+
 // SECTION: connections
 
 const applySettings = (db: DatabaseSync) => {
@@ -196,26 +242,48 @@ const readUserVersion = (db: DatabaseSync) => {
   return version;
 };
 
-/** Opens an existing session database for the caller, who closes it with `closeSessionDb`; a refusal closes it first. */
-export const openSessionDb = (session: string) =>
+/** Opens an existing database with the shared settings; `refuse` judges the schema version, and a refusal closes the handle first. */
+const connect = (
+  session: string,
+  refuse: (version: number) => ToolError | null
+) =>
   mapped(() => {
     const db = factory.open(session, "existing");
 
     try {
       applySettings(db);
 
-      const refusal = schemaRefusal(readUserVersion(db));
+      const version = readUserVersion(db);
+      const refusal = refuse(version);
 
       if (refusal) {
         throw refusal;
       }
 
-      return db;
+      return { db, version };
     } catch (error) {
       factory.close(db);
       throw error;
     }
   });
+
+/** Opens an existing session database for the caller, who closes it with `closeSessionDb`; a refusal closes it first. */
+export const openSessionDb = (session: string) =>
+  connect(session, schemaRefusal).db;
+
+/** Reads the schema version and, from version 1 on, the manifest body of any session database without a version refusal, so a caller can classify an older database; the handle closes before return. */
+export const peekSessionDb = (session: string) => {
+  const { db, version } = connect(session, () => null);
+
+  try {
+    return mapped(() => ({
+      version,
+      manifest: version >= 1 ? readManifestBody(db) : undefined,
+    }));
+  } finally {
+    factory.close(db);
+  }
+};
 
 /** Runs `fn` on a fresh connection without a transaction and closes it. */
 export const readDb = <T>(session: string, fn: (db: DatabaseSync) => T) => {
@@ -286,20 +354,7 @@ export const createSessionDb = (dir: string, init: SessionDbInit) => {
           JSON.stringify(init.manifest)
         );
 
-        const insert = db.prepare(
-          "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (?, ?, ?, ?, ?, ?)"
-        );
-
-        for (const row of init.records ?? []) {
-          insert.run(
-            row.seq,
-            row.kind,
-            row.key,
-            row.by,
-            row.at,
-            JSON.stringify(row)
-          );
-        }
+        insertLedgerRows(db, init.records ?? []);
 
         db.exec("COMMIT");
       } catch (error) {
@@ -313,12 +368,6 @@ export const createSessionDb = (dir: string, init: SessionDbInit) => {
 };
 
 // SECTION: docs
-
-const requireTransaction = (db: DatabaseSync, operation: string) => {
-  if (!db.isTransaction) {
-    throw new Error(`${operation} runs only inside a writeDb transaction`);
-  }
-};
 
 /** SQL condition for a literal key prefix: `substr` counts characters as SQLite does, and no character acts as a wildcard. */
 const PREFIX_MATCH = "substr(key, 1, length(?)) = ?";

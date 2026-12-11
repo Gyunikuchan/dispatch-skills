@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { appendCleanupCheckpoint } from "../../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -12,18 +13,8 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { validateRecord } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import type { Fold } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import {
-  defined,
-  isError,
-  narrow,
-  numeric,
-  parseJson,
-  refusal,
-  withFields,
-} from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
-
-const ledgerFile = (session: string) => path.join(session, "ledger.jsonl");
+import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
+import { leaseNames, sessionFixture } from "./helpers/session.ts";
 
 const note = (key: string, text = key) => ({
   kind: "note",
@@ -34,7 +25,7 @@ const note = (key: string, text = key) => ({
 
 const reasonOf = (error: unknown) => narrow(error, refusal).reason;
 
-test("ledger records preserve retries and recover torn tails", async () => {
+test("ledger records preserve retries and refuse a corrupt row", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
@@ -74,38 +65,19 @@ test("ledger records preserve retries and recover torn tails", async () => {
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(callResult.value.seq, 1);
-    const ledger = path.join(f.session, "ledger.jsonl");
-    const bytes = fs.readFileSync(ledger, "utf-8");
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state/ledger.jsonl")),
-      false
-    );
+    assert.equal(fs.existsSync(path.join(f.session, "ledger.jsonl")), false);
     const callResult2 = await call(note);
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(callResult2.value.deduped, true);
-    assert.equal(fs.readFileSync(ledger, "utf-8"), bytes);
+    assert.equal(foldLedger(f.session).records.length, 1);
     const callResult3 = await call({ ...note, data: { text: "other" } });
 
     assert.equal(callResult3.o.reason, "key-conflict");
-    fs.appendFileSync(ledger, '{"torn":');
-    const callResult4 = await call(note);
-
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(callResult4.value.seq, 1);
-    assert.equal(fs.readFileSync(ledger, "utf-8"), `${bytes}{"torn":`);
     const callResult5 = await call({ ...note, key: "b" });
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(callResult5.value.seq, 2);
-    assert.equal(
-      fs.readFileSync(path.join(f.session, "ledger.torn-1.jsonl"), "utf-8"),
-      '{"torn":'
-    );
-    assert.equal(
-      fs.existsSync(path.join(f.session, ".state/ledger.torn-1.jsonl")),
-      false
-    );
 
     const waiver = {
       kind: "waiver",
@@ -119,7 +91,11 @@ test("ledger records preserve retries and recover torn tails", async () => {
 
     // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
     assert.equal(callResult6.value.seq, first.value.seq);
-    fs.appendFileSync(ledger, "bad\n{}\n");
+    writeDb(f.session, (tx) => {
+      tx.prepare(
+        "INSERT INTO ledger(seq, kind, key, by, at, record) VALUES (99, 'note', 'bad', 'orchestrator', 'x', 'not json')"
+      ).run();
+    });
     const callResult7 = await call({ ...note, key: "c" });
 
     assert.equal(callResult7.o.reason, "ledger-corrupt");
@@ -128,7 +104,7 @@ test("ledger records preserve retries and recover torn tails", async () => {
   }
 });
 
-test("ledger append processes record arrays atomically", async (t) => {
+test("ledger append processes record arrays atomically", async () => {
   const stored = {
     kind: "note",
     key: "stored-note",
@@ -136,16 +112,11 @@ test("ledger append processes record arrays atomically", async (t) => {
     data: { text: "stored" },
     seq: 2,
     at: "1970-01-01T00:00:00.000Z",
-    batchEndSeq: 3,
   };
 
-  assert.equal(
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    (validateRecord(stored, true) as { batchEndSeq?: number }).batchEndSeq,
-    3
-  );
+  assert.equal(validateRecord(stored, true).seq, 2);
   assert.throws(
-    () => validateRecord({ ...stored, batchEndSeq: 1 }, true),
+    () => validateRecord({ ...stored, batchEndSeq: 3 }, true),
     // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
     (error) => reasonOf(error) === "invalid-record"
   );
@@ -211,10 +182,7 @@ test("ledger append processes record arrays atomically", async (t) => {
           fold.records.map((row) => row.seq),
           [1, 2, 3, 4]
         );
-        assert.equal(
-          fs.existsSync(path.join(f.session, ".state", "lock")),
-          true
-        );
+        assert.deepEqual(leaseNames(f.session), ["session"]);
       },
     });
 
@@ -230,26 +198,11 @@ test("ledger append processes record arrays atomically", async (t) => {
       ],
     });
     assert.equal(commits.length, 1);
-    assert.equal(fs.existsSync(path.join(f.session, ".state", "lock")), false);
+    assert.deepEqual(leaseNames(f.session), []);
     const fold = foldLedger(f.session);
     assert.deepEqual(
       fold.records.map((row) => row.seq),
       [1, 2, 3, 4]
-    );
-    assert.equal(
-      fold.records.some((row) => "batchEndSeq" in row),
-      false
-    );
-
-    const raw = fs
-      .readFileSync(ledgerFile(f.session), "utf-8")
-      .trimEnd()
-      .split("\n")
-      .map((line) => parseJson(line, withFields({ batchEndSeq: numeric })));
-
-    assert.deepEqual(
-      raw.map((row) => row.batchEndSeq),
-      [4, 4, 4, 4]
     );
   } finally {
     f.cleanup();
@@ -300,7 +253,7 @@ test("ledger append processes record arrays atomically", async (t) => {
           reasonOf(error) === "invalid-record" &&
           pattern.test(narrow(error, isError).message)
       );
-      assert.equal(fs.existsSync(ledgerFile(g.session)), false);
+      assert.equal(foldLedger(g.session).lastSeq, 0);
     }
   } finally {
     g.cleanup();
@@ -333,7 +286,7 @@ test("ledger append processes record arrays atomically", async (t) => {
         reasonOf(error) === "invalid-record" &&
         narrow(error, isError).message.includes("data.plan")
     );
-    assert.equal(fs.existsSync(ledgerFile(h.session)), false);
+    assert.equal(foldLedger(h.session).lastSeq, 0);
     fs.unlinkSync(linked);
   } finally {
     h.cleanup();
@@ -373,10 +326,7 @@ test("ledger append processes record arrays atomically", async (t) => {
     const result = await appendRecords(r.session, rulings, r.deps, {
       onCommit: (fold) => {
         committed.push(fold.lastSeq);
-        assert.equal(
-          fs.existsSync(path.join(r.session, ".state", "lock")),
-          true
-        );
+        assert.deepEqual(leaseNames(r.session), ["session"]);
       },
     });
 
@@ -429,8 +379,8 @@ test("ledger append processes record arrays atomically", async (t) => {
       { seq: 4, deduped: true }
     );
 
-    // SECTION: failed batches leave the ledger byte-identical
-    const before = fs.readFileSync(ledgerFile(r.session), "utf-8");
+    // SECTION: failed batches leave the ledger unchanged
+    const before = foldLedger(r.session).records;
     await assert.rejects(
       appendRecords(
         r.session,
@@ -439,7 +389,7 @@ test("ledger append processes record arrays atomically", async (t) => {
       ),
       (error) => reasonOf(error) === "key-conflict"
     );
-    assert.equal(fs.readFileSync(ledgerFile(r.session), "utf-8"), before);
+    assert.deepEqual(foldLedger(r.session).records, before);
     await assert.rejects(
       appendRecords(
         r.session,
@@ -451,7 +401,7 @@ test("ledger append processes record arrays atomically", async (t) => {
       ),
       (error) => reasonOf(error) === "invalid-record"
     );
-    assert.equal(fs.readFileSync(ledgerFile(r.session), "utf-8"), before);
+    assert.deepEqual(foldLedger(r.session).records, before);
     assert.equal(
       foldLedger(r.session).records.some(
         (row) => row.key === "valid-then-invalid"
@@ -459,203 +409,55 @@ test("ledger append processes record arrays atomically", async (t) => {
       false
     );
 
-    // SECTION: a short write closes the handle and truncates to baseSize
-    const close = t.mock.method(fs, "closeSync");
-    let failedHandle: number | undefined;
-
-    try {
-      let calls = 0;
-      await assert.rejects(
-        appendRecords(r.session, [note("short-a"), note("short-b")], r.deps, {
-          writeBatch(handle, buffer, offset) {
-            failedHandle = handle;
-            calls += 1;
-
-            if (calls > 1) {
-              return 0;
-            }
-
-            fs.writeSync(handle, buffer.subarray(offset, offset + 4));
-
-            return 4;
-          },
-        }),
-        /short write/u
+    // SECTION: a failing second insert rolls back the whole batch
+    writeDb(r.session, (tx) => {
+      tx.exec(
+        "CREATE TRIGGER abort_second BEFORE INSERT ON ledger WHEN NEW.key = 'trap' BEGIN SELECT RAISE(ABORT, 'trap'); END"
       );
-    } finally {
-      close.mock.restore();
-    }
-
-    assert.ok(
-      failedHandle !== undefined &&
-        close.mock.calls.some(({ arguments: [fd] }) => fd === failedHandle)
+    });
+    await assert.rejects(
+      appendRecords(r.session, [note("before-trap"), note("trap")], r.deps),
+      (error) => reasonOf(error) === "state-unreadable"
     );
-    assert.equal(fs.readFileSync(ledgerFile(r.session), "utf-8"), before);
-
-    // SECTION: an fsync failure truncates to baseSize by path
-    const fsync = t.mock.method(fs, "fsyncSync", () => {
-      throw new Error("fsync failed");
+    assert.deepEqual(foldLedger(r.session).records, before);
+    assert.deepEqual(leaseNames(r.session), []);
+    writeDb(r.session, (tx) => {
+      tx.exec("DROP TRIGGER abort_second");
     });
 
-    try {
-      await assert.rejects(
-        appendRecords(r.session, [note("fsync-a"), note("fsync-b")], r.deps),
-        /fsync failed/u
-      );
-    } finally {
-      fsync.mock.restore();
-    }
+    // SECTION: onCommit runs after COMMIT, so a throwing hook keeps the batch
+    await assert.rejects(
+      appendRecords(r.session, [note("kept-a"), note("kept-b")], r.deps, {
+        onCommit: () => {
+          throw new Error("hook failed");
+        },
+      }),
+      /hook failed/u
+    );
+    assert.deepEqual(
+      foldLedger(r.session)
+        .records.slice(-2)
+        .map((row) => row.key),
+      ["kept-a", "kept-b"]
+    );
+    assert.deepEqual(leaseNames(r.session), []);
 
-    assert.ok(fsync.mock.callCount() >= 1);
-    assert.equal(fs.readFileSync(ledgerFile(r.session), "utf-8"), before);
+    // SECTION: a same-host dead owner's lease yields one stale-lock note
+    writeDb(r.session, (tx) => {
+      tx.prepare(
+        "INSERT INTO leases(name, pid, host, at) VALUES ('session', 7, 'test-host', '2026-01-01T00:00:00.000Z')"
+      ).run();
+    });
+    await appendRecords(r.session, note("after-stale"), r.deps);
+    assert.deepEqual(
+      foldLedger(r.session)
+        .records.map((row) => row.key)
+        .filter((key) => key.startsWith("stale-lock:")),
+      ["stale-lock:test-host:7:2026-01-01T00:00:00.000Z"]
+    );
+    assert.deepEqual(leaseNames(r.session), []);
   } finally {
     r.cleanup();
-  }
-
-  // SECTION: unlocked readers hide a batch until its final newline
-  const w = sessionFixture({ memory: true });
-
-  try {
-    await appendRecords(w.session, note("base"), w.deps);
-    const base = fs.readFileSync(ledgerFile(w.session), "utf-8");
-    let mid: { records: number; torn: string | null } | undefined;
-    let first = true;
-
-    const result = await appendRecords(
-      w.session,
-      [note("one"), note("two")],
-      w.deps,
-      {
-        writeBatch(handle, buffer, offset, length) {
-          const written = fs.writeSync(handle, buffer, offset, length);
-
-          if (first) {
-            first = false;
-            const fold = foldLedger(w.session);
-            mid = {
-              records: fold.records.length,
-              torn: fold.torn?.toString() ?? null,
-            };
-          }
-
-          return written;
-        },
-      }
-    );
-
-    assert.deepEqual(result.results, [
-      { seq: 2, deduped: false },
-      { seq: 3, deduped: false },
-    ]);
-    assert.deepEqual(mid, {
-      records: 1,
-      torn: fs
-        .readFileSync(ledgerFile(w.session), "utf-8")
-        .slice(base.length, -1),
-    });
-    assert.deepEqual(
-      foldLedger(w.session).records.map((row) => row.key),
-      ["base", "one", "two"]
-    );
-  } finally {
-    w.cleanup();
-  }
-
-  // SECTION: a crash before the final newline quarantines the whole batch prefix
-  const at = "1970-01-01T00:00:00.000Z";
-
-  const baseLine = `${JSON.stringify({ kind: "note", key: "base", by: "orchestrator", data: { text: "base" }, seq: 1, at })}\n`;
-
-  const c = sessionFixture({ memory: true });
-
-  try {
-    const first = `${JSON.stringify({
-      kind: "note",
-      key: "orphan",
-      by: "orchestrator",
-      data: { text: "orphan" },
-      seq: 2,
-      at,
-      batchEndSeq: 3,
-    })}\n`;
-
-    fs.writeFileSync(ledgerFile(c.session), baseLine + first);
-    const hidden = foldLedger(c.session);
-    assert.deepEqual(
-      hidden.records.map((row) => row.key),
-      ["base"]
-    );
-    assert.equal(hidden.torn?.toString(), first);
-    assert.deepEqual(
-      await appendRecords(c.session, note("recovered"), c.deps),
-      {
-        seq: 2,
-        deduped: false,
-      }
-    );
-    assert.equal(
-      fs.readFileSync(path.join(c.session, "ledger.torn-1.jsonl"), "utf-8"),
-      first
-    );
-    assert.deepEqual(
-      foldLedger(c.session).records.map((row) => row.key),
-      ["base", "recovered"]
-    );
-  } finally {
-    c.cleanup();
-  }
-
-  const b = sessionFixture({ memory: true });
-
-  try {
-    const first = `${JSON.stringify({
-      kind: "note",
-      key: "orphan-one",
-      by: "orchestrator",
-      data: { text: "one" },
-      seq: 2,
-      at,
-      batchEndSeq: 3,
-    })}\n`;
-
-    const second = JSON.stringify({
-      kind: "note",
-      key: "orphan-two",
-      by: "orchestrator",
-      data: { text: "two" },
-      seq: 3,
-      at,
-      batchEndSeq: 3,
-    });
-
-    fs.writeFileSync(ledgerFile(b.session), baseLine + first + second);
-    assert.equal(foldLedger(b.session).torn?.toString(), first + second);
-
-    const result = await appendRecords(
-      b.session,
-      [note("batch-a"), note("batch-b")],
-      b.deps
-    );
-
-    assert.deepEqual(result, {
-      seq: 3,
-      deduped: false,
-      count: 2,
-      results: [
-        { seq: 2, deduped: false },
-        { seq: 3, deduped: false },
-      ],
-    });
-    assert.equal(
-      fs.readFileSync(path.join(b.session, "ledger.torn-1.jsonl"), "utf-8"),
-      first + second
-    );
-    assert.deepEqual(
-      foldLedger(b.session).records.map((row) => row.key),
-      ["base", "batch-a", "batch-b"]
-    );
-  } finally {
-    b.cleanup();
   }
 
   // SECTION: an empty or non-object batch is refused before any write
@@ -677,7 +479,7 @@ test("ledger append processes record arrays atomically", async (t) => {
       );
     }
 
-    assert.equal(fs.existsSync(ledgerFile(e.session)), false);
+    assert.equal(foldLedger(e.session).lastSeq, 0);
   } finally {
     e.cleanup();
   }

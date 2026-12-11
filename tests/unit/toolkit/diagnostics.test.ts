@@ -13,6 +13,10 @@ import {
 import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { stageAt } from "../../../skills/dispatch/scripts/lib/usage/read.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
@@ -58,8 +62,13 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import { usageFs } from "../../helpers/usage-fs.ts";
-import { ledgerRow } from "./helpers/ledger-row.ts";
-import { captureRuns, sessionFixture, writeJson } from "./helpers/session.ts";
+import { ledgerRow, seedRows } from "./helpers/ledger-row.ts";
+import {
+  captureRuns,
+  patchManifest,
+  sessionFixture,
+  writeJson,
+} from "./helpers/session.ts";
 
 const requestForLog = (logPath: string) => {
   const cwd = path.dirname(path.dirname(logPath));
@@ -188,7 +197,7 @@ test("Copilot diagnostics retains billing evidence without disabled reads", asyn
 
         const facts = sessionFacts(
           f.session,
-          { records: [], lastSeq: 0, torn: null },
+          { records: [], lastSeq: 0 },
           "complete"
         );
 
@@ -397,7 +406,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
 
     let facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -436,11 +445,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
       roster: [primary, reserve],
       outcomes: [replacement],
     });
-    facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0, torn: null },
-      "complete"
-    );
+    facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
 
     const matchingTerminal = defined(
       facts.invocations.find((i) => i.surface === "native")
@@ -488,11 +493,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
         },
       ],
     });
-    facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0, torn: null },
-      "complete"
-    );
+    facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete");
 
     const replay = defined(
       facts.invocations.find((i) => i.surface === "native")
@@ -526,7 +527,7 @@ test("Copilot native replacement clears primary effort in persistence and saved 
     const saved = defined(
       sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       ).invocations.find((i) => i.surface === "native")
     );
@@ -670,7 +671,7 @@ test("native failed slots retain captured physical settings after roster changes
       const row = defined(
         sessionFacts(
           f.session,
-          { records: [], lastSeq: 0, torn: null },
+          { records: [], lastSeq: 0 },
           "complete"
         ).invocations.find(
           (invocation) =>
@@ -782,7 +783,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     const row = defined(
       sessionFacts(
         invalidFixture.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       ).invocations.find((invocation) => invocation.surface === "native")
     );
@@ -839,7 +840,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     const interrupted = defined(
       sessionFacts(
         invalidFixture.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       ).invocations.find((invocation) => invocation.surface === "native")
     );
@@ -971,7 +972,7 @@ test("saved invalid and interrupted native fallback markers remain terminal", as
     const row = defined(
       sessionFacts(
         fallbackFixture.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       ).invocations.find(
         (invocation) =>
@@ -1139,7 +1140,7 @@ test("diagnostic storage failure preserves durable attempts and reports one boun
       previous,
       "failed optional update cannot truncate the durable capture"
     );
-    const fold = { records: [], lastSeq: 0, torn: null };
+    const fold = { records: [], lastSeq: 0 };
     let facts = sessionFacts(f.session, fold, "complete");
     assert.equal(facts.invocations.length, 1);
     assert.equal(facts.collection?.storageFailed, 1);
@@ -1191,7 +1192,7 @@ test("diagnostics persist unlaunched failures and CLI fallback consequences inde
       summary: "pending",
       value: null,
     });
-    const fold = { records: [], lastSeq: 0, torn: null };
+    const fold = { records: [], lastSeq: 0 };
     let facts = sessionFacts(f.session, fold, "pending");
     const unlaunched = facts.invocations.find((i) => i.surface === "cli");
     assert.equal(unlaunched?.outcome, "not-found");
@@ -1310,7 +1311,7 @@ test("diagnostics distinguish healthy observed captures from absent and damaged 
   const f = sessionFixture({ memory: true });
 
   try {
-    const fold = { records: [], lastSeq: 0, torn: null };
+    const fold = { records: [], lastSeq: 0 };
 
     const render = () =>
       fs.readFileSync(
@@ -1365,8 +1366,7 @@ const writeTimedCapture = (
 };
 
 const captureSpanOf = (session: string) =>
-  sessionFacts(session, { records: [], lastSeq: 0, torn: null }, "complete")
-    .captureSpan;
+  sessionFacts(session, { records: [], lastSeq: 0 }, "complete").captureSpan;
 
 test("capture span runs from the earliest valid start to the latest recorded end", () => {
   const f = sessionFixture({ memory: true });
@@ -1451,7 +1451,7 @@ test("diagnostics aggregate subjects provenance and partial collection determini
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
     f.deps.skillRoot = skill;
-    const fold = { records: [], lastSeq: 0, torn: null };
+    const fold = { records: [], lastSeq: 0 };
     let now = 0;
     f.deps.clock = () => now;
 
@@ -1701,12 +1701,10 @@ test("diagnostics detect toolkit rejection and writer relaunch evidence", () => 
       })
     );
 
-    // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-    const fold = {
+    const fold: Fold = {
       records: records.slice(0, 2),
       lastSeq: 2,
-      torn: null,
-    } as Fold;
+    };
 
     assert.equal(sessionFacts(f.session, fold, "complete").relaunches, 0);
     fold.records = records;
@@ -1934,7 +1932,6 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
         },
       ],
       lastSeq: 2,
-      torn: null,
     } as Fold;
 
     const rounds = readReviews(fixture.session);
@@ -2032,7 +2029,7 @@ test("session diagnostics include producer rounds, invocations, and gated retro 
 
     const emptyFacts = sessionFacts(
       empty.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "pass"
     );
 
@@ -2178,7 +2175,7 @@ test("rounds past the saved cap render their primary cause or unrecorded after a
 
     const facts = sessionFacts(
       fixture.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "pass"
     );
 
@@ -2279,7 +2276,6 @@ test("a malformed cause renders unrecorded and keeps the round's findings facts"
         },
       ],
       lastSeq: 2,
-      torn: null,
     } as Fold;
 
     assert.equal(readReviews(fixture.session).length, 3);
@@ -2478,7 +2474,7 @@ test("enabled toolkit diagnostics retain attempts, normalized usage, time and re
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -2653,7 +2649,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "running"
       );
 
@@ -2683,11 +2679,7 @@ test("diagnostics keep durable attempts across a later crash and exclude cumulat
     const dir = path.join(f.session, ".state", "diagnostics");
     fs.writeFileSync(path.join(dir, "corrupt.json"), "{invalid");
 
-    const facts = sessionFacts(
-      f.session,
-      { records: [], lastSeq: 0, torn: null },
-      "fault"
-    );
+    const facts = sessionFacts(f.session, { records: [], lastSeq: 0 }, "fault");
 
     assert.equal(facts.invocations.length, 2);
     assert.ok(facts.invocations.every((i) => i.usage === undefined));
@@ -2794,7 +2786,6 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         },
       ],
       lastSeq: 1,
-      torn: null,
     };
 
     assert.deepEqual(stageMilestones(basic, [], 0), [
@@ -2830,7 +2821,6 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
         },
       ],
       lastSeq: 3,
-      torn: null,
     };
 
     const stages = stageMilestones(
@@ -2853,7 +2843,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
     ]);
     assert.deepEqual(
       stageMilestones(
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         [stageCapture("design review", 3, 4)],
         1
       ),
@@ -3003,7 +2993,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete",
         {
           manifest,
@@ -3159,7 +3149,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -3181,13 +3171,7 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
       const f2 = sessionFixture({ memory: true });
 
       try {
-        const manifestPath = path.join(f2.session, "manifest.json");
-        const manifest = readManifest(f2.session);
-        assert.ok(manifest !== undefined && manifest !== null);
-        writeJson(manifestPath, {
-          ...manifest,
-          createdAt: "2026-11-20T08:00:00Z",
-        });
+        patchManifest(f2.session, { createdAt: "2026-11-20T08:00:00Z" });
         writeJson(
           path.join(f2.session, ".state", "diagnostics", "run-0.json"),
           {
@@ -3198,11 +3182,8 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           }
         );
         assert.equal(
-          sessionFacts(
-            f2.session,
-            { records: [], lastSeq: 0, torn: null },
-            "complete"
-          ).startedAt,
+          sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
+            .startedAt,
           "2026-11-20"
         );
 
@@ -3217,11 +3198,8 @@ test("host phase milestones order reviews and attribute host usage and slot yiel
           }
         );
         assert.equal(
-          sessionFacts(
-            f2.session,
-            { records: [], lastSeq: 0, torn: null },
-            "complete"
-          ).startedAt,
+          sessionFacts(f2.session, { records: [], lastSeq: 0 }, "complete")
+            .startedAt,
           "2026-11-20"
         );
       } finally {
@@ -3354,12 +3332,8 @@ const sessionRows = (
   session: string,
   hostContext?: Parameters<typeof sessionFacts>[3]
 ) =>
-  sessionFacts(
-    session,
-    { records: [], lastSeq: 0, torn: null },
-    "complete",
-    hostContext
-  ).roundWorkload;
+  sessionFacts(session, { records: [], lastSeq: 0 }, "complete", hostContext)
+    .roundWorkload;
 
 test("capture records the raw host id beside an unchanged host thread", () => {
   const f = sessionFixture({ memory: true });
@@ -3609,7 +3583,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
       const facts = sessionFacts(
         f.session,
-        { records, lastSeq: 1, torn: null },
+        { records, lastSeq: 1 },
         "complete",
         { manifest, deps }
       );
@@ -3712,7 +3686,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
         return sessionFacts(
           f.session,
-          { records, lastSeq: records.length, torn: null },
+          { records, lastSeq: records.length },
           "complete",
           { manifest, deps }
         ).roundWorkload;
@@ -4457,7 +4431,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -4565,7 +4539,7 @@ test("round workload attributes turns, threads and reviewer turns while sanitizi
 
       const facts = sessionFacts(
         f.session,
-        { records: [], lastSeq: 0, torn: null },
+        { records: [], lastSeq: 0 },
         "complete"
       );
 
@@ -4677,7 +4651,7 @@ test("reviewer units count each unmeasured launch and native slot beside the mea
 
     const facts = sessionFacts(
       f.session,
-      { records: [], lastSeq: 0, torn: null },
+      { records: [], lastSeq: 0 },
       "complete"
     );
 
@@ -5102,7 +5076,7 @@ const choiceRuling = (
 
 const choiceFold = (...records: ReturnType<typeof choiceRuling>[]) => {
   // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
-  const fold = { records, lastSeq: records.length, torn: null } as Fold;
+  const fold = { records, lastSeq: records.length } as Fold;
 
   return fold;
 };
@@ -5399,7 +5373,6 @@ const cycleRecheck = (seq: number, minutes: number, cycle: number) =>
 const foldOf = (records: Fold["records"]): Fold => ({
   records,
   lastSeq: records.length,
-  torn: null,
 });
 
 test("verification stage attributes host and subagent rows to each cycle interval", () => {
@@ -5747,7 +5720,7 @@ test("verification stage keeps the fold free of diagnostics modules", () => {
 // SECTION: repeated launch rows
 
 const LAUNCH_SUBJECT = "0123456789abcdef";
-const emptyFold: Fold = { records: [], lastSeq: 0, torn: null };
+const emptyFold: Fold = { records: [], lastSeq: 0 };
 
 interface LaunchRowFields {
   attempt?: number;
@@ -6154,23 +6127,20 @@ const seedDesignSession = (f: ReturnType<typeof sessionFixture>) => {
     design: orchestrator.designFile,
   });
 
-  fs.writeFileSync(
-    path.join(f.session, "ledger.jsonl"),
-    `${goldenDesignRecords({
-      spec: hashes.spec ?? "",
-      design: hashes.design ?? "",
-    })
-      .map((entry, index) =>
-        JSON.stringify({
-          seq: index + 1,
-          at: BRIEF_GOLDEN_INPUTS.at,
-          key: `record-${index + 1}`,
-          by: "orchestrator",
-          ...entry,
-        })
-      )
-      .join("\n")}\n`
-  );
+  const rows = goldenDesignRecords({
+    spec: hashes.spec ?? "",
+    design: hashes.design ?? "",
+  }).map((entry, index) => ({
+    seq: index + 1,
+    at: BRIEF_GOLDEN_INPUTS.at,
+    key: `record-${index + 1}`,
+    by: "orchestrator",
+    ...entry,
+  }));
+
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, seedRows(rows));
+  });
 };
 
 // NOTE: a worker render on a detected host refuses an invalid config, so a hosted fixture config carries the required reasoning table.

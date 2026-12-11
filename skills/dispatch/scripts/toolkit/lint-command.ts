@@ -71,7 +71,7 @@ const appendLintEdit = async (
   deps: LockDeps
 ) =>
   // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, binding match, and prior record.
-  await withLedger(session, "lint run", deps, async (tx) => {
+  await withLedger(session, deps, async (tx) => {
     const { repositoryRoot } = readManifest(session);
     const bind = latest(tx.fold, "bind");
 
@@ -317,7 +317,6 @@ const planLock = (fold: Fold, session: string, plan: string) => {
 const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
   await withLedger(
     ctx.session,
-    "lint run",
     ctx.deps,
     // oxlint-disable-next-line eslint/require-await -- LedgerTransaction callbacks return a promise; the fix path is synchronous.
     async (tx) => ({

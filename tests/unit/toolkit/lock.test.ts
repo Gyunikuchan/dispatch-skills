@@ -4,10 +4,11 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
+import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
-import { parseJson, text, withFields } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { leaseNames, sessionFixture } from "./helpers/session.ts";
 
 test("fan-out claim creates parents refuses a live owner and reclaims a dead owner", async () => {
   const f = sessionFixture({ memory: true });
@@ -51,14 +52,10 @@ test("fan-out claim creates parents refuses a live owner and reclaims a dead own
   }
 });
 
-test("session lock waits refuses reclaims and releases on failure", async () => {
+test("session lease waits refuses reclaims and releases on failure", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const state = path.join(f.session, ".state");
-    fs.mkdirSync(state);
-    const lock = path.join(state, "lock");
-
     const input = f.artifact(
       "r.json",
       JSON.stringify({
@@ -78,77 +75,42 @@ test("session lock waits refuses reclaims and releases on failure", async () => 
       );
     };
 
+    const plant = (pid: number, host: string) => {
+      writeDb(f.session, (tx) => {
+        tx.prepare(
+          "INSERT OR REPLACE INTO leases(name, pid, host, at) VALUES ('session', ?, ?, 'now')"
+        ).run(pid, host);
+      });
+    };
+
     f.deps.isAlive = () => true;
-    fs.writeFileSync(
-      lock,
-      JSON.stringify({ pid: 99, host: f.deps.host, at: "now", tool: "test" })
-    );
+    plant(99, f.deps.host);
     assert.equal(await run(), 3);
     assert.equal(
       f.sleeps.reduce((a, b) => a + b, 0),
       10_000
     );
     assert.match(f.output().summary, /99/u);
+    assert.deepEqual(leaseNames(f.session), ["session"]);
     f.deps.isAlive = () => false;
     assert.equal(await run(), 0);
-    assert.equal(fs.existsSync(lock), false);
+    assert.deepEqual(leaseNames(f.session), []);
 
-    const records = fs
-      .readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8")
-      .trim()
-      .split("\n")
-      .map((x) => parseJson(x, withFields({ kind: text, by: text })));
+    const records = foldLedger(f.session).records.map((row) => [
+      row.by,
+      row.key,
+    ]);
 
-    assert.equal(records[0]?.kind, "note");
-    assert.equal(records[0]?.by, "tool");
-    assert.equal(records.length, 2);
+    assert.deepEqual(records, [
+      ["tool", `stale-lock:${f.deps.host}:99:now`],
+      ["tool", "a"],
+    ]);
     fs.writeFileSync(input, '{"kind":"bad"}');
     assert.equal(await run(), 1);
-    assert.equal(fs.existsSync(lock), false);
-    fs.writeFileSync(
-      lock,
-      JSON.stringify({ pid: 99, host: "foreign", at: "now", tool: "test" })
-    );
+    assert.deepEqual(leaseNames(f.session), []);
+    plant(99, "foreign");
     assert.equal(await run(), 3);
-    assert.equal(fs.existsSync(lock), true);
-    fs.unlinkSync(lock);
-    const breaker = path.join(state, "lock.break");
-    fs.writeFileSync(
-      input,
-      JSON.stringify({
-        kind: "note",
-        key: "b",
-        by: "tool",
-        data: { text: "ok" },
-      })
-    );
-    f.deps.isAlive = (pid) => pid === 999;
-    fs.writeFileSync(
-      breaker,
-      JSON.stringify({ pid: 999, host: f.deps.host, at: "now" })
-    );
-    assert.equal(await run(), 3);
-    assert.match(f.output().summary, /999/u);
-    assert.equal(fs.existsSync(breaker), true);
-    fs.writeFileSync(
-      breaker,
-      JSON.stringify({ pid: 999, host: f.deps.host, at: "now" })
-    );
-    f.deps.isAlive = () => false;
-    fs.writeFileSync(
-      lock,
-      JSON.stringify({ pid: 999, host: f.deps.host, at: "now", tool: "test" })
-    );
-    assert.equal(await run(), 0);
-    assert.deepEqual(
-      fs
-        .readdirSync(state)
-        .filter((x) => x.startsWith("lock"))
-        .toSorted(),
-      ["lock.break"]
-    );
-    // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.equal(JSON.parse(fs.readFileSync(breaker, "utf-8")).pid, 999);
+    assert.deepEqual(leaseNames(f.session), ["session"]);
   } finally {
     f.cleanup();
   }
@@ -229,7 +191,7 @@ for (const code of TRANSIENT_CODES) {
     const restoreOs = pretendOs("win32");
 
     try {
-      const lock = path.join(f.session, ".state", "lock");
+      const lock = path.join(f.session, ".state", "test.lock");
       fs.mkdirSync(path.dirname(lock));
       fs.writeFileSync(lock, FOREIGN_HOLDER);
       f.deps.isAlive = () => true;
@@ -264,7 +226,7 @@ for (const code of TRANSIENT_CODES) {
     const restoreOs = pretendOs("win32");
 
     try {
-      const lock = path.join(f.session, ".state", "lock");
+      const lock = path.join(f.session, ".state", "test.lock");
       fs.mkdirSync(path.dirname(lock));
       fs.writeFileSync(lock, FOREIGN_HOLDER);
       f.deps.isAlive = () => true;
@@ -289,7 +251,7 @@ for (const code of TRANSIENT_CODES) {
     const restoreOs = pretendOs("win32");
 
     try {
-      const lock = path.join(f.session, ".state", "lock");
+      const lock = path.join(f.session, ".state", "test.lock");
       fs.mkdirSync(path.dirname(lock));
       let failures = 2;
 
@@ -328,7 +290,7 @@ for (const code of TRANSIENT_CODES) {
     const restoreOs = pretendOs("win32");
 
     try {
-      const lock = path.join(f.session, ".state", "lock");
+      const lock = path.join(f.session, ".state", "test.lock");
       fs.mkdirSync(path.dirname(lock));
       let armed = false;
       let failures = 2;
@@ -360,7 +322,7 @@ for (const code of TRANSIENT_CODES) {
     const restoreOs = pretendOs("win32");
 
     try {
-      const lock = path.join(f.session, ".state", "lock");
+      const lock = path.join(f.session, ".state", "test.lock");
       fs.mkdirSync(path.dirname(lock));
       let armed = false;
       let failures = 2;
@@ -397,7 +359,7 @@ for (const [osId, code] of [
     const restoreOs = pretendOs(osId);
 
     try {
-      const lock = path.join(f.session, ".state", "lock");
+      const lock = path.join(f.session, ".state", "test.lock");
       fs.mkdirSync(path.dirname(lock));
       fs.writeFileSync(lock, FOREIGN_HOLDER);
       f.deps.isAlive = () => true;

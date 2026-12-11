@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import { main as entryMain } from "../../../skills/dispatch/scripts/dispatch.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
 const HEAD = "a".repeat(40);
 
@@ -100,17 +100,11 @@ describe("session controller-capture refuses before any copy", () => {
     const f = captureFixture(true);
 
     try {
-      const manifestPath = path.join(f.session, "manifest.json");
       const other = path.join(f.root, "other-repository");
       fs.mkdirSync(other);
-
-      fs.writeFileSync(
-        manifestPath,
-        JSON.stringify({
-          ...JSON.parse(fs.readFileSync(manifestPath, "utf-8")),
-          repositoryRoot: fs.realpathSync.native(other),
-        })
-      );
+      patchManifest(f.session, {
+        repositoryRoot: fs.realpathSync.native(other),
+      });
 
       const { exit, out } = await f.capture();
 

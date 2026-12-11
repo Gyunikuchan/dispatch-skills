@@ -32,7 +32,7 @@ import {
   quotaKeyTuple,
 } from "./quota-record.ts";
 import { statePath } from "./session-paths.ts";
-import { MANIFEST, readManifest, sessionOwnershipFault } from "./session.ts";
+import { readManifest, sessionOwnershipFault } from "./session.ts";
 
 const QUOTA_SCOPE = "EQUOTA_SCOPE";
 
@@ -114,7 +114,7 @@ const realAncestors = (file: string) => {
 const ownedSession = (options: QuotaStoreOptions) => {
   const session = path.resolve(options.sessionDir);
 
-  realAncestors(path.join(session, MANIFEST));
+  realAncestors(session);
 
   if (
     sessionOwnershipFault(

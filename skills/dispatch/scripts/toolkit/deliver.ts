@@ -913,7 +913,6 @@ export const deliver = async (ctx: HandlerContext) => {
 
   return await withPostFold(
     ctx.session,
-    "worktree deliver",
     ctx.deps,
     async (tx) => await deliverOnce(ctx, tx, message)
   );
@@ -926,18 +925,13 @@ export const close = async (ctx: HandlerContext) => {
     throw new ToolError(1, "invalid-input", "close takes no task");
   }
 
-  return await withPostFold(
-    ctx.session,
-    "worktree close",
-    ctx.deps,
-    async (tx) => {
-      await tx.append({
-        kind: "integrate",
-        by: "tool",
-        data: { phase: "closed", reason: why },
-      });
+  return await withPostFold(ctx.session, ctx.deps, async (tx) => {
+    await tx.append({
+      kind: "integrate",
+      by: "tool",
+      data: { phase: "closed", reason: why },
+    });
 
-      return result({ closed: true, reason: why });
-    }
-  );
+    return result({ closed: true, reason: why });
+  });
 };

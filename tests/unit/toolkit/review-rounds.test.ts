@@ -8,7 +8,10 @@ import { canonicalRepositoryRoot } from "../../../skills/dispatch/scripts/lib/se
 import type { RunOutcome } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { rejectionState } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { hotUnitsNotice } from "../../../skills/dispatch/scripts/toolkit/review-notices.ts";
 import {
   completedReviewRounds,
@@ -40,6 +43,7 @@ import {
   taskPlan,
   treeSnapshot,
 } from "../../helpers/review-fixture.ts";
+import { patchManifest } from "./helpers/session.ts";
 
 // SECTION: Later-round roster policy
 
@@ -3168,7 +3172,7 @@ test("spec snapshot: a failed snapshot write does not refuse the round", async (
 // SECTION: Saved findings from an earlier version
 
 const refusalState = (f: RoundFixture) => ({
-  ledger: fs.readFileSync(path.join(f.session, "ledger.jsonl"), "utf-8"),
+  ledger: foldLedger(f.session).records,
   review: treeSnapshot(f.directory),
   launches: f.launches.length,
 });
@@ -3499,15 +3503,9 @@ test("step-back: the clause names units and the fix-induced share, and unit name
 
 // The quota store needs a canonical session root, read descriptors and hard links; the memory filesystem has none of them, so this adds them for one test. Call the returned restore before the fixture cleanup.
 const memoryQuotaStore = (f: RoundFixture) => {
-  const manifest = path.join(f.session, "manifest.json");
-
-  fs.writeFileSync(
-    manifest,
-    JSON.stringify({
-      ...readJson(manifest, jsonObject),
-      repositoryRoot: canonicalRepositoryRoot(f.root),
-    })
-  );
+  patchManifest(f.session, {
+    repositoryRoot: canonicalRepositoryRoot(f.root),
+  });
 
   const reads = new Map<number, { bytes: Buffer; position: number }>();
   let next = -1000;

@@ -16,6 +16,11 @@ import {
   readEmptyOutputBreaker,
   recordEmptyOutputFailure,
 } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
+import {
+  createSessionDb,
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import {
@@ -52,7 +57,11 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { copyDispatchRulesSources, sessionFixture } from "./helpers/session.ts";
+import {
+  copyDispatchRulesSources,
+  patchManifest,
+  sessionFixture,
+} from "./helpers/session.ts";
 
 test("dispatch entry routes sessions and toolkit operations with bounded output", async () => {
   const f = sessionFixture();
@@ -221,13 +230,9 @@ test("dispatch entry routes sessions and toolkit operations with bounded output"
     assert.match(fault.summary, /ENOTDIR/u);
     fs.unlinkSync(path.join(defined(explicit.path), ".state"));
 
-    const manifestPath = path.join(defined(explicit.path), "manifest.json");
-    // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
-    fs.writeFileSync(
-      manifestPath,
-      JSON.stringify({ ...manifest, repositoryRoot: "another-repository" })
-    );
+    patchManifest(defined(explicit.path), {
+      repositoryRoot: "another-repository",
+    });
     f.lines.length = 0;
     assert.equal(await entryMain(quotaArgs, deps), 1);
     assert.equal(f.output().reason, "usage");
@@ -505,10 +510,7 @@ test("session actions record the declared host, replace it and refuse a missing 
     assert.equal(switched.exit, 0);
     assert.equal(readManifest(defined(created.path)).host, "claude");
 
-    const before = fs.readFileSync(
-      path.join(defined(created.path), "manifest.json"),
-      "utf-8"
-    );
+    const before = readManifest(defined(created.path));
 
     for (const args of [
       ["session", "init", "--objective", "Host", "--session-id", "declared"],
@@ -542,13 +544,7 @@ test("session actions record the declared host, replace it and refuse a missing 
       }
     }
 
-    assert.equal(
-      fs.readFileSync(
-        path.join(defined(created.path), "manifest.json"),
-        "utf-8"
-      ),
-      before
-    );
+    assert.deepEqual(readManifest(defined(created.path)), before);
   } finally {
     f.cleanup();
   }
@@ -583,27 +579,21 @@ test("ambiguous session identity exposes choices without changing retained work"
     const manifest = readManifest(f.session);
     const other = path.join(root, "20261022T0000Z-earlier");
     fs.mkdirSync(other);
-    fs.writeFileSync(
-      path.join(other, "manifest.json"),
-      JSON.stringify({ ...manifest, folderName: path.basename(other) })
-    );
-
-    const files = [f.session, other].flatMap((dir) => {
-      const ledger = path.join(dir, "ledger.jsonl");
-      fs.writeFileSync(ledger, "retained evidence\n");
-
-      return [path.join(dir, "manifest.json"), ledger];
+    createSessionDb(other, {
+      manifest: { ...manifest, folderName: path.basename(other) },
     });
 
-    const before = files.map((file) => fs.readFileSync(file, "utf-8"));
+    const retained = () => ({
+      manifest: readManifest(f.session),
+      records: foldLedger(f.session).records,
+    });
+
+    const before = retained();
     const entries = fs.readdirSync(root).toSorted();
 
     assert.equal(await entryMain(init, deps), 2);
     assert.deepEqual(fs.readdirSync(root).toSorted(), entries);
-    assert.deepEqual(
-      files.map((file) => fs.readFileSync(file, "utf-8")),
-      before
-    );
+    assert.deepEqual(retained(), before);
 
     // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
     const failure = f.output() as ReturnType<typeof f.output> & {
@@ -1142,11 +1132,19 @@ test("session commands return the path when the doctor finds a corrupt ledger or
       "codex",
     ];
 
-    // A torn final line is recoverable, so corruption needs an invalid line before the last one.
-    fs.writeFileSync(
-      path.join(created.path, "ledger.jsonl"),
-      "{broken\n{torn\n"
-    );
+    const corruptSeq = foldLedger(created.path).lastSeq + 1;
+
+    writeDb(created.path, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq: corruptSeq,
+          kind: "not-a-ledger-kind",
+          key: "corrupt",
+          by: "test",
+          at: "2026-12-11T00:00:00.000Z",
+        },
+      ]);
+    });
     const corrupt = await session(reactivate);
 
     assert.deepEqual(
@@ -1159,7 +1157,7 @@ test("session commands return the path when the doctor finds a corrupt ledger or
     );
     assert.deepEqual(corrupt.doctor["ledger"], {
       status: "fault",
-      error: "invalid JSON at line 1",
+      error: `invalid record at seq ${corruptSeq}`,
     });
     assert.deepEqual(
       Object.keys(narrow(corrupt.doctor["coding"], jsonObject)),

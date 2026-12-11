@@ -31,6 +31,7 @@ import {
   readManifest,
   validSessionId,
 } from "../skills/dispatch/scripts/lib/session.ts";
+import { ToolError } from "../skills/dispatch/scripts/lib/tool-error.ts";
 import { USAGE_ADAPTERS } from "../skills/dispatch/scripts/lib/usage/adapters.ts";
 import { nodeHostUsageFs } from "../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostUsageFacts } from "../skills/dispatch/scripts/lib/usage/rows.ts";
@@ -161,6 +162,13 @@ export interface SideResult {
   efficiency: Efficiency;
 }
 
+/** A side left out of its pair because its session folder is refused as legacy. */
+export interface SkippedSide {
+  pair: string;
+  side: string;
+  reason: string;
+}
+
 export interface Comparison {
   pricing: { path: string; asOf: string };
   generatedAt: string;
@@ -169,6 +177,7 @@ export interface Comparison {
     sides: SideResult[];
     comparisonLimits: string[];
   }[];
+  skipped: SkippedSide[];
   confounds: string[];
 }
 
@@ -442,10 +451,20 @@ const folderOf = (given: string, where: string) => {
   throw new Error(`${where}: session folder missing: ${given}`);
 };
 
+const LEGACY_SESSION = "legacy-session";
+
+const isLegacyRefusal = (error: unknown): error is ToolError =>
+  error instanceof ToolError && error.reason === LEGACY_SESSION;
+
+// NOTE: a legacy folder reaches the side loop unwrapped, because the loop skips that side and still aborts on every other refusal.
 const manifestOf = (folder: string, where: string) => {
   try {
     return readManifest(folder);
   } catch (error) {
+    if (isLegacyRefusal(error)) {
+      throw error;
+    }
+
     throw new Error(
       `${where}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error }
@@ -461,7 +480,7 @@ const foldOf = (folder: string, unavailable: string[]) => {
       `ledger: ${error instanceof Error ? error.message : String(error)}`
     );
 
-    return { records: [], lastSeq: 0, torn: null };
+    return { records: [], lastSeq: 0 };
   }
 };
 
@@ -815,7 +834,6 @@ const wallClockOf = (
       ? [`evidence source missing: ${missing.join(", ")}`]
       : []),
     ...counted(evidence.unparsable, "unparsable ledger timestamps"),
-    ...(fold.torn === null ? [] : ["ledger has a torn tail"]),
     ...counted(captures.malformed, "malformed or unreadable captures"),
     ...counted(captures.opened, "opened captures without an end"),
     ...counted(captures.failures, "capture storage-failure markers"),
@@ -1452,24 +1470,42 @@ const pairedComparisonLimits = (sides: readonly SideResult[]) => {
   return limits;
 };
 
-/** Measures every side of every pair; throws naming the side when its folder or manifest is invalid. */
+/** Measures every side of every pair; a legacy-session side is skipped into `skipped`, and any other invalid folder or manifest throws naming the side. */
 export const measureRuns = (input: PairsFile, options: MeasureOptions) => {
   const pricer = loadPricer(options.pricing);
+  const skipped: SkippedSide[] = [];
+
+  const pairs = input.pairs.map((pair) => {
+    const sides: SideResult[] = [];
+
+    for (const side of pair.sides) {
+      try {
+        sides.push(measureSide(pair.name, side, options, pricer));
+      } catch (error) {
+        if (!isLegacyRefusal(error)) {
+          throw error;
+        }
+
+        skipped.push({
+          pair: pair.name,
+          side: side.label,
+          reason: error.reason,
+        });
+      }
+    }
+
+    return {
+      name: pair.name,
+      sides,
+      comparisonLimits: pairedComparisonLimits(sides),
+    };
+  });
 
   return {
     pricing: { path: options.pricing.path, asOf: pricer.meta.asOf },
     generatedAt: new Date().toISOString(),
-    pairs: input.pairs.map((pair) => {
-      const sides = pair.sides.map((side) =>
-        measureSide(pair.name, side, options, pricer)
-      );
-
-      return {
-        name: pair.name,
-        sides,
-        comparisonLimits: pairedComparisonLimits(sides),
-      };
-    }),
+    pairs,
+    skipped,
     confounds: input.confounds,
   };
 };
@@ -1532,7 +1568,13 @@ export const renderComparison = (comparison: Comparison) => {
     "",
   ];
 
-  for (const pair of comparison.pairs) {
+  const skippedPairs = new Set(comparison.skipped.map(({ pair }) => pair));
+
+  // A pair that lost a side to a skip and has fewer than two left has nothing to compare; the skipped section lists it.
+  const compared = (pair: Comparison["pairs"][number]) =>
+    pair.sides.length >= 2 || !skippedPairs.has(pair.name);
+
+  for (const pair of comparison.pairs.filter(compared)) {
     const { sides } = pair;
 
     const metric = (label: string, cell: (side: SideResult) => string) =>
@@ -1697,6 +1739,25 @@ export const renderComparison = (comparison: Comparison) => {
     }
 
     lines.push("");
+  }
+
+  if (comparison.skipped.length) {
+    lines.push(
+      "## Skipped sides",
+      "",
+      "A skipped side is not measured, so it adds no comparison limit and no subtotal.",
+      "",
+      ...comparison.skipped.map(
+        ({ pair, side, reason }) => `- ${pair} / ${side}: ${reason}`
+      ),
+      ...comparison.pairs
+        .filter((pair) => !compared(pair))
+        .map(
+          ({ name, sides }) =>
+            `- ${name}: not compared, ${sides.length} measured side(s)`
+        ),
+      ""
+    );
   }
 
   lines.push(

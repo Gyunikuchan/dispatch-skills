@@ -6,8 +6,21 @@ import path from "node:path";
 
 import { isEexist, nodeErrorCode, samePath } from "./fs-ext.ts";
 import { sha256 } from "./hash.ts";
-import { isRecord } from "./json.ts";
-import { writeAtomic } from "./node-fs-ext.ts";
+import { isRecord, parseJson } from "./json.ts";
+import {
+  createSessionDb,
+  peekSessionDb,
+  readDb,
+  readManifestBody,
+  SESSION_DB,
+  SESSION_DB_VERSION,
+  schemaRefusal,
+  sessionDbExists,
+  writeDb,
+  writeManifestBody,
+} from "./session-db.ts";
+import type { SeedRow } from "./session-db.ts";
+import { ToolError } from "./tool-error.ts";
 
 const waitForClaim = (
   root: string,
@@ -40,7 +53,9 @@ const waitForClaim = (
   }
 };
 
+/** Names the files of the retired session layout; only the legacy check reads them. */
 export const MANIFEST = "manifest.json";
+export const LEDGER_FILE = "ledger.jsonl";
 export const SESSION_ROOT = ".scratch/dispatch-skills";
 export const CLAIM_WAIT_MS = 5000;
 const SLUG_MAX = 40;
@@ -202,30 +217,101 @@ const manifestError = (message: string) =>
 export const isManifestError = (error: unknown): error is Error =>
   error instanceof Error && nodeErrorCode(error) === MANIFEST_INVALID;
 
-export const readManifest = (dir: string) => {
-  const file = path.join(dir, MANIFEST);
-  let value: unknown;
+const legacyError = (dir: string) =>
+  new ToolError(
+    4,
+    "legacy-session",
+    `Session ${dir} predates ${SESSION_DB}; start a new session.`
+  );
 
-  try {
-    value = JSON.parse(fs.readFileSync(file, "utf-8"));
-  } catch {
-    throw manifestError(`Session manifest is missing or invalid: ${file}`);
-  }
+/** A legacy file is present and the factory reports no `session.db`; file presence only, so it opens nothing. */
+export const isLegacySession = (dir: string) =>
+  !sessionDbExists(dir) &&
+  [MANIFEST, LEDGER_FILE].some((file) => fs.existsSync(path.join(dir, file)));
 
-  if (!isOwnManifest(value, path.basename(path.resolve(dir)))) {
+const ownManifestOf = (value: unknown, dir: string) =>
+  isOwnManifest(value, path.basename(path.resolve(dir))) ? value : null;
+
+const checkedManifest = (body: unknown, dir: string) => {
+  const manifest = ownManifestOf(body, dir);
+
+  if (manifest === null) {
     throw manifestError(
-      `Session manifest has an unsupported or unsafe identity: ${file}`
+      `Session manifest has an unsupported or unsafe identity: ${path.join(dir, SESSION_DB)}`
     );
   }
 
-  return value;
+  return manifest;
 };
 
-export const writeManifest = (dir: string, manifest: Manifest) => {
-  writeAtomic(
-    path.join(dir, MANIFEST),
-    `${JSON.stringify(manifest, null, 2)}\n`
+/** The single session gate: a legacy folder refuses `legacy-session`, a folder without a database or with a non-JSON manifest body keeps the manifest error, and an unsupported schema version refuses from the database open. It never creates a database. */
+export const readManifest = (dir: string) => {
+  if (isLegacySession(dir)) {
+    throw legacyError(dir);
+  }
+
+  const invalid = () =>
+    manifestError(
+      `Session manifest is missing or invalid: ${path.join(dir, SESSION_DB)}`
+    );
+
+  if (!sessionDbExists(dir)) {
+    throw invalid();
+  }
+
+  return checkedManifest(
+    readDb(dir, (db) => {
+      try {
+        return readManifestBody(db);
+      } catch (error) {
+        throw error instanceof SyntaxError ? invalid() : error;
+      }
+    }),
+    dir
   );
+};
+
+export type SessionScan =
+  | { kind: "current"; manifest: Manifest }
+  | { kind: "legacy"; manifest: Manifest | null }
+  | { kind: "unreadable"; error: unknown };
+
+const legacyFileManifest = (dir: string) => {
+  try {
+    return ownManifestOf(
+      parseJson(fs.readFileSync(path.join(dir, MANIFEST), "utf-8")),
+      dir
+    );
+  } catch {
+    return null;
+  }
+};
+
+/** Classifies one folder without the gate's refusals: legacy files, or a database older than `current`, are legacy with the manifest they still hold; a reserved folder without a database, an uncommitted creation or any other fault is unreadable. */
+export const scanSession = (
+  dir: string,
+  current = SESSION_DB_VERSION
+): SessionScan => {
+  try {
+    if (isLegacySession(dir)) {
+      return { kind: "legacy", manifest: legacyFileManifest(dir) };
+    }
+
+    const { version, manifest } = peekSessionDb(dir);
+    const refusal = schemaRefusal(version, current);
+
+    if (refusal === null) {
+      return { kind: "current", manifest: checkedManifest(manifest, dir) };
+    }
+
+    if (refusal.reason !== "legacy-session") {
+      throw refusal;
+    }
+
+    return { kind: "legacy", manifest: ownManifestOf(manifest, dir) };
+  } catch (error) {
+    return { kind: "unreadable", error };
+  }
 };
 
 export class AmbiguousSessionIdentityError extends Error {
@@ -259,15 +345,21 @@ const matchingSession = (
   repo: string
 ): string | undefined => {
   const found = sessionFolders(root).filter((dir) => {
-    try {
-      const manifest = readManifest(dir);
+    const scan = scanSession(dir);
 
-      return (
-        manifest.sessionId === sessionId && manifest.repositoryRoot === repo
-      );
-    } catch {
+    if (
+      scan.kind === "unreadable" ||
+      scan.manifest?.sessionId !== sessionId ||
+      scan.manifest.repositoryRoot !== repo
+    ) {
       return false;
     }
+
+    if (scan.kind === "legacy") {
+      throw legacyError(dir);
+    }
+
+    return true;
   });
 
   if (found.length > 1) {
@@ -284,7 +376,42 @@ export const recordHost = (sessionDir: string, host: string) => {
   const manifest = readManifest(sessionDir);
 
   if (manifest.host !== host) {
-    writeManifest(sessionDir, { ...manifest, host });
+    writeDb(sessionDir, (tx) => {
+      writeManifestBody(tx, { ...manifest, host });
+    });
+  }
+};
+
+/** Reserves `<root>/<baseName>[-<n>]` with `mkdir`, then writes the database with the manifest for that name and the seed rows in one transaction; returns the folder. The caller holds `withSessionClaim`, so one `sessionId` has one creator; a failed creation removes the reserved folder. */
+export const createSession = (
+  root: string,
+  baseName: string,
+  manifest: (folderName: string) => Manifest,
+  records: readonly SeedRow[] = []
+) => {
+  for (let n = 0; ; n += 1) {
+    const name = n === 0 ? baseName : `${baseName}-${n}`;
+    const dir = path.join(root, name);
+
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 });
+    } catch (error) {
+      if (isEexist(error)) {
+        continue;
+      }
+
+      throw error;
+    }
+
+    try {
+      createSessionDb(dir, { manifest: { ...manifest(name) }, records });
+    } catch (error) {
+      // A folder without a committed database would stay unreadable beside later sessions.
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
+
+    return dir;
   }
 };
 
@@ -329,47 +456,28 @@ export const initSession: (options: InitOptions) => SessionLocation = (
       }
 
       const baseTitle = safeTitle(options.sessionTitle);
-      const baseName = folderName(options.now, baseTitle);
+      const instant = options.now.toISOString();
 
-      for (let n = 0; ; n += 1) {
-        const name = n === 0 ? baseName : `${baseName}-${n}`;
-        const dir = path.join(root, name);
+      const dir = createSession(
+        root,
+        folderName(options.now, baseTitle),
+        (name) => ({
+          schemaVersion: 1,
+          folderName: name,
+          sessionId: options.sessionId,
+          safeSessionId: safePathId(options.sessionId),
+          repositoryRoot: repo,
+          sessionTitle: baseTitle,
+          ...(options.objective !== undefined && {
+            objective: options.objective,
+          }),
+          createdAt: instant,
+          lastUsedAt: instant,
+          location: "workspace",
+        })
+      );
 
-        try {
-          fs.mkdirSync(dir, { mode: 0o700 });
-        } catch (error) {
-          if (isEexist(error)) {
-            continue;
-          }
-
-          throw error;
-        }
-
-        const instant = options.now.toISOString();
-
-        try {
-          writeManifest(dir, {
-            schemaVersion: 1,
-            folderName: name,
-            sessionId: options.sessionId,
-            safeSessionId: safePathId(options.sessionId),
-            repositoryRoot: repo,
-            sessionTitle: baseTitle,
-            ...(options.objective !== undefined && {
-              objective: options.objective,
-            }),
-            createdAt: instant,
-            lastUsedAt: instant,
-            location: "workspace",
-          });
-        } catch (error) {
-          // A folder without a manifest would break later identity matching.
-          fs.rmSync(dir, { recursive: true, force: true });
-          throw error;
-        }
-
-        return { path: fs.realpathSync(dir), reused: false };
-      }
+      return { path: fs.realpathSync(dir), reused: false };
     }
   );
 };

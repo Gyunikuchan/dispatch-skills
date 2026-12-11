@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { errorMessage } from "../lib/fs-ext.ts";
-import { renameRetrying, writeAtomic } from "../lib/node-fs-ext.ts";
+import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
 import { hostOsOf } from "../lib/platform.ts";
@@ -19,6 +19,7 @@ import { statePath } from "../lib/session-paths.ts";
 import {
   canonicalRepositoryRoot,
   CLAIM_WAIT_MS,
+  createSession,
   folderName,
   initSession,
   isManifestError,
@@ -28,14 +29,13 @@ import {
   recordHost,
   safePathId,
   safeTitle,
+  scanSession,
   SESSION_ROOT,
   sessionFolders,
   sessionRootPath,
   withSessionClaim,
-  writeManifest,
   workspaceSessionRoot,
 } from "../lib/session.ts";
-import type { Manifest } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
 import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
@@ -52,7 +52,6 @@ import {
   currentSnapshot,
   designApprovalCurrent,
   foldLedger,
-  ledgerPath,
   levelGate,
   stampRecords,
 } from "./ledger.ts";
@@ -105,41 +104,6 @@ const verifySeededSession = (
     ) {
       throw mismatch(`${dir} holds a different ${seed.kind} record`);
     }
-  }
-};
-
-const stageSession = (
-  root: string,
-  manifest: Omit<Manifest, "folderName">,
-  title: string,
-  now: Date,
-  seeds: RecordInput[]
-) => {
-  const base = folderName(now, title);
-  let name = base;
-
-  for (let n = 1; fs.existsSync(path.join(root, name)); n += 1) {
-    name = `${base}-${n}`;
-  }
-
-  const stage = path.join(root, `.seed-${crypto.randomUUID()}`);
-
-  try {
-    fs.mkdirSync(stage, { mode: 0o700 });
-    writeManifest(stage, { ...manifest, folderName: name });
-    fs.writeFileSync(
-      ledgerPath(stage),
-      stampRecords(seeds, 1, now.toISOString())
-        .map((record) => `${JSON.stringify(record)}\n`)
-        .join("")
-    );
-
-    const dir = path.join(root, name);
-    renameRetrying(stage, dir);
-
-    return dir;
-  } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
   }
 };
 
@@ -316,10 +280,12 @@ export const seedIncrement = async ({
       const title = `${increment}-${slug}`;
       const instant = now.toISOString();
 
-      const dir = stageSession(
+      const dir = createSession(
         root,
-        {
+        folderName(now, title),
+        (name) => ({
           schemaVersion: 1,
+          folderName: name,
           sessionId,
           safeSessionId: safePathId(sessionId),
           repositoryRoot: repo,
@@ -330,17 +296,15 @@ export const seedIncrement = async ({
           host,
           increment,
           objective,
-        },
-        title,
-        now,
-        seeds
+        }),
+        stampRecords(seeds, 1, instant)
       );
 
       return { dir: fs.realpathSync(dir), reused: false };
     }
   );
 
-  // A crash after the rename lands here on the next run, so the record is appended once.
+  // A crash after the session is created lands here on the next run, so the record is appended once.
   const sessionDir = `${SESSION_ROOT}/${path.basename(located.dir)}`;
 
   const recorded = foldLedger(design).records.some(
@@ -372,42 +336,47 @@ interface SessionRow {
   status: { next: string; reason: string; action?: string } | null;
   unreadable?: true;
   error?: string;
+  legacy?: true;
 }
 
 /** One listing row from a session folder; `manifest` is set only when the row can still ask for its resume status. */
 const describeSession = (dir: string) => {
   const name = path.basename(dir);
-  let manifest: Manifest;
+  const scan = scanSession(dir);
 
-  try {
-    manifest = readManifest(dir);
-  } catch (error) {
+  if (scan.kind === "unreadable") {
     const row: SessionRow = {
       folderName: name,
       objective: null,
       lastUsedAt: null,
       status: null,
       unreadable: true,
-      error: errorMessage(error),
+      error: errorMessage(scan.error),
     };
 
     return { row, manifest: undefined };
   }
 
+  const { manifest } = scan;
+
   const row: SessionRow = {
     folderName: name,
-    objective: manifest.objective ?? manifest.sessionTitle,
-    ...(manifest.host !== undefined && { host: manifest.host }),
-    lastUsedAt: manifest.lastUsedAt,
+    objective: manifest ? (manifest.objective ?? manifest.sessionTitle) : null,
+    ...(manifest?.host !== undefined && { host: manifest.host }),
+    lastUsedAt: manifest?.lastUsedAt ?? null,
     status: null,
   };
+
+  if (scan.kind === "legacy") {
+    return { row: { ...row, legacy: true as const }, manifest: undefined };
+  }
 
   try {
     const lastAt = foldLedger(dir).records.at(-1)?.at;
 
     return {
       row: { ...row, lastUsedAt: lastAt ?? row.lastUsedAt },
-      manifest,
+      manifest: scan.manifest,
     };
   } catch (error) {
     return {

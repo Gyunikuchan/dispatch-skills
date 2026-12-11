@@ -5,11 +5,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import type {
-  JsonObject,
-  JsonValue,
-} from "../../skills/dispatch/scripts/lib/json.ts";
+import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { createSessionDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
+import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { artifactHash } from "../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { CliDeps } from "../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -17,6 +16,7 @@ import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defaultTestHost } from "./default-host.ts";
 import { jsonValue, readJson, text } from "./guards.ts";
 import { memoryFs } from "./memory-fs.ts";
+import { useMemorySessionDb } from "./session-db.ts";
 
 export const CLEAN = JSON.stringify({ status: "CLEAN", findings: [] });
 
@@ -258,14 +258,11 @@ const isCliOutput = (value: unknown): value is CliOutput =>
   (value.path === null || typeof value.path === "string") &&
   (!("reason" in value) || typeof value.reason === "string");
 
-const isManifestHost = <T>(value: T): value is T & { host: unknown } =>
-  typeof value === "object" && value !== null && "host" in value;
-
-const tryReadJson = (file: string) => {
+const tryReadHost = (session: string) => {
   try {
-    return parseJson(fs.readFileSync(file, "utf-8"));
+    return readManifest(session).host ?? "";
   } catch {
-    return null;
+    return "";
   }
 };
 
@@ -284,7 +281,13 @@ export const fixture = async (bound = true, confirmed = true) => {
     `review-${crypto.randomUUID()}`
   );
 
-  const cleanup = memoryFs(root);
+  const restoreFs = memoryFs(root);
+  const restoreDb = useMemorySessionDb(root);
+
+  const cleanup = () => {
+    restoreDb();
+    restoreFs();
+  };
 
   const session = path.join(
     root,
@@ -292,16 +295,16 @@ export const fixture = async (bound = true, confirmed = true) => {
   );
 
   fs.mkdirSync(session, { recursive: true });
-  fs.writeFileSync(
-    path.join(session, "manifest.json"),
-    JSON.stringify({
+
+  createSessionDb(session, {
+    manifest: {
       schemaVersion: 1,
       folderName: path.basename(session),
       sessionId: "test",
       safeSessionId: "test",
       repositoryRoot: fs.realpathSync(root),
-    })
-  );
+    },
+  });
 
   const lines: string[] = [];
 
@@ -471,24 +474,11 @@ export const fixture = async (bound = true, confirmed = true) => {
         return normalizePlatform(platform);
       }
 
-      const manifest: JsonValue | null = tryReadJson(
-        path.join(f.session, "manifest.json")
-      );
-
-      if (
-        isManifestHost(manifest) &&
-        text(manifest.host) &&
-        manifest.host !== ""
-      ) {
-        const fromManifest = tryNormalize(manifest.host);
-
-        if (fromManifest !== null) {
-          return fromManifest;
-        }
-      }
+      const recorded = tryReadHost(f.session);
+      const fromManifest = recorded === "" ? null : tryNormalize(recorded);
 
       /* NOTE: an unreadable manifest falls back to the config-derived host. */
-      return defaultTestHost(f.deps.skillRoot);
+      return fromManifest ?? defaultTestHost(f.deps.skillRoot);
     })();
 
     const exit = await main(
