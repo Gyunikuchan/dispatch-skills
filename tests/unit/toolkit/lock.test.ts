@@ -10,14 +10,14 @@ import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { withLockFile } from "../../../skills/dispatch/scripts/toolkit/lock.ts";
 import { leaseNames, sessionFixture } from "./helpers/session.ts";
 
-test("fan-out claim creates parents refuses a live owner and reclaims a dead owner", async () => {
+test("lock file creates parents refuses a live owner and reclaims a dead owner", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    const file = path.join(f.session, ".state", "reviews", "plan", "claim");
+    const file = path.join(f.root, ".git", "dispatch-deliver.lock");
     assert.equal(
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      await withLockFile(file, "review", f.deps, 0, async () => 7),
+      await withLockFile(file, "worktree deliver", f.deps, 0, async () => 7),
       7
     );
     assert.equal(fs.existsSync(file), false);
@@ -28,7 +28,7 @@ test("fan-out claim creates parents refuses a live owner and reclaims a dead own
     f.deps.isAlive = () => true;
     await assert.rejects(
       // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-      withLockFile(file, "review", f.deps, 0, async () => {
+      withLockFile(file, "worktree deliver", f.deps, 0, async () => {
         throw new Error("launched");
       }),
       { exit: 3, reason: "lock-held" }
@@ -38,13 +38,13 @@ test("fan-out claim creates parents refuses a live owner and reclaims a dead own
     assert.equal(
       await withLockFile(
         file,
-        "review",
+        "worktree deliver",
         f.deps,
         0,
         // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        async (broken) => broken?.pid
+        async () => fs.existsSync(file)
       ),
-      99
+      true
     );
     assert.equal(fs.existsSync(file), false);
   } finally {

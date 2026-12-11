@@ -30,7 +30,7 @@ import {
   levelGate,
   selectedLevel,
 } from "./ledger.ts";
-import { withLockFile } from "./lock.ts";
+import { withLease } from "./lock.ts";
 import { present } from "./narrow.ts";
 import { inStep, ToolError } from "./output.ts";
 import { loadPlan } from "./plan-view.ts";
@@ -386,9 +386,9 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const lite: OwedRoundResult =
     kind === "code" ? {} : owedLiteRound(session, fold);
 
-  const result = await withLockFile(
-    path.join(directory, "claim"),
-    "review",
+  const result = await withLease(
+    session,
+    `review:${review}`,
     deps,
     0,
     async () =>

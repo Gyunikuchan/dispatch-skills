@@ -130,7 +130,7 @@ export const withLockFile = async <T>(
   tool: string,
   deps: LockDeps,
   waitMs: number,
-  fn: (broken: LockOwner | null) => Promise<T>
+  fn: () => Promise<T>
 ) => {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const breaker = `${lock}.break`;
@@ -144,7 +144,6 @@ export const withLockFile = async <T>(
 
   const start = deps.clock();
   let waited = 0;
-  let broken: LockOwner | null = null;
 
   while (true) {
     const slot = activeBreaker(breaker, deps);
@@ -168,7 +167,6 @@ export const withLockFile = async <T>(
             fs.unlinkSync(lock);
 
             if (create(lock, ours, deps)) {
-              broken = stale;
               break;
             }
           }
@@ -200,7 +198,7 @@ export const withLockFile = async <T>(
   }
 
   try {
-    return await fn(broken);
+    return await fn();
   } finally {
     await release(lock, ours, deps);
   }

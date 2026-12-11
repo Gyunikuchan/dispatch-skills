@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { ReasoningEntry } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { delegateStateKey } from "../../../skills/dispatch/scripts/toolkit/delegate.ts";
@@ -25,7 +26,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { leaseNames, sessionFixture } from "./helpers/session.ts";
 
 const answerCheck = withFields({
   slot: text,
@@ -126,7 +127,31 @@ const fixture = (native = false) => {
     };
   };
 
-  return { ...f, question, call };
+  const digest = () =>
+    delegateStateKey({
+      host: hostFor(),
+      question: fs.readFileSync(question, "utf-8"),
+      level: "medium",
+      pins: null,
+    });
+
+  const digestDirectory = () =>
+    path.join(f.session, ".state", "delegates", digest());
+
+  const seedLease = (pid: number) => {
+    writeDb(f.session, (db) => {
+      db.prepare(
+        "INSERT INTO leases(name, pid, host, at) VALUES (?, ?, ?, ?)"
+      ).run(
+        `delegate:${digest()}`,
+        pid,
+        f.deps.host,
+        "2026-01-01T00:00:00.000Z"
+      );
+    });
+  };
+
+  return { ...f, question, call, digest, digestDirectory, seedLease };
 };
 
 test("delegate run returns sanitized source answers and launches a new completed attempt", async () => {
@@ -138,8 +163,15 @@ test("delegate run returns sanitized source answers and launches a new completed
       "answer",
       "\u001B[31mUseful `answer`\u001B[0m\n```sh\nsecret\n```\n<!--visible-->"
     );
+    assert.equal(fs.existsSync(f.digestDirectory()), false);
     const first = await f.call();
     assert.equal(first.exit, 0);
+    assert.equal(
+      fs.existsSync(
+        path.join(f.digestDirectory(), "attempt-1", "answers.json")
+      ),
+      true
+    );
     assert.deepEqual(first.value.answers, [
       {
         slot: "codex[0]",
@@ -272,7 +304,7 @@ test("delegate run exposes platform failures and retries the unfinished attempt"
   }
 });
 
-test("delegate run holds an exclusive claim while a delegate is active", async () => {
+test("delegate run holds an exclusive lease while a delegate is active", async () => {
   const f = fixture();
 
   try {
@@ -325,11 +357,37 @@ test("delegate run holds an exclusive claim while a delegate is active", async (
         return exit;
       }),
     ]);
+    assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
     const held = await f.call();
     assert.equal(held.exit, 3);
     assert.equal(held.output.reason, "lock-held");
     release();
     assert.equal(await first, 0);
+    assert.deepEqual(leaseNames(f.session), []);
+    assert.equal(fs.existsSync(path.join(f.digestDirectory(), "claim")), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("delegate run refuses a live lease owner and takes over a dead one", async () => {
+  const f = fixture();
+
+  try {
+    f.script("codex", "answer", "Useful answer");
+    f.seedLease(99);
+    f.deps.isAlive = () => true;
+    const refused = await f.call();
+    assert.equal(refused.exit, 3);
+    assert.equal(refused.output.reason, "lock-held");
+    assert.equal(f.launches.length, 0);
+    assert.deepEqual(leaseNames(f.session), [`delegate:${f.digest()}`]);
+
+    f.deps.isAlive = () => false;
+    const taken = await f.call();
+    assert.equal(taken.exit, 0);
+    assert.equal(f.launches.length, 1);
+    assert.deepEqual(leaseNames(f.session), []);
   } finally {
     f.cleanup();
   }

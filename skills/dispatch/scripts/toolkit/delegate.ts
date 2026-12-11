@@ -22,7 +22,7 @@ import type { Overrides, SlotOutcome } from "./fanout.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readTextPayload } from "./input.ts";
 import { foldLedger, levelGate, selectedLevel } from "./ledger.ts";
-import { withLockFile } from "./lock.ts";
+import { withLease } from "./lock.ts";
 import { summaryWithItems, ToolError } from "./output.ts";
 
 interface DelegateKeyInput extends Overrides {
@@ -107,130 +107,126 @@ export const delegateRun = async (ctx: HandlerContext) => {
 
   const directory = statePath(session, "delegates", digest);
 
-  return await withLockFile(
-    path.join(directory, "claim"),
-    "delegate",
-    deps,
-    0,
-    async () => {
-      const attempts = fs.readdirSync(directory).flatMap((name) => {
-        const match = /^attempt-(?<cap1>[1-9]\d*)$/u.exec(name);
+  fs.mkdirSync(directory, { recursive: true });
 
-        return match && fs.statSync(path.join(directory, name)).isDirectory()
-          ? [Number(match[1])]
-          : [];
-      });
+  return await withLease(session, `delegate:${digest}`, deps, 0, async () => {
+    const attempts = fs.readdirSync(directory).flatMap((name) => {
+      const match = /^attempt-(?<cap1>[1-9]\d*)$/u.exec(name);
 
-      const last = Math.max(0, ...attempts);
+      return match && fs.statSync(path.join(directory, name)).isDirectory()
+        ? [Number(match[1])]
+        : [];
+    });
 
-      const attempt =
-        last &&
-        !fs.existsSync(path.join(directory, `attempt-${last}`, "answers.json"))
-          ? last
-          : last + 1;
+    const last = Math.max(0, ...attempts);
 
-      const dir = path.join(directory, `attempt-${attempt}`);
-      const ignoredFailureReports: string[] = [];
+    const attempt =
+      last &&
+      !fs.existsSync(path.join(directory, `attempt-${last}`, "answers.json"))
+        ? last
+        : last + 1;
 
-      const outcomes = await fanOutComplete(
-        {
-          dir,
-          slots,
-          prompt: delegatePrompt(question, ""),
-          cwd: manifest.repositoryRoot,
-          sessionRoot: session,
-          validate(raw) {
-            const text = sanitizeText(raw);
+    const dir = path.join(directory, `attempt-${attempt}`);
+    const ignoredFailureReports: string[] = [];
 
-            return text
-              ? { ok: true, text }
-              : {
-                  ok: false,
-                  cls: "empty-output",
-                  reason: "empty sanitized answer",
-                };
-          },
-          nativeFirstPlatforms: slots.nativeFirstPlatforms,
-          nativeFailures,
-          onIgnoredReport: (ignored) => {
-            ignoredFailureReports.push(ignored);
-          },
+    const outcomes = await fanOutComplete(
+      {
+        dir,
+        slots,
+        prompt: delegatePrompt(question, ""),
+        cwd: manifest.repositoryRoot,
+        sessionRoot: session,
+        validate(raw) {
+          const text = sanitizeText(raw);
+
+          return text
+            ? { ok: true, text }
+            : {
+                ok: false,
+                cls: "empty-output",
+                reason: "empty sanitized answer",
+              };
         },
-        deps
-      );
+        nativeFirstPlatforms: slots.nativeFirstPlatforms,
+        nativeFailures,
+        onIgnoredReport: (ignored) => {
+          ignoredFailureReports.push(ignored);
+        },
+      },
+      deps
+    );
 
-      const answers = outcomes.flatMap((outcome) =>
-        outcome.state === "done"
-          ? [
-              {
-                slot: outcome.slot,
-                platform:
-                  outcome.responder?.platform ??
-                  slots.targets.find((slot) => slot.slot === outcome.slot)
-                    ?.platform ??
-                  // Saved outcomes may carry a platform the done shape does not declare.
-                  ("platform" in outcome && typeof outcome.platform === "string"
-                    ? outcome.platform
-                    : undefined) ??
-                  "unknown",
-                ...(outcome.responder && { responder: outcome.responder }),
-                text: outcome.text,
-              },
-            ]
-          : []
-      );
+    const answers = outcomes.flatMap((outcome) =>
+      outcome.state === "done"
+        ? [
+            {
+              slot: outcome.slot,
+              platform:
+                outcome.responder?.platform ??
+                slots.targets.find((slot) => slot.slot === outcome.slot)
+                  ?.platform ??
+                // Saved outcomes may carry a platform the done shape does not declare.
+                ("platform" in outcome && typeof outcome.platform === "string"
+                  ? outcome.platform
+                  : undefined) ??
+                "unknown",
+              ...(outcome.responder && { responder: outcome.responder }),
+              text: outcome.text,
+            },
+          ]
+        : []
+    );
 
-      const failed = outcomes.filter((outcome) => outcome.state === "failed");
+    const failed = outcomes.filter((outcome) => outcome.state === "failed");
 
-      const native = outcomes.filter(
-        (outcome): outcome is Extract<SlotOutcome, { state: "native" }> =>
-          outcome.state === "native"
-      );
+    const native = outcomes.filter(
+      (outcome): outcome is Extract<SlotOutcome, { state: "native" }> =>
+        outcome.state === "native"
+    );
 
-      const wave = cliWaveState(dir);
+    const wave = cliWaveState(dir);
 
-      const value = {
-        answers,
-        failed,
-        native,
-        ...(wave !== undefined && { cliWave: wave }),
-        ...(ignoredFailureReports.length && { ignoredFailureReports }),
-        ...(slots.underfill && { underfill: slots.underfill }),
+    const value = {
+      answers,
+      failed,
+      native,
+      ...(wave !== undefined && { cliWave: wave }),
+      ...(ignoredFailureReports.length && { ignoredFailureReports }),
+      ...(slots.underfill && { underfill: slots.underfill }),
+    };
+
+    const summary = `delegate: ${answers.length} answers, ${failed.length} failed${underfillNote(
+      slots
+    )}`;
+
+    if (native.length) {
+      return {
+        ok: false,
+        exit: 4,
+        reason: "native-pending",
+        summary: summaryWithItems(
+          `delegate: ${answers.length} answers, ${failed.length} failed: ${nativePendingNote(
+            native.length,
+            wave
+          )}${underfillNote(slots)}`,
+          nativeSummaryItems(native)
+        ),
+        value,
       };
-
-      const summary = `delegate: ${answers.length} answers, ${failed.length} failed${underfillNote(
-        slots
-      )}`;
-
-      if (native.length) {
-        return {
-          ok: false,
-          exit: 4,
-          reason: "native-pending",
-          summary: summaryWithItems(
-            `delegate: ${answers.length} answers, ${failed.length} failed: ${nativePendingNote(
-              native.length,
-              wave
-            )}${underfillNote(slots)}`,
-            nativeSummaryItems(native)
-          ),
-          value,
-        };
-      }
-
-      if (!answers.length) {
-        return {
-          ok: false,
-          exit: 2,
-          reason: "delegate-failed",
-          summary,
-          value,
-        };
-      }
-
-      writeAtomic(path.join(dir, "answers.json"), `${JSON.stringify(value)}\n`);
-
-      return { ok: true, exit: 0, summary, value };
     }
-  );
+
+    if (!answers.length) {
+      return {
+        ok: false,
+        exit: 2,
+        reason: "delegate-failed",
+        summary,
+        value,
+      };
+    }
+
+    writeAtomic(path.join(dir, "answers.json"), `${JSON.stringify(value)}\n`);
+
+    return { ok: true, exit: 0, summary, value };
+  });
 };

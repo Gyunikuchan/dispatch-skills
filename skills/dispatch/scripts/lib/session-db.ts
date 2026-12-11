@@ -9,7 +9,7 @@ import { getSqlite } from "./sqlite.ts";
 import { ToolError } from "./tool-error.ts";
 
 export const SESSION_DB = "session.db";
-export const SESSION_DB_VERSION = 2;
+export const SESSION_DB_VERSION = 3;
 
 /** Milliseconds a connection waits on a lock held by another process before the call refuses `lock-held`. */
 const BUSY_TIMEOUT_MS = 2000;

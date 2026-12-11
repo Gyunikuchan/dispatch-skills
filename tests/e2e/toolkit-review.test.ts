@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
+import { readDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
 import { admission } from "../../skills/dispatch/scripts/toolkit/findings.ts";
 import {
   appendRecords,
@@ -799,6 +800,14 @@ test("toolkit code review runs without admission gates and tracks changed target
     const first = await review();
 
     assert.deepEqual(first.findings, []);
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state/reviews/code-T1/claim")),
+      false
+    );
+    assert.deepEqual(
+      readDb(f.session, (db) => db.prepare("SELECT name FROM leases").all()),
+      []
+    );
 
     const metadata = readJson(
       path.join(f.session, ".state/reviews/code-T1/round-1/round.json"),

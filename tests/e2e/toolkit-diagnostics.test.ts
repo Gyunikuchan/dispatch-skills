@@ -187,6 +187,21 @@ test("diagnostics stay observational across CLI recovery and report completion",
     );
     assert.equal(fs.readFileSync(reply, "utf-8"), "Retained native answer");
 
+    const delegates = path.join(f.session, ".state", "delegates");
+
+    assert.deepEqual(
+      fs
+        .readdirSync(delegates)
+        .filter((digest) =>
+          fs.existsSync(path.join(delegates, digest, "claim"))
+        ),
+      []
+    );
+    assert.deepEqual(
+      readDb(f.session, (db) => db.prepare("SELECT name FROM leases").all()),
+      []
+    );
+
     fs.writeFileSync(path.join(f.session, ".state/retro.json"), "[]");
 
     const rendered = run(["report", "render"]);

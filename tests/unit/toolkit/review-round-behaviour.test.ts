@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -26,7 +27,7 @@ import {
   report,
   taskPlan,
 } from "../../helpers/review-fixture.ts";
-import { patchManifest } from "./helpers/session.ts";
+import { leaseNames, patchManifest } from "./helpers/session.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
@@ -642,7 +643,7 @@ test("review voices receive prompts rotated by roster position", async () => {
   }
 });
 
-test("review rounds exclusive claim and late native replies stay isolated", async () => {
+test("review rounds exclusive lease and late native replies stay isolated", async () => {
   const f = await fixture();
 
   try {
@@ -693,11 +694,16 @@ test("review rounds exclusive claim and late native replies stay isolated", asyn
       await Promise.race([ready.then(() => true), first.then(() => false)]),
       true
     );
+    assert.deepEqual(leaseNames(f.session), [
+      `review:${path.basename(f.directory)}`,
+    ]);
     const other = await f.call();
     assert.equal(other.exit, 3);
     assert.equal(other.output.reason, "lock-held");
     release();
     assert.equal(await first, 0);
+    assert.deepEqual(leaseNames(f.session), []);
+    assert.equal(fs.existsSync(path.join(f.directory, "claim")), false);
   } finally {
     f.cleanup();
   }
@@ -740,6 +746,40 @@ test("review rounds exclusive claim and late native replies stay isolated", asyn
     );
   } finally {
     n.cleanup();
+  }
+});
+
+test("review run refuses a live lease owner and takes over a dead one", async () => {
+  const f = await fixture();
+
+  try {
+    writeDb(f.session, (db) => {
+      db.prepare(
+        "INSERT INTO leases(name, pid, host, at) VALUES (?, ?, ?, ?)"
+      ).run(
+        `review:${path.basename(f.directory)}`,
+        99,
+        f.deps.host,
+        "2026-01-01T00:00:00.000Z"
+      );
+    });
+
+    f.deps.isAlive = () => true;
+    const refused = await f.call();
+    assert.equal(refused.exit, 3);
+    assert.equal(refused.output.reason, "lock-held");
+    assert.equal(f.launches.length, 0);
+    assert.deepEqual(leaseNames(f.session), [
+      `review:${path.basename(f.directory)}`,
+    ]);
+
+    f.deps.isAlive = () => false;
+    const taken = await f.call();
+    assert.equal(taken.exit, 0);
+    assert.ok(f.launches.length > 0);
+    assert.deepEqual(leaseNames(f.session), []);
+  } finally {
+    f.cleanup();
   }
 });
 

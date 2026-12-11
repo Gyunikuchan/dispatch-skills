@@ -434,7 +434,7 @@ When reason is native-pending, follow [native slots](platforms.md#native-slots) 
 
 ## Session commands
 
-These commands use --session-dir rather than --session and run before tool calls. Every session-scoped action refuses a legacy folder with `legacy-session` (exit 4), and a session lease wait or SQLite busy timeout refuses `lock-held` (exit 3).
+These commands use --session-dir rather than --session and run before tool calls. Every session-scoped action refuses a legacy folder with `legacy-session` (exit 4), and a lease wait or SQLite busy timeout refuses `lock-held` (exit 3).
 
 ### session init
 
