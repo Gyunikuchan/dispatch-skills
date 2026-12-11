@@ -172,7 +172,6 @@ export const appendCleanupCheckpoint = async (
 
 // oxlint-disable-next-line eslint/complexity -- checkpoint probe branches per integration record, note kind, and ancestry exit.
 export const hasCleanupCheckpoint = async (
-  session: string,
   fold: Fold,
   deps: GitDeps,
   cwd: string,

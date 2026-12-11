@@ -335,7 +335,6 @@ const zeroCounts = { removed: [], deleted: 0, merged: 0 };
 
 const hasCheckpoint = async (r: Repo) =>
   await hasCleanupCheckpoint(
-    r.session,
     foldLedger(r.session),
     r.deps,
     r.integration,

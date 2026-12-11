@@ -1322,7 +1322,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     const cwd = path.resolve(session, textValue(opened.data["path"]));
 
-    if (await hasCleanupCheckpoint(session, fold, deps, cwd, head)) {
+    if (await hasCleanupCheckpoint(fold, deps, cwd, head)) {
       cleanup = "checkpoint";
     }
 

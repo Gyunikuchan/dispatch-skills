@@ -216,7 +216,7 @@ const reviewWarning = async (
     );
   }
 
-  if (!(await hasCleanupCheckpoint(ctx.session, fold, ctx.deps, cwd, head))) {
+  if (!(await hasCleanupCheckpoint(fold, ctx.deps, cwd, head))) {
     warnings.push("no test cleanup recorded before integration review");
   }
 
