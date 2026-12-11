@@ -81,7 +81,7 @@ flowchart TD
     Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
     Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
-    Checks --> Verify["🧪 Runtime verification<br/>(verifier)"]
+    Checks --> Verify["🧪 Runtime verification<br/>(verifier adds missed tests)"]
     Verify --> Cleanup["🧹 Test cleanup<br/>(utility worker)"]
     Cleanup --> Review["⚡ Multi-platform code review + fixes"]
     Review -.->|Fix changed proved behaviour| Recheck["🔁 Targeted re-check"]
