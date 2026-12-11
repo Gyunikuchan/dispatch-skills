@@ -1,7 +1,8 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+
+import { getSqlite } from "./sqlite.ts";
 
 export interface OpencodeMessage {
   depth: number;
@@ -41,33 +42,6 @@ const DEFAULT_MAX_ROWS = 100_000;
 
 // NOTE: a launch prompt is matched on its first 16 KiB only; a path past that cut gives no role.
 const USER_TEXT_BYTES = 16_384;
-
-interface SqliteModule {
-  DatabaseSync: typeof DatabaseSync;
-}
-
-const isSqliteModule = (value: unknown): value is SqliteModule =>
-  typeof value === "object" &&
-  value !== null &&
-  "DatabaseSync" in value &&
-  typeof value.DatabaseSync === "function";
-
-let sqliteModule: SqliteModule | null = null;
-
-/** Loads `node:sqlite` on first use only, so runs that never open a database do not pay for it. */
-export const getSqlite = () => {
-  if (!sqliteModule) {
-    const loaded: unknown = createRequire(import.meta.url)("node:sqlite");
-
-    if (!isSqliteModule(loaded)) {
-      throw new Error("node:sqlite does not provide DatabaseSync");
-    }
-
-    sqliteModule = loaded;
-  }
-
-  return sqliteModule;
-};
 
 type SqlCell = SQLOutputValue | undefined;
 

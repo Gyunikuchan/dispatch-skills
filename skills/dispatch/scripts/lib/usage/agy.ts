@@ -4,8 +4,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { types } from "node:util";
 
 import { hasText } from "../json.ts";
-import { getSqlite } from "../opencode-db.ts";
 import { storeEnv } from "../platform-registry.ts";
+import { getSqlite } from "../sqlite.ts";
 import { dispatchRoleOf } from "./dispatch-role.ts";
 import {
   MAX_FILE_BYTES,

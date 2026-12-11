@@ -556,7 +556,7 @@ export const COMPONENTS: ReadonlySet<string> = new Set([
   ...files("references/templates", ["context-map","design","dispatch-rules","explorer-brief","fix-review-lite-brief","increment-orchestrator-brief","plan-field-notes","plan","quality-bar","review-prompt-code","review-prompt-design","review-prompt-plan","review-prompt","review-severity","spec","test-cleanup-brief","verifier-brief","walkthrough","writer-brief"], ".md"),
   ...files("references/verbs", ["design","implement","plan","review","verify"], ".md"),
   "scripts/dispatch.ts",
-  ...files("scripts/lib", ["canonical-markdown","config","fs-ext","hash","integrity","json","level","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-record","quota-store","session-paths","session","settle-bounded"], ".ts"),
+  ...files("scripts/lib", ["canonical-markdown","config","fs-ext","hash","integrity","json","level","node-fs-ext","opencode-db","platform-registry","platform","pricing","quota-record","quota-store","session-db","session-paths","session","settle-bounded","sqlite","tool-error"], ".ts"),
   ...files("scripts/lib/usage", ["adapters","agy","bands","claude","codex","copilot","delegate","dispatch-role","index","opencode","read","rows"], ".ts"),
   "scripts/package.json",
   ...files("scripts/platforms", ["agy","claude","codex","copilot","discovery","index","node-process","opencode-runtime","opencode","os-path","probe","process-policy","response","runner","sensitive-paths","session-usage","types"], ".ts"),

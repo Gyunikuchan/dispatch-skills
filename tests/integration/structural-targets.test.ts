@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise.
-  const driverLocBudget = 75_045;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise: the session database module and lease primitive are new behaviour, and later increments delete the file-durability code.
+  const driverLocBudget = 75_378;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`

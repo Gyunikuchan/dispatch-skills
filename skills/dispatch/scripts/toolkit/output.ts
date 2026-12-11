@@ -6,6 +6,9 @@ import type { JsonObject } from "../lib/json.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath } from "../lib/session-paths.ts";
+import { ToolError } from "../lib/tool-error.ts";
+
+export { ToolError } from "../lib/tool-error.ts";
 
 export interface ToolResult {
   ok: boolean;
@@ -16,28 +19,6 @@ export interface ToolResult {
   help?: string;
   hint?: string;
   exit: number;
-}
-
-export class ToolError extends Error {
-  readonly exit: number;
-  readonly reason: string;
-  readonly step: string | undefined;
-  /** A ledger record to fill and append; the CLI returns it as `value.skeleton` and ends the summary with it. */
-  readonly skeleton: JsonObject | undefined;
-  constructor(
-    exit: number,
-    reason: string,
-    message: string,
-    step?: string,
-    skeleton?: JsonObject
-  ) {
-    super(message);
-    this.name = "ToolError";
-    this.exit = exit;
-    this.reason = reason;
-    this.step = step;
-    this.skeleton = skeleton;
-  }
 }
 
 /** The refusal a caught value maps to: a `ToolError` keeps its fields; any other error takes the caller's phase class (`usage` while parsing, `fault` after). */
