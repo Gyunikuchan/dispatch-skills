@@ -313,7 +313,7 @@ const planLock = (fold: Fold, session: string, plan: string) => {
     : undefined;
 };
 
-// NOTE: --fix runs under the ledger lock so an approval cannot land between the guard and the write.
+// NOTE: --fix runs under the session lease so an approval cannot land between the guard and the write.
 const lintFixed = async (ctx: HandlerContext, artifactPath: string) =>
   await withLedger(
     ctx.session,
@@ -377,7 +377,7 @@ const readLintEditFields = (ctx: HandlerContext) => {
     );
   }
 
-  // The ledger supplies these fields under the lock. Use valid placeholders to check caller fields now.
+  // The ledger supplies these fields under the session lease. Use valid placeholders to check caller fields now.
   const placeholder = `sha256:${"0".repeat(64)}`;
 
   try {
