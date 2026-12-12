@@ -22,7 +22,7 @@ The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-de
 - **Utility worker (`utility`):** assigned write-mode tasks such as runtime verification (`brief verifier`), post-integration test pruning (`brief test-cleanup`), large map corrections and deterministic mechanical integration fixes within assigned paths; no Git writes and no toolkit except `lint run` on an assigned map.
 - **Writer (`coding`):** plan tasks and remaining integration review fixes ([ADR 0008](0008-task-based-plans-and-bounded-parallel-writers.md)); its brief carries no dispatch rules, so it launches under host defaults.
 - **Reviewer or voice (`reasoning`):** serves `review run` and user-requested `delegate run`; its brief says to edit no files and launch no subagents, so cheap-model misses cannot filter into every review voice. CLI platform delegates run headless with read and write access inside the optional `sandbox`; the no-edit line follows the work, not the launch mode.
-- **Orchestrator:** keeps `# Dispatch` duties (decisions, rulings, ledger, user gates) plus spec and plan authoring, submitted-change inspection, `focus` bullets, small map and integration fixes, standalone review fixes, small inline reads and edits, and inline retro note merges.
+- **Orchestrator:** keeps the deputy role that `SKILL.md` states (decide what evidence settles within approved scope; consult the user only at user gates) plus spec and plan authoring, submitted-change inspection, `focus` bullets, small map and integration fixes, standalone review fixes, small inline reads and edits, and inline retro note merges.
 
 ### One role-tagged dispatch-rules template
 
