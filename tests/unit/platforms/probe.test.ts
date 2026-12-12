@@ -15,6 +15,7 @@ import type {
   OsEnv,
 } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { defined } from "../../helpers/guards.ts";
+import { scriptedProbeSpawn } from "./helpers/scripted-probe.ts";
 
 const makeOsEnv = (os: OsEnv["os"], bubblewrap = false) => ({
   os,
@@ -446,4 +447,38 @@ test("resolves first launchable platform mode including desktop or vscode instal
     [false, "not-found"]
   );
   assert.deepEqual(called, ["desktop-binary"]);
+});
+
+test("an OpenCode debug listing past its 1 MiB cap reports config-error, and one that fits stays ready", async () => {
+  const listing = JSON.stringify([
+    { name: "explore", description: "x".repeat(100_000) },
+  ]);
+
+  const probed = await Promise.all(
+    [false, true].map(async (overflow) => {
+      // The padding keeps the capped prefix valid JSON, so only the truncation flag can fail the probe.
+      const stdout = overflow ? `${listing.padEnd(1024 * 1024)}!` : listing;
+
+      const row = await rows(
+        "opencode",
+        deps(async (binary, args, launch) => {
+          if (args.at(2) === "agents") {
+            return await scriptedProbeSpawn({ stdout })(binary, args, launch);
+          }
+
+          await Promise.resolve();
+
+          return result(args.includes("debug") ? "[]" : undefined);
+        }),
+        false
+      );
+
+      return [overflow, row.readiness, row.failureCategory];
+    })
+  );
+
+  assert.deepEqual(probed, [
+    [false, "ok", null],
+    [true, "error", "config-error"],
+  ]);
 });

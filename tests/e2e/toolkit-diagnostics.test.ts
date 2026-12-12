@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { measureRuns, parsePairs } from "../../scripts/measure-runs.ts";
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   listDocs,
@@ -21,16 +20,11 @@ import {
   listOf,
   narrow,
   nullable,
-  numeric,
   optional,
   text,
   withFields,
 } from "../helpers/guards.ts";
-import {
-  DELIVER,
-  captureIntegrationReview,
-  toolkitRepo,
-} from "./helpers/toolkit-repo.ts";
+import { toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const outputGuard = withFields({
   summary: text,
@@ -38,7 +32,8 @@ const outputGuard = withFields({
   reason: optional(text),
 });
 
-test("diagnostics stay observational across CLI recovery and report completion", async () => {
+// NOTE: the delivered-session half (report complete, diagnostics render, run measure) is a unit case in diagnostics-delivered-session.test.ts.
+test("diagnostics stay observational across CLI recovery and report render", async () => {
   const f = await toolkitRepo();
 
   try {
@@ -232,119 +227,6 @@ test("diagnostics stay observational across CLI recovery and report completion",
       report,
       /Explain the fixture behavior|Retained native answer/u
     );
-
-    const writer = run(["worktree", "create", "T1"]);
-
-    const writerValue = narrow(
-      defined(writer.value),
-      withFields({ path: text })
-    );
-
-    fs.writeFileSync(
-      path.resolve(f.session, writerValue.path, "src/file.ts"),
-      "delivered\n"
-    );
-
-    run(["worktree", "land", "T1"]);
-    run(["check", "run"]);
-
-    const proof = path.join(f.session, "proof.json");
-
-    fs.writeFileSync(
-      proof,
-      JSON.stringify({
-        kind: "integrate",
-        by: "orchestrator",
-        data: {
-          phase: "verification",
-          cycle: 1,
-          outcome: "no-op",
-          head: f.git(["rev-parse", "HEAD"], f.integration),
-          reason: "fixture",
-          open: [],
-        },
-      })
-    );
-
-    run(["ledger", "append", proof]);
-    captureIntegrationReview(f);
-    run(DELIVER);
-
-    const complete = run(["report", "complete"]);
-
-    const completeValue = narrow(
-      defined(complete.value),
-      withFields({
-        path: text,
-        diagnostics: text,
-        statuses: listOf(withFields({ criterion: text })),
-      })
-    );
-
-    assert.ok(fs.existsSync(path.resolve(f.session, completeValue.path)));
-    assert.ok(
-      completeValue.statuses.some((status) => status.criterion === "contract")
-    );
-
-    const diagnosticsRender = f.spawned(["diagnostics", "render"], entry, env);
-
-    assert.equal(
-      diagnosticsRender.status,
-      0,
-      diagnosticsRender.stderr + diagnosticsRender.stdout
-    );
-
-    const machineReadable = narrow(
-      parseJson(
-        fs.readFileSync(path.join(f.session, "diagnostics.json"), "utf-8")
-      ),
-      withFields({ schemaVersion: numeric })
-    );
-
-    assert.equal(machineReadable.schemaVersion, 1);
-
-    const pairs = parsePairs({
-      pairs: [
-        {
-          name: "delivered",
-          sides: [
-            {
-              label: "current",
-              session: f.session,
-              host: "codex",
-              reportComplete: path
-                .relative(f.session, complete.output.path ?? "")
-                .split(path.sep)
-                .join("/"),
-            },
-          ],
-        },
-      ],
-    });
-
-    const comparison = measureRuns(pairs, {
-      baseDir: f.root,
-      home: f.root,
-      env,
-      pricing: {
-        path: "pricing.json",
-        text: fs.readFileSync(
-          path.join(skill, "references/pricing.json"),
-          "utf-8"
-        ),
-      },
-    });
-
-    assert.deepEqual(
-      comparison.pairs[0]?.sides[0]?.efficiency.verification?.criteria,
-      [{ id: "SC1", state: "verified" }]
-    );
-    assert.equal(
-      fs.readFileSync(path.join(f.root, "src/file.ts"), "utf-8"),
-      "delivered\n"
-    );
-
-    run(["worktree", "cleanup"]);
   } finally {
     f.cleanup();
   }

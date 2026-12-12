@@ -99,96 +99,45 @@ const shQuote = (value: string) =>
   `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
 describe("CLI payload matrix and shell quoting", () => {
-  test("worktree deliver takes the commit message from a file, stdin - or inline --message, and fails closed on conflicts", async () => {
-    await Promise.all(
-      (["file", "stdin", "inline"] as const).map(async (mode) => {
-        const repo = await toolkitRepo();
+  // NOTE: the file, inline and conflict forms are unit cases (input.test.ts readTextPayload, deliver refusals); one real pipe proves the process stdin bytes reach the commit.
+  test("worktree deliver takes the commit message from piped stdin -", async () => {
+    const repo = await toolkitRepo();
 
-        try {
-          await repo.approve();
-          await repo.level("low");
+    try {
+      await repo.approve();
+      await repo.level("low");
 
-          const checked = await repo.run(["check", "run"]);
+      const created = await repo.run(["worktree", "create", "T1"]);
 
-          assert.equal(checked.exit, 0, mode);
+      assert.equal(created.exit, 0);
 
-          const created = await repo.run(["worktree", "create", "T1"]);
+      fs.writeFileSync(
+        path.join(repo.session, ".state/worktrees/T1-1/src/file.ts"),
+        "update stdin\n"
+      );
 
-          assert.equal(created.exit, 0, mode);
+      const landed = await repo.run(["worktree", "land", "T1"]);
 
-          fs.writeFileSync(
-            path.join(repo.session, ".state/worktrees/T1-1/src/file.ts"),
-            `update ${mode}\n`
-          );
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
-          const landed = await repo.run(["worktree", "land", "T1"]);
+      const rechecked = await repo.run(["check", "run"]);
 
-          assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+      assert.equal(rechecked.exit, 0);
 
-          const rechecked = await repo.run(["check", "run"]);
+      await repo.seedVerified();
 
-          assert.equal(rechecked.exit, 0, mode);
+      const message = "feat: deliver via stdin 日本語 café";
 
-          await repo.seedVerified();
+      const delivered = runCli(
+        ["worktree", "deliver", "--commit", "-", "--session", repo.session],
+        { cwd: repo.root, stdin: `\uFEFF${message}\n` }
+      );
 
-          const tail = ["--session", repo.session];
-          const msgFile = path.join(repo.session, "commit-msg.txt");
-
-          fs.writeFileSync(msgFile, "feat: deliver via file\n");
-
-          const conflict = runCli(
-            [
-              "worktree",
-              "deliver",
-              "--commit",
-              msgFile,
-              "--message",
-              "dup",
-              ...tail,
-            ],
-            { cwd: repo.root }
-          );
-
-          assert.equal(conflict.exit, 1, mode);
-          assert.equal(conflict.output.reason, "invalid-input", mode);
-
-          const delivered = {
-            file: () =>
-              runCli(["worktree", "deliver", "--commit", msgFile, ...tail], {
-                cwd: repo.root,
-              }),
-            stdin: () =>
-              runCli(["worktree", "deliver", "--commit", "-", ...tail], {
-                cwd: repo.root,
-                stdin: "\uFEFFfeat: deliver via stdin\n",
-              }),
-            inline: () =>
-              runCli(
-                [
-                  "worktree",
-                  "deliver",
-                  "--message",
-                  "feat: deliver via inline message",
-                  ...tail,
-                ],
-                { cwd: repo.root }
-              ),
-          }[mode]();
-
-          assert.equal(delivered.exit, 0, JSON.stringify(delivered.output));
-          assert.equal(
-            repo.git(["log", "-1", "--format=%B"]).trim(),
-            {
-              file: "feat: deliver via file",
-              stdin: "feat: deliver via stdin",
-              inline: "feat: deliver via inline message",
-            }[mode]
-          );
-        } finally {
-          repo.cleanup();
-        }
-      })
-    );
+      assert.equal(delivered.exit, 0, JSON.stringify(delivered.output));
+      assert.equal(repo.git(["log", "-1", "--format=%B"]).trim(), message);
+    } finally {
+      repo.cleanup();
+    }
   });
 
   test(
@@ -199,45 +148,31 @@ describe("CLI payload matrix and shell quoting", () => {
       const r = await toolkitRepo();
 
       try {
-        // 1. PowerShell UTF-8 $OutputEncoding stdin byte-equality on worktree deliver --commit -
+        // 1. PowerShell UTF-8 $OutputEncoding stdin byte-equality on a stdin payload (the same readStdin path as `worktree deliver --commit -`)
         await r.approve();
         await r.level("low");
 
-        const checked = await r.run(["check", "run"]);
-
-        assert.equal(checked.exit, 0);
-
-        const created = await r.run(["worktree", "create", "T1"]);
-
-        assert.equal(created.exit, 0);
-
-        fs.writeFileSync(
-          path.join(r.session, ".state/worktrees/T1-1/src/file.ts"),
-          "ps utf8 change\n"
-        );
-
-        const landed = await r.run(["worktree", "land", "T1"]);
-
-        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-        const rechecked = await r.run(["check", "run"]);
-
-        assert.equal(rechecked.exit, 0);
-
-        await r.seedVerified();
-
         const utf8Msg = "feat(ps): 日本語 café — αβγ";
 
-        const msgB64 = Buffer.from(utf8Msg, "utf-8").toString("base64");
+        const records = JSON.stringify([
+          {
+            kind: "note",
+            by: "orchestrator",
+            key: "ps-stdin",
+            data: { text: utf8Msg },
+          },
+        ]);
+
+        const recordsB64 = Buffer.from(records, "utf-8").toString("base64");
 
         const psScript = [
           "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
           "$OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-          `$msg = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${msgB64}'))`,
-          `$msg | & '${process.execPath.replaceAll("'", "''")}' '${CLI_ENTRY.replaceAll("'", "''")}' worktree deliver --commit - --session '${r.session.replaceAll("'", "''")}'`,
+          `$json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${recordsB64}'))`,
+          `$json | & '${process.execPath.replaceAll("'", "''")}' '${CLI_ENTRY.replaceAll("'", "''")}' ledger append - --session '${r.session.replaceAll("'", "''")}'`,
         ].join("; ");
 
-        const psDeliver = spawnSync(
+        const psAppend = spawnSync(
           "powershell.exe",
           ["-NoProfile", "-Command", psScript],
           {
@@ -248,11 +183,15 @@ describe("CLI payload matrix and shell quoting", () => {
         );
 
         assert.equal(
-          psDeliver.status,
+          psAppend.status,
           0,
-          defined(psDeliver.stderr ?? psDeliver.stdout, "ps output")
+          defined(psAppend.stderr ?? psAppend.stdout, "ps output")
         );
-        assert.equal(r.git(["log", "-1", "--format=%B"]).trim(), utf8Msg);
+        assert.equal(
+          foldLedger(r.session).records.find((row) => row.key === "ps-stdin")
+            ?.data["text"],
+          utf8Msg
+        );
 
         // 2. PowerShell inline quoting for --text (delegate run) and --json (lint run) with spaces and quotes
         const initRes = await f.launch([
@@ -391,29 +330,6 @@ describe("CLI payload matrix and shell quoting", () => {
         await r.approve();
         await r.level("low");
 
-        const checked = await r.run(["check", "run"]);
-
-        assert.equal(checked.exit, 0);
-
-        const created = await r.run(["worktree", "create", "T1"]);
-
-        assert.equal(created.exit, 0);
-
-        fs.writeFileSync(
-          path.join(r.session, ".state/worktrees/T1-1/src/file.ts"),
-          "sh change\n"
-        );
-
-        const landed = await r.run(["worktree", "land", "T1"]);
-
-        assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-        const rechecked = await r.run(["check", "run"]);
-
-        assert.equal(rechecked.exit, 0);
-
-        await r.seedVerified();
-
         const planPath = path.join(r.root, "work.plan.md");
 
         const beforeHash = defined(
@@ -456,23 +372,6 @@ describe("CLI payload matrix and shell quoting", () => {
         );
 
         assert.equal(lastEdit.data["rationale"], "POSIX 'quoted' & spaced");
-
-        const msg = "feat(sh): POSIX 'quoted' message";
-
-        const shDeliverCmd = `${shQuote(process.execPath)} ${shQuote(CLI_ENTRY)} worktree deliver --message ${shQuote(msg)} --session ${shQuote(r.session)}`;
-
-        const shDeliver = spawnSync("sh", ["-c", shDeliverCmd], {
-          cwd: r.root,
-          encoding: "utf-8",
-          windowsHide: true,
-        });
-
-        assert.equal(
-          shDeliver.status,
-          0,
-          defined(shDeliver.stderr ?? shDeliver.stdout, "sh output")
-        );
-        assert.equal(r.git(["log", "-1", "--format=%B"]).trim(), msg);
       } finally {
         r.cleanup();
       }

@@ -5,8 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 
-import { isRecord, parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
-import { readDb } from "../../skills/dispatch/scripts/lib/session-db.ts";
+import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import {
   appendRecords,
   currentHashes,
@@ -24,7 +23,7 @@ import {
   text,
   withFields,
 } from "../helpers/guards.ts";
-import { DELIVER, planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
+import { planSource, toolkitRepo } from "./helpers/toolkit-repo.ts";
 
 const isPath = withFields({ path: text });
 
@@ -98,71 +97,6 @@ const valueOf = async (f: Repo, args: string[]) => {
 };
 
 describe("toolkit status sections", () => {
-  test("reports the pending conflict and missing writer worktree", async () => {
-    const f = await toolkitRepo();
-
-    try {
-      await f.level();
-
-      const made = await f.run(["worktree", "create", "T1"]);
-
-      const { path: writerRel } = narrow(made.value, isPath);
-
-      const writer = path.resolve(f.session, writerRel);
-
-      fs.rmSync(writer, { recursive: true, force: true });
-
-      const missing = await f.run(["status", "show"]);
-
-      assert.equal(
-        defined(narrow(missing.value, isStatus).writers[0], "writer").state,
-        "missing-worktree"
-      );
-
-      const recreated = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(recreated.exit, 0);
-
-      fs.writeFileSync(path.join(writer, "src/file.ts"), "writer\n");
-
-      const submitted = await submitOnly(f);
-
-      assert.equal(submitted.exit, 0);
-
-      fs.writeFileSync(
-        path.join(f.integration, "src/file.ts"),
-        "integration\n"
-      );
-
-      const committed = await f.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "conflict",
-      ]);
-
-      assert.equal(committed.exit, 0);
-
-      const picked = await f.run(["worktree", "land", "T1"]);
-
-      assert.equal(picked.output.reason, "conflict");
-
-      const status = await f.run(["status", "show"]);
-
-      assert.equal(status.exit, 0);
-
-      const conflict = defined(
-        narrow(status.value, isStatus).integration.pendingConflict,
-        "pending conflict"
-      );
-
-      assert.equal(conflict.task, "T1");
-      assert.deepEqual(conflict.paths, ["src/file.ts"]);
-    } finally {
-      f.cleanup();
-    }
-  });
-
   test("an abort and relaunch that conflicts on the same paths appends a new conflict record", async () => {
     const f = await toolkitRepo();
 
@@ -206,6 +140,7 @@ describe("toolkit status sections", () => {
         "pending conflict"
       );
 
+      assert.equal(conflict.task, "T1");
       assert.deepEqual(conflict.paths, ["src/file.ts"]);
 
       const resume = narrow(
@@ -275,157 +210,6 @@ describe("toolkit status sections", () => {
         ],
         ["src/other.ts"]
       );
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("tracks writer integration evidence dirtiness missing directory and closure without locking", async () => {
-    const f = await toolkitRepo();
-
-    try {
-      const status = async () => {
-        const result = await f.run(["status", "show"]);
-
-        assert.equal(result.exit, 0);
-        // Reading status holds no `session` lease, and none remains afterwards.
-        assert.deepEqual(
-          readDb(f.session, (db) =>
-            db.prepare("SELECT name FROM leases WHERE name = 'session'").all()
-          ),
-          []
-        );
-
-        return narrow(result.value, isStatus);
-      };
-
-      await f.level();
-
-      const created = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(created.exit, 0);
-
-      let s = await status();
-
-      assert.equal(defined(s.writers[0], "writer").state, "no-progress");
-      assert.deepEqual(s.criteria, ["SC1", "contract"]);
-
-      const writer = path.resolve(
-        f.session,
-        defined(s.writers[0], "writer").path
-      );
-
-      fs.writeFileSync(path.join(writer, "src/file.ts"), "changed\n");
-
-      const ready = await status();
-
-      assert.equal(
-        defined(ready.writers[0], "writer").state,
-        "ready-to-submit"
-      );
-
-      const submitted = await submitOnly(f);
-
-      assert.equal(submitted.exit, 0);
-
-      const candidate = await status();
-
-      assert.equal(
-        defined(candidate.writers[0], "writer").state,
-        "candidate-unintegrated"
-      );
-
-      const landed = await f.run(["worktree", "land", "T1"]);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
-
-      s = await status();
-
-      assert.equal(defined(s.writers[0], "writer").state, "integrated");
-      assert.equal(s.integration.undelivered, true);
-      assert.equal(s.integration.pendingConflict, null);
-      assert.equal(
-        s.integration.head,
-        f.git(["rev-parse", "HEAD"], f.integration)
-      );
-      assert.equal(s.integration.branch, "dispatch/test/integration");
-
-      const checked = await f.run(["check", "run"]);
-
-      assert.equal(checked.exit, 0);
-
-      const afterCheck = await status();
-
-      assert.deepEqual(afterCheck.criteria, []);
-
-      const tracked = path.join(f.integration, "src/file.ts");
-      const original = fs.readFileSync(tracked);
-
-      const extra = path.join(f.integration, "extra");
-
-      fs.writeFileSync(extra, "extra");
-      fs.writeFileSync(tracked, "dirty");
-
-      const dirty = await status();
-
-      assert.deepEqual(dirty.criteria, ["SC1", "contract"]);
-
-      fs.writeFileSync(tracked, original);
-      fs.rmSync(extra);
-
-      const clean = await status();
-
-      assert.deepEqual(clean.criteria, []);
-
-      fs.writeFileSync(tracked, "fix\n");
-
-      const repaired = await f.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "repair",
-      ]);
-
-      assert.equal(repaired.exit, 0);
-
-      const needsCheck = await status();
-
-      assert.deepEqual(needsCheck.criteria, ["SC1", "contract"]);
-
-      const rechecked = await f.run(["check", "run"]);
-
-      assert.equal(rechecked.exit, 0);
-
-      const delivered = await f.run(DELIVER);
-
-      assert.equal(delivered.exit, 0);
-
-      const afterDeliver = await status();
-
-      assert.equal(afterDeliver.integration.undelivered, false);
-
-      fs.rmSync(f.integration, { recursive: true, force: true });
-
-      s = await status();
-
-      assert.equal(s.integration.state, "missing");
-      assert.deepEqual(s.criteria, ["SC1", "contract"]);
-
-      const finalCheck = await f.run(["check", "run"]);
-
-      assert.equal(finalCheck.exit, 0);
-
-      const finalStatus = await status();
-
-      assert.deepEqual(finalStatus.criteria, []);
-
-      const closed = await f.run(["worktree", "close", "--reason", "done"]);
-
-      assert.equal(closed.exit, 0);
-
-      const afterClose = await status();
-
-      assert.equal(afterClose.integration.closed, true);
     } finally {
       f.cleanup();
     }
@@ -747,93 +531,6 @@ describe("toolkit session flow", () => {
             "evidence record"
           ).seq
       );
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("one caller commit composes medium writer and exact tree verification", async () => {
-    const f = await toolkitRepo();
-
-    try {
-      await f.level("medium");
-      await f.approve();
-
-      const created = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(created.exit, 0);
-
-      const briefed = await f.run(["brief", "render", "T1"]);
-
-      assert.equal(briefed.exit, 0);
-
-      const rerun = await f.run(["brief", "render", "T1"]);
-
-      const brief = narrow(rerun.value, isPath);
-
-      assert.ok(fs.existsSync(brief.path));
-
-      const statusOutput = await f.run(["status", "show"]);
-
-      const [writerRel] = narrow(
-        parseJson(
-          fs.readFileSync(
-            defined(statusOutput.output.path, "status path"),
-            "utf-8"
-          )
-        ),
-        (candidate): candidate is { writers: { path: string }[] } =>
-          isRecord(candidate) &&
-          Array.isArray(candidate["writers"]) &&
-          candidate["writers"].every(
-            (entry) => isRecord(entry) && text(entry["path"])
-          )
-      ).writers;
-
-      const writer = defined(writerRel, "writer").path;
-
-      fs.writeFileSync(
-        path.resolve(f.session, writer, "src/file.ts"),
-        "delivered\n"
-      );
-
-      const landed = await f.run(["worktree", "land", "T1"]);
-
-      assert.equal(landed.output.ok, true, JSON.stringify(landed.output));
-
-      const checked = await f.run(["check", "run"]);
-
-      assert.equal(checked.output.ok, true);
-
-      fs.writeFileSync(path.join(f.integration, "src/file.ts"), "fixed\n");
-
-      const fixed = await f.run(["worktree", "commit", "--reason", "fix"]);
-
-      assert.equal(fixed.exit, 0);
-
-      const rechecked = await f.run(["check", "run"]);
-
-      assert.equal(rechecked.exit, 0);
-
-      const status = await f.run(["status", "show"]);
-
-      assert.deepEqual(narrow(status.value, isStatus).criteria, []);
-
-      const callerHead = f.git(["rev-parse", "HEAD"]);
-
-      const delivered = await f.run(DELIVER);
-
-      assert.equal(delivered.exit, 0);
-      assert.equal(f.git(["rev-parse", "HEAD^"]), callerHead);
-      assert.equal(
-        f.git(["rev-parse", "HEAD^{tree}"]),
-        f.git(["rev-parse", "HEAD^{tree}"], f.integration)
-      );
-      assert.equal(
-        fs.readFileSync(path.join(f.root, "src/file.ts"), "utf-8"),
-        "fixed\n"
-      );
-      assert.equal(f.git(["diff", "--cached", "--name-only"]), "");
     } finally {
       f.cleanup();
     }

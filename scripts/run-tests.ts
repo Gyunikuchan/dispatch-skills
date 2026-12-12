@@ -24,6 +24,9 @@ const DEFAULT_CONCURRENCY = Math.max(
   Math.floor(availableParallelism() * 0.75)
 );
 
+/** E2E workers: half the cores, floored at 4; measured on 16 cores, 8 workers cut wall time 26% while spawn contention grew summed test time 42%, so more workers buy little. */
+const E2E_CONCURRENCY = Math.max(4, Math.floor(availableParallelism() / 2));
+
 /** Persistent compile cache for non-e2e runs so test workers skip recompiling unchanged modules; a caller-set NODE_COMPILE_CACHE wins. */
 const COMPILE_CACHE_DIR = path.join(
   "node_modules",
@@ -36,7 +39,10 @@ const SUITES = {
     concurrency: DEFAULT_CONCURRENCY,
     patterns: ["tests/{unit,integration,tooling}/**/*.test.ts"],
   },
-  "--e2e": { concurrency: 4, patterns: [`${E2E_TIER}**/*.test.ts`] },
+  "--e2e": {
+    concurrency: E2E_CONCURRENCY,
+    patterns: [`${E2E_TIER}**/*.test.ts`],
+  },
 } as const;
 
 export const USAGE =

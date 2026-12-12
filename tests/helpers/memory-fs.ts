@@ -251,12 +251,19 @@ export const memoryFs = (root: string) => {
   replace("existsSync", (real, file) =>
     inside(file) ? entries.has(key(file)) : real(file)
   );
-  replace("statSync", (real, file) => {
+  replace("statSync", (real, file, options) => {
     if (!inside(file)) {
-      return real(file);
+      return real(file, options);
     }
 
-    const found = entry(file) ?? fail("ENOENT", file);
+    const stored = entry(file);
+
+    // NOTE: Node's `throwIfNoEntry: false` returns undefined for a missing path instead of throwing.
+    if (stored === undefined && options?.throwIfNoEntry === false) {
+      return stored;
+    }
+
+    const found = stored ?? fail("ENOENT", file);
 
     return {
       size: found.bytes.length,

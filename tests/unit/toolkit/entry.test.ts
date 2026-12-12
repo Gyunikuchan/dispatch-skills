@@ -10,8 +10,10 @@ import {
 } from "../../../skills/dispatch/scripts/dispatch.ts";
 import {
   publishDeadCli,
+  publishQuotaFailure,
   readDeadCliBreaker,
   readEmptyOutputBreaker,
+  readQuotaState,
   recordEmptyOutputFailure,
 } from "../../../skills/dispatch/scripts/lib/quota-store.ts";
 import {
@@ -24,6 +26,7 @@ import type { DelegateRequest } from "../../../skills/dispatch/scripts/platforms
 import {
   H,
   emptyOutputBreakerOpen,
+  quotaSnapshot,
 } from "../../../skills/dispatch/scripts/policy/quota.ts";
 import { main as toolkitMain } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -349,6 +352,53 @@ test("quota-reprobe closes only the empty-output breaker of its platform and mod
       emptyOutputBreakerOpen(readEmptyOutputBreaker(store, nullModel)),
       true
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("quota-reprobe starts a new generation, so a stored quota failure stops skipping its key", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  const deps = { ...f.deps, cwd: () => f.root };
+
+  const store = {
+    sessionDir: f.session,
+    repositoryRoot: f.root,
+    bucketWidth: H,
+  };
+
+  const key = { platform: "codex", model: null, mode: "cli" } as const;
+  const at = 100 * H + 100;
+
+  const skipped = () => {
+    const state = readQuotaState(store, [key], at + 2);
+
+    return defined(
+      quotaSnapshot([key], state.generations, state.observations, at + 2)
+        .decisions[0]
+    ).skipped;
+  };
+
+  try {
+    const { generation } = defined(
+      readQuotaState(store, [key], at).generations[0]
+    );
+
+    assert.equal(
+      publishQuotaFailure(store, key, generation, at).published,
+      true
+    );
+    assert.equal(skipped(), true);
+
+    assert.equal(await entryMain(reprobeArgs(f.session), deps), 0);
+    assert.deepEqual(JSON.parse(defined(f.lines[0])), {
+      v: 1,
+      action: "quota-reprobe",
+      key,
+      appliesTo: "future-waves",
+    });
+    assert.equal(skipped(), false);
   } finally {
     f.cleanup();
   }

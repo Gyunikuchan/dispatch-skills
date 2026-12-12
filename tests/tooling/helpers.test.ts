@@ -8,6 +8,7 @@ import { test } from "node:test";
 
 import { BLOCKED_LAUNCHERS, SPAWN_RULE } from "../helpers/block-spawn.ts";
 import { TEMP_ROOT_MARKER } from "../helpers/isolated-temp.ts";
+import { memoryFs } from "../helpers/memory-fs.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -50,4 +51,18 @@ test("each test process gets its own temp dir inside the run temp root", () => {
   assert.ok(
     inward !== "" && !inward.startsWith("..") && !path.isAbsolute(inward)
   );
+});
+
+test("memory fs statSync matches Node for a missing path: throws ENOENT, or returns undefined with throwIfNoEntry false", () => {
+  const root = path.join(os.tmpdir(), "memory-fs-stat");
+  const restore = memoryFs(root);
+
+  try {
+    const missing = path.join(root, "absent.txt");
+
+    assert.equal(fs.statSync(missing, { throwIfNoEntry: false }), undefined);
+    assert.throws(() => fs.statSync(missing), { code: "ENOENT" });
+  } finally {
+    restore();
+  }
 });

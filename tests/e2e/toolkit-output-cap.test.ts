@@ -7,7 +7,6 @@ import { describe, test } from "node:test";
 
 import { stripGeneratedMarkers } from "../../skills/dispatch/scripts/toolkit/contracts.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   listOf,
@@ -20,77 +19,7 @@ import {
 import { toolkitRepo, planSource } from "./helpers/toolkit-repo.ts";
 
 describe("summary byte cap", () => {
-  test("preserves all conflict paths exceeding the summary cap in the result file", async () => {
-    const paths = Array.from(
-      { length: 60 },
-      (_, i) => `src/conflict-${String(i).padStart(3, "0")}.ts`
-    );
-
-    const source = planSource
-      .replace(
-        "#### [MODIFY] src/file.ts\n- Purpose: implements behavior.",
-        paths.map((p) => `#### [MODIFY] ${p}\n- Purpose: conflict.`).join("\n")
-      )
-      .replace("  - Changes: src/file.ts", `  - Changes: ${paths.join(", ")}`);
-
-    const f = await toolkitRepo(
-      source,
-      Object.fromEntries(paths.map((p) => [p, "base\n"]))
-    );
-
-    try {
-      await f.level();
-
-      const created = await f.run(["worktree", "create", "T1"]);
-
-      assert.equal(created.exit, 0, JSON.stringify(created));
-
-      const { path: wtPath } = narrow(
-        created.value,
-        withFields({ path: text })
-      );
-
-      for (const p of paths) {
-        fs.writeFileSync(path.resolve(f.session, wtPath, p), "writer\n");
-        fs.writeFileSync(path.join(f.integration, p), "integration\n");
-      }
-
-      // The submit step alone leaves the candidate unintegrated, so the integration side can diverge first.
-      const submitted = await f.run(
-        ["worktree", "land", "T1"],
-        undefined,
-        true,
-        undefined,
-        { handler: submit }
-      );
-
-      assert.equal(submitted.exit, 0);
-
-      const committed = await f.run([
-        "worktree",
-        "commit",
-        "--reason",
-        "conflict",
-      ]);
-
-      assert.equal(committed.exit, 0);
-
-      const result = await f.concurrent(["worktree", "land", "T1"]);
-
-      assert.equal(result.exit, 0);
-      assert.equal(result.output.reason, "conflict");
-      assert.deepEqual(
-        narrow(
-          result.value,
-          withFields({ paths: listOf(text) })
-        ).paths.toSorted(),
-        paths.toSorted()
-      );
-    } finally {
-      f.cleanup();
-    }
-  });
-
+  // NOTE: the 60-path conflict summary cap is a unit case (output-cap-conflict.test.ts); the real conflict is in toolkit-flow.test.ts.
   test("keeps concurrent append results distinct and complete", async () => {
     const f = await toolkitRepo();
 
@@ -143,9 +72,9 @@ describe("summary byte cap", () => {
     }
   });
 
-  test("preserves all large verify checks and their command output", async () => {
+  test("preserves a large verify check and its command output through a real process", async () => {
     const criteria = Array.from(
-      { length: 5 },
+      { length: 1 },
       (_, i) =>
         `- [SC${i + 1}] Works\n  - Changes: src/file.ts\n  - Check: \`node -e "process.stdout.write('x'.repeat(200000))"\`\n  - Evidence: check`
     ).join("\n");
@@ -153,7 +82,7 @@ describe("summary byte cap", () => {
     const source = planSource
       .replace(
         "| none | SC1 |",
-        `| none | ${Array.from({ length: 5 }, (_, i) => `SC${i + 1}`).join(", ")} |`
+        `| none | ${Array.from({ length: 1 }, (_, i) => `SC${i + 1}`).join(", ")} |`
       )
       .replace(
         /## Success Criteria[\s\S]*?## Verification Plan/u,
@@ -177,7 +106,7 @@ describe("summary byte cap", () => {
         })
       );
 
-      assert.equal(checks.length, 6);
+      assert.equal(checks.length, 2);
 
       for (const check of checks.filter((c) => c.criterion !== "contract")) {
         assert.ok(

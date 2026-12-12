@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-import quietReporter, { FILE_BUDGET_MS } from "../../scripts/test-reporter.ts";
+import quietReporter, {
+  E2E_FILE_BUDGET_MS,
+  E2E_WALL_BUDGET_MS,
+  FILE_BUDGET_MS,
+} from "../../scripts/test-reporter.ts";
 import type { ReporterEvent } from "../../scripts/test-reporter.ts";
 
 const root = path.resolve("/repo");
@@ -145,6 +149,31 @@ test("a non-e2e file over the per-file budget fails the run with a test failure"
     out,
     /✖ Over the 1\.00s per-file budget: tests\/unit\/core\/slow\.test\.ts; split the file/u
   );
+});
+
+test("e2e file and wall budgets warn by name without failing a passing run", async () => {
+  const { out, code } = await report([
+    pass("tests/e2e/slow.test.ts", E2E_FILE_BUDGET_MS + 1),
+    pass("tests/e2e/fast.test.ts", E2E_FILE_BUDGET_MS),
+    { type: "test:summary", data: { duration_ms: E2E_WALL_BUDGET_MS + 1 } },
+  ]);
+
+  assert.equal(code, 0);
+  assert.match(
+    out,
+    /⚠ e2e file\(s\) over the 60\.00s budget: tests\/e2e\/slow\.test\.ts; split/u
+  );
+  assert.doesNotMatch(out, /budget: .*fast\.test/u);
+  assert.match(out, /⚠ e2e wall 180\.00s is over the 180\.00s budget/u);
+});
+
+test("a run without e2e files never reports the e2e wall budget", async () => {
+  const { out } = await report([
+    pass("tests/unit/core/a.test.ts", 10),
+    { type: "test:summary", data: { duration_ms: E2E_WALL_BUDGET_MS + 1 } },
+  ]);
+
+  assert.doesNotMatch(out, /e2e/u);
 });
 
 test("nested subtests do not inflate per-file durations", async () => {

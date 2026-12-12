@@ -13,10 +13,7 @@ import { currentOs } from "../../skills/dispatch/scripts/lib/platform.ts";
 import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
 import { nativeOpencodeIntrospection } from "../../skills/dispatch/scripts/platforms/opencode-runtime.ts";
 import { opencode } from "../../skills/dispatch/scripts/platforms/opencode.ts";
-import {
-  nodeProbeSpawn,
-  probePlatforms,
-} from "../../skills/dispatch/scripts/platforms/probe.ts";
+import { nodeProbeSpawn } from "../../skills/dispatch/scripts/platforms/probe.ts";
 import { runDelegate } from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type { RunnerPorts } from "../../skills/dispatch/scripts/platforms/runner.ts";
 import type {
@@ -956,7 +953,7 @@ test("stdout lines reach the line hook through a real process", async () => {
   }
 });
 
-test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leaves no files", async () => {
+test("nodeProbeSpawn tears down a timed-out process tree and leaves no files", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-probe-"));
 
   const probeCwd = path.join(root, "probe-cwd");
@@ -968,119 +965,6 @@ test("nodeProbeSpawn tears down a timed-out process tree, caps streams, and leav
   const before = fs.readdirSync(probeCwd);
 
   try {
-    const secret = "1.2.3-AbCdEf123456";
-
-    const output = [
-      "-e",
-      `process.stdout.write(${JSON.stringify(secret)} + 'x'.repeat(200000)); process.stderr.write('y'.repeat(200000));`,
-    ];
-
-    const capped = await nodeProbeSpawn(process.execPath, output, {
-      cwd: probeCwd,
-      timeoutMs: SETTLE_CEILING_MS,
-    });
-
-    assert.deepEqual(
-      [
-        capped.exit,
-        Buffer.byteLength(capped.stdout),
-        Buffer.byteLength(capped.stderr),
-      ],
-      [0, 65_536, 65_536]
-    );
-
-    const { probes } = await probePlatforms(
-      [{ platform: "codex", sandboxRequired: false }],
-      {
-        cwd: probeCwd,
-        discovery: {
-          resolve: () => ({ status: "path", path: process.execPath }),
-          doctor: () => [],
-          probes: 0,
-        },
-        spawn: async (_binary, _args, launch) => {
-          const out = await nodeProbeSpawn(process.execPath, output, launch);
-
-          return out;
-        },
-      }
-    );
-
-    assert.equal(defined(probes[0], "probe").version, null);
-    assert.equal(JSON.stringify(probes).includes(secret), false);
-
-    await Promise.all(
-      [false, true].map(async (overflow) => {
-        const sources = {
-          config: `process.stdout.write(JSON.stringify([{ value: ${JSON.stringify(secret)} + 'x'.repeat(100000) }]));`,
-          agents: `const array = JSON.stringify([{ name: 'explore', description: 'x'.repeat(100000) }]);
-          process.stdout.write(${overflow ? "array.padEnd(1024 * 1024) + '!'" : "array"});`,
-        };
-
-        const debugBytes: [number, number][] = [];
-
-        const { probes: overflowProbes } = await probePlatforms(
-          [{ platform: "opencode", sandboxRequired: false }],
-          {
-            cwd: probeCwd,
-            osEnv: { ...currentOs(), bubblewrap: false },
-            discovery: {
-              resolve: () => ({ status: "path", path: process.execPath }),
-              doctor: () => [],
-              probes: 0,
-            },
-            spawn: async (binary, args, launch) => {
-              const probed = args.at(2);
-
-              let sourceText = "process.stdout.write('1.2.3');";
-
-              if (probed === "config" || probed === "agents") {
-                sourceText = sources[probed];
-              }
-
-              const actual = await nodeProbeSpawn(
-                binary,
-                [
-                  "-e",
-                  `${sourceText}process.stderr.write('y'.repeat(200000));`,
-                ],
-                launch
-              );
-
-              if (probed === "config" || probed === "agents") {
-                debugBytes.push([
-                  Buffer.byteLength(actual.stdout),
-                  Buffer.byteLength(actual.stderr),
-                ]);
-              }
-
-              return actual;
-            },
-          }
-        );
-
-        assert.equal(
-          defined(overflowProbes[0], "probe").readiness,
-          overflow ? "error" : "ok"
-        );
-        assert.equal(
-          defined(overflowProbes[0], "probe").failureCategory,
-          overflow ? "config-error" : null
-        );
-        assert.deepEqual(
-          debugBytes.map(([, stderr]) => stderr),
-          [64 * 1024, 64 * 1024]
-        );
-        assert.ok(debugBytes.every(([stdout]) => stdout > 64 * 1024));
-
-        if (overflow) {
-          assert.equal(defined(debugBytes[1], "bytes")[0], 1024 * 1024);
-        }
-
-        assert.equal(JSON.stringify(overflowProbes).includes(secret), false);
-      })
-    );
-
     const source = `
       const descendant = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit', windowsHide: true });
       require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(descendant.pid));

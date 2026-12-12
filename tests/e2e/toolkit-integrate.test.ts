@@ -124,10 +124,6 @@ describe("toolkit integrate step", () => {
     try {
       const hash = await candidate(r);
 
-      const missing = await integrateStep(r, "T1");
-
-      assert.equal(missing.output.reason, "missing-approval");
-
       await r.approve();
 
       const crashed = await integrateStep(r, "T1", {
@@ -145,10 +141,6 @@ describe("toolkit integrate step", () => {
           .git(["log", "-1", "--format=%B"], r.integration)
           .includes(`(cherry picked from commit ${hash})`)
       );
-
-      const repeated = await integrateStep(r, "T1");
-
-      assert.equal(repeated.output.reason, "no-candidate");
     } finally {
       r.cleanup();
     }
@@ -192,13 +184,12 @@ describe("toolkit integrate step", () => {
     }
   });
 
-  it("retries a recorded start before the pick and blocks another task", async () => {
-    const r = await toolkitRepo(twoTasks);
+  it("retries a recorded start before the pick", async () => {
+    const r = await toolkitRepo();
 
     try {
       await r.level();
       await candidate(r);
-      await candidate(r, "T2", "second\n");
 
       const base = r.deps.run;
 
@@ -217,10 +208,6 @@ describe("toolkit integrate step", () => {
       const failed = await integrateStep(r, "T1");
 
       assert.equal(failed.exit, 2);
-
-      const blocked = await integrateStep(r, "T2");
-
-      assert.equal(blocked.output.reason, "integration-pending");
 
       const integrated = await integrateStep(r, "T1");
 
@@ -533,14 +520,6 @@ describe("toolkit integrate step", () => {
 
       assert.equal(other.output.reason, "no-changes");
       assert.equal(rows(r, "fix").length, 1);
-
-      const commitInvalid = await r.run(["worktree", "commit"]);
-
-      assert.equal(commitInvalid.output.reason, "invalid-input");
-
-      const abortInvalid = await r.run(["worktree", "abort", "T1"]);
-
-      assert.equal(abortInvalid.output.reason, "invalid-input");
     } finally {
       r.cleanup();
     }

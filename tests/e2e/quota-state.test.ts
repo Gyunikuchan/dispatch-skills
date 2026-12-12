@@ -6,7 +6,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
@@ -28,14 +27,7 @@ import type {
   EmptyOutputKey,
   QuotaKey,
 } from "../../skills/dispatch/scripts/toolkit/types.ts";
-import {
-  defined,
-  flag,
-  narrow,
-  numeric,
-  text,
-  withFields,
-} from "../helpers/guards.ts";
+import { defined, flag, narrow, text, withFields } from "../helpers/guards.ts";
 
 const execute = async (
   file: string,
@@ -85,22 +77,6 @@ const execute = async (
   return { stdout, stderr };
 };
 
-const execFailureOf = (cause: unknown) => {
-  const fields = new Map<string, unknown>(Object.entries(cause ?? {}));
-
-  const code: unknown = fields.get("code");
-
-  const stdout: unknown = fields.get("stdout");
-
-  const stderr: unknown = fields.get("stderr");
-
-  if (numeric(code) && text(stdout) && text(stderr)) {
-    return { code, stdout, stderr };
-  }
-
-  return assert.fail("expected exec failure with code/stdout/stderr");
-};
-
 const key: QuotaKey = { platform: "codex", model: null, mode: "cli" };
 
 /** Interfaces lack implicit index signatures; pass a JSON-shaped copy across the subprocess boundary. */
@@ -126,10 +102,6 @@ const policyUrl = new URL(
   "../../skills/dispatch/scripts/policy/quota.ts",
   import.meta.url
 ).href;
-
-const entry = fileURLToPath(
-  new URL("../../skills/dispatch/scripts/dispatch.ts", import.meta.url)
-);
 
 const setup = () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "quota-state-"));
@@ -177,40 +149,6 @@ const setup = () => {
     return parseJson(result.stdout);
   };
 
-  const cli = async (platform: string, mode: string) => {
-    try {
-      const result = await execute(
-        process.execPath,
-        [
-          entry,
-          "session",
-          "quota-reprobe",
-          "--session-dir",
-          sessionDir,
-          "--platform",
-          platform,
-          "--mode",
-          mode,
-        ],
-        {
-          cwd: repo,
-          windowsHide: true,
-          env: { ...process.env, NODE_OPTIONS: "", NODE_TEST_CONTEXT: "" },
-        }
-      );
-
-      return { exit: 0, stdout: result.stdout, stderr: result.stderr };
-    } catch (error) {
-      const failure = execFailureOf(error);
-
-      return {
-        exit: failure.code,
-        stdout: failure.stdout,
-        stderr: failure.stderr,
-      };
-    }
-  };
-
   /** Quota rows of the session's database under `prefix`. */
   const quotaRows = (prefix = ".state/quota/") =>
     readDb(sessionDir, (db) => listDocs(db, "quota", prefix));
@@ -243,7 +181,6 @@ const setup = () => {
     options,
     capture,
     subprocess,
-    cli,
     quotaRows,
     assertNoQuotaFolder,
     cleanup,
@@ -294,92 +231,6 @@ describe("quota state survives sessions and reprobe races", () => {
 
       assert.equal(records.includes(f.repo), false);
       assert.equal(records.includes("prompt"), false);
-      f.assertNoQuotaFolder();
-    } finally {
-      f.cleanup();
-    }
-  });
-
-  test("same bucket publication coalesces and unrelated keys and buckets survive", async () => {
-    const f = setup();
-
-    try {
-      const { generation } = defined(f.capture().generations[0], "generation");
-
-      assert.equal(
-        publishQuotaFailure(f.options, key, generation, now).published,
-        true
-      );
-
-      const publish =
-        "console.log(JSON.stringify(store.publishQuotaFailure(x.options,x.key,x.generation,x.at)));";
-
-      const coalesced = await Promise.all(
-        [now + 10, now + 20].map(
-          async (at) =>
-            await f.subprocess(publish, {
-              options: f.options,
-              key: jsonKey(key),
-              generation,
-              at,
-            })
-        )
-      );
-
-      assert.equal(
-        coalesced.every(
-          (result) => !narrow(result, withFields({ published: flag })).published
-        ),
-        true
-      );
-
-      const decision = defined(
-        f.capture([key], now + 30).snapshot.decisions[0],
-        "decision"
-      );
-
-      assert.ok("expiresAt" in decision);
-      assert.equal(decision.expiresAt, now + H);
-
-      const other = { ...key, model: "../literal/default" };
-
-      const marker = defined(f.capture([other]).generations[0], "marker");
-
-      await Promise.all([
-        f.subprocess(publish, {
-          options: f.options,
-          key: jsonKey(other),
-          generation: marker.generation,
-          at: now,
-        }),
-        f.subprocess(publish, {
-          options: f.options,
-          key: jsonKey(key),
-          generation,
-          at: now + H,
-        }),
-      ]);
-      assert.deepEqual(
-        f.capture([key, other]).snapshot.decisions.map((row) => row.skipped),
-        [true, true]
-      );
-      assert.equal(
-        f
-          .quotaRows(quotaPrefix)
-          .filter((row) => !row.key.endsWith("/generation.json")).length,
-        2
-      );
-      assert.equal(
-        defined(f.capture([key], now + H).snapshot.decisions[0], "decision")
-          .skipped,
-        true
-      );
-      assert.equal(
-        f
-          .quotaRows()
-          .every((row) => /^\.state\/quota\/[a-f0-9]{64}\//u.test(row.key)),
-        true
-      );
       f.assertNoQuotaFolder();
     } finally {
       f.cleanup();
@@ -440,20 +291,6 @@ describe("quota state survives sessions and reprobe races", () => {
         defined(f.capture([key], now + 2).snapshot.decisions[0], "decision")
           .skipped,
         true
-      );
-
-      const result = await f.cli("codex", "cli");
-
-      assert.equal(result.exit, 0, result.stderr);
-      assert.equal(
-        narrow(parseJson(result.stdout), withFields({ appliesTo: text }))
-          .appliesTo,
-        "future-waves"
-      );
-      assert.equal(
-        defined(f.capture([key], now + 2).snapshot.decisions[0], "decision")
-          .skipped,
-        false
       );
     } finally {
       f.cleanup();

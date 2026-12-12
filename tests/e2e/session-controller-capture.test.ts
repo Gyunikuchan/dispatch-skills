@@ -56,12 +56,11 @@ const doctorReply = withFields({
   }),
 });
 
-const git = (cwd: string, args: string[], input?: string) =>
+const git = (cwd: string, args: string[]) =>
   execFileSync("git", args, {
     cwd,
     encoding: "utf-8",
     windowsHide: true,
-    ...(input !== undefined && { input }),
   }).trim();
 
 const gitBytes = (cwd: string, args: string[]) =>
@@ -73,8 +72,8 @@ const write = (root: string, relative: string, body: string) => {
   fs.writeFileSync(file, body);
 };
 
-/** Commits a minimal skill whose manifest matches its files, unless `stale` leaves the manifest behind. */
-const commitSkill = (repo: string, marker: string, stale = false) => {
+/** Commits a minimal skill whose manifest matches its files. */
+const commitSkill = (repo: string, marker: string) => {
   const skill = path.join(repo, SKILL);
   write(repo, `${SKILL}/SKILL.md`, `# Skill ${marker}\n`);
   write(repo, `${SKILL}/scripts/package.json`, '{"type":"module"}\n');
@@ -86,13 +85,11 @@ const commitSkill = (repo: string, marker: string, stale = false) => {
   write(repo, `${SKILL}/references/guide.md`, `# Guide ${marker}\n`);
   write(repo, `${SKILL}/config.jsonc`, CONFIG);
 
-  if (!stale) {
-    write(
-      repo,
-      `${SKILL}/skill-hashes.json`,
-      `${JSON.stringify(generateSkillHashes(skill))}\n`
-    );
-  }
+  write(
+    repo,
+    `${SKILL}/skill-hashes.json`,
+    `${JSON.stringify(generateSkillHashes(skill))}\n`
+  );
 
   git(repo, ["add", "-A"]);
   git(repo, ["commit", "-qm", marker]);
@@ -260,39 +257,7 @@ describe("session controller-capture", () => {
     }
   });
 
-  it("captures an older ref beside a later one", async () => {
-    const f = fixture("first");
-
-    try {
-      const second = commitSkill(f.repo, "second");
-      const older = await f.capture(["--ref", f.head]);
-      const newer = await f.capture();
-      assert.equal(older.exit, 0, JSON.stringify(older.value));
-      assert.equal(newer.exit, 0, JSON.stringify(newer.value));
-      assert.equal(older.out.commit, f.head);
-      assert.equal(newer.out.commit, second);
-
-      assert.match(
-        fs.readFileSync(
-          path.join(f.controller, f.head, "scripts/dispatch.ts"),
-          "utf-8"
-        ),
-        /"first"/u
-      );
-
-      assert.match(
-        fs.readFileSync(
-          path.join(f.controller, second, "scripts/dispatch.ts"),
-          "utf-8"
-        ),
-        /"second"/u
-      );
-    } finally {
-      cleanup(f.repo);
-    }
-  });
-
-  it("copies an ignored active config for doctor and keeps the committed bytes of a dirty tracked config", async () => {
+  it("copies an ignored active config and keeps the committed bytes of a dirty tracked config", async () => {
     const f = fixture();
 
     try {
@@ -312,80 +277,18 @@ describe("session controller-capture", () => {
         fs.readFileSync(path.join(destination, "config.jsonc"), "utf-8"),
         CONFIG
       );
-
-      assert.equal(
-        narrow(value, doctorReply).doctor.config.path,
-        path.join(destination, "config.local.jsonc")
-      );
-
-      assert.equal(
-        Object.keys(generateSkillHashes(destination)).includes(
-          "config.local.jsonc"
-        ),
-        false
-      );
     } finally {
       cleanup(f.repo);
     }
   });
 
-  describe("refusals leave no destination and no inventory", () => {
-    it("rejects a ref that resolves to no commit", async () => {
-      const f = fixture();
+  it("refuses a ref that resolves to no commit and leaves no destination", async () => {
+    const f = fixture();
 
-      try {
-        await refuse(f, ["--ref", "no-such-ref"], /no-such-ref/u);
-        await refuse(f, ["--ref", "-x"], /-x/u);
-      } finally {
-        cleanup(f.repo);
-      }
-    });
-
-    it("rejects a tree entry that is not a regular file", async () => {
-      const f = fixture();
-
-      try {
-        const blob = git(f.repo, ["hash-object", "-w", "--stdin"], "SKILL.md");
-
-        git(f.repo, [
-          "update-index",
-          "--add",
-          "--cacheinfo",
-          `120000,${blob},${SKILL}/scripts/link`,
-        ]);
-
-        git(f.repo, ["commit", "-qm", "link"]);
-        await refuse(f, [], /link/u);
-      } finally {
-        cleanup(f.repo);
-      }
-    });
-
-    it("rejects a copy whose doctor fails or whose manifest no longer matches its files", async () => {
-      const f = fixture();
-
-      try {
-        // The committed config holds no entry for this host.
-        await refuse(f, ["--host", "claude"], /Doctor refused.*claude/u);
-
-        write(f.repo, `${SKILL}/references/guide.md`, "# Changed\n");
-        git(f.repo, ["add", "-A"]);
-        git(f.repo, ["commit", "-qm", "stale manifest"]);
-        await refuse(f, [], /integrity/u);
-      } finally {
-        cleanup(f.repo);
-      }
-    });
-
-    it("rejects an invalid ignored config", async () => {
-      const f = fixture();
-
-      try {
-        write(f.repo, `${SKILL}/config.local.jsonc`, "{ not json");
-        await refuse(f, [], /config/u);
-      } finally {
-        cleanup(f.repo);
-      }
-    });
+    try {
+      await refuse(f, ["--ref", "no-such-ref"], /no-such-ref/u);
+    } finally {
+      cleanup(f.repo);
+    }
   });
 });

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- **Maintainers:** `npm run test:e2e` runs in about half the time (316 s to 157 s on a 16-core Windows host): logic tests moved to the unit tier on stateful fakes whose contract tests prove them against real Git and processes, long e2e files are split, and the reporter warns past a 180 s wall or 60 s per-file budget ([ADR 0026](docs/decisions/0026-e2e-budget-and-verified-fakes.md)).
+
 ## [0.9.0] - 2026-12-12
 
 - **Breaking:** Each session keeps its tool-internal state (ledger, manifest, quota, build cache, diagnostics, leases) in one SQLite database, `session.db`; handoff files stay files. Sessions created before this release refuse `legacy-session`; start a new session. Open `session.db` with any SQLite client to inspect it ([ADR 0025](docs/decisions/0025-session-database.md), [Inspect a session database](skills/dispatch/references/readme/troubleshooting.md#inspect-a-session-database)).

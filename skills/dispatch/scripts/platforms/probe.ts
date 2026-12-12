@@ -87,7 +87,7 @@ export interface ProbeDeps {
   now?: () => number;
 }
 
-const cappedStream = (capBytes = STREAM_BYTES) => {
+export const cappedStream = (capBytes = STREAM_BYTES) => {
   const buffer = Buffer.alloc(capBytes);
   let size = 0;
   let truncated = false;

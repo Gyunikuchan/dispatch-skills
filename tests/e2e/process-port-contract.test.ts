@@ -1,0 +1,67 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before } from "node:test";
+
+import { nodeProcess } from "../../skills/dispatch/scripts/platforms/node-process.ts";
+import { defineProcessContract } from "../helpers/process-port-contract.ts";
+import type {
+  ProcessProgram,
+  ProcessSubject,
+} from "../helpers/process-port-contract.ts";
+
+let root = "";
+
+before(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "process-contract-"));
+});
+
+after(() => {
+  // NOTE: Windows releases a killed child's directory handle after it reports exit.
+  fs.rmSync(root, {
+    recursive: true,
+    force: true,
+    maxRetries: 20,
+    retryDelay: 100,
+  });
+});
+
+/** The Node program for `program`; it ends by itself, so no write races a `process.exit`. */
+const programScript = (program: ProcessProgram) => `
+const steps = ${JSON.stringify(program.out ?? [])};
+const next = (at) => {
+  if (at >= steps.length) {
+    ${program.err === undefined ? "" : `process.stderr.write(${JSON.stringify(program.err)});`}
+    ${program.hang === true ? "setInterval(() => {}, 1000);" : `process.exitCode = ${String(program.exit ?? 0)};`}
+    return;
+  }
+  setTimeout(() => {
+    process.stdout.write(steps[at].text);
+    next(at + 1);
+  }, steps[at].delayMs ?? 0);
+};
+next(0);
+`;
+
+const subject: ProcessSubject = {
+  open: (program) => ({
+    port: nodeProcess,
+    launch: {
+      argv:
+        program.missing === true
+          ? ["dispatch-contract-missing-binary"]
+          : [process.execPath, "-e", programScript(program)],
+      stdin: null,
+      env: Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined
+        )
+      ),
+      // NOTE: a killed child holds its directory on Windows, so the child runs outside the root that `after` removes.
+      cwd: os.tmpdir(),
+    },
+    readLog: (logPath) => fs.readFileSync(logPath, "utf-8"),
+  }),
+};
+
+defineProcessContract(subject, () => root);

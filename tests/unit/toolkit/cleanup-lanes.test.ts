@@ -935,3 +935,34 @@ test("the single cleanup object needs exactly its three well-formed fields", () 
     assert.equal(cleanupObject(bad), undefined);
   }
 });
+
+const resolveSingle = (removed: string[]) =>
+  resolveCleanup(
+    newSession(),
+    { kind: "none" },
+    { removed, deleted: 2, merged: 1 },
+    HEAD,
+    PLAN_IDS
+  );
+
+test("a single cleanup object resolves to the same counts whatever order it lists the removed criteria", () => {
+  const sorted = { removed: ["SC1", "SC2"], deleted: 2, merged: 1 };
+
+  assert.deepEqual(resolveSingle(["SC1", "SC2"]), sorted);
+  assert.deepEqual(resolveSingle(["SC2", "SC1"]), sorted);
+  assert.equal(
+    cleanupReason(resolveSingle(["SC2", "SC1"])),
+    cleanupReason(resolveSingle(["SC1", "SC2"]))
+  );
+});
+
+test("the synthesized cleanup reason names the counts and the removed criteria, or none", () => {
+  assert.equal(
+    cleanupReason({ removed: ["SC1", "SC2"], deleted: 4, merged: 1 }),
+    "test cleanup: deleted 4, merged 1, removed SC1, SC2"
+  );
+  assert.equal(
+    cleanupReason({ removed: [], deleted: 0, merged: 0 }),
+    "test cleanup: deleted 0, merged 0, removed none"
+  );
+});

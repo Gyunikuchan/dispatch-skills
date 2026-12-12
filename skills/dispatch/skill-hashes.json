@@ -100,7 +100,7 @@
   "scripts/platforms/opencode-runtime.ts": "544e555b5cae687633f8b65632c27a90e1215fc16eaf4bb5d0df7f570049e97d",
   "scripts/platforms/opencode.ts": "698fb9233f9837f8c6feaa432106dca003a5a2078eea04880dc63621acad4cef",
   "scripts/platforms/os-path.ts": "0896ff3f40f442db26bc97e811fb6c4f2569153ced588c199bdbd920f9e5f16c",
-  "scripts/platforms/probe.ts": "9d77b2cfb3fec378470d3ff9d494dbcf44fc727c6322fe1f25294a926ac0aa6d",
+  "scripts/platforms/probe.ts": "d4c6365272ff40e3970e52b1a4bed87477ae8d3e086e8e43d7ee0044e892b456",
   "scripts/platforms/process-policy.ts": "d6b21a932991236f6539a9e160d5a7f821c069d65abd6a90414497f3c94e8cda",
   "scripts/platforms/response.ts": "8162aa9af317b7264e578f2f41b37ef0ddd4fbd43aa98eaa52e9f43505671ca9",
   "scripts/platforms/runner.ts": "c74a364292ad2ca29349e2efa20179a922510f22cb7ed66ed1f0d4a8809b795b",

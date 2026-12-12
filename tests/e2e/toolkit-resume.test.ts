@@ -9,7 +9,6 @@ import {
   appendRecords,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { submit } from "../../skills/dispatch/scripts/toolkit/writers.ts";
 import {
   defined,
   narrow,
@@ -44,32 +43,23 @@ const resume = async (r: Repo) => {
   return narrow(status.value, resumeGuard);
 };
 
-const dependentPlan = [
+const resumePlan = [
   "# Work",
   "",
   "## Task Map",
   "| ID | Title | Outcome | Prerequisites | Criteria |",
   "| --- | --- | --- | --- | --- |",
   "| T1 | File | Works | none | SC1 |",
-  "| T2 | Other | Works | T1 | SC2 |",
   "",
   "## Proposed Changes",
   "### T1 — File",
   "#### [MODIFY] src/file.ts",
   "- Purpose: implements file.",
   "",
-  "### T2 — Other",
-  "#### [MODIFY] src/other.ts",
-  "- Purpose: implements other.",
-  "",
   "## Success Criteria",
   "- [SC1] File works",
   "  - Changes: src/file.ts",
   "  - Check: `node -e \"const fs=require('node:fs');process.exit(fs.readFileSync('src/file.ts','utf8').includes('fail-sc1')?1:0)\"`",
-  "  - Evidence: check",
-  "- [SC2] Other works",
-  "  - Changes: src/other.ts",
-  "  - Check: `node -e \"const fs=require('node:fs');process.exit(fs.readFileSync('src/other.ts','utf8').includes('fail-sc2')?1:0)\"`",
   "  - Evidence: check",
   "",
   "## Verification Plan",
@@ -82,15 +72,14 @@ const createdPath = (value: JsonValue | null) =>
   narrow(defined(value), withFields({ path: text })).path;
 
 describe("status show --resume across implementation phases", () => {
-  it("routes every open-integration writer, check, verification, and cleanup phase with its action", async () => {
-    const r = await toolkitRepo(dependentPlan, {
-      "src/other.ts": "initial other\n",
-    });
+  // NOTE: the writer, conflict, abandon and T2 task-phase routes are unit cases (resume-task-phases.test.ts); this run keeps the routes that read real Git trees.
+  it("routes the real-tree check, verification, and cleanup phases of an open integration with their actions", async () => {
+    const r = await toolkitRepo(resumePlan);
 
     try {
       await r.level();
 
-      // Baseline check opens integration while both tasks remain unlaunched.
+      // Baseline check opens integration while the task remains unlaunched.
       const baseline = await r.run(["check", "run"]);
       assert.equal(baseline.exit, 0);
       assert.deepEqual(await resume(r), {
@@ -100,9 +89,9 @@ describe("status show --resume across implementation phases", () => {
         cleanup: "unbound",
       });
 
-      const created1 = await r.run(["worktree", "create", "T1"]);
-      assert.equal(created1.exit, 0);
-      const wt1 = path.join(r.session, createdPath(created1.value));
+      const created = await r.run(["worktree", "create", "T1"]);
+      assert.equal(created.exit, 0);
+      const wt = path.join(r.session, createdPath(created.value));
 
       assert.deepEqual(await resume(r), {
         next: "inspect",
@@ -111,165 +100,31 @@ describe("status show --resume across implementation phases", () => {
         cleanup: "unbound",
       });
 
-      // Missing worktree before submit routes to worktree create.
-      fs.rmSync(wt1, { recursive: true, force: true });
-      assert.deepEqual(await resume(r), {
+      // The only task integrates with a failing check, so the tree-wide run is due until a repair passes it.
+      fs.writeFileSync(path.join(wt, "src/file.ts"), "fail-sc1\n");
+      const landed = await r.run(["worktree", "land", "T1"]);
+      assert.equal(landed.output.reason, "checks-failed");
+
+      const checksPending = {
         next: "continue",
-        reason: "worktree-missing",
-        action: "worktree create T1",
+        reason: "checks-pending",
+        action: "check run",
         cleanup: "unbound",
-      });
+      };
 
-      const restored1 = await r.run(["worktree", "create", "T1"]);
-      assert.equal(restored1.exit, 0);
+      assert.deepEqual(await resume(r), checksPending);
 
-      fs.writeFileSync(path.join(wt1, "src/file.ts"), "writer-1\n");
-      assert.deepEqual(await resume(r), {
-        next: "inspect",
-        reason: "writer-open",
-        action: "writer T1",
-        cleanup: "unbound",
-      });
-
-      // The submit step alone leaves the candidate ready for the land rerun.
-      const submitted = await r.run(
-        ["worktree", "land", "T1"],
-        undefined,
-        true,
-        undefined,
-        { handler: submit }
-      );
-
-      assert.equal(submitted.exit, 0, JSON.stringify(submitted.output));
-      assert.deepEqual(await resume(r), {
-        next: "continue",
-        reason: "candidate-ready",
-        action: "worktree land T1",
-        cleanup: "unbound",
-      });
-
-      // Conflict in integration routes to worktree continue.
-      fs.writeFileSync(
-        path.join(r.integration, "src/file.ts"),
-        "integration\n"
-      );
-      assert.equal(
-        await exitOf(r, ["worktree", "commit", "--reason", "conflict"]),
-        0
-      );
-      const conflicted = await r.run(["worktree", "land", "T1"]);
-      assert.equal(conflicted.output.reason, "conflict");
-      assert.deepEqual(await resume(r), {
-        next: "inspect",
-        reason: "integration-conflict",
-        action: "worktree continue T1",
-        cleanup: "unbound",
-      });
-
-      // Aborting conflicted integration routes to worktree create.
-      assert.equal(
-        await exitOf(r, [
-          "worktree",
-          "abort",
-          "T1",
-          "--reason",
-          "abort conflict",
-        ]),
-        0
-      );
-      assert.deepEqual(await resume(r), {
-        next: "inspect",
-        reason: "integration-abandoned",
-        action: "worktree create T1",
-        cleanup: "unbound",
-      });
-
-      // Relaunch, abandon, then relaunch again: open launch must report writer-open, not task-ready.
-      const created2 = await r.run(["worktree", "create", "T1"]);
-      assert.equal(created2.exit, 0);
-      assert.equal(
-        await exitOf(r, [
-          "worktree",
-          "abandon",
-          "T1",
-          "--reason",
-          "retry launch",
-        ]),
-        0
-      );
-      assert.deepEqual(await resume(r), {
-        next: "continue",
-        reason: "task-ready",
-        action: "worktree create T1",
-        cleanup: "unbound",
-      });
-
-      const created3 = await r.run(["worktree", "create", "T1"]);
-      assert.equal(created3.exit, 0);
-      const wt3 = path.join(r.session, createdPath(created3.value));
-      assert.deepEqual(await resume(r), {
-        next: "inspect",
-        reason: "writer-open",
-        action: "writer T1",
-        cleanup: "unbound",
-      });
-
-      // Land T1 with a failing task check, then verify task-check-pending after the land check step and after check run.
-      fs.writeFileSync(path.join(wt3, "src/file.ts"), "fail-sc1\n");
-      const landedT1 = await r.run(["worktree", "land", "T1"]);
-      assert.equal(landedT1.output.reason, "checks-failed");
-      assert.deepEqual(await resume(r), {
-        next: "inspect",
-        reason: "task-check-pending",
-        action: "check run --task T1",
-        cleanup: "unbound",
-      });
-
-      const failedTaskCheck = await r.run(["check", "run", "--task", "T1"]);
-      assert.equal(failedTaskCheck.output.ok, false);
-      assert.deepEqual(await resume(r), {
-        next: "inspect",
-        reason: "task-check-pending",
-        action: "check run --task T1",
-        cleanup: "unbound",
-      });
+      const failedCheck = await r.run(["check", "run"]);
+      assert.equal(failedCheck.output.ok, false);
+      assert.deepEqual(await resume(r), checksPending);
 
       fs.writeFileSync(path.join(r.integration, "src/file.ts"), "ok-sc1\n");
       assert.equal(
         await exitOf(r, ["worktree", "commit", "--reason", "repair sc1"]),
         0
       );
-      assert.equal(await exitOf(r, ["check", "run", "--task", "T1"]), 0);
+      assert.deepEqual(await resume(r), checksPending);
 
-      // Dependent task T2 becomes task-ready once prerequisite T1 is integrated and checked.
-      assert.deepEqual(await resume(r), {
-        next: "continue",
-        reason: "task-ready",
-        action: "worktree create T2",
-        cleanup: "unbound",
-      });
-
-      const createdT2 = await r.run(["worktree", "create", "T2"]);
-      assert.equal(createdT2.exit, 0);
-      const wtT2 = path.join(r.session, createdPath(createdT2.value));
-      fs.writeFileSync(path.join(wtT2, "src/other.ts"), "fail-sc2\n");
-      const landedT2 = await r.run(["worktree", "land", "T2"]);
-      assert.equal(landedT2.output.reason, "checks-failed");
-
-      const failedAll = await r.run(["check", "run"]);
-      assert.equal(failedAll.output.ok, false);
-      assert.deepEqual(await resume(r), {
-        next: "continue",
-        reason: "checks-pending",
-        action: "check run",
-        cleanup: "unbound",
-      });
-
-      fs.writeFileSync(path.join(r.integration, "src/other.ts"), "ok-sc2\n");
-      assert.equal(
-        await exitOf(r, ["worktree", "commit", "--reason", "repair sc2"]),
-        0
-      );
       assert.equal(await exitOf(r, ["check", "run"]), 0);
       assert.deepEqual(await resume(r), {
         next: "continue",
@@ -309,7 +164,7 @@ describe("status show --resume across implementation phases", () => {
                 claim: "other works",
                 grade: "tested",
                 evidence: ["verification/check.txt"],
-                source: ["src/other.ts"],
+                source: ["src/file.ts"],
               },
             ],
           }),

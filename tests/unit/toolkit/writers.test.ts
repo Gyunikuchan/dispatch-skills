@@ -510,3 +510,51 @@ describe("worktree create --relaunch", () => {
     }
   });
 });
+
+describe("writer commands without an open launch", () => {
+  it("refuses relaunch and abandon before any Git call or record", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.artifact("work.spec.md", "# Spec\n## Requirements\n### REQ-1 — Work\n");
+      f.artifact("work.plan.md", PLAN);
+      await appendRecords(
+        f.session,
+        {
+          kind: "bind",
+          by: "orchestrator",
+          key: "bind",
+          data: { spec: "work.spec.md", plan: "work.plan.md" },
+        },
+        f.deps
+      );
+
+      const before = foldLedger(f.session).records.length;
+
+      for (const args of [
+        ["create", "T1", "--relaunch"],
+        ["abandon", "T1", "--reason", "stop"],
+      ]) {
+        f.lines.length = 0;
+
+        // The fixture's Git throws, so only a refusal that precedes every Git call exits with this reason.
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
+        const exit = await main(
+          ["worktree", ...args, "--session", f.session],
+          f.deps
+        );
+
+        assert.equal(exit, 4, args.join(" "));
+        assert.equal(f.output().reason, "no-open-launch", args.join(" "));
+      }
+
+      assert.equal(foldLedger(f.session).records.length, before);
+      assert.equal(
+        fs.existsSync(path.join(f.session, ".state", "worktrees")),
+        false
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+});

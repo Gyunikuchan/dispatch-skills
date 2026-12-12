@@ -1,0 +1,579 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import {
+  abandonedRef,
+  candidateRef,
+} from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import { defined } from "../../helpers/guards.ts";
+import {
+  BRANCH,
+  INTEGRATION,
+  landed,
+  row,
+  same,
+  world,
+} from "./helpers/delivery-world.ts";
+
+describe("worktree cleanup on the Git model", () => {
+  it("removes a landed writer, releases its candidate ref and keeps the open integration", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.deepEqual(cleaned.value.removed, [writer.relative]);
+      assert.equal(row(cleaned.value, INTEGRATION).reason, "non-terminal");
+      assert.ok(!fs.existsSync(writer.dir));
+      assert.ok(!(await w.isRegistered(writer.dir)));
+      assert.equal(await w.ref(candidateRef("test", "T1", 1)), undefined);
+      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  for (const mode of ["writer", "delivered"]) {
+    it(`removes merged worktrees without preservation checks (${mode})`, async () => {
+      const { w, writer } = await landed();
+
+      try {
+        if (mode === "delivered") {
+          await w.deliver();
+        }
+
+        const dir = mode === "writer" ? writer.dir : w.integration;
+
+        fs.writeFileSync(path.join(dir, "src/file.ts"), "later\n");
+        fs.writeFileSync(path.join(dir, "ignored"), "later\n");
+
+        const cleaned = await w.cleanup();
+
+        assert.equal(cleaned.exit, 0, `${mode}: ${JSON.stringify(cleaned)}`);
+        assert.ok(!fs.existsSync(dir), mode);
+        assert.ok(!(await w.isRegistered(dir)), mode);
+        assert.ok(!JSON.stringify(cleaned.value).includes("unpreserved"), mode);
+
+        if (mode === "delivered") {
+          assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+        }
+      } finally {
+        w.f.cleanup();
+      }
+    });
+  }
+
+  it("restores a missing registered control link before cleanup checks", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      fs.rmSync(path.join(writer.dir, ".git"));
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(cleaned.value.removed.includes(writer.relative));
+      assert.ok(!fs.existsSync(writer.dir));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("finishes deregistration after an interrupted directory removal", async () => {
+    const w = await world();
+
+    try {
+      const writer = await w.launch();
+
+      fs.writeFileSync(path.join(writer.dir, "src/file.ts"), "preserved\n");
+      await w.abandon(writer);
+      await w.close();
+      fs.rmSync(writer.dir, { recursive: true, force: true });
+      assert.ok(await w.isRegistered(writer.dir));
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(cleaned.value.removed.includes(writer.relative));
+      assert.ok(!(await w.isRegistered(writer.dir)));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("deregisters a missing integration whose only candidate was abandoned and keeps that candidate", async () => {
+    const w = await world();
+
+    try {
+      const writer = await w.launch();
+      const candidate = await w.finish(writer);
+
+      await w.setRef(abandonedRef("test", "T1", 1), candidate);
+      await w.add("integrate", {
+        phase: "abandoned",
+        task: "T1",
+        candidate,
+        reason: "drop the task",
+      });
+      w.model.commit(w.integration, "internal empty");
+
+      const source = await w.git(w.integration, "rev-parse", "HEAD");
+
+      await w.add("integrate", {
+        phase: "delivered",
+        dest: { path: w.root, branch: "main" },
+        from: w.base,
+        source,
+        noop: true,
+      });
+      fs.rmSync(w.integration, { recursive: true, force: true });
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(!(await w.isRegistered(w.integration)));
+      assert.ok(
+        !cleaned.value.kept.some((one) => one.path === INTEGRATION),
+        JSON.stringify(cleaned)
+      );
+      assert.equal(await w.ref(candidateRef("test", "T1", 1)), candidate);
+      assert.equal(await w.ref(abandonedRef("test", "T1", 1)), candidate);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("reports incomplete cleanup when Git prune fails after a worktree is removed", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      w.model.fail(
+        (args) => args[0] === "worktree" && args[1] === "prune",
+        { exit: 1, stderr: "fatal: simulated prune failure" },
+        1
+      );
+
+      const partial = await w.cleanup();
+
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+      assert.equal(partial.reason, "cleanup-incomplete");
+      assert.ok(partial.value.removed.includes(writer.relative));
+
+      const blocked = row(partial.value, writer.relative);
+
+      assert.equal(blocked.reason, "prune-failed");
+      assert.equal(blocked.code, "GIT_EXIT_1");
+      assert.ok(await w.has(candidateRef("test", "T1", 1)));
+      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+
+      const retry = await w.cleanup();
+
+      assert.equal(retry.exit, 0, JSON.stringify(retry));
+      assert.equal(await w.ref(candidateRef("test", "T1", 1)), undefined);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("keeps registered control metadata when Git refuses an owned removal", async () => {
+    const w = await world();
+
+    try {
+      const first = await w.launch();
+      const second = await w.launch();
+
+      await w.integrate(first, await w.finish(first));
+      await w.integrate(second, await w.finish(second));
+      await w.deliver();
+
+      w.model.fail(
+        (args) =>
+          args[0] === "worktree" &&
+          args[1] === "remove" &&
+          same(defined(args[3], "argument"), first.dir),
+        { exit: 1, stderr: "fatal: simulated permission refusal" },
+        1
+      );
+
+      const partial = await w.cleanup();
+
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+      assert.equal(partial.reason, "cleanup-incomplete");
+
+      const blocked = row(partial.value, first.relative);
+
+      assert.equal(blocked.reason, "removal-failed");
+      assert.ok(fs.existsSync(path.join(first.dir, ".git")));
+      assert.ok(await w.isRegistered(first.dir));
+      assert.ok(await w.has(candidateRef("test", "T1", 1)));
+      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+
+      const retry = await w.cleanup();
+
+      assert.equal(retry.exit, 0, JSON.stringify(retry));
+      assert.ok(!fs.existsSync(first.dir));
+      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  for (const failure of ["head", "tree-diff"]) {
+    it(`reports a path-specific Git read fault and removes independent writers (${failure})`, async () => {
+      const w = await world();
+
+      try {
+        const blocked = await w.launch();
+
+        fs.writeFileSync(
+          path.join(blocked.dir, "src/file.ts"),
+          "preserved 1\n"
+        );
+
+        const saved = await w.abandon(blocked);
+        const other = await w.launch();
+
+        fs.writeFileSync(path.join(other.dir, "src/file.ts"), "preserved 2\n");
+        await w.abandon(other);
+        await w.close();
+
+        if (failure === "tree-diff") {
+          fs.writeFileSync(path.join(blocked.dir, "ignored"), "ignored\n");
+        }
+
+        const snapshotTree = await w.git(
+          w.root,
+          "rev-parse",
+          `${saved}^{tree}`
+        );
+
+        w.model.fail(
+          (args, cwd) =>
+            same(cwd, blocked.dir) &&
+            (failure === "head"
+              ? args[0] === "rev-parse" && args[1] === "HEAD"
+              : args[0] === "diff" &&
+                args[1] === "--name-only" &&
+                args.includes(snapshotTree)),
+          { exit: 1, stderr: `fatal: simulated ${failure} read failure` },
+          1
+        );
+
+        const partial = await w.cleanup();
+
+        assert.equal(partial.exit, 2, JSON.stringify(partial));
+        assert.equal(partial.reason, "cleanup-incomplete");
+
+        const blockedRow = row(partial.value, blocked.relative);
+
+        assert.equal(
+          blockedRow.reason,
+          failure === "head"
+            ? "head-check-failed"
+            : "preservation-check-failed",
+          failure
+        );
+        assert.equal(blockedRow.code, "GIT_EXIT_1");
+        assert.match(defined(blockedRow.message, "message"), /simulated/u);
+        assert.ok(fs.existsSync(blocked.dir));
+        assert.ok(await w.isRegistered(blocked.dir));
+        assert.equal(await w.ref(abandonedRef("test", "T1", 1)), saved);
+        assert.ok(partial.value.removed.includes(other.relative), failure);
+        assert.ok(!fs.existsSync(other.dir));
+        assert.ok(!(await w.isRegistered(other.dir)));
+
+        fs.rmSync(path.join(blocked.dir, "ignored"), { force: true });
+
+        const retry = await w.cleanup();
+
+        assert.equal(retry.exit, 0, JSON.stringify(retry));
+        assert.ok(!fs.existsSync(blocked.dir));
+        assert.ok(!(await w.isRegistered(blocked.dir)));
+        assert.equal(await w.ref(abandonedRef("test", "T1", 1)), saved);
+      } finally {
+        w.f.cleanup();
+      }
+    });
+  }
+
+  it("continues cleanup when the missing integration branch probe throws", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      await w.deliver();
+      fs.rmSync(w.integration, { recursive: true, force: true });
+
+      const { run } = w.f.deps;
+      let probes = 0;
+
+      w.f.deps.run = async (argv, options) => {
+        if (
+          same(options.cwd, w.root) &&
+          argv[1] === "rev-parse" &&
+          argv[2] === "--verify" &&
+          argv[4] === `refs/heads/${BRANCH}`
+        ) {
+          probes += 1;
+          throw new Error("simulated integration branch verification failure");
+        }
+
+        return await run(argv, options);
+      };
+
+      const partial = await w.cleanup();
+
+      assert.equal(probes, 1);
+      assert.equal(partial.exit, 2, JSON.stringify(partial));
+      assert.equal(partial.reason, "cleanup-incomplete");
+
+      const blocked = row(partial.value, INTEGRATION);
+
+      assert.equal(blocked.reason, "registration-check-failed");
+      assert.equal(blocked.code, "CLEANUP_FAILED");
+      assert.match(
+        defined(blocked.message, "message"),
+        /simulated integration branch verification failure/u
+      );
+      assert.ok(partial.value.removed.includes(writer.relative));
+      assert.ok(!fs.existsSync(writer.dir));
+      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  for (const mode of ["active-writer", "moved-integration"]) {
+    it(`keeps deregistered remnants of unmerged work (${mode})`, async () => {
+      const w = await world();
+
+      try {
+        const writer = await w.launch();
+        const dir = mode === "moved-integration" ? w.integration : writer.dir;
+
+        if (mode === "moved-integration") {
+          await w.integrate(writer, await w.finish(writer));
+
+          const source = await w.deliver();
+
+          // A fix after the delivery moves the integration past the delivered source.
+          fs.writeFileSync(path.join(w.integration, "src/file.ts"), "after\n");
+          await w.add("integrate", {
+            phase: "fix",
+            commit: w.model.commit(w.integration, "after"),
+            reason: "after",
+          });
+          assert.notEqual(
+            source,
+            await w.git(w.integration, "rev-parse", "HEAD")
+          );
+        }
+
+        await w.git(w.root, "worktree", "remove", "--force", dir);
+        fs.mkdirSync(dir);
+        fs.writeFileSync(path.join(dir, "work"), "kept");
+
+        const cleaned = await w.cleanup();
+
+        assert.equal(cleaned.exit, 0, `${mode}: ${JSON.stringify(cleaned)}`);
+        assert.equal(fs.readFileSync(path.join(dir, "work"), "utf-8"), "kept");
+        assert.equal(row(cleaned.value, w.relative(dir)).reason, "unpreserved");
+      } finally {
+        w.f.cleanup();
+      }
+    });
+  }
+
+  it("finishes after an interruption that follows the integration branch deletion", async () => {
+    const { w, writer } = await landed();
+
+    try {
+      await w.deliver();
+
+      const outside = path.join(w.root, "outside");
+
+      w.model.worktree(outside, w.base);
+
+      const head = await w.git(w.root, "rev-parse", "HEAD");
+      const { run } = w.f.deps;
+      let interrupted = 0;
+
+      w.f.deps.run = async (argv, options) => {
+        const out = await run(argv, options);
+
+        if (argv[1] === "branch" && argv[2] === "-D" && out.exit === 0) {
+          interrupted += 1;
+          throw new Error("interrupted after branch deletion");
+        }
+
+        return out;
+      };
+
+      const failed = await w.cleanup();
+
+      assert.equal(interrupted, 1, JSON.stringify(failed));
+      assert.equal(failed.exit, 2);
+      assert.equal(await w.ref(`refs/heads/${BRANCH}`), undefined);
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(!fs.existsSync(writer.dir));
+      assert.ok(!fs.existsSync(w.integration));
+      assert.ok(await w.isRegistered(outside));
+      assert.equal(await w.git(w.root, "rev-parse", "HEAD"), head);
+    } finally {
+      w.f.cleanup();
+    }
+  });
+
+  it("keeps open writers and the integration until close, then removes settled launches and keeps the undelivered branch", async () => {
+    const w = await world();
+
+    try {
+      const first = await w.launch();
+
+      fs.writeFileSync(path.join(first.dir, "src/file.ts"), "abandoned\n");
+
+      const open = await w.cleanup();
+
+      assert.equal(open.exit, 0, JSON.stringify(open));
+      assert.ok(fs.existsSync(first.dir));
+      assert.ok(fs.existsSync(w.integration));
+
+      await w.abandon(first, "discard");
+
+      const second = await w.launch();
+      const candidate = await w.finish(second, "rejected\n");
+
+      await w.add("integrate", {
+        phase: "abandoned",
+        task: "T1",
+        candidate,
+        reason: "reject",
+      });
+      await w.close();
+
+      const cleaned = await w.cleanup();
+
+      assert.equal(cleaned.exit, 0, JSON.stringify(cleaned));
+      assert.ok(!fs.existsSync(first.dir));
+      assert.ok(!fs.existsSync(second.dir));
+      assert.ok(!fs.existsSync(w.integration));
+      assert.ok(await w.has(`refs/heads/${BRANCH}`));
+    } finally {
+      w.f.cleanup();
+    }
+  });
+  it("reports and recovers a stranded cleanup preflight path", async (t) => {
+    const w = await world();
+
+    try {
+      w.f.deps.hostOs = "win32";
+
+      const writer = await w.launch();
+
+      fs.writeFileSync(path.join(writer.dir, "src/file.ts"), "preserved\n");
+
+      const saved = await w.abandon(writer);
+
+      await w.close();
+
+      const recovery = path.join(
+        path.dirname(writer.dir),
+        `.${path.basename(writer.dir)}.cleanup-recovery`
+      );
+
+      // Git follows the `.git` link file of the moved checkout back to its registration.
+      const { run } = w.f.deps;
+
+      w.f.deps.run = async (argv, options) =>
+        await run(
+          argv,
+          same(options.cwd, recovery)
+            ? { ...options, cwd: writer.dir }
+            : options
+        );
+
+      const copy = (from: string, to: string) => {
+        fs.mkdirSync(to, { recursive: true });
+
+        for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+          const source = path.join(from, entry.name);
+          const target = path.join(to, entry.name);
+
+          if (entry.isDirectory()) {
+            copy(source, target);
+          } else {
+            fs.writeFileSync(target, fs.readFileSync(source));
+          }
+        }
+      };
+
+      let restoreFailures = 0;
+      const original = fs.renameSync;
+
+      // The memory FS cannot rename a directory, so the mock moves it entry by entry.
+      const rename = t.mock.method(
+        fs,
+        "renameSync",
+        (from: fs.PathLike, to: fs.PathLike) => {
+          if (!fs.statSync(from).isDirectory()) {
+            original(from, to);
+
+            return;
+          }
+
+          const target = path.resolve(to.toString());
+          const source = path.basename(from.toString());
+
+          if (
+            same(target, writer.dir) &&
+            source.startsWith(`.${path.basename(writer.dir)}.cleanup-`) &&
+            restoreFailures < 2
+          ) {
+            restoreFailures += 1;
+            throw Object.assign(new Error("simulated restore refusal"), {
+              code: "EPERM",
+            });
+          }
+
+          copy(from.toString(), target);
+          fs.rmSync(from.toString(), { recursive: true, force: true });
+        }
+      );
+
+      try {
+        const partial = await w.cleanup();
+
+        assert.equal(restoreFailures, 2);
+        assert.equal(partial.exit, 2, JSON.stringify(partial));
+        assert.equal(partial.reason, "cleanup-incomplete");
+
+        const blocked = row(partial.value, writer.relative);
+
+        assert.equal(blocked.reason, "removal-failed");
+        assert.equal(blocked.code, "WORKTREE_RESTORE_FAILED");
+        assert.equal(blocked.recoveryPath, w.relative(recovery));
+        assert.ok(fs.existsSync(recovery));
+        assert.ok(!fs.existsSync(writer.dir));
+        assert.ok(await w.isRegistered(writer.dir));
+        assert.equal(await w.ref(abandonedRef("test", "T1", 1)), saved);
+
+        const retry = await w.cleanup();
+
+        assert.equal(retry.exit, 0, JSON.stringify(retry));
+        assert.ok(!fs.existsSync(writer.dir));
+        assert.ok(!fs.existsSync(recovery));
+        assert.ok(!(await w.isRegistered(writer.dir)));
+        assert.equal(await w.ref(abandonedRef("test", "T1", 1)), saved);
+      } finally {
+        rename.mock.restore();
+      }
+    } finally {
+      w.f.cleanup();
+    }
+  });
+});

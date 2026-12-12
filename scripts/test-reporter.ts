@@ -1,12 +1,19 @@
 // Quiet reporter for `node --test`.
 // Silences passing output, expands every failure, and lists the slowest files.
 // A per-file budget overrun outside tests/e2e/ warns but never fails a passing run (spec §15.2): it fails only alongside a test failure.
+// The e2e tier has its own file and wall budgets, which only warn: agents wait on that suite, and a wait past the prompt-cache lifetime costs a cache miss.
 
 import path from "node:path";
 
 import { isE2eFile } from "./test-tiers.ts";
 
 export const FILE_BUDGET_MS = 1000;
+
+/** An e2e file over this budget sets the suite's critical path; split it by describe block. */
+export const E2E_FILE_BUDGET_MS = 60_000;
+
+/** The e2e suite wall budget: an agent waiting longer risks a prompt-cache miss. */
+export const E2E_WALL_BUDGET_MS = 180_000;
 const SLOW_FILE_LIMIT = 5;
 
 // Every `node --test` payload field read here; each stays unvalidated until narrowed at its use.
@@ -140,7 +147,11 @@ const slowFiles = (fileDurations: ReadonlyMap<string, number>) => {
     ms > FILE_BUDGET_MS && !isE2eFile(file) ? [file] : []
   );
 
-  return { slowest, overBudget };
+  const e2eOverBudget = [...fileDurations].flatMap(([file, ms]) =>
+    ms > E2E_FILE_BUDGET_MS && isE2eFile(file) ? [file] : []
+  );
+
+  return { slowest, overBudget, e2eOverBudget };
 };
 
 // SECTION: Reporter flow
@@ -268,7 +279,7 @@ const reportPerformance = function* reportPerformance(
   root: string,
   failedRun: boolean
 ) {
-  const { slowest, overBudget } = slowFiles(state.fileDurations);
+  const { slowest, overBudget, e2eOverBudget } = slowFiles(state.fileDurations);
 
   if (slowest.length) {
     yield `  Slowest files: ${slowest.map(([file, ms]) => `${rel(file, root)} ${formatDuration(ms)}`).join(", ")}\n`;
@@ -282,6 +293,18 @@ const reportPerformance = function* reportPerformance(
       `✖ Over the ${formatDuration(FILE_BUDGET_MS)} per-file budget: ${overBudget.map((file) => rel(file, root)).join(", ")}; ` +
       "split the file, remove waits and processes, or move a true end-to-end test under tests/e2e/\n"
     );
+  }
+
+  // NOTE: e2e budgets only warn; the file list names the critical path to split.
+  if (e2eOverBudget.length) {
+    yield `⚠ e2e file(s) over the ${formatDuration(E2E_FILE_BUDGET_MS)} budget: ${e2eOverBudget.map((file) => rel(file, root)).join(", ")}; split by describe block or move logic tests to the unit tier\n`;
+  }
+
+  if (
+    [...state.fileDurations.keys()].some(isE2eFile) &&
+    state.durationMs > E2E_WALL_BUDGET_MS
+  ) {
+    yield `⚠ e2e wall ${formatDuration(state.durationMs)} is over the ${formatDuration(E2E_WALL_BUDGET_MS)} budget; move logic tests to the unit tier\n`;
   }
 };
 

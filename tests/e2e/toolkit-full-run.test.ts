@@ -263,6 +263,19 @@ test("one caller commit through public entry preserves standalone review", async
     assert.equal(f.git("rev-parse", "HEAD").trim(), delivered.commit);
     assert.equal(f.git("rev-parse", "HEAD^").trim(), callerHead);
     assert.equal(delivered.from, callerHead);
+    // The delivered tree is exactly the verified integration tree, and delivery stages nothing.
+    assert.equal(
+      f.git("rev-parse", "HEAD^{tree}").trim(),
+      f
+        .git(
+          "-C",
+          path.join(session, ".state/worktrees/integration"),
+          "rev-parse",
+          "HEAD^{tree}"
+        )
+        .trim()
+    );
+    assert.equal(f.git("diff", "--cached", "--name-only").trim(), "");
     assert.equal(
       fs.readFileSync(path.join(f.repo, "src/a.ts"), "utf-8"),
       "export const value = 2;\n"

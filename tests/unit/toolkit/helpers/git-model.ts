@@ -4,20 +4,61 @@ import path from "node:path";
 
 import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 
+// SECTION: object ids
+// Blob and tree ids are Git's own (SHA-1 over the typed object), so equal content gives the id real Git gives.
 const sha1 = (data: string | Buffer) =>
   crypto.createHash("sha1").update(data).digest("hex");
 
-const output = (stdout: string, exit = 0) => ({
+const objectId = (type: string, body: Buffer | string) => {
+  const bytes = Buffer.from(body);
+
+  return sha1(Buffer.concat([Buffer.from(`${type} ${bytes.length}\0`), bytes]));
+};
+
+const ZERO = "0".repeat(40);
+const FULL_ID = /^[0-9a-f]{40}$/u;
+const SHORT_ID = /^[0-9a-f]{4,39}$/u;
+const SHORT = 7;
+const COMMITTER = "committer Model <model@example.test> 0 +0000";
+
+// SECTION: results
+interface Result {
+  exit: number;
+  stdout: string;
+  stderr: string;
+}
+
+const ok = (stdout = "", stderr = ""): Result => ({
+  exit: 0,
+  stdout,
+  stderr,
+});
+
+// Git prints `fatal:` and exits 128 unless a command says otherwise.
+const fatal = (message: string, exit = 128, stdout = ""): Result => ({
   exit,
   stdout,
-  stderr: exit ? "fatal: unknown revision" : "",
+  stderr: `fatal: ${message}\n`,
 });
+
+const silent = (exit: number, stdout = ""): Result => ({
+  exit,
+  stdout,
+  stderr: "",
+});
+
+const unmodelled = (args: readonly string[]): never => {
+  throw new Error(`Unmodelled Git argv: ${JSON.stringify(args)}`);
+};
 
 // NOTE: memoryFs lowercases Windows keys, and the manifest root is read back through it.
 const keyOf = (cwd: string) =>
   process.platform === "win32"
     ? path.resolve(cwd).toLowerCase()
     : path.resolve(cwd);
+
+// Git prints paths with forward slashes on every OS.
+const posix = (file: string) => path.resolve(file).replaceAll("\\", "/");
 
 // Paths whose blob differs between two snapshots, sorted.
 const changed = (
@@ -28,34 +69,283 @@ const changed = (
     .filter((name) => before.get(name) !== after.get(name))
     .toSorted();
 
-// The revision operands of a command: its non-option arguments before `--`.
-const operands = (args: readonly string[]) => {
-  const end = args.indexOf("--");
+// Git's tree order compares a directory as `name/`; on full paths that is a plain string order.
+const byPath = <T extends { sort: string }>(left: T, right: T) =>
+  left.sort < right.sort ? -1 : 1;
 
-  return (end === -1 ? args : args.slice(0, end)).filter(
-    (arg) => !arg.startsWith("-")
-  );
+// `:<old mode> <new mode> <old id> <new id> <status>`, then the path; `-z` splits the two with NUL.
+const rawLines = (
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+  zero: boolean
+) =>
+  changed(before, after)
+    .map((name) => {
+      const [old, now] = [before.get(name), after.get(name)];
+      const kind = old === undefined ? "A" : "M";
+
+      const head = [
+        old === undefined ? "000000" : "100644",
+        now === undefined ? "000000" : "100644",
+        old ?? ZERO,
+        now ?? ZERO,
+        now === undefined ? "D" : kind,
+      ];
+
+      return zero
+        ? `:${head.join(" ")}\0${name}\0`
+        : `:${head.join(" ")}\t${name}\n`;
+    })
+    .join("");
+
+interface RevListOptions {
+  reverse: boolean;
+  firstParent: boolean;
+  withParents: boolean;
+  limit: number;
+  operands: string[];
+}
+
+// `rev-list` options the model holds; undefined for any other.
+const revListOptions = (
+  args: readonly string[]
+): RevListOptions | undefined => {
+  const options: RevListOptions = {
+    reverse: false,
+    firstParent: false,
+    withParents: false,
+    limit: Number.POSITIVE_INFINITY,
+    operands: [],
+  };
+
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? "";
+
+    if (arg === "--reverse") {
+      options.reverse = true;
+    } else if (arg === "--first-parent") {
+      options.firstParent = true;
+    } else if (arg === "--parents") {
+      options.withParents = true;
+    } else if (arg === "-n" && /^\d+$/u.test(args[at + 1] ?? "")) {
+      options.limit = Number(args[at + 1]);
+      at += 1;
+    } else if (arg.startsWith("-") || arg === "") {
+      return undefined;
+    } else {
+      options.operands.push(arg);
+    }
+  }
+
+  const [spec = ""] = options.operands;
+  const bounds = spec.split("..");
+
+  // One commit or one `A..B` range; `A...B` and open ends are out of scope.
+  return options.operands.length === 1 &&
+    !spec.includes("...") &&
+    bounds.length <= 2 &&
+    !bounds.includes("")
+    ? options
+    : undefined;
+};
+
+// SECTION: state
+interface Commit {
+  tree: string;
+  parents: readonly string[];
+  message: string;
+}
+
+type Head =
+  | { ref: string; commit?: undefined }
+  | { ref?: undefined; commit: string };
+
+interface Checkout {
+  dir: string;
+  linked: boolean;
+  // The name of the administrative entry under `.git/worktrees`; it orders `worktree list`.
+  admin: string;
+  head: Head;
+}
+
+/** A canned answer for matching argv; see `fail`. */
+interface Fault {
+  match: (args: readonly string[], cwd: string) => boolean;
+  result: Result;
+  times: number;
+}
+
+interface Found {
+  id: string;
+  kind: "blob" | "commit" | "tree" | undefined;
+}
+
+const REV_STEP = /\^\{(?<peel>[a-z]*)\}|\^(?<parent>\d*)|~(?<ancestor>\d*)/uy;
+
+const REV_SPEC = /^(?<base>[^^~]+)(?<steps>.*)$/u;
+
+const PEELED = /^(?<inner>.*)\^\{(?<type>commit|tree)\}$/u;
+
+const shortBranch = (ref: string) => ref.replace(/^refs\/heads\//u, "");
+
+// The temporary index file a command runs against, if `GIT_INDEX_FILE` names one.
+const indexFile = (cwd: string, env: NodeJS.ProcessEnv | undefined) => {
+  const file = env?.["GIT_INDEX_FILE"];
+
+  return file === undefined || file === ""
+    ? undefined
+    : path.resolve(cwd, file);
 };
 
 /**
  * A Git repository modelled on the memory FS: each registered checkout has a
- * HEAD, its working tree is the files under it, and commits are content-hashed
- * snapshots in one object store that every checkout shares. Status, diff and
- * rev-parse output is computed from that state, so a test edits the checkout
- * with `fs` as it would a real one. An unmodelled command throws.
+ * HEAD (a branch or a commit), its working tree is the files under it, and
+ * objects and refs live in one store that every checkout shares. Status, diff
+ * and rev-parse output is computed from that state, so a test edits the
+ * checkout with `fs` as it would a real one. The index is modelled as equal to
+ * HEAD, or as a named tree for a temporary index file (`GIT_INDEX_FILE`).
+ * Unmodelled commands, options and revision syntax throw.
+ * `tests/helpers/git-contract.ts` pins the behaviour against real Git.
  */
+// oxlint-disable-next-line eslint/max-lines-per-function -- one closure holds the object store every command reads.
 export const gitModel = (ignored: readonly string[] = []) => {
   const blobs = new Map<string, Buffer>();
+  // A tree maps each file path under it to its blob id.
   const trees = new Map<string, ReadonlyMap<string, string>>();
-  // Each commit maps to its tree id.
-  const commits = new Map<string, string>();
-  const heads = new Map<string, string>();
+  const commits = new Map<string, Commit>();
+  const refs = new Map<string, string>();
+  const checkouts = new Map<string, Checkout>();
+  // Temporary index files: the tree each holds.
+  const indexes = new Map<string, string>();
+  // Temporary indexes whose entries have no stat data yet (after `read-tree`); `diff-files` lists every entry of one until it is refreshed.
+  const unrefreshed = new Set<string>();
+  // Repository configuration, shared by every checkout; keys are lower case.
+  const config = new Map<string, string>();
+  const faults: Fault[] = [];
 
   const isIgnored = (name: string) =>
     ignored.some((prefix) => name === prefix || name.startsWith(`${prefix}/`));
 
-  // The working tree of `cwd`: every file except `.git`, ignored paths and nested checkouts.
-  const workingFiles = (cwd: string) => {
+  // SECTION: objects
+  const writeTree = (entries: ReadonlyMap<string, string>): string => {
+    const level = new Map<
+      string,
+      { blob: string | undefined; below: Map<string, string> }
+    >();
+
+    for (const [name, blob] of entries) {
+      const slash = name.indexOf("/");
+      const head = slash === -1 ? name : name.slice(0, slash);
+      const slot = level.get(head) ?? { blob: undefined, below: new Map() };
+
+      if (slash === -1) {
+        slot.blob = blob;
+      } else {
+        slot.below.set(name.slice(slash + 1), blob);
+      }
+
+      level.set(head, slot);
+    }
+
+    const body = [...level]
+      .map(([name, slot]) => ({
+        sort: slot.blob === undefined ? `${name}/` : name,
+        mode: slot.blob === undefined ? "40000" : "100644",
+        name,
+        id: slot.blob ?? writeTree(slot.below),
+      }))
+      .toSorted(byPath)
+      .flatMap((entry) => [
+        Buffer.from(`${entry.mode} ${entry.name}\0`),
+        Buffer.from(entry.id, "hex"),
+      ]);
+
+    const id = objectId("tree", Buffer.concat(body));
+    trees.set(id, new Map(entries));
+
+    return id;
+  };
+
+  const EMPTY_TREE = writeTree(new Map());
+
+  const writeCommit = (
+    tree: string,
+    parents: readonly string[],
+    message: string
+  ) => {
+    const text = [
+      `tree ${tree}`,
+      ...parents.map((parent) => `parent ${parent}`),
+      "author Model <model@example.test> 0 +0000",
+      COMMITTER,
+      "",
+      message,
+      "",
+    ].join("\n");
+
+    const id = objectId("commit", text);
+    commits.set(id, { tree, parents, message });
+
+    return id;
+  };
+
+  const kindOf = (id: string): Found["kind"] => {
+    if (commits.has(id)) {
+      return "commit";
+    }
+
+    if (trees.has(id)) {
+      return "tree";
+    }
+
+    return blobs.has(id) ? "blob" : undefined;
+  };
+
+  const found = (id: string): Found => ({ id, kind: kindOf(id) });
+
+  const objectIds = () => [...commits.keys(), ...trees.keys(), ...blobs.keys()];
+
+  // SECTION: checkouts
+  const checkoutOf = (cwd: string) => checkouts.get(keyOf(cwd));
+
+  const headCommit = (checkout: Checkout) =>
+    checkout.head.commit ?? refs.get(checkout.head.ref);
+
+  const treeOf = (commit: string | undefined) =>
+    trees.get(commits.get(commit ?? "")?.tree ?? EMPTY_TREE) ??
+    new Map<string, string>();
+
+  const headTree = (checkout: Checkout) =>
+    commits.get(headCommit(checkout) ?? "")?.tree ?? EMPTY_TREE;
+
+  const advance = (checkout: Checkout, id: string) => {
+    if (checkout.head.commit === undefined) {
+      refs.set(checkout.head.ref, id);
+    } else {
+      checkout.head = { commit: id };
+    }
+  };
+
+  const register = (dir: string, head: Head, linked: boolean) => {
+    const taken = new Set(
+      [...checkouts.values()].flatMap((one) => (one.linked ? [one.admin] : []))
+    );
+
+    const base = path.basename(dir);
+    let admin = linked ? base : "";
+
+    for (let n = 1; taken.has(admin); n += 1) {
+      admin = `${base}${n}`;
+    }
+
+    const checkout = { dir: posix(dir), linked, admin, head };
+    checkouts.set(keyOf(dir), checkout);
+
+    return checkout;
+  };
+
+  // The working tree of `cwd`: every file except `.git`, nested checkouts and (unless `withIgnored`) ignored paths.
+  const workingFiles = (cwd: string, withIgnored = false) => {
     const files = new Map<string, Buffer>();
 
     const visit = (dir: string, prefix: string) => {
@@ -65,8 +355,8 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
         if (
           entry.name === ".git" ||
-          isIgnored(name) ||
-          heads.has(keyOf(full))
+          (!withIgnored && isIgnored(name)) ||
+          checkouts.has(keyOf(full))
         ) {
           continue;
         }
@@ -87,50 +377,194 @@ export const gitModel = (ignored: readonly string[] = []) => {
   const blobsOf = (files: ReadonlyMap<string, Buffer>) =>
     new Map(
       [...files].map(([name, bytes]) => {
-        const id = sha1(bytes);
+        const id = objectId("blob", bytes);
         blobs.set(id, bytes);
 
         return [name, id] as const;
       })
     );
 
-  const writeTree = (files: ReadonlyMap<string, Buffer>) => {
-    const entries = blobsOf(files);
+  const snapshot = (cwd: string) => writeTree(blobsOf(workingFiles(cwd)));
 
-    const id = sha1(
-      [...entries]
-        .toSorted(([left], [right]) => (left < right ? -1 : 1))
-        .map(([name, blob]) => `${blob} ${name}`)
-        .join("\n")
+  const checkOut = (dir: string, commit: string | undefined) => {
+    fs.mkdirSync(dir, { recursive: true });
+
+    for (const [name, blob] of treeOf(commit)) {
+      const file = path.join(dir, ...name.split("/"));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, blobs.get(blob) ?? Buffer.alloc(0));
+    }
+  };
+
+  // SECTION: revisions
+  const lookup = (checkout: Checkout, name: string) => {
+    if (/:|@\{|\.\./u.test(name)) {
+      return unmodelled([name]);
+    }
+
+    if (name === "HEAD") {
+      const id = headCommit(checkout);
+
+      return id === undefined ? undefined : found(id);
+    }
+
+    if (FULL_ID.test(name)) {
+      return found(name);
+    }
+
+    for (const ref of [
+      name,
+      `refs/${name}`,
+      `refs/tags/${name}`,
+      `refs/heads/${name}`,
+      `refs/remotes/${name}`,
+    ]) {
+      const id = refs.get(ref);
+
+      if (id !== undefined) {
+        return found(id);
+      }
+    }
+
+    const matches = SHORT_ID.test(name)
+      ? objectIds().filter((id) => id.startsWith(name))
+      : [];
+
+    return matches.length === 1 && matches[0] !== undefined
+      ? found(matches[0])
+      : undefined;
+  };
+
+  // Applies `^{tree}`, `^{commit}`, `^<n>` and `~<n>` in order.
+  const walk = (start: Found, steps: string) => {
+    let at: Found | undefined = start;
+    let index = 0;
+
+    while (at !== undefined && index < steps.length) {
+      REV_STEP.lastIndex = index;
+      const step = REV_STEP.exec(steps);
+
+      if (step?.groups === undefined) {
+        at = undefined;
+      } else {
+        index = REV_STEP.lastIndex;
+        at = takeStep(at, step.groups);
+      }
+    }
+
+    return at;
+  };
+
+  const takeStep = (
+    at: Found,
+    { peel, parent, ancestor }: Record<string, string | undefined>
+  ) => {
+    const commit = commits.get(at.id);
+
+    if (peel !== undefined) {
+      return peelTo(at, commit, peel);
+    }
+
+    if (parent !== undefined) {
+      const nth = parent === "" ? 1 : Number(parent);
+      const id = nth === 0 ? at.id : commit?.parents[nth - 1];
+
+      return id === undefined ? undefined : found(id);
+    }
+
+    let id: string | undefined = at.id;
+
+    for (let n = ancestor === "" ? 1 : Number(ancestor); n > 0; n -= 1) {
+      id = commits.get(id ?? "")?.parents[0];
+    }
+
+    return id === undefined ? undefined : found(id);
+  };
+
+  const peelTo = (
+    at: Found,
+    commit: Commit | undefined,
+    peel: string
+  ): Found | undefined => {
+    if (peel === "tree") {
+      if (at.kind === "tree") {
+        return at;
+      }
+
+      return commit === undefined ? undefined : found(commit.tree);
+    }
+
+    if (peel === "commit") {
+      return at.kind === "commit" ? at : undefined;
+    }
+
+    return peel === "" ? at : unmodelled([`^{${peel}}`]);
+  };
+
+  const resolve = (checkout: Checkout, spec: string) => {
+    const { base, steps = "" } = REV_SPEC.exec(spec)?.groups ?? {};
+    const start = base === undefined ? undefined : lookup(checkout, base);
+
+    return start === undefined ? undefined : walk(start, steps);
+  };
+
+  const commitOf = (checkout: Checkout, spec: string) => {
+    const at = resolve(checkout, spec);
+
+    return at?.kind === "commit" ? at.id : undefined;
+  };
+
+  const ancestors = (id: string) => {
+    const seen = new Set<string>();
+    const queue = [id];
+
+    for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(...(commits.get(next)?.parents ?? []));
+      }
+    }
+
+    return seen;
+  };
+
+  // The checkout that has `ref` checked out, if any.
+  const usedBy = (ref: string) =>
+    [...checkouts.values()].find((one) => one.head.ref === ref);
+
+  // A ref may not sit above or below another ref's path.
+  const blocker = (ref: string) =>
+    [...refs.keys()].find(
+      (other) => ref.startsWith(`${other}/`) || other.startsWith(`${ref}/`)
     );
 
-    trees.set(id, entries);
-
-    return id;
-  };
-
-  const headOf = (cwd: string) => heads.get(keyOf(cwd));
-
-  const treeOf = (commit: string) =>
-    trees.get(commits.get(commit) ?? "") ?? new Map<string, string>();
-
-  // A ref names HEAD of the checkout or a stored commit; `^{commit}` and `^{tree}` peel it.
-  const resolve = (cwd: string, ref: string) => {
-    const [name = "", peel] = ref.split("^");
-    const commit = name === "HEAD" ? headOf(cwd) : name;
-    const tree = commits.get(commit ?? "");
-    const peeled = peel === "{tree}" ? tree : commit;
-
-    return tree === undefined ? tree : peeled;
-  };
-
-  // Working-tree state against HEAD; the index is modelled as equal to HEAD.
-  const status = (cwd: string) => {
-    const head = treeOf(headOf(cwd) ?? "");
+  // SECTION: status
+  // Working-tree state against HEAD; tracked changes come first, then untracked paths, as Git lists them.
+  // Without `all`, a directory that holds no tracked file shows as one `dir/` entry.
+  const status = (cwd: string, checkout: Checkout, all = true) => {
+    const head = treeOf(headCommit(checkout));
     const working = blobsOf(workingFiles(cwd));
 
-    return changed(head, working).map((name) => ({
-      name,
+    const collapse = (name: string) => {
+      const parts = name.split("/");
+
+      if (all) {
+        return name;
+      }
+
+      for (let depth = 1; depth < parts.length; depth += 1) {
+        const dir = `${parts.slice(0, depth).join("/")}/`;
+
+        if (![...head.keys()].some((tracked) => tracked.startsWith(dir))) {
+          return dir;
+        }
+      }
+
+      return name;
+    };
+
+    const entries = changed(head, working).map((name) => ({
+      name: head.has(name) ? name : collapse(name),
       blob: head.get(name),
       state: (() => {
         if (!head.has(name)) {
@@ -140,105 +574,1416 @@ export const gitModel = (ignored: readonly string[] = []) => {
         return working.has(name) ? "modified" : "deleted";
       })(),
     }));
+
+    return [
+      ...new Map(entries.map((entry) => [entry.name, entry] as const)).values(),
+    ].toSorted(
+      (left, right) =>
+        Number(left.state === "untracked") - Number(right.state === "untracked")
+    );
   };
 
-  const porcelainV2 = (cwd: string) =>
-    status(cwd)
+  const statusText = (
+    cwd: string,
+    checkout: Checkout,
+    version: "v1" | "v2",
+    end: string,
+    all: boolean
+  ) =>
+    status(cwd, checkout, all)
       .map(({ name, blob, state }) => {
         if (state === "untracked") {
-          return `? ${name}\0`;
+          return `${version === "v2" ? "?" : "??"} ${name}${end}`;
+        }
+
+        if (version === "v1") {
+          return `${state === "modified" ? " M" : " D"} ${name}${end}`;
         }
 
         const [xy, worktreeMode] =
           state === "modified" ? [".M", "100644"] : [".D", "000000"];
 
-        return `1 ${xy} N... 100644 100644 ${worktreeMode} ${blob} ${blob} ${name}\0`;
+        return `1 ${xy} N... 100644 100644 ${worktreeMode} ${blob} ${blob} ${name}${end}`;
       })
       .join("");
 
-  const porcelainV1 = (cwd: string) =>
-    status(cwd)
-      .map(({ name, state }) => {
-        const code = { untracked: "??", modified: " M", deleted: " D" }[state];
+  // SECTION: commands
+  const STATUS_OPTIONS = new Set([
+    "-z",
+    "-uall",
+    "--untracked-files=all",
+    "--no-renames",
+    "--ignore-submodules=none",
+  ]);
 
-        return `${code} ${name}\n`;
-      })
-      .join("");
+  const statusCommand = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[]
+  ) => {
+    const format = args.find((arg) => arg.startsWith("--porcelain"));
+    const rest = args.filter((arg) => arg !== format);
 
-  const execute = (cwd: string, args: readonly string[]) => {
-    const [command, ...rest] = args;
-
-    if (command === "rev-parse") {
-      const id = resolve(cwd, operands(rest).at(-1) ?? "");
-
-      return id === undefined ? output("", 128) : output(`${id}\n`);
+    if (
+      (format !== "--porcelain" && format !== "--porcelain=v2") ||
+      !rest.every((arg) => STATUS_OPTIONS.has(arg))
+    ) {
+      return unmodelled(["status", ...args]);
     }
 
-    if (command === "status" && rest.includes("--porcelain=v2")) {
-      return output(porcelainV2(cwd));
+    return ok(
+      statusText(
+        cwd,
+        checkout,
+        format === "--porcelain" ? "v1" : "v2",
+        rest.includes("-z") ? "\0" : "\n",
+        rest.includes("-uall") || rest.includes("--untracked-files=all")
+      )
+    );
+  };
+
+  // Git names the type mismatch of an object that a `^{commit}` or `^{tree}` peel cannot reach.
+  const wrongKind = (checkout: Checkout, spec: string) => {
+    const { inner, type } = PEELED.exec(spec)?.groups ?? {};
+    const object = inner === undefined ? undefined : resolve(checkout, inner);
+
+    return object?.kind === undefined
+      ? ""
+      : `error: ${spec}: expected ${type} type, but the object dereferences to ${object.kind} type\n`;
+  };
+
+  // oxlint-disable-next-line eslint/complexity -- mirrors the rev-parse option grammar.
+  const revParse = (checkout: Checkout, args: readonly string[]) => {
+    if (
+      args.length === 2 &&
+      args[0] === "--path-format=absolute" &&
+      args[1] === "--git-common-dir"
+    ) {
+      const main = [...checkouts.values()].find((one) => !one.linked);
+
+      return ok(`${(main ?? checkout).dir}/.git\n`);
     }
 
-    if (command === "status" && rest.includes("--porcelain")) {
-      return output(porcelainV1(cwd));
+    let verify = false;
+    let quiet = false;
+    let abbrev = false;
+    let ended = false;
+    const operands: { name: string; abbrev: boolean }[] = [];
+
+    for (const arg of args) {
+      if (ended) {
+        operands.push({ name: arg, abbrev });
+      } else if (arg === "--end-of-options") {
+        ended = true;
+      } else if (arg === "--verify") {
+        verify = true;
+      } else if (arg === "--quiet" || arg === "-q") {
+        quiet = true;
+      } else if (/^--abbrev-ref(?:=loose|=strict)?$/u.test(arg)) {
+        abbrev = true;
+      } else if (arg.startsWith("-")) {
+        return unmodelled(["rev-parse", ...args]);
+      } else {
+        operands.push({ name: arg, abbrev });
+      }
     }
 
-    if (command === "ls-files" && rest.includes("-v")) {
-      const tracked = [...treeOf(headOf(cwd) ?? "").keys()].toSorted();
+    if (verify) {
+      const at =
+        operands.length === 1
+          ? resolve(checkout, operands[0]?.name ?? "")
+          : undefined;
 
-      return output(tracked.map((name) => `H ${name}\0`).join(""));
-    }
+      if (at === undefined) {
+        const wrong = wrongKind(checkout, operands[0]?.name ?? "");
+        const result = quiet ? silent(1) : fatal("Needed a single revision");
 
-    if (command === "diff" && rest.includes("--name-only")) {
-      const [from = "", to = ""] = operands(rest);
-      const before = resolve(cwd, from);
-      const after = resolve(cwd, to);
-
-      if (before === undefined || after === undefined) {
-        return output("", 128);
+        return { ...result, stderr: `${wrong}${result.stderr}` };
       }
 
-      const separator = rest.includes("-z") ? "\0" : "\n";
+      return ok(`${at.id}\n`);
+    }
 
-      return output(
-        changed(treeOf(before), treeOf(after))
-          .map((name) => `${name}${separator}`)
+    let stdout = "";
+
+    for (const { name, abbrev: short } of operands) {
+      const at = resolve(checkout, name);
+
+      if (at === undefined) {
+        return {
+          exit: 128,
+          stdout: `${stdout}${name}\n`,
+          stderr: `fatal: ambiguous argument '${name}': unknown revision or path not in the working tree.\n`,
+        };
+      }
+
+      if (short && name === "HEAD") {
+        stdout += `${checkout.head.ref === undefined ? "HEAD" : shortBranch(checkout.head.ref)}\n`;
+      } else if (short && refs.has(`refs/heads/${name}`)) {
+        stdout += `${name}\n`;
+      } else {
+        stdout += `${at.id}\n`;
+      }
+    }
+
+    return ok(stdout);
+  };
+
+  const symbolicRef = (checkout: Checkout, args: readonly string[]) => {
+    const flags = args.filter((arg) => arg.startsWith("-"));
+    const operands = args.filter((arg) => !arg.startsWith("-"));
+    const quiet = flags.includes("--quiet") || flags.includes("-q");
+    const short = flags.includes("--short");
+
+    if (
+      flags.some((flag) => !["--quiet", "-q", "--short"].includes(flag)) ||
+      operands[0] !== "HEAD" ||
+      operands.length > 2
+    ) {
+      return unmodelled(["symbolic-ref", ...args]);
+    }
+
+    const [, target] = operands;
+
+    if (target !== undefined) {
+      if (short) {
+        return unmodelled(["symbolic-ref", ...args]);
+      }
+
+      if (!target.startsWith("refs/")) {
+        return fatal("Refusing to point HEAD outside of refs/");
+      }
+
+      checkout.head = { ref: target };
+
+      return ok();
+    }
+
+    if (checkout.head.ref === undefined) {
+      return quiet ? silent(1) : fatal("ref HEAD is not a symbolic ref");
+    }
+
+    return ok(
+      `${short ? shortBranch(checkout.head.ref) : checkout.head.ref}\n`
+    );
+  };
+
+  // oxlint-disable-next-line eslint/complexity -- mirrors the update-ref operand grammar and its refusals.
+  const updateRef = (checkout: Checkout, args: readonly string[]) => {
+    const remove = args[0] === "-d";
+    const operands = remove ? args.slice(1) : [...args];
+    const [name, value, old] = operands;
+
+    if (
+      operands.some((arg) => arg.startsWith("-")) ||
+      name === undefined ||
+      (!remove && value === undefined) ||
+      (remove && operands.length > 2) ||
+      operands.length > 3 ||
+      !(name === "HEAD" || name.startsWith("refs/"))
+    ) {
+      return unmodelled(["update-ref", ...args]);
+    }
+
+    // HEAD names the branch it points at, or itself when detached.
+    const ref = name === "HEAD" ? checkout.head.ref : name;
+    const current = ref === undefined ? headCommit(checkout) : refs.get(ref);
+    const expected = remove ? value : old;
+
+    if (expected !== undefined) {
+      const matches =
+        expected === ZERO
+          ? current === undefined
+          : current !== undefined &&
+            current === commitOrObject(checkout, expected);
+
+      if (!matches) {
+        const lock = `cannot lock ref '${ref ?? "HEAD"}'`;
+
+        if (remove) {
+          return {
+            exit: 1,
+            stdout: "",
+            stderr: `error: ${lock}: is at ${current ?? "nothing"} but expected ${expected}\n`,
+          };
+        }
+
+        return fatal(
+          `update_ref failed for ref '${ref ?? "HEAD"}': ${lock}: is at ${current ?? ZERO} but expected ${expected}`
+        );
+      }
+    }
+
+    if (remove) {
+      if (ref === undefined) {
+        return unmodelled(["update-ref", ...args]);
+      }
+
+      refs.delete(ref);
+
+      return ok();
+    }
+
+    const at = resolve(checkout, value ?? "");
+    const label = `update_ref failed for ref '${ref ?? "HEAD"}'`;
+
+    if (at === undefined || at.kind === undefined) {
+      return fatal(
+        `${label}: trying to write ref '${ref ?? "HEAD"}' with nonexistent object ${at?.id ?? value}`
+      );
+    }
+
+    if (ref?.startsWith("refs/heads/") === true && at.kind !== "commit") {
+      return fatal(
+        `${label}: trying to write non-commit object ${at.id} to branch '${ref}'`
+      );
+    }
+
+    if (ref !== undefined) {
+      const other = blocker(ref);
+
+      if (other !== undefined && other !== ref) {
+        return fatal(
+          `${label}: cannot lock ref '${ref}': '${other}' exists; cannot create '${ref}'`
+        );
+      }
+    }
+
+    if (ref === undefined) {
+      checkout.head = { commit: at.id };
+    } else {
+      refs.set(ref, at.id);
+    }
+
+    return ok();
+  };
+
+  // An old-value operand: a revision whose id names the object.
+  const commitOrObject = (checkout: Checkout, spec: string) =>
+    resolve(checkout, spec)?.id;
+
+  const showRef = (args: readonly string[]) => {
+    const flags = new Set(args.filter((arg) => arg.startsWith("-")));
+    const patterns = args.filter((arg) => !arg.startsWith("-"));
+
+    const known = new Set([
+      "--verify",
+      "--quiet",
+      "-q",
+      "--heads",
+      "--branches",
+      "--tags",
+      "--hash",
+      "-s",
+    ]);
+
+    if ([...flags].some((flag) => !known.has(flag))) {
+      return unmodelled(["show-ref", ...args]);
+    }
+
+    const quiet = flags.has("--quiet") || flags.has("-q");
+    const hash = flags.has("--hash") || flags.has("-s");
+
+    const kinds = [
+      ...(flags.has("--heads") || flags.has("--branches")
+        ? ["refs/heads/"]
+        : []),
+      ...(flags.has("--tags") ? ["refs/tags/"] : []),
+    ];
+
+    const line = (ref: string) =>
+      hash ? `${refs.get(ref)}\n` : `${refs.get(ref)} ${ref}\n`;
+
+    if (flags.has("--verify")) {
+      const missing = patterns.filter((ref) => !refs.has(ref));
+
+      if (patterns.length === 0 || missing.length > 0) {
+        return quiet
+          ? silent(1)
+          : fatal(`'${missing[0] ?? ""}' - not a valid ref`);
+      }
+
+      return ok(quiet ? "" : patterns.map(line).join(""));
+    }
+
+    const names = [...refs.keys()]
+      .filter(
+        (ref) =>
+          kinds.length === 0 || kinds.some((kind) => ref.startsWith(kind))
+      )
+      .filter(
+        (ref) =>
+          patterns.length === 0 ||
+          patterns.some(
+            (pattern) => ref === pattern || ref.endsWith(`/${pattern}`)
+          )
+      )
+      .toSorted();
+
+    if (names.length === 0) {
+      return silent(1);
+    }
+
+    return ok(quiet ? "" : names.map(line).join(""));
+  };
+
+  const deleteBranches = (
+    checkout: Checkout,
+    names: readonly string[],
+    force: boolean
+  ) => {
+    let stdout = "";
+    let stderr = "";
+
+    for (const name of names) {
+      const ref = `refs/heads/${name}`;
+      const tip = refs.get(ref);
+      const holder = usedBy(ref);
+
+      if (holder !== undefined) {
+        stderr += `error: cannot delete branch '${name}' used by worktree at '${holder.dir}'\n`;
+      } else if (tip === undefined) {
+        stderr += `error: branch '${name}' not found\n`;
+      } else if (!force && !ancestors(headCommit(checkout) ?? "").has(tip)) {
+        stderr += `error: the branch '${name}' is not fully merged\n`;
+      } else {
+        refs.delete(ref);
+        stdout += `Deleted branch ${name} (was ${tip.slice(0, SHORT)}).\n`;
+      }
+    }
+
+    return { exit: stderr === "" ? 0 : 1, stdout, stderr };
+  };
+
+  // oxlint-disable-next-line eslint/complexity -- mirrors the branch option grammar.
+  const branch = (checkout: Checkout, args: readonly string[]) => {
+    const flags = args.filter((arg) => arg.startsWith("-"));
+    const operands = args.filter((arg) => !arg.startsWith("-"));
+
+    const has = (...names: string[]) =>
+      flags.some((flag) => names.includes(flag));
+
+    if (
+      flags.length === 1 &&
+      flags[0] === "--show-current" &&
+      operands.length === 0
+    ) {
+      return ok(
+        checkout.head.ref === undefined
+          ? ""
+          : `${shortBranch(checkout.head.ref)}\n`
+      );
+    }
+
+    if (
+      flags.length === 1 &&
+      has("-d", "--delete", "-D") &&
+      operands.length > 0
+    ) {
+      return deleteBranches(checkout, operands, has("-D"));
+    }
+
+    const [name, start = "HEAD", ...extra] = operands;
+
+    if (
+      name === undefined ||
+      extra.length > 0 ||
+      !(flags.length === 0 || (flags.length === 1 && has("-f", "--force")))
+    ) {
+      return unmodelled(["branch", ...args]);
+    }
+
+    const ref = `refs/heads/${name}`;
+
+    if (name === "HEAD") {
+      return fatal("'HEAD' is not a valid branch name");
+    }
+
+    if (!has("-f", "--force") && refs.has(ref)) {
+      return fatal(`a branch named '${name}' already exists`);
+    }
+
+    const holder = usedBy(ref);
+
+    if (holder !== undefined) {
+      return fatal(
+        `cannot force update the branch '${name}' used by worktree at '${holder.dir}'`
+      );
+    }
+
+    const tip = commitOf(checkout, start);
+
+    if (tip === undefined) {
+      return fatal(`not a valid object name: '${start}'`);
+    }
+
+    if (blocker(ref) !== undefined && blocker(ref) !== ref) {
+      return fatal(`cannot lock ref '${ref}': '${blocker(ref)}' exists`);
+    }
+
+    refs.set(ref, tip);
+
+    return ok();
+  };
+
+  const mergeBase = (checkout: Checkout, args: readonly string[]) => {
+    const ancestor = args[0] === "--is-ancestor";
+    const operands = ancestor ? args.slice(1) : args;
+
+    if (operands.length !== 2 || operands.some((arg) => arg.startsWith("-"))) {
+      return unmodelled(["merge-base", ...args]);
+    }
+
+    const [left, right] = operands.map((spec) => ({
+      spec,
+      id: commitOf(checkout, spec),
+    }));
+
+    if (left?.id === undefined || right?.id === undefined) {
+      const bad = left?.id === undefined ? left?.spec : right?.spec;
+
+      return fatal(`Not a valid object name ${bad ?? ""}`);
+    }
+
+    const above = ancestors(right.id);
+
+    if (ancestor) {
+      return silent(above.has(left.id) ? 0 : 1);
+    }
+
+    const common = [...ancestors(left.id)].filter((id) => above.has(id));
+
+    const best = common.filter(
+      (id) => !common.some((other) => other !== id && ancestors(other).has(id))
+    );
+
+    if (best.length > 1) {
+      return unmodelled(["merge-base", ...args]);
+    }
+
+    return best[0] === undefined ? silent(1) : ok(`${best[0]}\n`);
+  };
+
+  const catFile = (checkout: Checkout, args: readonly string[]) => {
+    const [mode, spec, ...extra] = args;
+
+    if (
+      (mode !== "-e" && mode !== "-t") ||
+      spec === undefined ||
+      extra.length > 0
+    ) {
+      return unmodelled(["cat-file", ...args]);
+    }
+
+    const at = resolve(checkout, spec);
+
+    if (at === undefined) {
+      return fatal(`Not a valid object name ${spec}`);
+    }
+
+    if (mode === "-e") {
+      return silent(at.kind === undefined ? 1 : 0);
+    }
+
+    return at.kind === undefined
+      ? fatal("git cat-file: could not get object info")
+      : ok(`${at.kind}\n`);
+  };
+
+  const storeIndex = (file: string, tree: string) => {
+    indexes.set(keyOf(file), tree);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "");
+  };
+
+  const readTree = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[],
+    file: string | undefined
+  ) => {
+    const [spec, ...extra] = args;
+
+    if (spec === undefined || extra.length > 0 || spec.startsWith("-")) {
+      return unmodelled(["read-tree", ...args]);
+    }
+
+    const at = resolve(checkout, spec);
+
+    if (at === undefined) {
+      return fatal(`Not a valid object name ${spec}`);
+    }
+
+    const tree = at.kind === "commit" ? commits.get(at.id)?.tree : at.id;
+
+    if (tree === undefined || kindOf(tree) !== "tree") {
+      return fatal(`failed to unpack tree object ${at.id}`);
+    }
+
+    if (file === undefined) {
+      // The default index is modelled as equal to HEAD.
+      return tree === headTree(checkout)
+        ? ok()
+        : unmodelled(["read-tree", ...args]);
+    }
+
+    storeIndex(file, tree);
+    unrefreshed.add(keyOf(file));
+
+    return ok();
+  };
+
+  // The tree the index holds: a temporary index file's tree, else HEAD's (the default index is modelled equal to HEAD).
+  const indexTree = (checkout: Checkout, file: string | undefined) => {
+    if (file === undefined) {
+      return headTree(checkout);
+    }
+
+    return fs.existsSync(file)
+      ? (indexes.get(keyOf(file)) ?? EMPTY_TREE)
+      : EMPTY_TREE;
+  };
+
+  const writeTreeCommand = (checkout: Checkout, file: string | undefined) =>
+    ok(`${indexTree(checkout, file)}\n`);
+
+  const commitTree = (checkout: Checkout, args: readonly string[]) => {
+    const [spec, ...rest] = args;
+    const parents: string[] = [];
+    let message: string | undefined;
+
+    for (let at = 0; at < rest.length; at += 2) {
+      const value = rest[at + 1];
+
+      if (value === undefined) {
+        return unmodelled(["commit-tree", ...args]);
+      }
+
+      if (rest[at] === "-p") {
+        const parent = commitOf(checkout, value);
+
+        if (parent === undefined) {
+          return fatal(`not a valid object name ${value}`);
+        }
+
+        parents.push(parent);
+      } else if (rest[at] === "-m" && message === undefined) {
+        message = value;
+      } else {
+        return unmodelled(["commit-tree", ...args]);
+      }
+    }
+
+    if (spec === undefined || spec.startsWith("-") || message === undefined) {
+      return unmodelled(["commit-tree", ...args]);
+    }
+
+    const tree = resolve(checkout, spec);
+
+    if (tree === undefined || tree.kind === undefined) {
+      return fatal(`${tree?.id ?? spec} is not a valid object`);
+    }
+
+    if (tree.kind !== "tree") {
+      return fatal(`${tree.id} is not a valid 'tree' object`);
+    }
+
+    return ok(`${writeCommit(tree.id, parents, message)}\n`);
+  };
+
+  const lsTree = (checkout: Checkout, args: readonly string[]) => {
+    const dash = args.indexOf("--");
+    const before = dash === -1 ? args : args.slice(0, dash);
+    const after = dash === -1 ? [] : args.slice(dash + 1);
+    const flags = before.filter((arg) => arg.startsWith("-"));
+
+    const [spec, ...pathspecs] = [
+      ...before.filter((arg) => !arg.startsWith("-")),
+      ...after,
+    ];
+
+    const recursive = flags.includes("-r");
+
+    if (
+      flags.some((flag) => !["-r", "-z", "--name-only"].includes(flag)) ||
+      spec === undefined ||
+      (pathspecs.length > 0 && !recursive)
+    ) {
+      return unmodelled(["ls-tree", ...args]);
+    }
+
+    const at = resolve(checkout, spec);
+    const tree = at?.kind === "commit" ? commits.get(at.id)?.tree : at?.id;
+    const entries = trees.get(tree ?? "");
+
+    if (at === undefined || entries === undefined) {
+      return fatal(`Not a valid object name ${spec}`);
+    }
+
+    const end = flags.includes("-z") ? "\0" : "\n";
+    const nameOnly = flags.includes("--name-only");
+
+    const rows = new Map<
+      string,
+      { mode: string; type: string; id: string; sort: string }
+    >();
+
+    for (const [name, blob] of entries) {
+      const slash = name.indexOf("/");
+
+      if (recursive || slash === -1) {
+        rows.set(name, { mode: "100644", type: "blob", id: blob, sort: name });
+      } else {
+        const dir = name.slice(0, slash);
+
+        const below = new Map(
+          [...entries].flatMap(([other, id]) =>
+            other.startsWith(`${dir}/`)
+              ? [[other.slice(dir.length + 1), id] as const]
+              : []
+          )
+        );
+
+        rows.set(dir, {
+          mode: "040000",
+          type: "tree",
+          id: writeTree(below),
+          sort: `${dir}/`,
+        });
+      }
+    }
+
+    return ok(
+      [...rows]
+        .flatMap(([name, row]) =>
+          pathspecs.length === 0 ||
+          pathspecs.some(
+            (under) => name === under || name.startsWith(`${under}/`)
+          )
+            ? [{ name, ...row }]
+            : []
+        )
+        .toSorted(byPath)
+        .map((row) =>
+          nameOnly
+            ? `${row.name}${end}`
+            : `${row.mode} ${row.type} ${row.id}\t${row.name}${end}`
+        )
+        .join("")
+    );
+  };
+
+  const DIFF_FLAGS = new Set([
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+    "--cached",
+    "--ita-visible-in-index",
+    "--name-only",
+    "--raw",
+  ]);
+
+  // A tree-ish (a commit or a tree) as its path-to-blob map.
+  const treeIshOf = (checkout: Checkout, spec: string) => {
+    const at = resolve(checkout, spec);
+    const id = at?.kind === "commit" ? commits.get(at.id)?.tree : at?.id;
+
+    return at?.kind === "commit" || at?.kind === "tree"
+      ? trees.get(id ?? "")
+      : undefined;
+  };
+
+  // oxlint-disable-next-line eslint/complexity -- mirrors the diff comparison modes and their option grammar.
+  const diff = (
+    cwd: string,
+    checkout: Checkout,
+    env: NodeJS.ProcessEnv | undefined,
+    args: readonly string[]
+  ) => {
+    const stop = args.indexOf("--");
+    const options = stop === -1 ? args : args.slice(0, stop);
+    const flags = options.filter((arg) => arg.startsWith("-"));
+    const operands = options.filter((arg) => !arg.startsWith("-"));
+    const cached = flags.includes("--cached");
+    const raw = flags.includes("--raw");
+    const index = indexFile(cwd, env);
+
+    if (
+      (stop !== -1 && stop !== args.length - 1) ||
+      flags.some((flag) => !DIFF_FLAGS.has(flag)) ||
+      raw === flags.includes("--name-only") ||
+      (raw && !flags.includes("--no-abbrev")) ||
+      (flags.includes("--ita-visible-in-index") && !cached) ||
+      operands.length > (cached ? 1 : 2) ||
+      (!cached && operands.length === 0) ||
+      (!cached && operands.length === 1 && (raw || index !== undefined))
+    ) {
+      return unmodelled(["diff", ...args]);
+    }
+
+    const unknown = operands.find(
+      (spec) => treeIshOf(checkout, spec) === undefined
+    );
+
+    if (
+      unknown !== undefined &&
+      !(cached && headCommit(checkout) === undefined)
+    ) {
+      return fatal(
+        `ambiguous argument '${unknown}': unknown revision or path not in the working tree.`
+      );
+    }
+
+    const [first] = operands;
+
+    const before =
+      first === undefined
+        ? treeOf(headCommit(checkout))
+        : (treeIshOf(checkout, first) ?? new Map<string, string>());
+
+    let after: ReadonlyMap<string, string>;
+
+    if (cached) {
+      after =
+        trees.get(indexTree(checkout, index)) ?? new Map<string, string>();
+    } else if (operands.length === 2) {
+      after =
+        treeIshOf(checkout, operands[1] ?? "") ?? new Map<string, string>();
+    } else {
+      // Only paths the index tracks are compared; an untracked file is not part of the diff.
+      const tracked = treeOf(headCommit(checkout));
+      const working = blobsOf(workingFiles(cwd, true));
+
+      after = new Map([...working].filter(([name]) => tracked.has(name)));
+    }
+
+    const zero = flags.includes("-z");
+
+    if (raw) {
+      return ok(rawLines(before, after, zero));
+    }
+
+    const end = zero ? "\0" : "\n";
+
+    return ok(
+      changed(before, after)
+        .map((name) => `${name}${end}`)
+        .join("")
+    );
+  };
+
+  // SECTION: temporary index commands
+  // `add -A` makes the index match the working tree: tracked files follow their working copy, new files join unless ignored, missing files leave.
+  const addAll = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[],
+    file: string | undefined
+  ) => {
+    if (file === undefined || args.length !== 1 || args[0] !== "-A") {
+      return unmodelled(["add", ...args]);
+    }
+
+    const before =
+      trees.get(indexTree(checkout, file)) ?? new Map<string, string>();
+
+    const working = blobsOf(workingFiles(cwd, true));
+
+    const next = new Map(
+      [...working].filter(([name]) => before.has(name) || !isIgnored(name))
+    );
+
+    storeIndex(file, writeTree(next));
+    unrefreshed.delete(keyOf(file));
+
+    return ok();
+  };
+
+  const updateIndex = (args: readonly string[], file: string | undefined) => {
+    if (args.length !== 2 || args[0] !== "-q" || args[1] !== "--refresh") {
+      return unmodelled(["update-index", ...args]);
+    }
+
+    if (file !== undefined) {
+      unrefreshed.delete(keyOf(file));
+    }
+
+    return ok();
+  };
+
+  // Index entries whose working file differs or is missing; an unrefreshed index lists every entry.
+  const diffFiles = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[],
+    file: string | undefined
+  ) => {
+    if (
+      !args.includes("--name-only") ||
+      args.some((arg) => arg !== "--name-only" && arg !== "-z")
+    ) {
+      return unmodelled(["diff-files", ...args]);
+    }
+
+    const entries =
+      trees.get(indexTree(checkout, file)) ?? new Map<string, string>();
+
+    const working = blobsOf(workingFiles(cwd, true));
+    const stale = file !== undefined && unrefreshed.has(keyOf(file));
+    const end = args.includes("-z") ? "\0" : "\n";
+
+    return ok(
+      [...entries]
+        .flatMap(([name, blob]) =>
+          stale || working.get(name) !== blob ? [name] : []
+        )
+        .toSorted()
+        .map((name) => `${name}${end}`)
+        .join("")
+    );
+  };
+
+  const LS_OTHERS = new Set([
+    "--others",
+    "-o",
+    "-z",
+    "--exclude-standard",
+    "--ignored",
+  ]);
+
+  const lsFiles = (
+    cwd: string,
+    checkout: Checkout,
+    env: NodeJS.ProcessEnv | undefined,
+    args: readonly string[]
+  ) => {
+    const end = args.includes("-z") ? "\0" : "\n";
+
+    if (
+      args.includes("-v") &&
+      args.every((arg) => arg === "-v" || arg === "-z")
+    ) {
+      return ok(
+        [...treeOf(headCommit(checkout)).keys()]
+          .toSorted()
+          .map((name) => `H ${name}${end}`)
           .join("")
       );
     }
 
-    throw new Error(`Unmodelled Git argv: ${JSON.stringify(args)}`);
+    const staged = args.includes("--stage") || args.includes("-s");
+
+    if (
+      staged &&
+      args.every((arg) => arg === "--stage" || arg === "-s" || arg === "-z")
+    ) {
+      return ok(
+        [...(trees.get(indexTree(checkout, indexFile(cwd, env))) ?? new Map())]
+          .toSorted(([left], [right]) => (left < right ? -1 : 1))
+          .map(([name, blob]) => `100644 ${blob} 0\t${name}${end}`)
+          .join("")
+      );
+    }
+
+    const standard = args.includes("--exclude-standard");
+    const only = args.includes("--ignored");
+
+    if (
+      !(args.includes("--others") || args.includes("-o")) ||
+      (only && !standard) ||
+      args.some((arg) => !LS_OTHERS.has(arg))
+    ) {
+      return unmodelled(["ls-files", ...args]);
+    }
+
+    // Without `--exclude-standard` no ignore rule applies, so ignored files show as untracked too.
+    const all = workingFiles(cwd, true);
+    const kept = workingFiles(cwd);
+    const tracked = trees.get(indexTree(checkout, indexFile(cwd, env)));
+
+    const wanted = (name: string) => {
+      if (!standard) {
+        return true;
+      }
+
+      return only ? !kept.has(name) : kept.has(name);
+    };
+
+    return ok(
+      [...all.keys()]
+        .filter((name) => tracked?.has(name) !== true && wanted(name))
+        .toSorted()
+        .map((name) => `${name}${end}`)
+        .join("")
+    );
+  };
+
+  const BOOLEANS = new Map([
+    ["true", "true"],
+    ["yes", "true"],
+    ["on", "true"],
+    ["1", "true"],
+    ["false", "false"],
+    ["no", "false"],
+    ["off", "false"],
+    ["0", "false"],
+    ["", "false"],
+  ]);
+
+  // Reads `[--bool] <key>` and writes `<key> <value>`; an unset key exits 1 and prints nothing.
+  const configCommand = (args: readonly string[]) => {
+    const bool = args[0] === "--bool";
+    const [key, value, ...extra] = bool ? args.slice(1) : args;
+
+    if (
+      key === undefined ||
+      key.startsWith("-") ||
+      !key.includes(".") ||
+      extra.length > 0 ||
+      (bool && value !== undefined)
+    ) {
+      return unmodelled(["config", ...args]);
+    }
+
+    const name = key.toLowerCase();
+
+    if (value !== undefined) {
+      config.set(name, value);
+
+      return ok();
+    }
+
+    const stored = config.get(name);
+
+    if (stored === undefined) {
+      return silent(1);
+    }
+
+    if (!bool) {
+      return ok(`${stored}\n`);
+    }
+
+    const normal = BOOLEANS.get(stored.toLowerCase());
+
+    return normal === undefined
+      ? fatal(`bad boolean config value '${stored}' for '${name}'`)
+      : ok(`${normal}\n`);
+  };
+
+  // SECTION: history walks
+  // Commits of `A..B` (or all of `B`), newest first. Merges make Git's order depend on dates, so only `--first-parent` or a linear history is modelled.
+  const revList = (checkout: Checkout, args: readonly string[]) => {
+    const parsed = revListOptions(args);
+
+    if (parsed === undefined) {
+      return unmodelled(["rev-list", ...args]);
+    }
+
+    const { reverse, firstParent, withParents, limit, operands } = parsed;
+    const spec = operands[0] ?? "";
+    const bounds = spec.split("..");
+
+    const [from, to] = bounds.length === 2 ? bounds : [undefined, spec];
+    const hide = from === undefined ? undefined : commitOf(checkout, from);
+    const top = commitOf(checkout, to ?? "");
+
+    if (top === undefined || (from !== undefined && hide === undefined)) {
+      return fatal(
+        `ambiguous argument '${spec}': unknown revision or path not in the working tree.`
+      );
+    }
+
+    const hidden = hide === undefined ? new Set<string>() : ancestors(hide);
+    const chain: string[] = [];
+
+    for (
+      let at: string | undefined = top;
+      at !== undefined && !hidden.has(at);
+      at = commits.get(at)?.parents[0]
+    ) {
+      chain.push(at);
+    }
+
+    const covered = [...ancestors(top)].filter((id) => !hidden.has(id));
+
+    if (
+      !firstParent &&
+      limit !== 1 &&
+      (chain.length !== covered.length ||
+        covered.some((id) => (commits.get(id)?.parents.length ?? 0) > 1))
+    ) {
+      return unmodelled(["rev-list", ...args]);
+    }
+
+    const picked = chain.slice(0, limit);
+    const ordered = reverse ? picked.toReversed() : picked;
+
+    return ok(
+      ordered
+        .map((id) =>
+          [id, ...(withParents ? (commits.get(id)?.parents ?? []) : [])].join(
+            " "
+          )
+        )
+        .map((line) => `${line}\n`)
+        .join("")
+    );
+  };
+
+  // SECTION: worktrees
+  // oxlint-disable-next-line eslint/complexity -- mirrors the three `worktree add` forms and their refusals.
+  const worktreeAdd = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[]
+  ) => {
+    const detach = args[0] === "--detach";
+    const named = args[0] === "-b";
+    const wanted = named ? args[1] : undefined;
+    const skipped = named ? 2 : Number(detach);
+    const rest = args.slice(skipped);
+    const [target, start, ...extra] = rest;
+
+    if (
+      target === undefined ||
+      extra.length > 0 ||
+      rest.some((arg) => arg.startsWith("-")) ||
+      (named && wanted === undefined)
+    ) {
+      return unmodelled(["worktree", "add", ...args]);
+    }
+
+    const dir = path.resolve(cwd, target);
+    const base = path.basename(dir);
+    const tip = commitOf(checkout, start ?? "HEAD");
+    const branchRef = start === undefined ? undefined : `refs/heads/${start}`;
+    let ref: string | undefined;
+    let commit = tip;
+
+    // `-b` creates a branch; a bare branch name is checked out; any other revision is checked out detached; no revision names the branch after the path.
+    if (named) {
+      ref = `refs/heads/${wanted}`;
+    } else if (!detach && branchRef !== undefined && refs.has(branchRef)) {
+      ref = branchRef;
+      commit = refs.get(branchRef);
+    } else if (!detach && start === undefined) {
+      ref = `refs/heads/${base}`;
+      commit = refs.get(ref) ?? tip;
+    }
+
+    if (commit === undefined) {
+      return fatal(`invalid reference: ${start ?? "HEAD"}`);
+    }
+
+    const exists = ref !== undefined && refs.has(ref);
+
+    const preparing = (() => {
+      if (ref === undefined) {
+        return `detached HEAD ${commit.slice(0, SHORT)}`;
+      }
+
+      return exists && !named
+        ? `checking out '${shortBranch(ref)}'`
+        : `new branch '${shortBranch(ref)}'`;
+    })();
+
+    const stderr = `Preparing worktree (${preparing})\n`;
+
+    const refuse = (message: string, exit = 128) => ({
+      exit,
+      stdout: "",
+      stderr: `${stderr}fatal: ${message}\n`,
+    });
+
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length > 0) {
+      return refuse(`'${posix(dir)}' already exists`);
+    }
+
+    if (named && exists) {
+      return refuse(`a branch named '${wanted}' already exists`, 255);
+    }
+
+    const holder = ref === undefined ? undefined : usedBy(ref);
+
+    if (holder !== undefined) {
+      return refuse(
+        `'${shortBranch(ref ?? "")}' is already used by worktree at '${holder.dir}'`
+      );
+    }
+
+    if (ref !== undefined) {
+      refs.set(ref, commit);
+    }
+
+    checkOut(dir, commit);
+    register(dir, ref === undefined ? { commit } : { ref }, true);
+
+    const [subject] = (commits.get(commit)?.message ?? "").split("\n");
+
+    return {
+      exit: 0,
+      stdout: `HEAD is now at ${commit.slice(0, SHORT)} ${subject}\n`,
+      stderr,
+    };
+  };
+
+  const worktreeList = (checkout: Checkout) => {
+    const main = [...checkouts.values()].find((one) => !one.linked) ?? checkout;
+
+    const linked = [...checkouts.values()]
+      .filter((one) => one.linked)
+      .toSorted((a, b) => (a.admin < b.admin ? -1 : 1));
+
+    return ok(
+      [main, ...linked]
+        .map((one) => {
+          const lines = [
+            `worktree ${one.dir}`,
+            `HEAD ${headCommit(one) ?? ZERO}`,
+            one.head.ref === undefined ? "detached" : `branch ${one.head.ref}`,
+          ];
+
+          if (one.linked && !fs.existsSync(one.dir)) {
+            lines.push("prunable gitdir file points to non-existent location");
+          }
+
+          return `${lines.join("\n")}\n\n`;
+        })
+        .join("")
+    );
+  };
+
+  const worktreeRemove = (cwd: string, args: readonly string[]) => {
+    const force = args[0] === "-f" || args[0] === "--force";
+    const operands = force ? args.slice(1) : args;
+    const [target, ...extra] = operands;
+
+    if (target === undefined || target.startsWith("-") || extra.length > 0) {
+      return unmodelled(["worktree", "remove", ...args]);
+    }
+
+    const dir = path.resolve(cwd, target);
+    const registered = checkouts.get(keyOf(dir));
+
+    if (registered === undefined || !registered.linked) {
+      return fatal(
+        registered === undefined
+          ? `'${posix(dir)}' is not a working tree`
+          : `'${posix(dir)}' is a main working tree`
+      );
+    }
+
+    if (!force && status(dir, registered).length > 0) {
+      return fatal(
+        `'${posix(dir)}' contains modified or untracked files, use --force to delete it`
+      );
+    }
+
+    fs.rmSync(dir, { recursive: true, force: true });
+    checkouts.delete(keyOf(dir));
+
+    return ok();
+  };
+
+  const worktree = (
+    cwd: string,
+    checkout: Checkout,
+    args: readonly string[]
+  ) => {
+    const [sub, ...rest] = args;
+
+    if (sub === "add") {
+      return worktreeAdd(cwd, checkout, rest);
+    }
+
+    if (sub === "list" && rest.length === 1 && rest[0] === "--porcelain") {
+      return worktreeList(checkout);
+    }
+
+    if (sub === "remove") {
+      return worktreeRemove(cwd, rest);
+    }
+
+    if (sub === "prune" && rest.length === 0) {
+      for (const [key, one] of checkouts) {
+        if (one.linked && !fs.existsSync(one.dir)) {
+          checkouts.delete(key);
+        }
+      }
+
+      return ok();
+    }
+
+    return unmodelled(["worktree", ...args]);
+  };
+
+  // SECTION: dispatch
+  // oxlint-disable-next-line eslint/complexity -- one case per modelled command.
+  const execute = (
+    cwd: string,
+    env: NodeJS.ProcessEnv | undefined,
+    args: readonly string[]
+  ): Result => {
+    const [command = "", ...rest] = args;
+    const checkout = checkoutOf(cwd);
+
+    if (checkout === undefined) {
+      return fatal(
+        "not a git repository (or any of the parent directories): .git"
+      );
+    }
+
+    switch (command) {
+      case "rev-parse": {
+        return revParse(checkout, rest);
+      }
+
+      case "status": {
+        return statusCommand(cwd, checkout, rest);
+      }
+
+      case "ls-files": {
+        return lsFiles(cwd, checkout, env, rest);
+      }
+
+      case "add": {
+        return addAll(cwd, checkout, rest, indexFile(cwd, env));
+      }
+
+      case "update-index": {
+        return updateIndex(rest, indexFile(cwd, env));
+      }
+
+      case "diff-files": {
+        return diffFiles(cwd, checkout, rest, indexFile(cwd, env));
+      }
+
+      case "config": {
+        return configCommand(rest);
+      }
+
+      case "rev-list": {
+        return revList(checkout, rest);
+      }
+
+      case "diff": {
+        return diff(cwd, checkout, env, rest);
+      }
+
+      case "commit-tree": {
+        return commitTree(checkout, rest);
+      }
+
+      case "update-ref": {
+        return updateRef(checkout, rest);
+      }
+
+      case "show-ref": {
+        return showRef(rest);
+      }
+
+      case "symbolic-ref": {
+        return symbolicRef(checkout, rest);
+      }
+
+      case "branch": {
+        return branch(checkout, rest);
+      }
+
+      case "merge-base": {
+        return mergeBase(checkout, rest);
+      }
+
+      case "cat-file": {
+        return catFile(checkout, rest);
+      }
+
+      case "read-tree": {
+        return readTree(cwd, checkout, rest, indexFile(cwd, env));
+      }
+
+      case "write-tree": {
+        return rest.length === 0
+          ? writeTreeCommand(checkout, indexFile(cwd, env))
+          : unmodelled(args);
+      }
+
+      case "ls-tree": {
+        return lsTree(checkout, rest);
+      }
+
+      case "worktree": {
+        return worktree(cwd, checkout, rest);
+      }
+
+      default: {
+        return unmodelled(args);
+      }
+    }
   };
 
   // oxlint-disable-next-line eslint/require-await -- CliDeps requires a Promise return from synchronous logic.
-  const run: CliDeps["run"] = async (argv, { cwd }) => {
+  const run: CliDeps["run"] = async (argv, { cwd, env }) => {
     const args = argv.slice(1).filter((arg) => arg !== "--no-optional-locks");
+    const fault = faults.find((one) => one.times > 0 && one.match(args, cwd));
 
-    return execute(cwd, args);
+    if (fault !== undefined) {
+      fault.times -= 1;
+
+      return fault.result;
+    }
+
+    return execute(cwd, env, args);
+  };
+
+  const init = (cwd: string, branchName = "main") => {
+    fs.mkdirSync(cwd, { recursive: true });
+
+    return register(cwd, { ref: `refs/heads/${branchName}` }, false);
   };
 
   return {
     run,
-    /** Commits the working tree of `cwd` on top of its HEAD and moves HEAD; returns the commit id. */
-    commit: (cwd: string) => {
-      const parent = headOf(cwd) ?? "";
-      const tree = writeTree(workingFiles(cwd));
-      const id = sha1(`tree ${tree}\nparent ${parent}`);
-      commits.set(id, tree);
-      heads.set(keyOf(cwd), id);
+    /**
+     * Makes the next `times` runs whose Git arguments (without the leading `git` and `--no-optional-locks`) satisfy
+     * `match` end with `result` and change nothing; model state stays the oracle for every other run.
+     */
+    fail: (
+      match: Fault["match"],
+      result: { exit?: number; stdout?: string; stderr?: string },
+      times = Number.POSITIVE_INFINITY
+    ) => {
+      faults.push({
+        match,
+        times,
+        result: {
+          exit: result.exit ?? 1,
+          stdout: result.stdout ?? "",
+          stderr: result.stderr ?? "",
+        },
+      });
+    },
+    /** Registers an empty repository whose checkout is `cwd`, on an unborn `branch`. */
+    init,
+    /** Commits the working tree of `cwd` on top of its HEAD and moves HEAD (or its branch); returns the commit id. */
+    commit: (cwd: string, message = "") => {
+      const checkout = checkoutOf(cwd) ?? init(cwd);
+      const parent = headCommit(checkout);
+
+      const id = writeCommit(
+        snapshot(cwd),
+        parent === undefined ? [] : [parent],
+        message
+      );
+
+      advance(checkout, id);
 
       return id;
     },
-    /** Checks `commit` out into a new checkout at `cwd`, as `git worktree add` does. */
+    /** Checks `commit` out into a new detached checkout at `cwd`, as `git worktree add --detach` does. */
     worktree: (cwd: string, commit: string) => {
-      fs.mkdirSync(cwd, { recursive: true });
-
-      for (const [name, blob] of treeOf(commit)) {
-        const file = path.join(cwd, ...name.split("/"));
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, blobs.get(blob) ?? Buffer.alloc(0));
-      }
-
-      heads.set(keyOf(cwd), commit);
+      checkOut(cwd, commit);
+      register(cwd, { commit }, true);
     },
   };
 };

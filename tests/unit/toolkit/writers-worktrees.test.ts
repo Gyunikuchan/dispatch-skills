@@ -1,0 +1,333 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { submit } from "../../../skills/dispatch/scripts/toolkit/writers.ts";
+import {
+  defined,
+  narrow,
+  numeric,
+  text,
+  withFields,
+} from "../../helpers/guards.ts";
+import { checkRepo, planSource } from "./helpers/check-fixture.ts";
+import type { CheckRepo } from "./helpers/check-fixture.ts";
+
+const blobId = (content: string) =>
+  crypto
+    .createHash("sha1")
+    .update(`blob ${Buffer.byteLength(content)}\0${content}`)
+    .digest("hex");
+
+const isMessage = withFields({ message: text });
+
+const submitStep = async (r: CheckRepo) =>
+  await r.run(["worktree", "land", "T1"], undefined, { handler: submit });
+
+const records = (r: CheckRepo) =>
+  foldLedger(r.session).records.filter((record) => record.kind === "writer");
+
+const launchPath = (r: CheckRepo) =>
+  path.resolve(
+    r.session,
+    narrow(
+      defined(
+        records(r).findLast((record) => record.data.phase === "launched")?.data[
+          "path"
+        ],
+        "launched writer path"
+      ),
+      text
+    )
+  );
+
+const crash = (point: string) => (at: string) => {
+  if (at === point) {
+    throw new Error("crash");
+  }
+};
+
+const twoTaskPlan = (prerequisite: string) =>
+  planSource
+    .replace(
+      "| T1 | File | Works | none | SC1 |",
+      `| T1 | File | Works | none | SC1 |\n| T2 | Other | Works | ${prerequisite} | SC2 |`
+    )
+    .replace(
+      "## Success Criteria",
+      "### T2 — Other\n#### [MODIFY] other\n- Purpose: other.\n\n## Success Criteria"
+    )
+    .replace(
+      "## Verification Plan",
+      '- [SC2] Other works\n  - Changes: other\n  - Check: `node -e "process.exit(0)"`\n  - Evidence: check\n\n## Verification Plan'
+    );
+
+describe("writer worktrees on the Git model", () => {
+  it("creates records, refuses duplicate work, restores missing paths and uses fresh abandoned paths", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+
+    const created = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(created.exit, 0);
+
+    const cwd = launchPath(r);
+    const base = await r.gitOut(["rev-parse", "HEAD"], cwd);
+
+    assert.equal(base, await r.gitOut(["rev-parse", "HEAD"], r.integration));
+
+    const duplicate = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(duplicate.output.reason, "writer-open");
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+
+    const restored = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(restored.exit, 0);
+    assert.equal(records(r).length, 1);
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
+
+    const noChanges = await submitStep(r);
+
+    assert.equal(noChanges.output.reason, "no-changes");
+
+    fs.writeFileSync(path.join(cwd, "src/file.ts"), "changed\n");
+
+    const relaunched = await r.run(["worktree", "create", "T1", "--relaunch"]);
+
+    assert.equal(relaunched.exit, 0);
+    assert.equal(launchPath(r), cwd);
+    assert.equal(records(r).length, 2);
+    assert.equal(
+      narrow(
+        defined(records(r)[1]?.data["base"], "second launch base"),
+        withFields({ commit: text })
+      ).commit,
+      base
+    );
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "src/file.ts"), "utf-8"),
+      "changed\n"
+    );
+
+    fs.writeFileSync(path.join(cwd, "extra"), "untracked");
+
+    const abandoned = await r.run([
+      "worktree",
+      "abandon",
+      "T1",
+      "--reason",
+      "stop",
+    ]);
+
+    assert.equal(abandoned.exit, 0);
+
+    const ref = "refs/dispatch/test/abandoned/T1-2";
+
+    // The abandoned snapshot holds the writer's untracked and modified files, as their content hashes show.
+    const snapshot = await r.gitOut(["ls-tree", "-r", ref]);
+
+    assert.ok(snapshot.includes(`${blobId("untracked")}\textra`));
+    assert.ok(snapshot.includes(`${blobId("changed\n")}\tsrc/file.ts`));
+    assert.equal(await r.gitOut(["rev-parse", "HEAD"], cwd), base);
+    assert.equal(
+      fs.readFileSync(path.join(cwd, "extra"), "utf-8"),
+      "untracked"
+    );
+
+    const fresh = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(fresh.exit, 0);
+    assert.notEqual(launchPath(r), cwd);
+  });
+
+  it("adopts only the predicted crash worktree despite other ledger records and launches", async (t) => {
+    const r = await checkRepo(twoTaskPlan("none"));
+
+    t.after(r.cleanup);
+
+    const first = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(first.exit, 0);
+
+    const abandoned = await r.run([
+      "worktree",
+      "abandon",
+      "T1",
+      "--reason",
+      "stop",
+    ]);
+
+    assert.equal(abandoned.exit, 0);
+
+    const interrupted = await r.run(
+      ["worktree", "create", "T1"],
+      crash("create:after-add")
+    );
+
+    assert.equal(interrupted.exit, 2, JSON.stringify(interrupted));
+    assert.equal(
+      narrow(interrupted.value, isMessage).message,
+      "crash",
+      JSON.stringify(interrupted)
+    );
+
+    const predicted = path.join(r.session, ".state/worktrees/T1-2");
+    const head = await r.gitOut(["rev-parse", "HEAD"], predicted);
+
+    await appendRecords(
+      r.session,
+      {
+        kind: "note",
+        by: "orchestrator",
+        key: "intervening",
+        data: { text: "intervening" },
+      },
+      r.deps
+    );
+
+    const other = await r.run(["worktree", "create", "T2"]);
+
+    assert.equal(other.exit, 0);
+
+    const adopted = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(adopted.exit, 0);
+    assert.equal(launchPath(r), predicted);
+    assert.equal(
+      records(r).filter(
+        (record) => record.data["path"] === ".state/worktrees/T1-2"
+      ).length,
+      1
+    );
+    assert.equal(
+      narrow(
+        defined(records(r).at(-1)?.data["base"], "adopted base"),
+        withFields({ commit: text })
+      ).commit,
+      head
+    );
+  });
+});
+
+const briefFiles = (r: CheckRepo) => {
+  const directory = path.join(r.session, ".state/briefs");
+
+  return fs.existsSync(directory) ? fs.readdirSync(directory).toSorted() : [];
+};
+
+const failAfterGate = (at: string) => {
+  if (at === "brief:after-gate") {
+    throw new Error("render crash");
+  }
+};
+
+describe("toolkit writer worktrees with a brief", () => {
+  const BRIEF = ["worktree", "create", "T1", "--brief", "--host", "codex"];
+
+  const created = withFields({
+    task: text,
+    launch: numeric,
+    path: text,
+    briefPath: text,
+    brief: withFields({ path: text, task: text, launch: numeric }),
+  });
+
+  it("creates the worktree, renders its brief and returns briefPath in one call", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+    await r.level();
+
+    const made = await r.run(BRIEF);
+
+    assert.equal(made.exit, 0, JSON.stringify(made));
+
+    const value = narrow(made.value, created);
+
+    assert.equal(value.launch, 1);
+    assert.equal(value.briefPath, value.brief.path);
+    assert.equal(path.basename(value.briefPath), "T1-1.md");
+    assert.equal(fs.existsSync(value.briefPath), true);
+    assert.equal(fs.existsSync(launchPath(r)), true);
+    assert.equal(records(r).length, 1);
+    assert.ok(
+      fs.readFileSync(value.briefPath, "utf-8").includes(launchPath(r)),
+      "the brief names the new worktree"
+    );
+  });
+
+  it("renders on rerun after a render failure without a second worktree or launch, and relaunches a launch that has its brief file", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+    await r.level();
+
+    const failed = await r.run(BRIEF, failAfterGate);
+
+    assert.equal(failed.exit, 2, JSON.stringify(failed));
+    assert.equal(records(r).length, 1);
+    assert.deepEqual(briefFiles(r), []);
+
+    const cwd = launchPath(r);
+    const rerun = await r.run(BRIEF);
+
+    assert.equal(rerun.exit, 0, JSON.stringify(rerun));
+    assert.equal(narrow(rerun.value, created).launch, 1);
+    assert.equal(records(r).length, 1);
+    assert.equal(launchPath(r), cwd);
+    assert.deepEqual(briefFiles(r), ["T1-1.md"]);
+
+    const relaunchFailed = await r.run([...BRIEF, "--relaunch"], failAfterGate);
+
+    assert.equal(relaunchFailed.exit, 2, JSON.stringify(relaunchFailed));
+    assert.equal(records(r).length, 2);
+    assert.deepEqual(briefFiles(r), ["T1-1.md"]);
+  });
+
+  it("refuses a rerun whose directory moved on or went missing", async (t) => {
+    const r = await checkRepo();
+
+    t.after(r.cleanup);
+    await r.level();
+    await r.run(BRIEF, failAfterGate);
+
+    const cwd = launchPath(r);
+
+    fs.writeFileSync(path.join(cwd, "src/file.ts"), "moved\n");
+    r.git.commit(cwd, "moved");
+
+    const moved = await r.run(BRIEF);
+
+    assert.equal(moved.exit, 4);
+    assert.equal(moved.output.reason, "writer-open");
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+
+    const missing = await r.run(BRIEF);
+
+    assert.equal(missing.exit, 4);
+    assert.equal(missing.output.reason, "stale-worktree");
+    assert.equal(
+      narrow(missing.value, isMessage).message,
+      "restore with worktree create T1, then rerun with --brief"
+    );
+
+    const restored = await r.run(["worktree", "create", "T1"]);
+
+    assert.equal(restored.exit, 0, JSON.stringify(restored));
+
+    const rendered = await r.run(BRIEF);
+
+    assert.equal(rendered.exit, 0, JSON.stringify(rendered));
+    assert.equal(records(r).length, 1);
+  });
+});
