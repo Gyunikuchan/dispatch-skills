@@ -15,6 +15,7 @@ import {
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
+import { cliPathFor, forwardSlash } from "./brief-utility.ts";
 import { CHECK_EVIDENCE_REL } from "./check.ts";
 import {
   nextClaimNumber,
@@ -215,9 +216,6 @@ const planLanes = (
 
   return { lanes, waves: laneWaves(lanes, limit), warnings };
 };
-
-/** Tool-derived paths render with `/` so the brief reads the same on every OS. */
-const forwardSlash = (value: string) => value.split(path.sep).join("/");
 
 // SECTION: Cycle value and brief record
 
@@ -570,6 +568,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
         idBase: slot.idBase,
         // Session-relative like `evidence` and `claims.json` paths; the check run stores its evidence here.
         checkEvidenceDir: CHECK_EVIDENCE_REL,
+        cliPath: cliPathFor(ctx.deps.skillRoot),
         dispatchRules,
         quality: briefQuality(ctx.deps.skillRoot, "verifier", {
           testEdits: slot.testEdits,

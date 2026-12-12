@@ -5035,8 +5035,8 @@ test("implementation review recovery reuses saved work", async () => {
     assert.equal(cliCalls(), 2);
     assert.deepEqual(await resume(), {
       next: "continue",
-      reason: "review-settled",
-      action: "re-check",
+      reason: "checks-pending",
+      action: "check run",
       cleanup: "checkpoint",
     });
     const stray = "f".repeat(40);
@@ -5072,8 +5072,8 @@ test("implementation review recovery reuses saved work", async () => {
     );
     assert.deepEqual(await resume(), {
       next: "continue",
-      reason: "review-settled",
-      action: "re-check",
+      reason: "checks-pending",
+      action: "check run",
       cleanup: "unbound",
     });
   } finally {

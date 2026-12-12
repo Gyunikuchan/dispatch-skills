@@ -5,7 +5,7 @@
 {{objective}}
 
 <!-- kind: map -->
-Map the landscape around the planned decision (constraints, consumers, reuse candidates, conventions and precedent) so grilling, design and planning do not miss load-bearing details.
+Map the landscape around the planned decision (constraints, consumers, reuse candidates, conventions and precedent) so grilling, design and planning miss no load-bearing detail.
 
 <!-- /kind: map -->
 ## Questions
@@ -47,14 +47,14 @@ List unresolved dynamic dispatch under `Not covered`.
 
 ## Coverage checklist
 
-Complete every item; the checklist is the completeness contract, not a search order. For each item, give refs or `Not covered — <reason>`:
+Complete every item; the checklist sets completeness, not search order. For each item, give refs or `Not covered — <reason>`:
 
 - entry points
 - validation gates each new or changed input crosses
 - callers of each symbol to change
 - callers and impacted tests of each changed shared helper
 - saved states, resume paths and callers that read a changed value
-- tests
+- tests, size ceilings, pin tests and generators that pin or rewrite a changed file
 - docs and references
 - config and schema
 - generated artifacts
@@ -63,7 +63,7 @@ Complete every item; the checklist is the completeness contract, not a search or
 
 For a template or prompt edit, trace its renderer and generated consumers; cite them in the `callers` and `generated` coverage entries.
 
-For reuse candidates (helpers, utilities and types) and host conventions the change must follow, add `reuse:` or `style:` entries to `Conventions`. For each changed predicate or contract with parallel implementations, add a `parallel:` entry naming each one. Each `Precedent` entry states what to copy in one clause and lists every file it touches: code, tests, docs, samples, generated artifacts and string-keyed sites. Under `Surprises`, report material facts the objective or questions missed or contradict.
+For reuse candidates (helpers, utilities and types) and host conventions the change must follow, add `reuse:` or `style:` entries to `Conventions`. For each changed predicate or contract with parallel implementations, add a `parallel:` entry naming each. Each `Precedent` entry states what to copy in one clause and lists every file it touches: code, tests, docs, samples, generated artifacts and string-keyed sites. Under `Surprises`, report material facts the objective or questions missed or contradict.
 
 ## Map, budget and output
 
@@ -79,7 +79,7 @@ For a scope round, use the confirmed spec's REQs and DECs as the baseline, then 
 <!-- /phase: scope -->
 When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
-Assign each nested explorer a partial map path in the session directory `{{session}}`. Consolidate the partial maps into the one phase map at `{{outputPath}}` within {{mapBudget}} UTF-8 bytes; keep partial maps as evidence.
+Assign each nested explorer a partial map path in the session directory `{{session}}`. Consolidate the partial maps into the one phase map at `{{outputPath}}`; keep partial maps as evidence.
 
 After the lead writes the consolidated map at `{{outputPath}}`, run `node {{cliPath}} lint run {{outputPath}} --session {{session}}` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
 <!-- phase: scope -->

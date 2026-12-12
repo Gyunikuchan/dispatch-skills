@@ -778,6 +778,42 @@ test("nudge and resume chains account recovered-stall waste exactly", () => {
   }
 });
 
+test("H1 lists two models of one platform separately with their counts", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const subject = "dddddddddddddddd";
+
+    captureRuns(
+      f.session,
+      [
+        ["opencode[0]", "slow-model"],
+        ["opencode[0]", "slow-model"],
+        ["opencode[1]", "fast-model"],
+      ].map(([slot, model], index) =>
+        attempt(subject, {
+          slot: slot ?? "",
+          platform: "opencode",
+          model: model ?? "",
+          attempt: index + 1,
+          outcome: "timeout",
+        })
+      )
+    );
+
+    const finding = heuristics(
+      sessionFacts(f.session, { records: [], lastSeq: 0 }, "complete")
+    ).find(({ source }) => source === "H1");
+
+    assert.match(
+      defined(finding).evidence,
+      /failed \(opencode\/slow-model ×2, opencode\/fast-model ×1\)/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("attempt rows persist once across callback and launch failure", async () => {
   const f = sessionFixture({ memory: true });
 

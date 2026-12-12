@@ -1877,7 +1877,7 @@ test("heuristic H1 reports repeated failures with model attribution, fallback re
     assert.equal(cliFinding.component, "references/platforms.md");
     assert.match(
       cliFinding.evidence,
-      /`timeout`: 2 of 3 CLI attempts failed \(codex ×2\), 2m 0s of driver time/u
+      /`timeout`: 2 of 3 CLI attempts failed \(codex\/gpt-6-sol ×2\), 2m 0s of driver time/u
     );
 
     const reserve = facts({

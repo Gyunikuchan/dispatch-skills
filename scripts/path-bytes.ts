@@ -977,11 +977,13 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "writer brief", portable: 11_569 },
   { label: "increment orchestrator brief", portable: 5793 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
-  { label: "explorer brief (pre-spec map)", portable: 8585 },
-  { label: "explorer brief (scope map)", portable: 9410 },
+  // NOTE: the tests item names size ceilings, pin tests and generators; wording trims offset all but 28 bytes of it.
+  { label: "explorer brief (pre-spec map)", portable: 8613 },
+  { label: "explorer brief (scope map)", portable: 9438 },
   { label: "explorer brief (research)", portable: 3913 },
   { label: "test-cleanup brief", portable: 6898 },
-  { label: "verifier brief", portable: 5781 },
+  // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule.
+  { label: "verifier brief", portable: 5884 },
   { label: "fix-review-lite brief", portable: 4007 },
   { label: "review prompt (code)", portable: 15_730 },
   { label: "review prompt (plan)", portable: 17_116 },

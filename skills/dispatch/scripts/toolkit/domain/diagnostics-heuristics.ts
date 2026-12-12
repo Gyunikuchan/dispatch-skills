@@ -383,9 +383,7 @@ const h1Failures = (
     const spent = sum(items.map((i) => i.durationMs));
     const quota = cls === "quota";
 
-    const attempts = tally(
-      items.map((i) => (quota ? `${i.platform}/${i.model}` : i.platform))
-    );
+    const attempts = tally(items.map((i) => `${i.platform}/${i.model}`));
 
     const recovery = quota
       ? `, ${quotaRecoveries(items, run)} recovered by fallback`

@@ -367,7 +367,7 @@ const syncReviewBlock = (
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
  * Both callers read the same gates in one order, so status routes the step that deliver would refuse. Focus stays with deliver, since status never checks it.
- * An unsynced opening without criterion evidence passes deliver, which does not read the trees then; status routes it to `review-settled`.
+ * An unsynced opening without criterion evidence passes deliver, which does not read the trees then; status routes the missing step (`checks-pending` or `inspection-pending`).
  */
 export const deliveryReadiness = async (
   ctx: Pick<HandlerContext, "deps" | "session" | "manifest">,
@@ -415,9 +415,7 @@ export const deliveryReadiness = async (
     const missing = await missingCriteria(ctx, fold, planChecks, cwd);
 
     if (missing.length) {
-      return synced
-        ? checksBlock(planChecks, missing)
-        : { route: "review-settled" };
+      return checksBlock(planChecks, missing);
     }
   }
 

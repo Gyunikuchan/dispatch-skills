@@ -1,6 +1,6 @@
 # Runtime verification brief
 
-Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Focus: The first module serves the fixture state.. Assignment: none. Your write scope is evidence under `<session>/verification`, never the read-only assignment. Edit no tests and add no checks; this overrides any focus text. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `lint run <claims.json> --session <session>` before returning; disposable repositories you create and remove are excepted.
+Work in `<worktree>` against base `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` and governing spec `<repo>/fixture.spec.md`. Focus: The first module serves the fixture state.. Assignment: none. Your write scope is evidence under `<session>/verification`, never the read-only assignment. Edit no tests and add no checks; this overrides any focus text. Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node <skill-root>/scripts/dispatch.ts lint run <claims.json> --session <session>` before returning; disposable repositories you create and remove are excepted for records of any authority, never the real session.
 
 ## Objective
 
@@ -51,6 +51,6 @@ In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before 
 
 Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction and evidence), limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. Store artifacts in `<session>/verification/1/`. Give each artifact a new path. If it exists, append `## Re-check`; leave earlier content unchanged.
 
-Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/1/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, a `req` and its grade's fields. `evidence`: session-relative files or HTTPS links; `source`: array of `path`, `path:<n>` or `path:<n>-<m>`. Add no keys but `added`.
+Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/1/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, `req`, `claim` and its grade's fields, and no other key but `added`. `evidence`: session-relative files or HTTPS links; `source`: array of `path`, `path:<n>` or `path:<n>-<m>`.
 
 Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`.

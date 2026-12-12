@@ -4047,7 +4047,7 @@ const TESTING_BAR = "Apply the embedded testing bar";
 
 const MISSED_CHECK_RULES = [
   "a static check before a test",
-  "add missed tests directly",
+  "durable test when a claim lacks one",
   "report each missed static check",
   "as a concern naming it in `alternative`",
 ];
@@ -5441,6 +5441,63 @@ test("brief verifier carries test scope only for testEdits true, whatever the fo
       assert.ok(allowed.includes("**testing**"), focus);
       assert.equal(allowed.includes(NO_EDITS), false, focus);
     }
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** The CLI path that a brief's `node <cli> lint run` command names. */
+const lintCliOf = (brief: string) =>
+  defined(/`node (?<cli>\S+) lint run /u.exec(brief)?.groups?.["cli"]);
+
+test("verifier and explorer briefs name the same forward-slash CLI path for lint", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const spec = f.artifact("spec.md", assignmentSpec(1));
+    const run = await runVerifierBrief(f, { specPath: spec });
+    assert.equal(run.exit, 0, run.out.summary);
+
+    const valuesPath = path.join(f.session, "explorer-values.json");
+
+    fs.writeFileSync(
+      valuesPath,
+      JSON.stringify({
+        objective: "Map.",
+        questions: "- Q?",
+        outputPath: "out.md",
+      })
+    );
+
+    f.lines.length = 0;
+
+    assert.equal(
+      await main(
+        [
+          "brief",
+          "explorer",
+          valuesPath,
+          "--session",
+          f.session,
+          "--host",
+          "codex",
+        ],
+        f.deps
+      ),
+      0,
+      JSON.stringify(f.lines)
+    );
+
+    const explorer = readJson(
+      defined(f.output().path),
+      withFields({ briefPath: text })
+    );
+
+    const cli = lintCliOf(briefText(defined(run.value).briefPath));
+
+    assert.equal(cli, lintCliOf(briefText(explorer.briefPath)));
+    assert.ok(cli.endsWith("/scripts/dispatch.ts"), cli);
+    assert.equal(cli.includes("\\"), false, cli);
   } finally {
     f.cleanup();
   }

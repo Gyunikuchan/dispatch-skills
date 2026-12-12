@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise covers two behaviours: MUST-recurrence step-back and multi-lane test cleanup (the cleanup-lanes module and its brief and commit wiring). It follows consolidation: `readTestCleanup` validates through the lane module's cleanup object and the lane state reuses `writeAtomic`.
-  const driverLocBudget = 76_122;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise, net 2 lines, adds the shared CLI path value that the verifier brief now renders like the explorer brief.
+  const driverLocBudget = 76_124;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`

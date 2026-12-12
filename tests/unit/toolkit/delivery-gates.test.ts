@@ -1572,19 +1572,32 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
   }
 });
 
-test("status alone routes an unsynced opening with missing criterion evidence to review-settled", async () => {
+test("status alone routes an unsynced opening with missing criterion evidence to its pending step while deliver passes", async () => {
   await withGates(async (s) => {
     await reviewedAndProved(s);
 
     assert.equal(await s.readiness("deliver"), null);
-    assert.deepEqual(await s.readiness("status"), {
-      route: "review-settled",
+    assert.deepEqual(asBlock(await s.readiness("status")), {
+      reason: "checks-required",
+      route: "checks-pending",
     });
 
     await s.evidence();
 
     assert.equal(await s.readiness("status"), null);
   });
+
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    await s.evidence();
+
+    assert.equal(await s.readiness("deliver"), null);
+    assert.deepEqual(asBlock(await s.readiness("status")), INSPECTION_BLOCK);
+
+    await s.inspected();
+
+    assert.equal(await s.readiness("status"), null);
+  }, INSPECT_PLAN);
 });
 
 test("a missing proof routes to verification-pending when a re-check is open and to review-settled otherwise", async () => {

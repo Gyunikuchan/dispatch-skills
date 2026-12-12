@@ -4154,8 +4154,8 @@ test("resume with an unreviewed review fix keeps the predicate's route while a g
 
     // The proof is absent, so the predicate blocks and its route wins over the lite review.
     assert.deepEqual(await s.resume(), {
-      reason: "review-settled",
-      action: "re-check",
+      reason: "checks-pending",
+      action: "check run",
     });
   } finally {
     s.f.cleanup();
@@ -4169,14 +4169,14 @@ test("resume with a settled review and no sync returns delivery-pending only onc
     s.completeRound();
 
     assert.deepEqual(await s.resume(), {
-      reason: "review-settled",
-      action: "re-check",
+      reason: "checks-pending",
+      action: "check run",
     });
 
     await s.verification();
     assert.deepEqual(await s.resume(), {
-      reason: "review-settled",
-      action: "re-check",
+      reason: "checks-pending",
+      action: "check run",
     });
 
     await s.evidence();
