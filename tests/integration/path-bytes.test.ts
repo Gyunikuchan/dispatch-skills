@@ -14,6 +14,7 @@ import {
   PACK_CEILINGS,
   PACK_LABELS,
   PATH_NAMES,
+  RESERVE,
   SKILL_LINKS,
   USAGE,
   checkGrowth,
@@ -731,6 +732,24 @@ test("growth above the baseline fails and a smaller figure passes", () => {
   assert.match(defined(errors[0]), /implement.*workload/u);
 });
 
+const implementAt = (workload: number): Partial<Record<PathName, Figures>> => ({
+  implement: { ...BASELINE.implement, workload, editableWorkload: 0 },
+});
+
+test("a gated figure below the baseline but above baseline less reserve fails", () => {
+  const limit = BASELINE.implement.workload - RESERVE.implement;
+
+  assert.deepEqual(checkGrowth(implementAt(limit), BASELINE, RESERVE), []);
+  assert.deepEqual(checkGrowth(implementAt(limit + 1)), []);
+
+  const errors = checkGrowth(implementAt(limit + 1), BASELINE, RESERVE);
+  assert.equal(errors.length, 1);
+  assert.match(
+    defined(errors[0]),
+    new RegExp(`implement workload.*less the ${RESERVE.implement} reserve`, "u")
+  );
+});
+
 test("the report prints distinct, workload and editable bytes with reductions for both paths", () => {
   const result = measure(readFile);
   const renderedReport = formatReport(result);
@@ -1294,6 +1313,22 @@ test("report enforces the actor-pack ceilings", async () => {
 
   assert.deepEqual(
     checkPackCeilings(rows, [{ label: "verifier brief", portable }]),
+    []
+  );
+
+  assert.deepEqual(
+    checkPackCeilings(rows, [
+      { label: "verifier brief", portable, reserve: 1 },
+    ]),
+    [
+      `verifier brief grew to ${portable} portable bytes above ceiling ${portable} less the 1 reserve`,
+    ]
+  );
+
+  assert.deepEqual(
+    checkPackCeilings(rows, [
+      { label: "verifier brief", portable: portable + 5, reserve: 5 },
+    ]),
     []
   );
 

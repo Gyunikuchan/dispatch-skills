@@ -70,20 +70,25 @@ test("toolkit stays within the structural size budgets", () => {
   );
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   assert.ok(
-    bytes <= 7197,
-    `SKILL.md bytes ${bytes} exceeds 7197 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 7054,
+    `SKILL.md bytes ${bytes} exceeds 7054 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
   const hostRulesBytes = dispatchRulesBytes("host");
   // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled.
   assert.ok(
-    hostRulesBytes <= 5000,
-    `hostRules ${hostRulesBytes} bytes exceed the 5000 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
+    hostRulesBytes <= 4817,
+    `hostRules ${hostRulesBytes} bytes exceed the 4817 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
   );
 });
 
-const STEP_BUDGET = 33_700;
+// NOTE: each budget is the measured largest row plus a reserve that the later increments of this optimization spend; a change that adds n bytes to a measured row lowers the matching reserve by n in the same commit, and the final tightening sets both reserves to 0 and each budget to its measured value.
+const STEP_BUDGET = 32_734;
 
-const PLAN_AUTHORING_BUDGET = 28_100;
+const STEP_RESERVE = 1500;
+
+const PLAN_AUTHORING_BUDGET = 25_339;
+
+const PLAN_AUTHORING_RESERVE = 400;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {
@@ -200,14 +205,14 @@ test("verb steps stay within the per-step byte budgets, counting help pointers b
         stepReadBytes(defined(cells[1]), toolkitText) + skillBytes + guideBytes;
 
       assert.ok(
-        total <= STEP_BUDGET,
-        `${guide} step reads ${total} bytes exceed ${STEP_BUDGET}: ${row.trim()}`
+        total <= STEP_BUDGET - STEP_RESERVE,
+        `${guide} step reads ${total} bytes exceed ${STEP_BUDGET} less the ${STEP_RESERVE} reserve: ${row.trim()}`
       );
 
       if (guide === "plan") {
         assert.ok(
-          total <= PLAN_AUTHORING_BUDGET,
-          `plan authoring step reads ${total} bytes exceed ${PLAN_AUTHORING_BUDGET}: ${row.trim()}`
+          total <= PLAN_AUTHORING_BUDGET - PLAN_AUTHORING_RESERVE,
+          `plan authoring step reads ${total} bytes exceed ${PLAN_AUTHORING_BUDGET} less the ${PLAN_AUTHORING_RESERVE} reserve: ${row.trim()}`
         );
       }
     }

@@ -353,38 +353,55 @@ export const SKILL_LINKS = {
   },
 } satisfies Record<string, Record<PathName, boolean>>;
 
-// NOTE: current-head ceilings of the per-verb reading (the `after` model): a reset sets each to its measured figure plus 200 B rounded up to 100 B; git history records each reset.
+// NOTE: current-head ceilings of the per-verb reading (the `after` model), each set to its measured figure plus `RESERVE`; git history records each reset. A reset to measured sets every reserve to 0 once no later change still needs it.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 58_300,
-    workload: 58_300,
-    editableDistinct: 44_700,
-    editableWorkload: 44_700,
+    distinct: 57_669,
+    workload: 57_669,
+    editableDistinct: 44_699,
+    editableWorkload: 44_699,
   },
   review: {
-    distinct: 38_200,
-    workload: 38_200,
-    editableDistinct: 25_400,
-    editableWorkload: 25_400,
+    distinct: 37_301,
+    workload: 37_301,
+    editableDistinct: 25_399,
+    editableWorkload: 25_399,
   },
   verify: {
-    distinct: 23_200,
-    workload: 23_200,
-    editableDistinct: 21_600,
-    editableWorkload: 21_600,
+    distinct: 23_177,
+    workload: 23_177,
+    editableDistinct: 21_599,
+    editableWorkload: 21_599,
   },
   plan: {
-    distinct: 66_500,
-    workload: 66_500,
-    editableDistinct: 48_400,
-    editableWorkload: 48_400,
+    distinct: 65_515,
+    workload: 65_515,
+    editableDistinct: 48_399,
+    editableWorkload: 48_399,
   },
   implement: {
-    distinct: 71_700,
-    workload: 71_700,
-    editableDistinct: 54_800,
-    editableWorkload: 54_800,
+    distinct: 70_729,
+    workload: 70_729,
+    editableDistinct: 54_799,
+    editableWorkload: 54_799,
   },
+};
+
+// NOTE: headroom that later increments spend, per verb; a gated figure fails above `BASELINE - RESERVE`, so a change that adds n bytes to a verb's reading lowers its reserve by n in the same commit.
+export const RESERVE: Record<PathName, number> = {
+  design: 523,
+  review: 390,
+  verify: 388,
+  plan: 432,
+  implement: 1679,
+};
+
+const NO_RESERVE: Record<PathName, number> = {
+  design: 0,
+  review: 0,
+  verify: 0,
+  plan: 0,
+  implement: 0,
 };
 
 // SECTION: Sections and bytes
@@ -780,7 +797,8 @@ const GATED = new Set<keyof Figures>(["workload", "editableWorkload"]);
 
 export const checkGrowth = (
   result: Partial<Record<PathName, Figures>>,
-  baseline: Record<PathName, Figures> = BASELINE
+  baseline: Record<PathName, Figures> = BASELINE,
+  reserve: Record<PathName, number> = NO_RESERVE
 ) => {
   const errors: string[] = [];
 
@@ -790,9 +808,11 @@ export const checkGrowth = (
     }
 
     for (const [key, label] of LABELS) {
-      if (GATED.has(key) && figures[key] > baseline[name][key]) {
+      const limit = baseline[name][key] - reserve[name];
+
+      if (GATED.has(key) && figures[key] > limit) {
         errors.push(
-          `${name} ${label} grew to ${figures[key]} bytes above baseline ${baseline[name][key]}`
+          `${name} ${label} grew to ${figures[key]} bytes above baseline ${baseline[name][key]}${reserve[name] > 0 ? ` less the ${reserve[name]} reserve` : ""}`
         );
       }
     }
@@ -891,7 +911,12 @@ export const main = (
     return 0;
   }
 
-  const errors = checkGrowth(result, baseline);
+  // NOTE: a reserve travels with its baseline, so an injected baseline gets none.
+  const errors = checkGrowth(
+    result,
+    baseline,
+    baseline === BASELINE ? RESERVE : NO_RESERVE
+  );
 
   // NOTE: the gate prints the full figures only on growth; a pass prints one line because `npm test` output enters every agent's context.
   io.stdout(
@@ -969,23 +994,25 @@ export interface PackRow {
 export interface PackCeiling {
   label: string;
   portable: number;
+  /** Headroom that later increments spend: the row fails above `portable - reserve`; a change that adds n bytes lowers it by n. */
+  reserve?: number;
 }
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  { label: "host brief", portable: 4848 },
-  { label: "writer brief", portable: 12_157 },
-  { label: "increment orchestrator brief", portable: 5795 },
+  { label: "host brief", portable: 4843 },
+  { label: "writer brief", portable: 11_569 },
+  { label: "increment orchestrator brief", portable: 5793 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
-  { label: "explorer brief (pre-spec map)", portable: 8642 },
-  { label: "explorer brief (scope map)", portable: 9467 },
-  { label: "explorer brief (research)", portable: 3970 },
-  { label: "test-cleanup brief", portable: 7535 },
-  { label: "verifier brief", portable: 6186 },
-  { label: "fix-review-lite brief", portable: 4102 },
-  { label: "review prompt (code)", portable: 16_658 },
-  { label: "review prompt (plan)", portable: 18_066 },
-  { label: "review prompt (design)", portable: 13_140 },
+  { label: "explorer brief (pre-spec map)", portable: 8585 },
+  { label: "explorer brief (scope map)", portable: 9410 },
+  { label: "explorer brief (research)", portable: 3913 },
+  { label: "test-cleanup brief", portable: 7502, reserve: 800 },
+  { label: "verifier brief", portable: 6181, reserve: 400 },
+  { label: "fix-review-lite brief", portable: 4007 },
+  { label: "review prompt (code)", portable: 15_730 },
+  { label: "review prompt (plan)", portable: 17_116 },
+  { label: "review prompt (design)", portable: 12_529 },
 ];
 
 export interface ReportOptions {
@@ -1150,16 +1177,16 @@ export const checkPackCeilings = (
   rows: readonly PackRow[],
   ceilings: readonly PackCeiling[] = PACK_CEILINGS
 ) =>
-  ceilings.flatMap(({ label, portable }) => {
+  ceilings.flatMap(({ label, portable, reserve }) => {
     const row = rows.find((candidate) => candidate.label === label);
 
     if (row === undefined) {
       return [`${label}: no such pack row`];
     }
 
-    return row.portable > portable
+    return row.portable > portable - (reserve ?? 0)
       ? [
-          `${label} grew to ${row.portable} portable bytes above ceiling ${portable}`,
+          `${label} grew to ${row.portable} portable bytes above ceiling ${portable}${reserve === undefined ? "" : ` less the ${reserve} reserve`}`,
         ]
       : [];
   });

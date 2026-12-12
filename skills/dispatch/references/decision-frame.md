@@ -87,7 +87,7 @@ Consequences: <trade-offs, how to reverse>
 
 Present the recurring findings, each prior accepted fix and why it failed (verified at source), inspected feasibility and uncertainty. Recommend keeping, relaxing or splitting the requirement with alternatives. Intent changes follow [spec operation](spec-stage.md#revision-protocol).
 
-A step-back outcome `user` ([step-back procedure](review-rules.md#step-back-procedure)) enters here: present the cause shared by the round's fix-induced findings and hot units, why `patch`, `rewrite` and `re-author` do not remove it, and one recommended option.
+A step-back outcome `user` enters here: present the [step-back procedure's](review-rules.md#step-back-procedure) shared cause, why `patch`, `rewrite` and `re-author` do not remove it, and one recommended option.
 
 A `review-ceiling` refusal is the [continuation rule's](review-rules.md#rounds-and-convergence) ceiling branch. Recommend exactly one option from the evidence:
 

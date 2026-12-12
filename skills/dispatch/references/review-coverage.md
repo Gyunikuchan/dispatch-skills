@@ -27,6 +27,6 @@ The `decision` follows from the open slots:
 
 ### Repository changes from native voices
 
-A round that ran a host-platform voice as a native subagent compares each checkout before native launch and after native replies arrive, without discarding work. [`review run`](toolkit.md#review-run) reports the difference as `repositoryChanges`, and [`status show`](toolkit.md#status-show) lists every report the rules below leave open.
+A native voice of the host platform shares the checkout, so [`review run`](toolkit.md#review-run) compares it before launch and after the replies arrive and reports the difference as `repositoryChanges`, discarding no work; [`status show`](toolkit.md#status-show) lists every report the rules below leave open.
 
 Inspect each changed path and check affected findings against current code: a voice's clean result is unproven for changed paths inside the review scope. When you can explain the change, record the explanation in a `note` ledger record with key `repository-changes:<review>:<round>:<reportSeq>` and continue with the kept work. An unavailable check leaves clean results unproven in the same way and is closed with the same key. To rerun the affected voices instead, record the rerun decision with key `repository-rerun:<review>:<round>:<reportSeq>` (by user with a quote), then run `review run`. When you cannot explain the change, stop before delivery or approval and put the paths to the user with a [Decision Frame](decision-frame.md).

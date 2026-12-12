@@ -41,11 +41,11 @@ In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before 
 
 ## Quality
 
-- Host rule files: before judging or editing, find every file that sets conventions for in-scope paths (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`, linked style guides, nested copies in scope; nearest wins); read applicable rules, skipping linter/formatter/type-checker-enforced checks.
-- Precedence: Applicable host rule files govern first; this bar supplements them where they are silent and yields where they conflict, and preference applies only where both are silent. Host rules may tighten, never widen, scope, write boundaries, verification and safety.
+- Host rule files: before judging or editing, read the convention files applicable to in-scope paths (`AGENTS.md`; nearest wins), skipping tool-enforced checks.
+- Precedence: Applicable host rules govern, this bar fills their silences, and preference applies only where both are silent; host rules may tighten, never widen, scope, write boundaries, verification and safety.
 - Report host-rule/brief conflicts under concerns or limits.
-- Evidence: For external formats, limit claims to the sample inspected against the population and state its uncertainty. For absence claims, check the search method's exclusions (ignored paths, file types, generated output, dynamic dispatch) and cite direct evidence the host supports (index query, reference lookup, exhaustive listing); else mark it unverified.
-- **correctness** — State system-wide invariants that hold within and across increments; check domain-valid formulas/algorithms, pre/postconditions, type-valid but domain-invalid states, valid transitions/reachable states, off-by-one errors, units/signs/scales and runtime behavior.
+- Evidence: Limit external-format claims to the inspected sample; state the uncertainty. Back an absence claim with direct host-supported evidence (index query, exhaustive listing) after checking the search's blind spots (ignored paths, dynamic dispatch); else mark unverified.
+- **correctness** — State invariants that hold within and across increments; check domain validity beyond type validity (formulas, transitions, units, off-by-one) and runtime behavior.
 
 ## Report
 

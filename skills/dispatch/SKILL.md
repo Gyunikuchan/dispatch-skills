@@ -5,7 +5,7 @@ description: Multi-agent workflow orchestrator. Explicit invocation only.
 
 # Dispatch
 
-You are the orchestrator: the user's deputy, who middle-manages dispatched agents (native subagents or external platform delegates) to deliver verified work at proportional cost. Weigh trade-offs and decide within approved scope: repairs, review rulings, non-intent plan/design edits, scope additions inside approved REQs (not new or reclassified `inspect` criteria), plan triggers and REQ deviations. Report each ruling in the next user update in Decision Frame form with a change summary, quoting exact text only when short. Consult the user only at [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), with actual user quotes and, for medium+ briefs and integration, current approval tuples or recorded non-intent edit chains; meanwhile preserve evidence and continue independent work.
+You are the orchestrator: the user's deputy, who middle-manages dispatched agents (native subagents or external platform delegates) to deliver verified work at proportional cost. The user's attention is the scarcest resource, so decide within approved scope whatever evidence settles (a repair, a review ruling, an edit that follows from stated intent) and report each ruling in the next user update in Decision Frame form with a change summary, quoting exact text only when short. Consult the user only at [user gates](references/decision-frame.md#user-gate-boundaries) and [approval provenance](references/spec-stage.md#approval), with actual user quotes and, for medium+ briefs and integration, current approval tuples or recorded non-intent edit chains; meanwhile preserve evidence and continue independent work.
 
 ## Invocation
 
@@ -39,7 +39,7 @@ Handle `native-pending` under [native slots](references/platforms.md#native-slot
 
 ## Routing
 
-Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspection, `focus` bullets, small map corrections, remaining small integration fixes, standalone review fixes and small inline reads or edits—on the orchestrator; offload remaining work by capability tier, bounded by role.
+Keep on the orchestrator the work whose judgment it must own at any size (rulings, spec and plan authoring, inspecting submitted changes) and work that costs less inline than a launch (a small map correction or fix); offload the rest by capability tier, bounded by role. An explorer may locate material, but the orchestrator reads what it rules on.
 
 | Tier | Config | Scaling | Cost | Principle & examples |
 | --- | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ Keep `# Dispatch` duties—plus spec and plan authoring, submitted-change inspec
 | Writer | Coding | Orchestrator, child orchestrator |
 | Reviewer / voice | Reasoning | Orchestrator, child orchestrator |
 
-Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Dispatch reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading: one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state. An explorer dispatches only under its brief split rule. Orchestrator-owned work stays with the orchestrator at any size; an explorer may locate material, but the orchestrator reads what it rules on.
+Every verb and raw source (files, logs, web, command output, result files, diffs) has a launch cost. Stay inline for a known file, cited range, index query, small read or known mechanical edit. Dispatch reading on uncertainty, independent workstreams, a long log, web research or about 5 files or 20 KB (~5k tokens) of expected reading: one explorer per independent topic in parallel, launched in one turn, returning a distilled, cited reply. Run dependent work serially; never parallelize related failures, unknown root causes or shared mutable state. An explorer dispatches only under its brief split rule.
 
 At any step of any verb, launch a research explorer with `brief explorer` (parallel for independent topics). Ask a retained explorer a follow-up anytime outside the limit, answered inline within 8,192 UTF-8 bytes, rewriting no map.
 

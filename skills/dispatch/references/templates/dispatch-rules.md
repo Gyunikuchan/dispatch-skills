@@ -3,26 +3,32 @@
 ## Launch
 
 <!-- role: host, child-orchestrator, explorer -->
-Give each subagent a self-contained brief: objective, decisions, constraints, current state, next action and required evidence, with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
+Give each subagent a self-contained brief (objective, decisions, constraints, current state, next action, required evidence) with paths resolved and owned paths named for the recipient; never repeat workspace rule files.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
-Request fresh context without parent history through the host's control; if unsupported or unverifiable, continue and report that once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
+Request fresh context without parent history via the host's control; if unsupported or unverifiable, continue and report it once in the final handoff. Tell utility workers and writers to return early or ask when unsure or out of tier. Keep reply schemas and gates; these rules grant no write authority.
 <!-- /role: host, child-orchestrator -->
 
 <!-- role: host -->
 When invoked with `(pins)`, pass `--pins "<pins>"` on `delegate run` and `review run` (every round).
-
-Launch every native subagent except a child orchestrator (inherited) exactly as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
 <!-- /role: host -->
 
-<!-- role: child-orchestrator -->
-Launch every native subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit. {{utilityLaunch}}
-<!-- /role: child-orchestrator -->
+<!-- role: host, child-orchestrator, explorer -->
+Launch each subagent as its `launchAs` line states: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
+<!-- /role: host, child-orchestrator, explorer -->
 
-<!-- role: explorer -->
-{{utilityLaunch}} Launch every subagent exactly this way: if one fails, continue it or launch the next model the user configured for cost and capability; never substitute or inherit.
-<!-- /role: explorer -->
+<!-- role: host -->
+Only a child orchestrator inherits its tier.
+<!-- /role: host -->
+
+<!-- role: child-orchestrator, explorer -->
+{{utilityLaunch}}
+<!-- /role: child-orchestrator, explorer -->
+
+<!-- role: host, child-orchestrator, explorer -->
+Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
+<!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
 If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
@@ -35,7 +41,7 @@ Await completion notices; never poll status, reread outputs or sleep-loop while 
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host, child-orchestrator -->
-Retain handles until run end or host drop. Continue any retained agent with a concise targeted reaction when a follow-up depends on its prior reading; it keeps its model, write boundary and reply rules. Follow-ups return inline without files unless writing newly assigned paths (such as child increment continuation, newly assigned map or evidence paths, or an assigned review fix, which also replies inline), and never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch), or for a new review round. Never replace or duplicate work only for fresh context.
+Retain handles until run end or host drop. Continue a retained agent with a targeted reaction when a follow-up depends on its prior reading; it keeps its model, write boundary and reply rules. Follow-ups reply inline without files unless writing newly assigned paths (child increment continuation, new map or evidence paths; an assigned review fix also replies inline); never overwrite an existing `replyPath`, `reportPath` or map. Launch fresh for unrelated topics, when the host cannot continue (after reconciling any prior launch), or for a new review round; never replace or duplicate work only for fresh context.
 <!-- /role: host, child-orchestrator -->
 
 ## Replies and fallback
@@ -67,12 +73,12 @@ Two writers never share a worktree.
 ## Write boundaries
 
 <!-- role: host, child-orchestrator -->
-Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](quality-bar.md#shared)).
+Each role writes only inside its boundary; no role runs Git write commands ([Git boundary](quality-bar.md#shared)). The orchestrator or a child orchestrator launches:
 
-- Utility worker (Utility; launched by the orchestrator or a child orchestrator): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
-- Writer (Coding; launched by the orchestrator or a child orchestrator): writes assigned task paths, or the integration worktree for a review fix.
-- Reviewer or voice (Reasoning; launched by the orchestrator or a child orchestrator): launches nothing and reads directly; writes `replyPath` only.
-- Explorer, map or research (Utility; launched by the orchestrator, a child orchestrator or a lead explorer): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
+- Utility worker (Utility): launches nothing; writes assigned paths only; runs no toolkit except `lint run` on an assigned map.
+- Writer (Coding): writes assigned task paths, or the integration worktree for a review fix.
+- Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
+- Explorer, map or research (Utility): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
 <!-- /role: host, child-orchestrator -->
 <!-- role: host -->
 - Child orchestrator (inherited tier; launched by the orchestrator): may launch Utility, Coding and Reasoning roles; writes increment session files only.
