@@ -1,6 +1,6 @@
 # dispatch-skills
 
-[![Version](https://img.shields.io/badge/version-v0.8.7-blue.svg)](package.json) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%5E22.23.5%20%7C%7C%20%3E%3D24.11-brightgreen.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-v0.9.0-blue.svg)](package.json) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![Node.js](https://img.shields.io/badge/node-%5E22.23.5%20%7C%7C%20%3E%3D24.11-brightgreen.svg)](package.json)
 
 ![Dispatch Skills — Orchestrator, Explorers, Reviewers, Writers, Verifiers, and Cleaners](docs/assets/banner.webp)
 
@@ -81,7 +81,7 @@ You need Node.js `^22.23.5 || >=24.11`, Git 2.38 or later and at least one agent
 npx skills add Gyunikuchan/dispatch-skills -s '*'
 
 # A release tag (or branch): a fixed version that only changes when you reinstall
-npx skills add Gyunikuchan/dispatch-skills#v0.8.7 -s '*'
+npx skills add Gyunikuchan/dispatch-skills#v0.9.0 -s '*'
 ```
 
 `-s '*'` installs `dispatch` and its alias skills. Install them all in the same scope (all project or all global `-g`) so the aliases can find `dispatch`.

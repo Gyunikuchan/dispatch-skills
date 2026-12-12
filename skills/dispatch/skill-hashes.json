@@ -1,5 +1,5 @@
 {
-  "$version": "0.8.7",
+  "$version": "0.9.0",
   "SKILL.md": "5e9311e99420c0aeb6f72e205d016c94131b555b8302cccd723d0334d216fd15",
   "references/artifact-readability.md": "e08591827c3e794906b1254971932ae230614f116779c39fabdfee2cf53aa0dd",
   "references/decision-frame.md": "ccb9d330f64c6be967b12ef272faacb8857dda76d2b8668e6e8b124266bc8dcf",

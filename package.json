@@ -1,6 +1,6 @@
 {
   "name": "dispatch-skills",
-  "version": "0.8.7",
+  "version": "0.9.0",
   "description": "Dispatch makes your coding agent your deputy: it orchestrates native subagents and external platform delegates to deliver verified work at proportional cost and minimal routine coordination.",
   "keywords": [
     "agent-skills",

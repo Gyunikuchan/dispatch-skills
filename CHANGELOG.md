@@ -6,25 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-- Review marks `step-back due` from round 2 when a unit that had an accepted MUST fix draws a MUST again, one round before a hot unit can; a first MUST after a SHOULD does not mark it.
-- Test cleanup of a large test diff (two or more test paths that change more than 800 lines) runs in 2 to 5 file-disjoint lanes, one worker at a time, then a sweep; `worktree commit --test-cleanup-json` takes the array of lane report paths. A missing or invalid lane report relaunches that lane.
-- `worktree commit --test-cleanup` and `--test-cleanup-json` no longer need `--reason`: the call derives one from the counts, and a retry reuses the header of the commit it recovers. Other commits still require `--reason`.
-- `bind` accepts absolute and backslash paths inside the repository and stores them repository-relative; a path outside the repository or with a `..` segment refuses `invalid-record` and names the expected path.
-- A clean caller sync keeps an `Evidence: inspect` ruling when every `Review:` path is byte-identical, and verification records keep retired claim IDs, so a later re-check neither owes nor re-emits a retired claim.
-- Dispatch's agent-read prose states principles with their reasons instead of exhaustive lists, which cuts the host's per-step context, and the byte and line ceilings lock to the new sizes.
+## [0.9.0] - 2026-12-12
 
-- **Breaking:** Each session keeps its tool-internal state in one SQLite database, `session.db`: the ledger, the manifest, quota records, the build cache, diagnostics captures and session, review and delegate leases. It replaces `ledger.jsonl`, `manifest.json`, `.state/lock`, the claim lock files and the `.state/quota`, `.state/build-cache.json` and `.state/diagnostics` stores; handoff files stay files. A session created before this change refuses `legacy-session` and stays unchanged; start a new session. Open `session.db` with any SQLite client to inspect it ([ADR 0025](docs/decisions/0025-session-database.md), [Inspect a session database](skills/dispatch/references/readme/troubleshooting.md#inspect-a-session-database)).
-- Verbless runs ground, ask only material questions and fulfil the request under the base layer with subagents; they start no spec or verb workflow until you name a verb, and may only recommend one. `SKILL.md` drops its plan/design recommendation line, and the new-session `session init` hint now names a grounding explorer (`Ground`) instead of the Scope Round.
-- Launch rules treat configured models as the user's cost and capability choice: when a model cannot start or finish for any cause, the orchestrator continues its handle or launches the next configured model, and reports a blocker when the configured models run out. Doing a subagent's work inline is limited to hosts with no launch tool. Host files drop their duplicate `else`-model relaunch sentence.
-- **Breaking:** Dispatch requires Node.js `^22.23.5 || >=24.11` (latest Node 22 LTS, or Node 24 LTS and later).
-- Implement skips duplicate check runs: the final `worktree land` defers its check to the step 6 `check run`, and that evidence stands when test cleanup leaves HEAD unchanged.
-- **Breaking:** Removed the `solo` value of `brief explorer`; it now fails as an unknown value. Every explorer launched by the orchestrator or a child orchestrator is a lead and may nest one level; a nested explorer launches nothing. Explorer briefs also drop map-grounding text from research briefs, dangling rule names and the Fix bar and New-mechanism bar lines (`brief fix-review-lite` reads the `code` quality slice).
-- Explorer briefs replace the 15-file / 60 KB shard floor with a startup-cost rule and apply the shared-contract coverage explorer only when the lead nests.
-- The test-cleanup brief shows an empty `removed` example and defines `removed` as criteria whose `Check:` the cleanup left running no test, with why a wrong entry is worse than a missed one; its coverage rule now reads as one principle.
-- The level rubric treats prompts, skills and other agent-read instructions as runtime behaviour, so such changes no longer fit `low`; the run-level step links the rubric where it proposes a level.
-- **Breaking:** `session init` and `session reactivate` print the host-role dispatch rules plus the host, Windows and diagnostics rules as `hostRules`, write a reference copy to `<session>/.state/briefs/host.md`, and return `instructions` that say to follow `hostRules` and name that copy; a render or write fault returns `ok:false` with no `hostRules` or `instructions`. `doctor run` no longer returns `instructions`. Launch rules moved from `SKILL.md`, the writer brief renderer and the host files into the role-tagged `templates/dispatch-rules.md` ([ADR 0015](docs/decisions/0015-subagent-routing-and-dispatch-rules.md)); `SKILL.md` keeps routing and a pointer to the host brief.
-- **Breaking:** Removed the `read-commands` config key; `doctor` reports it as an unrecognized key (`config-invalid`) until you delete it. Delegates no longer apply read-command allowlists.
-- **Breaking:** CLI delegates run headless with read and write access and no approval prompt, instead of read-only. `sandbox` stays optional OS containment. The table lists the access change per provider:
+- **Breaking:** Each session keeps its tool-internal state (ledger, manifest, quota, build cache, diagnostics, leases) in one SQLite database, `session.db`; handoff files stay files. Sessions created before this release refuse `legacy-session`; start a new session. Open `session.db` with any SQLite client to inspect it ([ADR 0025](docs/decisions/0025-session-database.md), [Inspect a session database](skills/dispatch/references/readme/troubleshooting.md#inspect-a-session-database)).
+- **Breaking:** Dispatch requires Node.js `^22.23.5 || >=24.11`.
+- **Breaking:** CLI delegates run headless with read and write access and no approval prompt, instead of read-only; `sandbox` stays optional OS containment. Claude delegates need Claude Code 2.1.259 or later. The table lists the access change per provider:
 
   | Provider | `sandbox: true` before → after | `sandbox: false` before → after |
   | --- | --- | --- |
@@ -34,13 +20,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   | OpenCode | read-only agent in bubblewrap → writes in bubblewrap (working directory writable) | read-only agent → unrestricted writes and shell, no OS containment |
   | Antigravity | plan mode, `sandbox` not wired → writes, no OS containment | plan mode → writes, no OS containment |
 
-- **Breaking:** Claude delegates need Claude Code 2.1.259 or later (`--permission-prompts`).
-- **Breaking:** No provider argv denies subagents. The delegate no-subagent rule and the no-edit rule for review, analysis, and research live in the work brief only, not in mode flags.
-- **Breaking:** Codex `sandbox: true` now means `workspace-write` (workspace writes, no network) instead of `read-only`. OpenCode no longer requires a read-only agent, and `sandbox: true` runs with the working directory writable in bubblewrap.
-- **Breaking:** Session `doctor.coding` and `doctor.utility` list only the declared host; `doctor run` without `--host` is unchanged.
-- Host and OS rules moved to `references/hosts/*.md`; session `instructions` emit one pointer sentence, launch lines use one host-neutral format, and child orchestrators run on every host without the capability handshake (a child that cannot launch agents returns `blocked`).
-- **Breaking:** Renamed the three top-level tier config tables (`utility-subagents` → `utility`, `write-subagents` → `coding`, `read-delegates` → `reasoning`) and aligned `doctor` JSON fields (`writers` → `coding`, `writersByLevel` → `codingByLevel`, `readDelegates` → `reasoning`). Removed retired config-key handling (`explore-subagents`, `nativeSubagents`) so legacy keys fail standard unrecognized-key validation. Unified agent continuation in `SKILL.md` (dropping the per-role `May be continued` column and restrictions such as `test cleanup no`, while keeping fresh review rounds and write-immutability invariants).
-- `brief fix-review-lite [<target>]` renders every lite review (plan, design, code and sync) from one template and one core, so a code or sync review no longer needs a hand-built `brief explorer` brief. A target is a plan or design path or a code review ID; with none, it renders the oldest owed review (sync, code, then plan or design). `status show` routes owed code lite debt as `fix-review-lite-pending` once the delivery gates pass, and its `owedLite` carries `kind`. Every note skeleton reads `kind <kind>; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>`. A hand edit to a `[GENERATED]` path no longer owes a sync lite review; regenerate it with the plan-declared command.
+- **Breaking:** Config tier tables are renamed (`utility-subagents` → `utility`, `write-subagents` → `coding`, `read-delegates` → `reasoning`), with matching `doctor` JSON fields; the `read-commands` key and retired legacy keys now fail as unrecognized keys.
+- **Breaking:** `session init` and `session reactivate` print the host launch rules as `hostRules` and save a copy to `<session>/.state/briefs/host.md`; `doctor run` no longer returns `instructions`, and session `doctor` lists only the declared host ([ADR 0015](docs/decisions/0015-subagent-routing-and-dispatch-rules.md)).
+- **Breaking:** `brief explorer` drops the `solo` value; every explorer is a lead that may nest one level.
+- Verbless runs fulfil the request with subagents and start no spec or verb workflow until you name a verb.
+- When a configured model cannot start or finish, the orchestrator moves to the next configured model and reports a blocker only when none remain.
+- `brief fix-review-lite` renders every lite review (plan, design, code and sync) from one template, and `status show` routes owed code lite reviews.
+- Large test cleanups run in file-disjoint lanes, test-cleanup commits no longer need `--reason`, and implement skips duplicate check runs.
+- Review steps back sooner when a fixed unit draws a MUST again, and a clean caller sync keeps its inspection ruling.
+- `bind` accepts absolute and backslash paths inside the repository.
+- Agent-read instructions are shorter and state principles with reasons, which cuts per-step context; changes to them no longer rate as `low` level.
 
 ## [0.8.7] - 2026-12-02
 
