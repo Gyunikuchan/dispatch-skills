@@ -609,19 +609,7 @@ test("no test literal repeats a sentence of a shipped doc without a reason note"
 // Known overlaps at introduction; lower or drop an entry when a merge removes its windows.
 // NOTE: `self-build.md + toolkit.md` keeps its window: the self-build step shows the exact `session controller-capture` command a self-build run types, and a link alone would hide its flags.
 const DUPLICATE_BASELINE = {
-  "skills/dispatch/references/decision-frame.md + skills/dispatch/references/review-rules.md": 1,
-  "skills/dispatch/references/diagnostics-format.md + skills/dispatch/references/toolkit.md": 1,
-  "skills/dispatch/references/review-coverage.md + skills/dispatch/references/toolkit.md": 1,
   "skills/dispatch/references/self-build.md + skills/dispatch/references/toolkit.md": 1,
-  "skills/dispatch/references/toolkit.md + skills/dispatch/references/verbs/verify.md": 1,
-} satisfies Readonly<Record<string, number>>;
-
-// NOTE: windows that later increments of the doc optimization may spend; a pair asserts at most `DUPLICATE_BASELINE - DUPLICATE_RESERVE`, so a change that adds a shared window lowers that pair's reserve by 1 in the same commit.
-const DUPLICATE_RESERVE = {
-  "skills/dispatch/references/decision-frame.md + skills/dispatch/references/review-rules.md": 1,
-  "skills/dispatch/references/diagnostics-format.md + skills/dispatch/references/toolkit.md": 1,
-  "skills/dispatch/references/review-coverage.md + skills/dispatch/references/toolkit.md": 1,
-  "skills/dispatch/references/toolkit.md + skills/dispatch/references/verbs/verify.md": 1,
 } satisfies Readonly<Record<string, number>>;
 
 test("orchestrator references share no new sentence beyond the duplicate baseline", () => {
@@ -632,20 +620,6 @@ test("orchestrator references share no new sentence beyond the duplicate baselin
     ),
     []
   );
-});
-
-test("reserved duplicate pairs stay within their baseline less the reserve", () => {
-  const counts = docDuplicates(readTree("skills/dispatch", ".md"));
-  const baseline = new Map(Object.entries(DUPLICATE_BASELINE));
-
-  for (const [pair, reserve] of Object.entries(DUPLICATE_RESERVE)) {
-    const limit = (baseline.get(pair) ?? 0) - reserve;
-
-    assert.ok(
-      (counts[pair] ?? 0) <= limit,
-      `${pair} share ${counts[pair] ?? 0} ${FRAGMENT_WORDS}-word windows; the limit is ${limit} (baseline less the ${reserve} reserve)`
-    );
-  }
 });
 
 test("a sentence repeated across two orchestrator docs grows the count and exempt trees are skipped", () => {

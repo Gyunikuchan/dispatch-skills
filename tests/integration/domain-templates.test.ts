@@ -16,6 +16,7 @@ import {
 import { REVIEW_TAGS_BY_KIND } from "../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import { parseSpec } from "../../skills/dispatch/scripts/toolkit/domain/spec.ts";
 import { reviewPrompt } from "../../skills/dispatch/scripts/toolkit/prompts.ts";
+import { renderTemplate } from "../../skills/dispatch/scripts/toolkit/template-blocks.ts";
 import { renderWalkthrough } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import type { WalkthroughView } from "../../skills/dispatch/scripts/toolkit/walkthrough.ts";
 import { defined } from "../helpers/guards.ts";
@@ -547,6 +548,9 @@ const VERIFIER_MARKER =
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
 
+// Test-cleanup mode blocks: `mode: single|diff|sweep|lane` opens and `/mode: ...` closes, each marker on its own line.
+const CLEANUP_MARKER = /^<!-- \/?mode: (?:single|diff|sweep|lane) -->$/u;
+
 test("templates: the verifier brief's no-testEdits branch forbids test and check edits", () => {
   const text = readFileSync(new URL("verifier-brief.md", root), "utf-8");
 
@@ -623,6 +627,13 @@ test("templates: kept templates hold only audience, selector and role comment ma
       text = text
         .split("\n")
         .filter((line) => !ROLE_MARKER.test(line))
+        .join("\n");
+    }
+
+    if (name === "test-cleanup-brief.md") {
+      text = text
+        .split("\n")
+        .filter((line) => !CLEANUP_MARKER.test(line))
         .join("\n");
     }
 
@@ -883,37 +894,65 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
   assert.deepEqual([...new Set(brief.match(/\{\{\w+\}\}/gu))].toSorted(), [
     "{{base}}",
     "{{integrationPath}}",
+    "{{lanePaths}}",
+    "{{laneReports}}",
     "{{planPath}}",
     "{{quality}}",
+    "{{reportPath}}",
   ]);
   // NOTE: parity: integrate.ts parses this JSON object from the cleanup reply.
   assert.ok(brief.includes('{"removed": [], "deleted": 0, "merged": 0}'));
   assert.doesNotMatch(brief, /\]\(/u);
 
-  // eslint-disable-next-line eslint/prefer-named-capture-group -- positional groups are used by the assertion below.
-  const rendered = brief.replaceAll(/\{\{(\w+)\}\}/gu, (_, name: string) => {
-    const slots = new Map(
-      Object.entries({
-        base: "abc1234",
-        integrationPath: ".scratch/worktrees/integration",
-        planPath: "work.plan.md",
-        quality: qualityCriteria(
-          readFileSync(new URL("quality-bar.md", root), "utf-8"),
-          "cleanup",
-          0,
-          readFileSync(new URL("../spec-stage.md", root), "utf-8")
-        ),
-      })
+  const slots = {
+    base: "abc1234",
+    integrationPath: ".scratch/worktrees/integration",
+    planPath: "work.plan.md",
+    quality: qualityCriteria(
+      readFileSync(new URL("quality-bar.md", root), "utf-8"),
+      "cleanup",
+      0,
+      readFileSync(new URL("../spec-stage.md", root), "utf-8")
+    ),
+    lanePaths: "`tests/a.test.ts`",
+    reportPath: "/session/.state/cleanup/L1-1.report.md",
+    laneReports: "`/session/.state/cleanup/L2-2.report.md`",
+  };
+
+  // Each mode keeps its own marked blocks and drops the others, exactly as `brief test-cleanup` selects them.
+  const modes = {
+    single: "Sweep diff-touched test files",
+    diff: "You clean one file-disjoint lane",
+    sweep: "The diff lanes are done",
+  } as const;
+
+  for (const [mode, marker] of Object.entries(modes)) {
+    const rendered = renderTemplate("test-cleanup", brief, {
+      blocks: [
+        [String.raw`mode:\s*single`, mode === "single"],
+        [String.raw`mode:\s*diff`, mode === "diff"],
+        [String.raw`mode:\s*sweep`, mode === "sweep"],
+        [String.raw`mode:\s*lane`, mode !== "single"],
+      ],
+      slots,
+    });
+
+    assert.doesNotMatch(rendered, /<!--|\{\{\w+\}\}|\]\(/u, mode);
+
+    assert.deepEqual(
+      Object.values(modes).filter((text) => rendered.includes(text)),
+      [marker],
+      mode
     );
 
-    const slot = slots.get(name);
-    assert.ok(slot !== undefined, name);
-
-    return slot;
-  });
-
-  assert.doesNotMatch(rendered, /\{\{\w+\}\}/u);
-  assert.doesNotMatch(rendered, /\]\(/u);
+    assert.equal(
+      rendered.includes("Write your whole report to"),
+      mode !== "single"
+    );
+    assert.equal(rendered.includes(slots.lanePaths), mode === "diff");
+    assert.equal(rendered.includes(slots.laneReports), mode === "sweep");
+    assert.ok(rendered.includes('{"removed": [], "deleted": 0, "merged": 0}'));
+  }
 });
 
 test("review prompt docs state the scope strings the toolkit fills", () => {

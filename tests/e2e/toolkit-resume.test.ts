@@ -358,7 +358,11 @@ describe("status show --resume across implementation phases", () => {
       });
 
       // Cleanup commit moves HEAD, keeping cleanup=checkpoint while requiring a fresh check run.
-      fs.writeFileSync(path.join(r.integration, "src/other.ts"), "cleaned\n");
+      fs.mkdirSync(path.join(r.integration, "tests"), { recursive: true });
+      fs.writeFileSync(
+        path.join(r.integration, "tests/cleaned.test.ts"),
+        "cleaned\n"
+      );
       assert.equal(
         await exitOf(r, [
           "worktree",

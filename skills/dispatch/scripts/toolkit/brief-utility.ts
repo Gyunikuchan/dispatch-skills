@@ -12,14 +12,17 @@ import {
 } from "./brief-shared.ts";
 import {
   appendCleanupCheckpoint,
+  cleanupLaneManifest,
   integrationDelta,
+  refuseNonCleanupPaths,
 } from "./cleanup-checkpoint.ts";
+import { launchNextLane } from "./cleanup-lanes.ts";
 import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
 } from "./domain/context.ts";
 import { cleanupRequiredPaths } from "./evidence.ts";
-import { git } from "./git.ts";
+import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { foldLedger } from "./ledger.ts";
@@ -232,10 +235,60 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     };
   }
 
-  // The doc-only skip above launches nothing and reads no config; a brief that launches resolves it first.
+  // A worker's edits to a path outside the cleanup scope would reach the cleanup commit, so none may start from or carry such a change.
+  refuseNonCleanupPaths(
+    await changedPaths(ctx.deps, delta.cwd, "HEAD"),
+    plan.criteria
+  );
+
+  // The doc-only skip above launches nothing and reads no config; a brief that launches resolves it first, so a refusal leaves no lane state.
   const resolved = resolveHost(ctx);
+
+  const manifest = await cleanupLaneManifest(
+    ctx.session,
+    fold,
+    ctx.deps,
+    delta,
+    plan.criteria
+  );
+
+  const launch = manifest
+    ? launchNextLane(
+        ctx.session,
+        manifest,
+        plan.criteria.map(({ id }) => id)
+      )
+    : null;
+
+  const noted = [...warnings, ...(launch?.warnings ?? [])];
+
+  if (launch && !launch.lane) {
+    return {
+      ok: true,
+      exit: 0,
+      value: {
+        skipped: false,
+        head,
+        paths,
+        required,
+        lane: null,
+        reports: launch.reports,
+        ...(noted.length > 0 && { warnings: noted }),
+      },
+      summary: capSummary(
+        summaryWithItems(
+          `test cleanup lanes finished; pass the reports to worktree commit --test-cleanup-json: ${JSON.stringify(launch.reports)}`,
+          noted
+        )
+      ),
+      postFold: fold,
+    };
+  }
+
+  const lane = launch?.lane ?? null;
   const templates = templatesDir(ctx.deps.skillRoot);
 
+  // The lanePaths, reportPath and laneReports slots exist only in lane mode, where their blocks are selected.
   const slots = {
     base: delta.base,
     integrationPath: delta.cwd,
@@ -244,12 +297,29 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
       textValue(bind.data["plan"])
     ),
     quality: briefQuality(ctx.deps.skillRoot, "cleanup"),
+    ...(lane && {
+      lanePaths: lane.paths.map((file) => `\`${file}\``).join(", "),
+      reportPath: lane.reportPath,
+      laneReports: (manifest?.lanes ?? [])
+        .filter(({ kind }) => kind === "diff")
+        .flatMap(({ attempts }) => attempts.at(-1)?.report ?? [])
+        .map((report) => `\`${path.resolve(ctx.session, report)}\``)
+        .join(", "),
+    }),
   };
 
   const text = renderTemplate(
     "test-cleanup",
     fs.readFileSync(path.join(templates, "test-cleanup-brief.md"), "utf-8"),
-    { slots }
+    {
+      blocks: [
+        [String.raw`mode:\s*single`, lane === null],
+        [String.raw`mode:\s*diff`, lane?.kind === "diff"],
+        [String.raw`mode:\s*sweep`, lane?.kind === "sweep"],
+        [String.raw`mode:\s*lane`, lane !== null],
+      ],
+      slots,
+    }
   );
 
   const directory = prepareBriefDirectory(ctx.session);
@@ -262,13 +332,20 @@ export const renderTestCleanupBrief = async (ctx: HandlerContext) => {
     text,
     {},
     resolved,
-    warnings,
-    `; ${required.length} path(s) need cleanup`
+    noted,
+    `; ${required.length} path(s) need cleanup${lane ? `; lane ${lane.id}, attempt ${lane.attempt}` : ""}`
   );
 
   return {
     ...published,
-    value: { ...published.value, skipped: false, head, paths, required },
+    value: {
+      ...published.value,
+      skipped: false,
+      head,
+      paths,
+      required,
+      ...(lane && { lane }),
+    },
     postFold: fold,
   };
 };

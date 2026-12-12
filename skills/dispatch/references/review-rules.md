@@ -71,7 +71,7 @@ Load [failed-slot coverage](review-coverage.md#failed-slot-coverage) only on a s
 
 Run this procedure when the `review run` summary states `step-back due` or a finding recurs after an accepted fix. `rulings.json` then holds a `step-back:<review>:<round>` skeleton, and `ledger append` refuses the round's accepted rulings until a filled outcome is in the batch or the ledger. The orchestrator decides from round 2 without the user, except for `user`.
 
-1. Find what this round's fix-induced findings and hot units have in common; repeated patches mean the defect sits above them, such as one fact stated in several places, an ungrounded mechanism, an unsatisfiable requirement or content at the wrong document layer.
+1. Find what this round's fix-induced findings, hot units and recurring MUST units have in common; repeated patches mean the defect sits above them, such as one fact stated in several places, an ungrounded mechanism, an unsatisfiable requirement or content at the wrong document layer.
 2. Record one outcome as a `ruling` with subject `step-back:<review>:<round>` and a one-line `rationale`:
    - `patch`: continue patching; state the evidence that the cause is local or the review is converging. A repeated `patch` states what changed since the previous step-back. A unit rewritten in the previous round reads as hot again; a `patch` that names the rewrite is valid.
    - `rewrite`: rewrite the units the rationale names, whole. Derive each from its governing requirements and the accepted defects, not the patch history; cite its task, criterion, REQ, DEC, AD or interface IDs and search the artifact for them.

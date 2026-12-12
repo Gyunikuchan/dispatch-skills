@@ -364,7 +364,11 @@ export const roundCause = (input: {
 
 export const stepBackMark = (input: {
   round: number;
-  units: readonly { unit: string; hotStreak: number }[];
+  units: readonly {
+    unit: string;
+    hotStreak: number;
+    mustRecurrence?: boolean;
+  }[];
   cause: { counts: { fixInduced: number } } | undefined;
   total: number;
 }): StepBack | undefined => {
@@ -373,7 +377,7 @@ export const stepBackMark = (input: {
   }
 
   const units = input.units
-    .filter((entry) => entry.hotStreak >= 2)
+    .filter((entry) => entry.hotStreak >= 2 || entry.mustRecurrence === true)
     .map((entry) => entry.unit);
 
   const count = input.cause?.counts.fixInduced ?? 0;
@@ -389,6 +393,8 @@ export const stepBackMark = (input: {
 interface UnitFinding {
   id: string;
   locus: string;
+  // Gating severity is MUST at the next round's start.
+  must: boolean;
 }
 
 interface UnitRound {
@@ -509,28 +515,52 @@ export const findingUnits = (input: {
     return heading?.unit ?? "artifact";
   };
 
-  const grouped = input.rounds.map((r, i) => {
+  const classified = input.rounds.map((r, i) =>
+    r.findings.map((finding) => ({ finding, unit: classify(finding, i) }))
+  );
+
+  const grouped = classified.map((round) => {
     const units = new Map<string, string[]>();
 
-    for (const f of r.findings) {
-      const unit = classify(f, i);
-      units.set(unit, [...(units.get(unit) ?? []), f.id]);
+    for (const { finding, unit } of round) {
+      units.set(unit, [...(units.get(unit) ?? []), finding.id]);
     }
 
     return units;
   });
+
+  const anyAccepted = (ids: readonly string[], index: number) =>
+    ids.some(
+      (id) =>
+        input.ruling(
+          id,
+          present(input.rounds[index], "review round").startSeq
+        ) === "accepted"
+    );
 
   const hot = (unit: string, index: number) =>
     index > 0 &&
     unit !== "artifact" &&
     unit !== "unresolved" &&
     grouped[index]?.has(unit) === true &&
-    (grouped[index - 1]?.get(unit) ?? []).some(
-      (id) =>
-        input.ruling(
-          id,
-          present(input.rounds[index], "review round").startSeq
-        ) === "accepted"
+    anyAccepted(grouped[index - 1]?.get(unit) ?? [], index);
+
+  // Plan and design classification folds an unresolved locus into a heading or `artifact`, so it never counts as a recurring MUST.
+  const mustOn = (unit: string, index: number) =>
+    (classified[index] ?? []).filter(
+      (entry) =>
+        entry.unit === unit &&
+        entry.finding.must &&
+        !isUnresolvedLocus(entry.finding.locus)
+    );
+
+  const mustRecurs = (unit: string, index: number) =>
+    index > 0 &&
+    unit !== "unresolved" &&
+    mustOn(unit, index).length > 0 &&
+    anyAccepted(
+      mustOn(unit, index - 1).map(({ finding }) => finding.id),
+      index
     );
 
   const size = (unit: string, index: number) => {
@@ -564,6 +594,10 @@ export const findingUnits = (input: {
         hot: hotStreak > 0,
         hotStreak,
       };
+
+      if (mustRecurs(unit, index)) {
+        result.mustRecurrence = true;
+      }
 
       if (input.kind !== "code" && !unit.startsWith("spec:")) {
         const bytes = size(unit, index);

@@ -140,13 +140,16 @@ const openBriefSession = async (f: ReturnType<typeof sessionFixture>) => {
   f.deps.run = async (argv) => {
     await Promise.resolve();
 
-    return {
-      exit: 0,
-      stdout: argv.includes("rev-parse")
-        ? `${"b".repeat(40)}\n`
-        : "src/file.ts\0",
-      stderr: "",
-    };
+    // The cleanup brief's dirty-path guard reads the working tree against HEAD: clean.
+    const clean =
+      argv.includes("ls-files") ||
+      (argv.includes("diff") && argv.includes("HEAD"));
+
+    if (argv.includes("rev-parse")) {
+      return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
+    }
+
+    return { exit: 0, stdout: clean ? "" : "src/file.ts\0", stderr: "" };
   };
 };
 

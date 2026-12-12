@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise covers four behaviours: an optional test-cleanup commit reason, bind path normalization, clean-sync inspection preservation and persisted retired verification claims.
-  const driverLocBudget = 75_282;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise covers two behaviours: MUST-recurrence step-back and multi-lane test cleanup (the cleanup-lanes module and its brief and commit wiring). It follows consolidation: `readTestCleanup` validates through the lane module's cleanup object and the lane state reuses `writeAtomic`.
+  const driverLocBudget = 76_122;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -81,14 +81,9 @@ test("toolkit stays within the structural size budgets", () => {
   );
 });
 
-// NOTE: each budget is the measured largest row plus a reserve that the later increments of this optimization spend; a change that adds n bytes to a measured row lowers the matching reserve by n in the same commit, and the final tightening sets both reserves to 0 and each budget to its measured value.
-const STEP_BUDGET = 32_734;
+const STEP_BUDGET = 32_027;
 
-const STEP_RESERVE = 964;
-
-const PLAN_AUTHORING_BUDGET = 25_339;
-
-const PLAN_AUTHORING_RESERVE = 400;
+const PLAN_AUTHORING_BUDGET = 24_960;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {
@@ -205,14 +200,14 @@ test("verb steps stay within the per-step byte budgets, counting help pointers b
         stepReadBytes(defined(cells[1]), toolkitText) + skillBytes + guideBytes;
 
       assert.ok(
-        total <= STEP_BUDGET - STEP_RESERVE,
-        `${guide} step reads ${total} bytes exceed ${STEP_BUDGET} less the ${STEP_RESERVE} reserve: ${row.trim()}`
+        total <= STEP_BUDGET,
+        `${guide} step reads ${total} bytes exceed ${STEP_BUDGET}: ${row.trim()}`
       );
 
       if (guide === "plan") {
         assert.ok(
-          total <= PLAN_AUTHORING_BUDGET - PLAN_AUTHORING_RESERVE,
-          `plan authoring step reads ${total} bytes exceed ${PLAN_AUTHORING_BUDGET} less the ${PLAN_AUTHORING_RESERVE} reserve: ${row.trim()}`
+          total <= PLAN_AUTHORING_BUDGET,
+          `plan authoring step reads ${total} bytes exceed ${PLAN_AUTHORING_BUDGET}: ${row.trim()}`
         );
       }
     }

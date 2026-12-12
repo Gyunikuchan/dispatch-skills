@@ -254,11 +254,18 @@ const fixture = async (design = false, source = PLAN) => {
     f.deps.run = async (argv) => {
       await Promise.resolve();
 
+      // The dirty-path guard reads the working tree against HEAD: clean.
+      const clean =
+        argv.includes("ls-files") ||
+        (argv.includes("diff") && argv.includes("HEAD"));
+
+      if (argv.includes("rev-parse")) {
+        return { exit: 0, stdout: `${"b".repeat(40)}\n`, stderr: "" };
+      }
+
       return {
         exit: 0,
-        stdout: argv.includes("rev-parse")
-          ? `${"b".repeat(40)}\n`
-          : changed.map((file) => `${file}\0`).join(""),
+        stdout: clean ? "" : changed.map((file) => `${file}\0`).join(""),
         stderr: "",
       };
     };
@@ -1662,7 +1669,15 @@ const openedWith = async (changed: string[], source = PLAN) => {
       return { exit: 0, stdout: `${INTEGRATION_HEAD}\n`, stderr: "" };
     }
 
-    assert.ok(argv.includes("diff"), JSON.stringify(argv));
+    assert.ok(
+      argv.includes("diff") || argv.includes("ls-files"),
+      JSON.stringify(argv)
+    );
+
+    // The dirty-path guard reads the working tree against HEAD: clean.
+    if (argv.includes("ls-files") || argv.includes("HEAD")) {
+      return { exit: 0, stdout: "", stderr: "" };
+    }
 
     return {
       exit: 0,
@@ -1917,6 +1932,269 @@ describe("brief test-cleanup classification", () => {
       assert.equal(done.output.reason, "nothing-to-review");
       assert.deepEqual(cleanupBriefs(f), briefs);
       assert.equal(skipNotes(f).length, 0);
+    } finally {
+      f.cleanup();
+    }
+  });
+});
+
+// SECTION: brief test-cleanup lanes
+// Lane state and numstat feed the lane plan; the working tree against HEAD feeds the dirty-path guard.
+
+const isLaneStep = withFields({
+  skipped: flag,
+  briefPath: optional(text),
+  warnings: optional(listOf(text)),
+  reports: optional(listOf(text)),
+  lane: optional(
+    nullable(
+      withFields({
+        id: text,
+        kind: text,
+        paths: listOf(text),
+        attempt: numeric,
+        reportPath: text,
+      })
+    )
+  ),
+});
+
+const nulSeparated = (paths: string[]) =>
+  paths.map((file) => `${file}\0`).join("");
+
+/** The lane the next call launches. */
+const nextLane = async (f: Fixture) => {
+  const step = await laneStep(f);
+
+  return defined(step.lane);
+};
+
+/** Opens an integration whose Git reads report `numstat` lines per test path and `dirty` working-tree paths. */
+const openedWithNumstat = async (
+  numstat: Record<string, number>,
+  dirty: string[] = []
+) => {
+  const f = await openedWith(Object.keys(numstat));
+  const { run } = f.deps;
+
+  // The fixture session outlives a test, so drop the lane state an earlier test left.
+  fs.rmSync(path.join(f.session, ".state/cleanup"), {
+    recursive: true,
+    force: true,
+  });
+
+  f.deps.run = async (argv, options) => {
+    if (argv.includes("--numstat")) {
+      return {
+        exit: 0,
+        stdout: Object.entries(numstat)
+          .map(([file, lines]) => `${lines}\t0\t${file}\0`)
+          .join(""),
+        stderr: "",
+      };
+    }
+
+    if (argv.includes("log")) {
+      return { exit: 0, stdout: "message\n", stderr: "" };
+    }
+
+    if (argv.includes("ls-files")) {
+      return { exit: 0, stdout: "", stderr: "" };
+    }
+
+    return argv.includes("diff") && argv.includes("HEAD")
+      ? { exit: 0, stdout: nulSeparated(dirty), stderr: "" }
+      : await run(argv, options);
+  };
+
+  return f;
+};
+
+const laneStep = async (f: Fixture) => {
+  const done = await classify(f);
+
+  assert.equal(done.exit, 0, JSON.stringify(done));
+
+  return {
+    ...readJson(defined(done.output.path), isLaneStep),
+    summary: done.output.summary,
+  };
+};
+
+const finishLane = (reportPath: string, removed: string[] = []) => {
+  fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+
+  fs.writeFileSync(
+    reportPath,
+    `Status: DONE\n\nCleaned.\n\n\`\`\`json\n${JSON.stringify({ removed, deleted: 1, merged: 0 })}\n\`\`\`\n`
+  );
+};
+
+describe("brief test-cleanup lanes", () => {
+  test("brief test-cleanup keeps one worker for two test files at or below the line threshold", async () => {
+    const f = await openedWithNumstat({
+      "tests/a.test.ts": 500,
+      "tests/b.test.ts": 300,
+    });
+
+    try {
+      const step = await laneStep(f);
+
+      assert.equal(step.lane, undefined);
+      assert.ok(fs.existsSync(defined(step.briefPath)));
+      assert.ok(!fs.existsSync(path.join(f.session, ".state/cleanup")));
+
+      assert.match(
+        fs.readFileSync(defined(step.briefPath), "utf-8"),
+        /Sweep diff-touched test files/u
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup runs file-disjoint lanes in order, relaunches an unfinished lane with a fresh report path and ends with the report list", async () => {
+    const f = await openedWithNumstat({
+      "tests/a.test.ts": 700,
+      "tests/b.test.ts": 500,
+    });
+
+    try {
+      const first = await nextLane(f);
+
+      assert.deepEqual(
+        [first.id, first.kind, first.paths, first.attempt],
+        ["L1", "diff", ["tests/a.test.ts"], 1]
+      );
+
+      assert.match(
+        first.reportPath,
+        /\.state[\\/]cleanup[\\/]L1-1\.report\.md$/u
+      );
+
+      // L1 has no report, so the next call relaunches it as attempt 2; its brief names the fresh path and only the lane's files.
+      const retried = await laneStep(f);
+      const laneBrief = fs.readFileSync(defined(retried.briefPath), "utf-8");
+
+      assert.match(laneBrief, /\.state[\\/]cleanup[\\/]L1-2\.report\.md/u);
+      assert.match(laneBrief, /tests\/a\.test\.ts/u);
+      assert.doesNotMatch(laneBrief, /tests\/b\.test\.ts/u);
+
+      const relaunched = await laneStep(f);
+
+      assert.equal(defined(relaunched.lane).attempt, 3);
+      assert.match(
+        defined(relaunched.warnings).join("\n"),
+        /^L1: report .* is unreadable$/mu
+      );
+
+      finishLane(defined(relaunched.lane).reportPath);
+
+      const second = await nextLane(f);
+
+      assert.deepEqual(
+        [second.id, second.paths, second.attempt],
+        ["L2", ["tests/b.test.ts"], 4]
+      );
+
+      finishLane(second.reportPath);
+
+      const sweep = await laneStep(f);
+      const swept = defined(sweep.lane);
+
+      assert.deepEqual(
+        [swept.id, swept.kind, swept.paths, swept.attempt],
+        ["sweep", "sweep", [], 5]
+      );
+
+      const sweepBrief = fs.readFileSync(defined(sweep.briefPath), "utf-8");
+
+      assert.match(sweepBrief, /L1-3\.report\.md/u);
+      assert.match(sweepBrief, /L2-4\.report\.md/u);
+
+      finishLane(swept.reportPath, ["SC1"]);
+
+      const done = await laneStep(f);
+
+      assert.equal(done.lane, null);
+      assert.equal(done.briefPath, undefined);
+
+      assert.deepEqual(done.reports, [
+        ".state/cleanup/L1-3.report.md",
+        ".state/cleanup/L2-4.report.md",
+        ".state/cleanup/sweep-5.report.md",
+      ]);
+
+      assert.match(done.summary, /worktree commit --test-cleanup-json/u);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup discards a lane state bound to another HEAD and plans again", async () => {
+    const f = await openedWithNumstat({
+      "tests/a.test.ts": 700,
+      "tests/b.test.ts": 500,
+    });
+
+    try {
+      await laneStep(f);
+
+      const manifest = path.join(f.session, ".state/cleanup/manifest.json");
+      const stored = fs.readFileSync(manifest, "utf-8");
+
+      fs.writeFileSync(
+        manifest,
+        stored.replace(INTEGRATION_HEAD, "c".repeat(40))
+      );
+
+      const again = await nextLane(f);
+
+      assert.deepEqual([again.id, again.attempt], ["L1", 1]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup leaves no lane state when the config refuses the launch", async () => {
+    const f = await openedWithNumstat({
+      "tests/a.test.ts": 700,
+      "tests/b.test.ts": 500,
+    });
+
+    const { skillRoot } = f.deps;
+
+    try {
+      f.deps.skillRoot = workerSkill(f, "broken-lane-skill", "{");
+
+      const refused = await classify(f);
+
+      assert.equal(refused.exit, 2, JSON.stringify(refused));
+      assert.equal(refused.output.reason, "config-invalid");
+      assert.ok(!fs.existsSync(path.join(f.session, ".state/cleanup")));
+    } finally {
+      f.deps.skillRoot = skillRoot;
+      f.cleanup();
+    }
+  });
+
+  test("brief test-cleanup refuses a dirty path outside the cleanup scope before it renders anything", async () => {
+    const f = await openedWithNumstat({ "src/file.ts": 10 }, [
+      "src/other.ts",
+      "tests/ok.test.ts",
+    ]);
+
+    try {
+      const briefs = cleanupBriefs(f);
+      const done = await classify(f);
+
+      assert.equal(done.exit, 1, JSON.stringify(done));
+      assert.equal(done.output.reason, "invalid-input");
+      assert.match(done.output.summary, /src\/other\.ts/u);
+      assert.doesNotMatch(done.output.summary, /tests\/ok\.test\.ts/u);
+      assert.match(done.output.summary, /git show HEAD:/u);
+      assert.deepEqual(cleanupBriefs(f), briefs);
+      assert.ok(!fs.existsSync(path.join(f.session, ".state/cleanup")));
     } finally {
       f.cleanup();
     }

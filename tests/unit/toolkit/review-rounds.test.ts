@@ -246,7 +246,12 @@ test("roster: an accepted MUST past the round cap keeps every target", async () 
       Promise.resolve({
         outcome: {
           status: "ok",
-          text: report("§ Work", `Defect ${step}`, "MUST"),
+          // A SHOULD first keeps round 2 clear of a MUST-recurrence step-back.
+          text: report(
+            "§ Work",
+            `Defect ${step}`,
+            step === 1 ? "SHOULD" : "MUST"
+          ),
           sessionId: null,
         },
         invocations: [],
@@ -485,6 +490,12 @@ const CORRECTIONS = {
   },
 } as const;
 
+const outcomeRuling = (ruling: string, round = 3) => ({
+  subject: `step-back:plan-work.plan:${round}`,
+  ruling,
+  rationale: "Checked the shared cause",
+});
+
 const correct = async (
   f: Awaited<ReturnType<typeof fixture>>,
   id: string,
@@ -561,6 +572,13 @@ test("corrected finding severity governs roster, continuation, snapshot and conf
           const callResult11 = await f.call();
 
           assert.equal(callResult11.exit, 0);
+
+          if (id === "R2-F001") {
+            // Round 2 repeats the gating MUST of round 1 on one unit, so it needs its step-back outcome first.
+            // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+            await f.add("ruling", outcomeRuling("patch", 2));
+          }
+
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
           await correct(f, id, "should");
           fs.appendFileSync(f.plan, `\n## Fix ${counter.step}\nChanged.\n`);
@@ -3287,15 +3305,16 @@ const DEFECTS = [
   "Locks leak",
 ] as const;
 
-/** Runs rounds 1 to 3 over one unit that every round hits and every fix touches, so round 3 shows a streak of two. */
+/** Runs rounds 1 to 3 over one unit that every round hits and every fix touches, so round 3 shows a streak of two; round 1 draws a SHOULD so round 2 leaves the MUST recurrence to round 3. */
 const churned = async () => {
   const f = await fixture();
   fs.writeFileSync(f.plan, planOf("Original."));
 
   for (const [index, defect] of DEFECTS.entries()) {
     const round = index + 1;
+
     f.deps.delegate = oneReviewerDelegate(
-      replyOf(["§ T1 — Task", defect, "MUST"])
+      replyOf(["§ T1 — Task", defect, round === 1 ? "SHOULD" : "MUST"])
     );
     // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
     const result = await f.call();
@@ -3319,12 +3338,6 @@ const rulingsOf = (f: RoundFixture, round: number) =>
     f.read(round, "rulings.json"),
     listOf(withFields({ key: text, data: jsonObject }))
   );
-
-const outcomeRuling = (ruling: string) => ({
-  subject: "step-back:plan-work.plan:3",
-  ruling,
-  rationale: "Checked the shared cause",
-});
 
 test("step-back: a unit hot for two rounds saves the marker, names it in the summary and adds the outcome skeleton", async () => {
   const f = await churned();
@@ -3354,11 +3367,16 @@ test("step-back: a round of mostly fix-induced findings is marked from round 2 b
   const f = await fixture();
 
   try {
-    const gaps = (names: readonly string[], origin?: string) =>
+    // Round 1 draws SHOULD gaps so the MUST-recurrence rule leaves round 2 to the fix-induced share alone.
+    const gaps = (
+      names: readonly string[],
+      severity: string,
+      origin?: string
+    ) =>
       JSON.stringify({
         status: "FINDINGS",
         findings: parseJson(
-          replyOf(...names.map((name) => ["§ Work", name, "MUST"] as const)),
+          replyOf(...names.map((name) => ["§ Work", name, severity] as const)),
           withFields({ findings: listOf(jsonObject) })
         ).findings.map((finding, index) => ({
           ...finding,
@@ -3368,14 +3386,14 @@ test("step-back: a round of mostly fix-induced findings is marked from round 2 b
       });
 
     f.deps.delegate = oneReviewerDelegate(
-      gaps(["Retries never stop", "Writes get lost"])
+      gaps(["Retries never stop", "Writes get lost"], "SHOULD")
     );
     const first = await f.call();
     assert.equal(first.exit, 0);
     await acceptAll(f, ["R1-F001", "R1-F002"]);
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     f.deps.delegate = oneReviewerDelegate(
-      gaps(["Locks leak", "Handles stay open"], "fix-induced")
+      gaps(["Locks leak", "Handles stay open"], "MUST", "fix-induced")
     );
 
     const second = await f.call();
@@ -3408,6 +3426,66 @@ test("step-back: a marked round refuses its accepted rulings until an outcome is
     });
   } finally {
     f.cleanup();
+  }
+});
+
+/** Round 1 draws `first` on a unit, the fix is accepted (with `correction` when given), and round 2 draws a MUST on the same unit. */
+const recurredMust = async (
+  first: "MUST" | "SHOULD",
+  correction?: keyof typeof CORRECTIONS
+) => {
+  const f = await fixture();
+  fs.writeFileSync(f.plan, planOf("Original."));
+  f.deps.delegate = oneReviewerDelegate(
+    replyOf(["§ T1 — Task", DEFECTS[0], first])
+  );
+  const opening = await f.call();
+  assert.equal(opening.exit, 0);
+
+  await (correction
+    ? correct(f, "R1-F001", correction)
+    : acceptAll(f, ["R1-F001"]));
+
+  fs.writeFileSync(f.plan, planOf("Revised."));
+  f.deps.delegate = oneReviewerDelegate(
+    replyOf(["§ T1 — Task", DEFECTS[1], "MUST"])
+  );
+
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+
+  return f;
+};
+
+test("step-back: a MUST that recurs after an accepted MUST marks round 2 and gates its accepted rulings", async () => {
+  // A MUST corrected down to SHOULD still gates, so only the gating-severity read marks it.
+  for (const [first, correction] of [
+    ["MUST", undefined],
+    ["SHOULD", "must"],
+    ["MUST", "should"],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await recurredMust(first, correction);
+
+    try {
+      assert.deepEqual(
+        readFindings(f, 2).stepBack,
+        { units: ["T1"] },
+        `${first} ${correction}`
+      );
+      assert.match(f.output().summary, /; step-back due: T1(?:;|$)/u);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(acceptAll(f, ["R2-F001"]), {
+        reason: "invalid-record",
+        message: /step-back:plan-work\.plan:2/u,
+      });
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.add("ruling", outcomeRuling("patch", 2));
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await acceptAll(f, ["R2-F001"]);
+    } finally {
+      f.cleanup();
+    }
   }
 });
 

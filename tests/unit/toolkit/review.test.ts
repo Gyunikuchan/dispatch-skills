@@ -909,6 +909,16 @@ const planAccepted = async (f: ReviewFixture, step: number, change = true) => {
   planDelegate(f, report("§ Work", `Defect ${step}`, "MUST"));
   const result = await f.call();
   assert.equal(result.exit, 0, JSON.stringify(result));
+
+  if (step >= 2) {
+    // A later round repeats an accepted MUST at the same locus and may need a step-back outcome; one recorded for an unmarked round is harmless.
+    await f.add("ruling", {
+      subject: `step-back:${PLAN_REVIEW}:${step}`,
+      ruling: "patch",
+      rationale: "The cause is local to one section",
+    });
+  }
+
   await f.add("ruling", {
     subject: `review:${PLAN_REVIEW}:R${step}-F001`,
     ruling: "accepted",
@@ -1641,8 +1651,8 @@ const codeAccepted = async (
   const id =
     review ?? narrow(result.value, withFields({ review: text })).review;
 
-  // Round 3 and later need a step-back ruling before their accepted rulings.
-  if (step >= 3) {
+  // Round 2 and later repeat an accepted MUST at `src.ts:L1`, so they need a step-back ruling before their accepted rulings.
+  if (step >= 2) {
     await f.add("ruling", {
       subject: `step-back:${id}:${step}`,
       ruling: "patch",

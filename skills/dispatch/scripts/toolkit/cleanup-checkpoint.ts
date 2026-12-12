@@ -1,7 +1,16 @@
 import { isRecord } from "../lib/json.ts";
+import {
+  deleteLaneState,
+  isCleanupOwned,
+  nonCleanupPaths,
+  openLaneState,
+  planLanes,
+  readLaneState,
+} from "./cleanup-lanes.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { CLEANUP_KEY, cleanupKey, isGitObjectId } from "./domain/ids.ts";
-import { git, gitOk, gitPaths } from "./git.ts";
+import type { PlanCriterion } from "./domain/types.ts";
+import { git, gitOk, gitPaths, gitRaw } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import {
   integrationCheckout,
@@ -14,6 +23,7 @@ import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { isPhase } from "./records.ts";
 import type { Fold } from "./records.ts";
+import { TEST_CLEANUP_DATA } from "./review-fix.ts";
 
 const cleanupPaths = async (
   deps: GitDeps,
@@ -44,17 +54,113 @@ export const integrationDelta = async (
   fold: Fold,
   deps: GitDeps
 ) => {
-  const base: unknown = integrationRecord(fold)?.data["base"];
+  const opened = integrationRecord(fold);
+  const base: unknown = opened?.data["base"];
   // A recorded checkout that no longer resolves leaves no integration to classify.
   const cwd = integrationCheckout(session, fold);
 
-  if (!isGitObjectId(base) || cwd === null) {
+  if (!opened || !isGitObjectId(base) || cwd === null) {
     throw new ToolError(4, "nothing-to-review", "No open integration checkout");
   }
 
   const head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
 
-  return { base, cwd, head, paths: await cleanupPaths(deps, cwd, base, head) };
+  return {
+    base,
+    cwd,
+    head,
+    openingSeq: opened.seq,
+    paths: await cleanupPaths(deps, cwd, base, head),
+  };
+};
+
+/** The lane state of the open integration; Git is read only when HEAD moved past the planned head. */
+export const integrationLaneState = async (
+  session: string,
+  fold: Fold,
+  deps: GitDeps,
+  cwd: string,
+  head: string
+) =>
+  await readLaneState(session, fold, head, async () => {
+    const parent = await git(deps, cwd, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      "HEAD^",
+    ]);
+
+    const message = await gitOk(deps, cwd, ["log", "-1", "--format=%B"]);
+
+    return {
+      parent: parent.exit === 0 ? parent.stdout.trim() : null,
+      trailer: message
+        .split(/\r?\n/u)
+        .some((line) => line.startsWith(TEST_CLEANUP_DATA)),
+    };
+  });
+
+/** The manifest this brief call works from: an active or committed one continues, a stale one is already gone and a fault one is discarded; with none, a large cleanup-owned delta plans lanes. Null means one worker. */
+export const cleanupLaneManifest = async (
+  session: string,
+  fold: Fold,
+  deps: GitDeps,
+  delta: Awaited<ReturnType<typeof integrationDelta>>,
+  criteria: readonly Pick<PlanCriterion, "tests">[]
+) => {
+  const state = await integrationLaneState(
+    session,
+    fold,
+    deps,
+    delta.cwd,
+    delta.head
+  );
+
+  if (state.kind === "active" || state.kind === "committed") {
+    return state.manifest;
+  }
+
+  if (state.kind === "fault") {
+    deleteLaneState(session);
+  }
+
+  const lanes = await planLanes(
+    delta.paths.filter((file) => isCleanupOwned(file, criteria)),
+    async () =>
+      await gitRaw(deps, delta.cwd, [
+        "diff",
+        "--numstat",
+        "--no-renames",
+        "-z",
+        delta.base,
+        delta.head,
+        "--",
+      ])
+  );
+
+  return lanes
+    ? openLaneState(
+        session,
+        { openingSeq: delta.openingSeq, base: delta.base, head: delta.head },
+        lanes
+      )
+    : null;
+};
+
+/** Refuses a dirty path no cleanup worker may leave behind, so neither a brief nor a commit stages it; the dirty paths come from `changedPaths` against HEAD. */
+export const refuseNonCleanupPaths = (
+  dirty: readonly string[],
+  criteria: readonly Pick<PlanCriterion, "tests">[]
+) => {
+  const outside = nonCleanupPaths(dirty, criteria);
+
+  if (outside.length > 0) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `Test cleanup edits only cleanup-owned paths (test paths and declared Tests); restore each of these to its HEAD content with file edits (read it through \`git show HEAD:<path>\`) or delete a file the worker created, then rerun: ${outside.join(", ")}`
+    );
+  }
 };
 
 const cleanCheckout = async (deps: GitDeps, cwd: string) =>

@@ -30,6 +30,7 @@ import { isUnresolvedLocus, parseReport } from "./domain/report.ts";
 import {
   effectiveSeverity,
   findingRulings,
+  gatingSeverity,
   refutedRating,
   reviewRulings,
   SEVERITIES,
@@ -1239,7 +1240,26 @@ const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
   return findingUnits({
     kind,
     round: n,
-    rounds: units,
+    rounds: units.map((unit, i) => {
+      // A round's own findings have no rulings yet, so they keep their reviewer severity.
+      const next = units[i + 1];
+
+      return {
+        ...unit,
+        findings: unit.findings.map((finding) => ({
+          ...finding,
+          must:
+            gatingSeverity(
+              finding,
+              next === undefined
+                ? []
+                : findingRulings(rows, review, finding.id).filter(
+                    (row) => row.seq <= next.startSeq
+                  )
+            ) === "MUST",
+        })),
+      };
+    }),
     ruling: (id, seq) => {
       const row = rows.findLast(
         (candidate) =>

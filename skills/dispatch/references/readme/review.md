@@ -20,7 +20,7 @@ Each finding states the defect, and the reviewer's remedy appears as a **Propose
 
 ### Stepping back when fixes keep causing findings
 
-From round 2, Dispatch marks a round when a unit has been flagged hot in two rounds running, or when at least two findings and more than half of the round's findings come from earlier fixes. The `review run` summary then states `step-back due`. Before it records that round's accepted rulings, your host looks for a shared cause and records one outcome:
+From round 2, Dispatch marks a round when a unit has been flagged hot in two rounds running, when a unit that had a must-fix finding accepted draws another must-fix finding, or when at least two findings and more than half of the round's findings come from earlier fixes. The `review run` summary then states `step-back due`. Before it records that round's accepted rulings, your host looks for a shared cause and records one outcome:
 
 - `patch`: keep patching, with evidence that the cause is local or the review is converging.
 - `rewrite`: rewrite the named units whole from their governing requirements and the accepted defects.

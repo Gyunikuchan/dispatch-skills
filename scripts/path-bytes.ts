@@ -353,55 +353,38 @@ export const SKILL_LINKS = {
   },
 } satisfies Record<string, Record<PathName, boolean>>;
 
-// NOTE: current-head ceilings of the per-verb reading (the `after` model), each set to its measured figure plus `RESERVE`; git history records each reset. A reset to measured sets every reserve to 0 once no later change still needs it.
+// NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 57_669,
-    workload: 57_669,
-    editableDistinct: 44_699,
-    editableWorkload: 44_699,
+    distinct: 57_167,
+    workload: 57_167,
+    editableDistinct: 44_197,
+    editableWorkload: 44_197,
   },
   review: {
-    distinct: 37_301,
-    workload: 37_301,
-    editableDistinct: 25_399,
-    editableWorkload: 25_399,
+    distinct: 36_932,
+    workload: 36_932,
+    editableDistinct: 25_030,
+    editableWorkload: 25_030,
   },
   verify: {
-    distinct: 23_177,
-    workload: 23_177,
-    editableDistinct: 21_599,
-    editableWorkload: 21_599,
+    distinct: 22_830,
+    workload: 22_830,
+    editableDistinct: 21_252,
+    editableWorkload: 21_252,
   },
   plan: {
-    distinct: 65_515,
-    workload: 65_515,
-    editableDistinct: 48_399,
-    editableWorkload: 48_399,
+    distinct: 65_104,
+    workload: 65_104,
+    editableDistinct: 47_988,
+    editableWorkload: 47_988,
   },
   implement: {
-    distinct: 70_729,
-    workload: 70_729,
-    editableDistinct: 54_799,
-    editableWorkload: 54_799,
+    distinct: 69_524,
+    workload: 69_524,
+    editableDistinct: 53_594,
+    editableWorkload: 53_594,
   },
-};
-
-// NOTE: headroom that later increments spend, per verb; a gated figure fails above `BASELINE - RESERVE`, so a change that adds n bytes to a verb's reading lowers its reserve by n in the same commit.
-export const RESERVE: Record<PathName, number> = {
-  design: 523,
-  review: 390,
-  verify: 347,
-  plan: 432,
-  implement: 1483,
-};
-
-const NO_RESERVE: Record<PathName, number> = {
-  design: 0,
-  review: 0,
-  verify: 0,
-  plan: 0,
-  implement: 0,
 };
 
 // SECTION: Sections and bytes
@@ -797,8 +780,7 @@ const GATED = new Set<keyof Figures>(["workload", "editableWorkload"]);
 
 export const checkGrowth = (
   result: Partial<Record<PathName, Figures>>,
-  baseline: Record<PathName, Figures> = BASELINE,
-  reserve: Record<PathName, number> = NO_RESERVE
+  baseline: Record<PathName, Figures> = BASELINE
 ) => {
   const errors: string[] = [];
 
@@ -808,11 +790,9 @@ export const checkGrowth = (
     }
 
     for (const [key, label] of LABELS) {
-      const limit = baseline[name][key] - reserve[name];
-
-      if (GATED.has(key) && figures[key] > limit) {
+      if (GATED.has(key) && figures[key] > baseline[name][key]) {
         errors.push(
-          `${name} ${label} grew to ${figures[key]} bytes above baseline ${baseline[name][key]}${reserve[name] > 0 ? ` less the ${reserve[name]} reserve` : ""}`
+          `${name} ${label} grew to ${figures[key]} bytes above baseline ${baseline[name][key]}`
         );
       }
     }
@@ -911,12 +891,7 @@ export const main = (
     return 0;
   }
 
-  // NOTE: a reserve travels with its baseline, so an injected baseline gets none.
-  const errors = checkGrowth(
-    result,
-    baseline,
-    baseline === BASELINE ? RESERVE : NO_RESERVE
-  );
+  const errors = checkGrowth(result, baseline);
 
   // NOTE: the gate prints the full figures only on growth; a pass prints one line because `npm test` output enters every agent's context.
   io.stdout(
@@ -994,8 +969,6 @@ export interface PackRow {
 export interface PackCeiling {
   label: string;
   portable: number;
-  /** Headroom that later increments spend: the row fails above `portable - reserve`; a change that adds n bytes lowers it by n. */
-  reserve?: number;
 }
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
@@ -1007,8 +980,8 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "explorer brief (pre-spec map)", portable: 8585 },
   { label: "explorer brief (scope map)", portable: 9410 },
   { label: "explorer brief (research)", portable: 3913 },
-  { label: "test-cleanup brief", portable: 7502, reserve: 800 },
-  { label: "verifier brief", portable: 6181, reserve: 400 },
+  { label: "test-cleanup brief", portable: 6898 },
+  { label: "verifier brief", portable: 5781 },
   { label: "fix-review-lite brief", portable: 4007 },
   { label: "review prompt (code)", portable: 15_730 },
   { label: "review prompt (plan)", portable: 17_116 },
@@ -1177,16 +1150,16 @@ export const checkPackCeilings = (
   rows: readonly PackRow[],
   ceilings: readonly PackCeiling[] = PACK_CEILINGS
 ) =>
-  ceilings.flatMap(({ label, portable, reserve }) => {
+  ceilings.flatMap(({ label, portable }) => {
     const row = rows.find((candidate) => candidate.label === label);
 
     if (row === undefined) {
       return [`${label}: no such pack row`];
     }
 
-    return row.portable > portable - (reserve ?? 0)
+    return row.portable > portable
       ? [
-          `${label} grew to ${row.portable} portable bytes above ceiling ${portable}${reserve === undefined ? "" : ` less the ${reserve} reserve`}`,
+          `${label} grew to ${row.portable} portable bytes above ceiling ${portable}`,
         ]
       : [];
   });

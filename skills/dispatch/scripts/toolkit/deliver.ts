@@ -4,6 +4,7 @@ import path from "node:path";
 import { isRecord } from "../lib/json.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { syncCaller } from "./caller-sync.ts";
+import { deleteLaneState } from "./cleanup-lanes.ts";
 import { boundRejections } from "./confirmations.ts";
 import { deliveryGates } from "./delivery-gates.ts";
 import {
@@ -931,6 +932,8 @@ export const close = async (ctx: HandlerContext) => {
       by: "tool",
       data: { phase: "closed", reason: why },
     });
+
+    deleteLaneState(ctx.session);
 
     return result({ closed: true, reason: why });
   });

@@ -1,6 +1,6 @@
 # Test cleanup brief
 
-Work only in `<worktree>`. Edit only test files (tests, fixtures, helpers); leave production code (zero temporary production mutations), docs, and plan artifacts read-only. Run no dispatch toolkit.
+Work only in `<worktree>`. Edit only cleanup-owned files: test paths (a `tests/`, `__tests__/` or `spec/` directory, a `*.test.*`, `*.spec.*` or `test_*` file) and every path a plan criterion lists under `Tests:`; leave production code (zero temporary production mutations), docs, and plan artifacts read-only, and report any other helper or fixture need as a concern. Run no dispatch toolkit.
 
 ## Objective
 

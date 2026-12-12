@@ -792,6 +792,12 @@ test("accepted MUST fixes extend the round cap until a round has none", async ()
     const callResult27 = await f.call();
 
     assert.equal(callResult27.output.reason, "round-cap");
+    // Round 2 repeats the accepted round-1 MUST on one unit, so accepting its finding needs a step-back outcome.
+    await f.add("ruling", {
+      subject: "step-back:plan-work.plan:2",
+      ruling: "patch",
+      rationale: "The cause is local to one section",
+    });
     await f.add("ruling", {
       subject: "review:plan-work.plan:R2-F001",
       ruling: "accepted",

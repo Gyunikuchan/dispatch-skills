@@ -1,6 +1,16 @@
 import { errorMessage } from "../lib/fs-ext.ts";
-import { isNonBlank, isRecord } from "../lib/json.ts";
-import { isTestPath } from "./domain/plan-lint.ts";
+import { isNonBlank } from "../lib/json.ts";
+import {
+  integrationLaneState,
+  refuseNonCleanupPaths,
+} from "./cleanup-checkpoint.ts";
+import {
+  CLEANUP_OBJECT_HINT,
+  cleanupObject,
+  deleteLaneState,
+  isCleanupOwned,
+  resolveCleanup,
+} from "./cleanup-lanes.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import {
   cleanupEvidence,
@@ -54,16 +64,6 @@ const readReviewFix = (ctx: HandlerContext) => {
   return validateReviewFix(parsed);
 };
 
-const invalidCleanup = () =>
-  new ToolError(
-    1,
-    "invalid-input",
-    'input requires a readable test-cleanup JSON object: {"removed": ["SC<n>"], "deleted": <count>, "merged": <count>}'
-  );
-
-const isCount = (n: unknown): n is number =>
-  typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-
 const readTestCleanup = (ctx: HandlerContext) => {
   const value = readJsonPayload(ctx, {
     fileFlag: "test-cleanup",
@@ -77,28 +77,12 @@ const readTestCleanup = (ctx: HandlerContext) => {
     return undefined;
   }
 
-  if (
-    !isRecord(value) ||
-    Object.keys(value).toSorted().join(",") !== "deleted,merged,removed"
-  ) {
-    throw invalidCleanup();
+  // The payload is one cleanup object or an array of lane report paths; the transaction decides which one the lane state allows.
+  if (!Array.isArray(value) && !cleanupObject(value)) {
+    throw new ToolError(1, "invalid-input", CLEANUP_OBJECT_HINT);
   }
 
-  const removed: unknown = value["removed"];
-  const deleted: unknown = value["deleted"];
-  const merged: unknown = value["merged"];
-
-  if (
-    !Array.isArray(removed) ||
-    !removed.every(isNonBlank) ||
-    new Set(removed).size !== removed.length ||
-    !isCount(deleted) ||
-    !isCount(merged)
-  ) {
-    throw invalidCleanup();
-  }
-
-  return { removed: removed.toSorted(), deleted, merged };
+  return value;
 };
 
 // Every `fix(dispatch)` commit and its recovery compare use this header: whitespace collapses and the reason clips to 85 characters in all.
@@ -472,12 +456,11 @@ export const commit = async (ctx: HandlerContext) => {
   }
 
   let reviewFix = readReviewFix(ctx);
-  const cleanup = readTestCleanup(ctx);
+  const payload = readTestCleanup(ctx);
   const stated = isNonBlank(ctx.values["reason"]);
 
-  // A cleanup commit is self-describing from its payload, so it needs no reason; every other commit states why.
-  const why =
-    cleanup && !stated ? cleanupReason(cleanup) : readRequiredReason(ctx);
+  // A cleanup commit is self-describing from its canonical payload, which the transaction resolves, so it needs no reason; every other commit states why.
+  const why = payload !== undefined && !stated ? "" : readRequiredReason(ctx);
 
   return await withPostFold(
     ctx.session,
@@ -529,12 +512,8 @@ export const commit = async (ctx: HandlerContext) => {
           ])
         );
 
-        const declared = plan.criteria.flatMap((c) => c.tests);
-
         const outside = changedPathsNow.filter(
-          (file) =>
-            !removed.has(file) ||
-            !(matchesDeclared(file, declared) || isTestPath(file))
+          (file) => !removed.has(file) || !isCleanupOwned(file, plan.criteria)
         );
 
         if (outside.length) {
@@ -569,12 +548,32 @@ export const commit = async (ctx: HandlerContext) => {
         return result({ commit: hash, reason: why });
       }
 
-      if (cleanup) {
+      if (payload !== undefined) {
         // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer, or with zero counts and no trailer records the head as is
         if (latestCleanup(tx.fold)) {
           refuse("test-cleanup-recorded");
         }
 
+        const plan = loadPlan(tx.fold, ctx.manifest);
+
+        const state = await integrationLaneState(
+          ctx.session,
+          tx.fold,
+          ctx.deps,
+          cwd,
+          hash
+        );
+
+        // NOTE: a clean retry after the commit reads the lane plan's head as HEAD^; every other commit starts from HEAD.
+        const cleanup = resolveCleanup(
+          ctx.session,
+          state,
+          payload,
+          !dirty && state.kind === "committed" ? state.manifest.head : hash,
+          plan.criteria.map(({ id }) => id)
+        );
+
+        const intended = stated ? why : cleanupReason(cleanup);
         const canonical = stableValue(cleanup);
 
         const commitFree =
@@ -586,9 +585,9 @@ export const commit = async (ctx: HandlerContext) => {
 
         // NOTE: an explicit-reason commit that crashed before its record recovers under the header form of that reason.
         const reason =
-          !dirty && !commitFree && !stated && lines[0] !== fixHeader(why)
+          !dirty && !commitFree && !stated && lines[0] !== fixHeader(intended)
             ? (lines[0] ?? "").slice(fixHeader("").length)
-            : why;
+            : intended;
 
         if (!dirty && !commitFree) {
           const encoded = cleanupTrailers
@@ -616,7 +615,6 @@ export const commit = async (ctx: HandlerContext) => {
           `${from}^{tree}`,
         ]);
 
-        const plan = loadPlan(tx.fold, ctx.manifest);
         const planChecks = checks(plan);
         const checkById = new Map(planChecks.map((c) => [c.criterion, c]));
         const diffs = new Map<string, string[]>();
@@ -707,6 +705,9 @@ export const commit = async (ctx: HandlerContext) => {
         }
 
         if (dirty) {
+          // A worker edit outside the cleanup scope never reaches the commit.
+          refuseNonCleanupPaths(changedPathsNow, plan.criteria);
+
           const trailer = dataTrailers(
             TEST_CLEANUP_DATA,
             Buffer.from(canonical).toString("base64url")
@@ -739,6 +740,8 @@ export const commit = async (ctx: HandlerContext) => {
             reason,
           },
         });
+
+        deleteLaneState(ctx.session);
 
         return result({
           commit: hash,

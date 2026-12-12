@@ -192,6 +192,8 @@ export interface FindingUnit {
   findings: string[];
   hot: boolean;
   hotStreak: number;
+  // An accepted MUST on the unit in the prior round drew a MUST again.
+  mustRecurrence?: true;
   bytes?: number;
   delta?: number;
   growthStreak?: number;

@@ -1167,11 +1167,11 @@ test("findings file: long review IDs and trailing notices retain both paths in t
 
       assert.equal(findings.length, 1, result.output.summary);
 
-      if (round === 3) {
-        // The third round repeats a hot unit, so its rulings need a step-back outcome.
+      if (round >= 2) {
+        // Each round repeats an accepted MUST on one unit, so its rulings need a step-back outcome.
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
         await f.add("ruling", {
-          subject: `step-back:${review}:3`,
+          subject: `step-back:${review}:${round}`,
           ruling: "patch",
           rationale: "The cause is local to one section",
         });

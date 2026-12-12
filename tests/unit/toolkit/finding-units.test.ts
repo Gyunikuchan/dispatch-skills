@@ -10,12 +10,12 @@ import { defined } from "../../helpers/guards.ts";
 test("finding units classify and measure sections across rounds", () => {
   const rounds = [
     {
-      findings: [{ id: "a", locus: "§ T1 — Old" }],
+      findings: [{ id: "a", locus: "§ T1 — Old", must: false }],
       text: "## Work\n### T1 — Old\na\n### T10 — Other\nb\n",
       startSeq: 1,
     },
     {
-      findings: [{ id: "b", locus: "unresolved-locus: T1 – New" }],
+      findings: [{ id: "b", locus: "unresolved-locus: T1 – New", must: false }],
       text: "## Work\n### T1 — New\na longer\n### T10 — Other\nb\n",
       startSeq: 3,
     },
@@ -51,7 +51,7 @@ test("finding units group locus variants and code findings", () => {
 
   const rounds = [
     {
-      findings: loci.map((locus, i) => ({ id: String(i), locus })),
+      findings: loci.map((locus, i) => ({ id: String(i), locus, must: false })),
       text,
       startSeq: 1,
     },
@@ -92,8 +92,8 @@ test("finding units group locus variants and code findings", () => {
     rounds: [
       {
         findings: [
-          { id: "a", locus: String.raw`src\x.ts:L4` },
-          { id: "b", locus: "unresolved-locus: x" },
+          { id: "a", locus: String.raw`src\x.ts:L4`, must: false },
+          { id: "b", locus: "unresolved-locus: x", must: false },
         ],
         startSeq: 0,
       },
@@ -123,21 +123,21 @@ test("finding units preserve round start rulings and count growth without findin
   const rounds = [
     {
       findings: [
-        { id: "a", locus: "T1" },
-        { id: "x", locus: "unknown" },
+        { id: "a", locus: "T1", must: false },
+        { id: "x", locus: "unknown", must: false },
       ],
       text: "### T1 — One\na\n",
       startSeq: 1,
     },
     {
-      findings: [{ id: "b", locus: "T1" }],
+      findings: [{ id: "b", locus: "T1", must: false }],
       text: "### T1 — One\naa\n",
       startSeq: 3,
     },
     {
       findings: [
-        { id: "c", locus: "T1" },
-        { id: "y", locus: "unknown" },
+        { id: "c", locus: "T1", must: false },
+        { id: "y", locus: "unknown", must: false },
       ],
       text: "### T1 — One\naaa\n",
       startSeq: 5,
@@ -179,16 +179,16 @@ test("finding units preserve round start rulings and count growth without findin
 test("finding units resolve renamed IDs and new sections across inputs", () => {
   const rounds = [
     {
-      findings: [{ id: "a", locus: "§ AD-4 — Old" }],
+      findings: [{ id: "a", locus: "§ AD-4 — Old", must: false }],
       text: "## Design\n### AD-4 — Old\none\n",
       startSeq: 1,
     },
     { findings: [], text: "## Design\n### AD-4 — New\ntwo\n", startSeq: 3 },
     {
       findings: [
-        { id: "b", locus: "unresolved-locus: A — AD-4 — New" },
-        { id: "c", locus: "T10" },
-        { id: "d", locus: "New title" },
+        { id: "b", locus: "unresolved-locus: A — AD-4 — New", must: false },
+        { id: "c", locus: "T10", must: false },
+        { id: "d", locus: "New title", must: false },
       ],
       text: "## Design\n### AD-4 — New\nthree\n### T1 — First\nx\n### T10 — New title\ny\n",
       startSeq: 5,
@@ -222,9 +222,9 @@ test("finding units require the whole heading title", () => {
   const text = "## New\n### T10 — New title\n";
 
   const findings = [
-    { id: "a", locus: "New title extra" },
-    { id: "b", locus: "new TITLE" },
-    { id: "c", locus: "New" },
+    { id: "a", locus: "New title extra", must: false },
+    { id: "b", locus: "new TITLE", must: false },
+    { id: "c", locus: "New", must: false },
   ];
 
   const units = findingUnits({
@@ -248,11 +248,19 @@ test("finding units accept heading markers on exact loci", () => {
   const text = "## Key Interfaces & Data\n### Automated Tests\n";
 
   const findings = [
-    { id: "a", locus: "unresolved-locus: ## Key Interfaces & Data" },
-    { id: "b", locus: "unresolved-locus: ### Automated Tests" },
-    { id: "c", locus: "§ ## Key Interfaces & Data" },
-    { id: "d", locus: "§ ### Automated Tests" },
-    { id: "e", locus: "unresolved-locus: ## Key Interfaces & Data extra" },
+    {
+      id: "a",
+      locus: "unresolved-locus: ## Key Interfaces & Data",
+      must: false,
+    },
+    { id: "b", locus: "unresolved-locus: ### Automated Tests", must: false },
+    { id: "c", locus: "§ ## Key Interfaces & Data", must: false },
+    { id: "d", locus: "§ ### Automated Tests", must: false },
+    {
+      id: "e",
+      locus: "unresolved-locus: ## Key Interfaces & Data extra",
+      must: false,
+    },
   ];
 
   const units = findingUnits({
@@ -269,6 +277,88 @@ test("finding units accept heading markers on exact loci", () => {
       ["§ Automated Tests", ["b", "d"]],
       ["artifact", ["e"]],
     ]
+  );
+});
+
+// SECTION: MUST recurrence
+
+const recurrence = (input: {
+  kind?: "plan" | "code";
+  round?: number;
+  prior: { locus: string; must: boolean }[];
+  current: { locus: string; must: boolean }[];
+  priorRuling?: string;
+}) =>
+  findingUnits({
+    kind: input.kind ?? "plan",
+    round: input.round ?? 2,
+    rounds: [
+      {
+        findings: input.prior.map((f, i) => ({ id: `p${i}`, ...f })),
+        text: "### T1 — One\na\n",
+        startSeq: 1,
+      },
+      {
+        findings: input.current.map((f, i) => ({ id: `c${i}`, ...f })),
+        text: "### T1 — One\na\n",
+        startSeq: 3,
+      },
+    ],
+    ruling: (id, seq) =>
+      id.startsWith("p") && seq === 3
+        ? (input.priorRuling ?? "accepted")
+        : undefined,
+  }).map((u) => [u.unit, u.mustRecurrence]);
+
+const mustAt = (locus: string) => [{ locus, must: true }];
+
+test("a unit marks MUST recurrence when an accepted MUST draws a MUST again", () => {
+  assert.deepEqual(recurrence({ prior: mustAt("T1"), current: mustAt("T1") }), [
+    ["T1", true],
+  ]);
+  assert.deepEqual(
+    recurrence({ prior: mustAt("unknown"), current: mustAt("unknown") }),
+    [["artifact", true]]
+  );
+});
+
+test("MUST recurrence needs an accepted MUST first and a MUST again", () => {
+  const must = [{ locus: "T1", must: true }];
+  const should = [{ locus: "T1", must: false }];
+
+  assert.deepEqual(recurrence({ prior: should, current: must }), [
+    ["T1", undefined],
+  ]);
+  assert.deepEqual(recurrence({ prior: must, current: should }), [
+    ["T1", undefined],
+  ]);
+  assert.deepEqual(
+    recurrence({ prior: must, current: must, priorRuling: "rejected" }),
+    [["T1", undefined]]
+  );
+});
+
+test("MUST recurrence ignores unresolved loci and round 1", () => {
+  const unresolved = [{ locus: "unresolved-locus: T1", must: true }];
+  const noLocus = [{ locus: "(none)", must: true }];
+  const resolved = [{ locus: "T1", must: true }];
+
+  assert.deepEqual(
+    recurrence({ kind: "code", prior: noLocus, current: noLocus }),
+    [["unresolved", undefined]]
+  );
+  assert.deepEqual(recurrence({ prior: unresolved, current: unresolved }), [
+    ["T1", undefined],
+  ]);
+  assert.deepEqual(recurrence({ prior: resolved, current: unresolved }), [
+    ["T1", undefined],
+  ]);
+  assert.deepEqual(recurrence({ prior: unresolved, current: resolved }), [
+    ["T1", undefined],
+  ]);
+  assert.deepEqual(
+    recurrence({ round: 1, prior: resolved, current: resolved }),
+    [["T1", undefined]]
   );
 });
 
@@ -299,6 +389,18 @@ test("step-back marker: a unit needs a streak of two and fix-induced findings ne
     units: ["T1"],
     fixInduced: [5, 8],
   });
+});
+
+test("step-back marker: MUST recurrence marks a unit once, in unit order, from round 2", () => {
+  const units = [
+    { unit: "T1", hotStreak: 0, mustRecurrence: true },
+    { unit: "T2", hotStreak: 2 },
+    { unit: "T3", hotStreak: 3, mustRecurrence: true },
+    { unit: "T4", hotStreak: 1 },
+  ];
+
+  assert.deepEqual(marked(2, units, 0, 4), { units: ["T1", "T2", "T3"] });
+  assert.equal(marked(1, units, 0, 4), undefined);
 });
 
 test("step-back marker: round 1 and a round without cause carry none", () => {
