@@ -2221,6 +2221,115 @@ test("reportFacts reports missing after a later failure on the same tree", async
   }
 });
 
+// The summary of a report rendered after one clean caller sync past a ruled inspection.
+const summaryAfterCleanSync = async (changed: boolean) => {
+  const merge = "d".repeat(40);
+  const mergedTree = "e".repeat(40);
+
+  const f = await fixture(
+    1,
+    planSource(1).replace(
+      "  - Evidence: check",
+      "  - Evidence: inspect\n  - Review: artifact: src/task-1.ts; scenario: read it; pass: it matches"
+    )
+  );
+
+  try {
+    fs.mkdirSync(path.join(f.session, ".state", "worktrees", "integration"), {
+      recursive: true,
+    });
+
+    const state = {
+      session: f.session,
+      head: HEAD,
+      tree: TREE,
+      testedTree: TREE,
+      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+      changes: [] as { status: string; path: string }[],
+      // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+      calls: [] as { argv: string[]; locked: boolean }[],
+    };
+
+    const base = fakeGit(state);
+
+    const treeOfCommit = new Map([
+      [HEAD, TREE],
+      [merge, mergedTree],
+    ]);
+
+    // The preservation walk reads commit trees and the listing of the inspected file.
+    f.deps.run = async (argv: string[]) => {
+      const peeled = /^(?<cap1>[0-9a-f]{40})\^\{tree\}$/u.exec(argv[2] ?? "");
+
+      if (argv[1] === "rev-parse" && peeled?.[1] !== undefined) {
+        return gitOutput(`${treeOfCommit.get(peeled[1])}\n`);
+      }
+
+      if (argv[1] === "ls-tree") {
+        const blob = changed && argv[4] === mergedTree ? "2" : "1";
+
+        return gitOutput(`100644 blob ${blob.repeat(40)}\t${argv[6]}\0`);
+      }
+
+      return await base(argv);
+    };
+
+    const append = async (
+      kind: string,
+      key: string,
+      data: JsonObject,
+      by = "tool"
+    ) => await appendRecords(f.session, { kind, by, key, data }, f.deps);
+
+    await append("integrate", "integrate:opened", {
+      phase: "opened",
+      path: ".state/worktrees/integration",
+      branch: "dispatch/test/integration",
+      base: "c".repeat(40),
+      dest: { path: f.root, branch: "main" },
+    });
+    await append(
+      "ruling",
+      "inspection-1",
+      {
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "read src/task-1.ts",
+      },
+      "orchestrator"
+    );
+    await append("integrate", "integrate:synced", {
+      phase: "synced",
+      from: "c".repeat(40),
+      to: "f".repeat(40),
+      head: HEAD,
+      merge,
+    });
+    state.head = merge;
+    state.tree = mergedTree;
+    state.testedTree = mergedTree;
+
+    const rendered = await invoke(f, "report", "render");
+
+    assert.equal(rendered.exit, 0);
+
+    return rendered.output.summary;
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("report render counts an inspection that a clean sync preserved and asks again after a changed path", async () => {
+  assert.match(
+    await summaryAfterCleanSync(false),
+    /SC verified 0, inspected 1, manual 0, waived 0, missing 1;/u
+  );
+  assert.match(
+    await summaryAfterCleanSync(true),
+    /SC verified 0, manual 0, waived 0, missing 2;/u
+  );
+});
+
 // SECTION: proof section
 type ProofFixture = Awaited<ReturnType<typeof fixture>>;
 

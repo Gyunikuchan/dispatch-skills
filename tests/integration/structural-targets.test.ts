@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest change lowered the budget to the measured total after the session database helpers, the loader, the breaker reads, the lease row and the link-capable filesystem port were collapsed into shared code.
-  const driverLocBudget = 74_866;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise covers four behaviours: an optional test-cleanup commit reason, bind path normalization, clean-sync inspection preservation and persisted retired verification claims.
+  const driverLocBudget = 75_282;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -84,7 +84,7 @@ test("toolkit stays within the structural size budgets", () => {
 // NOTE: each budget is the measured largest row plus a reserve that the later increments of this optimization spend; a change that adds n bytes to a measured row lowers the matching reserve by n in the same commit, and the final tightening sets both reserves to 0 and each budget to its measured value.
 const STEP_BUDGET = 32_734;
 
-const STEP_RESERVE = 1500;
+const STEP_RESERVE = 964;
 
 const PLAN_AUTHORING_BUDGET = 25_339;
 

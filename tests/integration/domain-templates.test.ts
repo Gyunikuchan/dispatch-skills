@@ -540,9 +540,9 @@ test("templates: every kept template exists and none are extra", () => {
 const EXPLORER_MARKER =
   /^\s*<!--\s*\/?(?:kind:\s*(?:map|research)|phase:\s*scope)\s*-->\s*$/u;
 
-// Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules; each marker may sit inside a line.
+// Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules, `retired` keeps or drops the retired-claims sentence; each marker may sit inside a line.
 const VERIFIER_MARKER =
-  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules)\s*-->/gu;
+  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules|retired)\s*-->/gu;
 
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;

@@ -5740,6 +5740,72 @@ test("assignment scaffold: the highest stored row, passed and not open, keeps it
   }
 });
 
+test("retired claims: the scaffold skips a retired id and numbers above it, and a render with or without an assignment lists it", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await openVerifyIntegration(f);
+
+    const briefOf = (run: Awaited<ReturnType<typeof runDefaultedVerifier>>) => {
+      assert.equal(run.exit, 0, run.out.summary);
+
+      return fs.readFileSync(defined(run.value).briefPath, "utf-8");
+    };
+
+    const retiredSentence = "Retired claims `A3` stay closed";
+
+    // no retired claim: the sentence is absent
+    assert.equal(
+      briefOf(await runDefaultedVerifier(f)).includes("Retired"),
+      false
+    );
+
+    await recordRows(
+      f,
+      1,
+      [
+        passedRow("A1", "REQ-1"),
+        passedRow("A2", "REQ-2"),
+        passedRow("A3", "REQ-3"),
+      ],
+      { spec: BOUND_SPEC, open: [] }
+    );
+
+    fs.writeFileSync(
+      path.join(f.session, "verification", "corrections.json"),
+      JSON.stringify({ retire: ["A3"] })
+    );
+
+    await recordRows(f, 2, [], {
+      spec: BOUND_SPEC,
+      open: [],
+      claims: [],
+      corrections: "verification/corrections.json",
+    });
+
+    // without an assignment the carried retired ids still reach the brief
+    assert.ok(briefOf(await runDefaultedVerifier(f)).includes(retiredSentence));
+
+    // the scaffold drops the retired claim and gives the REQ a fresh id above it
+    const scaffold = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    assert.ok(briefOf(scaffold).includes(retiredSentence));
+
+    assert.deepEqual(scaffolded(f, 3), {
+      claims: [
+        { id: "A1", req: "REQ-1", claim: "REQ-1 is documented" },
+        { id: "A2", req: "REQ-2", claim: "REQ-2 is documented" },
+        {
+          id: "A4",
+          req: "REQ-3",
+          claim: "REQ-3 holds as the bound spec states",
+        },
+      ],
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("assignment scaffold: a passed row of a dropped REQ is uncovered under its id, with its issue only when it has one", async () => {
   const f = sessionFixture({ memory: true });
 

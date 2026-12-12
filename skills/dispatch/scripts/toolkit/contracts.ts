@@ -135,7 +135,7 @@ export const ACTION_CONTRACTS = {
   },
   "worktree commit": {
     arguments:
-      "worktree commit --session <session> --reason <reason> [--review-fix <json-file|-> | --review-fix-json <json> | --test-cleanup <json-file|-> | --test-cleanup-json <json> | --helper-cleanup]",
+      "worktree commit --session <session> [--reason <reason>] [--review-fix <json-file|-> | --review-fix-json <json> | --test-cleanup <json-file|-> | --test-cleanup-json <json> | --helper-cleanup]",
     handler: commit,
   },
   "worktree abort": {

@@ -499,6 +499,7 @@ const tracedPlan = (ids: string[]) =>
         verify: [],
         evidence: null,
         review: null,
+        reviews: [],
         enforcementInfeasibility: null,
       },
     ],

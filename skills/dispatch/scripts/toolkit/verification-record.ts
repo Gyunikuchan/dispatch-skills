@@ -314,7 +314,6 @@ const owedRows = (
   cycle: number,
   claimPaths: readonly string[],
   table: ClaimTable,
-  retired: readonly string[],
   warnings: string[]
 ) => {
   const cycleRel = cycleRelOf(cycle);
@@ -348,8 +347,9 @@ const owedRows = (
       (row) => row.id === id && (row.cycle === cycle || !silent.has(id))
     );
 
+  // A retired claim is closed, so the assignment owes no row for it.
   const rows = assignment.claims
-    .filter(({ id }) => !graded(id))
+    .filter(({ id }) => !graded(id) && !table.retired.includes(id))
     .map(({ id, req, claim }) =>
       notProved(cycle, [
         id,
@@ -366,7 +366,7 @@ const owedRows = (
   // A retired ID stays used: a new row under it would be retired again.
   let next = nextClaimNumber([
     ...[...table.rows, ...assignment.claims].map((row) => row.id),
-    ...retired,
+    ...table.retired,
   ]);
 
   for (const { req, reason } of assignment.uncovered) {
@@ -397,7 +397,8 @@ const appendedFields = (
     (named ||
       table.rows.length > 0 ||
       table.limits.length > 0 ||
-      table.concerns.length > 0);
+      table.concerns.length > 0 ||
+      table.retired.length > 0);
 
   const { spec } = data;
 
@@ -462,7 +463,7 @@ export const prepareVerification = (
 
   const carried = source
     ? storedTable(source.data)
-    : { rows: [], limits: [], concerns: [] };
+    : { rows: [], limits: [], concerns: [], retired: [] };
 
   let assembled = assembleTable(carried, documents, correctionsDocument, cycle);
 
@@ -473,9 +474,6 @@ export const prepareVerification = (
         cycle,
         strings(data, "claims"),
         assembled.table,
-        [...documents, correctionsDocument].flatMap(
-          (document) => document?.retire ?? []
-        ),
         assembled.warnings
       ).filter((row) => gradesScope(scope.reqs, row))
     : [];

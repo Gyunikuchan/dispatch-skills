@@ -55,6 +55,7 @@ import { gitOk, headTree, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext, SessionScope } from "./handler.ts";
 import { incrementStates, latestIncrement } from "./increments.ts";
 import type { IncrementState } from "./increments.ts";
+import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentBase,
   currentRuntimeVerification,
@@ -410,7 +411,13 @@ const deriveStatusSections = async (
           const cleanup = cleanupBinding(fold);
           const all = checks(activePlan);
 
-          const evidenceStatuses = criterionStatuses(fold, all, tree, cleanup);
+          const evidenceStatuses = criterionStatuses(
+            fold,
+            all,
+            tree,
+            cleanup,
+            await preservedInspections(deps, cwd, fold, all, tree)
+          );
 
           const kept = eligibility(
             fold,

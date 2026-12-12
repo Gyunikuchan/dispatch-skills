@@ -55,6 +55,8 @@ export interface ClaimTable {
   rows: ClaimRow[];
   limits: LimitEntry[];
   concerns: Concern[];
+  /** Sorted IDs of every claim retired in this or an earlier cycle of the same target; a retired ID never holds a row again. */
+  retired: string[];
 }
 
 export interface ClaimDocument {
@@ -558,7 +560,7 @@ const storeConcern = (
   });
 };
 
-/** Merges carried content, then the claims files, then the corrections file (a same-id row replaces). */
+/** Merges carried content, then the claims files, then the corrections file (a same-id row replaces); a retired ID keeps no row, so a re-submitted row is dropped and a repeated retire is silent. */
 export const assembleTable = (
   carried: ClaimTable,
   documents: readonly ClaimDocument[],
@@ -569,6 +571,7 @@ export const assembleTable = (
   const carriedRows = new Map(rows);
   const limits = [...carried.limits];
   const concerns = [...carried.concerns];
+  const retired = new Set(carried.retired);
   const warnings: string[] = [];
 
   for (const document of [
@@ -576,6 +579,11 @@ export const assembleTable = (
     ...(corrections ? [corrections] : []),
   ]) {
     for (const row of document.rows) {
+      if (retired.has(row.id)) {
+        warnings.push(`row ${row.id} is retired; its row is dropped`);
+        continue;
+      }
+
       const prior = carriedRows.get(row.id);
 
       // NOTE: a reused ID still replaces the carried row; one warning per ID shows that a different claim now holds it.
@@ -608,9 +616,11 @@ export const assembleTable = (
     }
 
     for (const id of document.retire) {
-      if (!rows.delete(id)) {
+      if (!rows.delete(id) && !retired.has(id)) {
         warnings.push(`retire id ${id} matches no row`);
       }
+
+      retired.add(id);
     }
 
     for (const limit of document.limits) {
@@ -622,7 +632,15 @@ export const assembleTable = (
     }
   }
 
-  return { table: { rows: [...rows.values()], limits, concerns }, warnings };
+  return {
+    table: {
+      rows: [...rows.values()],
+      limits,
+      concerns,
+      retired: [...retired].toSorted(),
+    },
+    warnings,
+  };
 };
 
 // A stored `tested` row without evidence cannot prove: only an appended row refuses that shape.
@@ -714,24 +732,27 @@ const storedConcern = (item: Json): Concern[] => {
     : [];
 };
 
-/** The stored form of a table: plain JSON objects; `concerns` appears only when the table holds one. */
+/** The stored form of a table: plain JSON objects; `concerns` and `retired` appear only when the table holds one. */
 export const tableData = ({
   rows,
   limits,
   concerns,
+  retired,
 }: ClaimTable): JsonObject => ({
   rows: rows.map((row) => ({ ...row })),
   limits: limits.map((limit) => ({ ...limit })),
   ...(concerns.length > 0 && {
     concerns: concerns.map((concern) => ({ ...concern })),
   }),
+  ...(retired.length > 0 && { retired: [...retired] }),
 });
 
-/** The rows, limits and concerns that an earlier verification record stored; absent fields read as empty. */
+/** The rows, limits, concerns and retired IDs that an earlier verification record stored; absent fields read as empty. */
 export const storedTable = ({
   rows,
   limits,
   concerns,
+  retired,
 }: JsonObject): ClaimTable => ({
   rows: Array.isArray(rows) ? rows.flatMap((row) => storedRow(row)) : [],
   limits: Array.isArray(limits)
@@ -740,4 +761,5 @@ export const storedTable = ({
   concerns: Array.isArray(concerns)
     ? concerns.flatMap((concern) => storedConcern(concern))
     : [],
+  retired: isTextList(retired, isNonBlank) ? retired : [],
 });

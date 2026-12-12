@@ -197,6 +197,7 @@ export const parsePlan = (source: string): PlanResult => {
         evidence,
         parallel,
         review,
+        reviews,
         enforcementInfeasibility,
       }) => ({
         id,
@@ -209,6 +210,7 @@ export const parsePlan = (source: string): PlanResult => {
         evidence,
         ...(parallel !== undefined && { parallel }),
         review,
+        reviews,
         enforcementInfeasibility,
       })
     ),
@@ -1436,6 +1438,7 @@ const startCriterion = (
     verify: [],
     evidence: null,
     review: null,
+    reviews: [],
     enforcementInfeasibility: null,
     verifyLines: [],
     testsLine: null,
@@ -1681,6 +1684,7 @@ const readMapping = (
 
   if (review !== undefined) {
     current.review = review;
+    current.reviews.push(review);
     current.reviewLine = entry.line;
   }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
 
@@ -8,9 +9,11 @@ import { parseJson } from "../../skills/dispatch/scripts/lib/json.ts";
 import type { JsonValue } from "../../skills/dispatch/scripts/lib/json.ts";
 import { delegateStateKey } from "../../skills/dispatch/scripts/toolkit/delegate.ts";
 import {
+  appendRecords,
   currentHashes,
   foldLedger,
 } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { nodeDeps } from "../../skills/dispatch/scripts/toolkit/node-deps.ts";
 import { latest } from "../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   defined,
@@ -470,6 +473,104 @@ describe("CLI payload matrix and shell quoting", () => {
           defined(shDeliver.stderr ?? shDeliver.stdout, "sh output")
         );
         assert.equal(r.git(["log", "-1", "--format=%B"]).trim(), msg);
+      } finally {
+        r.cleanup();
+      }
+    }
+  );
+});
+
+// The recorded plan paths stay relative, so each case varies only the spec path.
+const bindSpec = async (
+  r: Awaited<ReturnType<typeof toolkitRepo>>,
+  spec: string
+) =>
+  await appendRecords(
+    r.session,
+    {
+      kind: "bind",
+      by: "orchestrator",
+      key: "bind",
+      data: { spec, plan: "work.plan.md" },
+    },
+    nodeDeps()
+  );
+
+const storedSpec = (r: Awaited<ReturnType<typeof toolkitRepo>>) =>
+  latest(foldLedger(r.session), "bind")?.data["spec"];
+
+const swapDriveCase = (file: string) =>
+  (/^[A-Z]/u.test(file)
+    ? file.charAt(0).toLowerCase()
+    : file.charAt(0).toUpperCase()) + file.slice(1);
+
+describe("bind paths on a real repository", () => {
+  test(
+    "an absolute path in other drive and name casing dedups with its stored relative form",
+    { skip: process.platform === "win32" ? false : "needs a Windows drive" },
+    async () => {
+      const r = await toolkitRepo();
+
+      try {
+        const shouted = swapDriveCase(path.join(r.root, "WORK.SPEC.MD"));
+        const bound = await bindSpec(r, shouted);
+
+        assert.equal(bound.deduped, true);
+        assert.equal(storedSpec(r), "work.spec.md");
+      } finally {
+        r.cleanup();
+      }
+    }
+  );
+
+  test("an absolute path through a linked ancestor stores the repository-relative path", async () => {
+    const r = await toolkitRepo();
+    const linked = path.join(os.tmpdir(), `toolkit-link-${process.pid}`);
+
+    try {
+      // A junction makes the linked case run on Windows without elevation.
+      fs.symlinkSync(
+        r.root,
+        linked,
+        process.platform === "win32" ? "junction" : "dir"
+      );
+
+      const bound = await bindSpec(r, path.join(linked, "work.spec.md"));
+
+      assert.equal(bound.deduped, true);
+      assert.equal(storedSpec(r), "work.spec.md");
+    } finally {
+      fs.rmSync(linked, { force: true });
+      r.cleanup();
+    }
+  });
+
+  test(
+    "an absolute path through a Windows 8.3 short ancestor stores the repository-relative path",
+    { skip: HAS_POWERSHELL ? false : "needs Windows PowerShell" },
+    async () => {
+      const r = await toolkitRepo();
+
+      try {
+        const short = spawnSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            `(New-Object -ComObject Scripting.FileSystemObject).GetFolder('${r.root.replaceAll("'", "''")}').ShortPath`,
+          ],
+          { encoding: "utf-8", windowsHide: true }
+        );
+
+        assert.equal(short.status, 0, short.stderr);
+
+        const bound = await bindSpec(
+          r,
+          path.join(short.stdout.trim(), "work.spec.md")
+        );
+
+        assert.equal(bound.deduped, true);
+        assert.equal(storedSpec(r), "work.spec.md");
       } finally {
         r.cleanup();
       }

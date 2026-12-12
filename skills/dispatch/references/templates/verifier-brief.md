@@ -1,6 +1,6 @@
 # Runtime verification brief
 
-Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Focus: {{focus}}. Assignment: {{assignment}}. Your write scope is evidence under `{{evidenceDir}}`<!-- testEdits --> and gap-filling tests in dedicated test files that test cleanup may edit<!-- /testEdits -->, never the read-only assignment. <!-- no-testEdits -->Edit no tests and add no checks; this overrides any focus text. <!-- /no-testEdits -->Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `lint run <claims.json> --session <session>` before returning; disposable repositories you create and remove are excepted.
+Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Focus: {{focus}}. Assignment: {{assignment}}. <!-- retired -->Retired claims {{retired}} stay closed; grade and re-emit none of them. <!-- /retired -->Your write scope is evidence under `{{evidenceDir}}`<!-- testEdits --> and gap-filling tests in dedicated test files that test cleanup may edit<!-- /testEdits -->, never the read-only assignment. <!-- no-testEdits -->Edit no tests and add no checks; this overrides any focus text. <!-- /no-testEdits -->Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `lint run <claims.json> --session <session>` before returning; disposable repositories you create and remove are excepted.
 
 ## Objective
 

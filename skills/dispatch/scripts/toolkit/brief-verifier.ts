@@ -22,7 +22,7 @@ import {
   storedTable,
   uncoveredReqs,
 } from "./claim-table.ts";
-import type { ClaimRow } from "./claim-table.ts";
+import type { ClaimRow, ClaimTable } from "./claim-table.ts";
 import { containedSessionPath, sessionRegularFile } from "./contained-path.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
@@ -109,13 +109,13 @@ const assignmentWarnings = (
 const namesReq = (row: ClaimRow, id: string) =>
   uncoveredReqs([id], [row.req]).length === 0;
 
-/** The assignment that `--init-assignment` writes: each stored row of the carry source keeps its ID and claim under its REQ, a scoped REQ that no row names gets a fresh claim numbered above every stored ID, and a row of a REQ that the spec dropped goes under `uncovered`. */
+/** The assignment that `--init-assignment` writes: each stored row of the carry source keeps its ID and claim under its REQ, a scoped REQ that no row names gets a fresh claim numbered above every stored and retired ID, and a row of a REQ that the spec dropped goes under `uncovered`. */
 const scaffoldAssignment = (
   reqIds: readonly string[],
   scoped: readonly string[],
-  stored: readonly ClaimRow[]
+  { rows: stored, retired }: ClaimTable
 ) => {
-  let next = nextClaimNumber(stored.map(({ id }) => id));
+  let next = nextClaimNumber([...stored.map(({ id }) => id), ...retired]);
 
   const placed = new Set<ClaimRow>();
   const claims: { id: string; req: string; claim: string }[] = [];
@@ -374,24 +374,26 @@ const scaffoldTarget = (session: string, cycle: string) => {
   return file;
 };
 
-/** The REQs a verification owes and the rows it carries: the spec REQs in the verified scope, the rows of the carry source, and the scope's fallback warning. */
+/** The table of the carry source for the bound spec: its rows and retired claim IDs, empty when no earlier verification carries. */
+const carriedTable = (fold: Fold, specPath: string) =>
+  storedTable(
+    verificationCarrySource(fold, {
+      target: integrationRecord(fold) ? "integration" : "other",
+      spec: specPath,
+    })?.data ?? {}
+  );
+
+/** The REQs a verification owes: the spec REQs in the verified scope, and the scope's fallback warning. */
 const verifiedCoverage = (
   ctx: HandlerContext,
   fold: Fold,
-  specPath: string,
   reqIds: readonly string[]
 ) => {
   const { reqs, warning } = verifiedReqScope(ctx.session, fold);
 
-  const source = verificationCarrySource(fold, {
-    target: integrationRecord(fold) ? "integration" : "other",
-    spec: specPath,
-  });
-
   return {
     scoped:
       reqs === undefined ? reqIds : reqIds.filter((id) => reqs.includes(id)),
-    stored: source ? storedTable(source.data).rows : [],
     warnings: warning === undefined ? [] : [warning],
   };
 };
@@ -401,7 +403,8 @@ const resolveAssignment = (
   ctx: HandlerContext,
   fold: Fold,
   values: { cycle: string; specPath: string },
-  assignmentPath: string | undefined
+  assignmentPath: string | undefined,
+  carried: ClaimTable
 ) => {
   const bound = assignmentRel(cycleRelOf(values.cycle));
   const init = ctx.values["init-assignment"] === true;
@@ -436,24 +439,22 @@ const resolveAssignment = (
     };
   }
 
-  const { scoped, stored, warnings } = verifiedCoverage(
-    ctx,
-    fold,
-    values.specPath,
-    reqIds
-  );
+  const { scoped, warnings } = verifiedCoverage(ctx, fold, reqIds);
 
   if (!init) {
     return {
       assignment: loaded,
       assignmentFile: file,
       warnings: loaded
-        ? [...warnings, ...assignmentWarnings(loaded, bound, scoped, stored)]
+        ? [
+            ...warnings,
+            ...assignmentWarnings(loaded, bound, scoped, carried.rows),
+          ]
         : warnings,
     };
   }
 
-  const scaffold = scaffoldAssignment(reqIds, scoped, stored);
+  const scaffold = scaffoldAssignment(reqIds, scoped, carried);
   const scaffoldFile = scaffoldTarget(ctx.session, values.cycle);
 
   return {
@@ -489,6 +490,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   };
 
   const cycle = parseCycle(values.cycle);
+  const carried = carriedTable(fold, values.specPath);
   const templates = templatesDir(ctx.deps.skillRoot);
   const evidenceDir = path.join(ctx.session, VERIFICATION_DIR);
   const cycleDir = path.join(evidenceDir, values.cycle);
@@ -501,7 +503,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
     warnings: assignmentNotes,
     scaffold,
     scaffoldFile,
-  } = resolveAssignment(ctx, fold, values, assignmentPath);
+  } = resolveAssignment(ctx, fold, values, assignmentPath, carried);
 
   // An invalid config refuses here, before the lane directories, briefs and launches.
   const resolved = resolveHost(ctx);
@@ -547,6 +549,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const texts = briefSlots.map((slot) => {
     const blocks = [
       ["dispatch-rules", dispatchRules !== ""],
+      ["retired", carried.retired.length > 0],
       ["testEdits", slot.testEdits],
       ["no-testEdits", !slot.testEdits],
     ] as const;
@@ -560,6 +563,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
           assignmentFile === undefined
             ? "none"
             : `\`${forwardSlash(assignmentFile)}\``,
+        retired: carried.retired.map((id) => `\`${id}\``).join(", "),
         evidenceDir: forwardSlash(slot.evidenceDir),
         cycleDir: forwardSlash(slot.cycleDir),
         cycleRel: slot.cycleRel,

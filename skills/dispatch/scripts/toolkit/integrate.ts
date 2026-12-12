@@ -98,16 +98,26 @@ const readTestCleanup = (ctx: HandlerContext) => {
     throw invalidCleanup();
   }
 
-  return { removed, deleted, merged };
+  return { removed: removed.toSorted(), deleted, merged };
 };
 
-// Every `fix(dispatch)` commit and its recovery compare use this header: whitespace collapses and the reason clips to 100 characters in all.
+// Every `fix(dispatch)` commit and its recovery compare use this header: whitespace collapses and the reason clips to 85 characters in all.
 export const fixHeader = (why: string) =>
   `fix(dispatch): ${why
     .replaceAll(/\s+/gu, " ")
     .slice(0, 85)
     .replace(/[\uD800-\uDBFF]$/u, "")
     .trimEnd()}`;
+
+/** The reason a test-cleanup commit takes when `--reason` is omitted; it reads only the canonical payload, so a dirty attempt and its clean recovery compute the same header. */
+export const cleanupReason = (cleanup: {
+  removed: readonly string[];
+  deleted: number;
+  merged: number;
+}) =>
+  `test cleanup: deleted ${cleanup.deleted}, merged ${cleanup.merged}, removed ${
+    cleanup.removed.join(", ") || "none"
+  }`;
 
 /** The commit message is this session's fix for `why`: its first line is the fix header and a line is the session's fix trailer, with LF or CRLF line ends. */
 export const isFixMessage = (
@@ -435,8 +445,6 @@ export const commit = async (ctx: HandlerContext) => {
     throw new ToolError(1, "invalid-input", "commit takes no task");
   }
 
-  const why = readRequiredReason(ctx);
-
   const hasReviewFix =
     ctx.values["review-fix"] !== undefined ||
     ctx.values["review-fix-json"] !== undefined;
@@ -465,6 +473,11 @@ export const commit = async (ctx: HandlerContext) => {
 
   let reviewFix = readReviewFix(ctx);
   const cleanup = readTestCleanup(ctx);
+  const stated = isNonBlank(ctx.values["reason"]);
+
+  // A cleanup commit is self-describing from its payload, so it needs no reason; every other commit states why.
+  const why =
+    cleanup && !stated ? cleanupReason(cleanup) : readRequiredReason(ctx);
 
   return await withPostFold(
     ctx.session,
@@ -562,8 +575,6 @@ export const commit = async (ctx: HandlerContext) => {
           refuse("test-cleanup-recorded");
         }
 
-        const header = fixHeader(why);
-
         const canonical = stableValue(cleanup);
 
         const commitFree =
@@ -573,19 +584,27 @@ export const commit = async (ctx: HandlerContext) => {
           !cleanup.deleted &&
           !cleanup.merged;
 
+        // NOTE: an explicit-reason commit that crashed before its record recovers under the header form of that reason.
+        const reason =
+          !dirty && !commitFree && !stated && lines[0] !== fixHeader(why)
+            ? (lines[0] ?? "").slice(fixHeader("").length)
+            : why;
+
         if (!dirty && !commitFree) {
           const encoded = cleanupTrailers
             .map((line) => line.slice(TEST_CLEANUP_DATA.length))
             .join("");
 
           if (
-            !isFixMessage(message, why, ctx.manifest.safeSessionId) ||
+            !isFixMessage(message, reason, ctx.manifest.safeSessionId) ||
             !/^[A-Za-z0-9_-]+$/u.test(encoded) ||
             Buffer.from(encoded, "base64url").toString("utf-8") !== canonical
           ) {
             refuse("no-changes");
           }
         }
+
+        const header = fixHeader(reason);
 
         const from =
           dirty || commitFree
@@ -717,12 +736,13 @@ export const commit = async (ctx: HandlerContext) => {
             to: hash,
             ...cleanup,
             trees: evidence.trees,
+            reason,
           },
         });
 
         return result({
           commit: hash,
-          reason: why,
+          reason,
           from,
           ...cleanup,
           trees: evidence.trees,

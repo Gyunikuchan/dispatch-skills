@@ -416,6 +416,7 @@ test("traceability codes keep their emitter severity before lint blocks them", (
         verify: [],
         evidence: null,
         review: null,
+        reviews: [],
         enforcementInfeasibility: null,
       },
     ],

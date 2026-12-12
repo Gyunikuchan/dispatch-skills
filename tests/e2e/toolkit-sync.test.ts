@@ -266,6 +266,55 @@ describe("caller sync into integration", () => {
     }
   });
 
+  it("keeps an inspection ruling through a clean sync unless the caller changed the inspected file", async () => {
+    const inspectPlan = planSource.replace(
+      '  - Check: `node -e "process.exit(0)"`\n  - Evidence: check',
+      "  - Evidence: inspect\n  - Review: artifact: other.txt; scenario: read the file; pass: it holds the agreed text"
+    );
+
+    await each(["uninspected", "inspected"], async (mode) => {
+      const r = await prepared(base, inspectPlan);
+
+      try {
+        await appendRecords(
+          r.session,
+          {
+            kind: "ruling",
+            by: "orchestrator",
+            key: "inspection-1",
+            data: {
+              subject: "inspection:SC1",
+              ruling: "met",
+              rationale: "read other.txt",
+            },
+          },
+          r.deps
+        );
+        callerCommit(
+          r,
+          mode === "inspected"
+            ? { "other.txt": "changed\n" }
+            : { "second.txt": "changed\n" }
+        );
+
+        refused(await deliver(r), "checks-required");
+        await checked(r);
+
+        if (mode === "inspected") {
+          refused(await deliver(r), "checks-required");
+
+          return;
+        }
+
+        const landed = await deliver(r);
+
+        assert.equal(landed.exit, 0, JSON.stringify(landed));
+      } finally {
+        r.cleanup();
+      }
+    });
+  });
+
   it("syncs again when the caller moves a second time before landing", async () => {
     const r = await prepared();
 

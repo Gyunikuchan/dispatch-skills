@@ -6,7 +6,10 @@ import { describe, test } from "node:test";
 import type { JsonObject } from "../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../skills/dispatch/scripts/lib/session.ts";
 import { hasCleanupCheckpoint } from "../../skills/dispatch/scripts/toolkit/cleanup-checkpoint.ts";
-import { integrate } from "../../skills/dispatch/scripts/toolkit/integrate.ts";
+import {
+  fixHeader,
+  integrate,
+} from "../../skills/dispatch/scripts/toolkit/integrate.ts";
 import { foldLedger } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
@@ -165,17 +168,11 @@ const cleanupFile = (r: Repo, data: JsonObject) => {
 const commit = async (
   r: Repo,
   data: JsonObject,
-  hook?: Parameters<Repo["run"]>[1]
+  hook?: Parameters<Repo["run"]>[1],
+  reason: string[] = ["--reason", "remove step tests"]
 ) =>
   await r.run(
-    [
-      "worktree",
-      "commit",
-      "--reason",
-      "remove step tests",
-      "--test-cleanup",
-      cleanupFile(r, data),
-    ],
+    ["worktree", "commit", ...reason, "--test-cleanup", cleanupFile(r, data)],
     hook
   );
 
@@ -220,6 +217,7 @@ test("test cleanup commit records removed criteria and counts once", async () =>
         deleted: first.data["deleted"],
         merged: first.data["merged"],
         trees: first.data["trees"],
+        reason: first.data["reason"],
       },
       {
         from: before,
@@ -229,6 +227,7 @@ test("test cleanup commit records removed criteria and counts once", async () =>
         trees: {
           SC1: r.git(["rev-parse", `${before}^{tree}`], r.integration),
         },
+        reason: "remove step tests",
       }
     );
 
@@ -372,6 +371,7 @@ test("zero-count test cleanup on a dirty tree commits the rewrite and records an
           to: head,
           ...zeroCounts,
           trees: {},
+          reason: "remove step tests",
         },
       ]
     );
@@ -412,6 +412,7 @@ test("test cleanup on a clean tree refuses non-zero counts without a trailer and
           to: head,
           ...zeroCounts,
           trees: {},
+          reason: "remove step tests",
         },
       ]
     );
@@ -503,6 +504,156 @@ test("an interrupted test cleanup commit with split trailers records on retry wi
     assert.equal(
       defined(cleanups(r)[0], "cleanup record").data["from"],
       before
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+const noReason: string[] = [];
+
+const crashAfterCommit: Parameters<Repo["run"]>[1] = (point) => {
+  if (point === "commit:after-commit") {
+    throw new Error("crash");
+  }
+};
+
+const subject = (r: Repo) => r.git(["log", "-1", "--format=%s"], r.integration);
+
+test("test cleanup commit without --reason records the reason synthesized from its payload", async () => {
+  const r = await integrated();
+
+  try {
+    const expected = "test cleanup: deleted 2, merged 1, removed SC1";
+
+    fs.rmSync(path.join(r.integration, target));
+
+    const done = await commit(r, removal, undefined, noReason);
+
+    assert.equal(done.output.ok, true, JSON.stringify(done));
+    assert.equal(
+      narrow(done.value, withFields({ reason: text })).reason,
+      expected
+    );
+    assert.equal(subject(r), fixHeader(expected));
+    assert.equal(
+      defined(cleanups(r)[0], "cleanup record").data["reason"],
+      expected
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("zero-count test cleanup checkpoint without --reason records the synthesized reason and adds no commit", async () => {
+  const r = await integrated();
+
+  try {
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+    const done = await commit(r, zeroCounts, undefined, noReason);
+
+    assert.equal(done.output.ok, true, JSON.stringify(done));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(
+      defined(cleanups(r)[0], "cleanup record").data["reason"],
+      "test cleanup: deleted 0, merged 0, removed none"
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("an interrupted test cleanup commit without --reason records the synthesized reason on retry without a second commit", async () => {
+  const r = await integrated();
+
+  try {
+    fs.rmSync(path.join(r.integration, target));
+
+    const crashed = await commit(r, removal, crashAfterCommit, noReason);
+
+    assert.equal(crashed.exit, 2);
+    assert.equal(cleanups(r).length, 0);
+
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+    const retried = await commit(r, removal, undefined, noReason);
+
+    assert.equal(retried.output.ok, true, JSON.stringify(retried));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(
+      defined(cleanups(r)[0], "cleanup record").data["reason"],
+      "test cleanup: deleted 2, merged 1, removed SC1"
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("an explicit-reason test cleanup commit that crashed records the header form of its reason on a retry without --reason", async () => {
+  const r = await integrated();
+
+  try {
+    fs.rmSync(path.join(r.integration, target));
+
+    const crashed = await commit(r, removal, crashAfterCommit, [
+      "--reason",
+      `remove  step tests ${"x".repeat(100)}`,
+    ]);
+
+    assert.equal(crashed.exit, 2);
+
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+    const retried = await commit(r, removal, undefined, noReason);
+
+    assert.equal(retried.output.ok, true, JSON.stringify(retried));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(
+      defined(cleanups(r)[0], "cleanup record").data["reason"],
+      `remove step tests ${"x".repeat(67)}`
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("a test cleanup retry recovers when it lists the removed criteria in another order", async () => {
+  const r = await integrated(false, twoCriteriaSource);
+
+  try {
+    await integrateTaskTwo(r);
+
+    const checked = await r.run(["check", "run"]);
+
+    assert.equal(checked.output.ok, true, JSON.stringify(checked));
+    fs.rmSync(path.join(r.integration, target));
+    fs.rmSync(path.join(r.integration, "tests/other.test.ts"));
+
+    const crashed = await commit(
+      r,
+      { ...removal, removed: ["SC2", "SC1"] },
+      crashAfterCommit,
+      noReason
+    );
+
+    assert.equal(crashed.exit, 2);
+
+    const head = r.git(["rev-parse", "HEAD"], r.integration);
+
+    const retried = await commit(
+      r,
+      { ...removal, removed: ["SC1", "SC2"] },
+      undefined,
+      noReason
+    );
+
+    assert.equal(retried.output.ok, true, JSON.stringify(retried));
+    assert.equal(r.git(["rev-parse", "HEAD"], r.integration), head);
+    assert.equal(cleanups(r).length, 1);
+    assert.deepEqual(
+      defined(cleanups(r)[0], "cleanup record").data["removed"],
+      ["SC1", "SC2"]
     );
   } finally {
     r.cleanup();

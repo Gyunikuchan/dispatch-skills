@@ -3562,6 +3562,8 @@ interface GitScript {
   chain: string[][];
   /** Changed paths per commit for `git diff-tree`; a commit without an entry changed `src/file.ts`. */
   changed?: Record<string, string[]>;
+  /** The `git ls-tree` bytes of `<tree>:<path>`; an unset path lists identically in every tree. */
+  listings?: Record<string, string>;
 }
 
 const out = (stdout = "") => ({ exit: 0, stdout, stderr: "" });
@@ -3594,6 +3596,15 @@ const syncGit = (script: GitScript) => {
 
     if (command === "diff" && args.includes("--name-only")) {
       return out("src/file.ts\0");
+    }
+
+    if (command === "ls-tree") {
+      const file = args[4] ?? "";
+
+      return out(
+        script.listings?.[`${args[2]}:${file}`] ??
+          `100644 blob ${"1".repeat(40)}\t${file}\0`
+      );
     }
 
     if (command === "rev-list") {
@@ -4648,6 +4659,11 @@ const INSPECTION = {
   rationale: "read src/file.ts against the scenario",
 };
 
+// The merged tree lists the inspected file with another blob than the ruled tree does.
+const MERGED_FILE_CHANGED = {
+  [`${defaultTree(SYNC.merge)}:src/file.ts`]: `100644 blob ${"2".repeat(40)}\tsrc/file.ts\0`,
+};
+
 test("status show lists an inspect criterion as pending until a ruling inspects it", async () => {
   const s = await syncFixture(INSPECT_PLAN);
 
@@ -4733,6 +4749,7 @@ test("resume after a sync reads a stale inspection as pending and clears it on r
     await s.verification();
     await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
     await s.sync(SYNC.caller, SYNC.merge);
+    s.script.listings = MERGED_FILE_CHANGED;
 
     assert.deepEqual(await s.resume(), {
       reason: "checks-pending",
@@ -4756,6 +4773,82 @@ test("resume after a sync reads a stale inspection as pending and clears it on r
     });
   } finally {
     s.f.cleanup();
+  }
+});
+
+// The inspected file after a clean sync: byte-identical, or listed with another blob.
+const afterCleanSync = async (changed: boolean) => {
+  const s = await syncFixture(INSPECT_PLAN);
+
+  s.completeRound();
+  await s.verification();
+  await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
+  await s.sync(SYNC.caller, SYNC.merge);
+  s.script.listings = changed ? MERGED_FILE_CHANGED : {};
+  await s.evidence();
+
+  return s;
+};
+
+test("resume after a clean sync keeps an inspection whose path is unchanged and asks again when it changed", async () => {
+  const kept = await afterCleanSync(false);
+
+  try {
+    assert.deepEqual(await kept.resume(), {
+      reason: "delivery-pending",
+      action: "worktree deliver",
+    });
+  } finally {
+    kept.f.cleanup();
+  }
+
+  const changed = await afterCleanSync(true);
+
+  try {
+    const view = await resumeCompact(changed.f);
+
+    assert.deepEqual(
+      { reason: view["reason"], evidence: view["evidence"] },
+      { reason: "inspection-pending", evidence: "inspection:SC1" }
+    );
+  } finally {
+    changed.f.cleanup();
+  }
+});
+
+test("status show lists a preserved inspection as inspected and a changed one as pending", async () => {
+  for (const [changed, state, criteria] of [
+    [false, "inspected", []],
+    [true, "missing", ["SC1"]],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
+    const s = await afterCleanSync(changed);
+
+    try {
+      assert.equal(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
+        await main(["status", "show", "--session", s.f.session], s.f.deps),
+        0
+      );
+
+      const shown = readJson(
+        defined(s.f.output().path),
+        withFields({
+          criteria: listOf(text),
+          criterionStatuses: listOf(
+            withFields({ criterion: text, state: text })
+          ),
+        })
+      );
+
+      assert.deepEqual(shown.criteria, criteria);
+      assert.equal(
+        shown.criterionStatuses.find((row) => row.criterion === "SC1")?.state,
+        state
+      );
+    } finally {
+      s.f.cleanup();
+    }
   }
 });
 

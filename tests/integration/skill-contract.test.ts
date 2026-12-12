@@ -753,7 +753,7 @@ test("re-check, code-review target and child-routing steps name their required f
   // The code review starts on the one target `review run` resolves first.
   assert.match(
     guideStep(implement, 7),
-    /`review run integration --kind code`/u
+    /`review run integration --kind code --host <platform>`/u
   );
 
   // One claims file per verification record keeps a continuation's rows out of the first record.

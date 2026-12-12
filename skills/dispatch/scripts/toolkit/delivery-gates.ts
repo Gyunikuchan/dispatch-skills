@@ -18,6 +18,7 @@ import {
 import { admission } from "./findings.ts";
 import { gitOk, headTree, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentRuntimeVerification,
   generatedPaths,
@@ -298,18 +299,22 @@ const missingCriteria = async (
   fold: Fold,
   planChecks: ReturnType<typeof checks>,
   cwd: string
-) =>
-  criterionStatuses(
+) => {
+  const current = {
+    headTree: await headTree(ctx.deps, cwd),
+    testedTree: await testedTree(ctx.deps, ctx.session, cwd),
+  };
+
+  return criterionStatuses(
     fold,
     planChecks,
-    {
-      headTree: await headTree(ctx.deps, cwd),
-      testedTree: await testedTree(ctx.deps, ctx.session, cwd),
-    },
-    cleanupBinding(fold)
+    current,
+    cleanupBinding(fold),
+    await preservedInspections(ctx.deps, cwd, fold, planChecks, current)
   )
     .filter((row) => row.state === "missing")
     .map((row) => row.criterion);
+};
 
 const checksBlock = (
   planChecks: ReturnType<typeof checks>,

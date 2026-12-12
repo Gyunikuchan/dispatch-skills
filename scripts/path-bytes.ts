@@ -391,9 +391,9 @@ export const BASELINE: Record<PathName, Figures> = {
 export const RESERVE: Record<PathName, number> = {
   design: 523,
   review: 390,
-  verify: 388,
+  verify: 347,
   plan: 432,
-  implement: 1679,
+  implement: 1483,
 };
 
 const NO_RESERVE: Record<PathName, number> = {

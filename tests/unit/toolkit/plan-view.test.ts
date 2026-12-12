@@ -48,6 +48,20 @@ export const parsed = (source = PLAN) => {
   return result.plan;
 };
 
+const inspectPlan = (...reviews: string[]) =>
+  parsed(
+    PLAN.replace(
+      "  - Evidence: check",
+      [
+        "  - Evidence: inspect",
+        ...reviews.map((review) => `  - Review: ${review}`),
+      ].join("\n")
+    )
+  );
+
+const pathsOf = (...reviews: string[]) =>
+  defined(checks(inspectPlan(...reviews))[0]).inspectPaths;
+
 describe("plan view", () => {
   test("task identity ignores positions and tracks task behavior and command changes", () => {
     const plan = parsed();
@@ -122,5 +136,68 @@ describe("plan view", () => {
       () => taskCriteria(parsed(), "T99"),
       /Unknown task T99; valid: T1/u
     );
+  });
+
+  describe("inspected paths", () => {
+    test("the template form declares every artifact token and ignores other segments", () => {
+      assert.deepEqual(
+        pathsOf(
+          "Artifact : src/a.ts, `src/b.ts`; scenario: path: prose; pass: it holds"
+        ),
+        ["src/a.ts", "src/b.ts"]
+      );
+    });
+
+    test("every Review line contributes its paths in order", () => {
+      assert.deepEqual(
+        pathsOf(
+          "artifact: src/a.ts; scenario: one; pass: ok",
+          'file: "docs/b.md"; scenario: two; pass: ok'
+        ),
+        ["src/a.ts", "docs/b.md"]
+      );
+    });
+
+    test("any entry without a path segment or any unsafe token declares none", () => {
+      for (const reviews of [
+        ["scenario: read the whole feature; pass: it behaves"],
+        [
+          "artifact: src/a.ts; scenario: one; pass: ok",
+          "scenario: two; pass: ok",
+        ],
+        ["artifact: src/a.ts, src/../b.ts; scenario: one; pass: ok"],
+        ["artifact: src/a.ts, , src/b.ts; scenario: one; pass: ok"],
+        ["artifact: /etc/passwd; scenario: one; pass: ok"],
+        ["artifact: src\\a.ts; scenario: one; pass: ok"],
+      ]) {
+        assert.deepEqual(pathsOf(...reviews), [], reviews.join(" | "));
+      }
+    });
+
+    test("only inspect criteria carry paths, and neither task identity nor digests see the review lines", () => {
+      assert.equal(defined(checks(parsed())[0]).inspectPaths, undefined);
+
+      const one = inspectPlan("artifact: src/a.ts; scenario: one; pass: ok");
+
+      const two = inspectPlan(
+        "artifact: src/a.ts; scenario: one; pass: ok",
+        "artifact: src/b.ts; scenario: two; pass: ok"
+      );
+
+      assert.equal(
+        defined(checks(one)[0]).commandDigest,
+        defined(checks(two)[0]).commandDigest
+      );
+      assert.equal(
+        taskSection(one, "T1"),
+        taskSection(
+          {
+            ...one,
+            criteria: one.criteria.map((c) => ({ ...c, reviews: [] })),
+          },
+          "T1"
+        )
+      );
+    });
   });
 });

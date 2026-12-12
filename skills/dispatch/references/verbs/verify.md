@@ -14,7 +14,7 @@
    - The report, artifacts and claims file `<session>/verification/<n>/claims.json` stay under `<session>/verification/`. A continuation may assign new artifact paths there; it returns results inline and never rewrites `report.txt`.
    - The reply gives `concerns: <n>`. Check each verifier-added row (`added: true`) and each concern against governing intent and its evidence; when an added claim is wrong or its grade outruns its evidence, grade it `not proved` in the corrections file.
    - When the host refuses the report or claims write, save the text the verifier returns inline unchanged at its path.
-   - A claims file replaces carried rows by `id`; rows it omits carry their grade (integration target only), and a corrections `retire` list removes rows that no longer apply. A re-check continuation's claims file goes in its own follow-up record (a record names one claims file); new rows take `A<cycle>.<k>`.
+   - A claims file replaces carried rows by `id`; rows it omits carry their grade (integration target only), and a corrections `retire` list closes claims for every later cycle ([integrate](../toolkit.md#integrate)). A re-check continuation's claims file goes in its own follow-up record (a record names one claims file); new rows take `A<cycle>.<k>`.
    - Append each continuation result to that cycle's report under a follow-up heading with its approval quote or issue IDs.
    - Verify each issue claim against intent and evidence; rule it with subject `verification:<cycle>:V<n>` and key `ruling:verification:<cycle>:V<n>` as accepted, rejected, duplicate or deferred.
    - On resume, rule each unruled reported issue first.

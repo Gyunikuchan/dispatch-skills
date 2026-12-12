@@ -1201,6 +1201,40 @@ describe("inspection evidence", () => {
     assert.equal(statusOf([ruling({ ruling: "accepted" })]).state, "missing");
   });
 
+  test("a preserved criterion reads as inspected on its ruling from an older tree", () => {
+    const rows = ledgerFold([ruling({ tree: "old-tree" })]);
+
+    const statusWith = (
+      preserved?: ReadonlySet<string>,
+      check: Check = inspectCheck
+    ) =>
+      defined(criterionStatuses(rows, [check], head, undefined, preserved)[0]);
+
+    assert.deepEqual(statusWith(new Set(["SC1"])), {
+      criterion: "SC1",
+      state: "inspected",
+      seq: 1,
+      evidence: "read evidence/sc1.md",
+    });
+    assert.equal(statusWith().reason, "re-inspect");
+    assert.equal(statusWith(new Set(["SC2"])).reason, "re-inspect");
+
+    // Preservation carries a ruling; it never creates one or widens the class.
+    assert.equal(
+      defined(
+        criterionStatuses(
+          ledgerFold([]),
+          [inspectCheck],
+          head,
+          undefined,
+          new Set(["SC1"])
+        )[0]
+      ).state,
+      "missing"
+    );
+    assert.equal(statusWith(new Set(["SC1"]), reviewCheck).state, "missing");
+  });
+
   test("a review criterion ignores an inspection ruling", () => {
     assert.equal(statusOf([ruling()], reviewCheck).state, "missing");
   });

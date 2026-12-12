@@ -5,6 +5,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import type { Manifest } from "../lib/session.ts";
 import { parsePlan, selectTaskBrief } from "./domain/plan.ts";
+import { safeRelativePath } from "./domain/relative-path.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
@@ -22,6 +23,8 @@ export interface Check {
   evidenceClass: CheckEvidenceClass;
   /** Present only for a declared `Parallel: yes`, so rows of plans without the field keep their shape; not part of `commandDigest`. */
   parallel?: boolean;
+  /** For an `inspect` criterion, the paths its `Review:` lines declare; empty when they declare none cleanly, so no ruling carries across a sync. Not part of `commandDigest`. */
+  inspectPaths?: string[];
 }
 
 export const commandDigest = (check: {
@@ -138,7 +141,10 @@ const stripPositions = (value: unknown): PlanValue => {
   if (typeof value === "object" && value !== null) {
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => key !== "line" && !/Lines?$/u.test(key))
+        .filter(
+          ([key]) =>
+            key !== "line" && key !== "reviews" && !/Lines?$/u.test(key)
+        )
         .map(([key, item]) => [key, stripPositions(item)])
     );
   }
@@ -157,6 +163,31 @@ export const taskSection = (plan: ParsedPlan, id: string) => {
   return `sha256:${sha256(stableValue(stripPositions({ task, changes, criteria })))}`;
 };
 
+const INSPECTED_FIELD = /^\s*(?:artifact|file|path)\s*:\s*(?<cap1>.+)$/iu;
+
+/** The paths that every `Review:` entry names in its `artifact:`, `file:` or `path:` segments, or none when any entry names no path or one token is empty or unsafe: the preserved ruling must cover every declared path, so a doubt keeps the re-inspection. */
+const inspectPaths = (reviews: readonly string[]) => {
+  const named = reviews.map((entry) =>
+    entry
+      .split(";")
+      .flatMap(
+        (segment) =>
+          INSPECTED_FIELD.exec(segment)?.groups?.["cap1"]?.split(",") ?? []
+      )
+      .map((token) => token.replaceAll(/^[\s`'"]+|[\s`'"]+$/gu, ""))
+  );
+
+  const paths = named.flat();
+
+  return named.some((tokens) => tokens.length === 0) ||
+    paths.length === 0 ||
+    paths.some(
+      (file) => !safeRelativePath(file) || file.split("/").includes("..")
+    )
+    ? []
+    : paths;
+};
+
 export const checks = (plan: ParsedPlan) => {
   const listed = new Set(
     plan.criteria.flatMap((c) => c.verify.map((v) => v.command))
@@ -167,6 +198,7 @@ export const checks = (plan: ParsedPlan) => {
     commands: c.verify.map((v) => v.command),
     evidenceClass: c.evidence,
     ...(c.parallel === true && { parallel: true }),
+    ...(c.evidence === "inspect" && { inspectPaths: inspectPaths(c.reviews) }),
   }));
 
   rows.push({

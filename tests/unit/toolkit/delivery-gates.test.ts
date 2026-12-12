@@ -72,6 +72,12 @@ const treeOf = (commit: string) => commit.split("").toReversed().join("");
 
 interface GitScript {
   head: string;
+  /** Commits whose tree is not the reversed id, so a sync can leave the tree unchanged. */
+  trees: Record<string, string>;
+  /** The `ls-tree` bytes of `<tree>:<path>`; an empty string is a path the tree lacks and null is a Git fault. Unset paths list identically in every tree. */
+  listings: Record<string, string | null>;
+  /** The worktree holds changes that HEAD lacks. */
+  dirty: boolean;
   /** The first-parent commits between the reviewed head and HEAD, oldest first. */
   chain: string[];
   ancestor: boolean;
@@ -79,6 +85,38 @@ interface GitScript {
   headFault: boolean;
   calls: { argv: string[]; env: NodeJS.ProcessEnv | undefined }[];
 }
+
+const treeAt = (script: GitScript, commit: string) =>
+  script.trees[commit] ?? treeOf(commit);
+
+// The reads of commit trees, the written tree and path listings; undefined for any other command.
+const scriptedTreeRead = (
+  script: GitScript,
+  command: string | undefined,
+  args: string[]
+) => {
+  const peeled = /^(?<cap1>[0-9a-f]{40})\^\{tree\}$/u.exec(args[0] ?? "");
+
+  if (command === "rev-parse") {
+    return out(`${treeAt(script, peeled?.[1] ?? script.head)}\n`);
+  }
+
+  if (command === "write-tree") {
+    return out(script.dirty ? "dirty\n" : `${treeAt(script, script.head)}\n`);
+  }
+
+  if (command === "ls-tree") {
+    const file = args[4] ?? "";
+    const listing = script.listings[`${args[2]}:${file}`];
+
+    return listing === null
+      ? { exit: 128, stdout: "", stderr: "fatal: not a tree object" }
+      : out(listing ?? `100644 blob ${"1".repeat(40)}\t${file}\0`);
+  }
+
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the read and no-read branches.
+  return undefined;
+};
 
 // Scripts only the Git reads that the delivery predicate makes.
 const scriptedGit =
@@ -94,12 +132,10 @@ const scriptedGit =
         : out(`${script.head}\n`);
     }
 
-    if (command === "rev-parse") {
-      return out(`${treeOf(script.head)}\n`);
-    }
+    const treeRead = scriptedTreeRead(script, command, args);
 
-    if (command === "write-tree") {
-      return out(`${treeOf(script.head)}\n`);
+    if (treeRead) {
+      return treeRead;
     }
 
     if (command === "read-tree" || command === "add") {
@@ -202,6 +238,9 @@ const build = async (plan = PLAN) => {
 
   const script: GitScript = {
     head: REVIEWED,
+    trees: {},
+    listings: {},
+    dirty: false,
     chain: [],
     ancestor: true,
     changed: {},
@@ -352,18 +391,32 @@ const build = async (plan = PLAN) => {
       }),
     });
 
-  const sync = async (resolved?: string[]) => {
+  const sync = async (resolved?: string[], merge = MERGE) => {
     await append("integrate", unique("synced"), {
       phase: "synced",
       from: BASE,
       to: CALLER,
       head: script.head,
-      merge: MERGE,
+      merge,
       ...(resolved && { resolved }),
     });
-    script.head = MERGE;
-    script.chain.push(MERGE);
+    script.head = merge;
+    script.chain.push(merge);
   };
+
+  // An orchestrator ruling that the inspect criterion is met on the current tree.
+  const inspected = async () =>
+    await append(
+      "ruling",
+      unique("inspection"),
+      {
+        subject: "inspection:SC1",
+        ruling: "met",
+        rationale: "read src/file.ts",
+        tree: treeAt(script, script.head),
+      },
+      "orchestrator"
+    );
 
   // A verification of the current head: the proof that the runtime gate reads.
   const verify = async (open: string[] = []) =>
@@ -396,7 +449,7 @@ const build = async (plan = PLAN) => {
 
   // Current check evidence for the head tree.
   const evidence = async () => {
-    const tree = treeOf(script.head);
+    const tree = treeAt(script, script.head);
 
     const rows = planChecks(
       loadPlan(foldLedger(f.session), readManifest(f.session))
@@ -442,6 +495,7 @@ const build = async (plan = PLAN) => {
     ruling,
     fix,
     sync,
+    inspected,
     verify,
     recheck,
     evidence,
@@ -1370,6 +1424,152 @@ test("a synced opening splits missing inspections from missing checks", async ()
     assert.match(block?.message ?? "", /append an inspection ruling/u);
     assert.doesNotMatch(block?.message ?? "", /run check run/u);
   }, INSPECT_PLAN);
+});
+
+const INSPECTION_BLOCK = {
+  reason: "checks-required",
+  route: "inspection-pending",
+};
+
+// Rules the inspect criterion on the reviewed head, runs `steps`, then proves the head with current evidence.
+const afterInspection = async (
+  steps: (s: Gates) => Promise<void>,
+  plan = INSPECT_PLAN
+) => {
+  let block: Awaited<ReturnType<Gates["readiness"]>> | undefined;
+
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    await s.inspected();
+    await steps(s);
+    await s.evidence();
+    block = await s.readiness();
+  }, plan);
+
+  return block;
+};
+
+const repairTo = async (s: Gates, commit: string) => {
+  await s.fix(commit);
+  s.script.head = commit;
+  s.script.chain.push(commit);
+};
+
+test("a ruling survives clean syncs that leave every inspected path byte-identical", async () => {
+  assert.equal(
+    await afterInspection(async (s) => {
+      await s.sync();
+    }),
+    null
+  );
+  assert.equal(
+    await afterInspection(async (s) => {
+      await s.sync();
+      await s.sync(undefined, LATER_FIX);
+    }),
+    null
+  );
+
+  // A sync that leaves the tree alone adds no step to the walk.
+  assert.equal(
+    await afterInspection(async (s) => {
+      await s.sync();
+      s.script.trees[LATER_FIX] = treeOf(MERGE);
+      await s.sync(undefined, LATER_FIX);
+    }),
+    null
+  );
+  await withGates(async (s) => {
+    await reviewedAndProved(s);
+    await s.inspected();
+    await s.sync();
+    await s.evidence();
+
+    assert.equal(await s.readiness("status"), null);
+  }, INSPECT_PLAN);
+});
+
+test("a ruling needs a new inspection when anything beyond a clean sync may have changed an inspected path", async () => {
+  const ruledFile = `${treeOf(REVIEWED)}:src/file.ts`;
+  const mergedFile = `${treeOf(MERGE)}:src/file.ts`;
+
+  const cases: [string, (s: Gates) => Promise<void>, string?][] = [
+    [
+      "a changed path",
+      async (s) => {
+        s.script.listings[mergedFile] =
+          `100644 blob ${"2".repeat(40)}\tsrc/file.ts\0`;
+        await s.sync();
+      },
+    ],
+    [
+      "a path the merged tree lacks",
+      async (s) => {
+        s.script.listings[mergedFile] = "";
+        await s.sync();
+      },
+    ],
+    [
+      "a path the ruled tree lacks",
+      async (s) => {
+        s.script.listings[ruledFile] = "";
+        await s.sync();
+      },
+    ],
+    [
+      "an unresolvable path",
+      async (s) => {
+        s.script.listings[ruledFile] = null;
+        await s.sync();
+      },
+    ],
+    [
+      "a conflict sync",
+      async (s) => {
+        await s.sync(["src/other.ts"]);
+      },
+    ],
+    [
+      "a repair before the sync",
+      async (s) => {
+        await repairTo(s, FIX);
+        await s.sync();
+      },
+    ],
+    [
+      "a fix after the last sync",
+      async (s) => {
+        await s.sync();
+        await repairTo(s, FIX);
+      },
+    ],
+    [
+      "a dirty tree",
+      async (s) => {
+        await s.sync();
+        s.script.dirty = true;
+      },
+    ],
+    [
+      "a prose review",
+      async (s) => {
+        await s.sync();
+      },
+      INSPECT_PLAN.replace("Review: artifact:", "Review: read the artifact:"),
+    ],
+  ];
+
+  for (const [name, steps, plan] of cases) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- each case owns its session.
+    const block = await afterInspection(steps, plan);
+
+    assert.equal(block?.reason, "checks-required", name);
+    assert.match(block?.message ?? "", /SC1/u, name);
+
+    if (name !== "a dirty tree") {
+      assert.deepEqual(asBlock(block), INSPECTION_BLOCK, name);
+    }
+  }
 });
 
 test("status alone routes an unsynced opening with missing criterion evidence to review-settled", async () => {

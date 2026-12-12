@@ -369,6 +369,7 @@ const VERIFICATION_STORED = {
   specHash: hash,
   gaps: array,
   concerns: storedConcerns,
+  retired: array,
 };
 
 /** The `open`-empty and `report` rules; stored records keep them in `validateRecord`, appends run them after the outcome check. */
@@ -822,7 +823,9 @@ const LEDGER_KINDS = {
           deleted: seq,
           merged: seq,
           trees: treeMap,
+          reason: text,
         },
+        optional: ["reason"],
         check: checkTestCleanup,
       },
       started: { fields: { task: text, candidate: git } },

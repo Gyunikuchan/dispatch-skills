@@ -917,6 +917,7 @@ test("carried table stores empty rows for an empty file or full retirement", asy
       report: "verification/3/corrections.json",
     });
     assert.deepEqual(lastRecord(f).data["rows"], []);
+    assert.deepEqual(lastRecord(f).data["retired"], ["C4"]);
     assert.equal(lastRecord(f).data["outcome"], "partial");
   });
 });
@@ -2738,6 +2739,131 @@ test("owed rows: an uncovered REQ never takes an ID that a corrections retire re
   });
 });
 
+test("a retired claim stays retired across later cycles", async () => {
+  await withFixture(async (f) => {
+    const observed = (...ids: string[]) =>
+      claims(...ids.map((id, index) => observedRow(id, `REQ-${index + 1}`)));
+
+    const assignAll = (cycle: number, ids: string[]) => {
+      putAssignment(f, cycle, {
+        claims: ids.map((id, index) => assigned(id, `REQ-${index + 1}`)),
+      });
+    };
+
+    const retiring = (cycle: number) => {
+      put(f, `verification/${cycle}/corrections.json`, { retire: ["A3"] });
+
+      return {
+        cycle,
+        claims: [],
+        outcome: "proved",
+        corrections: `verification/${cycle}/corrections.json`,
+      };
+    };
+
+    const retired = () => lastRecord(f).data["retired"];
+
+    put(f, "verification/1/claims.json", observed("A1", "A2", "A3"));
+    await append(f, { outcome: "proved" });
+    assert.equal(retired(), undefined);
+
+    // cycle 2 retires A3: its row leaves the table and the record keeps its ID
+    assert.deepEqual(await warned(f, retiring(2)), [
+      "cycle 2 holds no claim row of its own",
+    ]);
+    assert.deepEqual(retired(), ["A3"]);
+    assert.deepEqual(
+      storedRows(f).map(({ id }) => id),
+      ["A1", "A2"]
+    );
+
+    // a repeated retire adds no unmatched-retire warning and keeps the ID
+    assert.deepEqual(await warned(f, retiring(3)), [
+      "cycle 3 holds no claim row of its own",
+    ]);
+    assert.deepEqual(retired(), ["A3"]);
+
+    // a re-submitted not proved row is dropped with a warning and demotes nothing
+    put(
+      f,
+      "verification/4/claims.json",
+      claims(
+        observedRow("A1", "REQ-1"),
+        observedRow("A2", "REQ-2"),
+        notProved("A3", "REQ-3", "stale re-check")
+      )
+    );
+
+    assert.deepEqual(
+      await warned(f, {
+        cycle: 4,
+        outcome: "proved",
+        claims: ["verification/4/claims.json"],
+      }),
+      ["row A3 is retired; its row is dropped"]
+    );
+    assert.equal(lastRecord(f).data["outcome"], "proved");
+    assert.deepEqual(retired(), ["A3"]);
+
+    // an assignment that still lists A3 owes no row for it
+    assignAll(5, ["A1", "A2", "A3"]);
+    put(f, "verification/5/claims.json", observed("A1", "A2"));
+    assert.equal(
+      await warned(f, {
+        cycle: 5,
+        outcome: "proved",
+        claims: ["verification/5/claims.json"],
+      }),
+      undefined
+    );
+
+    // a fresh uncovered REQ numbers above the retired ID
+    putAssignment(f, 6, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-2")],
+      uncovered: [{ req: "REQ-9", reason: "needs a browser" }],
+    });
+    put(f, "verification/6/claims.json", observed("A1", "A2"));
+    await append(f, { cycle: 6, claims: ["verification/6/claims.json"] });
+    assert.deepEqual(
+      storedRows(f).map(({ id }) => id),
+      ["A1", "A2", "A4"]
+    );
+    assert.deepEqual(retired(), ["A3"]);
+  });
+});
+
+test("assembleTable unions retired IDs and treats a legacy table as retiring none", () => {
+  const corrections: ClaimDocument = {
+    rows: [],
+    limits: [],
+    retire: ["A9", "A3", "A1"],
+    concerns: [],
+  };
+
+  const { table, warnings } = assembleTable(
+    {
+      ...NO_ROWS,
+      rows: [tableRow("A1", "observed", 1), tableRow("A2", "observed", 1)],
+      retired: ["A3"],
+    },
+    [fileOf(tableRow("A3", "observed", 2))],
+    corrections,
+    2
+  );
+
+  assert.deepEqual(table.retired, ["A1", "A3", "A9"]);
+  assert.deepEqual(
+    table.rows.map(({ id }) => id),
+    ["A2"]
+  );
+  assert.deepEqual(warnings, [
+    "row A3 is retired; its row is dropped",
+    "retire id A9 matches no row",
+  ]);
+
+  assert.deepEqual(storedTable({ rows: [] }).retired, []);
+});
+
 // SECTION: increment verification scope
 const DESIGN_PATH = "docs/verified.design.md";
 
@@ -3134,7 +3260,12 @@ const fileOf = (...rows: ClaimRow[]): ClaimDocument => ({
   concerns: [],
 });
 
-const NO_ROWS: ClaimTable = { rows: [], limits: [], concerns: [] };
+const NO_ROWS: ClaimTable = {
+  rows: [],
+  limits: [],
+  concerns: [],
+  retired: [],
+};
 
 test("assembleTable keeps same-cycle observed over a later tested report and lets every other change win", () => {
   const gradeOf = (

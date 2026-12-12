@@ -115,6 +115,8 @@ export interface PlanCriterion {
   /** `Parallel: yes` opts into the concurrent `check run` wave; absent unless declared, so task-section hashes of plans without the field stay unchanged. */
   parallel?: boolean;
   review: string | null;
+  /** Every `Review:` line in order; `review` keeps the last. */
+  reviews: string[];
   enforcementInfeasibility: string | null;
 }
 

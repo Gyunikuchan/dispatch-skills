@@ -684,6 +684,24 @@ test("inspect evidence parses with review fields, refuses parallel runs and skip
   );
 });
 
+test("every Review line of a criterion is kept in order while review keeps the last", () => {
+  const first = "artifact: src/a.ts; scenario: read it; pass: it matches";
+  const second = "artifact: src/b.ts; scenario: read it; pass: it matches";
+
+  const [, criterion] = parsed(
+    withClass(
+      "inspect",
+      `  - Review: ${first}
+  - Review: ${second}
+`
+    )
+  ).criteria;
+
+  assert.deepEqual(criterion?.reviews, [first, second]);
+  assert.equal(criterion?.review, second);
+  assert.deepEqual(parsed(PLAN).criteria[0]?.reviews, []);
+});
+
 // SECTION: Task graph and ownership
 
 const TASKS = `# Shared contract with consumers

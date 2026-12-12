@@ -236,13 +236,6 @@ test("ledger append processes record arrays atomically", async () => {
         { ...bind, data: { ...bind.data, plan: "missing.plan.md" } },
         /data\.plan/u,
       ],
-      [
-        {
-          ...bind,
-          data: { ...bind.data, plan: path.join(g.root, "work.plan.md") },
-        },
-        /data\.plan/u,
-      ],
     ];
 
     for (const [record, pattern] of cases) {

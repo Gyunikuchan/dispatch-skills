@@ -14,6 +14,7 @@ import {
   isArtifactKind,
   readSpec,
 } from "./artifacts.ts";
+import { normalizeBindPath } from "./bind-path.ts";
 import { pendingRejectionWarnings } from "./confirmations.ts";
 import { readRepositoryFile, repositoryFile } from "./contained-path.ts";
 import {
@@ -25,7 +26,6 @@ import {
   parseReviewSubject,
   stepBackSubject,
 } from "./domain/ids.ts";
-import { safeRelativePath } from "./domain/relative-path.ts";
 import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
@@ -523,6 +523,36 @@ export const addedLateFixWarnings = (after: Fold, seq: number) => {
   return warningsOf(after).filter((warning) => !known.has(warning));
 };
 
+const bindPathMessage = (kind: string, root: string) =>
+  `data.${kind} must name an existing .${kind}.md file inside the repository (repository-relative or absolute path under ${root})`;
+
+/** The bind record with each path in its canonical repository-relative form; a path that cannot name a repository file refuses. */
+const normalizedBind = (
+  record: RecordInput<"bind">,
+  root: string
+): RecordInput<"bind"> => ({
+  ...record,
+  data: Object.fromEntries(
+    Object.entries(record.data).map(([kind, file]) => {
+      const normalized = normalizeBindPath(
+        textValue(file),
+        root,
+        process.platform
+      );
+
+      if ("reason" in normalized) {
+        throw new ToolError(
+          1,
+          "invalid-record",
+          `${bindPathMessage(kind, root)}: ${normalized.reason}`
+        );
+      }
+
+      return [kind, normalized.path];
+    })
+  ),
+});
+
 // oxlint-disable-next-line eslint/complexity -- preparation branches per dedup hit, record kind, and artifact binding.
 const prepareRecord = (
   session: string,
@@ -531,7 +561,12 @@ const prepareRecord = (
   inspectionTree: string | null = null
 ): PreparedRecord => {
   // `stored` defaults to false, so the envelope refuses the stored-only `seq` and `at`.
-  const validated = validateRecord(input);
+  const checked = validateRecord(input);
+  const root = readManifest(session).repositoryRoot;
+
+  // Normalizing before dedup makes the absolute and relative forms of one file one record.
+  const validated =
+    checked.kind === "bind" ? normalizedBind(checked, root) : checked;
 
   const record =
     isKind(validated, "ruling") &&
@@ -583,31 +618,17 @@ const prepareRecord = (
         )
       : [];
 
-  const root = readManifest(session).repositoryRoot;
   const bind = latest(fold, "bind");
 
   if (record.kind === "bind") {
     for (const [kind, file] of Object.entries(record.data)) {
       const relative = textValue(file);
 
-      if (artifactKind(relative) !== kind) {
-        throw new ToolError(
-          1,
-          "invalid-record",
-          `data.${kind} must name a .${kind}.md file`
-        );
-      }
-
       if (
-        !safeRelativePath(relative) ||
-        relative.split("/").includes("..") ||
+        artifactKind(relative) !== kind ||
         repositoryFile(root, relative) === undefined
       ) {
-        throw new ToolError(
-          1,
-          "invalid-record",
-          `data.${kind} must name a contained existing file`
-        );
+        throw new ToolError(1, "invalid-record", bindPathMessage(kind, root));
       }
     }
   }

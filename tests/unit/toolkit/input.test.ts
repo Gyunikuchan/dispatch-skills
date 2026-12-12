@@ -747,6 +747,86 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
+  test("worktree commit takes a test-cleanup payload without a reason and refuses every other commit without one", async () => {
+    const payload = '{"removed":["SC1"],"deleted":1,"merged":0}';
+
+    const accepted: [
+      string,
+      Parameters<typeof makeContext>[2],
+      string,
+      string?,
+    ][] = [
+      [
+        "omitted reason, inline",
+        { "test-cleanup-json": payload },
+        "test cleanup: deleted 1, merged 0, removed SC1",
+      ],
+      [
+        "blank reason, stdin",
+        { reason: "  ", "test-cleanup": "-" },
+        "test cleanup: deleted 1, merged 0, removed SC1",
+        payload,
+      ],
+      [
+        "explicit reason",
+        { reason: "drop step tests", "test-cleanup-json": payload },
+        "drop step tests",
+      ],
+    ];
+
+    for (const [label, values, expected, stdin] of accepted) {
+      const f = sessionFixture({ memory: true });
+
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
+        await openCommitSession(f);
+        f.deps.readStdin = () => stdin ?? "";
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each form runs in its own session
+        const done = await commit(makeContext(f, [], values));
+
+        assert.equal(done.ok, true, label);
+        assert.equal(
+          foldLedger(f.session).records.findLast(
+            (r) => r.data.phase === "test-cleanup"
+          )?.data["reason"],
+          expected,
+          label
+        );
+      } finally {
+        f.cleanup();
+      }
+    }
+
+    const f = sessionFixture({ memory: true });
+
+    try {
+      await openCommitSession(f);
+
+      const reviewFix = JSON.stringify({
+        review: "code-integration",
+        round: 1,
+        generation: 1,
+        findings: ["R1-F001"],
+        from: "a".repeat(40),
+      });
+
+      for (const values of [
+        {},
+        { reason: " " },
+        { "review-fix-json": reviewFix },
+        { "helper-cleanup": true },
+      ]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed against the same fixture
+        await assertInvalidInputAsync(
+          async () => await commit(makeContext(f, [], values))
+        );
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("deliver requires one non-blank commit message and reads nothing before it", async () => {
     const f = sessionFixture({ memory: true });
 

@@ -7,9 +7,13 @@ import {
   insertLedgerRows,
   writeDb,
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import { normalizeBindPath } from "../../../skills/dispatch/scripts/toolkit/bind-path.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
-import { defined } from "../../helpers/guards.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { defined, isError, narrow, refusal } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -140,4 +144,229 @@ test("ledger records reject escaping links and allow contained links", async () 
     f.cleanup();
     outside.cleanup();
   }
+});
+
+const docsBind = (spec: string, key = "bind") => ({
+  kind: "bind",
+  key,
+  by: "orchestrator",
+  data: { spec, plan: "docs/p.plan.md" },
+});
+
+test("ledger bind stores one repository-relative path for every contained form and dedups them", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    fs.mkdirSync(path.join(f.root, "docs"));
+    f.artifact("docs/s.spec.md", "spec");
+    f.artifact("docs/p.plan.md", "plan");
+    const absolute = path.join(f.root, "docs", "s.spec.md");
+
+    const stored = async (spec: string, key: string) => {
+      await appendRecords(f.session, [docsBind(spec, key)], f.deps);
+
+      return foldLedger(f.session).records.find((row) => row.key === key)?.data[
+        "spec"
+      ];
+    };
+
+    const forms = [
+      absolute,
+      absolute.replaceAll("\\", "/"),
+      "./docs/s.spec.md",
+      "docs//s.spec.md",
+      String.raw`docs\s.spec.md`,
+    ];
+
+    for (const [index, form] of forms.entries()) {
+      assert.equal(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await stored(form, `bind-${index}`),
+        "docs/s.spec.md",
+        form
+      );
+    }
+
+    // One file in two forms is one record: the second append is a retry, not a key conflict.
+    const first = await appendRecords(
+      f.session,
+      docsBind("docs/s.spec.md"),
+      f.deps
+    );
+
+    const second = await appendRecords(f.session, docsBind(absolute), f.deps);
+    assert.deepEqual(
+      { seq: second.seq, deduped: second.deduped },
+      { seq: first.seq, deduped: true }
+    );
+
+    // The retry still dedups once the file is gone.
+    fs.unlinkSync(path.join(f.root, "docs", "s.spec.md"));
+    const retry = await appendRecords(f.session, docsBind(absolute), f.deps);
+    assert.equal(retry.deduped, true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("ledger bind refuses a path that is not a contained existing artifact with the expected form", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    f.artifact("s.spec.md", "spec");
+    f.artifact("p.plan.md", "plan");
+    const root = f.root.replaceAll("\\", "/");
+
+    const refused = [
+      // A path outside the repository, a cross-form root, and a sibling that shares the root's name prefix.
+      path.join(path.dirname(f.root), "other.spec.md"),
+      "/outside-repository/s.spec.md",
+      `${root}-sibling/s.spec.md`,
+      "../s.spec.md",
+      `${root}/../s.spec.md`,
+      "s.spec.md\0",
+      // `a:b.spec.md` is not a plain repository path on any OS.
+      `${root}/a:b.spec.md`,
+      `${root}/missing.spec.md`,
+      root,
+    ];
+
+    for (const spec of refused) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await assert.rejects(
+        appendRecords(
+          f.session,
+          {
+            kind: "bind",
+            key: "bind",
+            by: "orchestrator",
+            data: { spec, plan: "p.plan.md" },
+          },
+          f.deps
+        ),
+        (error) =>
+          narrow(error, refusal).reason === "invalid-record" &&
+          narrow(error, isError).message.startsWith(
+            "data.spec must name an existing .spec.md file inside the repository (repository-relative or absolute path under "
+          ),
+        JSON.stringify(spec)
+      );
+    }
+
+    assert.deepEqual(foldLedger(f.session).records, []);
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** A realpath that resolves only the listed paths, case-insensitively for Windows roots, so every OS can check any root form. */
+const listedRealpath = (windows: boolean, links: [string, string][]) => {
+  const mod = windows ? path.win32 : path.posix;
+
+  const key = (file: string) =>
+    windows ? mod.normalize(file).toLowerCase() : mod.normalize(file);
+
+  const known = new Map(links.map(([from, to]) => [key(from), to]));
+
+  return (file: string) => {
+    const real = known.get(key(file));
+
+    if (real === undefined) {
+      throw new Error(`ENOENT: ${file}`);
+    }
+
+    return real;
+  };
+};
+
+const identity = (...files: string[]): [string, string][] =>
+  files.map((file) => [file, file]);
+
+test("bind path normalization maps Windows drive, UNC and Git Bash forms to on-disk casing", () => {
+  const real = listedRealpath(true, [
+    ["c:/repo", "C:\\Repo"],
+    ["C:\\Repo\\Docs", "C:\\Repo\\Docs"],
+    ["C:\\Repo\\Docs\\s.spec.md", "C:\\Repo\\Docs\\s.spec.md"],
+    ["C:\\", "C:\\"],
+  ]);
+
+  const normalize = (raw: string, os: NodeJS.Platform = "win32") =>
+    normalizeBindPath(raw, "c:/repo", os, real);
+
+  for (const raw of [
+    String.raw`c:\REPO\docs\S.spec.md`,
+    "C:/Repo/Docs/s.spec.md",
+    "/c/repo/docs/s.spec.md",
+    String.raw`docs\s.spec.md`,
+    "./docs//s.spec.md",
+  ]) {
+    assert.deepEqual(normalize(raw), { path: "Docs/s.spec.md" }, raw);
+  }
+
+  // A missing file keeps its lexical form so a retry after deletion dedups.
+  assert.deepEqual(normalize("C:/Repo/Docs/new.spec.md"), {
+    path: "Docs/new.spec.md",
+  });
+  assert.deepEqual(normalize("docs/new.spec.md"), {
+    path: "Docs/new.spec.md",
+  });
+
+  // A Git Bash path is a POSIX path off Windows, so it never matches a drive root.
+  const reasonOf = (raw: string, os: NodeJS.Platform = "win32") => {
+    const result = normalize(raw, os);
+
+    return "reason" in result ? result.reason : "";
+  };
+
+  assert.match(reasonOf("/c/repo/docs/s.spec.md", "linux"), /form differs/u);
+  assert.match(reasonOf("/home/repo/s.spec.md"), /form differs/u);
+  assert.match(reasonOf(String.raw`\repo\s.spec.md`), /form differs/u);
+
+  for (const raw of [
+    String.raw`D:\Repo\Docs\s.spec.md`,
+    String.raw`\\server\share\s.spec.md`,
+    String.raw`C:\Repo-other\s.spec.md`,
+    String.raw`C:\Repo\a:b.spec.md`,
+  ]) {
+    assert.ok("reason" in normalize(raw), raw);
+  }
+});
+
+test("bind path normalization canonicalizes POSIX paths through linked ancestors and refuses others", () => {
+  const real = listedRealpath(false, [
+    ...identity("/repo", "/repo/docs", "/repo/docs/s.spec.md", "/"),
+    ["/link", "/repo"],
+  ]);
+
+  const normalize = (raw: string) =>
+    normalizeBindPath(raw, "/repo", "linux", real);
+
+  for (const raw of [
+    "/repo/docs/s.spec.md",
+    "/repo//docs/./s.spec.md",
+    "/link/docs/s.spec.md",
+    String.raw`docs\s.spec.md`,
+    "docs/s.spec.md",
+  ]) {
+    assert.deepEqual(normalize(raw), { path: "docs/s.spec.md" }, raw);
+  }
+
+  for (const raw of [
+    "/other/s.spec.md",
+    "/repo-sibling/s.spec.md",
+    "/repo/a:b.spec.md",
+    "/repo",
+    String.raw`C:\repo\docs\s.spec.md`,
+    "docs/../s.spec.md",
+    "s.spec.md\0",
+    "",
+  ]) {
+    assert.ok("reason" in normalize(raw), JSON.stringify(raw));
+  }
+
+  // An unresolvable root refuses with a reason, never a raw filesystem error.
+  assert.ok(
+    "reason" in
+      normalizeBindPath("docs/s.spec.md", "/missing-root", "linux", real)
+  );
 });

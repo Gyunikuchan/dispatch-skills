@@ -29,6 +29,7 @@ import {
 import type { CriterionStatus } from "./evidence.ts";
 import { git, gitOk, headTree, splitPaths, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
+import { preservedInspections } from "./inspection-sync.ts";
 import {
   currentBase,
   integrationRecord,
@@ -278,7 +279,25 @@ const capture = async (ctx: HandlerContext, fold: Fold) => {
     });
   }
 
-  const statusRows = criterionStatuses(fold, checkRows, current, cleanup);
+  // The trees exist only for a readable checkout, which is also where the preservation walk reads Git.
+  const preserved =
+    current === null || integrationPath === null
+      ? undefined
+      : await preservedInspections(
+          ctx.deps,
+          integrationPath,
+          fold,
+          checkRows,
+          current
+        );
+
+  const statusRows = criterionStatuses(
+    fold,
+    checkRows,
+    current,
+    cleanup,
+    preserved
+  );
 
   const landed = landedDelivery(fold);
 

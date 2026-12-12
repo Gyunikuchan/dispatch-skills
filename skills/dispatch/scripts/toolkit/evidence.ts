@@ -22,7 +22,7 @@ type CleanupEvidenceResult =
   | { ok: true; trees: Record<string, string> }
   | { ok: false; stale: string[] };
 
-interface CurrentTree {
+export interface CurrentTree {
   headTree: string;
   testedTree: string;
 }
@@ -346,7 +346,7 @@ export const verifiedStage = (
     .every((check) => !!boundEvidence(fold, check, current, cleanup));
 
 /** The orchestrator ruling that binds an `inspect` criterion on the clean current tree, as tool evidence does: the latest `met` ruling on that tree, since a later ruling on another tree must not hide it; the latest `met` ruling otherwise, for the `re-inspect` reason. */
-const inspectionRuling = (
+export const inspectionRuling = (
   fold: Fold,
   check: Check,
   current: CurrentTree | null
@@ -377,7 +377,8 @@ export const criterionStatuses = (
   fold: Fold,
   checks: readonly Check[],
   current: CurrentTree | null,
-  cleanup?: CleanupBinding | null
+  cleanup?: CleanupBinding | null,
+  preserved?: ReadonlySet<string>
 ): CriterionStatus[] =>
   checks.map((check) => {
     const evidence = boundEvidence(fold, check, current, cleanup);
@@ -399,7 +400,11 @@ export const criterionStatuses = (
 
     const inspection = inspectionRuling(fold, check, current);
 
-    if (inspection?.bound === true) {
+    // A preserved criterion (see `preservedInspections`) stays inspected on its ruling from an earlier tree.
+    if (
+      inspection?.bound === true ||
+      (inspection && preserved?.has(check.criterion) === true)
+    ) {
       return {
         criterion: check.criterion,
         state: "inspected",
