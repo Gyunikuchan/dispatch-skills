@@ -41,7 +41,7 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 
 - **CodeGraph:** Query CodeGraph (`codegraph_explore` MCP, else `npx --no codegraph explore "<symbols>"`) before grep/find or reading code; read returned ranges (whole for non-code/small files). Run `node scripts/codegraph-index.ts` once per session without MCP, or when CodeGraph reports another worktree's index or none.
 - **Naming and paths:** Use kebab-case for skill IDs, filenames, and slugs. Use Node `path` in scripts.
-- **Scratch:** Store transient artifacts in `.scratch/`; commit only when instructed.
+- **Scratch:** Store transient artifacts in `.scratch/`; commit them only when instructed.
 - **Comments:** Add a comment only for rationale the code cannot convey, in one clause, or as a readability marker: `// SECTION:` for major segments or platform/mode branches, `// NOTE:` for workarounds. Preserve active `TODO:` / `FIXME:` markers.
 
 ## Verification
@@ -55,6 +55,8 @@ Write commands and scripts for macOS, Windows, and Linux (`zsh`, `bash`, PowerSh
 ## Long-Running Work and Handoff
 
 Wait event-driven: start commands or dispatched agents once, reuse handles across waits, and await completion, blockers, or user input (30m fallback) without polling or intermediate reads. Instruct dispatched agents to report only completion or material blockers.
+
+An approved `dispatch-implement` run ends in one local caller commit through `worktree deliver`: the user's plan approval is the instruction to commit, so deliver without a further request. Delivery never pushes.
 
 Report completed edit tasks as:
 
