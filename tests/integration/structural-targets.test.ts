@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise, net 14 lines, adds the cleanup-commit line to the code-review summary (13) and the cleanup exemption from the document-layers check (1).
-  const driverLocBudget = 76_138;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise, net 903 lines (76,138 to 77,041), covers the config-driven phase gates and one config loader, delegated plan approval, structured reply framing, symbol-keyed code recurrence, resume and delivery state machines, and verification continuation paths; I03 tightens it.
+  const driverLocBudget = 77_041;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -81,9 +81,11 @@ test("toolkit stays within the structural size budgets", () => {
   );
 });
 
-const STEP_BUDGET = 32_027;
+// NOTE: interim raise of 410 bytes (32,027 to 32,437), measured on the implement `Deliver and clean up` step, whose `worktree deliver` section grew with the criteria, owed-round and focus gate rules; I03 tightens it.
+const STEP_BUDGET = 32_437;
 
-const PLAN_AUTHORING_BUDGET = 24_960;
+// NOTE: interim raise of 114 bytes (24,960 to 25,074) for the `review-rules.md` growth of the review tag, severity and report rules; I03 tightens it.
+const PLAN_AUTHORING_BUDGET = 25_074;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {

@@ -17,6 +17,7 @@ import {
   parseDesign,
   parseIncrementGraph,
   validateApproachRequirements,
+  validateIncrementRequirements,
 } from "./domain/design.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
@@ -345,6 +346,8 @@ const governingFindings = (
   };
 
   if ("design" in result) {
+    block(found, validateIncrementRequirements(result.design));
+
     const reqIds = specRequirementIds(resolveGoverning("spec", context), found);
 
     if (reqIds) {

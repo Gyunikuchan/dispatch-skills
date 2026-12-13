@@ -50,6 +50,8 @@ import {
   copyDispatchRulesSources,
   leaseNames,
   sessionFixture,
+  skipLowApproval,
+  writePhasesConfig,
 } from "./helpers/session.ts";
 
 const PLAN = `# Scoped work
@@ -367,12 +369,13 @@ describe("writer brief", () => {
     }
   });
 
-  test("low level needs no approval and design is included only when bound", async () => {
+  test("zero plan-review targets at low need no approval and design is included only when bound", async () => {
     for (const design of [false, true]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
       const f = await fixture(design);
 
       try {
+        skipLowApproval(f);
         const directory = path.join(f.session, "canonical inputs");
         fs.mkdirSync(directory, { recursive: true });
         const bound: Record<string, string> = {};
@@ -452,8 +455,36 @@ describe("writer brief", () => {
           assert.doesNotMatch(brief, /Governing design:|strategy\.design\.md/u);
         }
       } finally {
+        fs.rmSync(path.join(f.root, "config.local.jsonc"), { force: true });
         f.cleanup();
       }
+    }
+  });
+
+  test("a zero low target does not skip approval at medium or without config", async () => {
+    const f = await fixture();
+
+    try {
+      for (const level of ["low", "medium"]) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await f.add("level", { level });
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        await f.launch();
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+        const unconfigured = await f.call();
+        assert.equal(unconfigured.exit, 4, `${level} without config`);
+        assert.equal(unconfigured.output.reason, "missing-approval");
+      }
+
+      writePhasesConfig(f, {
+        "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
+      });
+      const medium = await f.call();
+      assert.equal(medium.exit, 4);
+      assert.equal(medium.output.reason, "missing-approval");
+    } finally {
+      fs.rmSync(path.join(f.root, "config.local.jsonc"), { force: true });
+      f.cleanup();
     }
   });
 
@@ -4996,6 +5027,41 @@ test("brief orchestrator names the all-increments plan approval authority only f
     granted.f.cleanup();
     withheld.f.cleanup();
     superseded.f.cleanup();
+  }
+});
+
+test("brief orchestrator follows the plan-review config: zero targets at the level need no approval and tell the child to continue", async () => {
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
+    approval: null,
+    level: "low",
+  });
+
+  try {
+    skipLowApproval(f);
+
+    assert.match(
+      await authority(f),
+      /^- Launch authority: Level low: plan approval is not required, so after a clean plan checkpoint .* continue without waiting\.$/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator keeps the approval pause at a level the zero target does not cover", async () => {
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
+    level: "medium",
+  });
+
+  try {
+    skipLowApproval(f);
+
+    assert.equal(
+      await authority(f),
+      "- Launch authority: Level medium: your plan returns to the user for approval."
+    );
+  } finally {
+    f.cleanup();
   }
 });
 

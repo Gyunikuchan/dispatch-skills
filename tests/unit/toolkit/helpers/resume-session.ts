@@ -18,7 +18,7 @@ import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defined, jsonObject, readJson } from "../../../helpers/guards.ts";
 import type { JsonObject } from "../../../helpers/guards.ts";
 import { gitModel } from "./git-model.ts";
-import { sessionFixture } from "./session.ts";
+import { sessionFixture, skipLowApproval } from "./session.ts";
 
 export const PLAN = [
   "# Work",
@@ -68,6 +68,8 @@ export const resumeSession = async (
   const f = sessionFixture({ memory });
   const git = gitModel([".scratch"]);
   f.deps.run = git.run;
+  // The session runs at `low`, where plan approval is skipped only by config.
+  skipLowApproval(f);
   fs.mkdirSync(path.join(f.root, "src"), { recursive: true });
   fs.writeFileSync(path.join(f.root, "src/file.ts"), "initial\n");
   fs.writeFileSync(path.join(f.root, "src/other.ts"), "initial other\n");

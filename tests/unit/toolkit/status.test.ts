@@ -56,7 +56,12 @@ import {
   REJECTED_REVIEW,
   rejectMust,
 } from "./helpers/rejection.ts";
-import { leaseNames, sessionFixture } from "./helpers/session.ts";
+import {
+  leaseNames,
+  sessionFixture,
+  skipLowApproval,
+  writePhasesConfig,
+} from "./helpers/session.ts";
 
 test("status report exposes bindings approval gate open escalations without a lease", async () => {
   const f = sessionFixture({ memory: true });
@@ -926,6 +931,15 @@ test("statusReport reflects latest strict criterion evidence across pass-fail-pa
   }
 });
 
+// The design branch adds the caught error as evidence; review-round states carry none.
+const unreadableView = (value: unknown) => {
+  assert.ok(jsonObject(value));
+
+  const { evidence: _evidence, ...rest } = value;
+
+  return rest;
+};
+
 test("compact status reports plan-pending before binding, including an empty ledger, and keeps corrupt ledgers unreadable", async () => {
   const f = sessionFixture({ memory: true });
 
@@ -993,15 +1007,22 @@ test("compact status reports plan-pending before binding, including an empty led
       ),
       0
     );
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(defined(f.output().path), "utf-8")),
-      {
-        next: "inspect",
-        reason: "state-unreadable",
-        action: "status show",
-        increments: [],
-      }
+
+    const defective: unknown = JSON.parse(
+      fs.readFileSync(defined(f.output().path), "utf-8")
     );
+
+    assert.ok(jsonObject(defective));
+    assert.match(
+      textValue(defective["evidence"]),
+      /missing-section: Design requires ## At a Glance\./u
+    );
+    assert.deepEqual(unreadableView(defective), {
+      next: "inspect",
+      reason: "state-unreadable",
+      action: "status show",
+      increments: [],
+    });
 
     f.lines.length = 0;
     writeDb(f.session, (tx) => {
@@ -1022,6 +1043,7 @@ test("compact status reports plan-pending before binding, including an empty led
         next: "inspect",
         reason: "state-unreadable",
         action: "status show",
+        evidence: "invalid record at seq 99",
       }
     );
   } finally {
@@ -1191,6 +1213,7 @@ test("cleanup checkpoints bind to their opening and require a clean descendant a
 
 test("compact status points to the active round as history grows and rejects unreadable pointers", async (t) => {
   const f = sessionFixture();
+  skipLowApproval(f);
 
   try {
     f.deps.skillRoot = path.join(f.root, "isolated-skill");
@@ -1433,7 +1456,7 @@ test("compact status points to the active round as history grows and rejects unr
     });
     const statusResult2 = await status(true);
 
-    assert.deepEqual(statusResult2.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult2.value), unreadable);
 
     const reserve = {
       ...pending,
@@ -1444,7 +1467,7 @@ test("compact status points to the active round as history grows and rejects unr
     write(nativePath, reserve);
     const statusResult3 = await status(true);
 
-    assert.deepEqual(statusResult3.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult3.value), unreadable);
     write(`${prefix}/gen-1/fanout.json`, { reserveUsedBy: slot });
     const statusResult4 = await status(true);
 
@@ -1456,7 +1479,7 @@ test("compact status points to the active round as history grows and rejects unr
     });
     const statusResult5 = await status(true);
 
-    assert.deepEqual(statusResult5.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult5.value), unreadable);
     fs.unlinkSync(path.join(f.session, nativePath));
     const slotsDir = path.dirname(path.join(f.session, nativePath));
     fs.rmdirSync(slotsDir);
@@ -1466,7 +1489,7 @@ test("compact status points to the active round as history grows and rejects unr
     fs.rmdirSync(externalSlots);
     const statusResult6 = await status(true);
 
-    assert.deepEqual(statusResult6.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult6.value), unreadable);
     fs.unlinkSync(slotsDir);
     const olderFindings = `${series}/round-19/findings.json`;
     write(olderFindings, {
@@ -1548,11 +1571,11 @@ test("compact status points to the active round as history grows and rejects unr
     write(roundFile, { ...metadata, round: 20, pins: ["codex"] });
     const statusResult11 = await status(true);
 
-    assert.deepEqual(statusResult11.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult11.value), unreadable);
     fs.writeFileSync(path.join(f.session, roundFile), "{invalid");
     const statusResult12 = await status(true);
 
-    assert.deepEqual(statusResult12.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult12.value), unreadable);
     fs.rmSync(path.join(f.session, prefix), { recursive: true });
     const outside = path.join(f.root, "outside-round");
     fs.mkdirSync(outside);
@@ -1563,7 +1586,7 @@ test("compact status points to the active round as history grows and rejects unr
     fs.symlinkSync(outside, path.join(f.session, prefix), "junction");
     const statusResult13 = await status(true);
 
-    assert.deepEqual(statusResult13.value, unreadable);
+    assert.deepEqual(unreadableView(statusResult13.value), unreadable);
   } finally {
     f.cleanup();
   }
@@ -2198,11 +2221,31 @@ interface VerificationInput {
 /** Resumes a session whose checks pass and whose ledger holds the given verification records. */
 const resumeWithVerification = async (
   records: VerificationInput[],
-  rulings: { subject: string; ruling: string }[] = []
+  rulings: { subject: string; ruling: string }[] = [],
+  codeReview?: { level: string; targets: Record<string, number> }
 ) => {
   const f = sessionFixture({ memory: true });
 
   try {
+    if (codeReview !== undefined) {
+      writePhasesConfig(f, {
+        "code-review": {
+          targets: codeReview.targets,
+          rounds: { low: 1, medium: 1 },
+        },
+      });
+      await appendRecords(
+        f.session,
+        {
+          kind: "level",
+          key: "level",
+          by: "orchestrator",
+          data: { level: codeReview.level },
+        },
+        f.deps
+      );
+    }
+
     const planWithReview = [
       "# Work",
       "## Task Map",
@@ -2466,6 +2509,32 @@ test("resume filters review-class criteria so automated verification reaches rev
     await resumeWithVerification([{ cycle: 1, outcome: "no-op" }]),
     REVIEW_PENDING
   );
+});
+
+// With no round owed, the route moves past review-pending to the next open gate: the review-class criterion still needs its own evidence.
+test("resume treats code review as satisfied at a level whose code-review config is zero, and owes it elsewhere", async () => {
+  const proved: VerificationInput[] = [
+    { cycle: 1, outcome: "proved", claims: true },
+  ];
+
+  for (const [codeReview, reason] of [
+    [{ level: "low", targets: { low: 0 } }, "checks-pending"],
+    [{ level: "medium", targets: { low: 0 } }, "review-pending"],
+    [{ level: "low", targets: { low: 1 } }, "review-pending"],
+  ] as const) {
+    assert.equal(
+      narrow(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- one session per config
+        await resumeWithVerification(proved, [], {
+          level: codeReview.level,
+          targets: codeReview.targets,
+        }),
+        withFields({ reason: text })
+      ).reason,
+      reason,
+      JSON.stringify(codeReview)
+    );
+  }
 });
 
 const verificationGateCases: {
@@ -2837,6 +2906,7 @@ test("status refuses escaping writer and integration paths before running Git an
 
 test("compact status with diagnostics resumeRef keeps result within 2048 B and stdout summary JSON within 1024 B", async () => {
   const f = sessionFixture({ memory: true });
+  skipLowApproval(f);
 
   try {
     const skill = path.join(f.root, "skill");
@@ -3086,6 +3156,7 @@ test("compact status reports gate-blocked in open integration before review roun
 
 test("compact status reports state-unreadable when a saved review round has a missing or unparsable bound plan", async () => {
   const f = sessionFixture({ memory: true });
+  skipLowApproval(f);
 
   try {
     // An isolated skill root keeps a maintainer's local diagnostics config from adding `resumeRef`.
@@ -3633,6 +3704,7 @@ const syncGit = (script: GitScript) => {
 
 const syncFixture = async (plan = PLAN) => {
   const f = sessionFixture({ memory: true });
+  skipLowApproval(f);
 
   const script: GitScript = {
     head: SYNC.reviewed,
@@ -4186,7 +4258,7 @@ test("resume with a settled review and no sync returns delivery-pending only onc
   }
 });
 
-test("resume with a settled review and proof but no focus record still returns delivery-pending", async () => {
+test("resume with a settled review and proof but no focus record returns focus-required", async () => {
   const s = await syncFixture(
     PLAN.replace("# Work", "# Work\n\n> **Risk:** high \u2014 gates\n")
   );
@@ -4196,6 +4268,22 @@ test("resume with a settled review and proof but no focus record still returns d
     await s.verification();
     await s.evidence();
 
+    assert.deepEqual(await s.resume(), {
+      reason: "focus-required",
+      action: "ledger append",
+    });
+
+    await s.append(
+      "focus",
+      "focus-1",
+      {
+        bullets: [1, 2, 3].map((n) => ({
+          text: `Review point ${n}`,
+          evidence: "src/file.ts",
+        })),
+      },
+      "orchestrator"
+    );
     assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
   } finally {
     s.f.cleanup();
@@ -4704,7 +4792,7 @@ test("status show lists an inspect criterion as pending until a ruling inspects 
   }
 });
 
-test("resume asks for the inspection ruling once tool criteria are checked, and for checks first on a mixed set", async () => {
+test("resume asks for the inspection ruling only after checks, verification and review settle", async () => {
   const s = await syncFixture(INSPECT_PLAN);
 
   try {
@@ -4714,6 +4802,13 @@ test("resume asks for the inspection ruling once tool criteria are checked, and 
     });
 
     await s.evidence();
+    assert.deepEqual(await s.resume(), {
+      reason: "verification-pending",
+      action: "brief verifier",
+    });
+
+    s.completeRound();
+    await s.verification();
 
     const view = await resumeCompact(s.f);
 
@@ -4731,11 +4826,7 @@ test("resume asks for the inspection ruling once tool criteria are checked, and 
     );
 
     await s.append("ruling", "inspection-1", INSPECTION, "orchestrator");
-
-    assert.deepEqual(await s.resume(), {
-      reason: "verification-pending",
-      action: "brief verifier",
-    });
+    assert.deepEqual(await s.resume(), SETTLED_DELIVERY);
   } finally {
     s.f.cleanup();
   }
@@ -4886,11 +4977,11 @@ const designSource = (
     "Risks.",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
     ...rows.map(
-      ([id, prerequisites], index) =>
-        `| ${id} | ${index + 1} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
+      ([id, prerequisites]) =>
+        `| ${id} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
     ),
     "",
     "## Increment Details",
@@ -5377,6 +5468,60 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
+    name: "a seeded increment outranks a ready one",
+    rows: [
+      ["I01", "none", "Safe"],
+      ["I02", "none", "Safe"],
+    ],
+    marks: [["I01", "seeded"]],
+    expected: {
+      next: "inspect",
+      reason: "increment-active",
+      action: "brief orchestrator",
+      increments: [
+        {
+          id: "I01",
+          state: "seeded",
+          action: "brief orchestrator --increment I01",
+        },
+        seedEntry("I02"),
+      ],
+    },
+  },
+  {
+    name: "a parent takeover of a blocked increment keeps an incompatible one waiting",
+    rows: [
+      ["I01", "none", "Safe"],
+      ["I02", "none", "Unsafe beside I01"],
+    ],
+    marks: [
+      ["I01", "blocked"],
+      ["I01", "launched"],
+    ],
+    expected: {
+      next: "inspect",
+      reason: "increment-active",
+      action: "increment",
+      increments: [
+        { id: "I01", state: "launched", action: "increment" },
+        waitEntry("I02", ["I01"]),
+      ],
+    },
+  },
+  {
+    name: "a completed takeover releases the incompatible increment",
+    rows: [
+      ["I01", "none", "Safe"],
+      ["I02", "none", "Unsafe beside I01"],
+    ],
+    marks: [
+      ["I01", "blocked"],
+      ["I01", "launched"],
+      ["I01", "completed"],
+    ],
+    expected: { ...READY, increments: [seedEntry("I02")] },
+  },
+  {
     name: "a blocked increment alone needs a user decision",
     rows: [
       ["I01", "none", "Safe"],
@@ -5542,6 +5687,44 @@ test("a design session resumes through its gates before any increment", async ()
   }
 });
 
+test("a design session at medium skips approval only for a zero plan-review targets entry at medium", async () => {
+  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+
+  for (const [targets, approval] of [
+    [{ medium: 0 }, false],
+    [{ low: 0 }, true],
+    [{ medium: 1 }, true],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one fixture per config
+    const d = await designFixture(rows, { approve: false });
+
+    try {
+      writePhasesConfig(d.f, {
+        "plan-review": { targets, rounds: { medium: 1 } },
+      });
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- one fixture per config
+      const resumed = await designResume(d);
+
+      if (approval) {
+        assert.deepEqual(
+          resumed,
+          gate("design-approval-pending", "approval"),
+          JSON.stringify(targets)
+        );
+      } else {
+        assert.deepEqual(
+          resumed,
+          { ...READY, increments: [seedEntry("I01")] },
+          JSON.stringify(targets)
+        );
+      }
+    } finally {
+      d.f.cleanup();
+    }
+  }
+});
+
 test("an increment session bound to a design without a plan still routes to plan-pending", async () => {
   const d = await designFixture([["I01", "none", "Safe"]]);
 
@@ -5557,6 +5740,30 @@ test("an increment session bound to a design without a plan still routes to plan
       reason: "plan-pending",
       action: "plan",
     });
+  } finally {
+    d.f.cleanup();
+  }
+});
+
+test("a legacy Priority graph header resumes as state-unreadable with the graph-header defect as evidence", async () => {
+  const d = await designFixture([["I01", "none", "Safe"]]);
+
+  try {
+    const legacy = designSource([["I01", "none", "Safe"]])
+      .replace("| ID | Summary |", "| ID | Priority | Summary |")
+      .replace("| --- | --- |", "| --- | --- | --- |")
+      .replace("| I01 | Step I01 |", "| I01 | 1 | Step I01 |");
+
+    d.f.artifact("work.design.md", legacy);
+
+    const view = await designResume(d);
+
+    assert.equal(view["reason"], "state-unreadable");
+    assert.equal(view["action"], "status show");
+    assert.match(
+      textValue(view["evidence"]),
+      /graph-header: .*Priority column/u
+    );
   } finally {
     d.f.cleanup();
   }

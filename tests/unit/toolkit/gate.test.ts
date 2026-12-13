@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  codeReviewOwed,
   designApprovalCurrent,
   levelGate,
   gate,
+  planApprovalSkipped,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { verificationCarrySource } from "../../../skills/dispatch/scripts/toolkit/verification-record.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { ledgerRow } from "./helpers/ledger-row.ts";
+
+// `plan-review` targets 0 at `low` is the one config that skips plan approval there.
+const SKIP_LOW = { targets: { low: 0 }, rounds: { low: 1 } };
 
 const levelFold = (level?: string, by = "user") => ({
   records:
@@ -38,7 +43,7 @@ test("level gate requires the latest matching user selection for extreme levels"
         allowed: false,
         reason: "level-unapproved",
       });
-      assert.equal(gate(f, {}, level).reason, "level-unapproved");
+      assert.equal(gate(f, {}, undefined, level).reason, "level-unapproved");
     }
 
     assert.deepEqual(levelGate(levelFold(level), level), { allowed: true });
@@ -70,20 +75,28 @@ const recordsFold = (records: any[]) => ({
   lastSeq: records.length,
 });
 
+const selectedLevelFold = (level?: string) =>
+  recordsFold(level === undefined ? [] : [record(1, "level", { level })]);
+
 test("approval gate follows edit chains and refuses broken authority", () => {
   const bind = record(1, "bind", { spec: "s", plan: "p" });
   const confirm = record(2, "confirm", { spec: "s0" }, "user");
   const approval = record(3, "approval", { spec: "s0", plan: "p0" }, "user");
 
   assert.deepEqual(
-    gate(recordsFold([bind, confirm]), { spec: "s0", plan: "p0" }),
+    gate(recordsFold([bind, confirm]), { spec: "s0", plan: "p0" }, undefined),
     {
       allowed: false,
       reason: "missing-approval",
     }
   );
   assert.deepEqual(
-    gate(recordsFold([bind, confirm]), { spec: "s0", plan: "p0" }, "low"),
+    gate(
+      recordsFold([bind, confirm]),
+      { spec: "s0", plan: "p0" },
+      SKIP_LOW,
+      "low"
+    ),
     { allowed: true }
   );
 
@@ -96,29 +109,41 @@ test("approval gate follows edit chains and refuses broken authority", () => {
 
   for (const klass of ["intent", "dependency", "discard"]) {
     assert.equal(
-      gate(recordsFold([bind, confirm, approval, edit(4, "p0", "p1", klass)]), {
-        spec: "s0",
-        plan: "p1",
-      }).reason,
+      gate(
+        recordsFold([bind, confirm, approval, edit(4, "p0", "p1", klass)]),
+        {
+          spec: "s0",
+          plan: "p1",
+        },
+        undefined
+      ).reason,
       "intent-change"
     );
   }
 
   for (const current of ["p1", null]) {
     assert.equal(
-      gate(recordsFold([bind, confirm, approval]), {
-        spec: "s0",
-        plan: current,
-      }).reason,
+      gate(
+        recordsFold([bind, confirm, approval]),
+        {
+          spec: "s0",
+          plan: current,
+        },
+        undefined
+      ).reason,
       "unrecorded-change"
     );
   }
 
   assert.equal(
-    gate(recordsFold([bind, confirm, approval, edit(4, "wrong", "p1")]), {
-      spec: "s0",
-      plan: "p1",
-    }).reason,
+    gate(
+      recordsFold([bind, confirm, approval, edit(4, "wrong", "p1")]),
+      {
+        spec: "s0",
+        plan: "p1",
+      },
+      undefined
+    ).reason,
     "unrecorded-change"
   );
   assert.deepEqual(
@@ -130,7 +155,8 @@ test("approval gate follows edit chains and refuses broken authority", () => {
         edit(4, "p0", "p1"),
         edit(5, "p1", "p0"),
       ]),
-      { spec: "s0", plan: "p0" }
+      { spec: "s0", plan: "p0" },
+      undefined
     ),
     { allowed: true }
   );
@@ -146,7 +172,8 @@ test("approval gate follows edit chains and refuses broken authority", () => {
       {
         spec: "s0",
         plan: "p0",
-      }
+      },
+      undefined
     ),
     { allowed: true }
   );
@@ -161,7 +188,8 @@ test("approval gate follows edit chains and refuses broken authority", () => {
         spec: "s0",
         plan: "p0",
         design: "d0",
-      }
+      },
+      undefined
     ).reason,
     "missing-approval"
   );
@@ -171,6 +199,7 @@ test("approval gate follows edit chains and refuses broken authority", () => {
       gate(
         recordsFold([bind, confirm, approval]),
         { spec: "s0", plan: "p0" },
+        undefined,
         level
       ).reason,
       "level-unapproved"
@@ -184,6 +213,7 @@ test("approval gate follows edit chains and refuses broken authority", () => {
           record(4, "level", { level }, "user"),
         ]),
         { spec: "s0", plan: "p0" },
+        undefined,
         level
       ),
       { allowed: true }
@@ -191,12 +221,97 @@ test("approval gate follows edit chains and refuses broken authority", () => {
   }
 });
 
+test("plan approval follows the plan-review config: only an exact zero at the selected level skips it", () => {
+  const bind = record(1, "bind", { spec: "s", plan: "p" });
+  const confirm = record(2, "confirm", { spec: "s0" }, "user");
+  const current = { spec: "s0", plan: "p0" };
+  const fold = recordsFold([bind, confirm]);
+  const required = { allowed: false, reason: "missing-approval" };
+
+  assert.deepEqual(gate(fold, current, SKIP_LOW, "low"), { allowed: true });
+  assert.deepEqual(gate(fold, current, SKIP_LOW, "medium"), required);
+  assert.deepEqual(gate(fold, current, SKIP_LOW, "high"), required);
+  assert.deepEqual(gate(fold, current, undefined, "low"), required);
+  assert.deepEqual(
+    gate(fold, current, { targets: { low: 1 } }, "low"),
+    required
+  );
+  assert.deepEqual(
+    gate(fold, current, { rounds: { low: 0 } }, "low"),
+    required
+  );
+  assert.deepEqual(gate(fold, current, { targets: { medium: 0 } }, "medium"), {
+    allowed: true,
+  });
+  assert.deepEqual(
+    gate(fold, current, { targets: { medium: 0 } }, "low"),
+    required
+  );
+
+  // The level comes from the ledger when no caller passes one; an absent or unknown level keeps the approval.
+  const withLevel = (level: string) =>
+    recordsFold([bind, confirm, record(3, "level", { level })]);
+
+  assert.deepEqual(gate(withLevel("low"), current, SKIP_LOW), {
+    allowed: true,
+  });
+  assert.deepEqual(gate(withLevel("medium"), current, SKIP_LOW), required);
+  assert.deepEqual(gate(fold, current, SKIP_LOW), required);
+  assert.deepEqual(gate(withLevel("bogus"), current, SKIP_LOW), required);
+});
+
+test("plan approval and code review owed read one selected level", () => {
+  assert.equal(planApprovalSkipped(selectedLevelFold("low"), SKIP_LOW), true);
+  assert.equal(
+    planApprovalSkipped(selectedLevelFold("medium"), SKIP_LOW),
+    false
+  );
+  assert.equal(planApprovalSkipped(selectedLevelFold(), SKIP_LOW), false);
+  assert.equal(
+    planApprovalSkipped(selectedLevelFold("low"), SKIP_LOW, "medium"),
+    false
+  );
+
+  const zeroReview = { targets: { low: 0 }, rounds: { low: 1 } };
+
+  assert.equal(codeReviewOwed(selectedLevelFold("low"), zeroReview), false);
+  assert.equal(codeReviewOwed(selectedLevelFold("medium"), zeroReview), true);
+  assert.equal(
+    codeReviewOwed(selectedLevelFold("low"), { rounds: { low: 0 } }),
+    false
+  );
+  assert.equal(codeReviewOwed(selectedLevelFold("low"), undefined), true);
+  assert.equal(codeReviewOwed(selectedLevelFold(), zeroReview), true);
+});
+
+test("design approval skips with the plan-review config and only at the selected level", () => {
+  const bind = record(1, "bind", { spec: "s", design: "d" });
+  const confirm = record(2, "confirm", { spec: "s0" }, "user");
+  const current = { spec: "s0", design: "d0" };
+  const fold = recordsFold([bind, confirm]);
+
+  assert.equal(designApprovalCurrent(fold, "s0", "d0", SKIP_LOW, "low"), true);
+  assert.equal(
+    designApprovalCurrent(fold, "s0", "d0", SKIP_LOW, "medium"),
+    false
+  );
+  assert.equal(
+    designApprovalCurrent(fold, "s0", "d0", undefined, "low"),
+    false
+  );
+  assert.deepEqual(gate(fold, current, SKIP_LOW, "low"), { allowed: true });
+  assert.deepEqual(gate(fold, current, SKIP_LOW, "medium"), {
+    allowed: false,
+    reason: "missing-approval",
+  });
+});
+
 test("confirm gate refuses without a matching user confirm at every level", () => {
   const bind = record(1, "bind", { spec: "s", plan: "p" });
 
   for (const level of ["low", "medium", "high"] as const) {
     assert.deepEqual(
-      gate(recordsFold([bind]), { spec: "s0", plan: "p0" }, level),
+      gate(recordsFold([bind]), { spec: "s0", plan: "p0" }, undefined, level),
       {
         allowed: false,
         reason: "missing-confirmation",
@@ -206,6 +321,7 @@ test("confirm gate refuses without a matching user confirm at every level", () =
       gate(
         recordsFold([bind, record(2, "confirm", { spec: "s1" }, "user")]),
         { spec: "s0", plan: "p0" },
+        undefined,
         level
       ),
       { allowed: false, reason: "missing-confirmation" }
@@ -214,6 +330,7 @@ test("confirm gate refuses without a matching user confirm at every level", () =
       gate(
         recordsFold([bind, record(2, "confirm", { spec: "s0" }, "user")]),
         { plan: "p0" },
+        undefined,
         level
       ),
       {
@@ -223,7 +340,7 @@ test("confirm gate refuses without a matching user confirm at every level", () =
     );
   }
 
-  assert.deepEqual(gate(recordsFold([]), {}, "low"), {
+  assert.deepEqual(gate(recordsFold([]), {}, undefined, "low"), {
     allowed: false,
     reason: "missing-confirmation",
   });
@@ -245,6 +362,7 @@ test("confirm gate carries non-intent spec edits forward and refuses intent edit
     gate(
       recordsFold([bind, confirm, specEdit(3, "s0", "s1", "non-intent")]),
       { spec: "s1", plan: "p0" },
+      SKIP_LOW,
       "low"
     ),
     { allowed: true }
@@ -257,7 +375,8 @@ test("confirm gate carries non-intent spec edits forward and refuses intent edit
         approval,
         specEdit(4, "s0", "s1", "non-intent"),
       ]),
-      { spec: "s1", plan: "p0" }
+      { spec: "s1", plan: "p0" },
+      undefined
     ),
     { allowed: true }
   );
@@ -265,6 +384,7 @@ test("confirm gate carries non-intent spec edits forward and refuses intent edit
     gate(
       recordsFold([bind, confirm, specEdit(3, "s0", "s1", "intent")]),
       { spec: "s1", plan: "p0" },
+      SKIP_LOW,
       "low"
     ),
     {
@@ -275,7 +395,8 @@ test("confirm gate carries non-intent spec edits forward and refuses intent edit
   assert.deepEqual(
     gate(
       recordsFold([bind, confirm, approval, specEdit(4, "s0", "s1", "intent")]),
-      { spec: "s1", plan: "p0" }
+      { spec: "s1", plan: "p0" },
+      undefined
     ),
     { allowed: false, reason: "missing-confirmation" }
   );
@@ -289,6 +410,7 @@ test("confirm gate carries non-intent spec edits forward and refuses intent edit
         reconfirm,
       ]),
       { spec: "s1", plan: "p0" },
+      SKIP_LOW,
       "low"
     ),
     { allowed: true }
@@ -300,7 +422,7 @@ test("a design-only session gates on a current design approval whatever allIncre
   const confirm = record(2, "confirm", { spec: "s0" }, "user");
   const current = { spec: "s0", design: "d0" };
 
-  assert.deepEqual(gate(recordsFold([bind, confirm]), current), {
+  assert.deepEqual(gate(recordsFold([bind, confirm]), current, undefined), {
     allowed: false,
     reason: "missing-approval",
   });
@@ -317,14 +439,21 @@ test("a design-only session gates on a current design approval whatever allIncre
       "user"
     );
 
-    assert.deepEqual(gate(recordsFold([bind, confirm, approval]), current), {
-      allowed: true,
-    });
     assert.deepEqual(
-      gate(recordsFold([bind, confirm, approval]), {
-        ...current,
-        design: "d1",
-      }),
+      gate(recordsFold([bind, confirm, approval]), current, undefined),
+      {
+        allowed: true,
+      }
+    );
+    assert.deepEqual(
+      gate(
+        recordsFold([bind, confirm, approval]),
+        {
+          ...current,
+          design: "d1",
+        },
+        undefined
+      ),
       { allowed: false, reason: "unrecorded-change", artifact: "design" }
     );
   }
@@ -336,7 +465,8 @@ test("a design-only session gates on a current design approval whatever allIncre
         confirm,
         record(3, "approval", { spec: "s0", plan: "p0" }, "user"),
       ]),
-      current
+      current,
+      undefined
     ),
     { allowed: false, reason: "missing-approval" }
   );
@@ -362,12 +492,16 @@ test("design approval stays current across recorded non-intent edits and ends on
   ) => record(seq, "edit", { artifact, before, after, class: klass });
 
   const base = [bind, confirm, approval];
-  assert.equal(designApprovalCurrent(recordsFold(base), "s0", "d0"), true);
+  assert.equal(
+    designApprovalCurrent(recordsFold(base), "s0", "d0", undefined),
+    true
+  );
   assert.equal(
     designApprovalCurrent(
       recordsFold([...base, edit(4, "design", "d0", "d1")]),
       "s0",
-      "d1"
+      "d1",
+      undefined
     ),
     true
   );
@@ -375,7 +509,8 @@ test("design approval stays current across recorded non-intent edits and ends on
     designApprovalCurrent(
       recordsFold([...base, edit(4, "spec", "s0", "s1")]),
       "s1",
-      "d0"
+      "d0",
+      undefined
     ),
     true
   );
@@ -396,21 +531,28 @@ test("design approval stays current across recorded non-intent edits and ends on
       designApprovalCurrent(
         intent,
         artifact === "spec" ? "spec1" : "s0",
-        artifact === "design" ? "design1" : "d0"
+        artifact === "design" ? "design1" : "d0",
+        undefined
       ),
       false,
       artifact
     );
   }
 
-  assert.equal(designApprovalCurrent(recordsFold(base), "s0", "d1"), false);
   assert.equal(
-    designApprovalCurrent(recordsFold(base), undefined, "d0"),
+    designApprovalCurrent(recordsFold(base), "s0", "d1", undefined),
     false
   );
-  assert.equal(designApprovalCurrent(recordsFold(base), "s0", null), false);
   assert.equal(
-    designApprovalCurrent(recordsFold([bind, confirm]), "s0", "d0"),
+    designApprovalCurrent(recordsFold(base), undefined, "d0", undefined),
+    false
+  );
+  assert.equal(
+    designApprovalCurrent(recordsFold(base), "s0", null, undefined),
+    false
+  );
+  assert.equal(
+    designApprovalCurrent(recordsFold([bind, confirm]), "s0", "d0", undefined),
     false
   );
 });
@@ -436,12 +578,18 @@ test("design approval reads the latest approval that holds a design", () => {
     designApprovalCurrent(
       recordsFold([bind, designApproval, planApproval]),
       "s0",
-      "d0"
+      "d0",
+      undefined
     ),
     true
   );
   assert.equal(
-    designApprovalCurrent(recordsFold([bind, planApproval]), "s9", "d0"),
+    designApprovalCurrent(
+      recordsFold([bind, planApproval]),
+      "s9",
+      "d0",
+      undefined
+    ),
     false
   );
 });

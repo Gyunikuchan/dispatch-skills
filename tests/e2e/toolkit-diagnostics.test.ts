@@ -52,7 +52,7 @@ test("diagnostics stay observational across CLI recovery and report render", asy
         reasoning: {
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native" } }],
+            targets: [{ low: { model: "native", effort: "high" } }],
           },
         },
         coding: {
@@ -115,7 +115,7 @@ test("diagnostics stay observational across CLI recovery and report render", asy
 
       const output = narrow(parseJson(defined(lines[0])), outputGuard);
 
-      assert.ok(Buffer.byteLength(output.summary) <= 1024);
+      assert.ok(Buffer.byteLength(output.summary) <= 2048);
 
       const value =
         output.path === undefined || output.path === null || output.path === ""

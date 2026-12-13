@@ -32,7 +32,7 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { fakeGit } from "./helpers/fake-git.ts";
 import type { FakeGitState } from "./helpers/fake-git.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
 
 const HEAD_A = "a".repeat(40);
 const TREE_A = "b".repeat(40);
@@ -1060,6 +1060,7 @@ test("report complete low session accepts bound evidence and a user contract wai
   const f = await fixture(1);
 
   try {
+    skipLowApproval(f);
     const state = gitState(f.session);
     await integrate(f, state);
     await append(f, {
@@ -1187,6 +1188,7 @@ test("report complete enforces review focus rules based on plan risk level", asy
   const fLow = await fixture(1, "low");
 
   try {
+    skipLowApproval(fLow);
     await integrate(fLow, gitState(fLow.session));
     await evidenceForPlan(fLow, TREE_A);
     await deliver(fLow, HEAD_A);

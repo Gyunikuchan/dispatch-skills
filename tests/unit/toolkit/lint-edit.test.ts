@@ -78,9 +78,9 @@ const DESIGN = [
   "- Risks.",
   "",
   "## Increment Dependency Graph",
-  "| ID | Priority | Summary | Prerequisites | Paths |",
-  "| --- | --- | --- | --- | --- |",
-  "| I01 | 1 | Step | none | `src/file.ts` |",
+  "| ID | Summary | Prerequisites | Paths |",
+  "| --- | --- | --- | --- |",
+  "| I01 | Step | none | `src/file.ts` |",
   "",
   "## Increment Details",
   "### I01",
@@ -191,7 +191,7 @@ const fixture = async (t: { after: (fn: () => void) => void }) => {
     });
 
   const approvalGate = (plan: string) =>
-    gate(foldLedger(f.session), { spec, plan });
+    gate(foldLedger(f.session), { spec, plan }, undefined);
 
   // The round directory that a plan review of the bound plan writes; only a round with findings.json is complete.
   const review = (target: string, round = 1, complete = true) => {

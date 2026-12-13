@@ -74,7 +74,7 @@ const writerReportFile = (
 const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
   const bind = latest(fold, "bind");
   const snapshot = currentSnapshot(ctx.manifest.repositoryRoot, bind);
-  const decision = gate(fold, snapshot.hashes);
+  const decision = gate(fold, snapshot.hashes, ctx.phases["plan-review"]);
 
   if (!decision.allowed) {
     throw new ToolError(4, decision.reason, decision.reason);

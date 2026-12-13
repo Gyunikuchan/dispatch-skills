@@ -106,6 +106,7 @@ const PLAN_SEVERITIES: Readonly<Record<PlanCode, Severity>> = {
   "task-criteria": "defect",
   "task-heading": "defect",
   "task-map": "defect",
+  "task-map-title": "warning",
   "task-overlap": "warning",
   "task-ownership": "defect",
   "task-summary": "warning",
@@ -164,10 +165,10 @@ Chosen.
 Risks.
 
 ## Increment Dependency Graph
-| ID | Priority | Summary | Prerequisites | Paths |
-| --- | --- | --- | --- | --- |
-| I01 | 1 | Parser | none | src/parse.ts |
-| I02 | 2 | Loader | I01 | src/load.ts |
+| ID | Summary | Prerequisites | Paths |
+| --- | --- | --- | --- |
+| I01 | Parser | none | src/parse.ts |
+| I02 | Loader | I01 | src/load.ts |
 
 ## Increment Details
 ${detail("I01")}
@@ -177,7 +178,7 @@ Run everything.
 `;
 
 const LONG = `${"word ".repeat(61).trim()}\n`;
-const ROW_2 = "| I02 | 2 | Loader | I01 | src/load.ts |";
+const ROW_2 = "| I02 | Loader | I01 | src/load.ts |";
 
 const DESIGN_CASES: readonly [string, string, Severity][] = [
   [
@@ -230,36 +231,26 @@ const DESIGN_CASES: readonly [string, string, Severity][] = [
   [
     "graph-header",
     DESIGN.replace(
-      "| ID | Priority | Summary | Prerequisites | Paths |",
-      "| ID | Summary | Priority | Prerequisites | Paths |"
+      "| ID | Summary | Prerequisites | Paths |",
+      "| ID | Prerequisites | Summary | Paths |"
     ),
-    "defect",
-  ],
-  [
-    "invalid-priority",
-    DESIGN.replace(ROW_2, "| I02 | x | Loader | I01 | src/load.ts |"),
     "defect",
   ],
   ["duplicate-id", DESIGN.replace(ROW_2, `${ROW_2}\n${ROW_2}`), "defect"],
   ["missing-increments", DESIGN.replaceAll(/^\| I0.*\n/gmu, ""), "defect"],
   [
     "invalid-id-sequence",
-    DESIGN.replace(ROW_2, "| I03 | 2 | Loader | I01 | src/load.ts |"),
-    "defect",
-  ],
-  [
-    "invalid-priority-order",
-    DESIGN.replace(ROW_2, "| I02 | 3 | Loader | I01 | src/load.ts |"),
+    DESIGN.replace(ROW_2, "| I03 | Loader | I01 | src/load.ts |"),
     "defect",
   ],
   [
     "missing-prerequisite",
-    DESIGN.replace(ROW_2, "| I02 | 2 | Loader | I09 | src/load.ts |"),
+    DESIGN.replace(ROW_2, "| I02 | Loader | I09 | src/load.ts |"),
     "defect",
   ],
   [
     "cycle",
-    DESIGN.replace("| I01 | 1 | Parser | none |", "| I01 | 1 | Parser | I02 |"),
+    DESIGN.replace("| I01 | Parser | none |", "| I01 | Parser | I02 |"),
     "defect",
   ],
 ];

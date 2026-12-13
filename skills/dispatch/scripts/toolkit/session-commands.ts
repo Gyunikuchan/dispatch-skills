@@ -43,8 +43,9 @@ import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import type { CliDeps } from "./handler.ts";
+import type { CliDeps, Phases } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
+import { configRootOf, loadPhases } from "./host-config.ts";
 import { incrementStates } from "./increments.ts";
 import {
   appendRecords,
@@ -67,6 +68,7 @@ interface SeedOptions {
   host: string;
   now: Date;
   deps: CliDeps;
+  phases: Phases;
 }
 
 const mismatch = (detail: string) =>
@@ -117,7 +119,11 @@ interface SeedSource {
 }
 
 /** Refuses a design session that lacks a user-confirmed spec, a current design approval, or a valid level; returns what a child session copies. */
-const readSeedSource = (designSession: string, repositoryRoot: string) => {
+const readSeedSource = (
+  designSession: string,
+  repositoryRoot: string,
+  phases: Phases
+) => {
   const design = reactivateSession(path.resolve(designSession), repositoryRoot);
   const designManifest = readManifest(design);
   const fold = foldLedger(design);
@@ -154,7 +160,14 @@ const readSeedSource = (designSession: string, repositoryRoot: string) => {
     );
   }
 
-  if (!designApprovalCurrent(fold, hashes.spec, hashes.design)) {
+  if (
+    !designApprovalCurrent(
+      fold,
+      hashes.spec,
+      hashes.design,
+      phases["plan-review"]
+    )
+  ) {
     throw new ToolError(
       1,
       "design-approval-pending",
@@ -253,8 +266,9 @@ export const seedIncrement = async ({
   host,
   now,
   deps,
+  phases,
 }: SeedOptions) => {
-  const source = readSeedSource(designSession, repositoryRoot);
+  const source = readSeedSource(designSession, repositoryRoot, phases);
   const { design, designPath, seeds } = source;
 
   source.admit(increment);
@@ -391,10 +405,12 @@ export const listSessions = async ({
   repositoryRoot,
   limit,
   deps,
+  phases,
 }: {
   repositoryRoot: string;
   limit: number;
   deps: CliDeps;
+  phases: Phases;
 }) => {
   const root = sessionRootPath(repositoryRoot);
 
@@ -418,6 +434,7 @@ export const listSessions = async ({
           session: path.join(root, row.folderName),
           manifest,
           deps,
+          phases,
         });
 
         return {
@@ -529,7 +546,12 @@ const writeHostBrief = (session: string, rules: string) => {
 };
 
 export type SessionReply =
-  | { ok: true; summary: string; sessions: readonly object[] }
+  | {
+      ok: true;
+      summary: string;
+      sessions: readonly object[];
+      warnings?: string[];
+    }
   | {
       v: 1;
       action: "quota-reprobe";
@@ -603,13 +625,29 @@ export const listCommand = async ({
   repo,
   deps,
 }: SessionInput): Promise<SessionReply> => {
+  // A listing stays readable when the config is invalid: its gates read as required, and the reply carries the error.
+  let phases: Phases = {};
+  const warnings: string[] = [];
+
+  try {
+    phases = loadPhases(configRootOf(deps));
+  } catch (error) {
+    warnings.push(errorMessage(error));
+  }
+
   const sessions = await listSessions({
     repositoryRoot: repo,
     limit: Number(command.flags["limit"] ?? DEFAULT_LIST_LIMIT),
     deps,
+    phases,
   });
 
-  return { ok: true, summary: `${sessions.length} sessions`, sessions };
+  return {
+    ok: true,
+    summary: `${sessions.length} sessions`,
+    sessions,
+    ...(warnings.length > 0 && { warnings }),
+  };
 };
 
 export const seedCommand = async ({
@@ -624,6 +662,7 @@ export const seedCommand = async ({
     host: sessionPlatform(command, "host"),
     now: new Date(deps.clock()),
     deps,
+    phases: loadPhases(configRootOf(deps)),
   });
 
   return {
@@ -705,8 +744,8 @@ export const hostSession = ({
     hostRules,
     instructions: `Follow hostRules. ${copyPath} keeps a copy for recovery after compaction.`,
     doctor,
+    hint: sessionInitHint(session.reused),
     ...(init && {
-      hint: sessionInitHint(session.reused),
       sessionIdSource: suppliedId === null ? "generated" : "env",
       ...(suppliedId === null && { warning: GENERATED_ID_WARNING }),
     }),

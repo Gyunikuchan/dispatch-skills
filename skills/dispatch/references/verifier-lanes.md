@@ -17,7 +17,7 @@ Add `lanes` to the cycle's `assignment.json` beside `claims` and `uncovered`. Ea
 - Put each claim in one lane. Put claims that bind or change the same mutable resource in one lane: they run in sequence there.
 - Name as a resource each local server, port, account, database, file and checkout path that a claim builds, writes, binds or changes. Lane verifiers share one checkout, so a build output or a server in it is a resource.
 - `resources` is a list of names, `[]` when the lane uses no mutable resource, or `unknown` when the resources of a claim are not known. An `unknown` lane owns every resource while it runs, so it runs alone. A missing `resources` reads as `unknown`.
-- `testEdits: true` marks the one lane per wave that may add tests; a missed static check goes in a concern. A missing `testEdits` reads as false. The `brief verifier` call value is a ceiling: a lane adds tests only when the call and the lane both set `true`. `focus` text grants no such scope.
+- `testEdits: true` marks the one lane per wave that may add tests; a missed static check goes in a concern. A missing `testEdits` reads as false. The `brief verifier` call value is a ceiling and defaults to `false`: a lane adds tests only when the call and the lane both set `true`. `focus` text grants no such scope.
 - Name one resource in one lane only. Name a shared resource by one spelling; the tool does not detect two names for one resource.
 
 ## Render and launch
@@ -35,13 +35,13 @@ Render [brief verifier](toolkit.md#brief-verifier) once with the usual values an
 
 - Each lane verifier stops a claim that touches a resource its lane does not list, grades it `not proved` and reports a concern. An `unknown` lane names each mutable resource that a claim binds or changes in a concern. Rule each such concern; place the claim in a lane that lists the resource for the next cycle.
 - Make no fix or commit while a lane verifier of the cycle runs; the lanes share one checkout and one record `head`. Rule and fix issues after every launched lane returns, then continue each lane verifier whose claims a fix touches.
-- Handle a lane's `NEEDS_APPROVAL` under verify step 4, and continue that lane's verifier. A continued verifier keeps its lane directory and writes a new claims path in it.
+- Handle a lane's `NEEDS_APPROVAL` under verify step 4, and continue that lane's verifier. A continued verifier keeps its lane directory and writes its continuation files there as [verify](verbs/verify.md) step 3 says; a render of a reopened cycle names them in the lane brief.
 - A lane counts as not returned when its verifier ends without a claims file (failed, stopped or `BLOCKED`). The wave gate and the fix gate wait until every launched lane has returned or ended.
 
 ## Record
 
 Append one `integrate` verification record for the cycle:
 
-- `claims`: the latest claims file of each returned lane. Never name two files of one lane: they repeat row IDs and refuse the append.
-- `report`: the notes of the lowest-numbered returned lane. `artifacts`: the notes of the other returned lanes.
+- `claims`: each claims file of a returned lane that no earlier record names, earliest first. A later file of one lane replaces its rows by ID; two lanes never repeat an ID, or the append refuses.
+- `report`: the notes of the lowest-numbered returned lane. `artifacts`: the other notes files of returned lanes.
 - The append grades `not proved` each claim assigned to a lane launched without a claims file, even when a carried row holds it. With no returned lane, name an empty corrections file `{}` as `corrections` and `report`.

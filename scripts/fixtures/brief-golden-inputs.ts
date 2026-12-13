@@ -102,11 +102,11 @@ export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
     "Risks.",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
     ...rows.map(
-      ([id, prerequisites], index) =>
-        `| ${id} | ${index + 1} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
+      ([id, prerequisites]) =>
+        `| ${id} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
     ),
     "",
     "## Increment Details",

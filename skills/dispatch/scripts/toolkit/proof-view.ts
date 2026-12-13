@@ -220,12 +220,12 @@ export const pendingBriefWarnings = (
     .map((entry) => `brief cycle ${entry.cycle} has no verification record`);
 };
 
-/** The per-lane report paths of the claims files, one per lane directory. */
+/** The report paths beside the lane claims files of a record, one per claims file. */
 const laneReports = (record: LedgerRecord) =>
   strings(record.data, "claims").flatMap((file) => {
-    const lane = laneGroup(file);
+    const normal = file.replaceAll("\\", "/");
 
-    return lane === "" ? [] : [reportRel(lane)];
+    return laneGroup(normal) === "" ? [] : [reportRel(normal)];
   });
 
 /** The proof of one target kind from ledger records only; the latest non-no-op record is the proof, as `currentRuntimeVerification` reads it. */

@@ -9,11 +9,13 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { proofView } from "../../../skills/dispatch/scripts/toolkit/proof-view.ts";
 import {
   laneFocus,
   laneWarnings,
   laneWaves,
   parseLanes,
+  reportRel,
   sharedResource,
 } from "../../../skills/dispatch/scripts/toolkit/verifier-lanes.ts";
 import type { Lane } from "../../../skills/dispatch/scripts/toolkit/verifier-lanes.ts";
@@ -383,6 +385,111 @@ describe("verifier lanes: continuation merge in the claim table", () => {
           record(2, [
             "verification/2/lane-1/claims.json",
             "verification/2/lane-2/claims.json",
+          ]),
+          f.deps
+        ),
+        { reason: "invalid-record", message: /id A1/u }
+      );
+    });
+  });
+});
+
+describe("verifier lanes: report beside each claims file", () => {
+  test("claims-<k>.json gives report-<k>.txt and any other name gives report.txt", () => {
+    const cases: [string, string][] = [
+      ["verification/2/lane-1/claims.json", "verification/2/lane-1/report.txt"],
+      [
+        "verification/2/lane-1/claims-2.json",
+        "verification/2/lane-1/report-2.txt",
+      ],
+      [
+        "verification/2/lane-1/claims-12.json",
+        "verification/2/lane-1/report-12.txt",
+      ],
+      ["verification/2/lane-1/first.json", "verification/2/lane-1/report.txt"],
+      [
+        "verification/2/lane-1/claims-1.json",
+        "verification/2/lane-1/report.txt",
+      ],
+      ["claims-3.json", "report-3.txt"],
+    ];
+
+    for (const [claims, report] of cases) {
+      assert.equal(reportRel(claims), report, claims);
+    }
+  });
+});
+
+describe("verifier lanes: several claims files of one lane", () => {
+  test("a lane that returns claims.json and claims-2.json merges both in one record and the proof view lists each lane report", async () => {
+    await withLaneCycle(async (f) => {
+      put(f, "verification/2/lane-1/claims.json", {
+        rows: [observed("A1"), observed("A3")],
+      });
+      put(f, "verification/2/lane-1/claims-2.json", {
+        rows: [inspected("A1")],
+      });
+      put(f, "verification/2/lane-2/claims.json", { rows: [observed("A2")] });
+
+      const claims = [
+        "verification/2/lane-1/claims.json",
+        "verification/2/lane-1/claims-2.json",
+        "verification/2/lane-2/claims.json",
+      ];
+
+      const result = await appendRecords(f.session, record(2, claims), f.deps);
+
+      assert.equal(result.warnings, undefined);
+      assert.deepEqual(gradesOf(f), [
+        "A1:inspected:2",
+        "A2:observed:2",
+        "A3:observed:2",
+      ]);
+      assert.deepEqual(
+        proofView(foldLedger(f.session), "integration", 0)?.reports,
+        [
+          "verification/1/report.txt",
+          "verification/2/lane-1/report.txt",
+          "verification/2/lane-1/report-2.txt",
+          "verification/2/lane-2/report.txt",
+        ]
+      );
+    });
+  });
+
+  test("a cycle directory continuation claims-2.json repeats row ids without refusal", async () => {
+    await withLaneCycle(async (f) => {
+      put(f, "verification/2/claims.json", { rows: [observed("A1")] });
+      put(f, "verification/2/claims-2.json", { rows: [inspected("A1")] });
+
+      await appendRecords(
+        f.session,
+        record(2, [
+          "verification/2/claims.json",
+          "verification/2/claims-2.json",
+        ]),
+        f.deps
+      );
+
+      assert.deepEqual(gradesOf(f), [
+        "A1:inspected:2",
+        "A2:observed:1",
+        "A3:observed:1",
+      ]);
+    });
+  });
+
+  test("a row id shared by a lane file and a cycle file is refused", async () => {
+    await withLaneCycle(async (f) => {
+      put(f, "verification/2/claims.json", { rows: [observed("A1")] });
+      put(f, "verification/2/lane-1/claims.json", { rows: [observed("A1")] });
+
+      await assert.rejects(
+        appendRecords(
+          f.session,
+          record(2, [
+            "verification/2/claims.json",
+            "verification/2/lane-1/claims.json",
           ]),
           f.deps
         ),

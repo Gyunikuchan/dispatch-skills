@@ -25,7 +25,7 @@ Findings apply to the captured revision and Scope. Inspect required callers, int
 <<slot:quality>>
 
 ### Tags
-Tag each finding with one bold family from the quality criteria above, `standards` or `adjacent`.
+Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
 
 ### Budget
 Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.

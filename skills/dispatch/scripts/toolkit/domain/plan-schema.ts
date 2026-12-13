@@ -73,6 +73,7 @@ const PLAN_SEVERITIES = {
   placeholder: "warning",
   "ambiguous-command": "warning",
   "automated-tests-unavailable": "warning",
+  "task-map-title": "warning",
   "unsatisfied-requirement": "warning",
   overlap: "warning",
   "missing-seams": "warning",

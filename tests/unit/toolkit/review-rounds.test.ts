@@ -3750,7 +3750,7 @@ test("dead-CLI breaker ignores a same-round supersede", async () => {
           claude: { targets: [{ low: { model: "fake" } }] },
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native" } }],
+            targets: [{ low: { model: "native", effort: "high" } }],
           },
           copilot: { targets: [{ low: { model: "fake" } }] },
         },

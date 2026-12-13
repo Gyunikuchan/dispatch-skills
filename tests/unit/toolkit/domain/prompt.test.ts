@@ -2126,8 +2126,8 @@ test("reviewPrompt renders round-conditional blocks once", () => {
     );
     assert.equal(
       occurrences(withSettled, PREREGISTER_BLOCK),
-      0,
-      `${kind} round 1 with settled`
+      kind === "code" ? 0 : 1,
+      `${kind} round 1 with settled decisions keeps pre-registration`
     );
   }
 });

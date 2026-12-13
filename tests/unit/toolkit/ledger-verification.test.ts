@@ -2894,11 +2894,10 @@ const incrementDesign = () =>
     "Risks.",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
     ...["I01", "I02", "I03"].map(
-      (id, index) =>
-        `| ${id} | ${index + 1} | Step ${id} | none | src/${id.toLowerCase()}.ts |`
+      (id) => `| ${id} | Step ${id} | none | src/${id.toLowerCase()}.ts |`
     ),
     "",
     "## Increment Details",

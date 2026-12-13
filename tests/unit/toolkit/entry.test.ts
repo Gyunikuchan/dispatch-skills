@@ -1685,10 +1685,10 @@ const TWO_INCREMENT_DESIGN = [
   "Risks.",
   "",
   "## Increment Dependency Graph",
-  "| ID | Priority | Summary | Prerequisites | Paths |",
-  "| --- | --- | --- | --- | --- |",
-  "| I01 | 1 | Step I01 | none | src/i01.ts |",
-  "| I02 | 2 | Step I02 | I01 | src/i02.ts |",
+  "| ID | Summary | Prerequisites | Paths |",
+  "| --- | --- | --- | --- |",
+  "| I01 | Step I01 | none | src/i01.ts |",
+  "| I02 | Step I02 | I01 | src/i02.ts |",
   "",
   "## Increment Details",
   ...["I01", "I02"].flatMap((id) => [
@@ -1827,7 +1827,7 @@ const hintCheck = withFields({
   hint: optional(text),
 });
 
-test("session init hints at grounding for a new session and at resume for a reused one", async () => {
+test("session init hints at grounding for a new session; init of a reused session and reactivate hint at resume", async () => {
   const f = sessionFixture();
   fs.mkdirSync(path.join(f.root, ".git"));
   const deps = { ...f.deps, cwd: () => f.root };
@@ -1862,7 +1862,7 @@ test("session init hints at grounding for a new session and at resume for a reus
 
     assert.equal(
       created.hint,
-      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
     );
 
     const reused = await init();
@@ -1891,7 +1891,10 @@ test("session init hints at grounding for a new session and at resume for a reus
       ),
       0
     );
-    assert.equal(parseJson(defined(f.lines[0]), hintCheck).hint, undefined);
+    assert.equal(
+      parseJson(defined(f.lines[0]), hintCheck).hint,
+      "Resume session — help status show — status show --resume --session <session>"
+    );
   } finally {
     f.cleanup();
   }
@@ -1924,7 +1927,7 @@ test("a user confirm appended before any bind returns the Scope Round hint", asy
 
     assert.equal(
       f.output().hint,
-      'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+      'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
     );
   } finally {
     f.cleanup();

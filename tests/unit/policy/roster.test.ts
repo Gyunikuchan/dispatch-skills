@@ -3,9 +3,12 @@ import { test } from "node:test";
 
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import {
+  codeReviewRequired,
   nativeFirstRoute,
   parsePins,
+  planApprovalRequired,
   resolveLevel,
+  resolvePhaseValue,
   resolveRoster,
 } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type {
@@ -41,6 +44,56 @@ test("grammar-sparse-level-maps: nearest lower level, else the lowest higher one
   assert.equal(resolveLevel({ medium: 2, max: 5 }, "low"), 2);
   assert.equal(resolveLevel({ high: 3 }, "high"), 3);
   assert.equal(resolveLevel(undefined, "high"), undefined);
+});
+
+test("phase-value: an exact zero stands alone and never cascades to another level", () => {
+  assert.equal(resolvePhaseValue({ low: 0 }, "low", 1), 0);
+  assert.equal(resolvePhaseValue({ low: 0 }, "medium", 1), 1);
+  assert.equal(resolvePhaseValue({ low: 0, medium: 2 }, "high", 1), 2);
+  assert.equal(resolvePhaseValue({ low: 0, medium: 2 }, "low", 1), 0);
+  assert.equal(resolvePhaseValue({ medium: 0, high: 3 }, "medium", 1), 0);
+  assert.equal(resolvePhaseValue({ medium: 0, high: 3 }, "low", 1), 3);
+  assert.equal(resolvePhaseValue({ low: 2, medium: 0 }, "high", 1), 2);
+  assert.equal(resolvePhaseValue({ low: "all" }, "high", 1), "all");
+  assert.equal(resolvePhaseValue(undefined, "max", 1), 1);
+});
+
+test("phase-gates: plan approval is skipped only on an exact zero targets entry, and a code round needs both maps nonzero", () => {
+  const lowZero = { targets: { low: 0 }, rounds: { low: 1 } };
+
+  assert.equal(planApprovalRequired(lowZero, "low"), false);
+  assert.equal(planApprovalRequired(lowZero, "medium"), true);
+  assert.equal(planApprovalRequired({ targets: { low: 1 } }, "low"), true);
+  assert.equal(planApprovalRequired({ rounds: { low: 0 } }, "low"), true);
+  assert.equal(planApprovalRequired(undefined, "low"), true);
+
+  assert.equal(codeReviewRequired({ targets: { low: 0 } }, "low"), false);
+  assert.equal(codeReviewRequired({ rounds: { low: 0 } }, "low"), false);
+  assert.equal(codeReviewRequired({ targets: { low: 0 } }, "medium"), true);
+  assert.equal(codeReviewRequired({ rounds: { low: 2 } }, "low"), true);
+  assert.equal(codeReviewRequired({ targets: { low: 2 } }, "low"), true);
+  assert.equal(codeReviewRequired(undefined, "low"), true);
+});
+
+test("phase-gates-roster: code review is required exactly when the roster staffs a round", () => {
+  for (const policy of [
+    { rounds: { low: 0 }, targets: { low: 3 } },
+    { rounds: { low: 2 }, targets: { low: 0 } },
+    { targets: { low: 0 } },
+    { rounds: { low: 0 } },
+    { rounds: { low: 0, medium: 2 }, targets: { low: 3 } },
+    undefined,
+  ]) {
+    for (const level of ["low", "medium", "high"] as const) {
+      const roster = resolveRoster({ ...base, level, policy: policy ?? {} });
+
+      assert.equal(
+        codeReviewRequired(policy, level),
+        roster.rounds > 0 && roster.targets.length > 0,
+        `${JSON.stringify(policy)} at ${level}`
+      );
+    }
+  }
 });
 
 test("grammar-pins: (a,b), (3), and (all) parse; count and all stand alone", () => {

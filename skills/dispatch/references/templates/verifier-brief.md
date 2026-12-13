@@ -45,8 +45,8 @@ Give each claim one grade:
 
 ## Report
 
-Write `{{cycleDir}}/report.txt` with method, issues `V<k>` (expected, observed, reproduction and evidence), limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. Store artifacts in `{{cycleDir}}/`. Give each artifact a new path. If it exists, append `## Re-check`; leave earlier content unchanged.
+Write `{{cycleDir}}/{{reportFile}}` with method, issues `V<k>` (expected, observed, reproduction and evidence), limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. Store artifacts in `{{cycleDir}}/`. Give each artifact a new path; leave every earlier file there unchanged.
 
-Write claims to `{{cycleDir}}/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, `req`, `claim` and its grade's fields, and no other key but `added`. `evidence`: session-relative files or HTTPS links; `source`: array of `path`, `path:<n>` or `path:<n>-<m>`.
+Write claims to `{{cycleDir}}/{{claimsFile}}`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["{{cycleRel}}/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, `req`, `claim` and its grade's fields, and no other key but `added`. `evidence`: session-relative files or HTTPS links; `source`: array of `path`, `path:<n>` or `path:<n>-<m>`.
 
 Reply with status `DONE`, `NEEDS_APPROVAL` or `BLOCKED`; `reportPath`; `claimsPath`; a one-line summary; `issues: <n>`; and `concerns: <n>`.

@@ -7,7 +7,10 @@ import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   anything,
   defined,
@@ -791,12 +794,12 @@ const underfillFixture = async () => {
       reasoning: {
         codex: {
           nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native" } }],
+          targets: [{ low: { model: "native", effort: "high" } }],
         },
         agy: { targets: [{ low: { model: "fake" } }] },
         copilot: {
           nativeSubagentsOnly: true,
-          targets: [{ low: { model: "other" } }],
+          targets: [{ low: { model: "other", effort: "high" } }],
         },
       },
       phases: {
@@ -837,7 +840,7 @@ test("review native-pending and resumed final results report and retain underfil
     );
     assert.match(
       pending.output.summary,
-      /; underfill 2\/2 targets, host codex, excluded native-only: copilot; first 1: launch: model native, no effort set$/u
+      /; underfill 2\/2 targets, host codex, excluded native-only: copilot; first 1: launch: model native, effort high$/u
     );
 
     // Modify configuration before resuming to ensure resumed run retains roster underfill
@@ -847,7 +850,7 @@ test("review native-pending and resumed final results report and retain underfil
         reasoning: {
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native" } }],
+            targets: [{ low: { model: "native", effort: "high" } }],
           },
           agy: { targets: [{ low: { model: "fake" } }] },
         },
@@ -951,8 +954,8 @@ test("review run reports native-pending for the recorded host when env carries n
           copilot: {
             nativeSubagentsOnly: true,
             targets: [
-              { low: { model: "native-a" } },
-              { low: { model: "native-b" } },
+              { low: { model: "native-a", effort: "high" } },
+              { low: { model: "native-b", effort: "high" } },
             ],
           },
         },
@@ -1731,5 +1734,167 @@ test("review run does not read a round with only omitted findings as unanswered"
     assert.equal(saved.cause.primary, "clean");
   } finally {
     f.cleanup();
+  }
+});
+
+// SECTION: Refusals that must precede fan-out and publication
+
+test("integration review refuses an unloadable bound plan before any reviewer launches", async () => {
+  const f = await fixture();
+
+  try {
+    fs.writeFileSync(f.plan, taskPlan([["T1", "File", "Keeps work correct."]]));
+    await f.add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+
+    const head = "a".repeat(40);
+
+    await f.add("integrate", {
+      phase: "opened",
+      path: ".state/worktrees/integration",
+      branch: "integration",
+      base: head,
+      dest: { path: f.root, branch: "main" },
+    });
+    await f.add("integrate", { phase: "done", task: "T1", commit: head });
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = (argv) =>
+      Promise.resolve({
+        exit: 0,
+        stdout: argv[1] === "diff" ? "src/t1.ts\0" : head,
+        stderr: "",
+      });
+
+    fs.writeFileSync(f.plan, "# Work\nNo task map.\n");
+
+    const refused = await f.call("code", "integration");
+
+    assert.equal(refused.exit, 4, JSON.stringify(refused.output));
+    assert.equal(refused.output.reason, "lint-errors");
+    assert.equal(f.launches.length, 0);
+
+    fs.writeFileSync(f.plan, taskPlan([["T1", "File", "Keeps work correct."]]));
+    await f.add("bind", { spec: "mission.spec.md", plan: "work.plan.md" });
+
+    const accepted = await f.call("code", "integration");
+
+    assert.equal(accepted.exit, 0, JSON.stringify(accepted.output));
+    assert.ok(f.launches.length > 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a round whose target moves while it publishes appends no escalation", async () => {
+  for (const move of [false, true]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      const ceiling = "ceiling:plan-work.plan:4";
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await appendRecords(
+        f.session,
+        {
+          kind: "escalation",
+          by: "tool",
+          key: ceiling,
+          data: { id: ceiling, state: "open", summary: "ceiling 4 reached" },
+        },
+        f.deps
+      );
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await appendRecords(
+        f.session,
+        {
+          kind: "escalation",
+          by: "user",
+          quote: "User decision",
+          key: `${ceiling}:resolved`,
+          data: {
+            id: ceiling,
+            state: "resolved",
+            summary: "re-author: allow the rejection retry",
+          },
+        },
+        f.deps
+      );
+
+      let confirming = false;
+
+      f.deps.delegate = async (_platform, request) => {
+        await Promise.resolve();
+
+        const ids = [
+          ...fs
+            .readFileSync(request.promptPath, "utf-8")
+            .matchAll(/Request ID: `(?<g4>[^`]+)`/gu),
+        ].map((match) => defined(match[1]));
+
+        return {
+          outcome: {
+            status: "ok",
+            text: confirming
+              ? JSON.stringify({
+                  status: "CLEAN",
+                  findings: [],
+                  confirmations: ids.map((requestId) => ({
+                    requestId,
+                    decision: "disagree",
+                    rationale: "The captured evidence still leaves the defect",
+                  })),
+                })
+              : report("§ Work", "Writes overlap", "MUST"),
+            sessionId: null,
+          },
+          invocations: [],
+        };
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await f.call();
+      assert.equal(first.exit, 0);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.add("ruling", {
+        subject: "review:plan-work.plan:R1-F001",
+        ruling: "rejected",
+        rationale: "Writes are isolated",
+      });
+      confirming = true;
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const confirmation = await f.call();
+      assert.equal(confirmation.exit, 0);
+
+      if (move) {
+        f.deps.hook = (point) => {
+          if (point === "review:after-pending") {
+            delete f.deps.hook;
+            fs.appendFileSync(
+              f.plan,
+              "\n## Moved\nChanged while publishing.\n"
+            );
+          }
+        };
+      }
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const third = await f.call();
+
+      const opened = foldLedger(f.session).records.filter(
+        (row) =>
+          row.kind === "escalation" &&
+          row.data["id"] === "rejection:plan-work.plan:R1-F001"
+      );
+
+      if (move) {
+        assert.equal(third.output.reason, "target-moved");
+        assert.equal(opened.length, 0);
+      } else {
+        assert.equal(third.exit, 0, JSON.stringify(third.output));
+        assert.equal(opened.length, 1);
+      }
+    } finally {
+      f.cleanup();
+    }
   }
 });

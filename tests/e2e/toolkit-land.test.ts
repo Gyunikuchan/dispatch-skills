@@ -398,6 +398,7 @@ describe("worktree land", () => {
 
       assert.equal(acked.exit, 0, JSON.stringify(acked));
       assert.equal(defined(rows(r, "ruling")[0]).data["rationale"], "reviewed");
+      assert.equal(defined(rows(r, "ruling")[0]).data["ruling"], "accepted");
     } finally {
       r.cleanup();
     }

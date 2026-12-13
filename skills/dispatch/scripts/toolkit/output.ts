@@ -27,12 +27,22 @@ export const toolFailure = (error: unknown, exit: number, reason: string) =>
     ? error
     : new ToolError(exit, reason, errorMessage(error));
 
-/** Prints one JSON reply line; a top-level `summary` is capped at the summary limit. */
-export const printReply = (stdout: (line: string) => void, reply: unknown) => {
+/** Prints one JSON reply line; a top-level `summary` is capped at `summaryMaxBytes` (default `SUMMARY_MAX_BYTES`). */
+export const printReply = (
+  stdout: (line: string) => void,
+  reply: unknown,
+  opts?: { summaryMaxBytes?: number }
+) => {
   stdout(
     `${JSON.stringify(
       isRecord(reply) && typeof reply["summary"] === "string"
-        ? { ...reply, summary: capSummary(reply["summary"]) }
+        ? {
+            ...reply,
+            summary: clipBytes(
+              reply["summary"],
+              opts?.summaryMaxBytes ?? SUMMARY_MAX_BYTES
+            ),
+          }
         : reply
     )}
 `
@@ -102,6 +112,9 @@ export const clipBytes = (text: string, max: number) => {
 };
 
 export const SUMMARY_MAX_BYTES = 1024;
+
+/** The summary bound of a structured JSON reply (`doctor run`, `status show --resume`): clipping would break the JSON, so a larger one prints a pointer. */
+export const STRUCTURED_SUMMARY_MAX_BYTES = 2048;
 
 export const capSummary = (text: string) => clipBytes(text, SUMMARY_MAX_BYTES);
 

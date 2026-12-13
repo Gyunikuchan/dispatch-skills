@@ -4,13 +4,13 @@ Investigate before consulting the user. A user question or a [ruling report](#ru
 
 ## User Gate Boundaries
 
-At medium and above, implementation approval is one approval tuple of spec, plan and optional design, recorded with `by: "user"` and a verbatim quote; waivers, manual completion and xhigh/max selection also need one.
+Where the level's `plan-review` targets are not `0`, implementation approval is one approval tuple of spec, plan and optional design, by the user with a verbatim quote or, under `allIncrements`, a [`delegatedFrom`](toolkit.md#approval) record; waivers, manual completion and xhigh/max selection need a user quote.
 
 Other user gates are changed intent or settled decisions, a suspected user mistake that changes the outcome, a new external dependency or runtime prerequisite, and discarded accepted work. After approval, changing a criterion's Evidence to `inspect` or adding an `inspect` criterion changes a settled decision.
 
 A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only ([0-5 bullets](toolkit.md#focus)): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 
-A gate that implies a spec or plan edit shows its summary and resulting hash, so one quote covers the decision, `confirm` and `approval`. Unless a gate above applies, an edit that follows from intent the user stated, with no trade-off they have not weighed, is a cited, reported `non-intent` edit, since their words already decided it. Example: a rule that a category is never filtered implies an exemption. Ask when an edit trades one user ask against another (a byte cap) or the intent reads more than one way.
+A gate that implies a spec or plan edit shows its summary and resulting hash, so one quote covers the decision, `confirm` and `approval`. Unless a gate above applies, an edit that follows from intent the user stated, with no trade-off they have not weighed, is a cited, reported `non-intent` edit, since their words decided it. Ask when an edit trades one user ask against another or intent reads more than one way.
 
 ## Templates by trigger
 

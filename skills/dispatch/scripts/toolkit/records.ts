@@ -436,6 +436,32 @@ const requirePlanOrDesign = (data: JsonObject) => {
   }
 };
 
+/** A delegated approval is the parent's append of a child plan approval: by orchestrator, with the user's quote, for a plan, and never the opt-in itself. */
+const checkDelegatedAuthor = ({ by, quote, data }: Authored) => {
+  if (data["delegatedFrom"] === undefined) {
+    return;
+  }
+
+  if (by !== "orchestrator") {
+    invalid("record.by", "orchestrator beside data.delegatedFrom");
+  }
+
+  if ((quote?.trim() ?? "") === "") {
+    invalid(
+      "record.quote",
+      "the user's non-blank quote beside data.delegatedFrom"
+    );
+  }
+
+  if (!Object.hasOwn(data, "plan")) {
+    invalid("data.plan", "a plan hash beside data.delegatedFrom");
+  }
+
+  if (Object.hasOwn(data, "allIncrements")) {
+    invalid("data.allIncrements", "absent beside data.delegatedFrom");
+  }
+};
+
 const checkVerification = (data: JsonObject, stored: boolean) => {
   const open: unknown = data["open"];
 
@@ -663,10 +689,18 @@ const LEDGER_KINDS = {
     key: "required",
   },
   approval: {
-    fields: { spec: hash, plan: hash, design: hash, allIncrements: bool },
-    optional: ["plan", "design", "allIncrements"],
+    fields: {
+      spec: hash,
+      plan: hash,
+      design: hash,
+      allIncrements: bool,
+      delegatedFrom: repositoryPath,
+    },
+    optional: ["plan", "design", "allIncrements", "delegatedFrom"],
     check: requirePlanOrDesign,
-    userOnly: true,
+    userOnly: ({ data }) =>
+      data["delegatedFrom"] === undefined ? "record" : undefined,
+    after: checkDelegatedAuthor,
     key: "required",
   },
   level: {

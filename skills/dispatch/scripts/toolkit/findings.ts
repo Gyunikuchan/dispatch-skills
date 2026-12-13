@@ -393,6 +393,7 @@ export const stepBackMark = (input: {
 interface UnitFinding {
   id: string;
   locus: string;
+  symbol?: string;
   // Gating severity is MUST at the next round's start.
   must: boolean;
 }
@@ -456,15 +457,15 @@ export const findingUnits = (input: {
 
   const classify = (finding: UnitFinding, index: number) => {
     if (input.kind === "code") {
-      if (
-        isUnresolvedLocus(finding.locus) ||
-        !finding.locus.trim() ||
-        finding.locus === "(none)"
-      ) {
+      const file = /^(?<cap1>.+):L\d+$/u.exec(finding.locus)?.[1];
+
+      if (file === undefined || isUnresolvedLocus(finding.locus)) {
         return "unresolved";
       }
 
-      return finding.locus.replace(/:L\d+$/u, "").replaceAll("\\", "/");
+      const key = file.replaceAll("\\", "/");
+
+      return finding.symbol === undefined ? key : `${key}::${finding.symbol}`;
     }
 
     const locus = finding.locus

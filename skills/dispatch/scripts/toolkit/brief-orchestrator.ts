@@ -17,6 +17,7 @@ import {
   currentSnapshot,
   designApprovalCurrent,
   foldLedger,
+  planApprovalSkipped,
   selectedLevel,
 } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
@@ -71,7 +72,14 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
 
   const { design } = parsed;
 
-  if (!designApprovalCurrent(fold, hashes.spec, hashes.design)) {
+  if (
+    !designApprovalCurrent(
+      fold,
+      hashes.spec,
+      hashes.design,
+      ctx.phases["plan-review"]
+    )
+  ) {
     throw new ToolError(
       1,
       "design-approval-pending",
@@ -159,6 +167,17 @@ const priorWalkthroughs = (
   return lines.join(", ") || "none";
 };
 
+/** What the child does at its plan checkpoint: the level's `plan-review` targets decide whether an approval pause exists, and the all-increments opt-in decides who ends it. */
+const launchAuthority = (approvalRequired: boolean, optIn: boolean) => {
+  if (!approvalRequired) {
+    return "plan approval is not required, so after a clean plan checkpoint (no lint findings, settled review, no deviation request) continue without waiting";
+  }
+
+  return optIn
+    ? "the parent appends your plan approval under the all-increments opt-in"
+    : "your plan returns to the user for approval";
+};
+
 /** `brief orchestrator --increment`: every value derives from the design session's ledger and bound design, so a refusal writes nothing. */
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; this brief builds synchronously.
 export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
@@ -218,11 +237,10 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
         level: levelText,
         parentModelEffort,
         priorWalkthroughs: walkthroughs,
-        launchAuthority: `Level ${levelText}: ${
+        launchAuthority: `Level ${levelText}: ${launchAuthority(
+          !planApprovalSkipped(fold, ctx.phases["plan-review"]),
           optIn
-            ? "the parent appends your plan approval under the all-increments opt-in"
-            : "your plan returns to the user for approval"
-        }.`,
+        )}.`,
         incrementFacts: facts.join("\n"),
         dispatchRules: dispatchRulesFor(ctx, "child-orchestrator", resolved),
       },

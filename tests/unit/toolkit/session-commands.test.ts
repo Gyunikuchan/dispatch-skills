@@ -10,6 +10,7 @@ import {
   initSession,
   readManifest,
 } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { parseSessionCommand } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
   appendRecords,
   currentHashes,
@@ -18,10 +19,19 @@ import {
 import { ToolError } from "../../../skills/dispatch/scripts/toolkit/output.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
+  listCommand,
   listSessions,
   seedIncrement,
 } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
-import { defined, toolFailure } from "../../helpers/guards.ts";
+import {
+  defined,
+  listOf,
+  narrow,
+  optional,
+  text,
+  toolFailure,
+  withFields,
+} from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
@@ -53,11 +63,11 @@ const designSource = (rows: readonly Row[]) =>
     "Risks.",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
     ...rows.map(
-      ([id, prerequisites], index) =>
-        `| ${id} | ${index + 1} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
+      ([id, prerequisites]) =>
+        `| ${id} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
     ),
     "",
     "## Increment Details",
@@ -120,12 +130,13 @@ const records = (session: string) =>
 
 interface RepoOptions {
   approve?: boolean;
+  level?: string;
 }
 
 /** A temporary repository with a bound, confirmed and approved design session. */
 const seedRepo = async (
   rows: readonly Row[] = SAFE_ROWS,
-  { approve = true }: RepoOptions = {}
+  { approve = true, level = "medium" }: RepoOptions = {}
 ) => {
   const f = sessionFixture();
 
@@ -162,7 +173,7 @@ const seedRepo = async (
     kind: "level",
     key: "level",
     by: "orchestrator",
-    data: { level: "medium" },
+    data: { level },
   });
 
   const hashes = currentHashes(root, latest(foldLedger(design), "bind"));
@@ -187,7 +198,12 @@ const seedRepo = async (
 
   const sessionRoot = path.join(root, ".scratch", "dispatch-skills");
 
-  const seed = async (increment: string, now = NOW, designSession = design) =>
+  const seed = async (
+    increment: string,
+    now = NOW,
+    designSession = design,
+    phases: Parameters<typeof seedIncrement>[0]["phases"] = {}
+  ) =>
     await seedIncrement({
       repositoryRoot: root,
       designSession,
@@ -195,6 +211,7 @@ const seedRepo = async (
       host: HOST,
       now,
       deps: f.deps,
+      phases,
     });
 
   const mark = async (
@@ -381,6 +398,7 @@ test("each refused seed writes nothing", async () => {
         host: HOST,
         now: NOW,
         deps: foreign.f.deps,
+        phases: {},
       }),
       /different repository/u
     );
@@ -390,6 +408,37 @@ test("each refused seed writes nothing", async () => {
     ]);
   } finally {
     for (const r of [unapproved, gated, unsafe, foreign]) {
+      r.cleanup();
+    }
+  }
+});
+
+test("seeding follows the plan-review config: zero low targets skip design approval at low and keep it at medium", async () => {
+  const phases = { "plan-review": { targets: { low: 0 } } };
+  const medium = await seedRepo(SAFE_ROWS, { approve: false });
+  const low = await seedRepo(SAFE_ROWS, { approve: false, level: "low" });
+
+  const unconfigured = await seedRepo(SAFE_ROWS, {
+    approve: false,
+    level: "low",
+  });
+
+  try {
+    await assert.rejects(
+      medium.seed("I01", NOW, medium.design, phases),
+      refusal("design-approval-pending")
+    );
+    await assert.rejects(
+      unconfigured.seed("I01"),
+      refusal("design-approval-pending")
+    );
+
+    const seeded = await low.seed("I01", NOW, low.design, phases);
+
+    assert.equal(seeded.reused, false);
+    assert.equal(seededRecords(low).length, 1);
+  } finally {
+    for (const r of [medium, low, unconfigured]) {
       r.cleanup();
     }
   }
@@ -537,7 +586,12 @@ const listRepo = () => {
   };
 
   const list = async (limit = 20) =>
-    await listSessions({ repositoryRoot: root, limit, deps: f.deps });
+    await listSessions({
+      repositoryRoot: root,
+      limit,
+      deps: f.deps,
+      phases: {},
+    });
 
   return { f, root, sessionRoot, create, list };
 };
@@ -630,6 +684,46 @@ test("session list reports an unreadable ledger or manifest as a row and keeps l
       unreadable: true,
       error: defined(rows[2]?.error),
     });
+  } finally {
+    l.f.cleanup();
+    fs.rmSync(l.root, { recursive: true, force: true });
+  }
+});
+
+test("session list with an invalid config keeps its rows and adds a top-level warning", async () => {
+  const l = listRepo();
+
+  try {
+    const good = await l.create("good", new Date("2026-12-08T10:00:00Z"));
+    const configRoot = path.join(l.root, "config-root");
+
+    fs.mkdirSync(configRoot);
+    fs.writeFileSync(path.join(configRoot, "config.jsonc"), "{");
+
+    const command = parseSessionCommand(["session", "list"]);
+
+    const valid = await listCommand({ command, repo: l.root, deps: l.f.deps });
+
+    const reply = await listCommand({
+      command,
+      repo: l.root,
+      deps: { ...l.f.deps, configRoot },
+    });
+
+    const shape = withFields({
+      sessions: listOf(withFields({ folderName: text })),
+      warnings: optional(listOf(text)),
+    });
+
+    assert.equal(narrow(valid, shape).warnings, undefined);
+
+    const invalid = narrow(reply, shape);
+
+    assert.equal(invalid.warnings?.length, 1);
+    assert.deepEqual(
+      invalid.sessions.map((row) => row.folderName),
+      [path.basename(good)]
+    );
   } finally {
     l.f.cleanup();
     fs.rmSync(l.root, { recursive: true, force: true });

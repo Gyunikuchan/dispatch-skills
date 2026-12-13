@@ -191,6 +191,7 @@ describe("stepHint review run rows", () => {
     ...more: LedgerRecord[]
   ) =>
     stepHint({
+      phases: {},
       fold: makeFold(bind, confirm, ...more),
       current,
       action: "review run",
@@ -408,6 +409,7 @@ describe("stepHint review run rows", () => {
     ]) {
       assert.equal(
         stepHint({
+          phases: {},
           fold: makeFold(planBind, confirm),
           current: baseHashes,
           action: "review run",
@@ -494,6 +496,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Row 1: !result.ok and native-pending
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(validBind, confirmed, approved, opened, delivered),
         current: baseHashes,
         action: "worktree deliver",
@@ -503,6 +506,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(validBind, confirmed, approved, opened, delivered),
         current: baseHashes,
         action: "worktree deliver",
@@ -520,6 +524,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(
           validBind,
           confirmed,
@@ -543,6 +548,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(
           validBind,
           confirmed,
@@ -563,6 +569,7 @@ describe("stepHint state machine and router hint envelope", () => {
     const xhighOrch = rec(5, "level", { level: "xhigh" }, "orchestrator");
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(validBind, confirmed, approved, opened, xhighOrch),
         current: baseHashes,
         action: "status show",
@@ -574,6 +581,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Row 5: !bind
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(confirmed),
         current: baseHashes,
         action: "status show",
@@ -585,6 +593,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Row 6: !confirmGate (newly confirmed spec missing or mismatched)
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(validBind),
         current: baseHashes,
         action: "ledger append",
@@ -594,6 +603,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(validBind, confirmed),
         current: { spec: `sha256:${"9".repeat(64)}`, plan: PLAN_HASH },
         action: "ledger append",
@@ -615,6 +625,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Missing level record yields undefined
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(confirm, designBind),
         current: designHashes,
         action: "ledger append",
@@ -626,6 +637,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Design bind after level fires review run with --session, --host, and [--pins <pins>]
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, designBind),
         current: designHashes,
         action: "ledger append",
@@ -648,6 +660,7 @@ describe("stepHint state machine and router hint envelope", () => {
       longTarget,
     ]) {
       const hint = stepHint({
+        phases: {},
         fold: makeFold(
           level,
           confirm,
@@ -671,6 +684,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Deduplicated bind yields undefined
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, designBind),
         current: designHashes,
         action: "ledger append",
@@ -683,6 +697,7 @@ describe("stepHint state machine and router hint envelope", () => {
     const specBind = rec(2, "bind", { spec: "s.spec.md" });
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, specBind),
         current: { spec: SPEC_HASH },
         action: "ledger append",
@@ -694,6 +709,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Non-ledger-append action on bind yields undefined
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, designBind),
         current: designHashes,
         action: "status show",
@@ -719,6 +735,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, designBind, designApproval, planBind),
         current: { ...designHashes, plan: PLAN_HASH },
         action: "ledger append",
@@ -737,6 +754,7 @@ describe("stepHint state machine and router hint envelope", () => {
     const rebind = rec(4, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, designBind, ruling, rebind),
         current: baseHashes,
         action: "ledger append",
@@ -754,6 +772,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(level, confirm, rebind, laterRuling),
         current: baseHashes,
         action: "ledger append",
@@ -780,6 +799,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(seededBind, seededLevel, seededConfirm),
         current: designHashes,
         action: "ledger append",
@@ -789,6 +809,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(seededBind, seededLevel, seededConfirm),
         current: designHashes,
         action: "status show",
@@ -796,6 +817,38 @@ describe("stepHint state machine and router hint envelope", () => {
       }),
       undefined
     );
+  });
+
+  test("row 8 reads the plan-review config: an exact zero at the selected level passes the gate with no approval record", () => {
+    const planBind = rec(1, "bind", { spec: "s.spec.md", plan: "p.plan.md" });
+    const confirm = rec(2, "confirm", { spec: SPEC_HASH }, "user", "Confirmed");
+
+    const hint = (
+      level: string,
+      phases: Parameters<typeof stepHint>[0]["phases"]
+    ) =>
+      stepHint({
+        phases,
+        fold: makeFold(
+          planBind,
+          confirm,
+          rec(3, "level", { level }),
+          openedIntegrate(4)
+        ),
+        current: baseHashes,
+        action: "worktree deliver",
+        result: okResult({ committed: true }),
+        session: "S",
+      });
+
+    const lowZero = { "plan-review": { targets: { low: 0 } } };
+
+    assert.equal(
+      hint("low", lowZero),
+      "Complete report — help report complete — report complete --session <session>"
+    );
+    assert.equal(hint("medium", lowZero), undefined);
+    assert.equal(hint("low", {}), undefined);
   });
 
   test("rows 8-13 handle gate, baseline check, closed, pending, and a landed delivery -> report complete -> cleanup", () => {
@@ -827,6 +880,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Row 8: unapproved or unrecorded change
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(planBind, confirm),
         current: baseHashes,
         action: "status show",
@@ -836,6 +890,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(planBind, confirm, approval),
         current: { spec: SPEC_HASH, plan: `sha256:${"8".repeat(64)}` },
         action: "status show",
@@ -847,6 +902,7 @@ describe("stepHint state machine and router hint envelope", () => {
     // Row 9: design-only approved -> undefined; approved plan before baseline check -> undefined
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(designBind, confirm, designApproval),
         current: designHashes,
         action: "status show",
@@ -856,6 +912,7 @@ describe("stepHint state machine and router hint envelope", () => {
     );
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(planBind, confirm, approval),
         current: baseHashes,
         action: "status show",
@@ -876,6 +933,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(planBind, confirm, approval, opened, closed),
         current: baseHashes,
         action: "report complete",
@@ -920,6 +978,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(
           planBind,
           confirm,
@@ -960,6 +1019,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     const syncHint = (action: string, ...records: LedgerRecord[]) =>
       stepHint({
+        phases: {},
         fold: makeFold(planBind, confirm, approval, opened, ...records),
         current: baseHashes,
         action,
@@ -1002,6 +1062,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
     const hintAfter = (action: string, ...records: LedgerRecord[]) =>
       stepHint({
+        phases: {},
         fold: makeFold(planBind, confirm, approval, opened, ...records),
         current: baseHashes,
         action,
@@ -1123,6 +1184,7 @@ describe("stepHint state machine and router hint envelope", () => {
       // Failed baseline check and opened integration without candidates omit hints (Row 15 default)
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1137,6 +1199,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1181,6 +1244,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1216,6 +1280,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1281,6 +1346,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1307,6 +1373,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1342,6 +1409,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1515,6 +1583,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", { exit: 1 }),
             current: hDone,
             action: "check run",
@@ -1526,6 +1595,7 @@ describe("stepHint state machine and router hint envelope", () => {
         );
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", { clean: false }),
             current: hDone,
             action: "check run",
@@ -1537,6 +1607,7 @@ describe("stepHint state machine and router hint envelope", () => {
         );
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", { after: COMMIT_C }),
             current: hDone,
             action: "check run",
@@ -1548,6 +1619,7 @@ describe("stepHint state machine and router hint envelope", () => {
         );
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC2", {}),
             current: hDone,
             action: "check run",
@@ -1560,6 +1632,7 @@ describe("stepHint state machine and router hint envelope", () => {
         // Non-check-run action omits even when evidence is on COMMIT_B
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", {}),
             current: hDone,
             action: "status show",
@@ -1572,6 +1645,7 @@ describe("stepHint state machine and router hint envelope", () => {
         // Newer live check tree COMMIT_C omits when SC1 evidence is still on COMMIT_B
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", {}),
             current: hDone,
             action: "check run",
@@ -1584,6 +1658,7 @@ describe("stepHint state machine and router hint envelope", () => {
         // Unclean live check result omits
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", {}),
             current: hDone,
             action: "check run",
@@ -1596,6 +1671,7 @@ describe("stepHint state machine and router hint envelope", () => {
         // Matching live check run on COMMIT_B emits Land T2
         assert.equal(
           stepHint({
+            phases: {},
             fold: withEvidence("SC1", {}),
             current: hDone,
             action: "check run",
@@ -1619,6 +1695,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1654,6 +1731,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1688,6 +1766,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1705,6 +1784,7 @@ describe("stepHint state machine and router hint envelope", () => {
       fs.rmSync(path.join(f.root, "p.plan.md"));
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: { spec: defined(hashes.spec), plan: null },
           action: "status show",
@@ -1729,6 +1809,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: currentHashes(f.root, {
             spec: "s.spec.md",
@@ -1834,6 +1915,7 @@ describe("stepHint state machine and router hint envelope", () => {
         );
         assert.equal(
           stepHint({
+            phases: {},
             fold: foldLedger(f2.session),
             current: h2,
             action: "worktree abandon",
@@ -2062,6 +2144,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "check run",
@@ -2127,6 +2210,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "check run",
@@ -2160,6 +2244,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "check run",
@@ -2192,6 +2277,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "check run",
@@ -2205,6 +2291,7 @@ describe("stepHint state machine and router hint envelope", () => {
       // worktree land carries the check run value under `check`, so it earns the same next-task hint
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "worktree land",
@@ -2220,6 +2307,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "worktree land",
@@ -2234,6 +2322,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: hashes,
           action: "worktree land",
@@ -2427,6 +2516,7 @@ describe("stepHint state machine and router hint envelope", () => {
         // Pre-fix evidence on COMMIT_B is rejected purely by ev.seq > minSeq
         assert.equal(
           stepHint({
+            phases: {},
             fold: foldLedger(fPostFix.session),
             current: hPF,
             action: "check run",
@@ -2477,6 +2567,7 @@ describe("stepHint state machine and router hint envelope", () => {
         );
         assert.equal(
           stepHint({
+            phases: {},
             fold: foldLedger(fPostFix.session),
             current: hPF,
             action: "check run",
@@ -2517,6 +2608,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(f.session),
           current: updatedHashes,
           action: "check run",
@@ -2705,6 +2797,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
       assert.equal(
         stepHint({
+          phases: {},
           fold: foldLedger(fRev.session),
           current: hRev,
           action: "worktree land",
@@ -2824,6 +2917,7 @@ describe("stepHint state machine and router hint envelope", () => {
       );
 
       const clipped = stepHint({
+        phases: {},
         fold: foldLedger(fCap.session),
         current: capHashes,
         action: "worktree land",
@@ -3013,6 +3107,7 @@ describe("stepHint state machine and router hint envelope", () => {
         );
 
         const derived = stepHint({
+          phases: {},
           fold: folded,
           current,
           action: "status show",
@@ -3038,7 +3133,7 @@ describe("stepHint state machine and router hint envelope", () => {
 
 describe("stepHint intake, approval, worktree and delivery rows", () => {
   const SCOPE_ROUND =
-    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
+    'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
 
   const confirm = rec(
     1,
@@ -3080,6 +3175,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     value: unknown = {}
   ) =>
     stepHint({
+      phases: {},
       fold,
       current,
       action: "ledger append",
@@ -3167,6 +3263,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
 
   const createHint = (value: unknown, session?: string) =>
     stepHint({
+      phases: {},
       fold: afterCreate,
       current: baseHashes,
       action: "worktree create",
@@ -3244,6 +3341,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
     assert.equal(createHint({ launch: 1 }), undefined);
     assert.equal(
       stepHint({
+        phases: {},
         fold: makeFold(
           confirm,
           planBind,
@@ -3261,6 +3359,7 @@ describe("stepHint intake, approval, worktree and delivery rows", () => {
 
   const deliverHint = (value: unknown) =>
     stepHint({
+      phases: {},
       fold: afterCreate,
       current: baseHashes,
       action: "worktree deliver",
@@ -3285,7 +3384,7 @@ describe("sessionInitHint", () => {
   test("a new session hints at grounding and a reused one at resume", () => {
     assert.equal(
       sessionInitHint(false),
-      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>'
+      'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>'
     );
     assert.equal(
       sessionInitHint(true),

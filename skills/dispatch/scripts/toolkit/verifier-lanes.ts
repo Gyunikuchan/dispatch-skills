@@ -15,8 +15,24 @@ export const cycleRel = (cycle: number | string) =>
 export const laneRel = (cycleDir: string, number: number) =>
   `${cycleDir}/lane-${number}`;
 
-/** The verifier notes file of a cycle or lane directory, `<dir>/report.txt`. */
-export const reportRel = (dir: string) => `${dir}/report.txt`;
+/** The claims file of a continuation run in a cycle or lane directory, `claims-<k>.json` with `k` from 2. */
+const CLAIMS_RUN = /^claims-(?<run>[2-9]|[1-9]\d+)\.json$/u;
+
+/** The claims file of run `run` in a cycle or lane directory. */
+export const claimsName = (run: number) =>
+  run === 1 ? "claims.json" : `claims-${run}.json`;
+
+/** The verifier notes file of run `run` in a cycle or lane directory. */
+export const reportName = (run: number) =>
+  run === 1 ? "report.txt" : `report-${run}.txt`;
+
+/** The notes file that sits beside a claims file: `claims-<k>.json` gives `report-<k>.txt`, any other name gives `report.txt`. */
+export const reportRel = (claimsPath: string) => {
+  const slash = claimsPath.lastIndexOf("/");
+  const run = CLAIMS_RUN.exec(claimsPath.slice(slash + 1))?.groups?.["run"];
+
+  return `${claimsPath.slice(0, slash + 1)}${reportName(run === undefined ? 1 : Number(run))}`;
+};
 
 /** The session-relative assignment file of a cycle directory. */
 export const assignmentRel = (cycleDir: string) =>

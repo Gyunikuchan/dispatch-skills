@@ -159,7 +159,8 @@ const task = (ctx: HandlerContext) => {
 const checkGate = (ctx: HandlerContext, fold: Fold) => {
   const checked = gate(
     fold,
-    currentHashes(ctx.manifest.repositoryRoot, latest(fold, "bind"))
+    currentHashes(ctx.manifest.repositoryRoot, latest(fold, "bind")),
+    ctx.phases["plan-review"]
   );
 
   if (!checked.allowed) {
@@ -332,7 +333,7 @@ export const integrate = async (ctx: HandlerContext) => {
         key: `ack-stale:${hash}`,
         data: {
           subject: `stale-candidate ${id} ${hash}`,
-          ruling: "accept",
+          ruling: "accepted",
           rationale: ack,
         },
       });

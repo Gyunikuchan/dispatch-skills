@@ -335,7 +335,7 @@ test("blocked slots, blockers and pending keep their notice", async () => {
               claude: { targets: [{ low: { model: "fake" } }] },
               codex: {
                 nativeSubagentsOnly: true,
-                targets: [{ low: { model: "native" } }],
+                targets: [{ low: { model: "native", effort: "high" } }],
               },
             },
           });
@@ -1482,7 +1482,7 @@ test("a pending MUST rejection keeps its prompt ID across a native retry on a mo
         reasoning: {
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native" } }],
+            targets: [{ low: { model: "native", effort: "high" } }],
           },
         },
         phases: { "code-review": { targets: { low: 1 }, rounds: { low: 1 } } },

@@ -27,9 +27,9 @@ Text summary: The caller reaches the component through its owned boundary.
 
 ## Approach
 
-_Strategy: REQ → component/increment mapping; cite REQ IDs, do not restate them._
+_Strategy: REQ → increment mapping; cite REQ IDs, do not restate them. Bullets name their increments (`I01–I04` for a range); an increment no bullet names needs a REQ in its `Scope`._
 
-- REQ-<n> → <component or increment>
+- REQ-<n> → <strategy> in `I<nn>`
 
 ## Architecture & Boundaries
 
@@ -45,9 +45,9 @@ _Failure modes, security, observability, migration, rollout, rollback._
 
 ## Increment Dependency Graph
 
-| ID  | Priority | Summary   | Prerequisites | Paths               |
-| --- | -------: | --------- | ------------- | ------------------- |
-| I01 |        1 | <summary> | none          | <module/area paths> |
+| ID  | Summary   | Prerequisites | Paths               |
+| --- | --------- | ------------- | ------------------- |
+| I01 | <summary> | none          | <module/area paths> |
 
 ## Increment Details
 
@@ -64,7 +64,7 @@ _Failure modes, security, observability, migration, rollout, rollback._
 - Validation: <completion proof>
 - Rollback boundary: <what reverting restores>
 - Parallel safety: <safe or unsafe beside which increments, and why>
-- Grounding leads: <unverified leads or questions to verify during increment grounding; omit when none>
+- Grounding leads: <leads or questions for increment grounding; omit when none>
 
 </details>
 
@@ -85,10 +85,10 @@ _No reviews conducted yet._
 
 - Risks and rollback: when material, explain reversibility, affected consumers and effects that persist after rollback.
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
-- Increment Dependency Graph: write `Paths` as concise module or area prefixes (`skills/dispatch/references/`), not file lists.
+- Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`skills/dispatch/references/`), not file lists.
 - Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets that contain only a file count or placeholder. Keep the required contract fields in the `Increment contract` block.
 - Grounding leads are optional. Record user preferences in the spec as a REQ, DEC or Constraint and architectural choices as AD entries. Phrase tentative hints for future increments as questions or leads. Omit unverified `path:line` citations.
 - Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md); excluded from governed content.
 
-- Judge design quality against the selected shared and design criteria in the [quality bar](quality-bar.md#design). Keep the template section order: At a Glance, Approach, Architecture & Boundaries, Alternatives & Decisions, Risks, Security & Operations, then increment detail. A present section out of order is a `section-order` defect. Group each component under a meaningful heading in Architecture & Boundaries, with its outcome, interface and ownership detail beneath it. Place section visuals here; state shared constraints once and keep exceptions beside affected contracts.
-- Retain required sections and increment fields; omit optional empty subsections. Use no fixed word limit or second manually maintained summary.
+- Judge design quality against the shared and design criteria in the [quality bar](quality-bar.md#design). Keep the template section order: At a Glance, Approach, Architecture & Boundaries, Alternatives & Decisions, Risks, Security & Operations, then increment detail. A present section out of order is a `section-order` defect. Group each component under a meaningful heading in Architecture & Boundaries, with its outcome, interface and ownership detail beneath it. Place section visuals here; state shared constraints once and keep exceptions beside affected contracts.
+- Retain required sections and increment fields; omit optional empty subsections.

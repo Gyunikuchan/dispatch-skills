@@ -16,7 +16,7 @@ Rate each finding on `impact` and `trigger`; the toolkit derives severity, so ne
 | `degrades` | `SHOULD` | `CONSIDER` |
 | `minor` | `CONSIDER` | `CONSIDER` |
 
-Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
+Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`, except a `standards` or `maintainability` one: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
 
 ## grounding
 

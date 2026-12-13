@@ -525,7 +525,7 @@ test("doctor reports the session host and keeps it inside the capped summary", a
       source: "declared",
     });
     assert.ok(Buffer.byteLength(JSON.stringify(declared.value)) > 1024);
-    assert.ok(Buffer.byteLength(declared.out.summary) <= 1024);
+    assert.ok(Buffer.byteLength(declared.out.summary) <= 2048);
     assert.ok(
       declared.out.summary.includes(
         '"host":{"platform":"copilot","source":"declared"}'
@@ -1140,6 +1140,42 @@ test("doctor run on a declared host reports a bad diagnostics value as config-in
 
     assert.equal(invalid.ok, false);
     assert.equal(invalid.reason, "config-invalid");
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("doctor run keeps exit 0 and reports config-invalid when the gates would refuse the same config", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = doctorSkill(f.root, "skill-gates", { diagnostics: "yes" });
+
+    f.deps.configRoot = skill;
+
+    assert.equal(
+      await main(["doctor", "run", "--session", f.session, "--host", "codex"], {
+        ...f.deps,
+        skillRoot: skill,
+      }),
+      0
+    );
+
+    const invalid = readDoctorOutput(f.output().path);
+
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.reason, "config-invalid");
+
+    // The same config refuses every other action.
+    f.lines.length = 0;
+    assert.equal(
+      await main(["status", "show", "--session", f.session], {
+        ...f.deps,
+        skillRoot: skill,
+      }),
+      2
+    );
+    assert.equal(f.output().reason, "config-invalid");
   } finally {
     f.cleanup();
   }

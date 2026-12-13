@@ -134,6 +134,7 @@ _Include inspected callers or consumers the plan leaves unchanged when they matt
 ### Automated Tests
 
 - `<one executable command>`
+- Covered by criteria
 - None: <reason>
 
 </details>
@@ -167,7 +168,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Omit optional empty prose sections. Retain required machine sections and conditional fields when applicable.
 
-- Task Map titles must match the task headings. Put task-specific Constraints and Overlap in the matching task's `Worker spec & file changes` block. Put mandatory file constraints and exceptions under Invariants:; these labels and their continuation bullets enter owned writer briefs. Other notes remain in full-plan context.
+- Task Map titles should match the task headings; drift is a `task-map-title` warning that `lint run --fix` syncs. Put task-specific Constraints and Overlap in the matching task's `Worker spec & file changes` block. A [writer brief](writer-brief.md) embeds the task's `### T<n>` section and its criterion blocks verbatim, so every note under the task reaches the writer: `Constraints:`, `Overlap:`, `Invariants:`, `Changes:`, `Purpose:` and `Reuse:`. Put a mandatory file constraint or exception under `Invariants:`. Notes outside the slice remain in full-plan context.
 
 - Shared range: At a Glance, Background, Task Map and optional Key Interfaces & Data precede Proposed Changes, while Constraints follows Success Criteria. A [writer brief](writer-brief.md) embeds a slice: `## At a Glance`, `## Key Interfaces & Data` and `## Constraints` verbatim, then the Task Map header and the rows of the task, its direct prerequisites and its direct dependents, with the task's Task scope, Criteria and Contract commands. Background, Key Decisions & Assumptions and Out of Scope stay out, so put a decision that binds writers in `Constraints` or the task's `Invariants:`. Writers read the whole plan only when `Constraints:`, `Overlap:` or `Invariants:` references another task or a shared producer/consumer interface outside the slice. Put context that all tasks need in the shared range and task-specific detail under the task. For document-writing tasks, name actionable authoring-reference paths in shared context or the assigned task, relative to the repository/worktree or explicitly to the governing plan; check each path before launch.
 
@@ -179,7 +180,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Technical-Design Traceability: increment plans only.
 
-- Task Map: author one table with columns ID, Title, Outcome, Prerequisites, Criteria. Use `none` when a task has no prerequisites. Separate multiple task or criterion IDs with commas. Escape literal pipes as `\|`, including inside inline code. Rows join task sections by ID, not position. `Outcome` is the one-line deliverable; the task's visible behaviour bullets say how behaviour changes. Keep Paths in task details and shared Constraints in the shared section. Toolkit lint and brief tools read the table as authored and never rewrite it. Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
+- Task Map: author one table with columns ID, Title, Outcome, Prerequisites, Criteria. Use `none` when a task has no prerequisites. Separate multiple task or criterion IDs with commas. Escape literal pipes as `\|`, including inside inline code. Rows join task sections by ID, not position. `Outcome` is the one-line deliverable; the task's visible behaviour bullets say how behaviour changes. Keep Paths in task details and shared Constraints in the shared section. Toolkit lint and brief tools read the table as authored; only `lint run --fix` rewrites it, to sync titles. Map edits change the governed plan hash; only Review Findings & Resolutions are excluded.
 
 - Review Findings & Resolutions: generated under [review rules](../review-rules.md); do not edit manually.
 
@@ -187,7 +188,7 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - Tasks: every H4 belongs to one task. Under `## Proposed Changes`, use H3 only for `### T<n> — <title>` task headings; the parser reads every H3 there as a task. Author to the [plan standard](quality-bar.md#plan): it judges outcomes, task boundaries, which decisions the plan binds and shared-resource prerequisites.
 
-- Evidence class: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling; `review` only for human judgement, which the user records with `manual-complete`.
+- Evidence class: `check` when a command proves the outcome; `inspect` when the orchestrator proves it by reading named artifacts and appends an `inspection:SC<n>` ruling; `review` only for human judgement, which the user records with `manual-complete`. A `review` or `inspect` criterion needs no Check, with or without `Integration:`.
 
 - Triggers: a cost, size or scope trigger names an orchestrator ruling and its report; write a user stop only for a [user-gate class](../decision-frame.md#user-gate-boundaries).
   - Example: if a diff passes 400 lines, the orchestrator rules keep or split and reports the ruling.
@@ -196,11 +197,11 @@ Notes that explain a lint code live in [plan field notes](plan-field-notes.md); 
 
 - `[DELETE]`: may group comma-separated paths under one heading with one shared reason (`#### [DELETE] a.ts, b.ts`); `[NEW]`, `[MODIFY]` and `[GENERATED]` use one heading per path.
 
-- Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module, or type, apply the [quality bar's](quality-bar.md#shared) reuse order. Record the names searched and why none was reused, or write `none found`. Writer briefs omit `Reuse:`; put a reuse decision that binds the writer in `Changes:` or `Purpose:`.
+- Reuse: on `[NEW]` entries and on `[MODIFY]` entries that add an exported or shared symbol, helper, module, or type, apply the [quality bar's](quality-bar.md#shared) reuse order. Record the names searched and why none was reused, or write `none found`. Writer briefs embed `Reuse:` with the task section, so keep it to the names searched and put a reuse decision that binds the writer in `Changes:` or `Purpose:`.
 
 - Affected checks: criterion Check selectors give fast feedback; list other fast affected-file checks under Automated Tests (lint rejects an exact repeat). Writers run affected checks per the [writer brief](writer-brief.md).
 
-- Automated Tests: list fast commands. Each one that no criterion lists is a contract command: writers run it before they submit, and `check run` records it against the integrated tree.
+- Automated Tests: list fast commands. Each one that no criterion lists is a contract command: writers run it before they submit, and `check run` records it against the integrated tree. When criterion Checks already are the automated tests, write `- Covered by criteria`; it adds no contract command and needs at least one criterion Check.
 
 - `[GENERATED]`: name the Command and Inputs needed to reproduce the output; a task producing an Input must be a (transitive) prerequisite. Run the generator before verification. Own each pinned output per the [quality bar](quality-bar.md#plan) `Pins:` bullet.
 

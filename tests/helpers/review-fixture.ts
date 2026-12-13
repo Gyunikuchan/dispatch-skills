@@ -196,9 +196,9 @@ export const designSource = (body = "Single writer.", title = "Gate design") =>
     "- Risks.",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
-    "| I01 | 1 | Step | none | `src/work.ts` |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
+    "| I01 | Step | none | `src/work.ts` |",
     "",
     "## Increment Details",
     "### I01",
@@ -376,6 +376,7 @@ export const fixture = async (bound = true, confirmed = true) => {
     path.join(skill, "references/spec-stage.md")
   );
   f.deps.skillRoot = skill;
+  f.deps.configRoot = skill;
 
   const config = (native = false) => {
     fs.writeFileSync(
@@ -385,7 +386,7 @@ export const fixture = async (bound = true, confirmed = true) => {
           ? {
               codex: {
                 nativeSubagentsOnly: true,
-                targets: [{ low: { model: "native" } }],
+                targets: [{ low: { model: "native", effort: "high" } }],
               },
             }
           : {

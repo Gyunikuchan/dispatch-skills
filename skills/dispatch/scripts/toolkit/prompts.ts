@@ -188,11 +188,13 @@ export const reviewPrompt = (
     new Set(context.interRound?.accepted.map((entry) => entry.id))
   );
 
-  const isRereview = context.round > 1 || settled.length > 0;
+  const isRereview = context.round > 1;
 
-  const rereviewBody = isRereview
-    ? extractTemplate(frameMarkdown, "Re-review template").template
-    : "";
+  // NOTE: settled user decisions in round 1 still need the block's rule that closes them; only the pre-registration follows `isRereview`.
+  const rereviewBody =
+    isRereview || settled.length > 0
+      ? extractTemplate(frameMarkdown, "Re-review template").template
+      : "";
 
   const preregisterBody =
     kind !== "code" && !isRereview

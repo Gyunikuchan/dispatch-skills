@@ -16,6 +16,7 @@ import type { ConfirmationRound } from "./confirmations.ts";
 import { repositoryReader } from "./contained-path.ts";
 import { appendAttempt, coverageState, liveCoverageSlots } from "./coverage.ts";
 import { failureReasonEvidence } from "./domain/blocker.ts";
+import { enclosingSymbol } from "./domain/code-symbol.ts";
 import { parseIncrementGraph } from "./domain/design.ts";
 import {
   ceilingId,
@@ -59,7 +60,7 @@ import {
   stepBackMark,
 } from "./findings.ts";
 import type { Finalized, ReviewBudget, RoundCauseScope } from "./findings.ts";
-import { gitPaths } from "./git.ts";
+import { git, gitPaths, readOnlyEnv } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import {
   currentRuntimeVerification,
@@ -133,6 +134,7 @@ import type {
   RejectionRequest,
   ReviewTarget,
   Round,
+  RoundFinding,
 } from "./review-state.ts";
 
 interface Replacement {
@@ -1202,6 +1204,60 @@ const reviewerArtifactFor = (
   return inputPath;
 };
 
+// SECTION: Enclosing symbols
+
+/** Marks each code finding with its enclosing declaration, read from the round head the reviewers saw; a finding keeps no symbol when its file is missing there, unreadable or without a listed declaration. */
+const captureSymbols = async (
+  deps: CliDeps,
+  cwd: string,
+  target: ReviewTarget,
+  findings: readonly RoundFinding[]
+) => {
+  const head = headOf(target);
+  const sources = new Map<string, string | undefined>();
+
+  if (head === undefined) {
+    return;
+  }
+
+  for (const finding of findings) {
+    const [, file, line] =
+      /^(?<cap1>.+):L(?<cap2>\d+)$/u.exec(finding.locus) ?? [];
+
+    if (file === undefined || line === undefined) {
+      continue;
+    }
+
+    if (!sources.has(file)) {
+      try {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each path reads once, in finding order.
+        const shown = await git(
+          deps,
+          cwd,
+          ["show", `${head}:${file}`],
+          readOnlyEnv()
+        );
+
+        sources.set(file, shown.exit === 0 ? shown.stdout : undefined);
+      } catch {
+        // NOTE: a failed read only costs the symbol; the whole-file key still groups the finding.
+        sources.set(file, undefined);
+      }
+    }
+
+    const source = sources.get(file);
+
+    const symbol =
+      source === undefined
+        ? undefined
+        : enclosingSymbol(file, source, Number(line));
+
+    if (symbol !== undefined) {
+      finding.symbol = symbol;
+    }
+  }
+};
+
 // SECTION: Finding units
 
 const computeUnits = (view: RoundView, round: Round, value: Finalized) => {
@@ -1748,6 +1804,10 @@ const settleRound = async (
     });
   }
 
+  if (kind === "code") {
+    await captureSymbols(deps, captured.cwd, round.target, pending.findings);
+  }
+
   // The finalized findings copy carries the same durable report identity as
   // the per-generation checkout report, so one per-report decision closes
   // both copies.
@@ -1784,13 +1844,6 @@ const publishRound = async (
     );
   }
 
-  await withLedger(session, deps, async (tx) => {
-    for (const escalation of pending.escalations) {
-      // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
-      await tx.append(escalation);
-    }
-  });
-  await deps.hook?.("review:after-append");
   const finalCapture = await captureTarget(view.env);
 
   if (roundMoved(round, finalCapture, rulingSnapshot(view))) {
@@ -1801,6 +1854,14 @@ const publishRound = async (
       "Review target or ruling moved during finalization"
     );
   }
+
+  await withLedger(session, deps, async (tx) => {
+    for (const escalation of pending.escalations) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- iterations share mutable orchestration state and control flow; sequential execution is by design.
+      await tx.append(escalation);
+    }
+  });
+  await deps.hook?.("review:after-append");
 
   const relativeDir = path.relative(session, dir).split(path.sep).join("/");
 
@@ -2035,6 +2096,11 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
       : undefined;
 
   if (!pending) {
+    if (target === "integration") {
+      // The plan failing to load after fan-out would throw away every reply, so it refuses first.
+      loadPlan(foldLedger(env.session), env.manifest);
+    }
+
     const fanned = await fanOutRound(view, roundState, launch, observeRecovery);
 
     if ("nativePending" in fanned) {

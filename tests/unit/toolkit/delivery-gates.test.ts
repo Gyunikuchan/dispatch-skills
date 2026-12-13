@@ -5,12 +5,14 @@ import { test } from "node:test";
 
 import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import type { LevelMap } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import { rejectionRequest } from "../../../skills/dispatch/scripts/toolkit/confirmations.ts";
 import {
   deliveryGates,
   deliveryReadiness,
 } from "../../../skills/dispatch/scripts/toolkit/delivery-gates.ts";
 import type { Finding } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
+import type { Phases } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
 import {
   appendRecords,
   currentHashes,
@@ -459,7 +461,7 @@ const build = async (plan = PLAN) => {
 
     for (const check of rows) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
-      await append("evidence", unique(`ev-${check.criterion}`), {
+      await append("evidence", `ev-${check.criterion}-${tree}`, {
         criterion: check.criterion,
         commandDigest: check.commandDigest,
         tree,
@@ -472,18 +474,24 @@ const build = async (plan = PLAN) => {
     }
   };
 
-  const readiness = async (caller: "deliver" | "status" = "deliver") =>
-    await deliveryReadiness(
+  // The predicate reads the criteria rows, so a session has current evidence unless the case withholds it.
+  const readiness = async (phases: Phases = {}, withEvidence = true) => {
+    if (withEvidence) {
+      await evidence();
+    }
+
+    return await deliveryReadiness(
       {
         session: f.session,
         manifest: readManifest(f.session),
         deps: f.deps,
+        phases,
       },
       foldLedger(f.session),
       path.join(f.session, ".state/worktrees/integration"),
-      opened.seq,
-      { caller }
+      opened.seq
     );
+  };
 
   return {
     f,
@@ -521,6 +529,7 @@ const withGates = async (body: (s: Gates) => Promise<void>, plan = PLAN) => {
 const reviewedAndProved = async (s: Gates) => {
   s.round({ n: 1, head: REVIEWED });
   await s.verify();
+  await s.evidence();
 };
 
 const REVIEW_BLOCK = { reason: "review-required", route: "review" };
@@ -532,11 +541,11 @@ const asBlock = (block: Awaited<ReturnType<Gates["readiness"]>>) => ({
 
 // SECTION: gate order and outcomes
 
-test("a reviewed, proved and verified session passes every gate for both callers", async () => {
+test("a reviewed, proved and verified session passes every gate", async () => {
   await withGates(async (s) => {
     await reviewedAndProved(s);
 
-    assert.equal(await s.readiness("deliver"), null);
+    assert.equal(await s.readiness(), null);
     // HEAD at the reviewed head is its own ancestor, so the gate asks Git nothing about ancestry.
     assert.ok(!s.script.calls.some(({ argv }) => argv[1] === "merge-base"));
 
@@ -544,8 +553,7 @@ test("a reviewed, proved and verified session passes every gate for both callers
 
     const before = s.fold().lastSeq;
 
-    assert.equal(await s.readiness("status"), null);
-    assert.equal(await s.readiness("deliver"), null);
+    assert.equal(await s.readiness(), null);
     assert.equal(s.fold().lastSeq, before, "the predicate appends nothing");
   });
 });
@@ -569,8 +577,9 @@ test("the predicate reads Git only through read-only commands", async () => {
       assert.ok(
         tempIndex
           ? ["read-tree", "add", "write-tree"].includes(argv[1] ?? "")
-          : ["rev-parse", "merge-base", "rev-list"].includes(argv[1] ?? "") &&
-              env?.["GIT_OPTIONAL_LOCKS"] === "0",
+          : (["rev-parse", "merge-base", "rev-list"].includes(argv[1] ?? "") &&
+              env?.["GIT_OPTIONAL_LOCKS"] === "0") ||
+              argv.join(" ").endsWith("rev-parse HEAD^{tree}"),
         argv.join(" ")
       );
     }
@@ -639,6 +648,41 @@ test("a session with no completed round blocks review-required", async () => {
     assert.deepEqual(asBlock(block), REVIEW_BLOCK);
     assert.match(block?.message ?? "", /no review round/u);
   });
+});
+
+const zeroReview = (
+  targets: LevelMap<number | "all">,
+  rounds: LevelMap<number>
+): Phases => ({
+  "code-review": { targets, rounds },
+});
+
+test("code review is satisfied without a round only when the selected level's code-review config is zero", async () => {
+  for (const [level, phases, satisfied] of [
+    ["low", zeroReview({ low: 0 }, { low: 1 }), true],
+    ["low", zeroReview({ low: 1 }, { low: 0 }), true],
+    ["medium", zeroReview({ low: 0 }, { low: 1 }), false],
+    ["low", zeroReview({ low: 1 }, { low: 1 }), false],
+    ["low", { "code-review": { targets: { low: 1 } } }, false],
+    ["low", { "code-review": { rounds: { low: 1 } } }, false],
+    ["low", {}, false],
+  ] as const) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- one session per config
+    await withGates(async (s) => {
+      // The fixture session starts at low; a later level record replaces it.
+      await s.append("level", `level-${level}`, { level }, "orchestrator");
+      await s.verify();
+      await s.evidence();
+
+      const block = await s.readiness(phases);
+
+      assert.deepEqual(
+        asBlock(block),
+        satisfied ? { reason: undefined, route: undefined } : REVIEW_BLOCK,
+        `${level} ${JSON.stringify(phases)}`
+      );
+    });
+  }
 });
 
 test("a round in which every slot failed neither satisfies nor moves the reviewed head", async () => {
@@ -1283,7 +1327,7 @@ test("a synced opening without evidence blocks checks-required, then an owed rev
     await reviewedAndProved(s);
     await s.sync(["src/file.ts"]);
 
-    const missing = await s.readiness();
+    const missing = await s.readiness({}, false);
 
     assert.deepEqual(asBlock(missing), {
       reason: "checks-required",
@@ -1408,7 +1452,7 @@ test("a synced opening splits missing inspections from missing checks", async ()
     await reviewedAndProved(s);
     await s.sync();
 
-    const unsynced = await s.readiness();
+    const unsynced = await s.readiness({}, false);
 
     assert.equal(unsynced?.route, "checks-pending");
 
@@ -1432,6 +1476,8 @@ const INSPECTION_BLOCK = {
 };
 
 // Rules the inspect criterion on the reviewed head, runs `steps`, then proves the head with current evidence.
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
 const afterInspection = async (
   steps: (s: Gates) => Promise<void>,
   plan = INSPECT_PLAN
@@ -1442,8 +1488,38 @@ const afterInspection = async (
     await reviewedAndProved(s);
     await s.inspected();
     await steps(s);
+
+    // Verification and sync review precede the inspection rows, so the case settles both to reach them.
+    for (const row of s.fold().records) {
+      if (row.kind === "integrate" && row.data.phase === "fix") {
+        const commit = text(row.data["commit"]);
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+        await s.append(
+          "ruling",
+          `late-fix-ruling-${commit}`,
+          {
+            subject: `late-fix:${commit}`,
+            ruling: "unaffected",
+            rationale: "The repair touches no proven behaviour",
+          },
+          "orchestrator"
+        );
+      }
+    }
+
     await s.evidence();
     block = await s.readiness();
+
+    if (block?.reason === "sync-review-required") {
+      await s.append(
+        "note",
+        text(block.skeleton?.["key"]),
+        { text: "raised 0; confirmed 0; rejected none; mode inline" },
+        "orchestrator"
+      );
+      block = await s.readiness();
+    }
   }, plan);
 
   return block;
@@ -1485,7 +1561,7 @@ test("a ruling survives clean syncs that leave every inspected path byte-identic
     await s.sync();
     await s.evidence();
 
-    assert.equal(await s.readiness("status"), null);
+    assert.equal(await s.readiness(), null);
   }, INSPECT_PLAN);
 });
 
@@ -1572,31 +1648,101 @@ test("a ruling needs a new inspection when anything beyond a clean sync may have
   }
 });
 
-test("status alone routes an unsynced opening with missing criterion evidence to its pending step while deliver passes", async () => {
+// A review fix of the reviewed round with no later round and no lite note: the lite review is owed.
+const withOwedCodeRound = async (s: Gates) => {
+  s.round({ n: 1, head: REVIEWED, findings: [should("R1-F001")] });
+  await s.ruling("R1-F001", "accepted");
+  await s.fix(FIX, ["R1-F001"]);
+  s.script.head = FIX;
+  s.script.chain = [FIX];
+};
+
+const liteNote = async (s: Gates) =>
+  await s.append(
+    "note",
+    "fix-review-lite:code-integration:1:1",
+    { text: "checked" },
+    "orchestrator"
+  );
+
+const OWED_CODE_BLOCK = {
+  reason: "fix-review-lite-required",
+  route: "fix-review-lite-pending",
+};
+
+test("an unsynced opening refuses missing criterion evidence", async () => {
   await withGates(async (s) => {
     await reviewedAndProved(s);
+    s.script.head = FIX;
+    s.script.chain = [FIX];
+    await s.fix(FIX);
+    await s.append(
+      "ruling",
+      "late-fix-ruling",
+      {
+        subject: `late-fix:${FIX}`,
+        ruling: "unaffected",
+        rationale: "The repair touches no proven behaviour",
+      },
+      "orchestrator"
+    );
 
-    assert.equal(await s.readiness("deliver"), null);
-    assert.deepEqual(asBlock(await s.readiness("status")), {
+    assert.deepEqual(asBlock(await s.readiness({}, false)), {
       reason: "checks-required",
       route: "checks-pending",
     });
 
     await s.evidence();
-
-    assert.equal(await s.readiness("status"), null);
+    assert.equal(await s.readiness(), null);
   });
+});
 
+test("gates refuse in one order: missing check, verification, owed code round, then inspection rows", async () => {
   await withGates(async (s) => {
-    await reviewedAndProved(s);
-    await s.evidence();
+    await withOwedCodeRound(s);
 
-    assert.equal(await s.readiness("deliver"), null);
-    assert.deepEqual(asBlock(await s.readiness("status")), INSPECTION_BLOCK);
+    // Nothing is proved yet: the missing automated row outranks the missing verification.
+    assert.deepEqual(asBlock(await s.readiness({}, false)), {
+      reason: "checks-required",
+      route: "checks-pending",
+    });
+
+    await s.evidence();
+    assert.deepEqual(asBlock(await s.readiness()), VERIFICATION_BLOCK);
+
+    await s.verify();
+
+    const owed = await s.readiness();
+
+    assert.deepEqual(asBlock(owed), OWED_CODE_BLOCK);
+    assert.deepEqual(owed?.owedLite, {
+      kind: "code",
+      review: "code-integration",
+      round: 1,
+      generation: 1,
+    });
+    assert.match(owed?.message ?? "", /brief fix-review-lite/u);
+
+    await liteNote(s);
+
+    // The owed round is settled; the waiting inspection rows come last.
+    assert.deepEqual(asBlock(await s.readiness()), INSPECTION_BLOCK);
 
     await s.inspected();
+    assert.equal(await s.readiness(), null);
+  }, INSPECT_PLAN);
+});
 
-    assert.equal(await s.readiness("status"), null);
+test("an owed code round refuses an unsynced delivery before its inspection rows", async () => {
+  await withGates(async (s) => {
+    await withOwedCodeRound(s);
+    await s.verify();
+    await s.evidence();
+
+    await assert.rejects(gates(s), { reason: "fix-review-lite-required" });
+
+    await liteNote(s);
+    await assert.rejects(gates(s), { reason: "checks-required" });
   }, INSPECT_PLAN);
 });
 
@@ -1858,6 +2004,12 @@ test("a late fix that changes only a declared doc passes, while an undeclared do
   await withGates(async (s) => {
     s.round({ n: 1, head: REVIEWED });
     await proof(s, 1, "proved");
+    await s.append(
+      "manual-complete",
+      "manual-SC3",
+      { criterion: "SC3", evidence: "read docs/guide.md" },
+      "user"
+    );
     s.script.changed[FIX] = ["docs/guide.md"];
     s.script.changed[LATER_FIX] = ["docs/stray.md"];
     await s.fix(FIX);
@@ -1914,6 +2066,7 @@ const gates = async (s: Gates) => {
       deps: s.f.deps,
       args: [],
       values: {},
+      phases: {},
     },
     {
       fold: s.fold(),
@@ -1956,4 +2109,25 @@ test("delivery gates refuse focus-required for a med-risk plan until three focus
     await reviewedAndProved(s);
     await gates(s);
   }, riskPlan("low"));
+});
+
+test("missing inspection rows refuse checks-required before a missing focus is reached", async () => {
+  await withGates(
+    async (s) => {
+      await reviewedAndProved(s);
+
+      await assert.rejects(gates(s), { reason: "checks-required" });
+
+      await s.inspected();
+
+      await assert.rejects(gates(s), { reason: "focus-required" });
+    },
+    riskPlan("med").replace(
+      "  - Evidence: check",
+      [
+        "  - Evidence: inspect",
+        "  - Review: artifact: src/file.ts; scenario: read the source; pass: it matches the outcome",
+      ].join("\n")
+    )
+  );
 });

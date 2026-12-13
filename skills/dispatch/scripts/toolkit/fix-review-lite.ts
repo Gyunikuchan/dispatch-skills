@@ -259,7 +259,7 @@ const hasLaterFullRound = (reviewDir: string, round: number) =>
   });
 
 /** The integration review's reviewed round, when the open integration holds a review fix of it that no later round reviews and no lite note covers. A round file that cannot be read owes nothing and comes back as a warning, so status keeps reporting. */
-const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
+export const owedCodeRound = (session: string, fold: Fold): OwedLiteResult => {
   if (integrationRecord(fold) === undefined || integrationClosed(fold)) {
     return {};
   }

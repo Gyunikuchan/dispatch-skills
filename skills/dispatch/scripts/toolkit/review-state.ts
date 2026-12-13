@@ -13,6 +13,7 @@ import {
   INTEGRATION_REVIEW,
   isGitObjectId,
   isSlotLabel,
+  reviewId,
 } from "./domain/ids.ts";
 import type { InterRound } from "./domain/prompt.ts";
 import type { ConfirmationDecision } from "./domain/report.ts";
@@ -175,6 +176,8 @@ export type RejectionReply = RejectionRequest & {
 export type RoundFinding = Finding & {
   recurrence?: { of: string };
   unresolved?: { of: string };
+  // The qualified declaration around a code finding, read from the round head.
+  symbol?: string;
 };
 
 export interface RepositoryChange {
@@ -857,4 +860,35 @@ export const latestArtifactRound = (reviewDir: string, artifact: string) => {
       return [{ number, dir, metadata, findings: findings.filter(isRecord) }];
     })
     .at(-1);
+};
+
+/** The last finished round of a plan's review whose reviewed hash `covers` accepts, with its findings; undefined when none. A round counts once it records the plan path, kept findings and has a finished slot of its generation; a confirmation-only round never counts. A malformed file refuses as `review-corrupt`. */
+export const finishedPlanRound = (
+  session: string,
+  plan: string,
+  covers: (reviewedHash: string) => boolean
+) => {
+  const reviewDir = reviewDirectory(session, reviewId("plan", plan));
+  const real = canonical(plan);
+
+  for (const { name, number } of listRounds(reviewDir).toReversed()) {
+    const dir = path.join(reviewDir, name);
+    const round = readRound(dir);
+    const findings = readStored(reviewFindingsFile(dir));
+
+    if (
+      round !== null &&
+      findings.state !== "missing" &&
+      round.confirmationOnly !== true &&
+      typeof round.target === "string" &&
+      recordsArtifact(round, real) &&
+      covers(round.target) &&
+      hasDoneSlot(dir, round.generation, true)
+    ) {
+      return { number, findings: roundedFindings(findings, true) };
+    }
+  }
+
+  // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the found and absent branches.
+  return undefined;
 };

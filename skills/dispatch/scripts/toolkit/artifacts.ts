@@ -33,10 +33,21 @@ export const defaultReviewKind = (target: string) => {
   return isArtifactReviewKind(kind) ? kind : "code";
 };
 
+const STATUS_LINE = /^> \*\*Status:\*\*.*(?:\r?\n|$)/mu;
+
+/** A spec without its `> **Status:**` line (header block before the first `##` heading), so the approval edit that follows a confirmation keeps the confirmed hash. */
+const specWithoutStatus = (source: string) => {
+  const [head = "", ...sections] = source.split(/^(?=## )/mu);
+
+  return head.replace(STATUS_LINE, "") + sections.join("");
+};
+
 export const artifactHash = (kind: DocumentKind, source: string) => {
-  // Only plans and designs carry review history; all text of a spec or a context map is governed.
+  // Only plans and designs carry review history; a context map is fully governed, and a spec is governed except its Status line.
+  const text = kind === "spec" ? specWithoutStatus(source) : source;
+
   const governed =
-    kind === "plan" || kind === "design" ? governedText(source) : source;
+    kind === "plan" || kind === "design" ? governedText(text) : text;
 
   return `sha256:${sha256(canonicalMarkdown(governed))}`;
 };

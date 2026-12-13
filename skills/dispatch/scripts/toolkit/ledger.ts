@@ -1,13 +1,19 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { isRecord, parseJson } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
-import { DEFAULT_LEVEL, isUserLevel } from "../lib/level.ts";
+import { DEFAULT_LEVEL, isLevel, isUserLevel } from "../lib/level.ts";
 import {
   insertLedgerRows,
   ledgerRecords,
   readDb,
+  SESSION_DB,
   writeDb,
 } from "../lib/session-db.ts";
 import { readManifest } from "../lib/session.ts";
+import { codeReviewRequired, planApprovalRequired } from "../policy/roster.ts";
+import type { PhasePolicy } from "../policy/roster.ts";
 import {
   artifactHash,
   artifactKind,
@@ -15,7 +21,7 @@ import {
   readSpec,
 } from "./artifacts.ts";
 import { normalizeBindPath } from "./bind-path.ts";
-import { pendingRejectionWarnings } from "./confirmations.ts";
+import { loadRejections, pendingRejectionWarnings } from "./confirmations.ts";
 import { readRepositoryFile, repositoryFile } from "./contained-path.ts";
 import {
   CLEANUP_KEY,
@@ -24,14 +30,23 @@ import {
   INSPECTION_SUBJECT,
   LATE_FIX_SUBJECT,
   parseReviewSubject,
+  reviewId,
   stepBackSubject,
 } from "./domain/ids.ts";
-import { currentRating, IMPACTS, TRIGGERS } from "./domain/severity.ts";
+import {
+  currentRating,
+  effectiveSeverity,
+  findingRulings,
+  gatingSeverity,
+  IMPACTS,
+  TRIGGERS,
+} from "./domain/severity.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import { STEP_BACK_OUTCOMES } from "./domain/types.ts";
 import { headTree } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { integrationCheckout, lateFixes } from "./integration-state.ts";
+import { lintArtifact } from "./lint.ts";
 import { LOCK_WAIT_MS, withLease } from "./lock.ts";
 import type { LockDeps } from "./lock.ts";
 import { present, textValue } from "./narrow.ts";
@@ -44,11 +59,13 @@ import {
   isPhase,
   KINDS,
   latest,
+  openEscalations,
   validateRecord,
   VERIFICATION_APPENDED,
 } from "./records.ts";
 import type { Fold, Hashes, LedgerRecord, RecordInput } from "./records.ts";
 import {
+  finishedPlanRound,
   readStored,
   reviewDirectory,
   reviewFindingsFile,
@@ -553,6 +570,140 @@ const normalizedBind = (
   ),
 });
 
+// SECTION: Delegated approval
+
+const delegationRefusal = (why: string) =>
+  new ToolError(1, "invalid-record", `delegated approval refused: ${why}`);
+
+/** The canonical real directory of the session at a repository-relative path; undefined without a session database file inside the repository. The native form fixes the letter case that Windows leaves free, so two paths to one directory compare equal. */
+const sessionAt = (root: string, relative: string) => {
+  const file = repositoryFile(root, `${relative}/${SESSION_DB}`);
+
+  return file === undefined
+    ? undefined
+    : fs.realpathSync.native(path.dirname(file));
+};
+
+/** Why no settled plan review covers the plan, or undefined when one does: the last finished round that reaches the plan hash through recorded non-intent edits leaves no MUST finding open, and only a rejection that the review confirmed settles a MUST. */
+const planReviewGap = (
+  session: string,
+  fold: Fold,
+  plan: string,
+  planHash: string | null | undefined
+) => {
+  const round = finishedPlanRound(
+    session,
+    plan,
+    (reviewed) => approvalChain(fold, "plan", reviewed, planHash).allowed
+  );
+
+  if (round === undefined) {
+    return "no finished plan review round covers the bound plan";
+  }
+
+  const review = reviewId("plan", plan);
+
+  const confirmed = new Set(
+    loadRejections(session, fold, [review])
+      .filter(({ state }) => state === "confirmed")
+      .map(({ request }) => request.finding)
+  );
+
+  const open = round.findings.find((finding) => {
+    const history = findingRulings(fold.records, review, finding.id);
+    const ruling = history.at(-1);
+
+    return (
+      gatingSeverity(finding, history) === "MUST" &&
+      !(
+        ruling?.data["ruling"] === "rejected" &&
+        textValue(ruling.data["rationale"] ?? "").trim() !== "" &&
+        (effectiveSeverity(finding, history) !== "MUST" ||
+          confirmed.has(finding.id))
+      )
+    );
+  });
+
+  return open === undefined
+    ? undefined
+    : `MUST finding ${open.id} of plan review round ${round.number} is not settled`;
+};
+
+/** Refuses a delegated child plan approval unless the seeding design session holds the user's `allIncrements` approval with the same quote, the bound plan lints clean, no escalation is open and a settled plan review covers the plan. */
+const checkDelegatedApproval = (
+  session: string,
+  root: string,
+  fold: Fold,
+  bind: LedgerRecord,
+  approval: RecordInput<"approval">,
+  hashes: Hashes
+) => {
+  const from = textValue(approval.data["delegatedFrom"]);
+  const parentSession = sessionAt(root, from);
+
+  if (parentSession === undefined) {
+    throw delegationRefusal(
+      `${from} holds no session database inside the repository`
+    );
+  }
+
+  const parent = foldLedger(parentSession);
+  const child = fs.realpathSync.native(session);
+
+  if (
+    !parent.records.some(
+      (row) =>
+        isPhase(row, "increment", "seeded") &&
+        sessionAt(root, textValue(row.data["sessionDir"])) === child
+    )
+  ) {
+    throw delegationRefusal(`${from} never seeded this session`);
+  }
+
+  const design = parent.records.findLast(
+    (row) => row.kind === "approval" && Object.hasOwn(row.data, "design")
+  );
+
+  if (
+    design?.by !== "user" ||
+    design.data["allIncrements"] !== true ||
+    design.quote !== approval.quote ||
+    !designApprovalCurrent(parent, hashes.spec, hashes.design, undefined)
+  ) {
+    throw delegationRefusal(
+      `${from} holds no current user design approval with allIncrements and this quote`
+    );
+  }
+
+  const plan = repositoryFile(root, textValue(bind.data["plan"]));
+
+  if (plan === undefined) {
+    throw delegationRefusal("the bound plan is not a repository file");
+  }
+
+  const lint = lintArtifact(plan, { repositoryRoot: root, fold, bind });
+
+  if (lint.errors.length > 0 || lint.warnings.length > 0) {
+    throw delegationRefusal(
+      `the bound plan lints with ${lint.errors.length} errors and ${lint.warnings.length} warnings; it needs none`
+    );
+  }
+
+  const open = openEscalations(fold);
+
+  if (open.length > 0) {
+    throw delegationRefusal(
+      `open escalation ${open.map((row) => textValue(row.data["id"])).join(", ")}`
+    );
+  }
+
+  const gap = planReviewGap(session, fold, plan, hashes.plan);
+
+  if (gap !== undefined) {
+    throw delegationRefusal(gap);
+  }
+};
+
 // oxlint-disable-next-line eslint/complexity -- preparation branches per dedup hit, record kind, and artifact binding.
 const prepareRecord = (
   session: string,
@@ -645,9 +796,9 @@ const prepareRecord = (
     const hashes = currentHashes(root, bind);
     const artifacts = Object.keys(bind.data).toSorted();
 
-    // `allIncrements` is a flag of the approval, never an artifact hash.
+    // `allIncrements` and `delegatedFrom` are fields of the approval, never artifact hashes.
     const approvedArtifacts = Object.keys(record.data)
-      .filter((field) => field !== "allIncrements")
+      .filter((field) => field !== "allIncrements" && field !== "delegatedFrom")
       .toSorted();
 
     if (
@@ -673,6 +824,10 @@ const prepareRecord = (
           current ? `; ${current}` : ""
         }`
       );
+    }
+
+    if (record.data["delegatedFrom"] !== undefined) {
+      checkDelegatedApproval(session, root, fold, bind, record, hashes);
     }
   }
 
@@ -992,9 +1147,28 @@ export const confirmGate = (
   return { allowed: true };
 };
 
+/** True when the selected level's `plan-review` targets entry is `0`; an unknown level never skips approval. */
+export const planApprovalSkipped = (
+  fold: Fold,
+  policy: PhasePolicy | undefined,
+  level?: string
+) => {
+  const selected = selectedLevel(fold, level);
+
+  return isLevel(selected) && !planApprovalRequired(policy, selected);
+};
+
+/** False only when the selected level's `code-review` rounds or targets entry is `0`, the levels where `review run` staffs no round; an unknown level keeps review required. */
+export const codeReviewOwed = (fold: Fold, policy: PhasePolicy | undefined) => {
+  const selected = selectedLevel(fold);
+
+  return !isLevel(selected) || codeReviewRequired(policy, selected);
+};
+
 export const gate = (
   fold: Fold,
   current: Hashes,
+  policy: PhasePolicy | undefined,
   level?: string
 ): GateResult => {
   const decision = levelGate(fold, level);
@@ -1009,7 +1183,7 @@ export const gate = (
     return confirmation;
   }
 
-  if (selectedLevel(fold, level) === "low") {
+  if (planApprovalSkipped(fold, policy, level)) {
     return { allowed: true };
   }
 
@@ -1041,12 +1215,18 @@ export const gate = (
   return { allowed: true };
 };
 
-/** True when the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
+/** True when the selected level needs no approval, or the latest approval that holds a design carries both spec and design hashes that reach the current ones through recorded non-intent edits only. */
 export const designApprovalCurrent = (
   fold: Fold,
   specHash: string | null | undefined,
-  designHash: string | null | undefined
+  designHash: string | null | undefined,
+  policy: PhasePolicy | undefined,
+  level?: string
 ) => {
+  if (planApprovalSkipped(fold, policy, level)) {
+    return true;
+  }
+
   const approval = fold.records.findLast(
     (row) => row.kind === "approval" && Object.hasOwn(row.data, "design")
   );

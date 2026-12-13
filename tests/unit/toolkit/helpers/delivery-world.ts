@@ -3,12 +3,17 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { JsonObject } from "../../../../skills/dispatch/scripts/lib/json.ts";
+import { readManifest } from "../../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   appendRecords,
   currentHashes,
   foldLedger,
 } from "../../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  checks as planChecks,
+  loadPlan,
+} from "../../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   abandonedRef,
@@ -375,8 +380,38 @@ export const world = async (options: { bound?: boolean } = {}) => {
     );
   };
 
-  /** The verification outcome a delivery needs, recorded by the orchestrator. */
+  /** Current check evidence for every automated criterion on the integration head tree. */
+  const evidence = async () => {
+    const tree = await git(integration, "rev-parse", "HEAD^{tree}");
+
+    const rows = planChecks(
+      loadPlan(foldLedger(session), readManifest(session))
+    ).filter(
+      (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
+    );
+
+    for (const check of rows) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+      await add(
+        "evidence",
+        {
+          criterion: check.criterion,
+          commandDigest: check.commandDigest,
+          tree,
+          clean: true,
+          before: tree,
+          after: tree,
+          exit: 0,
+          path: `.state/evidence/${check.criterion}.json`,
+        },
+        `ev-${check.criterion}-${tree}`
+      );
+    }
+  };
+
+  /** The check evidence and the verification outcome a delivery needs, recorded by the orchestrator. */
   const prove = async () => {
+    await evidence();
     await add(
       "integrate",
       {
@@ -442,6 +477,7 @@ export const world = async (options: { bound?: boolean } = {}) => {
     ref,
     review,
     prove,
+    evidence,
     deliverCli,
     has,
     setRef: setRefAlias,

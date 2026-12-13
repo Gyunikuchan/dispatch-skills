@@ -120,6 +120,8 @@ test("git-model: unmodelled argv throws", async () => {
     ["merge-base", "--all", first, second],
     ["merge-base", merged, crossed],
     ["cat-file", "-p", first],
+    ["show", first],
+    ["show", `${first}:a.txt`, "--"],
     ["ls-tree", "-r", "-l", first],
   ];
 

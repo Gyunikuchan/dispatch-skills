@@ -23,7 +23,10 @@ import type {
   ModeId,
   RunOutcome,
 } from "../../../../skills/dispatch/scripts/platforms/types.ts";
-import type { CliDeps } from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
+import type {
+  CliDeps,
+  Phases,
+} from "../../../../skills/dispatch/scripts/toolkit/handler.ts";
 import { memoryFs } from "../../../helpers/memory-fs.ts";
 import { useMemorySessionDb } from "../../../helpers/session-db.ts";
 
@@ -128,6 +131,24 @@ export const patchManifest = (session: string, patch: JsonObject) => {
   });
 };
 
+/** Writes the fixture's `config.local.jsonc`, which the gates read as `configRoot`: a minimal valid `reasoning` table and the given `phases`. */
+export const writePhasesConfig = (f: { root: string }, phases: Phases) => {
+  fs.writeFileSync(
+    path.join(f.root, "config.local.jsonc"),
+    JSON.stringify({
+      reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+      phases,
+    })
+  );
+};
+
+/** Zero `plan-review` targets at `low`: a `low` fixture session then needs no plan approval. */
+export const skipLowApproval = (f: { root: string }) => {
+  writePhasesConfig(f, {
+    "plan-review": { targets: { low: 0 }, rounds: { low: 1 } },
+  });
+};
+
 export const sessionFixture = (options: { memory?: boolean } = {}) => {
   const root =
     options.memory === true
@@ -204,6 +225,8 @@ export const sessionFixture = (options: { memory?: boolean } = {}) => {
     host: "test-host",
     isAlive: () => false,
     skillRoot: path.resolve("skills/dispatch"),
+    // A test that needs a gate skip writes `config.local.jsonc` here; the developer's own config never reaches the gates.
+    configRoot: root,
   };
 
   const artifact = (name: string, source: string) => {

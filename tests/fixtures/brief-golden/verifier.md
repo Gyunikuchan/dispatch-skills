@@ -48,7 +48,7 @@ In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before 
 
 ## Report
 
-Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction and evidence), limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. Store artifacts in `<session>/verification/1/`. Give each artifact a new path. If it exists, append `## Re-check`; leave earlier content unchanged.
+Write `<session>/verification/1/report.txt` with method, issues `V<k>` (expected, observed, reproduction and evidence), limits, each concern as in `concerns` and pending approval requests; no outcome and no claim table. When the host refuses the report or claims write, return the full report text or claims JSON inline. Store artifacts in `<session>/verification/1/`. Give each artifact a new path; leave every earlier file there unchanged.
 
 Write claims to `<session>/verification/1/claims.json`: `{"rows":[{"id":"A1","req":"REQ-1","claim":"...","grade":"tested","evidence":["verification/1/a.json"],"source":["<path>:<n>-<m>"]}],"limits":["..."],"concerns":[{"id":"C1","questions":"...","evidence":"...","alternative":"..."}]}`. Each row needs a unique `id`, `req`, `claim` and its grade's fields, and no other key but `added`. `evidence`: session-relative files or HTTPS links; `source`: array of `path`, `path:<n>` or `path:<n>-<m>`.
 

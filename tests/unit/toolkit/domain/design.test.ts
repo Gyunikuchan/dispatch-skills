@@ -6,6 +6,7 @@ import {
   parseDesign,
   parseIncrementGraph,
   validateApproachRequirements,
+  validateIncrementRequirements,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import { governedText } from "../../../../skills/dispatch/scripts/toolkit/domain/document-lint.ts";
 import { structuralLines } from "../../../../skills/dispatch/scripts/toolkit/domain/markdown-structure.ts";
@@ -62,10 +63,10 @@ Chosen.
 Risks.
 
 ## Increment Dependency Graph
-| ID | Priority | Summary | Prerequisites | Paths |
-| --- | --- | --- | --- | --- |
-| I01 | 1 | Parser | none | src/parse.ts |
-| I02 | 2 | Loader | I01 | src/load.ts, src/db.ts |
+| ID | Summary | Prerequisites | Paths |
+| --- | --- | --- | --- |
+| I01 | Parser | none | src/parse.ts |
+| I02 | Loader | I01 | src/load.ts, src/db.ts |
 
 ## Increment Details
 ${detail("I01")}
@@ -234,10 +235,10 @@ test("design: parses graph and details", () => {
   // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
   const { design } = result;
   assert.deepEqual(
-    design.increments.map((row) => [row.id, row.priority, row.prerequisites]),
+    design.increments.map((row) => [row.id, row.prerequisites]),
     [
-      ["I01", 1, []],
-      ["I02", 2, ["I01"]],
+      ["I01", []],
+      ["I02", ["I01"]],
     ]
   );
   assert.deepEqual(design.increments[1]?.paths, ["src/load.ts", "src/db.ts"]);
@@ -257,15 +258,12 @@ test("design: parses graph and details", () => {
 test("design: graph cycles are rejected", () => {
   assert.ok(
     codes(
-      DESIGN.replace(
-        "| I01 | 1 | Parser | none |",
-        "| I01 | 1 | Parser | I02 |"
-      )
+      DESIGN.replace("| I01 | Parser | none |", "| I01 | Parser | I02 |")
     ).includes("cycle")
   );
   assert.ok(
     codes(
-      DESIGN.replace("| I02 | 2 | Loader | I01 |", "| I02 | 2 | Loader | I07 |")
+      DESIGN.replace("| I02 | Loader | I01 |", "| I02 | Loader | I07 |")
     ).includes("missing-prerequisite")
   );
   assert.ok(
@@ -626,8 +624,8 @@ test("increment requirements union Approach bullet REQs with Scope line REQs", (
 
 test("graph Paths split on top-level commas so brace groups stay whole", () => {
   const rows = [
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| I01 | 1 | First | none | `skills/{a.ts,lib/{b.ts,c.ts}}`, `docs/{x,y}.md`, tests/** |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| I01 | First | none | `skills/{a.ts,lib/{b.ts,c.ts}}`, `docs/{x,y}.md`, tests/** |",
   ].join("\n");
 
   const { increments } = parseIncrementGraph(
@@ -639,6 +637,46 @@ test("graph Paths split on top-level commas so brace groups stay whole", () => {
     "docs/{x,y}.md",
     "tests/**",
   ]);
+});
+
+test("an increment that maps to no REQ is a defect, and a Scope REQ or Approach bullet maps it", () => {
+  const parsed = parseDesign(
+    approachDesign("## Approach\n- REQ-1 → Lint gate in `I01`.")
+  );
+
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepEqual(
+    validateIncrementRequirements(parsed.design).map((item) => [
+      item.code,
+      item.severity,
+      item.message.startsWith("Increment I02 maps to no REQ"),
+    ]),
+    [["unmapped-increment", "defect", true]]
+  );
+
+  const scoped = parseDesign(
+    approachDesign("## Approach\n- REQ-1 → Lint gate in `I01`.").replace(
+      "- Scope: src/I02.ts",
+      "- Scope: `REQ-1` follow-up"
+    )
+  );
+
+  assert.ok(scoped.ok, JSON.stringify(scoped));
+  assert.deepEqual(validateIncrementRequirements(scoped.design), []);
+});
+
+test("a legacy Priority graph header is a graph-header defect that names the removed column", () => {
+  const legacy = DESIGN.replace(
+    "| ID | Summary | Prerequisites | Paths |\n| --- | --- | --- | --- |\n| I01 | Parser | none | src/parse.ts |\n| I02 | Loader | I01 | src/load.ts, src/db.ts |",
+    "| ID | Priority | Summary | Prerequisites | Paths |\n| --- | --- | --- | --- | --- |\n| I01 | 1 | Parser | none | src/parse.ts |\n| I02 | 2 | Loader | I01 | src/load.ts, src/db.ts |"
+  );
+
+  const result = parseDesign(legacy);
+  assert.equal(result.ok, false, JSON.stringify(result));
+  assert.ok(hasDefects(result));
+  assert.equal(result.defects[0]?.code, "graph-header");
+  assert.equal(result.defects[0]?.severity, "defect");
+  assert.match(result.defects[0]?.message ?? "", /Priority column is removed/u);
 });
 
 test("a design omitting a governing requirement from Approach is unsatisfied", () => {

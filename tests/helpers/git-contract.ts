@@ -394,6 +394,21 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
+    name: "show prints a file as it stands at a revision",
+    steps: [
+      write("a.txt", "one\n"),
+      write("d/g.txt", "gee\n"),
+      commit("c1", "one"),
+      write("a.txt", "two\n"),
+      commit("c2", "two"),
+      git(["show", "HEAD:a.txt"], { stdout: "two\n" }),
+      git(["show", "<c1>:a.txt"], { stdout: "one\n" }),
+      git(["show", "HEAD:d/g.txt"], { stdout: "gee\n" }),
+      git(["show", "<c1>:missing.txt"], fails(128, "")),
+      git(["show", "nope:a.txt"], fails(128, "")),
+    ],
+  },
+  {
     name: "blob and tree ids are Git's",
     steps: [
       write("top.txt", "hello\n"),

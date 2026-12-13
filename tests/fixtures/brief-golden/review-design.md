@@ -38,7 +38,7 @@ Findings apply to the captured revision and Scope. Inspect required callers, int
 - **decomposition** — Choose independently deliverable, correctly ordered increments with safe parallel work, vertical slices, INVEST sizing, final integration, and no concentration of risk in one increment.
 
 ### Tags
-Tag each finding with one bold family from the quality criteria above, `standards` or `adjacent`.
+Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
 
 ### Budget
 Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.
@@ -57,7 +57,7 @@ Rate each finding on `impact` and `trigger`; the toolkit derives severity, so ne
 | `degrades` | `SHOULD` | `CONSIDER` |
 | `minor` | `CONSIDER` | `CONSIDER` |
 
-Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
+Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`, except a `standards` or `maintainability` one: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
 Feasibility and architectural contract defects are `blocks`. Plan-level mechanics safely decidable during increment planning are out of altitude.
 - Ground each finding in a concrete failure and its trigger path (a caller, input or fault), a host rule, a measurable cost or a known vulnerability class. Report one finding per defective predicate, listing every reachable failing state.
 - Preference is not a finding: between equivalent approaches the author's choice stands. A simplicity finding names the cost removed: concepts, files or code paths.

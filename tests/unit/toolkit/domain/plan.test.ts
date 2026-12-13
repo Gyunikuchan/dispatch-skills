@@ -12,6 +12,7 @@ import {
   structuralLines,
   taskExecutionSummary,
   taskMapRows,
+  taskParts,
   validateDesignTraceability,
 } from "../../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
 import { defined, jsonValue, parseJson } from "../../../helpers/guards.ts";
@@ -2277,7 +2278,7 @@ test("Task Map rows join by ID and keep file selection tied to H3 source lines",
   );
 });
 
-test("task-map rejects missing, duplicate, orphan, mismatched, and repeated metadata", () => {
+test("task-map rejects missing, duplicate, orphan, and repeated metadata", () => {
   const row =
     "| T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |";
 
@@ -2295,13 +2296,6 @@ test("task-map rejects missing, duplicate, orphan, mismatched, and repeated meta
     ).includes("task-map"),
     "orphan row"
   );
-
-  const mismatch = PLAN.replace(
-    row,
-    row.replace("Cap fetch retries", "Other title")
-  );
-
-  assert.ok(defects(mismatch).includes("task-map"), "title mismatch");
 
   const wrongWidth = PLAN.replace(
     row,
@@ -2866,4 +2860,146 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
       ],
     ]
   );
+});
+
+// SECTION: Plan lint without catch-22 states
+
+const codesOf = (source: string) => {
+  const result = parsePlan(source);
+
+  return {
+    ok: result.ok,
+    codes: [...(result.ok ? [] : result.defects), ...result.warnings].map(
+      (item) => item.code
+    ),
+  };
+};
+
+test("Automated Tests accepts - Covered by criteria and warns only when no criterion has a Check", () => {
+  const covered = PLAN.replace("- `npm run lint`", "- Covered by criteria");
+  const found = codesOf(covered);
+  assert.ok(found.ok);
+  assert.deepEqual(found.codes, codesOf(PLAN).codes);
+
+  const unchecked = covered
+    .replaceAll(/ {2}- Check: .*\n/gu, "")
+    .replaceAll("  - Evidence: check", "  - Evidence: inspect");
+
+  const warned = parsePlan(unchecked);
+  assert.ok(warned.ok, JSON.stringify(warned));
+
+  assert.deepEqual(
+    warned.warnings
+      .filter((item) => item.code === "automated-tests-unavailable")
+      .map((item) => [item.severity, item.line]),
+    [["warning", unchecked.split("\n").indexOf("- Covered by criteria") + 1]]
+  );
+
+  assert.ok(
+    codesOf(PLAN.replace("- `npm run lint`", "")).codes.includes(
+      "automated-command"
+    ),
+    "an empty section still fails"
+  );
+});
+
+const withSupport = (headings: string, changes: string, tests: string) =>
+  PLAN.replace(
+    "#### [GENERATED] docs/api.md",
+    `${headings}#### [GENERATED] docs/api.md`
+  )
+    .replace(
+      "  - Changes: src/fetch.ts, tests/fetch.test.ts\n",
+      `  - Changes: src/fetch.ts, tests/fetch.test.ts${changes}\n`
+    )
+    .replace(
+      "  - Tests: tests/fetch.test.ts\n",
+      `  - Tests: tests/fetch.test.ts${tests}\n`
+    );
+
+test("a support file follows the one path contract of any changed file", () => {
+  const heading = "#### [NEW] tests/mocks/fetch.ts\n- Purpose: stubs fetch.\n";
+  const support = ", tests/mocks/fetch.ts";
+
+  const clean = codesOf(withSupport(heading, support, support));
+  assert.ok(clean.ok);
+  assert.ok(!clean.codes.includes("criterion-change-path"));
+  assert.ok(!clean.codes.includes("criterion-tests-path"));
+  assert.ok(!clean.codes.includes("criterion-check-tests"));
+
+  const headless = codesOf(withSupport("", support, support));
+  assert.ok(!headless.ok);
+  assert.ok(headless.codes.includes("criterion-change-path"));
+
+  const outside = codesOf(withSupport(heading, "", support));
+  assert.ok(outside.ok);
+  assert.ok(outside.codes.includes("criterion-tests-path"));
+});
+
+const uncheckedIntegration = (evidence: string) =>
+  TASKS.replace(
+    "  - Check: `node --test tests/roundtrip.test.ts`\n  - Evidence: check\n",
+    `  - Changes: src/reader.ts, src/writer.ts\n  - Evidence: ${evidence}\n${
+      evidence === "check"
+        ? ""
+        : "  - Review: artifact: src/reader.ts; scenario: bounded inspection; pass: both tasks agree\n"
+    }`
+  );
+
+test("an Integration criterion needs a Check only when its Evidence runs a tool", () => {
+  for (const evidence of ["review", "inspect"]) {
+    const found = codesOf(uncheckedIntegration(evidence));
+    assert.ok(found.ok, evidence);
+    assert.ok(!found.codes.includes("task-criteria"), evidence);
+  }
+
+  const check = parsePlan(uncheckedIntegration("check"));
+
+  assert.ok(
+    !check.ok &&
+      check.defects.some(
+        (item) =>
+          item.code === "task-criteria" && /Check command/u.test(item.message)
+      )
+  );
+});
+
+test("Task Map title drift is a warning that names the heading", () => {
+  const row =
+    "| T1 | Cap fetch retries | Fetch stops retrying after three attempts so callers fail fast. | none | SC1, SC2 |";
+
+  const result = parsePlan(
+    PLAN.replace(row, row.replace("Cap fetch retries", "Other title"))
+  );
+
+  assert.ok(result.ok, JSON.stringify(result));
+  const drift = result.warnings.find((item) => item.code === "task-map-title");
+  assert.equal(drift?.severity, "warning");
+  assert.match(drift?.message ?? "", /Cap fetch retries/u);
+  assert.equal(result.plan.tasks[0]?.title, "Cap fetch retries");
+});
+
+test("the writer slice keeps a selected task's notes, heading and criterion blocks verbatim", () => {
+  const source = PLAN.replace(
+    "#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.\n",
+    "- Constraints: keep the public signature.\n\n#### [MODIFY] src/fetch.ts\n- Changes: add a retry counter to fetchWithRetry.\n- Invariants: callers see the final error.\n- Reuse: none found\n"
+  );
+
+  const result = parsePlan(source);
+  assert.ok(result.ok, JSON.stringify(result));
+  const selected = selectTaskBrief(result.plan, "T1");
+  assert.ok(selected);
+  const { section, criteria } = taskParts(source, selected);
+
+  for (const note of [
+    "- Constraints: keep the public signature.",
+    "- Invariants: callers see the final error.",
+    "- Reuse: none found",
+  ]) {
+    assert.ok(section.includes(note), note);
+  }
+
+  assert.ok(section.startsWith("### T1 — Cap fetch retries"));
+  assert.ok(criteria.includes("- [SC1] Fetch stops after three attempts"));
+  assert.ok(criteria.includes("  - Check: `npm test`"));
 });

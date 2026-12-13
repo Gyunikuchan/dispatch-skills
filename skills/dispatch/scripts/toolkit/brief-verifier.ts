@@ -47,12 +47,14 @@ import {
 } from "./verification-record.ts";
 import {
   assignmentRel,
+  claimsName,
   cycleRel as cycleRelOf,
   laneFocus,
   laneRel,
   laneWarnings,
   laneWaves,
   parseLanes,
+  reportName,
   sharedResource,
   VERIFICATION_DIR,
 } from "./verifier-lanes.ts";
@@ -215,6 +217,22 @@ const planLanes = (
   }
 
   return { lanes, waves: laneWaves(lanes, limit), warnings };
+};
+
+// SECTION: Continuation files
+
+/** The run a new verifier takes in a cycle or lane directory: 1 for an unused one, else the first run (from 2) whose report and claims files both are absent, so a continuation leaves every earlier file unchanged and a render that no verifier answered yet repeats its names. */
+const nextRun = (dir: string) => {
+  let run = 1;
+
+  while (
+    fs.existsSync(path.join(dir, reportName(run))) ||
+    fs.existsSync(path.join(dir, claimsName(run)))
+  ) {
+    run += 1;
+  }
+
+  return run;
 };
 
 // SECTION: Cycle value and brief record
@@ -517,6 +535,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
             cycleDir,
             cycleRel,
             idBase: "1",
+            run: nextRun(cycleDir),
             focus: values.focus,
             testEdits,
           },
@@ -531,6 +550,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
             cycleDir: laneDir,
             cycleRel: laneCycleRel,
             idBase: `${number}01`,
+            run: nextRun(laneDir),
             focus: laneFocus(values.focus, number, lanes.length, lane),
             // NOTE: the call value is a ceiling; a lane edits tests only when the call and the lane both allow it.
             testEdits: testEdits && lane.testEdits,
@@ -565,6 +585,8 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
         evidenceDir: forwardSlash(slot.evidenceDir),
         cycleDir: forwardSlash(slot.cycleDir),
         cycleRel: slot.cycleRel,
+        reportFile: reportName(slot.run),
+        claimsFile: claimsName(slot.run),
         idBase: slot.idBase,
         // Session-relative like `evidence` and `claims.json` paths; the check run stores its evidence here.
         checkEvidenceDir: CHECK_EVIDENCE_REL,

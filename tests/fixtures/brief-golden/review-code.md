@@ -46,7 +46,7 @@ Findings apply to the captured revision and Scope. Inspect required callers, int
 - Naming: name tests, describe blocks, files, comments, headers and fixtures for behaviour.
 
 ### Tags
-Tag each finding with one bold family from the quality criteria above, `standards` or `adjacent`.
+Tag each finding with one bold family from the quality criteria above, `standards`, `adjacent` or `adjacent:<family>` (an adjacent finding of that family).
 
 ### Budget
 Stop early when grounded; exceed the advisory tool-turn target only for an evidenced in-scope risk.
@@ -65,7 +65,7 @@ Rate each finding on `impact` and `trigger`; the toolkit derives severity, so ne
 | `degrades` | `SHOULD` | `CONSIDER` |
 | `minor` | `CONSIDER` | `CONSIDER` |
 
-Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
+Resolve `MUST` first, then `SHOULD`; `CONSIDER` is optional. Omit a `contrived` finding that `degrades` or is `minor`, except a `standards` or `maintainability` one: it costs more to fix than it returns. A contrived `blocks` finding and any `critical` finding stay.
 - Ground each finding in a concrete failure and its trigger path (a caller, input or fault), a host rule, a measurable cost or a known vulnerability class. Report one finding per defective predicate, listing every reachable failing state.
 - Preference is not a finding: between equivalent approaches the author's choice stands. A simplicity finding names the cost removed: concepts, files or code paths.
 - The spec's Decisions and Non-goals, approved governing decisions other than the artifact's own, and earlier rulings are closed: contest one only by naming it and citing evidence it did not weigh. An accepted `MUST` stays open while its defect is present: re-verify it at source.

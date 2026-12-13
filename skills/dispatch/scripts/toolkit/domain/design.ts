@@ -1,5 +1,5 @@
 // Design parse + lint + governed text. Increment selection by
-// graph priority belongs to the design machine, not here.
+// graph row order belongs to the design machine, not here.
 
 import {
   SPEC_PIN_VALUE,
@@ -32,15 +32,14 @@ const lint = linter({
   "missing-summary-box": "defect",
   "summary-label": "defect",
   "graph-header": "defect",
-  "invalid-priority": "defect",
   "duplicate-id": "defect",
   "missing-increments": "defect",
   "invalid-id-sequence": "defect",
-  "invalid-priority-order": "defect",
   "missing-prerequisite": "defect",
   cycle: "defect",
   "unknown-requirement": "defect",
   "unsatisfied-requirement": "defect",
+  "unmapped-increment": "defect",
   "increment-behaviour": "warning",
   "section-order": "warning",
   "long-paragraph": "warning",
@@ -67,7 +66,7 @@ const DESIGN_SCHEMA = {
   lint,
 };
 
-const GRAPH_COLUMNS = ["ID", "Priority", "Summary", "Prerequisites", "Paths"];
+const GRAPH_COLUMNS = ["ID", "Summary", "Prerequisites", "Paths"];
 
 // NOTE: visible behaviour bullets above `<details>` are the single home for an increment's outcome and observable behaviour.
 const INCREMENT_FIELDS = [
@@ -116,29 +115,31 @@ const GRAPH_ROW = new RegExp(
   "u"
 );
 
-const GRAPH_PRIORITY = new RegExp(
-  String.raw`^\|\s*${INCREMENT_ID_SOURCE}\s*\|\s*(?<cap1>\d+)\s*\|`,
-  "u"
-);
-
 const DETAIL_HEADING = new RegExp(
   String.raw`^###\s+(?<cap1>${INCREMENT_ID_SOURCE})\b`,
   "u"
 );
 
 /** The graph header must name GRAPH_COLUMNS in order, so no column is read from the wrong cell. */
-const graphHeaderDefects = (header: { text: string; line: number } | null) =>
-  splitRow(header?.text ?? "").join("|") === GRAPH_COLUMNS.join("|")
+const graphHeaderDefects = (header: { text: string; line: number } | null) => {
+  const cells = splitRow(header?.text ?? "");
+
+  const removed = cells.includes("Priority")
+    ? " The Priority column is removed: delete it and each row's priority cell; row order sets scheduling."
+    : "";
+
+  return cells.join("|") === GRAPH_COLUMNS.join("|")
     ? []
     : [
         lint(
           "graph-header",
           header?.line ?? null,
-          `Increment Dependency Graph columns must be ${GRAPH_COLUMNS.join(", ")} in that order.`
+          `Increment Dependency Graph columns must be ${GRAPH_COLUMNS.join(", ")} in that order.${removed}`
         ),
       ];
+};
 
-/** `| I<nn> | <priority> | <summary> | <prerequisites> | <paths> |` rows of the graph section only. */
+/** `| I<nn> | <summary> | <prerequisites> | <paths> |` rows of the graph section only; row order is the scheduling order. */
 export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
   const defects: LintDefect[] = [];
   const increments: DesignIncrement[] = [];
@@ -157,18 +158,6 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
 
     const columns = splitRow(text);
     const id = columns[0] ?? "";
-    const priority = Number(GRAPH_PRIORITY.exec(text)?.[1]);
-
-    if (Number.isNaN(priority)) {
-      defects.push(
-        lint(
-          "invalid-priority",
-          line,
-          `Increment ${id} needs an integer priority.`
-        )
-      );
-      continue;
-    }
 
     if (ids.has(id)) {
       defects.push(
@@ -178,21 +167,20 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
 
     ids.add(id);
 
-    const prerequisites = (columns[3] ?? "")
+    const prerequisites = (columns[2] ?? "")
       .split(",")
       .map((item) => item.trim())
       .filter((item) => item !== "" && item !== "none");
 
     const paths = columns
-      .slice(4)
+      .slice(3)
       .flatMap((column) => splitTopLevel(column))
       .map((item) => item.replaceAll("`", "").trim())
       .filter(Boolean);
 
     increments.push({
       id,
-      priority,
-      summary: columns[2] ?? "",
+      summary: columns[1] ?? "",
       behaviour: [],
       prerequisites,
       paths,
@@ -221,23 +209,6 @@ export const parseIncrementGraph = (lines: readonly StructuralLine[]) => {
         "invalid-id-sequence",
         null,
         "Increment IDs must run I01, I02, … without gaps."
-      )
-    );
-  }
-
-  const priorities = increments
-    .map((row) => row.priority)
-    .toSorted((a, b) => a - b);
-
-  if (
-    new Set(priorities).size !== priorities.length ||
-    priorities.some((priority, index) => priority !== index + 1)
-  ) {
-    defects.push(
-      lint(
-        "invalid-priority-order",
-        null,
-        "Increment priorities must be unique and run 1..n."
       )
     );
   }
@@ -611,6 +582,20 @@ export const incrementRequirements = (
     (a, b) => Number(a.slice(4)) - Number(b.slice(4))
   );
 };
+
+/** Each increment must map to a REQ, so its child plan can resolve scoped requirements. */
+export const validateIncrementRequirements = (
+  design: Pick<ParsedDesign, "increments" | "details" | "governedText">
+) =>
+  design.increments
+    .filter(({ id }) => incrementRequirements(design, id).length === 0)
+    .map(({ id }) =>
+      lint(
+        "unmapped-increment",
+        null,
+        `Increment ${id} maps to no REQ: cite it in a "REQ-<n> → ... ${id}" ## Approach bullet or name a REQ in its Scope.`
+      )
+    );
 
 /** The design row and scoped REQs of one increment; `problem` finishes "Governing design <path> ...". Plan lint and the verification scope share it. */
 export const resolveIncrement = (designText: string, increment: string) => {

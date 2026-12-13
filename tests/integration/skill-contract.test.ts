@@ -570,6 +570,7 @@ test("plan field notes document each plan lint code", () => {
     "duplicate-change-path",
     "criterion-task-changes",
     "criterion-check-tests",
+    "task-map-title",
     "diagram-missing-summary",
   ]) {
     assert.ok(fieldNotes.includes(code), code);
@@ -2560,4 +2561,34 @@ test("OS-vs-harness identifier audit rejects OS-bound platform bindings, unliste
     ),
     part3.join("\n")
   );
+});
+
+test("approval docs state the delegated child approval and key the tuple to plan-review targets", () => {
+  const specStage = referenceDoc("spec-stage");
+  const frame = referenceDoc("decision-frame");
+  const configuration = referenceDoc("readme/configuration");
+  const approval = section(referenceDoc("toolkit"), "approval");
+
+  assert.match(specStage, /approval\.data\.allIncrements: true/u);
+  assert.match(specStage, /`delegatedFrom`/u);
+  assert.doesNotMatch(specStage, /user-quoted `note`/u);
+
+  for (const [name, text] of [
+    ["spec-stage", specStage],
+    ["decision-frame", frame],
+  ] as const) {
+    assert.match(text, /`plan-review` targets/u, name);
+    assert.doesNotMatch(text, /At medium and above/u, name);
+  }
+
+  assert.ok(
+    configuration.includes(
+      '"phases": { "plan-review": { "targets": { "low": 0 } } }'
+    ),
+    "configuration states the low-skip migration"
+  );
+
+  assert.match(approval, /`delegatedFrom`/u);
+  assert.match(approval, /user only with a nonblank quote/u);
+  assert.doesNotMatch(approval, /At medium and above/u);
 });

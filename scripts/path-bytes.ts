@@ -213,7 +213,6 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/review-fixes.md": conditional("accepted fixes run"),
       "references/decision-frame.md#review-escalation":
         conditional("coverage-decision"),
-      [`${TOOLKIT}#edit`]: conditional("accepted SHOULD"),
       [`${TOOLKIT}#manual-complete`]: unconditional,
       [`${TOOLKIT}#report-complete`]: unconditional,
       "references/worktree-cleanup.md": unconditional,
@@ -356,34 +355,34 @@ export const SKILL_LINKS = {
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 55_703,
-    workload: 55_703,
-    editableDistinct: 44_197,
-    editableWorkload: 44_197,
+    distinct: 56_022,
+    workload: 56_022,
+    editableDistinct: 44_519,
+    editableWorkload: 44_519,
   },
   review: {
-    distinct: 34_926,
-    workload: 34_926,
-    editableDistinct: 25_030,
-    editableWorkload: 25_030,
+    distinct: 34_933,
+    workload: 34_933,
+    editableDistinct: 25_144,
+    editableWorkload: 25_144,
   },
   verify: {
-    distinct: 22_829,
-    workload: 22_829,
-    editableDistinct: 21_252,
-    editableWorkload: 21_252,
+    distinct: 23_430,
+    workload: 23_430,
+    editableDistinct: 21_960,
+    editableWorkload: 21_960,
   },
   plan: {
-    distinct: 63_551,
-    workload: 63_551,
-    editableDistinct: 47_977,
-    editableWorkload: 47_977,
+    distinct: 64_268,
+    workload: 64_268,
+    editableDistinct: 48_683,
+    editableWorkload: 48_683,
   },
   implement: {
-    distinct: 67_421,
-    workload: 67_421,
-    editableDistinct: 53_497,
-    editableWorkload: 53_497,
+    distinct: 68_221,
+    workload: 68_221,
+    editableDistinct: 54_300,
+    editableWorkload: 54_300,
   },
 };
 
@@ -987,8 +986,9 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "fix-review-lite brief", portable: 3879 },
   // NOTE: the fixture renders no cleanup record, so this ceiling is its measured 13,883 plus 135 bytes: the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
   { label: "review prompt (code)", portable: 14_018 },
-  { label: "review prompt (plan)", portable: 15_733 },
-  { label: "review prompt (design)", portable: 11_317 },
+  // NOTE: interim raises of 119 bytes (plan, 15,733 to 15,852) and 105 bytes (design, 11,317 to 11,422): round-1 prompts keep the `Pre-registration` line; I03 tightens them.
+  { label: "review prompt (plan)", portable: 15_852 },
+  { label: "review prompt (design)", portable: 11_422 },
 ];
 
 export interface ReportOptions {

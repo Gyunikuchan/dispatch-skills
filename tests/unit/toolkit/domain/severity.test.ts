@@ -194,14 +194,25 @@ describe("findingRulings", () => {
 });
 
 describe("isOmittedRating", () => {
-  test("holds for exactly the two contrived low-impact cells of the table", () => {
-    const omitted = IMPACTS.flatMap((impact) =>
-      TRIGGERS.filter((trigger) =>
-        isOmittedRating(impact, trigger, "reliability")
-      ).map((trigger) => `${impact}/${trigger}`)
-    );
+  test("holds for exactly the two contrived low-impact cells of the table in every other category", () => {
+    for (const category of [
+      "reliability",
+      "intent",
+      "adjacent",
+      "uncategorized",
+    ]) {
+      const omitted = IMPACTS.flatMap((impact) =>
+        TRIGGERS.filter((trigger) =>
+          isOmittedRating(impact, trigger, category)
+        ).map((trigger) => `${impact}/${trigger}`)
+      );
 
-    assert.deepEqual(omitted, ["degrades/contrived", "minor/contrived"]);
+      assert.deepEqual(
+        omitted,
+        ["degrades/contrived", "minor/contrived"],
+        category
+      );
+    }
   });
 
   test("never holds for the standards or maintainability categories", () => {

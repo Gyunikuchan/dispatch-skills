@@ -22,13 +22,20 @@ import {
   failureReasonEvidence,
   parseBlockedReply,
 } from "./domain/blocker.ts";
-import type { CliDeps, HandlerResult, NativeFailure } from "./handler.ts";
+import type {
+  CliDeps,
+  HandlerResult,
+  NativeFailure,
+  Phases,
+} from "./handler.ts";
 import { stepHint } from "./hints.ts";
+import { configRootOf, loadPhases } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import {
   printReply,
   skeletonSummary,
   stepPrefix,
+  STRUCTURED_SUMMARY_MAX_BYTES,
   ToolError,
   toolFailure,
   writeResult,
@@ -95,13 +102,30 @@ const joinNegativeSince = (argv: readonly string[]) =>
     return [arg];
   });
 
-const RESUME_REF_MAX_BYTES = 2048;
+const parsesAsJson = (summary: string) => {
+  try {
+    JSON.parse(summary);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A JSON summary prints whole up to the structured bound; a larger one prints a pointer, since a clipped JSON string cannot parse. */
+const structuredSummary = (summary: string) => {
+  const bytes = Buffer.byteLength(summary, "utf-8");
+
+  return bytes <= STRUCTURED_SUMMARY_MAX_BYTES
+    ? summary
+    : JSON.stringify({ truncated: true, bytes });
+};
 
 // oxlint-disable-next-line eslint/complexity -- dispatch branches per handler lookup, host rule, and native-pending reason.
 export const main = async (argv: string[], deps: CliDeps) => {
   const argvAction = `${argv[0] ?? ""} ${argv[1] ?? ""}`;
 
-  const print = (result: ToolResult) => {
+  const print = (result: ToolResult, opts?: { summaryMaxBytes: number }) => {
     const { exit, help: stepOverride, ...output } = result;
 
     // Refusals name the toolkit.md section to read; argv (not parsed positionals) keeps a parse failure on a valid action pointed at its section.
@@ -113,10 +137,14 @@ export const main = async (argv: string[], deps: CliDeps) => {
         (actionContract(argvAction) === undefined ? "call table" : argvAction);
     }
 
-    printReply(deps.stdout, {
-      ...output,
-      ...(help !== undefined && help !== "" && { help }),
-    });
+    printReply(
+      deps.stdout,
+      {
+        ...output,
+        ...(help !== undefined && help !== "" && { help }),
+      },
+      opts
+    );
 
     return exit;
   };
@@ -223,8 +251,14 @@ export const main = async (argv: string[], deps: CliDeps) => {
       : observeTool(session, tool, action, kind, resolvedDeps);
 
   let outcome: HandlerResult;
+  let phases: Phases = {};
 
   try {
+    // NOTE: `doctor run` reports an invalid config in its own reply, so it loads none.
+    if (fullAction !== "doctor run") {
+      phases = loadPhases(configRootOf(resolvedDeps));
+    }
+
     outcome = await (resolvedDeps.handler ?? contract.handler)({
       session,
       manifest,
@@ -232,6 +266,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
       values: parsed.values,
       nativeFailures,
       deps: observation?.deps ?? resolvedDeps,
+      phases,
     });
   } catch (error) {
     const fault = toolFailure(error, 2, "fault");
@@ -278,11 +313,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
         ? { ...outcome.value, resumeRef }
         : { resumeRef };
 
-    const summary = JSON.stringify(value);
-
-    if (Buffer.byteLength(summary) <= RESUME_REF_MAX_BYTES) {
-      outcome = { ...outcome, value, summary };
-    }
+    outcome = { ...outcome, value, summary: JSON.stringify(value) };
   }
 
   try {
@@ -314,6 +345,7 @@ export const main = async (argv: string[], deps: CliDeps) => {
           result: { ok: outcome.ok, reason, value: outcome.value },
           session,
           manifest,
+          phases,
         });
       } catch {
         // A hint fault after the durable write must not fail the call.
@@ -324,19 +356,35 @@ export const main = async (argv: string[], deps: CliDeps) => {
     const { step } = outcome;
     const stepped = step === undefined ? undefined : stepHelp(step, reason);
 
-    return print({
-      ok: outcome.ok,
-      summary:
-        step === undefined
-          ? outcome.summary
-          : `${stepPrefix(step)}${outcome.summary}`,
-      path: resultPath,
-      exit: outcome.exit,
-      ...(reason !== undefined && reason !== "" && { reason }),
-      ...(step !== undefined && { step }),
-      ...(stepped !== undefined && { help: stepped }),
-      ...(hint !== undefined && hint !== "" && { hint }),
-    });
+    const summary =
+      step === undefined
+        ? outcome.summary
+        : `${stepPrefix(step)}${outcome.summary}`;
+
+    // The pointer's `path` is the result file written above, which holds the whole value.
+    const structured =
+      (fullAction === "doctor run" ||
+        (contract.resumeRef !== undefined &&
+          parsed.values[contract.resumeRef] === true)) &&
+      parsesAsJson(summary)
+        ? structuredSummary(summary)
+        : undefined;
+
+    return print(
+      {
+        ok: outcome.ok,
+        summary: structured ?? summary,
+        path: resultPath,
+        exit: outcome.exit,
+        ...(reason !== undefined && reason !== "" && { reason }),
+        ...(step !== undefined && { step }),
+        ...(stepped !== undefined && { help: stepped }),
+        ...(hint !== undefined && hint !== "" && { hint }),
+      },
+      structured === undefined
+        ? undefined
+        : { summaryMaxBytes: STRUCTURED_SUMMARY_MAX_BYTES }
+    );
   } catch (error) {
     return print({
       ok: false,

@@ -1643,14 +1643,175 @@ test("same-reply defect identity: an intent and a spec finding of one defect mer
   assert.deepEqual(drafts[0]?.alternateTags, ["spec"]);
 });
 
-test("cross-reviewer dedup: collected findings carry no draft-only source tag and no alternateTags when nothing merged", () => {
-  const [single] = collectFindings(
-    1,
-    draftsFrom("codex[0]", [finding({ tag: "spec" })])
+test("a known tag that differs from its category persists as the source tag; an equal tag leaves it absent", () => {
+  const [fromSpec, fromIntent, plain] = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ tag: "spec", locus: "src/a.ts:L1" }),
+      finding({ tag: "intent", locus: "src/b.ts:L1" }),
+      finding({ tag: "correctness", locus: "src/c.ts:L1" }),
+    ]),
+  ]);
+
+  assert.deepEqual(
+    [fromSpec?.category, fromSpec?.sourceTag],
+    ["intent", "spec"]
+  );
+  assert.ok(!("sourceTag" in (fromIntent ?? {})));
+  assert.ok(!("sourceTag" in (plain ?? {})));
+  assert.ok(!("alternateTags" in (fromSpec ?? {})));
+});
+
+test("adjacent:<family> keeps the family as category in adjacent scope; bare adjacent keeps both", () => {
+  for (const kind of ["code", "plan", "design"] as const) {
+    const locus = kind === "code" ? "src/fetch.ts:L12" : "§ Spec: Requirements";
+
+    const families = [...REVIEW_TAGS_BY_KIND[kind]].filter(
+      (tag) => tag !== "adjacent"
+    );
+
+    for (const family of families) {
+      const [item] = parsedFindings(
+        kind,
+        report([finding({ tag: `adjacent:${family}`, locus })])
+      );
+
+      assert.deepEqual(
+        [item?.category, item?.scope, item?.sourceTag, item?.originalTag],
+        [
+          family === "spec" ? "intent" : family,
+          "adjacent",
+          `adjacent:${family}`,
+          undefined,
+        ],
+        `${kind}: adjacent:${family}`
+      );
+    }
+
+    const [bare] = parsedFindings(
+      kind,
+      report([finding({ tag: "adjacent", locus })])
+    );
+
+    assert.deepEqual([bare?.category, bare?.scope], ["adjacent", "adjacent"]);
+    assert.ok(!("sourceTag" in (bare ?? {})));
+  }
+
+  for (const tag of [
+    "adjacent:adjacent",
+    "adjacent:",
+    "adjacent:vendor-tag",
+    "Adjacent:correctness",
+  ]) {
+    const [item] = parsedFindings("code", report([finding({ tag })]));
+
+    assert.deepEqual(
+      [item?.category, item?.scope],
+      ["uncategorized", "in"],
+      tag
+    );
+  }
+});
+
+test("an adjacent finding and an in-scope finding of one defect stay apart in one reply and merge across reviewers into the in-scope one", () => {
+  const sameReply = draftsFrom("codex[0]", [
+    finding({ tag: "adjacent:correctness", defect: WRITES_LOST }),
+    finding({ tag: "correctness", defect: WRITES_LOST }),
+  ]);
+
+  assert.deepEqual(
+    sameReply.map((item) => item.scope),
+    ["adjacent", "in"]
   );
 
-  assert.ok(!("sourceTag" in (single ?? {})));
-  assert.ok(!("alternateTags" in (single ?? {})));
+  for (const order of [
+    ["adjacent:correctness", "correctness"],
+    ["correctness", "adjacent:correctness"],
+  ] as const) {
+    const merged = collectFindings(1, [
+      ...draftsFrom("codex[0]", [
+        finding({ tag: order[0], defect: WRITES_LOST }),
+      ]),
+      ...draftsFrom("claude[0]", [
+        finding({ tag: order[1], defect: WRITES_LOST }),
+      ]),
+    ]);
+
+    assert.deepEqual(mergedPairs(merged), [null, "R1-F001"], order.join(" "));
+    assert.equal(merged[0]?.scope, "in", order.join(" "));
+    assert.ok(!("alternateTags" in (merged[0] ?? {})), order.join(" "));
+  }
+
+  const stillAdjacent = collectFindings(1, [
+    ...draftsFrom("codex[0]", [
+      finding({ tag: "adjacent:correctness", defect: WRITES_LOST }),
+    ]),
+    ...draftsFrom("claude[0]", [
+      finding({ tag: "adjacent:reliability", defect: WRITES_LOST }),
+    ]),
+  ]);
+
+  assert.deepEqual(mergedPairs(stillAdjacent), [null, "R1-F001"]);
+  assert.equal(stillAdjacent[0]?.scope, "adjacent");
+  assert.deepEqual(stillAdjacent[0]?.alternateTags, ["reliability"]);
+});
+
+const mergedIn = (kind: "plan" | "design", loci: string[]) =>
+  mergedPairs(
+    collectFindings(
+      1,
+      loci.flatMap((heading, index) =>
+        parsedFindings(
+          kind,
+          report([
+            {
+              ...planFinding("correctness", heading, WRITES_LOST),
+              locus: heading,
+            },
+          ])
+        ).map((item) => ({ ...item, sources: [`src-${index}`] }))
+      )
+    )
+  );
+
+test("plan and design section loci merge by task, increment or decision ID whatever the title, separator or zero padding", () => {
+  assert.deepEqual(
+    mergedIn("plan", [
+      "§ T7 — Review prompt",
+      "§ T7: Review",
+      "§ Task T07",
+      "§ t7",
+    ]),
+    [null, "R1-F001", "R1-F001", "R1-F001"]
+  );
+  assert.deepEqual(
+    mergedIn("plan", ["§ T7 — Review prompt", "§ T8 — Review prompt"]),
+    [null, null]
+  );
+  assert.deepEqual(
+    mergedIn("design", [
+      "§ I02 — Speed",
+      "§ I2",
+      "§ AD-6 — Severity",
+      "§ AD-06",
+    ]),
+    [null, "R1-F001", null, "R1-F003"]
+  );
+  assert.deepEqual(
+    mergedIn("design", ["§ I02", "§ AD-2", "§ Approach", "§ approach"]),
+    [null, null, null, "R1-F003"]
+  );
+});
+
+test("recurrence matches section loci by heading ID", () => {
+  const key = {
+    locus: "§ T7 — Review prompt",
+    category: "correctness",
+    text: WRITES_LOST,
+  };
+
+  assert.equal(matchFinding(key, { ...key, locus: "§ T7" }), true);
+  assert.equal(matchFinding(key, { ...key, locus: "§ T70" }), false);
+  assert.equal(matchFinding(key, { ...key, locus: "§ Tasks" }), false);
 });
 
 test("recurrence matching keeps a 5-line window and exact category unless alternateTags lists the other category", () => {

@@ -16,6 +16,8 @@ import {
   unaddressedRequiredFixes,
 } from "./evidence.ts";
 import { admission } from "./findings.ts";
+import { owedCodeRound } from "./fix-review-lite.ts";
+import type { OwedLite } from "./fix-review-lite.ts";
 import { gitOk, headTree, isAncestor, readOnlyEnv, testedTree } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { preservedInspections } from "./inspection-sync.ts";
@@ -23,8 +25,8 @@ import {
   currentRuntimeVerification,
   generatedPaths,
   owedSyncReview,
-  syncedRecords,
 } from "./integration-state.ts";
+import { codeReviewOwed } from "./ledger.ts";
 import type { LedgerTransaction } from "./ledger.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError, refuse } from "./output.ts";
@@ -42,9 +44,10 @@ type DeliveryRoute =
   | "inspection-pending"
   | "sync-review-pending"
   | "verification-pending"
-  | "review-settled";
+  | "review-settled"
+  | "fix-review-lite-pending";
 
-interface DeliveryBlock {
+export interface DeliveryBlock {
   /** The refusal reason of `worktree deliver`; absent for a route that only status takes. */
   reason?: string;
   route: DeliveryRoute;
@@ -52,6 +55,8 @@ interface DeliveryBlock {
   evidence?: string;
   /** The record that clears the block, for a refusal to carry. */
   skeleton?: JsonObject;
+  /** The reviewed round whose review fixes still lack a lite review. */
+  owedLite?: OwedLite;
 }
 
 const reviewBlock = (reason: string, message: string): DeliveryBlock => ({
@@ -169,9 +174,9 @@ const unrecordedCommit = (fold: Fold, commits: readonly string[]) => {
   return commits.find((commit) => !recorded.has(commit));
 };
 
-/** The reviewed head must lead to HEAD through recorded commits, and every MUST finding must be settled; any other state sends the work back to review. */
+/** The reviewed head must lead to HEAD through recorded commits, and every MUST finding must be settled; any other state sends the work back to review. A level that staffs no code round with no round run owes none. */
 const convergence = async (
-  ctx: Pick<HandlerContext, "deps" | "session">,
+  ctx: Pick<HandlerContext, "deps" | "session" | "phases">,
   fold: Fold,
   cwd: string,
   confirmed: ReadonlySet<string>
@@ -184,6 +189,13 @@ const convergence = async (
   const reviewed = reviewedRound(rounds);
 
   if (!reviewed) {
+    if (
+      rounds.length === 0 &&
+      !codeReviewOwed(fold, ctx.phases["code-review"])
+    ) {
+      return null;
+    }
+
     return reviewBlock(
       "review-required",
       "no review round has finished for this integration; run review run, then rerun worktree deliver"
@@ -362,19 +374,25 @@ const syncReviewBlock = (
   };
 };
 
+const owedCodeBlock = (owed: OwedLite): DeliveryBlock => ({
+  reason: "fix-review-lite-required",
+  route: "fix-review-lite-pending",
+  owedLite: owed,
+  message: `Review fixes of round ${owed.round} need a lite review; run brief fix-review-lite, rule its claims, append the filled skeleton note, then rerun worktree deliver`,
+});
+
 // SECTION: predicate
 
 /**
  * The first delivery gate that fails, or null when `worktree deliver` would pass its policy gates; it appends nothing.
- * Both callers read the same gates in one order, so status routes the step that deliver would refuse. Focus stays with deliver, since status never checks it.
- * An unsynced opening without criterion evidence passes deliver, which does not read the trees then; status routes the missing step (`checks-pending` or `inspection-pending`).
+ * Both callers read the same gates in one order, so status routes the step that deliver would refuse. A missing automated row comes first; inspection rows wait behind every step that can move the integration tree, so a later re-check cannot invalidate them.
+ * Focus moves no tree, so it follows the predicate: deliver refuses it after this passes, and status routes `focus-required`.
  */
 export const deliveryReadiness = async (
-  ctx: Pick<HandlerContext, "deps" | "session" | "manifest">,
+  ctx: Pick<HandlerContext, "deps" | "session" | "manifest" | "phases">,
   fold: Fold,
   cwd: string,
-  opening: number,
-  { caller }: { caller: "deliver" | "status" }
+  opening: number
 ): Promise<DeliveryBlock | null> => {
   const states = boundRejections(ctx, fold);
   const pending = states.find((state) => state.state !== "confirmed");
@@ -409,14 +427,11 @@ export const deliveryReadiness = async (
 
   const plan = loadPlan(fold, ctx.manifest);
   const planChecks = checks(plan);
-  const synced = syncedRecords(fold).length > 0;
+  const missing = await missingCriteria(ctx, fold, planChecks, cwd);
+  const missingBlock = missing.length ? checksBlock(planChecks, missing) : null;
 
-  if (synced || caller === "status") {
-    const missing = await missingCriteria(ctx, fold, planChecks, cwd);
-
-    if (missing.length) {
-      return checksBlock(planChecks, missing);
-    }
+  if (missingBlock?.route === "checks-pending") {
+    return missingBlock;
   }
 
   const owed = owedSyncReview(fold, generatedPaths(plan));
@@ -449,7 +464,14 @@ export const deliveryReadiness = async (
     };
   }
 
-  return null;
+  // A lite review can move the integration tree, so it precedes the inspection rows.
+  const { owed: owedCode } = owedCodeRound(ctx.session, fold);
+
+  if (owedCode) {
+    return owedCodeBlock(owedCode);
+  }
+
+  return missingBlock;
 };
 
 /** The policy gates a new delivery passes before any caller-branch write; a rerun of the same write skips them. */
@@ -459,9 +481,7 @@ export const deliveryGates = async (
   cwd: string,
   opening: number
 ) => {
-  const block = await deliveryReadiness(ctx, tx.fold, cwd, opening, {
-    caller: "deliver",
-  });
+  const block = await deliveryReadiness(ctx, tx.fold, cwd, opening);
 
   if (block) {
     refuse(

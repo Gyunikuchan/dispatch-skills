@@ -12,11 +12,17 @@ import {
   listOf,
   narrow,
   numeric,
+  optional,
   readJson,
   text,
   withFields,
 } from "../../helpers/guards.ts";
-import { CLEAN, fixture } from "../../helpers/review-fixture.ts";
+import {
+  CLEAN,
+  fixture,
+  report,
+  taskPlan,
+} from "../../helpers/review-fixture.ts";
 
 // SECTION: Ceiling helpers shared with review.test.ts (duplicated for split)
 
@@ -417,25 +423,7 @@ test("bound code review supersedes unrecorded plan and design edits during nativ
     const f = await fixture();
 
     try {
-      const source = [
-        "# Work",
-        "## Task Map",
-        "| ID | Title | Outcome | Prerequisites | Criteria |",
-        "| --- | --- | --- | --- | --- |",
-        "| T1 | File | Works | none | SC1 |",
-        "## Proposed Changes",
-        "### T1 � File",
-        "#### [NEW] src/file.ts",
-        "- Purpose: behavior.",
-        "## Success Criteria",
-        "- [SC1] Works",
-        "  - Changes: src/file.ts",
-        "  - Check: `node check`",
-        "  - Evidence: check",
-        "## Verification Plan",
-        "### Automated Tests",
-        "- `node contract`",
-      ].join("\n");
+      const source = taskPlan([["T1", "File", "Keeps the file correct."]]);
 
       fs.writeFileSync(f.plan, source);
 
@@ -465,7 +453,7 @@ test("bound code review supersedes unrecorded plan and design edits during nativ
       f.deps.run = (argv) =>
         Promise.resolve({
           exit: 0,
-          stdout: argv[1] === "diff" ? "src/file.ts\0" : head,
+          stdout: argv[1] === "diff" ? "src/t1.ts\0" : head,
           stderr: "",
         });
       f.config(true);
@@ -528,6 +516,187 @@ test("bound code review supersedes unrecorded plan and design edits during nativ
       );
     } finally {
       f.cleanup();
+    }
+  }
+});
+
+// SECTION: Enclosing symbol capture
+
+const CACHE_SOURCE = [
+  "class Cache {",
+  "  get() {",
+  "    stale();",
+  "  }",
+  "  put() {",
+  "    stale();",
+  "  }",
+  "}",
+].join("\n");
+
+interface Shown {
+  exit: number;
+  stdout: string;
+}
+
+/** A code review of the working tree whose fake Git answers `show` from `shown` and moves the snapshot head with `head.value`. */
+const worktreeReview = async (shown: (argv: string[]) => Shown) => {
+  const f = await fixture();
+  const head = { value: "snapshot-1" };
+  const shows: string[][] = [];
+
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.run = (argv) => {
+    const [, command] = argv;
+
+    if (command === "show") {
+      shows.push(argv);
+
+      return Promise.resolve({ ...shown(argv), stderr: "" });
+    }
+
+    return Promise.resolve({
+      exit: 0,
+      stdout:
+        {
+          diff: "src.ts\0",
+          "write-tree": "tree-id",
+          "commit-tree": head.value,
+        }[command ?? ""] ?? "",
+      stderr: "",
+    });
+  };
+
+  const review = () =>
+    defined(
+      fs
+        .readdirSync(path.join(f.session, ".state/reviews"))
+        .find((name) => name.startsWith("code-worktree-"))
+    );
+
+  const findings = (round: number) =>
+    readJson(
+      path.join(
+        f.session,
+        ".state/reviews",
+        review(),
+        `round-${round}/findings.json`
+      ),
+      withFields({
+        findings: listOf(withFields({ id: text, symbol: optional(text) })),
+        units: listOf(withFields({ unit: text })),
+        stepBack: optional(withFields({ units: listOf(text) })),
+      })
+    );
+
+  const reply = (locus: string) => {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.delegate = () =>
+      Promise.resolve({
+        outcome: {
+          status: "ok",
+          text: report(locus, "The cached value goes stale", "MUST"),
+          sessionId: null,
+        },
+        invocations: [],
+      });
+  };
+
+  return { f, head, shows, review, findings, reply };
+};
+
+test("code review captures the enclosing symbol from the round head and keys the unit on it", async () => {
+  const w = await worktreeReview(() => ({ exit: 0, stdout: CACHE_SOURCE }));
+
+  try {
+    w.reply("src.ts:L3");
+    const result = await w.f.call("code", "worktree");
+
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+    assert.deepEqual(w.shows, [["git", "show", "snapshot-1:src.ts"]]);
+
+    const saved = w.findings(1);
+
+    assert.equal(saved.findings[0]?.symbol, "Cache.get");
+    assert.deepEqual(
+      saved.units.map(({ unit }) => unit),
+      ["src.ts::Cache.get"]
+    );
+  } finally {
+    w.f.cleanup();
+  }
+});
+
+test("code review recurs only on the same declaration even when lines move between rounds", async () => {
+  for (const [locus, recurs] of [
+    ["src.ts:L15", true],
+    ["src.ts:L18", false],
+  ] as const) {
+    const padding = Array.from({ length: 12 }, (_, i) => `const x${i} = ${i};`);
+
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const w = await worktreeReview((argv) => ({
+      exit: 0,
+      stdout:
+        argv[2] === "snapshot-1:src.ts"
+          ? CACHE_SOURCE
+          : [...padding, CACHE_SOURCE].join("\n"),
+    }));
+
+    try {
+      w.reply("src.ts:L3");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await w.f.call("code", "worktree");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await w.f.add("ruling", {
+        subject: `review:${w.review()}:R1-F001`,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fixed",
+      });
+      w.head.value = "snapshot-2";
+      w.reply(locus);
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await w.f.call("code", "worktree");
+
+      assert.equal(second.exit, 0, JSON.stringify(second.output));
+      assert.deepEqual(
+        w.findings(2).stepBack?.units,
+        recurs ? ["src.ts::Cache.get"] : undefined,
+        locus
+      );
+    } finally {
+      w.f.cleanup();
+    }
+  }
+});
+
+test("code review keeps the whole-file key when the head file is missing or unreadable", async () => {
+  for (const shown of [
+    () => ({ exit: 128, stdout: "" }),
+    () => {
+      throw new Error("git is unavailable");
+    },
+  ]) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+    const w = await worktreeReview(shown);
+
+    try {
+      w.reply("src.ts:L3");
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const result = await w.f.call("code", "worktree");
+
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+      const saved = w.findings(1);
+
+      assert.equal(saved.findings[0]?.symbol, undefined);
+      assert.deepEqual(
+        saved.units.map(({ unit }) => unit),
+        ["src.ts"]
+      );
+    } finally {
+      w.f.cleanup();
     }
   }
 });

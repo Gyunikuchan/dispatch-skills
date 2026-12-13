@@ -2,7 +2,8 @@ import { loadCandidateConfig, validateConfig } from "../lib/config.ts";
 import type { loadConfig } from "../lib/config.ts";
 import { normalizePlatform } from "../lib/platform-registry.ts";
 import { resolveUtility } from "../policy/roster.ts";
-import { isUtilityTable } from "./narrow.ts";
+import type { CliDeps, Phases } from "./handler.ts";
+import { isPhaseTable, isUtilityTable } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 
 type Config = ReturnType<typeof loadConfig>["config"];
@@ -13,18 +14,10 @@ interface HostConfig {
 }
 
 /**
- * The validated config for a worker render, read once before the render's first side effect.
- * An existing file that is unreadable, unparseable or invalid refuses `config-invalid`; no file at all, or no detected host, gives a null config and (for no file) a warning that names the tried paths.
+ * The validated config: an existing file that is unreadable, unparseable or invalid refuses `config-invalid`; no file at all gives a null config and a warning that names the tried paths.
  */
-export const readHostConfig = (
-  skillRoot: string,
-  host: string | undefined
-): HostConfig => {
-  if (host === undefined || host === "") {
-    return { config: null, warnings: [] };
-  }
-
-  const loaded = loadCandidateConfig(skillRoot);
+const loadValidated = (configRoot: string) => {
+  const loaded = loadCandidateConfig(configRoot);
 
   if (!loaded.ok) {
     if (loaded.path !== null) {
@@ -41,6 +34,26 @@ export const readHostConfig = (
   }
 
   return { config: loaded.config, warnings: [] };
+};
+
+/** The validated config for a worker render, read once before the render's first side effect; no detected host gives a null config. */
+export const readHostConfig = (
+  skillRoot: string,
+  host: string | undefined
+): HostConfig =>
+  host === undefined || host === ""
+    ? { config: null, warnings: [] }
+    : loadValidated(skillRoot);
+
+/** Where the config file is read for the review gates. */
+export const configRootOf = (deps: Pick<CliDeps, "configRoot" | "skillRoot">) =>
+  deps.configRoot ?? deps.skillRoot;
+
+/** The review policies that gate plan approval and code review; an absent config gives none, so every gate stays required. */
+export const loadPhases = (configRoot: string): Phases => {
+  const phases: unknown = loadValidated(configRoot).config?.["phases"];
+
+  return isPhaseTable(phases) ? phases : {};
 };
 
 /** Every resolvable utility entry, keyed by canonical platform. */

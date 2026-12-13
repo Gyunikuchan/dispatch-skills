@@ -189,6 +189,9 @@ export const lintGlanceRestatesTaskMap = (
 /** A direct Automated Tests entry: one bullet that holds only an inline-code command. */
 export const AUTOMATED_ENTRY = /^-\s+`(?<cap1>[^`]+)`\s*$/u;
 
+/** The Automated Tests entry that names the criterion `Check:` commands as the plan's automated tests. */
+export const COVERED_BY_CRITERIA = /^-\s+Covered by criteria\s*$/u;
+
 const checkCommands = (criteria: readonly PlanCriterion[]) =>
   new Set(
     criteria.flatMap((criterion) =>
@@ -216,6 +219,23 @@ export const lintAutomatedDuplicates = (
         )
       );
     }
+  }
+};
+
+/** `- Covered by criteria` stands only on at least one criterion `Check:`. */
+export const lintCoveredByCriteria = (
+  line: number | null,
+  criteria: readonly PlanCriterion[],
+  out: LintDefect[]
+) => {
+  if (line !== null && checkCommands(criteria).size === 0) {
+    out.push(
+      lint(
+        "automated-tests-unavailable",
+        line,
+        "Covered by criteria names criterion Check commands as the automated tests, but no criterion has a Check."
+      )
+    );
   }
 };
 

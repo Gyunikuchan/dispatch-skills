@@ -10,13 +10,13 @@ Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-au
 
 ## Approval
 
-Confirm new-spec intent under [Resolve and author](#resolve-and-author) before planning. At medium and above, implementation needs the [approval tuple](decision-frame.md#user-gate-boundaries). Design approval precedes increment planning and is recorded with the first plan's tuple. At design approval the user may approve all increments, recorded as one user-quoted `note` in the design session. With it, the orchestrator appends each plan's tuple with that quote and no new user decision; without it, the user supplies each. At low, show governing artifacts in the report. For standalone review gating, see [review](verbs/review.md). See [approval records](toolkit.md#approval).
+Confirm new-spec intent under [Resolve and author](#resolve-and-author) first. The [approval tuple](decision-frame.md#user-gate-boundaries) gates implementation unless the level's `plan-review` targets are `0`; then the report shows governing artifacts. Design approval precedes increment planning and is recorded with the first plan's tuple. The user may approve all increments at design approval: `approval.data.allIncrements: true` with their quote. Then the orchestrator appends each child plan's tuple as `by: "orchestrator"` with `delegatedFrom` and that quote once the plan lints clean, no escalation is open and plan review is settled; otherwise the user supplies each. For standalone review gating, see [review](verbs/review.md). See [approval records](toolkit.md#approval).
 
 ## Run level
 
-Preserve an explicit level. Otherwise, after authoring and linting the plan or design, propose a level with a reason from the [level rubric](readme/configuration.md#understand-levels-and-pins) and record it as an orchestrator `level` ledger entry before the first review so `review run` uses it. The user confirms or overrides it once, in the Plan or design approval Decision Frame after review. For design, set the level before design review and carry it to increment plans.
+Preserve an explicit level. Otherwise, after authoring and linting the plan or design, propose a level with a reason from the [level rubric](readme/configuration.md#understand-levels-and-pins) and record it as an orchestrator `level` ledger entry before the first review so `review run` uses it. The user confirms or overrides it once, in the plan or design approval Decision Frame.
 
-Re-assess the level after grounding; when grounding, review or implementation finds more complexity, raise it up to `high` and record it in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`.
+Re-assess the level after grounding; when grounding, review or implementation finds more complexity, raise it up to `high` in the ledger. Never lower it mid-run; `xhigh` and `max` require user selection. `delegate run` and standalone review resolve the level from explicit input, then the ledger, then `medium`.
 
 ## Artifact lifecycle
 

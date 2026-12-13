@@ -50,6 +50,7 @@ describe("worktree deliver gates on the Git model", () => {
 
     try {
       await w.review();
+      await w.evidence();
 
       const before = await callerState(w);
       const result = await w.deliverCli();

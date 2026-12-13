@@ -250,11 +250,11 @@ describe("lint severity", () => {
 
       for (const [rows, code] of [
         [
-          "| I01 | 1 | First | I02 | src/a.ts |\n| I02 | 2 | Second | I01 | src/b.ts |",
+          "| I01 | First | I02 | src/a.ts |\n| I02 | Second | I01 | src/b.ts |",
           "cycle",
         ],
         [
-          "| I01 | 1 | First | none | src/a.ts |\n| I01 | 2 | Again | none | src/b.ts |",
+          "| I01 | First | none | src/a.ts |\n| I01 | Again | none | src/b.ts |",
           "duplicate-id",
         ],
         ["", "missing-increments"],
@@ -289,7 +289,7 @@ test("lintArtifact reports broken-citation while loadPlan stays immune", async (
 
   const designFile = f.artifact(
     "drifted.design.md",
-    "# Design\n## Approach\nRef `src/missing.ts:1`.\n## Increment Dependency Graph\n| I01 | 1 | First | none | src/file.ts |\n"
+    "# Design\n## Approach\nRef `src/missing.ts:1`.\n## Increment Dependency Graph\n| I01 | First | none | src/file.ts |\n"
   );
 
   const planLint = lintArtifact(planFile, { repositoryRoot: f.root });
@@ -379,13 +379,13 @@ const designOf = ({ approach, paths = {}, scope = {} }: DesignOptions) =>
     "- Risks.",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
     ...["I01", "I02", "I03", "I04"].map((id, index) => {
       const owned = paths[id] ?? "`src/{file,other}.ts`, `tests/**`";
       const before = index === 0 ? "none" : `I0${index}`;
 
-      return `| ${id} | ${index + 1} | Step | ${before} | ${owned} |`;
+      return `| ${id} | Step | ${before} | ${owned} |`;
     }),
     "",
     "## Increment Details",
@@ -954,7 +954,11 @@ describe("governing traceability", () => {
       f.artifact(
         "partial.design.md",
         designOf({
-          approach: [...APPROACH.slice(0, 2), "- REQ-99 → Stray in `I01`."],
+          approach: [
+            ...APPROACH.slice(0, 2),
+            "- REQ-99 → Stray in `I01`.",
+            "- REQ-13 → Docs in `I01`–`I04`.",
+          ],
         })
       ),
       { repositoryRoot: f.root, bind: BOUND }
@@ -964,7 +968,7 @@ describe("governing traceability", () => {
       partial.errors.map((item) => [item.code, item.severity]),
       [
         ["unknown-requirement", "defect"],
-        ...Array.from({ length: 11 }, () => [
+        ...Array.from({ length: 10 }, () => [
           "unsatisfied-requirement",
           "defect",
         ]),
@@ -982,6 +986,34 @@ describe("governing traceability", () => {
 
     assert.ok(
       pinned.errors.some((item) => item.code === "unsatisfied-requirement")
+    );
+  });
+
+  test("a design increment that maps to no REQ blocks lint until an Approach bullet or Scope line maps it", (t) => {
+    const f = traceFixture(t);
+
+    const unmapped = (source: string, name: string) =>
+      lintArtifact(f.artifact(name, source), { repositoryRoot: f.root })
+        .errors.filter((item) => item.code === "unmapped-increment")
+        .map((item) => [item.severity, /I0\d/u.exec(item.message)?.[0]]);
+
+    const approach = APPROACH.slice(0, 5);
+
+    assert.deepEqual(unmapped(designOf({ approach }), "a.design.md"), [
+      ["defect", "I02"],
+      ["defect", "I03"],
+      ["defect", "I04"],
+    ]);
+
+    assert.deepEqual(
+      unmapped(
+        designOf({
+          approach,
+          scope: { I02: "`REQ-6`", I03: "`REQ-8`", I04: "`REQ-10`" },
+        }),
+        "b.design.md"
+      ),
+      []
     );
   });
 
@@ -1371,6 +1403,37 @@ describe("lint run --fix", () => {
 
     assert.equal(value.hash, artifactHash("plan", source()));
     assert.match(result.summary, /fixed 2/u);
+  });
+
+  test("lint run reports Task Map title drift as a warning and --fix then clears it", async (t) => {
+    const { run, source } = await fixFixture(t);
+
+    const shape = withFields({
+      errors: listOf(withFields({ code: text })),
+      warnings: listOf(withFields({ code: text })),
+    });
+
+    const before = await run();
+    assert.equal(before.exit, 0, before.summary);
+    const drifted = readJson(defined(before.path), shape);
+    assert.deepEqual(drifted.errors, []);
+
+    assert.deepEqual(
+      drifted.warnings
+        .map((entry) => entry.code)
+        .filter((code) => code === "task-map-title"),
+      ["task-map-title"]
+    );
+
+    await run("--fix");
+    assert.equal(source(), CLEAN_PLAN);
+
+    const rerun = await run();
+    const cleared = readJson(defined(rerun.path), shape);
+
+    assert.ok(
+      !cleared.warnings.some((entry) => entry.code === "task-map-title")
+    );
   });
 
   test("lint run --fix is idempotent and writes nothing for a clean plan", async (t) => {

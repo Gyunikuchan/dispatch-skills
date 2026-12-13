@@ -38,12 +38,12 @@ export interface Finding {
   alternateFixes?: readonly string[];
   /** Tags of merged duplicates (`originalTag`, else the known tag before `spec` folds into `intent`), distinct, in source order, never the survivor's own; absent when none. */
   alternateTags?: readonly string[];
+  /** The known tag as reported when it differs from `category` (`spec` for `intent`, `adjacent:<family>` for `<family>`); absent otherwise. */
+  sourceTag?: string;
 }
 
-/** A parsed finding before the round assigns its id; `sourceTag` is the known tag as reported and never persisted. */
-export type DraftFinding = Omit<Finding, "id" | "dupOf"> & {
-  sourceTag?: string;
-};
+/** A parsed finding before the round assigns its id. */
+export type DraftFinding = Omit<Finding, "id" | "dupOf">;
 
 /** Why a round after round 1 ran; precedence order, highest first. */
 export const ROUND_CAUSES = [
@@ -190,7 +190,6 @@ export interface ParsedPlan {
 
 export interface DesignIncrement {
   id: string;
-  priority: number;
   summary: string;
   behaviour: readonly string[];
   prerequisites: readonly string[];

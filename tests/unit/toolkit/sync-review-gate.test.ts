@@ -111,11 +111,15 @@ const gateAfterSync = async (resolved: string[]) => {
     const fold = foldLedger(r.session);
 
     return await deliveryReadiness(
-      { session: r.session, manifest: readManifest(r.session), deps: r.deps },
+      {
+        session: r.session,
+        manifest: readManifest(r.session),
+        deps: r.deps,
+        phases: {},
+      },
       fold,
       r.integration,
-      defined(integrationRecord(fold), "opened").seq,
-      { caller: "deliver" }
+      defined(integrationRecord(fold), "opened").seq
     );
   } finally {
     r.cleanup();

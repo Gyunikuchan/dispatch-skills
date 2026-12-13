@@ -416,6 +416,72 @@ test("reports with CRLF line ends and leading blank lines are valid", async () =
   );
 });
 
+const DRIFT_REPORTS: [string, string][] = [
+  ["a padded opening fence", "Status: DONE\n\n  ```json  \n{}\n```\n"],
+  ["a padded closing fence", "Status: DONE\n\n```json\n{}\n \t```  \n"],
+  [
+    "trailing blank lines and spaces",
+    "Status: DONE\n```json\n{}\n```\n \n\t\n",
+  ],
+  ["a padded status line", "Status: DONE  \n```json\n{}\n```"],
+];
+
+for (const [name, template] of DRIFT_REPORTS) {
+  test(`a report with ${name} finishes its lane`, async () => {
+    const session = newSession();
+    const launch = launchNextLane(session, openState(session), PLAN_IDS);
+
+    fs.writeFileSync(
+      launch.lane?.reportPath ?? "",
+      template.replace("{}", JSON.stringify(SAMPLE_COUNTS))
+    );
+
+    assert.equal(
+      launchNextLane(session, await stored(session), PLAN_IDS).lane?.id,
+      "L2"
+    );
+  });
+}
+
+const BLOCK_PROBLEMS: [string, string, string][] = [
+  ["no block", "Status: DONE\nNotes.\n", "has no cleanup JSON block"],
+  [
+    "an unclosed block",
+    'Status: DONE\n```json\n{"removed":[],"deleted":0,"merged":0}\n',
+    "has no cleanup JSON block",
+  ],
+  [
+    "text after the block",
+    `${reportText()}Trailing notes.\n`,
+    "has no cleanup JSON block",
+  ],
+  [
+    "a body that is no JSON",
+    "Status: DONE\n```json\n{\n```\n",
+    "cleanup JSON is unparsable",
+  ],
+  [
+    "a body of the wrong shape",
+    reportText({ removed: [], deleted: 1 }),
+    "cleanup JSON is unparsable",
+  ],
+];
+
+for (const [name, text, problem] of BLOCK_PROBLEMS) {
+  test(`${name} reports "${problem}" for its lane`, async () => {
+    const session = newSession();
+    const launch = launchNextLane(session, openState(session), PLAN_IDS);
+
+    fs.writeFileSync(launch.lane?.reportPath ?? "", text);
+
+    const again = launchNextLane(session, await stored(session), PLAN_IDS);
+
+    assert.deepEqual(again.warnings, [
+      `L1: report .state/cleanup/L1-1.report.md ${problem}`,
+    ]);
+  });
+}
+
 test("a sweep is stale after an unfinished diff lane or a later diff-lane attempt", async () => {
   const session = newSession();
 

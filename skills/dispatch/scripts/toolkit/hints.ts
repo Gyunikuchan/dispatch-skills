@@ -4,6 +4,7 @@ import { strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
 import { skipsCheckEvidence, strictEvidence } from "./evidence.ts";
+import type { Phases } from "./handler.ts";
 import {
   integrationRecord,
   landedDelivery,
@@ -27,6 +28,7 @@ export interface StepHintInput {
   result: { ok: boolean; reason?: string | undefined; value: unknown };
   session?: string;
   manifest?: Manifest;
+  phases: Phases;
 }
 
 const formatHint = (text: string) =>
@@ -79,10 +81,10 @@ const boundedHint = (
 };
 
 const SCOPE_ROUND =
-  'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
+  'Scope Round — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
 
 const GROUND =
-  'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --session <session> --host <platform>';
+  'Ground — help brief explorer — brief explorer --objective "<objective>" --questions "<questions>" --output-path <path> --session <session> --host <platform>';
 
 /** The `session init` hint: a new session starts grounding; a reused one resumes from the ledger. */
 export const sessionInitHint = (reused: boolean) =>
@@ -227,6 +229,7 @@ export const stepHint = ({
   result,
   session,
   manifest,
+  phases,
 }: StepHintInput) => {
   // Row 1: failed calls and native-pending pauses omit hints.
   if (!result.ok || result.reason === "native-pending") {
@@ -303,7 +306,7 @@ export const stepHint = ({
   }
 
   // Row 8: full gate (approval + non-intent edit chain).
-  if (!gate(fold, current).allowed) {
+  if (!gate(fold, current, phases["plan-review"]).allowed) {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the skipped and hint branches.
     return undefined;
   }

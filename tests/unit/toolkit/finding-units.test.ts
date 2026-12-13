@@ -491,3 +491,61 @@ test("step-back marker: a converging code review is never marked", () => {
     assert.equal(marked(round, units, fixInduced, total), undefined);
   }
 });
+
+const codeRounds = (second: { locus: string; symbol?: string }) => [
+  {
+    findings: [
+      { id: "a", locus: "src/x.ts:L10", symbol: "Cache.get", must: true },
+    ],
+    startSeq: 1,
+  },
+  {
+    findings: [{ id: "b", must: true, ...second }],
+    startSeq: 3,
+  },
+];
+
+const codeUnits = (second: { locus: string; symbol?: string }) =>
+  findingUnits({
+    kind: "code",
+    round: 2,
+    rounds: codeRounds(second),
+    ruling: (id, seq) => (id === "a" && seq >= 3 ? "accepted" : undefined),
+  });
+
+test("code findings key on file and enclosing symbol, so unrelated findings in one file never recur", () => {
+  const same = codeUnits({ locus: "src/x.ts:L90", symbol: "Cache.get" });
+
+  assert.deepEqual(
+    same.map(({ unit, mustRecurrence }) => [unit, mustRecurrence]),
+    [["src/x.ts::Cache.get", true]]
+  );
+
+  const unrelated = codeUnits({ locus: "src/x.ts:L90", symbol: "Cache.put" });
+
+  assert.deepEqual(
+    unrelated.map(({ unit, mustRecurrence }) => [unit, mustRecurrence]),
+    [["src/x.ts::Cache.put", undefined]]
+  );
+});
+
+test("code findings without a symbol keep the whole-file key", () => {
+  const units = codeUnits({ locus: String.raw`src\x.ts:L90` });
+
+  assert.deepEqual(
+    units.map((unit) => unit.unit),
+    ["src/x.ts"]
+  );
+});
+
+test("a code finding without a line number is unresolved and never recurs", () => {
+  for (const locus of ["src/x.ts", "(none)", "", "  "]) {
+    const units = codeUnits({ locus, symbol: "Cache.get" });
+
+    assert.deepEqual(
+      units.map(({ unit, mustRecurrence }) => [unit, mustRecurrence]),
+      [["unresolved", undefined]],
+      locus
+    );
+  }
+});

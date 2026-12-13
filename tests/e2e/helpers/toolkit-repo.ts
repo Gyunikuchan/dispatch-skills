@@ -15,7 +15,10 @@ import type {
 } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { normalizePlatform } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
-import { initSession } from "../../../skills/dispatch/scripts/lib/session.ts";
+import {
+  initSession,
+  readManifest,
+} from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { hostRequired } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import type { CliDeps } from "../../../skills/dispatch/scripts/toolkit/handler.ts";
@@ -25,6 +28,10 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { nodeDeps } from "../../../skills/dispatch/scripts/toolkit/node-deps.ts";
+import {
+  checks as planChecks,
+  loadPlan,
+} from "../../../skills/dispatch/scripts/toolkit/plan-view.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import { defaultTestHost } from "../../helpers/default-host.ts";
 import {
@@ -305,8 +312,9 @@ export const toolkitRepo = async (
       );
     };
 
-    const level = async (value = "low") =>
-      await appendRecords(
+    // The base overlay keeps `plan-review` targets at 1 for `low`, so a low session needs the plan approval its flows once skipped.
+    const level = async (value = "low") => {
+      const recorded = await appendRecords(
         target,
         {
           kind: "level",
@@ -316,6 +324,13 @@ export const toolkitRepo = async (
         },
         deps
       );
+
+      if (value === "low") {
+        await approve();
+      }
+
+      return recorded;
+    };
 
     const edit = async (data: JsonObject) =>
       await appendRecords(
@@ -409,6 +424,29 @@ export const toolkitRepo = async (
       }
     };
 
+    // Delivery needs current check evidence on the integration tree; a test that ran no check gets it at the first delivery of a session, so a later tree move still needs its own check.
+    let evidenceSeeded = false;
+
+    const seedEvidence = async () => {
+      const fold = foldLedger(target);
+
+      if (
+        evidenceSeeded ||
+        !fold.records.some(
+          (r) => r.kind === "integrate" && r.data.phase === "opened"
+        )
+      ) {
+        return;
+      }
+
+      evidenceSeeded = true;
+      await recordPassingChecks({
+        session: target,
+        deps,
+        integration: path.join(target, ".state/worktrees/integration"),
+      });
+    };
+
     const seedVerified = async () => {
       seedReviewed();
       await seedProof();
@@ -425,6 +463,7 @@ export const toolkitRepo = async (
         seedReviewed();
 
         if (seedVerification) {
+          await seedEvidence();
           await seedProof();
         }
       }
@@ -447,7 +486,7 @@ export const toolkitRepo = async (
       assert.ok(line !== undefined);
 
       const output = readEnvelope(line);
-      assert.ok(Buffer.byteLength(output.summary) <= 1024);
+      assert.ok(Buffer.byteLength(output.summary) <= 2048);
 
       const value: JsonValue | null =
         output.path === undefined || output.path === null || output.path === ""
@@ -489,7 +528,7 @@ export const toolkitRepo = async (
       assert.ok(line !== undefined);
 
       const output = readEnvelope(line);
-      assert.ok(Buffer.byteLength(output.summary) <= 1024);
+      assert.ok(Buffer.byteLength(output.summary) <= 2048);
 
       const value: JsonValue | null =
         output.path === undefined || output.path === null || output.path === ""
@@ -553,10 +592,56 @@ export const toolkitRepo = async (
   };
 };
 
+/** Records one passing evidence row per automated criterion for the integration head tree, as a clean `check run` there leaves it. */
+export const recordPassingChecks = async (r: {
+  session: string;
+  deps: CliDeps;
+  integration: string;
+}) => {
+  const tree = spawnSync("git", ["rev-parse", "HEAD^{tree}"], {
+    cwd: r.integration,
+    encoding: "utf-8",
+  }).stdout.trim();
+
+  const rows = planChecks(
+    loadPlan(foldLedger(r.session), readManifest(r.session))
+  ).filter(
+    (c) => c.evidenceClass !== "review" && c.evidenceClass !== "inspect"
+  );
+
+  for (const check of rows) {
+    // oxlint-disable-next-line eslint/no-await-in-loop -- sequential ledger appends keep one order
+    await appendRecords(
+      r.session,
+      {
+        kind: "evidence",
+        by: "tool",
+        key: `ev-${check.criterion}-${tree}`,
+        data: {
+          criterion: check.criterion,
+          commandDigest: check.commandDigest,
+          tree,
+          clean: true,
+          before: tree,
+          after: tree,
+          exit: 0,
+          path: `.state/evidence/${check.criterion}.json`,
+        },
+      },
+      r.deps
+    );
+  }
+};
+
 // The orchestrator rules each integration fix unaffected, as a re-check does when a repair leaves proof intact.
 export const ruleFixesUnaffected = async (
-  r: Pick<Awaited<ReturnType<typeof toolkitRepo>>, "session" | "deps">
+  r: Pick<
+    Awaited<ReturnType<typeof toolkitRepo>>,
+    "session" | "deps" | "integration"
+  >
 ) => {
+  await recordPassingChecks(r);
+
   const fixes = foldLedger(r.session).records.filter(
     (record) => record.kind === "integrate" && record.data.phase === "fix"
   );

@@ -65,9 +65,9 @@ const design = (paths: string) =>
     "# Design",
     "",
     "## Increment Dependency Graph",
-    "| ID | Priority | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- | --- |",
-    `| I01 | 1 | First | none | ${paths} |`,
+    "| ID | Summary | Prerequisites | Paths |",
+    "| --- | --- | --- | --- |",
+    `| I01 | First | none | ${paths} |`,
     "",
   ].join("\n");
 

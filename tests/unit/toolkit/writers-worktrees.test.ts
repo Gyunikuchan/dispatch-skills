@@ -18,6 +18,7 @@ import {
 } from "../../helpers/guards.ts";
 import { checkRepo, planSource } from "./helpers/check-fixture.ts";
 import type { CheckRepo } from "./helpers/check-fixture.ts";
+import { skipLowApproval } from "./helpers/session.ts";
 
 const blobId = (content: string) =>
   crypto
@@ -245,6 +246,7 @@ describe("toolkit writer worktrees with a brief", () => {
     const r = await checkRepo();
 
     t.after(r.cleanup);
+    skipLowApproval(r);
     await r.level();
 
     const made = await r.run(BRIEF);
@@ -269,6 +271,7 @@ describe("toolkit writer worktrees with a brief", () => {
     const r = await checkRepo();
 
     t.after(r.cleanup);
+    skipLowApproval(r);
     await r.level();
 
     const failed = await r.run(BRIEF, failAfterGate);
@@ -297,6 +300,7 @@ describe("toolkit writer worktrees with a brief", () => {
     const r = await checkRepo();
 
     t.after(r.cleanup);
+    skipLowApproval(r);
     await r.level();
     await r.run(BRIEF, failAfterGate);
 

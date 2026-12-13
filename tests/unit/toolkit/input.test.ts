@@ -69,6 +69,7 @@ const makeContext = (
   args,
   values,
   deps: f.deps,
+  phases: {},
 });
 
 const assertInvalidInput = (fn: () => unknown) => {

@@ -182,6 +182,31 @@ test("one caller commit through public entry preserves standalone review", async
     assert.deepEqual(reviewed.findings, []);
     assert.equal(f.launches().length, 1, "plan review launches the stub");
 
+    // The base overlay keeps `plan-review` targets at 1 for `low`, so the plan needs its approval.
+    const approvalFile = path.join(f.dir, "approval.json");
+
+    fs.writeFileSync(
+      approvalFile,
+      JSON.stringify({
+        kind: "approval",
+        key: "approval",
+        by: "user",
+        quote: "approved",
+        data: {
+          spec: artifactHash(
+            "spec",
+            fs.readFileSync(path.join(f.repo, "governing.spec.md"), "utf-8")
+          ),
+          plan: artifactHash(
+            "plan",
+            fs.readFileSync(path.join(f.repo, "work.plan.md"), "utf-8")
+          ),
+        },
+      })
+    );
+
+    await tool(["ledger", "append", approvalFile]);
+
     const writer = await tool(["worktree", "create", "T1"]);
     const brief = await tool(["brief", "render", "T1", "--host", "codex"]);
 
@@ -255,6 +280,29 @@ test("one caller commit through public entry preserves standalone review", async
 
     await tool(["ledger", "append", proofFile]);
 
+    // Delivery waits for the manual decision on SC2, so the decision precedes it.
+    const incomplete = await run(
+      ["report", "complete", "--session", session],
+      4
+    );
+
+    assert.equal(incomplete.reason, "criteria-unmet");
+
+    const manualFile = path.join(f.dir, "review-manual.json");
+
+    fs.writeFileSync(
+      manualFile,
+      JSON.stringify({
+        kind: "manual-complete",
+        key: "review-manual",
+        by: "user",
+        quote: "I reviewed the delivered behavior against the scenario.",
+        data: { criterion: "SC2", evidence: "manual/docs-review.md" },
+      })
+    );
+
+    await tool(["ledger", "append", manualFile]);
+
     const callerHead = f.git("rev-parse", "HEAD").trim();
     const delivered = await tool(DELIVER);
 
@@ -280,28 +328,6 @@ test("one caller commit through public entry preserves standalone review", async
       fs.readFileSync(path.join(f.repo, "src/a.ts"), "utf-8"),
       "export const value = 2;\n"
     );
-
-    const incomplete = await run(
-      ["report", "complete", "--session", session],
-      4
-    );
-
-    assert.equal(incomplete.reason, "criteria-unmet");
-
-    const manualFile = path.join(f.dir, "review-manual.json");
-
-    fs.writeFileSync(
-      manualFile,
-      JSON.stringify({
-        kind: "manual-complete",
-        key: "review-manual",
-        by: "user",
-        quote: "I reviewed the delivered behavior against the scenario.",
-        data: { criterion: "SC2", evidence: "manual/docs-review.md" },
-      })
-    );
-
-    await tool(["ledger", "append", manualFile]);
 
     const report = await tool(["report", "complete"]);
 

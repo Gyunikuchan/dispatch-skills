@@ -86,13 +86,29 @@ const mergeOrigin = (
   b: FindingOrigin | undefined
 ) => (originRank(b) > originRank(a) ? b : a);
 
-const categoryOf = (tag: string, known: boolean) => {
-  if (!known) {
-    return "uncategorized";
+const ADJACENT_PREFIX = "adjacent:";
+
+/** `adjacent:<family>` keeps the family as category and moves the adjacency into scope; a bare `adjacent` keeps both. */
+const classifyTag = (kind: ReviewKind, tag: string) => {
+  const family = tag.startsWith(ADJACENT_PREFIX)
+    ? tag.slice(ADJACENT_PREFIX.length)
+    : undefined;
+
+  const name = family ?? tag;
+
+  if (
+    !REVIEW_TAGS_BY_KIND[kind].has(name) ||
+    (family !== undefined && name === "adjacent")
+  ) {
+    return { known: false, category: "uncategorized", scope: "in" } as const;
   }
 
-  // `spec` shares the intent gate.
-  return tag === "spec" ? "intent" : tag;
+  return {
+    known: true,
+    // `spec` shares the intent gate.
+    category: name === "spec" ? "intent" : name,
+    scope: family !== undefined || tag === "adjacent" ? "adjacent" : "in",
+  } as const;
 };
 
 const originOf = (round: number, candidate: FindingOrigin | undefined) => {
@@ -555,7 +571,7 @@ const parseFinding = (
   }
 
   const normalizedTag = tag.trim();
-  const known = REVIEW_TAGS_BY_KIND[kind].has(normalizedTag);
+  const { known, category, scope } = classifyTag(kind, normalizedTag);
 
   const texts = sanitizedTexts(defect, proposedFix);
 
@@ -567,9 +583,6 @@ const parseFinding = (
 
   const normalizedLocus = isNonBlank(locus) ? normalizeLocus(kind, locus) : "";
   const resolved = pattern.test(normalizedLocus);
-
-  // Sanitization can strip a whole value (e.g. a tool-call line), so emptiness is re-checked after it.
-  const category = categoryOf(normalizedTag, known);
 
   // Markup-inert by construction; the raw spelling stays only in the platform log.
   const originalTag = known
@@ -587,9 +600,9 @@ const parseFinding = (
     defect: safeDefect,
     proposedFix: safeFix,
     sources: [source],
-    scope: category === "adjacent" ? "adjacent" : "in",
+    scope,
     ...(!(originalTag === undefined) && { originalTag }),
-    ...(known && { sourceTag: normalizedTag }),
+    ...(known && normalizedTag !== category && { sourceTag: normalizedTag }),
     ...(origin !== undefined && { origin }),
   };
 
@@ -598,6 +611,7 @@ const parseFinding = (
     draft.severity,
     resolved ? normalizedLocus : locus,
     draft.category,
+    draft.scope,
     draft.defect,
     known ? null : normalizedTag,
   ]);
@@ -620,10 +634,13 @@ const addAlternateFixes = (
   }
 };
 
-/** The reviewer's own tag: `originalTag` for an unknown tag, else the known tag before `spec` folds into `intent`. */
+/** The reviewer's own tag: `originalTag` for an unknown tag, else the known family before `spec` folds into `intent`; the `adjacent:` prefix belongs to scope, not to the tag. */
 const tagOf = (
   finding: Pick<DraftFinding, "originalTag" | "sourceTag" | "category">
-) => finding.originalTag ?? finding.sourceTag ?? finding.category;
+) =>
+  finding.originalTag ??
+  finding.sourceTag?.replace(ADJACENT_PREFIX, "") ??
+  finding.category;
 
 /** Adds each tag that differs from the survivor's own tag, in source order and without repeats; the field stays absent when none. */
 const addAlternateTags = (
@@ -932,6 +949,18 @@ export const identityKey = (
   alternateTags: finding.alternateTags,
 });
 
+const HEADING_ID = /^§\s+(?:Task\s+)?(?<prefix>AD-|[TI])0*(?<number>\d+)\b/iu;
+
+/** A section locus names its plan task, design increment or AD by ID; the title, separator, case and zero padding never decide identity. */
+const sectionKey = (locus: string) => {
+  const trimmed = locus.trim();
+  const { prefix, number } = HEADING_ID.exec(trimmed)?.groups ?? {};
+
+  return prefix === undefined
+    ? trimmed.toLowerCase()
+    : `${prefix.toUpperCase()}${number}`;
+};
+
 const codeLocation = (locus: string) =>
   /^(?<cap1>.+?):L(?<cap2>\d+)/u.exec(locus.trim());
 
@@ -965,7 +994,7 @@ const sameLocation = (
     return false;
   }
 
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return sectionKey(a) === sectionKey(b);
 };
 
 /** Recurrence: location + category with loose text similarity (spec §7.5); a category merged into either side's `alternateTags` also matches. */
@@ -991,8 +1020,6 @@ const matchCrossReviewer = (a: MatchKey, b: MatchKey) =>
 
 // SECTION: Collect and dedup
 
-type DraftedFinding = Finding & Pick<DraftFinding, "sourceTag">;
-
 /**
  * Assigns round ids in report order and dedups across sources: a duplicate keeps its own id with `dupOf`
  * naming the first, and the first cites every source, alternate fix and alternate tag that reported it.
@@ -1002,7 +1029,7 @@ export const collectFindings = (
   drafts: readonly DraftFinding[],
   firstOrdinal = 1
 ) => {
-  const out: DraftedFinding[] = [];
+  const out: Finding[] = [];
 
   for (const [index, draft] of drafts.entries()) {
     const id = findingId(round, firstOrdinal + index);
@@ -1019,6 +1046,12 @@ export const collectFindings = (
     if (first) {
       first.sources = [...new Set([...first.sources, ...draft.sources])];
       first.origin = mergeOrigin(first.origin, origin) ?? "unknown";
+
+      // An in-scope report anywhere keeps the finding in scope.
+      if (draft.scope === "in") {
+        first.scope = "in";
+      }
+
       addAlternateFixes(first, [
         draft.proposedFix,
         ...(draft.alternateFixes ?? []),
@@ -1030,5 +1063,5 @@ export const collectFindings = (
     }
   }
 
-  return out.map(({ sourceTag: _sourceTag, ...finding }) => finding);
+  return out;
 };

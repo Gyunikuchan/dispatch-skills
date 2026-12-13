@@ -153,6 +153,46 @@ export interface PhasePolicy {
   only?: readonly string[];
 }
 
+/**
+ * The phase value at `level`: an exact `0` disables the phase there, otherwise the nearest non-zero entry or `defaultValue`.
+ * Zero entries never cascade to other levels, so a sparse `{ low: 0 }` leaves every higher level at the default.
+ */
+export const resolvePhaseValue = <T extends number | "all">(
+  map: LevelMap<T> | undefined,
+  level: Level,
+  defaultValue: number
+): T | number => {
+  if (map?.[level] === 0) {
+    return 0;
+  }
+
+  const nonZero: LevelMap<T> = {};
+
+  for (const item of LEVELS) {
+    const value = map?.[item];
+
+    if (value !== undefined && value !== 0) {
+      nonZero[item] = value;
+    }
+  }
+
+  return resolveLevel(nonZero, level) ?? defaultValue;
+};
+
+/** Plan and design approval is skipped only when the exact level's `plan-review` targets entry is `0`. */
+export const planApprovalRequired = (
+  policy: PhasePolicy | undefined,
+  level: Level
+) => resolvePhaseValue(policy?.targets, level, 1) !== 0;
+
+/** Code review is required exactly when `resolveRoster` staffs a round: the unpinned `rounds` and `targets` values at `level` are both nonzero. */
+export const codeReviewRequired = (
+  policy: PhasePolicy | undefined,
+  level: Level
+) =>
+  resolvePhaseValue(policy?.rounds, level, 1) !== 0 &&
+  resolvePhaseValue(policy?.targets, level, 1) !== 0;
+
 interface Overrides {
   model?: string;
   effort?: string;
@@ -324,9 +364,6 @@ export const nativeFirstRoute = (
   return true;
 };
 
-const resolveRounds = (policy: PhasePolicy | undefined, level: Level) =>
-  policy === undefined ? 1 : (resolveLevel(policy.rounds, level) ?? 0);
-
 const resolveWanted = (input: RosterInput, pins: Pins | null) => {
   if (pins?.kind === "all") {
     return "all";
@@ -336,11 +373,7 @@ const resolveWanted = (input: RosterInput, pins: Pins | null) => {
     return pins.count;
   }
 
-  if (input.policy) {
-    return resolveLevel(input.policy.targets, input.level) ?? 0;
-  }
-
-  return 1;
+  return resolvePhaseValue(input.policy?.targets, input.level, 1);
 };
 
 const isLive = (
@@ -386,8 +419,7 @@ const underfillFor = (
     : undefined;
 
 export const resolveRoster = (input: RosterInput): Roster => {
-  const { policy } = input;
-  const rounds = resolveRounds(policy, input.level);
+  const rounds = resolvePhaseValue(input.policy?.rounds, input.level, 1);
   const pins = input.pins ?? null;
   const wanted = resolveWanted(input, pins);
 

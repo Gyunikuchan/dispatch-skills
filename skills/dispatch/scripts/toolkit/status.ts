@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode, within } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import type { PhasePolicy } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import {
   applicableReviewIds,
@@ -11,6 +12,7 @@ import {
 } from "./confirmations.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { deliveryReadiness } from "./delivery-gates.ts";
+import type { DeliveryBlock } from "./delivery-gates.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import {
   INTEGRATION_REVIEW as REVIEW,
@@ -23,13 +25,16 @@ import {
   findingRulings,
   reviewRulings,
 } from "./domain/severity.ts";
-import type { ParsedPlan, RecoverySelection } from "./domain/types.ts";
+import type {
+  LintDefect,
+  ParsedPlan,
+  RecoverySelection,
+} from "./domain/types.ts";
 import {
   cleanupBinding,
   latestCleanup,
   criterionStatuses,
   eligibility,
-  inspectionSubjects,
   skipsCheckEvidence,
   strictEvidence,
 } from "./evidence.ts";
@@ -74,6 +79,7 @@ import {
   confirmGate,
   currentHashes,
   currentSnapshot,
+  codeReviewOwed,
   designApprovalCurrent,
   foldLedger,
   gate,
@@ -85,6 +91,7 @@ import { ToolError } from "./output.ts";
 import { boundPlan, boundPlanPath, checks, taskCriteria } from "./plan-view.ts";
 import {
   completionNote,
+  focusRefusal,
   pendingBriefWarnings,
   proofView,
 } from "./proof-view.ts";
@@ -525,6 +532,7 @@ export const statusReport = async (
   session: string,
   repositoryRoot: string,
   deps: CliDeps,
+  policy: PhasePolicy | undefined,
   fold: Fold = foldLedger(session)
 ) => {
   const level = textValue(selectedLevel(fold));
@@ -741,7 +749,7 @@ export const statusReport = async (
     bound,
     current,
     approved: latest(fold, "approval")?.data ?? {},
-    gate: gate(fold, current, level),
+    gate: gate(fold, current, policy, level),
     escalations: openEscalations(fold).map((record) => record.data),
     reviews,
     recordCount: fold.records.length,
@@ -787,6 +795,7 @@ export const RESUME_ROUTES = {
   "task-ready": { next: "continue", action: "worktree create" },
   "checks-pending": { next: "continue", action: "check run" },
   "inspection-pending": { next: "continue", action: "ledger append" },
+  "focus-required": { next: "continue", action: "ledger append" },
   "verification-pending": { next: "continue", action: "brief verifier" },
   "cleanup-pending": { next: "continue", action: "test-cleanup" },
   "review-pending": { next: "review", action: "review run" },
@@ -844,13 +853,32 @@ interface IncrementEntry {
 interface DesignView {
   reason: ResumeReason;
   action?: string;
+  evidence?: string;
   increments: IncrementEntry[];
 }
 
-const designBlock = (reason: ResumeReason): DesignView => ({
+const designBlock = (reason: ResumeReason, evidence?: string): DesignView => ({
   reason,
+  ...(evidence !== undefined && { evidence }),
   increments: [],
 });
+
+const EVIDENCE_MAX_CHARS = 300;
+const DEFECTS_LISTED = 3;
+
+/** The first defects of a design that fails to parse, as `L<line|-> <code>: <message>`. */
+const defectEvidence = (defects: readonly LintDefect[]) => {
+  const listed = defects
+    .slice(0, DEFECTS_LISTED)
+    .map(({ line, code, message }) => `L${line ?? "-"} ${code}: ${message}`);
+
+  const more = defects.length - listed.length;
+
+  return `${listed.join("; ")}${more > 0 ? `; ${more} more` : ""}`.slice(
+    0,
+    EVIDENCE_MAX_CHARS
+  );
+};
 
 const SEED_COMMAND = (id: string) =>
   `session seed-increment --design-session <session> --increment ${id} --host <platform>`;
@@ -891,22 +919,27 @@ const incrementEntry = (
 const designResume = (
   repositoryRoot: string,
   fold: Fold,
-  bind: LedgerRecord
+  bind: LedgerRecord,
+  policy: PhasePolicy | undefined
 ): DesignView => {
   const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
 
   const parsed =
     typeof bytes.design === "string" ? parseDesign(bytes.design) : null;
 
-  if (parsed === null || !parsed.ok) {
-    return designBlock("state-unreadable");
+  if (parsed === null) {
+    return designBlock("state-unreadable", "the bound design is unreadable");
+  }
+
+  if (!parsed.ok) {
+    return designBlock("state-unreadable", defectEvidence(parsed.defects));
   }
 
   if (!confirmGate(fold, hashes.spec).allowed) {
     return designBlock("spec-confirm-pending");
   }
 
-  if (!designApprovalCurrent(fold, hashes.spec, hashes.design)) {
+  if (!designApprovalCurrent(fold, hashes.spec, hashes.design, policy)) {
     return designBlock("design-approval-pending");
   }
 
@@ -941,20 +974,21 @@ const designResume = (
   const reseedable = (state: IncrementState) =>
     admitted.some((id) => states.get(id) === state);
 
+  // An unlaunched seeded brief comes before `ready` work, and `ready` work before the wait on a launched child, so a long-running increment never starves parallel work.
   if (reseedable("missing")) {
     return { reason: "increment-missing", increments };
+  }
+
+  if (inState("seeded").length > 0) {
+    return { reason: "increment-active", increments };
   }
 
   if (reseedable("ready")) {
     return { reason: "increment-ready", increments };
   }
 
-  if (active.length > 0) {
-    return {
-      reason: "increment-active",
-      ...(inState("seeded").length === 0 && { action: "increment" }),
-      increments,
-    };
+  if (inState("launched").length > 0) {
+    return { reason: "increment-active", action: "increment", increments };
   }
 
   if (inState("blocked").length > 0) {
@@ -1209,6 +1243,22 @@ export const resumeStatus = async (ctx: SessionScope) => {
     };
   };
 
+  // Every gate of the predicate passed, so only focus, which moves no tree, can still hold the delivery.
+  const deliverable = (fold: Fold, plan: ParsedPlan) =>
+    focusRefusal(fold, plan) === undefined
+      ? result("delivery-pending")
+      : result("focus-required");
+
+  const routed = (block: DeliveryBlock) =>
+    block.route === "review"
+      ? result("delivery-blocked", {
+          evidence: `${block.reason}: ${block.message ?? block.evidence}`,
+        })
+      : result(block.route, {
+          ...(block.evidence !== undefined && { evidence: block.evidence }),
+          ...(block.owedLite && { owedLite: block.owedLite }),
+        });
+
   try {
     const fold = foldLedger(session);
 
@@ -1230,7 +1280,8 @@ export const resumeStatus = async (ctx: SessionScope) => {
           const { reason, ...rest } = designResume(
             manifest.repositoryRoot,
             fold,
-            bind
+            bind,
+            ctx.phases["plan-review"]
           );
 
           // The gates that hold the spec or the design come first; the owed check precedes design approval and the increments.
@@ -1251,7 +1302,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
       const current = currentHashes(manifest.repositoryRoot, bind);
 
       return result(
-        gate(fold, current).allowed ? "baseline-pending" : "approval-pending"
+        gate(fold, current, ctx.phases["plan-review"]).allowed
+          ? "baseline-pending"
+          : "approval-pending"
       );
     }
 
@@ -1353,7 +1406,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
         latest(fold, "bind")
       );
 
-      if (!gate(fold, current).allowed) {
+      if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
         return result("gate-blocked", { evidence: "approval" });
       }
 
@@ -1390,14 +1443,6 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("checks-pending");
       }
 
-      const inspections = inspectionSubjects(checks(derived.plan), criteria);
-
-      if (inspections.length) {
-        return result("inspection-pending", {
-          evidence: inspections.join(", "),
-        });
-      }
-
       if (!currentRuntimeVerification(fold, opened.seq)) {
         return result("verification-pending");
       }
@@ -1406,7 +1451,14 @@ export const resumeStatus = async (ctx: SessionScope) => {
         return result("cleanup-pending");
       }
 
-      return result("review-pending");
+      // A level that staffs no code round owes none, so the delivery gates name the next step.
+      if (codeReviewOwed(fold, ctx.phases["code-review"])) {
+        return result("review-pending");
+      }
+
+      const block = await deliveryReadiness(ctx, fold, cwd, opened.seq);
+
+      return block ? routed(block) : deliverable(fold, derived.plan);
     }
 
     const roundDir = reviewRoundDirectory(reviewDir, last);
@@ -1442,7 +1494,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
       return result("gate-blocked");
     }
 
-    if (!gate(fold, current).allowed) {
+    if (!gate(fold, current, ctx.phases["plan-review"]).allowed) {
       return result("gate-blocked", { evidence: "approval" });
     }
 
@@ -1675,24 +1727,14 @@ export const resumeStatus = async (ctx: SessionScope) => {
     }
 
     // After the findings are adjudicated, the delivery predicate names the first gate that `worktree deliver` would refuse. Only a `review` route depends on the round state.
-    const block = await deliveryReadiness(ctx, fold, cwd, opened.seq, {
-      caller: "status",
-    });
+    const block = await deliveryReadiness(ctx, fold, cwd, opened.seq);
 
     if (!block) {
-      // The predicate keeps its gate order; a review fix that no round reviews is routed once every gate passes.
-      const { owed } = owedLite(session, fold);
-
-      return owed?.kind === "code"
-        ? result("fix-review-lite-pending", { owedLite: owed })
-        : result("delivery-pending");
+      return deliverable(fold, derived.plan);
     }
 
     if (block.route !== "review") {
-      return result(
-        block.route,
-        block.evidence === undefined ? {} : { evidence: block.evidence }
-      );
+      return routed(block);
     }
 
     if (budget.state !== "allowed") {
@@ -1730,7 +1772,9 @@ export const resumeStatus = async (ctx: SessionScope) => {
       });
     }
 
-    return result("state-unreadable");
+    return result("state-unreadable", {
+      evidence: errorMessage(error).slice(0, EVIDENCE_MAX_CHARS),
+    });
   }
 };
 
@@ -1758,6 +1802,7 @@ export const statusShow = async (ctx: HandlerContext) => {
     session,
     manifest.repositoryRoot,
     deps,
+    ctx.phases["plan-review"],
     fold
   );
 

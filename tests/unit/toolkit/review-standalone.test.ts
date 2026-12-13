@@ -233,7 +233,7 @@ test("standalone review targets accept spec overrides and stable Git snapshots",
     f.artifact("strategy.design.context.md", CONTEXT_MAP);
     const pending = await call("design", design);
     assert.ok(
-      pending.output.summary.includes("launch: model native, no effort set")
+      pending.output.summary.includes("launch: model native, effort high")
     );
     await finish(pending, "design", design, f.spec);
 

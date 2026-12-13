@@ -16,6 +16,10 @@ import {
   TOOL_ACTIONS,
 } from "../../../skills/dispatch/scripts/toolkit/contracts.ts";
 import {
+  STRUCTURED_SUMMARY_MAX_BYTES,
+  SUMMARY_MAX_BYTES,
+} from "../../../skills/dispatch/scripts/toolkit/output.ts";
+import {
   KINDS,
   recordSchemas,
   validateRecord,
@@ -268,7 +272,12 @@ describe("contracts and help call table", () => {
     const approval = schemas.find((schema) => schema.kind === "approval");
     assert.ok(approval && !approval.phased);
     assert.deepEqual(approval.required, ["spec"]);
-    assert.deepEqual(approval.optional, ["plan", "design", "allIncrements"]);
+    assert.deepEqual(approval.optional, [
+      "plan",
+      "design",
+      "allIncrements",
+      "delegatedFrom",
+    ]);
 
     assert.deepEqual(
       integrate.phases.find((phase) => phase.phase === "verification-brief")
@@ -356,11 +365,17 @@ describe("contracts and help call table", () => {
             withOptional["ruling"] = "met";
           }
 
+          // A delegated approval is the orchestrator's append, never the user's.
+          const by =
+            schema.kind === "approval" && field === "delegatedFrom"
+              ? "orchestrator"
+              : "user";
+
           assert.doesNotThrow(
             () =>
               validateRecord({
                 kind: schema.kind,
-                by: "user",
+                by,
                 quote: "approved",
                 key: `k:${schema.kind}:${field}`,
                 data: withOptional,
@@ -679,6 +694,17 @@ describe("contracts and help call table", () => {
       FLAG_GRAMMAR.get("message")?.actions.includes("worktree deliver"),
       true
     );
+  });
+
+  test("the call table intro states the structured JSON summary bound and its pointer fallback", () => {
+    const intro = renderCallTable();
+
+    assert.ok(
+      intro.includes(
+        `whole up to ${STRUCTURED_SUMMARY_MAX_BYTES} B, else \`{"truncated":true,"bytes":<n>}\``
+      )
+    );
+    assert.ok(intro.includes(`\`summary\` <=${SUMMARY_MAX_BYTES} B`));
   });
 
   test("renderCallTable and dispatch help call table emit all contracts within the byte limit", async () => {

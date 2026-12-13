@@ -34,6 +34,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/review-fix.ts";
 import {
   defined,
+  flag,
   jsonObject,
   narrow,
   optional,
@@ -322,11 +323,11 @@ describe("toolkit CLI contract", () => {
   test("--review-fix is refused outside worktree commit as --review-fix-json is", async () => {
     const f = sessionFixture({ memory: true });
 
-    const refuse = async (flag: string, message: RegExp) => {
+    const refuse = async (option: string, message: RegExp) => {
       f.lines.length = 0;
       assert.equal(
         await main(
-          ["status", "show", flag, "{}", "--session", f.session],
+          ["status", "show", option, "{}", "--session", f.session],
           f.deps
         ),
         1
@@ -902,7 +903,7 @@ describe("toolkit CLI contract", () => {
     const f = sessionFixture({ memory: true });
 
     try {
-      for (const flag of ["--model", "--effort"]) {
+      for (const option of ["--model", "--effort"]) {
         f.lines.length = 0;
         assert.equal(
           // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -914,21 +915,21 @@ describe("toolkit CLI contract", () => {
               f.session,
               "--host",
               "codex",
-              flag,
+              option,
               "m",
             ],
             f.deps
           ),
           1,
-          flag
+          option
         );
         assert.deepEqual(
           { reason: f.output().reason, summary: f.output().summary },
           {
             reason: "invalid-input",
-            summary: `${flag} is only for delegate run and review run`,
+            summary: `${option} is only for delegate run and review run`,
           },
-          flag
+          option
         );
       }
     } finally {
@@ -1023,6 +1024,69 @@ test("lint run on a bound plan checks the governing spec's requirements", async 
       f.output().summary,
       /unsatisfied-requirement: Requirement REQ-2 is not cited by a criterion/u
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a malformed or invalid config refuses config-invalid on every action but doctor run", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const configRoot = path.join(f.root, "config-root");
+    fs.mkdirSync(configRoot);
+
+    const actions = [
+      ["status", "show"],
+      ["ledger", "query"],
+      ["worktree", "deliver", "--message", "land the work"],
+    ];
+
+    for (const [body, fragment] of [
+      ["{", "in JSON"],
+      ['{"unknown-key": true}', "Unrecognized"],
+    ] as const) {
+      fs.writeFileSync(path.join(configRoot, "config.jsonc"), body);
+
+      for (const args of actions) {
+        f.lines.length = 0;
+        const before = foldLedger(f.session).records.length;
+
+        assert.equal(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
+          await main([...args, "--session", f.session], {
+            ...f.deps,
+            configRoot,
+          }),
+          2,
+          args.join(" ")
+        );
+
+        const refused = f.output();
+
+        assert.equal(refused.reason, "config-invalid", args.join(" "));
+        assert.ok(refused.summary.includes(fragment), refused.summary);
+        assert.equal(foldLedger(f.session).records.length, before);
+      }
+
+      f.lines.length = 0;
+      assert.equal(
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each config is observed alone
+        await main(
+          ["doctor", "run", "--host", "codex", "--session", f.session],
+          {
+            ...f.deps,
+            configRoot,
+            skillRoot: configRoot,
+          }
+        ),
+        0
+      );
+      assert.equal(
+        readJson(defined(f.output().path), withFields({ ok: flag })).ok,
+        false
+      );
+    }
   } finally {
     f.cleanup();
   }
@@ -1778,10 +1842,10 @@ test("rejects --reuse and --fresh outside check run or combined", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
-    for (const flag of ["--reuse", "--fresh"]) {
+    for (const option of ["--reuse", "--fresh"]) {
       for (const argv of [
-        ["status", "show", flag, "--session", f.session],
-        ["doctor", "run", flag, "--host", "opencode", "--session", f.session],
+        ["status", "show", option, "--session", f.session],
+        ["doctor", "run", option, "--host", "opencode", "--session", f.session],
       ]) {
         f.lines.length = 0;
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
@@ -1793,23 +1857,26 @@ test("rejects --reuse and --fresh outside check run or combined", async () => {
       f.lines.length = 0;
 
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const exit = await main(["check", "run", flag, "--session", f.session], {
-        ...f.deps,
-        // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
-        handler: async (ctx) => {
-          seenFlag = ctx.values[flag.slice(2)];
+      const exit = await main(
+        ["check", "run", option, "--session", f.session],
+        {
+          ...f.deps,
+          // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+          handler: async (ctx) => {
+            seenFlag = ctx.values[option.slice(2)];
 
-          return {
-            ok: true,
-            summary: "ok",
-            value: {},
-            exit: 0,
-          };
-        },
-      });
+            return {
+              ok: true,
+              summary: "ok",
+              value: {},
+              exit: 0,
+            };
+          },
+        }
+      );
 
-      assert.equal(exit, 0, flag);
-      assert.equal(seenFlag, true, flag);
+      assert.equal(exit, 0, option);
+      assert.equal(seenFlag, true, option);
     }
 
     f.lines.length = 0;
@@ -2873,6 +2940,167 @@ describe("refusals before any Git write", () => {
       }
 
       assert.deepEqual(kinds(f), []);
+    } finally {
+      f.cleanup();
+    }
+  });
+});
+
+// A value whose compact JSON is exactly `size` bytes.
+const valueOfBytes = (size: number) => ({
+  pad: "x".repeat(size - Buffer.byteLength(JSON.stringify({ pad: "" }))),
+});
+
+const respond =
+  (value: unknown): NonNullable<CliDeps["handler"]> =>
+  // oxlint-disable-next-line eslint/require-await -- type requires a Promise return; this mock has no awaitable work
+  async () => ({
+    ok: true,
+    summary: JSON.stringify(value),
+    value,
+    exit: 0,
+    // A recovery selection lets an enabled capture offer a resume reference.
+    recoverySelection: {
+      review: "code-integration",
+      targetHash: "a".repeat(64),
+      round: 1,
+      generation: 1,
+    },
+  });
+
+const framed = async (
+  f: ReturnType<typeof sessionFixture>,
+  args: string[],
+  handler: NonNullable<CliDeps["handler"]>,
+  deps: Partial<CliDeps> = {}
+) => {
+  f.lines.length = 0;
+
+  const exit = await main([...args, "--session", f.session], {
+    ...f.deps,
+    ...deps,
+    handler,
+  });
+
+  return { exit, out: f.output() };
+};
+
+describe("structured summary framing", () => {
+  const resume = ["status", "show", "--resume"];
+  const doctor = ["doctor", "run", "--host", "codex"];
+
+  test("a JSON summary of at most the structured bound prints intact and parses", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      for (const args of [resume, doctor]) {
+        const value = valueOfBytes(2048);
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
+        const { exit, out } = await framed(f, args, respond(value));
+
+        assert.equal(exit, 0, args.join(" "));
+        assert.equal(Buffer.byteLength(out.summary), 2048);
+        assert.deepEqual(JSON.parse(out.summary), value);
+        assert.deepEqual(readJson(defined(out.path), jsonObject), value);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("a larger JSON summary prints a valid pointer whose path holds the full value", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      for (const args of [resume, doctor]) {
+        const value = valueOfBytes(2049);
+
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
+        const { out } = await framed(f, args, respond(value));
+
+        assert.equal(
+          out.summary,
+          '{"truncated":true,"bytes":2049}',
+          args.join(" ")
+        );
+        assert.deepEqual(readJson(defined(out.path), jsonObject), value);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("a refusal and every other action keep the 1,024 B clip", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const prose = {
+        ok: false,
+        summary: "x".repeat(3000),
+        value: {},
+        exit: 0,
+        reason: "invalid-input",
+      };
+
+      for (const [args, handler] of [
+        // A prose summary fails the JSON parse, so a structured action clips it.
+        [resume, async () => await Promise.resolve(prose)],
+        [doctor, async () => await Promise.resolve(prose)],
+        // A JSON summary of an action outside the structured set is clipped.
+        [["status", "show"], respond(valueOfBytes(1500))],
+        [["ledger", "query"], respond(valueOfBytes(1500))],
+      ] as const) {
+        // oxlint-disable-next-line eslint/no-await-in-loop -- each reply is observed alone
+        const { out } = await framed(f, [...args], handler);
+
+        assert.equal(Buffer.byteLength(out.summary), 1024);
+        assert.ok(out.summary.endsWith("…"));
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("with diagnostics on, the resume reference joins the value whatever the summary size", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const skill = path.join(f.root, "skill");
+      fs.mkdirSync(skill, { recursive: true });
+      fs.writeFileSync(
+        path.join(skill, "config.jsonc"),
+        JSON.stringify({ diagnostics: true })
+      );
+
+      const small = await framed(f, resume, respond(valueOfBytes(100)), {
+        skillRoot: skill,
+      });
+
+      const { resumeRef } = narrow(
+        JSON.parse(small.out.summary),
+        withFields({ resumeRef: text })
+      );
+
+      assert.deepEqual(readJson(defined(small.out.path), jsonObject), {
+        ...valueOfBytes(100),
+        resumeRef,
+      });
+
+      const large = await framed(f, resume, respond(valueOfBytes(2048)), {
+        skillRoot: skill,
+      });
+
+      const stored = readJson(
+        defined(large.out.path),
+        withFields({ resumeRef: text })
+      );
+
+      assert.equal(
+        large.out.summary,
+        `{"truncated":true,"bytes":${Buffer.byteLength(JSON.stringify(stored))}}`
+      );
+      assert.ok(stored.resumeRef !== "");
     } finally {
       f.cleanup();
     }

@@ -19,6 +19,7 @@ import {
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   capSummary,
+  printReply,
   skeletonSummary,
   summaryWithItems,
 } from "../../../skills/dispatch/scripts/toolkit/output.ts";
@@ -181,8 +182,12 @@ test("summary byte cap preserves large delegate answers review findings and nati
           reasoning: {
             codex: {
               nativeSubagentsOnly: native,
-              targets: Array.from({ length: native ? 20 : 1 }, () => ({
-                medium: { model: "fixture" },
+              // A native-only target needs its own model and an effort to pass config validation.
+              targets: Array.from({ length: native ? 20 : 1 }, (_, i) => ({
+                medium: {
+                  model: i === 0 ? "fixture" : `fixture-${i}`,
+                  ...(native && { effort: "high" }),
+                },
               })),
             },
           },
@@ -368,6 +373,40 @@ test("summary byte cap includes marker and preserves multibyte code points", () 
   }
 });
 
+const print = (summary: string, opts?: { summaryMaxBytes: number }) => {
+  const lines: string[] = [];
+  printReply(
+    (line) => {
+      lines.push(line);
+    },
+    { ok: true, summary },
+    opts
+  );
+
+  return parseJson(defined(lines[0]), withFields({ summary: text })).summary;
+};
+
+const json = (size: number) =>
+  JSON.stringify({
+    pad: "x".repeat(size - Buffer.byteLength('{"pad":""}')),
+  });
+
+test("printReply clips a summary at 1,024 B unless the caller sets the structured bound", () => {
+  // `status show --resume` and `doctor run` print summaries up to 2,048 B intact.
+  const structured = { summaryMaxBytes: 2048 };
+
+  // A summary at the structured bound prints whole, and as JSON it parses.
+  const whole = json(2048);
+  assert.equal(print(whole, structured), whole);
+
+  // Without the option the same summary takes the 1,024 B clip, and so does a refusal's prose.
+  for (const long of [whole, "界".repeat(1000)]) {
+    const clipped = print(long);
+    assert.ok(Buffer.byteLength(clipped) <= 1024);
+    assert.ok(clipped.endsWith("…"));
+  }
+});
+
 test("summary byte cap keeps the full gated multibyte brief for two hundred criteria", async () => {
   const f = sessionFixture();
 
@@ -549,14 +588,19 @@ test("summary byte cap applies to every tool with full result files including re
       f.lines.length = 0;
       assert.equal(
         // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-        await main([...args, "--session", f.session], {
-          ...f.deps,
-          skillRoot: skill,
-        }),
+        await main(
+          [...args, "--session", f.session],
+          // Only `doctor run` reports an invalid config; every other action refuses it, so it reads the default root.
+          args[0] === "doctor" ? { ...f.deps, skillRoot: skill } : f.deps
+        ),
         exit
       );
       const output = f.output();
-      assert.ok(Buffer.byteLength(output.summary) <= 1024);
+      // `doctor run` frames its JSON summary at the structured bound (2,048 B).
+      assert.ok(
+        Buffer.byteLength(output.summary) <=
+          (args[0] === "doctor" ? 2048 : 1024)
+      );
       assert.ok(fs.existsSync(defined(output.path)));
       // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
       const result = JSON.parse(fs.readFileSync(defined(output.path), "utf-8"));
@@ -651,7 +695,13 @@ test("summary byte cap keeps all report rows in its result file", async () => {
     });
     const skill = path.join(f.root, "skill");
     fs.mkdirSync(skill);
-    fs.writeFileSync(path.join(skill, "config.jsonc"), '{"diagnostics":false}');
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        diagnostics: false,
+        reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+      })
+    );
 
     assert.equal(
       await main(["report", "render", "--session", f.session], {

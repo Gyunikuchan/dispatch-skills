@@ -1090,6 +1090,30 @@ export const gitModel = (ignored: readonly string[] = []) => {
       : ok(`${at.kind}\n`);
   };
 
+  // Only `show <rev>:<path>` is modelled: it prints that blob.
+  const show = (checkout: Checkout, args: readonly string[]) => {
+    const [spec, ...extra] = args;
+    const colon = spec?.indexOf(":") ?? -1;
+
+    if (spec === undefined || extra.length > 0 || colon < 1) {
+      return unmodelled(["show", ...args]);
+    }
+
+    const rev = spec.slice(0, colon);
+    const file = spec.slice(colon + 1);
+    const entries = treeIshOf(checkout, rev);
+
+    if (entries === undefined) {
+      return fatal(`invalid object name '${rev}'.`);
+    }
+
+    const blob = entries.get(file);
+
+    return blob === undefined
+      ? fatal(`path '${file}' does not exist in '${rev}'`)
+      : ok(blobs.get(blob)?.toString("utf-8") ?? "");
+  };
+
   const storeIndex = (file: string, tree: string) => {
     indexes.set(keyOf(file), tree);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -1896,6 +1920,10 @@ export const gitModel = (ignored: readonly string[] = []) => {
 
       case "cat-file": {
         return catFile(checkout, rest);
+      }
+
+      case "show": {
+        return show(checkout, rest);
       }
 
       case "read-tree": {

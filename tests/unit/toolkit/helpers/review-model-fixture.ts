@@ -241,7 +241,7 @@ export const nativeTask = async (rounds: number, nativeOnly = false) => {
         reasoning: {
           codex: {
             nativeSubagentsOnly: true,
-            targets: [{ low: { model: "native" } }],
+            targets: [{ low: { model: "native", effort: "high" } }],
           },
         },
         phases: {

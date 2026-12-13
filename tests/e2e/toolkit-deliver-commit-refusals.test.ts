@@ -69,7 +69,14 @@ describe("worktree deliver landing recovery, refusals", () => {
       await landTask(other);
 
       const from = head(r);
-      const entries = foldLedger(other.session).records.length;
+
+      // Check evidence rows are fixture seeding, not delivery state.
+      const entryCount = () =>
+        foldLedger(other.session).records.filter(
+          (record) => record.kind !== "evidence"
+        ).length;
+
+      const entries = entryCount();
 
       let waited = 0;
 
@@ -109,7 +116,7 @@ describe("worktree deliver landing recovery, refusals", () => {
       assert.equal(second.output.reason, "lock-held");
       assert.equal(rows(other, "delivered").length, 0);
       assert.equal(
-        foldLedger(other.session).records.length,
+        entryCount(),
         entries + 1,
         "only the fixture verification record was added"
       );

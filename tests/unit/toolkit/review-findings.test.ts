@@ -885,6 +885,31 @@ test("findings file: alternate tags survive findings.json and render beside the 
   );
 });
 
+test("findings file: a persisted source tag renders after the category and before alternate tags, and only when present", () => {
+  const reported = {
+    ...ratedFinding,
+    category: "intent",
+    sourceTag: "spec",
+    alternateTags: ["correctness"],
+  };
+
+  const saved = narrow(
+    parseJson(JSON.stringify([reported, ratedFinding])),
+    (value): value is Finding[] => Array.isArray(value)
+  );
+
+  assert.equal(saved[0]?.sourceTag, "spec");
+
+  const rendered = renderFindingsFile(saved).split("\n");
+
+  assert.ok(
+    rendered.includes(
+      "- Rating: blocks/realistic; category intent (reported: spec) (alternate tags: correctness); scope in; origin fix-induced"
+    )
+  );
+  assert.equal(rendered.filter((item) => item.includes("reported:")).length, 1);
+});
+
 test("rulings template: the step-back outcome skeleton follows the findings only for a marked round", () => {
   const review = "plan-work.plan";
   const plain = rulingsTemplate(review, 2, [ratedFinding]);

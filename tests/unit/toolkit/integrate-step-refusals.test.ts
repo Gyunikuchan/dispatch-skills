@@ -10,7 +10,7 @@ import {
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
-import { sessionFixture } from "./helpers/session.ts";
+import { sessionFixture, skipLowApproval } from "./helpers/session.ts";
 
 const PLAN = [
   "# Work",
@@ -190,6 +190,41 @@ test("the integrate step refuses an unapproved plan before it reads the candidat
     assert.equal(refused.exit, 4);
     assert.equal(refused.reason, "missing-approval");
     assert.equal(records(), before);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("the integrate step follows the plan-review config: zero low targets skip approval at low and keep it at medium", async () => {
+  const { f, confirm, launched, step } = await bound();
+
+  try {
+    skipLowApproval(f);
+    await confirm();
+    await launched("T1", false);
+
+    for (const [level, reason] of [
+      ["medium", "missing-approval"],
+      ["low", "no-candidate"],
+    ] as const) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- the later level record replaces the earlier one
+      await appendRecords(
+        f.session,
+        {
+          kind: "level",
+          by: "orchestrator",
+          key: `level-${level}`,
+          data: { level },
+        },
+        f.deps
+      );
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each refusal is observed alone
+      const refused = await step("T1");
+
+      assert.equal(refused.exit, 4, level);
+      assert.equal(refused.reason, reason, level);
+    }
   } finally {
     f.cleanup();
   }

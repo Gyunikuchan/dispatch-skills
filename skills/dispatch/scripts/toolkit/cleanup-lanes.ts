@@ -369,6 +369,22 @@ export const cleanupObject = (value: unknown): CleanupCounts | undefined => {
     : undefined;
 };
 
+/** The body of the report's last ```` ```json ```` block, or undefined when none opens or closes or text other than whitespace follows it; fence lines match when trimmed, so padding and CRLF pass. */
+const trailingJsonBlock = (text: string) => {
+  const lines = text.split(/\r?\n/u);
+  const open = lines.findLastIndex((line) => line.trim() === "```json");
+
+  const close = lines.findIndex(
+    (line, index) => index > open && line.trim() === "```"
+  );
+
+  return open === -1 ||
+    close === -1 ||
+    lines.slice(close + 1).some((line) => line.trim() !== "")
+    ? undefined
+    : lines.slice(open + 1, close).join("\n");
+};
+
 /** The counts of a valid report, or why the report leaves its lane unfinished. */
 const readReport = (
   session: string,
@@ -384,7 +400,10 @@ const readReport = (
   }
 
   if (
-    text.split(/\r?\n/u).find((line) => line.trim() !== "") !== "Status: DONE"
+    text
+      .split(/\r?\n/u)
+      .find((line) => line.trim() !== "")
+      ?.trim() !== "Status: DONE"
   ) {
     return {
       cleanup: null,
@@ -392,25 +411,27 @@ const readReport = (
     };
   }
 
-  const start = text.lastIndexOf("```json");
+  const body = trailingJsonBlock(text);
 
-  const block =
-    start === -1
-      ? null
-      : /^```json\r?\n(?<body>[\s\S]*?)\r?\n```\s*$/u.exec(text.slice(start));
+  if (body === undefined) {
+    return {
+      cleanup: null,
+      problem: `report ${relative} has no cleanup JSON block`,
+    };
+  }
 
   let counts: CleanupCounts | undefined;
 
   try {
-    counts = cleanupObject(JSON.parse(block?.groups?.["body"] ?? ""));
+    counts = cleanupObject(JSON.parse(body));
   } catch {
-    // An unparsable block is the same defect as a missing one.
+    // A body that fails JSON.parse is the same defect as one that fails the cleanup shape.
   }
 
   if (!counts) {
     return {
       cleanup: null,
-      problem: `report ${relative} must end with the cleanup JSON block`,
+      problem: `report ${relative} cleanup JSON is unparsable`,
     };
   }
 

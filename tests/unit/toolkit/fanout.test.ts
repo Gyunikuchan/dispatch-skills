@@ -13,6 +13,7 @@ import {
 import type { DocStore } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { Invocation } from "../../../skills/dispatch/scripts/platforms/types.ts";
 import { resolveRoster } from "../../../skills/dispatch/scripts/policy/roster.ts";
+import type { PhasePolicy } from "../../../skills/dispatch/scripts/policy/roster.ts";
 import type { DiagnosticEvent } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { parseReport } from "../../../skills/dispatch/scripts/toolkit/domain/report.ts";
 import type { RosterSlot } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
@@ -610,6 +611,43 @@ test("fan-out native-only roster remains available on its host", () => {
     assert.equal(roster.rounds, 2);
     assert.equal(roster.targets.length, 1);
     assert.equal(defined(roster.targets[0]).native, true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("resolveSlots staffs one round for a partial code-review block and for a zero entry at another level", () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skillRoot = path.join(f.root, "skill");
+    fs.mkdirSync(skillRoot);
+    f.deps.skillRoot = skillRoot;
+    f.deps.orchestrator = { platform: "opencode", model: null };
+
+    const staffed = (level: "low" | "medium", review: PhasePolicy) => {
+      fs.writeFileSync(
+        path.join(skillRoot, "config.jsonc"),
+        JSON.stringify({
+          reasoning: { codex: { targets: [{ low: { model: "x" } }] } },
+          phases: { "code-review": review },
+        })
+      );
+      const roster = resolveSlots("code", level, f.deps);
+
+      return [roster.rounds, roster.targets.length];
+    };
+
+    assert.deepEqual(staffed("low", { targets: { low: 1 } }), [1, 1]);
+    assert.deepEqual(staffed("low", { rounds: { low: 2 } }), [2, 1]);
+    assert.deepEqual(
+      staffed("medium", { targets: { low: 0 }, rounds: { low: 0 } }),
+      [1, 1]
+    );
+    assert.deepEqual(
+      staffed("low", { targets: { low: 0 }, rounds: { low: 1 } }),
+      [0, 0]
+    );
   } finally {
     f.cleanup();
   }

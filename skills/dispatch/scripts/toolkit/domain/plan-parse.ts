@@ -28,6 +28,7 @@ import { joinTaskMap, lintTaskSections, lintTasks } from "./plan-graph.ts";
 import {
   ACTION_HEADING,
   AUTOMATED_ENTRY,
+  COVERED_BY_CRITERIA,
   TASK_HEADING,
   PROSE_PLACEHOLDER,
   checkPathTokens,
@@ -35,6 +36,7 @@ import {
   isTestPath,
   isTestSupportPath,
   lintAutomatedDuplicates,
+  lintCoveredByCriteria,
   lintGlanceRestatesTaskMap,
   lintNotes,
   normalizePlanPath,
@@ -126,7 +128,7 @@ export const parsePlan = (source: string): PlanResult => {
   const { changes, tasks: sections } = parseChanges(lines, out);
   const taskRows = parseTaskMap(lines, out);
   const tasks = joinTaskMap(sections, taskRows, out);
-  const verification = parseVerification(lines, out);
+  const { covered, ...verification } = parseVerification(lines, out);
   const criteria = parseCriteria(lines, changes, out);
   const seamDeclarations = parseSeamDeclarations(lines);
   const seams = seamsFromDeclarations(seamDeclarations);
@@ -151,6 +153,7 @@ export const parsePlan = (source: string): PlanResult => {
   lintTaskSections(sections, out);
   const overlapWarnings = lintTasks(tasks, changes, criteria, out);
   lintAutomatedDuplicates(verification, criteria, out);
+  lintCoveredByCriteria(covered, criteria, out);
   lintNotes(lines, out);
 
   if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
@@ -1189,11 +1192,34 @@ const excluded = (line: number, value: string) =>
 
 // SECTION: Verification and criteria
 
+/** The `- None: <reason>` entry and the `- Covered by criteria` line of an Automated Tests section; the marker names the criterion `Check:` commands as the automated tests, and `parsePlan` warns when no criterion has one. */
+const automatedMarkers = (section: readonly StructuralLine[]) => {
+  const noneEntry = section.find(({ text }) =>
+    /^-\s+None:\s*\S.*$/u.test(text)
+  );
+
+  return {
+    noneEntry,
+    none: noneEntry
+      ? noneEntry.text.replace(/^-\s+None:\s*/u, "").trim()
+      : null,
+    covered:
+      section.find(({ text }) => COVERED_BY_CRITERIA.test(text))?.line ?? null,
+  };
+};
+
 const parseVerification = (
   lines: readonly StructuralLine[],
   out: LintDefect[]
 ) => {
-  const empty = { automated: [], automatedLines: [], none: null, manual: [] };
+  const empty = {
+    automated: [],
+    automatedLines: [],
+    none: null,
+    manual: [],
+    covered: null,
+  };
+
   const ranges = sectionRanges(lines, PLAN_HEADINGS.verification);
   const [range] = ranges;
 
@@ -1282,13 +1308,7 @@ const parseVerification = (
     }
   }
 
-  const noneEntry = section.find(({ text }) =>
-    /^-\s+None:\s*\S.*$/u.test(text)
-  );
-
-  const none = noneEntry
-    ? noneEntry.text.replace(/^-\s+None:\s*/u, "").trim()
-    : null;
+  const { noneEntry, none, covered } = automatedMarkers(section);
 
   if (noneEntry) {
     out.push(
@@ -1301,12 +1321,12 @@ const parseVerification = (
   }
 
   // Fenced commands are not parsed into `automated`, so they cannot satisfy the section.
-  if (!automated.length && !noneEntry) {
+  if (!automated.length && !noneEntry && covered === null) {
     out.push(
       lint(
         "automated-command",
         lines[start]?.line ?? null,
-        "Automated Tests requires a command or - None: <reason>."
+        "Automated Tests requires a command, - Covered by criteria, or - None: <reason>."
       )
     );
   }
@@ -1325,7 +1345,7 @@ const parseVerification = (
           ({ text }) => /^[-*+]\s+(?<cap1>.+)$/u.exec(text)?.[1]?.trim() ?? []
         );
 
-  return { automated, automatedLines, none, manual };
+  return { automated, automatedLines, none, manual, covered };
 };
 
 const parseCriteria = (

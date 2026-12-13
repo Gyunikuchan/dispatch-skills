@@ -4,6 +4,7 @@ import { CRITERION_ID_SOURCE, isCriterionId } from "./ids.ts";
 import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
 import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
 import { lint } from "./plan-schema.ts";
+import { skipsToolEvidence } from "./types.ts";
 import type {
   LintDefect,
   ParsedPlan,
@@ -45,9 +46,9 @@ export const joinTaskMap = (
       if (task.title !== row.title) {
         out.push(
           lint(
-            "task-map",
+            "task-map-title",
             row.line,
-            `Task Map title for ${row.id} must match its Proposed Changes heading "${task.title}".`
+            `Task Map title for ${row.id} differs from its Proposed Changes heading "${task.title}"; lint run --fix syncs it.`
           )
         );
       }
@@ -473,12 +474,15 @@ const lintTaskCriteria = (
           `Criterion ${criterion.id} maps to no Task Map row; add it to a task's Criteria cell or provide Integration: <reason>.`
         )
       );
-    } else if (!criterion.integration.trim() || !criterion.verify.length) {
+    } else if (
+      !criterion.integration.trim() ||
+      (!criterion.verify.length && !skipsToolEvidence(criterion.evidence))
+    ) {
       out.push(
         lint(
           "task-criteria",
           criterion.line,
-          `Integration criterion ${criterion.id} requires a reason and a Check command.`
+          `Integration criterion ${criterion.id} requires a reason and, unless its Evidence is review or inspect, a Check command.`
         )
       );
     }

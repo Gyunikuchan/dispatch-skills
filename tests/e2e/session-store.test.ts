@@ -98,7 +98,10 @@ describe("session store across processes", () => {
       fs.cpSync(f.deps.skillRoot, skill, { recursive: true });
       fs.writeFileSync(
         path.join(skill, "config.local.jsonc"),
-        JSON.stringify({ diagnostics: true })
+        JSON.stringify({
+          diagnostics: true,
+          reasoning: { claude: { targets: [{ low: { model: "fake" } }] } },
+        })
       );
 
       const {

@@ -142,7 +142,7 @@ test("toolkit worktree review excludes unignored session state and preserves com
       reasoning: {
         codex: {
           nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native" } }],
+          targets: [{ low: { model: "native", effort: "high" } }],
         },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
@@ -315,7 +315,7 @@ test("toolkit worktree review snapshots a gitignored session without failing on 
       reasoning: {
         codex: {
           nativeSubagentsOnly: true,
-          targets: [{ low: { model: "native" } }],
+          targets: [{ low: { model: "native", effort: "high" } }],
         },
       },
       phases: { "code-review": { targets: { low: 1 }, rounds: { low: 2 } } },
