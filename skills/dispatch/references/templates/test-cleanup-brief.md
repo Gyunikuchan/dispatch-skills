@@ -4,28 +4,28 @@ Work only in `{{integrationPath}}`. Edit only cleanup-owned files: test paths (a
 
 ## Objective
 
-Prune stale, redundant, and over-tiered tests under the rules below.
+Delete, merge or downgrade each test in reach that does not earn its place under `## Quality`. Leave every other test untouched.
 
 ## Scope
 
 1. Run `git diff <base>..HEAD` and `git diff --name-only <base>..HEAD` in `{{integrationPath}}` (base `{{base}}`).
 <!-- mode: single -->
-2. Sweep diff-touched test files, overlapping tests, and untouched test files for changed symbols or modified spec requirements to delete or update stale tests; keep unrelated tests untouched.
+2. Reach: every test in each diff-touched test file, plus tests that cover changed symbols or changed spec requirements. Search for those tests outside the touched files.
 <!-- /mode: single -->
 <!-- mode: diff -->
-2. You clean one file-disjoint lane of a larger diff: edit only {{lanePaths}}. Sweep those files and the tests that overlap them for changed symbols or modified spec requirements to delete or update stale tests; keep unrelated tests untouched. Report a shared helper outside your paths as a concern, because another lane or the sweep owns it.
+2. You clean one file-disjoint lane of a larger diff: edit only {{lanePaths}}. Reach: every test in those files, plus tests there that cover changed symbols or changed spec requirements. Report a shared helper outside your paths as a concern, because another lane or the sweep owns it.
 <!-- /mode: diff -->
 <!-- mode: sweep -->
-2. The diff lanes are done and wrote these reports: {{laneReports}}. Read them as leads, not as truth. Sweep every cleanup-owned path for references the lanes left stale (a deleted helper, a renamed fixture, a merged test that a retained `Check:` names) and repair them; you may edit any cleanup-owned path.
+2. The diff lanes are done and wrote these reports: {{laneReports}}. Read them as leads, not as truth. Reach: tests outside every lane's paths that cover changed symbols or changed spec requirements. Repair references the lanes left stale (a deleted helper, a renamed fixture, a merged test that a retained `Check:` names); you may edit any cleanup-owned path.
 <!-- /mode: sweep -->
 3. Read `{{planPath}}` whole; map deleted, merged, or downgraded tests to criteria via `Tests:` and `Check:`.
 
 ## Rules
 
-- Apply `## Quality` below (executing `- Prune:` and ignoring `- Writer focus`) to in-scope tests.
-- Delete or downgrade a test only when its coverage survives: cite the surviving test path and contract oracle, or the prune reason for a `- Prune:` `the past`/`nothing` prune. A downgrade must leave every retained criterion's `Check:` running a test, through replacement paths a non-removed `Check:` or `contract` command already runs. Keep uncited or uncertain tests intact and flag them, and any downgrade that would empty a `Check:`, under concerns.
-- Merges/renames keep every name a retained criterion `Check` selects.
-- Run only edited test files after edits; fix tests you broke and revert unjustified deletions.
+- Judge each test in reach by `## Quality`, starting with `- Prune:`.
+- Judge tests the diff adds or changes, and tests of changed symbols, first. When reach is too large to judge whole, stop after those, report `DONE` and list each unjudged file under concerns: a lane report with another status relaunches the lane with the same reach.
+- When none of a criterion's tests earns its place, delete them all and list the criterion in `removed`. Every other criterion keeps a running test: merges and renames keep every name its `Check:` selects.
+- Run only edited test files after edits; fix tests you broke and revert deletions you cannot justify.
 - Flag needed production fixes, test-only production helpers, or apparent pre-existing defects under concerns without silently altering production or expected test behavior.
 
 ## Quality
@@ -38,7 +38,7 @@ Prune stale, redundant, and over-tiered tests under the rules below.
 Write your whole report to `{{reportPath}}` and reply with only its status. The file's first line is exactly `Status: DONE`, `Status: BLOCKED` or `Status: NEEDS_CONTEXT`; the toolkit ignores a report with any other first line.
 
 <!-- /mode: lane -->
-Report status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; one-line summary; changed files (cite coverage-preserving edits as `<removed/downgraded test> -> <surviving test path>: <contract oracle>`, and no-coverage `the past`/`nothing` prunes as `<removed test> -> <prune reason>`); swept symbols and requirements; commands and results; concerns.
+Report status `DONE`, `BLOCKED` or `NEEDS_CONTEXT`; one-line summary; changed files; commands and results; concerns. List every removed test on its own line with its reason: `<test file> › <test name>: <deleted|merged into <name>|downgraded to <layer>> — <failed gate or prune class>`.
 
 End with one fenced `json` block and nothing after:
 

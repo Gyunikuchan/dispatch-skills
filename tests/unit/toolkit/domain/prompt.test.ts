@@ -71,8 +71,8 @@ function gcd(left: number, right: number) {
 const SHARED_FAMILY_AUDIENCE = [
   ["intent", "code,plan,design,writer"],
   ["maintainability", "code,plan,design,writer"],
-  ["correctness", "code,plan,design,writer,cleanup,verifier"],
-  ["reliability", "code,plan,design,writer,cleanup"],
+  ["correctness", "code,plan,design,writer,verifier"],
+  ["reliability", "code,plan,design,writer"],
   ["security", "design,plan"],
   ["security", "code,writer"],
   ["performance", "code,plan,design,writer"],
@@ -104,7 +104,7 @@ function sharedBarLines() {
     "- Git rule: no writes.",
     "<!-- for: code,plan,design,writer -->",
     "- Reviewer and writer shared.",
-    "<!-- for: code,plan,design,writer,cleanup -->",
+    "<!-- for: code,plan,design,writer -->",
     // NOTE: parity: qualityCriteria swaps this exact link text (DOCUMENT_LAYERS_LINK in prompt.ts) for the inlined layers.
     "- Altitude shared. Check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. tail.",
     "<!-- for: author -->",
@@ -1236,8 +1236,8 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     /document layers/u
   );
 
-  // The verifier and explorer slices hold no layers bullet, so the link guard exempts them.
-  for (const consumer of ["verifier", "explorer"] as const) {
+  // The cleanup, verifier and explorer slices hold no layers bullet, so the link guard exempts them.
+  for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
     assert.doesNotThrow(
       () => qualityCriteria(noLayers, consumer, 0, specStage),
       consumer
@@ -1430,7 +1430,7 @@ const REAL_BAR_FAMILIES = {
     "testing",
     "decomposition",
   ],
-  cleanup: ["correctness", "reliability", "testing"],
+  cleanup: ["testing"],
   verifier: ["correctness", "testing"],
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
@@ -1512,8 +1512,8 @@ test("verifier quality without test edits still throws when the shared slice lea
   );
 
   const dropped = bar.replace(
-    "<!-- for: code,plan,design,writer,cleanup,verifier -->\n- **correctness**",
-    "<!-- for: code,plan,design,writer,cleanup -->\n- **correctness**"
+    "<!-- for: code,plan,design,writer,verifier -->\n- **correctness**",
+    "<!-- for: code,plan,design,writer -->\n- **correctness**"
   );
 
   assert.notEqual(dropped, bar);
@@ -1526,18 +1526,18 @@ test("verifier quality without test edits still throws when the shared slice lea
 test("REQUIRED_RULES_BY_CONSUMER: a tag edit that drops, leaks or doubles a required family throws for the consumer", () => {
   const bar = compliantBar();
 
-  const droppedFromCleanup = bar.replace(
-    "<!-- for: code,plan,design,writer,cleanup,verifier -->\n- **correctness**",
-    "<!-- for: code,plan,design,writer,verifier -->\n- **correctness**"
+  const leakedIntoCleanup = bar.replace(
+    "<!-- for: code,plan,design,writer,verifier -->\n- **correctness**",
+    "<!-- for: code,plan,design,writer,cleanup,verifier -->\n- **correctness**"
   );
 
-  assert.notEqual(droppedFromCleanup, bar);
+  assert.notEqual(leakedIntoCleanup, bar);
   assert.throws(
-    () => qualityCriteria(droppedFromCleanup, "cleanup", 0, specStage),
-    /Quality families mismatch for consumer "cleanup": expected correctness, reliability, testing, got reliability, testing/u
+    () => qualityCriteria(leakedIntoCleanup, "cleanup", 0, specStage),
+    /Quality families mismatch for consumer "cleanup": expected testing, got correctness, testing/u
   );
   assert.doesNotThrow(() =>
-    qualityCriteria(droppedFromCleanup, "verifier", 0, specStage)
+    qualityCriteria(leakedIntoCleanup, "verifier", 0, specStage)
   );
 
   const leakedIntoVerifier = bar.replace(
@@ -1679,14 +1679,11 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
     "- Precedence:",
     "- Report host-rule/brief conflicts",
     "- Evidence:",
-    "- **correctness** —",
     "- **testing** —",
     "4. Unique kill:",
   ];
 
   const keptByCleanupOnly = [
-    "- Altitude:",
-    "- **reliability** —",
     "- Run no Git write commands",
     "- Shape:",
     "- Prune:",
@@ -1694,6 +1691,9 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
   ];
 
   const keptByNeither = [
+    "- Altitude:",
+    "- Durable text:",
+    "- **reliability** —",
     "- **intent** —",
     "- **maintainability** —",
     "- **security** —",
@@ -1824,7 +1824,7 @@ test("quality bullets reach only their audience: labels sliced per consumer on t
     "- Writer focus": ["writer"],
     "- Naming & comments:": ["code", "writer"],
     "- Safe DRY:": ["code", "writer"],
-    "- Altitude:": ["code", "plan", "design", "writer", "cleanup"],
+    "- Altitude:": ["code", "plan", "design", "writer"],
   } as const;
 
   for (const consumer of qualityConsumers) {

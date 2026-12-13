@@ -17,12 +17,13 @@ import {
   currentBase,
   integratedTasks,
   integrationRecord,
+  openingSeq,
 } from "./integration-state.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { artifactSections } from "./prompts.ts";
-import { latest } from "./records.ts";
+import { isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
 import {
   reviewerInputPath,
@@ -290,6 +291,18 @@ export const captureReviewTarget = async (
     base = currentBase(current);
     head = await gitOk(deps, cwd, ["rev-parse", "HEAD"]);
     summary = `Integrated tasks: ${tasks.join(", ")}`;
+
+    // NOTE: reviewers judge each test the current cleanup removed, so the summary names its commit; a zero-count cleanup made none.
+    const cleanup = current.records.findLast(
+      (row) =>
+        row.seq > openingSeq(current) &&
+        isPhase(row, "integrate", "test-cleanup")
+    );
+
+    if (cleanup && cleanup.data["to"] !== cleanup.data["from"]) {
+      const short = textValue(cleanup.data["to"]).slice(0, 12);
+      summary += `\n\nTest cleanup commit ${short}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${short}\`).`;
+    }
   } else if (target === "task") {
     if (typeof bind?.data["plan"] !== "string" || bind.data["plan"] === "") {
       throw new ToolError(

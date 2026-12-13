@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-15
-- **Updated**: 2026-12-10
+- **Updated**: 2026-12-12
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0017 (per-actor context packs with byte budgets)
 
@@ -24,9 +24,15 @@ Keep the writer execution protocol in the [writer brief](../../skills/dispatch/r
 
 ### Proportionality
 
-The quality bar holds one `- Proportionality:` bullet, the single home of when defensive work earns its place: a guard, fallback, refusal, validation branch or test is warranted when a reachable caller or input triggers the state and the expected harm exceeds its cost in code, tests, states and reading. Why: each guard is permanent reading and maintenance cost and a new surface for review findings, so an unconditional "handle every failing state" rule grows the code it meant to harden. Keep validation at trust boundaries (attacker-controlled input there is reachable) and the simplicity-floor protections; omit handling for guarantees that internal callers, types or validated input already give, and for states no caller can reach, which fail loudly; never swallow a reachable failure. The reliability, fix and new-mechanism bars apply to reachable states, and the review prompts, writer brief and [fix-review-lite](../../skills/dispatch/references/templates/fix-review-lite-brief.md) brief render the bullet from the quality bar instead of restating it.
+The quality bar holds one `- Proportionality:` bullet, the single home of when defensive work earns its place: a guard, fallback, refusal or validation branch is warranted when a reachable caller or input triggers the state and the expected harm exceeds its cost in code, tests, states and reading; test retention follows the [testing bar](../../skills/dispatch/references/templates/quality-bar.md#testing). Why: each guard is permanent reading and maintenance cost and a new surface for review findings, so an unconditional "handle every failing state" rule grows the code it meant to harden. Keep validation at trust boundaries (attacker-controlled input there is reachable) and the simplicity-floor protections; omit handling for guarantees that internal callers, types or validated input already give, and for states no caller can reach, which fail loudly; never swallow a reachable failure. The reliability, fix and new-mechanism bars apply to reachable states, and the review prompts, writer brief and [fix-review-lite](../../skills/dispatch/references/templates/fix-review-lite-brief.md) brief render the bullet from the quality bar instead of restating it.
 
 Evidence: across four sessions the orchestrator accepted 25 of about 35 `contrived` findings, and 15 of 16 "unhandled mechanism" claims on fixes were confirmed, so the unconditional new-mechanism bar fed a loop in which each fix added states the next round probed. Limits: the counts come from the ledgers of those four sessions, and reachability stays an agent judgement, so the text names the trigger path to check rather than a mechanical test. The bullet adds no check and removes no protection: the simplicity floor, `critical`-is-MUST and the rejected-MUST confirmation stay ([ADR 0005](0005-review-rounds-policy.md) records the adjudication side).
+
+### One testing home with a burden on keeping
+
+The quality bar's `#testing` section is the single home of test retention and prune rules, and opens with its why: each durable test must earn its place, because it costs run time, tokens and upkeep on every change. A test stays only when one line names the contract it guards and the regression only it catches; otherwise the cleanup worker deletes, merges or downgrades it and cites no surviving test. Why: a keep-on-doubt rule that demanded survivor citations left cleanup deleting nothing in 18 of 20 retained runs, and it contradicted the bar's own prune rule. Tests a criterion's `Check:` selects meet the same bar; when none earns its place, cleanup deletes them and lists the criterion in `removed`, which the toolkit already gates on clean passing pre-cleanup evidence and a changed declared `Tests:` path.
+
+The [test-cleanup brief](../../skills/dispatch/references/templates/test-cleanup-brief.md) points to the bar and states only the reach per mode: every test in each diff-touched test file plus tests of changed symbols or requirements, with a lane holding its own paths and the sweep the rest. Each worker judges tests the diff adds or changes and tests of changed symbols first; when reach is too large to judge whole, it stops after those and reports `DONE` with each unjudged file as a concern, because the toolkit relaunches a lane whose report has another status with the same reach. Its quality slice drops the bullets cleanup does not use. Each reply lists every removed test with its reason, and the code-review task summary of an integration names the cleanup commit, so reviewers judge each removed test from the commit itself instead of a separate log with its own lifecycle. [`optimise-tests`](../../.agents/skills/optimise-tests/SKILL.md) and the docs point to the bar instead of restating it.
 
 ### Per-actor context packs
 

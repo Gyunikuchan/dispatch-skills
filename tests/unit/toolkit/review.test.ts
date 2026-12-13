@@ -4516,6 +4516,76 @@ for (const item of reviewWarningCases) {
   });
 }
 
+const cleanupSummaryCases: {
+  name: string;
+  arrange: (f: ReviewFixture) => Promise<void>;
+  head: string;
+  line?: string;
+}[] = [
+  {
+    name: "a current cleanup commit",
+    arrange: async (f) => {
+      await recordToolCleanup(f, CLEANUP_HEAD);
+    },
+    head: CLEANUP_HEAD,
+    line: `Test cleanup commit ${CLEANUP_HEAD.slice(0, 12)}: judge each test it deletes, merges or downgrades against the testing bar (\`git show ${CLEANUP_HEAD.slice(0, 12)}\`).`,
+  },
+  {
+    name: "a zero-count cleanup record",
+    arrange: async (f) => {
+      await recordToolCleanup(f, INTEGRATION_HEAD);
+    },
+    head: INTEGRATION_HEAD,
+  },
+  {
+    name: "a cleanup record from an earlier opening",
+    arrange: async (f) => {
+      await recordToolCleanup(f, CLEANUP_HEAD);
+      await openReviewIntegration(f);
+    },
+    head: INTEGRATION_HEAD,
+  },
+  {
+    name: "no cleanup record",
+    arrange: async () => {
+      await Promise.resolve();
+    },
+    head: INTEGRATION_HEAD,
+  },
+];
+
+for (const item of cleanupSummaryCases) {
+  test(`integration review task summary with ${item.name}`, async () => {
+    const f = await fixture();
+
+    try {
+      fs.writeFileSync(f.plan, VALID_TASK_PLAN);
+      await openReviewIntegration(f);
+      await recordReviewVerification(f);
+      await item.arrange(f);
+      f.deps.run = integrationGit(() => item.head);
+
+      const reads = answerConfirmation(f);
+      const result = await f.call("code", "integration", "low");
+      assert.equal(result.exit, 0, JSON.stringify(result));
+
+      const { prompt } = defined(reads[0]);
+
+      assert.ok(prompt.includes("Integrated tasks: T1"), prompt);
+      assert.equal(
+        prompt.includes("Test cleanup commit"),
+        item.line !== undefined
+      );
+
+      if (item.line !== undefined) {
+        assert.ok(prompt.includes(item.line), prompt);
+      }
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
 test("reviewRun refuses broken-citation on new and superseded rounds but not native-pending resume", async () => {
   // 1. New round start refuses broken citation in plan and design without creating round.json or launching reviewers.
   const f1 = await fixture();

@@ -919,14 +919,8 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     laneReports: "`/session/.state/cleanup/L2-2.report.md`",
   };
 
-  // Each mode keeps its own marked blocks and drops the others, exactly as `brief test-cleanup` selects them.
-  const modes = {
-    single: "Sweep diff-touched test files",
-    diff: "You clean one file-disjoint lane",
-    sweep: "The diff lanes are done",
-  } as const;
-
-  for (const [mode, marker] of Object.entries(modes)) {
+  // Each mode keeps its own marked blocks and drops the others, exactly as `brief test-cleanup` selects them: the mode-only slots show which blocks stayed.
+  for (const mode of ["single", "diff", "sweep"] as const) {
     const rendered = renderTemplate("test-cleanup", brief, {
       blocks: [
         [String.raw`mode:\s*single`, mode === "single"],
@@ -938,19 +932,9 @@ test("templates: test cleanup brief keeps the placeholders the orchestrator fill
     });
 
     assert.doesNotMatch(rendered, /<!--|\{\{\w+\}\}|\]\(/u, mode);
-
-    assert.deepEqual(
-      Object.values(modes).filter((text) => rendered.includes(text)),
-      [marker],
-      mode
-    );
-
-    assert.equal(
-      rendered.includes("Write your whole report to"),
-      mode !== "single"
-    );
-    assert.equal(rendered.includes(slots.lanePaths), mode === "diff");
-    assert.equal(rendered.includes(slots.laneReports), mode === "sweep");
+    assert.equal(rendered.includes(slots.lanePaths), mode === "diff", mode);
+    assert.equal(rendered.includes(slots.laneReports), mode === "sweep", mode);
+    assert.equal(rendered.includes(slots.reportPath), mode !== "single", mode);
     assert.ok(rendered.includes('{"removed": [], "deleted": 0, "merged": 0}'));
   }
 });

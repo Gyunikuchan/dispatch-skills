@@ -796,7 +796,7 @@ describe("explorer brief", () => {
         "16,384",
       ]);
       assert.ok(
-        !brief.includes("Writer focus (task writers only"),
+        !brief.includes("Writer focus"),
         "explorer quality carries no writer directive"
       );
     } finally {
@@ -1527,7 +1527,7 @@ describe("test-cleanup brief", () => {
         '{"removed": [], "deleted": 0, "merged": 0}',
       ]);
       assert.ok(
-        !brief.includes("Writer focus (task writers only"),
+        !brief.includes("Writer focus"),
         "cleanup quality carries no writer directive"
       );
       const match = /`(?<g9>[^`]*work\.plan\.md)`/u.exec(brief);
@@ -2043,11 +2043,6 @@ describe("brief test-cleanup lanes", () => {
       assert.equal(step.lane, undefined);
       assert.ok(fs.existsSync(defined(step.briefPath)));
       assert.ok(!fs.existsSync(path.join(f.session, ".state/cleanup")));
-
-      assert.match(
-        fs.readFileSync(defined(step.briefPath), "utf-8"),
-        /Sweep diff-touched test files/u
-      );
     } finally {
       f.cleanup();
     }

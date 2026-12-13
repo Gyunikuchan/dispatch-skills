@@ -382,7 +382,7 @@ export const REQUIRED_RULES_BY_CONSUMER = {
     "testing",
     "decomposition",
   ],
-  cleanup: ["correctness", "reliability", "testing"],
+  cleanup: ["testing"],
   verifier: ["correctness", "testing"],
   explorer: [],
 } as const satisfies Record<QualityConsumer, readonly string[]>;
@@ -495,11 +495,12 @@ export const qualityCriteria = (
         throw new Error(`Empty quality section: ${section}`);
       }
 
-      // NOTE: the verifier and explorer slices carry no document layers bullet.
+      // NOTE: the cleanup, verifier and explorer slices carry no document layers bullet.
       if (
         section === "shared" &&
         consumer !== "explorer" &&
-        consumer !== "verifier"
+        consumer !== "verifier" &&
+        consumer !== "cleanup"
       ) {
         if (!out.includes(DOCUMENT_LAYERS_LINK)) {
           throw new Error(`Missing document layers link in shared section`);

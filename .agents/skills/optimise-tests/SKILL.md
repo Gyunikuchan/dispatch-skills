@@ -62,7 +62,7 @@ Launch parallel read-only recon scouts using `utility[<platform>].launchAs` (or 
 
 - **Stale tests** guarding removed, moved, or superseded specs or code (_the past_).
 - **Over-tiered tests** observable at a cheaper layer (unit over integration over e2e).
-- **Low-signal or trivial tests** (_nothing_, _the implementation_, or straight-line/lightly-branching glue without complex logic or simplicity-floor boundaries per [testing quality bar](../../../skills/dispatch/references/templates/quality-bar.md#testing)).
+- **Low-signal tests** that fail the keep burden of the [testing quality bar](../../../skills/dispatch/references/templates/quality-bar.md#testing).
 - **Slow or test-dense files** needing splitting, rewriting, or consolidation.
 - **Test-only production helpers** referenced only by deleted or candidate tests.
 
@@ -77,7 +77,7 @@ Launch up to `writeConcurrency` cleanup subagents in parallel using `utility[<pl
 ```text
 Optimise these test files: <assigned test file paths>.
 Baseline failures in scope (preserve untouched pending lead/user disposition): <file:test-title list from <work>/before/inventory.json and <work>/before/npm-test.log, or none>.
-Standard: read skills/dispatch/references/templates/quality-bar.md#testing and aggressively delete, merge, rewrite, or downgrade in-scope tests (including stale tests) under its four retention gates and - Prune: rules.
+Standard: read skills/dispatch/references/templates/quality-bar.md#testing and aggressively delete, merge, rewrite, or downgrade every in-scope test that does not earn its place under it.
 Boundaries: edit only your assigned test files; keep listed baseline-failing tests and lead-owned exclusions (tests/helpers/**, tests/fixtures/**, tests/unit/*/fixtures/**) untouched; run no Git write commands and no Dispatch toolkit commands.
 Verify: run the focused Node test command from AGENTS.md § Verification Details over your surviving assigned test files (account for any whole-file deletions in the report).
 Report: changed and deleted paths, deleted/merged/rewritten counts, test pass/fail output, and any proposed cross-file moves, cross-layer tier downgrades, shared helper/fixture edits, or test-only production helpers for the lead.

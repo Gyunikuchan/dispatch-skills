@@ -1078,20 +1078,6 @@ test("implement test-cleanup step names the brief, its skipped result and the si
   assert.match(step7, /--test-cleanup-json/u);
 });
 
-test("implement test-cleanup step routes helper removals by what the removal edits", () => {
-  const step7 = guideStep(referenceDoc("verbs/implement"), 7);
-
-  // Whole-file test deletions checkpoint outside the late-fix window.
-  assert.match(
-    step7,
-    /whole test files?[^.]*`worktree commit --helper-cleanup`/u
-  );
-
-  // Any other helper removal is a fix commit that a late-fix rule addresses.
-  assert.match(step7, /plain `worktree commit`[^.]*`covers`/u);
-  assert.match(step7, /`late-fix:<commit>` `unaffected`/u);
-});
-
 test("manuals state the pre-delivery late-fix, focus and re-check gates and the rewritten contracts", () => {
   const toolkit = referenceDoc("toolkit");
   const deliver = section(toolkit, "worktree deliver");

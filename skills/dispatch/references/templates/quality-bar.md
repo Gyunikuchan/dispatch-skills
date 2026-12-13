@@ -24,11 +24,11 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - Evidence: Limit external-format claims to the inspected sample; state the uncertainty. Back an absence claim with direct host-supported evidence (index query, exhaustive listing) after checking the search's blind spots (ignored paths, dynamic dispatch); else mark unverified.
 
-<!-- for: code,plan,design,writer,cleanup -->
+<!-- for: code,plan,design,writer -->
 
 - Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.
 
-<!-- for: code,plan,writer,cleanup -->
+<!-- for: code,plan,writer -->
 
 - Durable text: code, tests, docs and commits outlive plans and sessions, so name by behaviour and rationale, not by an ID or path that dies with its artifact.
 
@@ -46,7 +46,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- Proportionality: a guard, fallback, refusal, validation branch or test earns its place when a reachable caller or input triggers the state and the expected harm exceeds its cost in code, tests, states and reading; each adds permanent reading cost and a new surface for findings. Keep trust-boundary validation (attacker-controlled input is reachable) and the simplicity floor. Omit handling for guarantees that internal callers, types or validated input already give and for states no caller can reach, which fail loudly. Never swallow a reachable failure.
+- Proportionality: a guard, fallback, refusal or validation branch earns its place when a reachable caller or input triggers the state and the expected harm exceeds its cost in code, tests, states and reading; each adds permanent reading cost and a new surface for findings. Keep trust-boundary validation (attacker-controlled input is reachable) and the simplicity floor. Omit handling for guarantees that internal callers, types or validated input already give and for states no caller can reach, which fail loudly. Never swallow a reachable failure.
 
 <!-- for: code,plan,design,writer -->
 
@@ -60,11 +60,11 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - **maintainability** — Delete › reuse › stdlib or platform › installed dependency › new; add no dependency for a few lines. One source of truth: before adding a shared symbol, helper, module or type, search the repository by name and behaviour for an equivalent; extract on the third use, since duplication beats wrong abstraction. YAGNI, KISS; deep modules, low coupling, high cohesion; fix root causes; split by responsibility, never by length. A fix is the smallest change that removes the defect: prefer deletion and add no layer, config or dependency it does not need. A new requirement (not a fix) removes verified dead or superseded code first, reshapes affected units as if the requirement were foundational, not a bolted-on branch, flag or special case, and updates every reference (types, docs, examples, tests); a reshape beyond approved scope or owned paths is an optional finding or concern, not an edit. Simplicity floor: simplification never removes trust-boundary validation, data-loss guards, security or accessibility controls, or requested behaviour; moved or merged code keeps its error handling and validation. Preserve Chesterton's fence.
 
-<!-- for: code,plan,design,writer,cleanup,verifier -->
+<!-- for: code,plan,design,writer,verifier -->
 
 - **correctness** — State invariants that hold within and across increments; check domain validity beyond type validity (formulas, transitions, units, off-by-one) and runtime behavior.
 
-<!-- for: code,plan,design,writer,cleanup -->
+<!-- for: code,plan,design,writer -->
 
 - **reliability** — Cover reachable failure states (boundary and empty inputs, partial failures, crash consistency, idempotency, races); fail closed and guard data loss and destructive operations.
 
@@ -116,23 +116,23 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,writer,cleanup,verifier -->
 
-- **testing** — A durable regression-spec test changes only with intended behaviour, fails only on a real regression and meets four gates:
-  1. Contract: observable interface behaviour (returns, errors, persisted state, effects) for any consumer, internal included, traced to a REQ, DEC, doc or past defect.
-  2. Defect: a named plausible regression, severe (contract breakage, corruption, data loss, security or protocol breach) or non-obvious (past defect, review-missed surprise).
-  3. Oracle: requirement-derived and discriminating: exact for deterministic output, else a property or tolerance; fails on broken behaviour, passes behaviour-preserving refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
+- **testing** — Each durable test must earn its place: it costs run time, tokens and upkeep on every change, so keep it only when it passes four gates:
+  1. Contract: observable behaviour (returns, errors, persisted state, effects) for any consumer, internal included, traced to a REQ, DEC, doc or past defect.
+  2. Defect: a named plausible regression that is severe (contract, data-integrity, security or protocol breakage) or non-obvious (past defect, review-missed surprise).
+  3. Oracle: requirement-derived, exact for deterministic output (else a property or tolerance); fails on broken behaviour, survives behaviour-preserving refactors; pairs each never-happens assertion with a case where it happens; asserts the error type callers branch on, not wording.
   4. Unique kill: no other retained test or static check catches it; static checks never prove runtime authorization or transitions.
 
 <!-- for: code,plan,writer,cleanup -->
 
-- Shape: one case per equivalence class and boundary, at the cheapest layer that observes it (logic > unit > integration > end-to-end); merge only within one consumer scenario (tabulating is not merging). Use typed boundary fakes verified by shared contract checks; assert state over call counts and exact values over type-only matchers; amortize expensive setup at the highest viable level (`Run > File > Test`); write FIRST tests; add no browser/E2E harness to a repository without one. When setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
+- Shape: one case per equivalence class and boundary at the cheapest observing layer (logic > unit > integration > end-to-end); merge only within one consumer scenario (tabulating is not merging). Use typed boundary fakes verified by shared contract checks; assert state over call counts and exact values over type-only matchers; amortize expensive setup at the highest viable level (`Run > File > Test`); write FIRST tests; add no browser/E2E harness to a repository without one. When setup or mocks outweigh regression risk, use the closest executable or review evidence and record the limit.
 
 <!-- for: writer -->
 
-- Writer focus (task writers only; ignored by reviewers and test-cleanup): write exploratory tests freely; test cleanup prunes, merges and downgrades tiers after integration.
+- Writer focus: write exploratory tests freely; test cleanup prunes, merges and downgrades them after integration.
 
 <!-- for: code,plan,design,cleanup -->
 
-- Prune: default-delete or downgrade unless a test positively passes all four gates at the cheapest layer (keep on doubt only if an undocumented external contract loses sole proof). Delete or merge tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), and dedicated tests for glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor boundaries (security, auth, trust boundaries, persistence, protocol transitions). Rewrite weak oracles (truthy, no-throw, key-shape-only) on retained contracts; flag uncovered contracts, failures and seams for coverage and unused test-only production helpers for removal. Code review enforces this and never reverses bar-compliant pruning.
+- Prune: a test stays only when one line names the contract it guards and the regression only it catches; otherwise delete, merge or downgrade it. This covers tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect through the same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), and dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor boundaries (security, auth, trust boundaries, persistence, protocol transitions). A test a criterion's `Check:` selects meets the same bar. Strengthen weak oracles (truthy, no-throw, key-shape-only); flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
 
 <!-- for: code,plan,writer,cleanup -->
 

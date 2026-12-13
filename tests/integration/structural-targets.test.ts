@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise, net 2 lines, adds the shared CLI path value that the verifier brief now renders like the explorer brief.
-  const driverLocBudget = 76_124;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise, net 14 lines, adds the cleanup-commit line to the code-review summary (13) and the cleanup exemption from the document-layers check (1).
+  const driverLocBudget = 76_138;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
