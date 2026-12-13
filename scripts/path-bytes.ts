@@ -380,10 +380,10 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 47_977,
   },
   implement: {
-    distinct: 67_503,
-    workload: 67_503,
-    editableDistinct: 53_579,
-    editableWorkload: 53_579,
+    distinct: 67_421,
+    workload: 67_421,
+    editableDistinct: 53_497,
+    editableWorkload: 53_497,
   },
 };
 
@@ -973,7 +973,7 @@ export interface PackCeiling {
 
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
-  { label: "host brief", portable: 4843 },
+  { label: "host brief", portable: 4842 },
   { label: "writer brief", portable: 10_288 },
   { label: "increment orchestrator brief", portable: 5793 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor.

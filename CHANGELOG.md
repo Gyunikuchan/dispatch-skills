@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+- The child orchestrator brief is the one home for the child-side contract: the child runs no `session init` or `session reactivate`, the host rules defer the child write boundary to the brief, and `implement.md` and `platforms.md` point to the brief instead of restating it.
 - Test cleanup keeps only tests that earn their place under a shorter [testing bar](skills/dispatch/references/templates/quality-bar.md#testing), criterion tests included: a criterion whose tests all go counts as `removed` and keeps its earlier passing evidence. Code review names the cleanup commit in its task summary so reviewers judge each removed test. Cleanup judges tests the diff changed first and ends an oversized reach `DONE` with each unjudged file as a concern; the bar defines a duplicate by the same defect and the same entry point.
 - **Maintainers:** `npm run test:e2e` runs in about half the time (316 s to 157 s on a 16-core Windows host): logic tests moved to the unit tier on stateful fakes whose contract tests prove them against real Git and processes, long e2e files are split, and the reporter warns past a 180 s wall or 60 s per-file budget ([ADR 0026](docs/decisions/0026-e2e-budget-and-verified-fakes.md)).
 

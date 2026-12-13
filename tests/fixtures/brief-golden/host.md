@@ -44,7 +44,7 @@ Each role writes only inside its boundary; no role runs Git write commands ([Git
 - Writer (Coding): writes assigned task paths, or the integration worktree for a review fix.
 - Reviewer or voice (Reasoning): launches nothing and reads directly; writes `replyPath` only.
 - Explorer, map or research (Utility): may launch a nested explorer under its brief rule; writes its assigned map only, partial maps of nested explorers included, and replies inline (research).
-- Child orchestrator (inherited tier; launched by the orchestrator): may launch Utility, Coding and Reasoning roles; writes increment session files only.
+- Child orchestrator (inherited tier; launched by the orchestrator): may launch Utility, Coding and Reasoning roles; writes only what its brief assigns.
 
 ## Claude Code
 
