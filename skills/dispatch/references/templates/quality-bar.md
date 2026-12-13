@@ -6,19 +6,19 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: all -->
 
-- Host rule files: before judging or editing, read the convention files applicable to in-scope paths (`AGENTS.md`; nearest wins), skipping tool-enforced checks.
+- Precedence: read in-scope host rule files (`AGENTS.md`; nearest wins); skip tool-enforced checks. Host rules govern and never widen scope, write boundaries, verification or safety; on substance this bar fills their silences.
 
-<!-- for: all -->
+<!-- for: writer,code,plan,design -->
 
-- Precedence: Applicable host rules govern, this bar fills their silences, and preference applies only where both are silent; host rules may tighten, never widen, scope, write boundaries, verification and safety.
+- Form (naming, structure, idioms, error handling): host rules, then surrounding or similar code, then this bar; follow a defective convention in scope and report it once.
 
 <!-- for: writer,cleanup,verifier -->
 
-- Report host-rule/brief conflicts under concerns or limits.
+- Conflicts: report host-rule/brief conflicts under concerns or limits.
 
 <!-- for: code,plan,design -->
 
-- Exclude host-rule/brief conflicts from findings.
+- Conflicts: exclude host-rule/brief conflicts from findings.
 
 <!-- for: all -->
 
@@ -26,31 +26,19 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers.
-
-<!-- for: code,plan,writer -->
-
-- Durable text: code, tests, docs and commits outlive plans and sessions, so name by behaviour and rationale, not by an ID or path that dies with its artifact.
-
-<!-- for: code,plan,design -->
-
-- Fix bar: a fix removes the cause for every reachable failing state, is the smallest change that does so, sits at the right document layer and leaves each consumer of the touched text or code holding.
-
-<!-- for: code,plan,design -->
-
-- New-mechanism bar: each state, branch, refusal, field or record a change adds states its failure, absent and unreadable handling for each state a caller or input can reach.
-
-<!-- for: code,plan,design -->
-
-- Coupling: flag coupling/cohesion defects (shotgun surgery, divergent change, leaky abstractions, CQS) only when the fix removes concrete concepts, files or code paths; never `blocks` or `critical` alone.
+- Altitude: check [document layers](../spec-stage.md#readers-and-document-layers); cite upstream IDs, not earlier layers. Name code, tests, docs and commits by behaviour and rationale, not by an ID or path that dies with its artifact.
 
 <!-- for: code,plan,design,writer -->
 
-- Proportionality: a guard, fallback, refusal or validation branch earns its place when a reachable caller or input triggers the state and the expected harm exceeds its cost in code, tests, states and reading; each adds permanent reading cost and a new surface for findings. Keep trust-boundary validation (attacker-controlled input is reachable) and the simplicity floor. Omit handling for guarantees that internal callers, types or validated input already give and for states no caller can reach, which fail loudly. Never swallow a reachable failure.
+- Fix bar: a fix removes the defect's cause for every reachable triggering state, with the smallest change at the right layer, keeping every consumer holding. Prefer deletion; add no unneeded layer, config or dependency. A guard it adds meets Proportionality.
 
 <!-- for: code,plan,design,writer -->
 
-- **intent** — Trace the ask to applicable REQs and DECs and verify each is served; state non-goals. Serve the requested users and catch misread asks and unmet needs, such as flawed premises, XY problems, gold-plating, conflicting constraints and missing prerequisites, without adding beyond the ask. Keep the existing format of rendered output unless a recorded user decision changes it. Route intent changes through the user gate.
+- Proportionality: a guard, fallback, refusal, validation branch, or added state, field or record earns its place when a reachable caller or input triggers it and expected harm exceeds its cost in code, tests, states and reading. Trust-boundary validation and the simplicity floor always earn it; fail closed on data loss and destructive operations. Guarantees callers, types or validated input give, and unreachable states, fail loudly without handling. Never swallow a reachable failure.
+
+<!-- for: code,plan,design,writer -->
+
+- **intent** — Trace the ask to applicable REQs and DECs and verify each is served; state non-goals. Catch misread asks and unmet needs (flawed premises, XY problems, gold-plating); route intent changes through the user gate.
 
 <!-- for: author -->
 
@@ -58,31 +46,31 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 <!-- for: code,plan,design,writer -->
 
-- **maintainability** — Delete › reuse › stdlib or platform › installed dependency › new; add no dependency for a few lines. One source of truth: before adding a shared symbol, helper, module or type, search the repository by name and behaviour for an equivalent; extract on the third use, since duplication beats wrong abstraction. YAGNI, KISS; deep modules, low coupling, high cohesion; fix root causes; split by responsibility, never by length. A fix is the smallest change that removes the defect: prefer deletion and add no layer, config or dependency it does not need. A new requirement (not a fix) removes verified dead or superseded code first, reshapes affected units as if the requirement were foundational, not a bolted-on branch, flag or special case, and updates every reference (types, docs, examples, tests); a reshape beyond approved scope or owned paths is an optional finding or concern, not an edit. Simplicity floor: simplification never removes trust-boundary validation, data-loss guards, security or accessibility controls, or requested behaviour; moved or merged code keeps its error handling and validation. Preserve Chesterton's fence.
+- **maintainability** — Delete › reuse › stdlib or platform › installed dependency › new. YAGNI. Before adding a shared symbol, search by name and behaviour for an equivalent; extract on the third use; split by responsibility, not length. Flag coupling defects only when the fix removes concepts, files or code paths; never `blocks` or `critical` alone. A new requirement removes verified dead code first, reshapes only what it needs within owned paths and updates every reference; a wider reshape is an optional finding. Simplicity floor: simplification keeps trust-boundary validation, data-loss guards, security and accessibility controls, requested behaviour, and the error handling of moved or merged code. Preserve Chesterton's fence.
 
 <!-- for: code,plan,design,writer,verifier -->
 
-- **correctness** — State invariants that hold within and across increments; check domain validity beyond type validity (formulas, transitions, units, off-by-one) and runtime behavior.
+- **correctness** — State invariants within and across increments; check domain validity (formulas, transitions, units, off-by-one) and runtime behavior.
 
 <!-- for: code,plan,design,writer -->
 
-- **reliability** — Cover reachable failure states (boundary and empty inputs, partial failures, crash consistency, idempotency, races); fail closed and guard data loss and destructive operations.
+- **reliability** — Check boundary and empty inputs, partial failures, crash consistency, idempotency and races, handled as Proportionality says.
 
 <!-- for: code,plan,design,writer -->
 
-- **security** — Map trust boundaries and least privilege; apply STRIDE at design and OWASP/CWE at code, such as injection, traversal, authz/IDOR, input validation, object ownership and sensitive data in logs/errors.
+- **security** — Map trust boundaries and least privilege; apply STRIDE at design and OWASP/CWE at code (injection, traversal, authz, object ownership, sensitive data in logs).
 
 <!-- for: code,plan,design,writer -->
 
-- **performance** — Check hot-path cost at the expected scale, such as N+1 work, unpaginated reads, missing indexes (index new filter or sort columns), unbounded queues and event-loop blocking. Judge scale against the load in the governing spec, host docs or deploy config, and name the assumed load.
+- **performance** — Check hot-path cost at the expected scale (N+1, unpaginated reads, unbounded queues); index new filter or sort columns; name the assumed load.
 
 <!-- for: code,plan,design,writer -->
 
-- **compatibility** — Check breaking changes for affected callers (Hyrum's law, semver), persisted and serialized formats, migrations with rollback, version skew and portability across OS, shell, path and encoding.
+- **compatibility** — Check breaking changes for callers (Hyrum's law, semver), persisted and rendered formats, migrations with rollback, version skew, OS, shell, path and encoding portability.
 
 <!-- for: code,plan,design -->
 
-- **operability** — Check deployment and runtime operation: observability (logs, metrics, traces), actionable diagnostics, configuration and a kill switch.
+- **operability** — Check observability, actionable diagnostics, configuration and a kill switch.
 
 <!-- for: code,plan,design,writer -->
 
@@ -109,8 +97,8 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 ## code
 
 - **spec** — Check the implementation against applicable requirements, decisions, and constraints. Treat ambiguous or contradictory governing text, an unverifiable requirement, or a missing constraint as a spec defect; do not invent intent.
-- Naming & comments: one concept per term; give names domain meaning with units/qualifiers, avoiding filler (`data`, `info`, `manager`, `helper`, `util`, `temp`) and numeric suffixes. Rename for meaning, never taste; keep external contracts (public APIs, persisted schemas/keys, events, env vars, CLI flags) intact and align glossaries. Comment rationale or external facts only; lift facts into names before deleting narrating, section-label or dead-code comments, keeping host dividers (`// SECTION:`), active `TODO:`/`FIXME:` and linter/doc directives.
-- Safe DRY: match duplicates by intent, not text; drop pass-through wrappers and generic `utils`/`helpers` destinations. Unify only after verifying identical behavior on boundaries/rounding/units, empty/null/invalid inputs, timezone/locale/text, errors and side-effect ordering/logging, and testing call-site nuances before migrating callers. Leave copies separate and report them (never auto-unify or gate) when they differ on any of these, look coincidental, need >2–3 options, or touch high-stakes domains (money, auth/permissions, migrations, concurrency/locking).
+- Naming & comments: names carry domain meaning; rename for meaning, never taste, keeping external contracts (public APIs, persisted schemas, events, env vars, CLI flags) intact. Comments carry rationale or external facts; keep host-rule markers, active `TODO:`/`FIXME:` and tool directives.
+- Safe DRY: match duplicates by intent, not text; unify only after verifying identical behaviour (boundaries, units, empty or invalid inputs, locale, errors, side-effect ordering) and checking call sites. Leave copies separate and report them when they differ, look coincidental, need >2–3 options, or touch high-stakes domains (money, auth, migrations, concurrency).
 
 ## testing
 
@@ -130,7 +118,7 @@ Each audience tag selects bullets for review prompts and write briefs; authors r
 
 - Writer focus: write exploratory tests freely; test cleanup prunes, merges and downgrades them after integration.
 
-<!-- for: code,plan,design,cleanup -->
+<!-- for: code,plan,cleanup -->
 
 - Prune: a test stays only when one line names the contract it guards and the regression only it catches; otherwise delete, merge or downgrade it. This covers tests of **the past** (superseded spec or code), **nothing** (runtime, framework or type guarantees; self-mocked, self-derived or source-restated assertions; padding; duplicates: same defect through the same entry point) and **the implementation** (mirrored logic, private state, call order, mock counts, non-contract wording), and dedicated tests of glue or wrappers without nested control flow, compound booleans, regexes, parsers, formulas or simplicity-floor boundaries (security, auth, trust boundaries, persistence, protocol transitions). A test a criterion's `Check:` selects meets the same bar. Strengthen weak oracles (truthy, no-throw, key-shape-only); flag uncovered contracts, failures and seams, and unused test-only production helpers. Code review enforces this and never reverses bar-compliant pruning.
 

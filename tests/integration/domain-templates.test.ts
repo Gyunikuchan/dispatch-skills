@@ -109,7 +109,7 @@ test("fix-review-lite-brief.md puts the bar placeholders above the per-round pla
 
   // NOTE: anchor: fix-review-lite.ts fills these placeholders; static bars precede per-round inputs for cache reuse.
   const order = [
-    "{{fixBar}}\n{{mechanismBar}}\n{{proportionality}}\n{{grounding}}",
+    "{{fixBar}}\n{{proportionality}}\n{{grounding}}",
     "{{evidence}}",
     "{{withheld}}",
   ].map((marker) => brief.indexOf(marker));

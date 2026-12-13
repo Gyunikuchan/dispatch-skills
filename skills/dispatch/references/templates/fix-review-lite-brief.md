@@ -2,10 +2,9 @@
 
 ## Objective
 
-{{subject}} Check that each citation's source supports its sentence. For each claim of data production or consumption, find the code that writes or reads it. Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer. Report only false citations, contradictions, broken consumers, unmet requirement acceptance (including an alternative fix that misses the fix bar) and unhandled mechanisms (an added mechanism that breaks the new-mechanism bar). Read each claim as a finding under the grounding rules. Never rule on findings. Edit no file.
+{{subject}} Check that each citation's source supports its sentence. For each claim of data production or consumption, find the code that writes or reads it. Search consumers for each qualifier, branch or field the diff deletes or narrows; report a consumer that relied on it as a broken consumer. Report only false citations, contradictions, broken consumers, unmet requirement acceptance (including an alternative fix that misses the fix bar) and unhandled mechanisms (an added mechanism that leaves a reachable state unhandled where Proportionality says handling earns its place). Read each claim as a finding under the grounding rules. Never rule on findings. Edit no file.
 
 {{fixBar}}
-{{mechanismBar}}
 {{proportionality}}
 {{grounding}}
 

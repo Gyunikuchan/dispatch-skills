@@ -19,7 +19,7 @@ Populate the template variables (kind blocks declare the rest):
 Read and search files; run read-only commands in the foreground. A host read tool may update only its own cache or index, unless a stricter host rule forbids it.
 Edit no files; launch no subagents. Run no test or build commands (the orchestrator supplies verification evidence).
 Read the whole spec at Spec Path first.
-Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`. A pattern that matches established local convention is not a finding; when the convention itself is defective, report it once and name the other instances in `defect`. Skip checks that configured linters, formatters or type checkers enforce.
+Report host-rule violations on changed lines or sections as `standards`, elsewhere as `adjacent`. A form pattern that matches established local convention is not a finding; when the convention is defective, report it once and name the other instances in `defect`. Skip checks that configured linters, formatters or type checkers enforce.
 <<slot:inspection>>
 Findings apply to the captured revision and Scope. Inspect required callers, interfaces, host rules and governing material even outside Scope; report concrete existing-code defects met there or in the target, and read other adjacent material only to substantiate a defect. Preserve original provenance; the host selects applicability to later content under review rules.
 <<slot:quality>>

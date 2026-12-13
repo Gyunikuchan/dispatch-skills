@@ -924,7 +924,6 @@ const barSlots = (ctx: HandlerContext) => {
 
   return {
     fixBar: barLine("Fix bar"),
-    mechanismBar: barLine("New-mechanism bar"),
     proportionality: barLine("Proportionality"),
     grounding,
     evidence: barLine("Evidence"),

@@ -814,16 +814,16 @@ test("prompt: declared variables and body are extracted from the Markdown templa
   assert.equal(fillTemplate(template, variables, { Name: "Ada" }), "Hi Ada");
 });
 
-test("fix bar: code, plan and design quality text carries both bar lines, and writer, cleanup, verifier and explorer text carries neither", () => {
+test("fix bar: code, plan, design and writer quality text carries it once, and cleanup, verifier and explorer text carries none", () => {
   const bar = read(templates, "quality-bar.md");
 
   const barLines = bar
     .split("\n")
-    .filter((line) => /^- (?:Fix bar|New-mechanism bar):/u.test(line));
+    .filter((line) => line.startsWith("- Fix bar:"));
 
-  assert.equal(barLines.length, 2);
+  assert.equal(barLines.length, 1);
 
-  for (const consumer of ["code", "plan", "design"] as const) {
+  for (const consumer of ["code", "plan", "design", "writer"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage).split("\n");
 
     for (const line of barLines) {
@@ -831,12 +831,7 @@ test("fix bar: code, plan and design quality text carries both bar lines, and wr
     }
   }
 
-  for (const consumer of [
-    "writer",
-    "cleanup",
-    "verifier",
-    "explorer",
-  ] as const) {
+  for (const consumer of ["cleanup", "verifier", "explorer"] as const) {
     const criteria = qualityCriteria(bar, consumer, 0, specStage);
 
     for (const line of barLines) {
@@ -1338,8 +1333,7 @@ test("quality selection and audience filtering fail closed and hide tags", () =>
     "verifier testing"
   );
   const explorer = qualityCriteria(bar, "explorer", 0, specStage);
-  assert.ok(explorer.includes("Host rule files"), "explorer host rules");
-  assert.ok(explorer.includes("Precedence"), "explorer precedence");
+  assert.ok(explorer.includes("- Precedence:"), "explorer precedence");
   assert.ok(explorer.includes("Evidence"), "explorer evidence");
   assert.doesNotMatch(
     explorer,
@@ -1481,7 +1475,7 @@ test("verifier quality without test edits renders the shared slice only and requ
     assert.ok(!withoutTesting.includes(rule), `no ${rule}`);
   }
 
-  assert.ok(withoutTesting.includes("Host rule files"));
+  assert.ok(withoutTesting.includes("- Precedence:"));
   assert.ok(withoutTesting.includes("**correctness**"));
   assert.ok(withTesting.startsWith(withoutTesting), "testing follows shared");
 
@@ -1643,7 +1637,7 @@ test("security rule: every author and reviewer slice holds one bullet naming STR
   }
 });
 
-test("proportionality rule: author and reviewer slices hold it once, utility actors and explorers hold none, and writers skip the reviewer-only coupling rule", () => {
+test("proportionality and conflicts rules: author and reviewer slices hold proportionality once and utility actors and explorers none, while every consumer but the explorer holds the conflicts rule", () => {
   const bar = read(templates, "quality-bar.md");
 
   const count = (consumer: QualityConsumer, label: string) =>
@@ -1661,8 +1655,8 @@ test("proportionality rule: author and reviewer slices hold it once, utility act
     );
 
     assert.equal(
-      count(consumer, "- Coupling:"),
-      ["code", "plan", "design"].includes(consumer) ? 1 : 0,
+      count(consumer, "- Conflicts:"),
+      consumer === "explorer" ? 0 : 1,
       consumer
     );
   }
@@ -1675,9 +1669,8 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
     qualityCriteria(bar, consumer, 0, specStage);
 
   const keptByBoth = [
-    "- Host rule files:",
     "- Precedence:",
-    "- Report host-rule/brief conflicts",
+    "- Conflicts:",
     "- Evidence:",
     "- **testing** —",
     "4. Unique kill:",
@@ -1692,7 +1685,6 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
 
   const keptByNeither = [
     "- Altitude:",
-    "- Durable text:",
     "- **reliability** —",
     "- **intent** —",
     "- **maintainability** —",
@@ -1702,9 +1694,8 @@ test("utility quality slices keep exactly their audience keep-lists", () => {
     "- **operability** —",
     "- **usability** —",
     "- Writer focus",
-    "- Exclude host-rule/brief conflicts",
     "- Fix bar:",
-    "- New-mechanism bar:",
+    "- Proportionality:",
   ];
 
   for (const consumer of ["cleanup", "verifier"] as const) {
@@ -1825,6 +1816,17 @@ test("quality bullets reach only their audience: labels sliced per consumer on t
     "- Naming & comments:": ["code", "writer"],
     "- Safe DRY:": ["code", "writer"],
     "- Altitude:": ["code", "plan", "design", "writer"],
+    "- Precedence:": [...qualityConsumers],
+    "- Form (": ["code", "plan", "design", "writer"],
+    "- Conflicts:": qualityConsumers.filter((name) => name !== "explorer"),
+    "- Fix bar:": ["code", "plan", "design", "writer"],
+    // NOTE: removed labels stay unread, which pins their absence.
+    "- Host rule files:": [],
+    "- Report host-rule/brief conflicts": [],
+    "- Exclude host-rule/brief conflicts": [],
+    "- Durable text:": [],
+    "- New-mechanism bar:": [],
+    "- Coupling:": [],
   } as const;
 
   for (const consumer of qualityConsumers) {
@@ -2380,7 +2382,6 @@ test("fix-review-lite static: the brief template puts static sections before per
     "evidence",
     "fixBar",
     "grounding",
-    "mechanismBar",
     "proportionality",
     "replyLimit",
     "subject",
@@ -2394,7 +2395,7 @@ test("fix-review-lite static: the brief template puts static sections before per
   assert.match(
     defined(staticPart.split("## Objective")[1]).split("## Reading bound")[0] ??
       "",
-    /\{\{fixBar\}\}\n\{\{mechanismBar\}\}\n\{\{proportionality\}\}\n\{\{grounding\}\}/u
+    /\{\{fixBar\}\}\n\{\{proportionality\}\}\n\{\{grounding\}\}/u
   );
   assert.match(
     defined(staticPart.split("## Reading bound")[1]).split("## Reply")[0] ?? "",

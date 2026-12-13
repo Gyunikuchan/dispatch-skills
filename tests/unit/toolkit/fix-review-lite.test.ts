@@ -282,7 +282,7 @@ test("fix-review-lite brief: the plan subject opens the Objective and the reply 
   }
 });
 
-test("fix-review-lite brief: renders the proportionality line after the two bars, then the grounding block", async () => {
+test("fix-review-lite brief: renders the fix bar, then proportionality, then the grounding block", async () => {
   const f = await fixture();
 
   try {
@@ -311,12 +311,7 @@ test("fix-review-lite brief: renders the proportionality line after the two bars
 
     assert.ok(
       text.includes(
-        [
-          barLine("Fix bar"),
-          barLine("New-mechanism bar"),
-          barLine("Proportionality"),
-          grounding,
-        ].join("\n")
+        [barLine("Fix bar"), barLine("Proportionality"), grounding].join("\n")
       ),
       "bars and grounding render in order"
     );
@@ -1849,7 +1844,7 @@ test("fix choice: the choice line follows the alternate lines and the whole defe
   }
 });
 
-test("shared bar: the brief carries the fix bar and new-mechanism lines byte-identical to the quality bar", async () => {
+test("shared bar: the brief carries the fix bar and proportionality lines byte-identical to the quality bar", async () => {
   // NOTE: parity: fix-review-lite.ts copies these quality-bar lines into the brief and faults when one is missing (the next tests).
   const f = await fixture();
 
@@ -1866,7 +1861,7 @@ test("shared bar: the brief carries the fix bar and new-mechanism lines byte-ide
 
     assert.equal(exit, 0);
 
-    for (const prefix of ["- Fix bar:", "- New-mechanism bar:"]) {
+    for (const prefix of ["- Fix bar:", "- Proportionality:"]) {
       const source = defined(
         bar.split("\n").find((line) => line.startsWith(prefix))
       );
@@ -1883,7 +1878,7 @@ test("shared bar: the brief carries the fix bar and new-mechanism lines byte-ide
 
 for (const [label, line] of [
   ["Fix bar", "- Fix bar:"],
-  ["New-mechanism bar", "- New-mechanism bar:"],
+  ["Proportionality", "- Proportionality:"],
 ] as const) {
   test(`shared bar: a quality bar without the ${label} line faults and names it`, async () => {
     const f = await fixture();

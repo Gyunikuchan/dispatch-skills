@@ -41,11 +41,10 @@ In Windows PowerShell 5.1, set `$OutputEncoding = [Text.Encoding]::UTF8` before 
 
 ## Quality
 
-- Host rule files: before judging or editing, read the convention files applicable to in-scope paths (`AGENTS.md`; nearest wins), skipping tool-enforced checks.
-- Precedence: Applicable host rules govern, this bar fills their silences, and preference applies only where both are silent; host rules may tighten, never widen, scope, write boundaries, verification and safety.
-- Report host-rule/brief conflicts under concerns or limits.
+- Precedence: read in-scope host rule files (`AGENTS.md`; nearest wins); skip tool-enforced checks. Host rules govern and never widen scope, write boundaries, verification or safety; on substance this bar fills their silences.
+- Conflicts: report host-rule/brief conflicts under concerns or limits.
 - Evidence: Limit external-format claims to the inspected sample; state the uncertainty. Back an absence claim with direct host-supported evidence (index query, exhaustive listing) after checking the search's blind spots (ignored paths, dynamic dispatch); else mark unverified.
-- **correctness** — State invariants that hold within and across increments; check domain validity beyond type validity (formulas, transitions, units, off-by-one) and runtime behavior.
+- **correctness** — State invariants within and across increments; check domain validity (formulas, transitions, units, off-by-one) and runtime behavior.
 
 ## Report
 
