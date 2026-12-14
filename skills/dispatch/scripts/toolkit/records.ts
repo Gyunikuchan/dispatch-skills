@@ -10,6 +10,7 @@ import { CONCERN_ID, GRADES } from "./claim-table.ts";
 import {
   CEILING_ID,
   ceilingReview,
+  CONCERN_SUBJECT,
   COVERAGE_ID,
   DEVIATION_SUBJECT,
   INCREMENT_KEY,
@@ -506,7 +507,7 @@ const checkTestCleanup = (data: JsonObject) => {
 };
 
 // oxlint-disable-next-line eslint/complexity -- one branch per ruling subject family and rating field.
-const checkRuling = (data: JsonObject) => {
+const checkRuling = (data: JsonObject, stored: boolean) => {
   const subject: unknown = data["subject"];
   const review = REVIEW_SUBJECT.has(subject);
   const acceptedReview = review && data["ruling"] === "accepted";
@@ -516,7 +517,8 @@ const checkRuling = (data: JsonObject) => {
     invalid("data.subject", VERIFICATION_SUBJECT.grammar);
   }
 
-  if (review || verification) {
+  // A stored `concern:` row with another value folds and keeps its proof-view warning; only an append refuses it.
+  if (review || verification || (!stored && CONCERN_SUBJECT.has(subject))) {
     choice(...RULINGS)(data["ruling"], "data.ruling");
   }
 
@@ -753,8 +755,8 @@ const LEDGER_KINDS = {
     },
     optional: ["impact", "trigger", "fix", "tree"],
     retired: ["paths"],
-    check: (data) => {
-      checkRuling(data);
+    check: (data, stored) => {
+      checkRuling(data, stored);
     },
     key: "required",
   },

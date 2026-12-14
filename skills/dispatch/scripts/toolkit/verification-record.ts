@@ -427,29 +427,14 @@ export const verificationCarrySource = (
   );
 };
 
-// The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, the open and report rules, then the spec.
-export const prepareVerification = (
+/** Carries the prior table, merges the named files and the owed assignment rows, and refuses a reused claim ID. */
+const carryAndMerge = (
   session: string,
   fold: Fold,
-  record: RecordInput
+  data: RecordInput["data"],
+  { documents, correctionsDocument }: ReturnType<typeof readVerificationFiles>,
+  { cycle, named, open }: { cycle: number; named: boolean; open: string[] }
 ) => {
-  const { data } = record;
-  const cycle = Number(data["cycle"]);
-
-  const { documents, correctionsDocument } = readVerificationFiles(
-    session,
-    data,
-    cycle
-  );
-
-  const named = documents.length > 0 || correctionsDocument !== undefined;
-  const open = strings(data, "open");
-
-  if (data["outcome"] === "no-op" && named) {
-    refuseRecord("no-op names no claims file and holds no rows");
-  }
-
-  // SECTION: carry and merge
   const carries = named || open.length > 0;
 
   const scope = carries ? verifiedReqScope(session, fold) : {};
@@ -487,6 +472,47 @@ export const prepareVerification = (
       cycle
     );
   }
+
+  // The owed-row pass holds every row of the first pass, so its list is the whole one.
+  if (assembled.reused.length > 0) {
+    refuseRecord(
+      `${assembled.reused.join("; ")}; give the new claim a new row ID or keep the carried REQ and claim`
+    );
+  }
+
+  return { assembled, scope, owed };
+};
+
+// The append order is the contract: paths, files and rows, carry and merge, evidence, derived outcome, the open and report rules, then the spec.
+export const prepareVerification = (
+  session: string,
+  fold: Fold,
+  record: RecordInput
+) => {
+  const { data } = record;
+  const cycle = Number(data["cycle"]);
+
+  const { documents, correctionsDocument } = readVerificationFiles(
+    session,
+    data,
+    cycle
+  );
+
+  const named = documents.length > 0 || correctionsDocument !== undefined;
+  const open = strings(data, "open");
+
+  if (data["outcome"] === "no-op" && named) {
+    refuseRecord("no-op names no claims file and holds no rows");
+  }
+
+  // SECTION: carry and merge
+  const { assembled, scope, owed } = carryAndMerge(
+    session,
+    fold,
+    data,
+    { documents, correctionsDocument },
+    { cycle, named, open }
+  );
 
   const { table, warnings } = assembled;
   const stored = owed.filter((row) => table.rows.includes(row));

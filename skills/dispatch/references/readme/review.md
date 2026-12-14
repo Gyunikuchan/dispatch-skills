@@ -8,7 +8,7 @@ Design and plan reviews assess intent first: missing requirements, contradicted 
 
 ## What happens
 
-In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you. A MUST fix batch whose next round is admitted owes no lite review, because that round re-reviews it. Fixes that no later round re-reviews, such as those from the final round, get a lite review instead: an explorer checks them against the accepted findings, and the report marks them verified but not re-reviewed.
+In every review, your host agent adjudicates findings, applies accepted safe fixes, and verifies and reviews the changes again under the [review rounds policy](../review-rules.md#rounds-and-convergence). Disputed or intent-dependent findings can still be escalated to you. An accepted fix batch whose next round is admitted owes no lite review, because that round re-reviews it. Fixes that no later round re-reviews, such as those from the final round, get a lite review instead: an explorer checks them against the accepted findings, and the report marks them verified but not re-reviewed.
 
 ### Fewer calls and merged findings
 

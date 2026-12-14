@@ -252,7 +252,15 @@ export const readTextPayload = (ctx: PayloadInput, spec: TextPayloadSpec) => {
 
 /** Reads and parses a JSON payload from a file path, stdin `-`, inline `--json` flag, or co-required direct flags. */
 export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
-  const resolved = resolveSource(ctx, spec);
+  const sourced = resolveSource(ctx, spec);
+
+  const resolved =
+    sourced.kind === "raw" &&
+    spec.inlineFlag !== undefined &&
+    sourced.origin === `--${spec.inlineFlag}` &&
+    sourced.text === "-"
+      ? { kind: "raw" as const, ...readFileOrStdin(ctx, "-", spec.label) }
+      : sourced;
 
   if (resolved.kind === "none") {
     // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the absent and parsed branches.

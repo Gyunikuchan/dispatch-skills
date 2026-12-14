@@ -410,7 +410,7 @@ const readLintEditFields = (ctx: HandlerContext) => {
 
 /** The `lint run` grammar; its arity refusal quotes it. */
 export const LINT_RUN_ARGUMENTS =
-  "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json>] [--fix-review-lite] [--fix] [--cycle <n>]";
+  "lint run <artifact> --session <session> [--edit <fields.json|-> | --json <json|->] [--fix-review-lite] [--fix] [--cycle <n>]";
 
 // oxlint-disable-next-line eslint/complexity -- lint-run branches per artifact errors, edit payload, and brief flag.
 export const lintRun = async (ctx: HandlerContext) => {

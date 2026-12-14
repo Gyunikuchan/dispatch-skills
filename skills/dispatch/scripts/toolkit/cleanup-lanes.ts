@@ -47,6 +47,9 @@ const LANE_LINE_THRESHOLD = 800;
 const MAX_DIFF_LANES = 5;
 const SWEEP = "sweep";
 
+// A relaunch recovers a dropped worker; a second miss repeats the same input, so the lane closes as a concern instead.
+const MAX_ATTEMPTS = 2;
+
 interface Attempt {
   /** The session-wide attempt number. */
   n: number;
@@ -291,7 +294,7 @@ export type LaneStateRead =
 
 /**
  * Classifies the lane state against the current opening, base and HEAD; the first match wins:
- * `none` (no folder), `stale` (deleted here: a cleanup record follows the opening, the opening is closed or delivered, or another opening is current),
+ * `none` (no folder), `stale` (deleted here: a cleanup record after the opening consumed the manifest, meaning its `from` is the manifest head or no manifest exists, the opening is closed or delivered, or another opening is current),
  * `committed` (the cleanup commit exists and awaits its record: kept for a commit retry), `fault` (unreadable, malformed or bound elsewhere), `active`.
  * `readHead` runs only when HEAD moved past the manifest head.
  */
@@ -313,7 +316,9 @@ export const readLaneState = async (
     integrationClosedOrDelivered(fold) ||
     fold.records.some(
       (row) =>
-        row.seq > opening.seq && isPhase(row, "integrate", "test-cleanup")
+        row.seq > opening.seq &&
+        isPhase(row, "integrate", "test-cleanup") &&
+        (!manifest || row.data["from"] === manifest.head)
     ) ||
     (manifest && manifest.openingSeq !== opening.seq)
   ) {
@@ -450,10 +455,12 @@ interface LaneProgress {
   report: string | null;
   cleanup: CleanupCounts | null;
   problem: string | null;
+  /** The lane used its attempts without a valid report; it counts as finished and yields no counts. */
+  capped: boolean;
   finished: boolean;
 }
 
-/** Each lane's current report: a lane finishes on a valid current report, and the sweep only when it also postdates every diff-lane attempt. */
+/** Each lane's current report: a lane finishes on a valid current report, and the sweep only when it also postdates every diff-lane attempt. A lane whose latest attempt is its second and has no valid report is capped and finished too. */
 const laneProgress = (
   session: string,
   manifest: LaneManifest,
@@ -475,22 +482,40 @@ const laneProgress = (
         report: null,
         cleanup: null,
         problem: null,
+        capped: false,
         finished: false,
       };
     }
 
     const read = readReport(session, attempt.report, planIds);
 
+    const capped =
+      read.cleanup === null && lane.attempts.length >= MAX_ATTEMPTS;
+
     return {
       lane,
       report: attempt.report,
       ...read,
+      capped,
       finished:
-        read.cleanup !== null &&
-        (lane.kind === "diff" || attempt.n > lastDiffAttempt),
+        capped ||
+        (read.cleanup !== null &&
+          (lane.kind === "diff" || attempt.n > lastDiffAttempt)),
     };
   });
 };
+
+/** One warning per lane whose current report is invalid; a capped lane's warning says so. */
+const laneWarnings = (progress: readonly LaneProgress[]) =>
+  progress.flatMap(({ lane, problem, capped }) =>
+    problem === null
+      ? []
+      : [
+          capped
+            ? `${lane.id}: capped after ${MAX_ATTEMPTS} attempts: ${problem}`
+            : `${lane.id}: ${problem}`,
+        ]
+  );
 
 export interface LaneLaunch {
   id: string;
@@ -501,7 +526,7 @@ export interface LaneLaunch {
   reportPath: string;
 }
 
-/** The next unfinished lane in lane order, recorded as a new attempt with a fresh report path; null with every current report path once all lanes finished. Each invalid current report adds one warning. */
+/** The next unfinished lane in lane order, recorded as a new attempt with a fresh report path; null with every current report path once all lanes finished. A capped lane counts as finished. Each invalid current report adds one warning. */
 export const launchNextLane = (
   session: string,
   manifest: LaneManifest,
@@ -509,9 +534,7 @@ export const launchNextLane = (
 ) => {
   const progress = laneProgress(session, manifest, planIds);
 
-  const warnings = progress.flatMap(({ lane, problem }) =>
-    problem === null ? [] : [`${lane.id}: ${problem}`]
-  );
+  const warnings = laneWarnings(progress);
 
   const pending = progress.find(({ finished }) => !finished);
 
@@ -560,14 +583,14 @@ const invalidInput = (message: string) =>
 
 const RERUN = "rerun `brief test-cleanup`";
 
-/** The one cleanup object a commit records. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts and the sweep's `removed`. */
+/** The one cleanup object a commit records, with the warnings that ride only its result. Outside lane mode the payload is the single object; in lane mode it is the array of every lane's current report path, in any order, from a manifest bound to `from`, folded to summed counts and the sweep's `removed`. A capped diff lane adds no counts; a capped sweep takes the union of the finished diff lanes' `removed`. */
 export const resolveCleanup = (
   session: string,
   state: LaneStateRead,
   payload: unknown,
   from: string,
   planIds: readonly string[]
-): CleanupCounts => {
+) => {
   if (state.kind === "none" || state.kind === "stale") {
     const single = cleanupObject(payload);
 
@@ -575,7 +598,7 @@ export const resolveCleanup = (
       throw invalidInput(CLEANUP_OBJECT_HINT);
     }
 
-    return single;
+    return { counts: single, warnings: [] };
   }
 
   if (state.kind === "fault" || state.manifest.head !== from) {
@@ -605,11 +628,20 @@ export const resolveCleanup = (
     );
   }
 
-  const sweep = present(progress.at(-1)?.cleanup, "sweep report");
+  const sweep = present(progress.at(-1), "sweep progress").cleanup;
+
+  const removed = sweep
+    ? sweep.removed
+    : [
+        ...new Set(progress.flatMap(({ cleanup }) => cleanup?.removed ?? [])),
+      ].toSorted();
 
   return {
-    removed: sweep.removed,
-    deleted: sum(progress.map(({ cleanup }) => cleanup?.deleted ?? 0)),
-    merged: sum(progress.map(({ cleanup }) => cleanup?.merged ?? 0)),
+    counts: {
+      removed,
+      deleted: sum(progress.map(({ cleanup }) => cleanup?.deleted ?? 0)),
+      merged: sum(progress.map(({ cleanup }) => cleanup?.merged ?? 0)),
+    },
+    warnings: laneWarnings(progress),
   };
 };

@@ -7,6 +7,10 @@ import type {
   JsonObject,
   JsonValue,
 } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { artifactHash } from "../../../skills/dispatch/scripts/toolkit/artifacts.ts";
 import {
   assembleTable,
@@ -743,7 +747,13 @@ test("carried table keeps earlier rows with their cycle and replaces by id", asy
     await append(f);
     put(f, "verification/2/claims.json", {
       rows: [
-        { ...SAMPLE.tested, id: "C1", cycle: 7 },
+        {
+          ...SAMPLE.tested,
+          id: "C1",
+          req: SAMPLE.observed.req,
+          claim: SAMPLE.observed.claim,
+          cycle: 7,
+        },
         { ...SAMPLE.inspected, id: "C9" },
       ],
       limits: ["no browser available", "no database"],
@@ -780,6 +790,8 @@ test("carried table applies a corrections file and warns on an unmatched retire"
         {
           ...SAMPLE.notProved,
           id: "C1",
+          req: SAMPLE.observed.req,
+          claim: SAMPLE.observed.claim,
           reason: "fix commit not re-checked",
         },
         { ...SAMPLE.notProved, id: "C10" },
@@ -799,10 +811,7 @@ test("carried table applies a corrections file and warns on an unmatched retire"
       f.deps
     );
 
-    assert.deepEqual(result.warnings, [
-      "row C1 replaces a carried row of REQ-1: login reaches dashboard",
-      "retire id C99 matches no row",
-    ]);
+    assert.deepEqual(result.warnings, ["retire id C99 matches no row"]);
 
     const { data } = lastRecord(f);
     assert.equal(data["outcome"], "partial");
@@ -882,6 +891,8 @@ test("carried table keeps rows through a placeholder and closes with a correctio
         {
           ...SAMPLE.notProved,
           id: "C1",
+          req: SAMPLE.observed.req,
+          claim: SAMPLE.observed.claim,
           reason: "re-check declined after fix",
         },
       ],
@@ -1569,12 +1580,12 @@ test("REQ gaps keep carried rows through the row ID lifecycle of later cycles", 
   });
 });
 
-test("REQ gaps warn when a reused row ID replaces a different carried claim", async () => {
-  const replaced = ["row A1 replaces a carried row of REQ-1: claim A1"];
+test("a reused row ID that changes a carried REQ or claim refuses and names the ID", async () => {
+  const replaced = "row A1 replaces a carried row of REQ-1: claim A1";
 
   const second = async (
     rows: unknown[],
-    expected: string[] | undefined,
+    expected: string | undefined,
     corrections?: unknown[]
   ) => {
     await withFixture(async (f) => {
@@ -1586,17 +1597,21 @@ test("REQ gaps warn when a reused row ID replaces a different carried claim", as
         put(f, "verification/2/corrections.json", { rows: corrections });
       }
 
-      assert.deepEqual(
-        await warned(f, {
-          cycle: 2,
-          outcome: undefined,
-          claims: ["verification/2/claims.json"],
-          ...(corrections && {
-            corrections: "verification/2/corrections.json",
-          }),
-        }),
-        expected
-      );
+      const data = {
+        cycle: 2,
+        outcome: undefined,
+        claims: ["verification/2/claims.json"],
+        ...(corrections && { corrections: "verification/2/corrections.json" }),
+      };
+
+      if (expected === undefined) {
+        assert.equal(await warned(f, data), undefined);
+
+        return;
+      }
+
+      await refused(f, data, "invalid-record", expected, "give the new claim");
+      assert.equal(verifications(f).length, 1);
     });
   };
 
@@ -1615,7 +1630,7 @@ test("REQ gaps warn when a reused row ID replaces a different carried claim", as
   await second([claim("A2", "REQ-2")], replaced, [
     notProved("A1", "REQ-3", "re-check declined"),
   ]);
-  // A same-claim re-grade first does not hide a later replacement; each ID warns once.
+  // A same-claim re-grade first does not hide a later replacement; each ID names once.
   await second([claim("A1", "REQ-1")], replaced, [
     notProved("A1", "REQ-3", "re-check declined"),
   ]);
@@ -2045,7 +2060,7 @@ const ruling = (subject: string, value: string) => ({
   data: { subject, ruling: value, rationale: "checked against the evidence" },
 });
 
-test("concern ruling appends silently for a stored ID and warns for an unmatched subject or an unknown value", async () => {
+test("concern ruling appends silently for a stored ID and warns for an unmatched subject", async () => {
   await withFixture(async (f) => {
     put(f, "verification/1/claims.json", {
       rows: [claim("A1", "REQ-1")],
@@ -2076,14 +2091,48 @@ test("concern ruling appends silently for a stored ID and warns for an unmatched
     assert.deepEqual(await rule("concern:C1", "accepted"), [
       "concern subject concern:C1 matches no stored concern",
     ]);
-    assert.deepEqual(await rule("concern:1:C1", "unaffected"), [
-      "concern ruling unaffected is not accepted, rejected, duplicate or deferred",
-    ]);
     assert.equal(
       foldLedger(f.session).records.filter((row) => row.kind === "ruling")
         .length,
-      6
+      5
     );
+  });
+});
+
+test("concern ruling with a value outside the rulings refuses at append; a stored row still folds", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", {
+      rows: [claim("A1", "REQ-1")],
+      concerns: [CONCERN],
+    });
+    await append(f);
+
+    const before = foldLedger(f.session).lastSeq;
+
+    await assert.rejects(
+      appendRecords(f.session, ruling("concern:1:C1", "accept"), f.deps),
+      (error) =>
+        assertRefusal(error, "invalid-record", [
+          "data.ruling",
+          "accepted, rejected, duplicate, deferred",
+        ])
+    );
+    assert.equal(foldLedger(f.session).lastSeq, before);
+
+    // A row stored before the refusal bypasses the append contract and must still fold.
+    writeDb(f.session, (tx) => {
+      insertLedgerRows(tx, [
+        {
+          seq: before + 1,
+          at: "2026-01-01T00:00:00.000Z",
+          ...ruling("concern:1:C1", "accept"),
+        },
+      ]);
+    });
+
+    const fold = foldLedger(f.session);
+    assert.equal(fold.lastSeq, before + 1);
+    assert.equal(fold.records.at(-1)?.data["ruling"], "accept");
   });
 });
 
@@ -2645,6 +2694,36 @@ test("owed rows: a launched lane without a claims file demotes its carried rows 
         ["A3", "inspected", 1, undefined],
         ["A1", "inspected", 2, undefined],
       ]
+    );
+  });
+});
+
+test("owed rows: a row that reuses a carried ID with another REQ refuses and writes nothing", async () => {
+  await withFixture(async (f) => {
+    put(f, "verification/1/claims.json", claims(claim("A2", "REQ-2")));
+    await append(f);
+
+    // Lane 2 started and returned nothing, so its carried row is owed again under the assignment's REQ.
+    putAssignment(f, 2, {
+      claims: [assigned("A1", "REQ-1"), assigned("A2", "REQ-3")],
+      lanes: [
+        { claims: ["A1"], resources: [] },
+        { claims: ["A2"], resources: [] },
+      ],
+    });
+    put(f, "verification/2/lane-1/claims.json", claims(claim("A1", "REQ-1")));
+    put(f, "verification/2/lane-1/report.txt", "# Lane report\n");
+    put(f, "verification/2/lane-2/report.txt", "# Lane report\n");
+
+    await refused(
+      f,
+      {
+        cycle: 2,
+        claims: ["verification/2/lane-1/claims.json"],
+        report: "verification/2/lane-1/report.txt",
+      },
+      "invalid-record",
+      "row A2 replaces a carried row of REQ-2: claim A2"
     );
   });
 });

@@ -945,20 +945,20 @@ test("call table lists every tool action, record kind and session command with i
 
   for (const [heading, pattern] of [
     ["delegate run", /<question-file\|->.*--text <text>/u],
-    ["brief explorer", /<values\.json\|->.*--json <json>/u],
+    ["brief explorer", /<values\.json\|->.*--json <json\|->/u],
     [
       "brief orchestrator",
       /--increment <id> \[--parent-model-effort <text>\]/u,
     ],
     [
       "brief test-cleanup",
-      /<values\.json\|->.*--json <json>.*--base <ref> --integration-path <path>/u,
+      /<values\.json\|->.*--json <json\|->.*--base <ref> --integration-path <path>/u,
     ],
-    ["brief verifier", /<values\.json\|->.*--json <json>/u],
-    ["lint run", /--edit <fields\.json\|->.*--json <json>/u],
+    ["brief verifier", /<values\.json\|->.*--json <json\|->/u],
+    ["lint run", /--edit <fields\.json\|->.*--json <json\|->/u],
     [
       "worktree commit",
-      /--review-fix <json-file\|->.*--review-fix-json <json>.*--test-cleanup <json-file\|->.*--test-cleanup-json <json>/u,
+      /--review-fix <json-file\|->.*--review-fix-json <json\|->.*--test-cleanup <json-file\|->.*--test-cleanup-json <json\|->/u,
     ],
     ["worktree deliver", /--commit <message-file\|->.*--message <text>/u],
     ["ledger append", /<record\.json\|->/u],

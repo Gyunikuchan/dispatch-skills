@@ -4,6 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import {
+  insertLedgerRows,
+  writeDb,
+} from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
@@ -2496,6 +2500,28 @@ const addRuling = async (
     f.deps
   );
 
+// A value outside the ruling set cannot append, so the row is stored as an older toolkit stored it.
+const seedRuling = (f: Fixture, subject: string, value: string) => {
+  const seq = foldLedger(f.session).lastSeq + 1;
+
+  writeDb(f.session, (tx) => {
+    insertLedgerRows(tx, [
+      {
+        seq,
+        kind: "ruling",
+        by: "orchestrator",
+        key: `ruling:${subject}:${value}`,
+        at: "2026-01-01T00:00:00.000Z",
+        data: {
+          subject,
+          ruling: value,
+          rationale: "checked against the evidence",
+        },
+      },
+    ]);
+  });
+};
+
 const withProof = async (body: (f: ProofFixture) => Promise<void>) => {
   const f = await fixture();
 
@@ -2679,7 +2705,7 @@ test("report render proof warnings list gaps, a reported concern and concern rul
     );
     await addRuling(f, "concern:1:C1", "deferred", "later");
     await addRuling(f, "concern:1:C1", "accepted", "agreed");
-    await addRuling(f, "concern:1:C2", "unaffected");
+    seedRuling(f, "concern:1:C2", "unaffected");
     await addRuling(f, "concern:9:C1", "accepted");
 
     const proof = await renderedProof(f);
@@ -2719,7 +2745,7 @@ test("report render proof warnings keep an accepted disposition after a later un
       concerns: [CONCERN],
     });
     await addRuling(f, "concern:1:C1", "accepted", "agreed");
-    await addRuling(f, "concern:1:C1", "unaffected");
+    seedRuling(f, "concern:1:C1", "unaffected");
 
     const proof = await renderedProof(f);
 
@@ -2780,8 +2806,8 @@ test("report render proof warnings judge concern rulings per output and join con
       { target: "other" }
     );
     await addOther(f, 4, [inspectedRow("B3", "REQ-1")]);
-    await addRuling(f, "concern:1:C1", "unaffected");
-    await addRuling(f, "concern:3:C1", "unaffected");
+    seedRuling(f, "concern:1:C1", "unaffected");
+    seedRuling(f, "concern:3:C1", "unaffected");
     await addRuling(f, "concern:3:C2", "accepted", "agreed");
     await addRuling(f, "concern:8:C1", "accepted");
 

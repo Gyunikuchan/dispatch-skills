@@ -313,6 +313,7 @@ type ReportResult =
       status: "CLEAN" | "FINDINGS";
       findings: DraftFinding[];
       confirmations?: Confirmation[];
+      warnings?: string[];
     }
   | { ok: false; failure: ReportFailure };
 
@@ -473,26 +474,24 @@ const parseConfirmations = (
   return { ok: true, value: confirmations };
 };
 
-const findingFieldsFailure = (item: JsonObject, index: number) => {
-  const missing = FINDING_FIELDS.filter((field) => !Object.hasOwn(item, field));
-
-  const unexpected = Object.keys(item).filter(
-    (field) => !FINDING_FIELDS.includes(field) && !OPTIONAL_FIELDS.has(field)
+/** Keys outside the finding fields; `severity` is retired and fails the reply instead of folding. */
+const unknownKeys = (item: JsonObject) =>
+  Object.keys(item).filter(
+    (field) =>
+      !FINDING_FIELDS.includes(field) &&
+      !OPTIONAL_FIELDS.has(field) &&
+      field !== "severity"
   );
 
-  // NOTE: key names are delegate text, so only the retired field is named and other keys are counted.
-  const others = unexpected.filter((field) => field !== "severity").length;
+const findingFieldsFailure = (item: JsonObject, index: number) => {
+  const missing = FINDING_FIELDS.filter((field) => !Object.hasOwn(item, field));
+  const retired = Object.hasOwn(item, "severity");
 
-  const unsupported = [
-    ...(unexpected.includes("severity") ? ["severity"] : []),
-    ...(others ? [`${others} other field(s)`] : []),
-  ];
-
-  if (!missing.length && !unsupported.length) {
+  if (!missing.length && !retired) {
     return null;
   }
 
-  return `finding ${index} fields must be exactly: impact, trigger, locus, tag, defect, proposedFix, plus optional origin${missing.length ? `; missing: ${missing.join(", ")}` : ""}${unsupported.length ? `; unsupported: ${unsupported.join(", ")}` : ""}`;
+  return `finding ${index} fields must be exactly: impact, trigger, locus, tag, defect, proposedFix, plus optional origin${missing.length ? `; missing: ${missing.join(", ")}` : ""}${retired ? "; unsupported: severity" : ""}`;
 };
 
 const sanitizedTexts = (
@@ -525,6 +524,7 @@ const sanitizedTexts = (
 interface ParsedFinding {
   draft: DraftFinding;
   dedupKey: string;
+  folded: number;
 }
 
 const parseFinding = (
@@ -567,6 +567,13 @@ const parseFinding = (
 
   const { locus, tag, defect, proposedFix } = item;
 
+  // NOTE: key names are delegate text, so only the values' text joins `defect` and the keys are counted.
+  const extras = unknownKeys(item);
+
+  const extraTexts = extras
+    .map((key) => item[key])
+    .filter((value): value is string => isNonBlank(value));
+
   if (!isNonBlank(tag)) {
     return { ok: false, detail: `finding ${index} needs a nonempty tag` };
   }
@@ -574,7 +581,10 @@ const parseFinding = (
   const normalizedTag = tag.trim();
   const { known, category, scope } = classifyTag(kind, normalizedTag);
 
-  const texts = sanitizedTexts(defect, proposedFix);
+  const texts = sanitizedTexts(
+    isNonBlank(defect) ? [defect, ...extraTexts].join("\n") : defect,
+    proposedFix
+  );
 
   if (!texts.ok) {
     return { ok: false, detail: `finding ${index} ${texts.detail}` };
@@ -617,7 +627,7 @@ const parseFinding = (
     known ? null : normalizedTag,
   ]);
 
-  return { ok: true, value: { draft, dedupKey } };
+  return { ok: true, value: { draft, dedupKey, folded: extras.length } };
 };
 
 /** Adds each fix that differs from the survivor's fix, in source order and without repeats; the field stays absent when none. */
@@ -732,7 +742,7 @@ const consistencyFailure = (
  * blocked (a `BLOCKED` report with a reason); uncovered scope (no structured `{status, findings}` review of the
  * requested scope). A truncated report that still parses is accepted. A nonempty
  * tag outside the shared vocabulary is recovered, not a failure: the finding becomes `uncategorized` with a
- * sanitized `originalTag`. A locus outside the kind's grammar is also recovered: the finding keeps it marked with `UNRESOLVED_LOCUS`.
+ * sanitized `originalTag`. A locus outside the kind's grammar is also recovered: the finding keeps it marked with `UNRESOLVED_LOCUS`. A finding key outside the finding fields is recovered too: its string values join `defect`, the key drops, and the result warns with the count; the retired `severity` field or a missing field fails.
  */
 export const parseReport = (input: ReportInput): ReportResult => {
   const { kind, source } = input;
@@ -791,6 +801,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
   const findings: DraftFinding[] = [];
   const seen = new Map<string, DraftFinding>();
   const pattern = LOCUS[kind];
+  let folded = 0;
 
   for (const [index, item] of items.entries()) {
     const parsedFinding = parseFinding(item, index, kind, source, pattern);
@@ -800,6 +811,7 @@ export const parseReport = (input: ReportInput): ReportResult => {
     }
 
     const { draft, dedupKey } = parsedFinding.value;
+    folded += parsedFinding.value.folded;
     const kept = seen.get(dedupKey);
 
     if (kept) {
@@ -830,6 +842,11 @@ export const parseReport = (input: ReportInput): ReportResult => {
     status,
     findings,
     ...(Object.hasOwn(value, "confirmations") && { confirmations }),
+    ...(folded > 0 && {
+      warnings: [
+        `${folded} unknown finding key${folded === 1 ? "" : "s"} dropped; any string value joined its finding's defect`,
+      ],
+    }),
   };
 };
 

@@ -20,20 +20,25 @@ import { cliPathFor } from "./brief-utility.ts";
 import { CHECK_EVIDENCE_REL, evidenceIndex } from "./check.ts";
 import { nextClaimNumber, storedTable, uncoveredReqs } from "./claim-table.ts";
 import type { ClaimRow, ClaimTable } from "./claim-table.ts";
+import { isCleanupOwned } from "./cleanup-lanes.ts";
 import { containedSessionPath, sessionRegularFile } from "./contained-path.ts";
 import { toPosixPath } from "./domain/relative-path.ts";
+import { gitPaths, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
   currentBase,
+  integrationCheckout,
   integrationRecord,
   isRecheckClosed,
+  lateFixes,
   openingSeq,
   verificationCycles,
 } from "./integration-state.ts";
 import { appendRecords, foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
 import { ToolError, capSummary, summaryWithItems } from "./output.ts";
+import { boundPlan } from "./plan-view.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
@@ -278,6 +283,68 @@ const cycleWarnings = (fold: Fold, cycle: number) => {
   return cycle === highest + 1 || (recheckOpen && cycle === highest)
     ? []
     : [`cycle ${cycle} is not the next cycle ${highest + 1}`];
+};
+
+// SECTION: Re-check test files
+
+/** The test files that the unaddressed fix commits of an open re-check changed, or `limited` when the bound plan or a read-only Git call fails; no files and no limit for another render and for a render with no bound plan, so this never refuses. */
+const recheckTestFiles = async (
+  ctx: HandlerContext,
+  fold: Fold,
+  cycle: number
+): Promise<{ files: string[]; limited: boolean }> => {
+  const { highest, recheckOpen } = cycleState(fold);
+
+  const pending = lateFixes(fold).fixes.filter(
+    (fix) => fix.state === "unaddressed"
+  );
+
+  if (!recheckOpen || cycle !== highest || pending.length === 0) {
+    return { files: [], limited: false };
+  }
+
+  const read = boundPlan(fold, ctx.manifest.repositoryRoot);
+
+  if (read.state === "unbound") {
+    return { files: [], limited: false };
+  }
+
+  if (read.state !== "ok") {
+    return { files: [], limited: true };
+  }
+
+  const cwd =
+    integrationCheckout(ctx.session, fold) ?? ctx.manifest.repositoryRoot;
+
+  try {
+    const changed = await Promise.all(
+      pending.map(
+        async ({ commit }) =>
+          await gitPaths(
+            ctx.deps,
+            cwd,
+            [
+              "diff-tree",
+              "--no-commit-id",
+              "--name-only",
+              "-r",
+              "--no-renames",
+              "-z",
+              commit,
+            ],
+            readOnlyEnv()
+          )
+      )
+    );
+
+    const files = [...new Set(changed.flat())]
+      .filter((file) => isCleanupOwned(file, read.plan.criteria))
+      .toSorted();
+
+    return { files, limited: false };
+  } catch {
+    return { files: [], limited: true };
+  }
 };
 
 const refuseAssignment = (assignmentPath: string): never => {
@@ -600,12 +667,16 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
         .join("; ")
     : "";
 
+  const recheck = await recheckTestFiles(ctx, fold, cycle);
+
   const texts = briefSlots.map((slot) => {
     const blocks = [
       ["dispatch-rules", dispatchRules !== ""],
       ["retired", carried.retired.length > 0],
       ["testEdits", slot.testEdits],
       ["no-testEdits", !slot.testEdits],
+      ["recheckTests", recheck.files.length > 0],
+      ["recheckLimit", recheck.limited],
     ] as const;
 
     return renderTemplate("verifier", template, {
@@ -628,6 +699,9 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
         checkEvidenceDir: CHECK_EVIDENCE_REL,
         checkEvidence: checkEvidence === "" ? "" : `: ${checkEvidence}`,
         cliPath: cliPathFor(ctx.deps.skillRoot),
+        claimsPath: toPosixPath(path.join(slot.cycleDir, claimsName(slot.run))),
+        session: toPosixPath(ctx.session),
+        recheckTests: recheck.files.map((file) => `\`${file}\``).join(", "),
         dispatchRules,
         quality: briefQuality(ctx.deps.skillRoot, "verifier", {
           testEdits: slot.testEdits,

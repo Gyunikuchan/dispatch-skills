@@ -110,9 +110,9 @@ const list = (v: unknown) => {
 
 const locatorFree = (v: string) => !PROHIBITED.some((re) => re.test(v));
 
-// A refusal word is a plain word, an option name, a quoted key or one `data.<field>` token (the ledger names the rejected field): no digit, slash, backslash, `@`, `_`, `=`, second dot segment or other symbol, so no locator, host or credential shape matches.
+// A refusal word is a plain word, an option name, a quoted key or one `data.<field>` or `record.<field>` token (the ledger names the rejected field): no digit, slash, backslash, `@`, `_`, `=`, second dot segment or other symbol, so no locator, host or credential shape matches.
 const REFUSAL_WORD =
-  /^[`'"(]?(?:-{0,2}[A-Za-z][A-Za-z-]{0,23}|data\.[A-Za-z][A-Za-z-]{0,23})[`'")]?[.,;:]?$/u;
+  /^[`'"(]?(?:-{0,2}[A-Za-z][A-Za-z-]{0,23}|(?:data|record)\.[A-Za-z][A-Za-z-]{0,23})[`'")]?[.,;:]?$/u;
 
 const REFUSAL_REDACTED = "<redacted>";
 const REFUSAL_MESSAGE_BYTES = 160;

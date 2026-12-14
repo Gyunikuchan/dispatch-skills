@@ -4959,11 +4959,19 @@ test("turn target scales with the changed paths but stays within 12 and 32", asy
 
 // SECTION: owed fix-review-lite round
 
+// A SHOULD batch of a round-1 cap of 1 has no admitted round 2, so the bound plan owes its lite review. Only a run of another plan starts a round while it is owed.
 const acceptedRoundOne = async (f: ReviewFixture) => {
   singlePlanTarget(f);
   await seedAcceptedRound(f, 1, "SHOULD");
+  rewriteRound(f, 1, (metadata) => {
+    metadata["cap"] = 1;
+  });
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   planDelegate(f, CLEAN);
+  const other = path.join(path.dirname(f.plan), "other.plan.md");
+  fs.writeFileSync(other, planSource("Another body."));
+
+  return other;
 };
 
 const resultWithHint = (f: ReviewFixture) =>
@@ -4986,9 +4994,9 @@ test("review run reports an earlier accepted round that has no lite note as skip
   const f = await fixture();
 
   try {
-    await acceptedRoundOne(f);
+    const other = await acceptedRoundOne(f);
 
-    const result = await f.call();
+    const result = await f.call("plan", other);
     assert.equal(result.exit, 0, JSON.stringify(result));
 
     const { owedLite, warning } = runValue(f);
@@ -5015,10 +5023,10 @@ test("review run keeps the adjudication hint when an earlier round was skipped",
   const f = await fixture();
 
   try {
-    await acceptedRoundOne(f);
+    const other = await acceptedRoundOne(f);
     planDelegate(f, report("§ Work", "Defect 2", "MUST"));
 
-    const result = await f.call();
+    const result = await f.call("plan", other);
     assert.equal(result.exit, 0, JSON.stringify(result));
     assert.deepEqual(runValue(f).owedLite, { review: PLAN_REVIEW, round: 1 });
     assert.match(defined(resultWithHint(f).hint), /^Adjudicate findings — /u);
@@ -5027,21 +5035,17 @@ test("review run keeps the adjudication hint when an earlier round was skipped",
   }
 });
 
-test("review run --note for the earlier round leaves nothing owed", async () => {
+test("review run --note for the earlier round lands before the round-cap refusal and clears the owed review", async () => {
   const f = await fixture();
 
   try {
     await acceptedRoundOne(f);
-    const noted = await runPlan(f, "medium", ["--note", noteFile(f)]);
-    assert.equal(noted.exit, 0);
+    assert.equal(await resumeReason(f), "fix-review-lite-pending");
 
-    const { owedLite, warning } = runValue(f);
-    assert.equal(owedLite, undefined);
-    assert.equal(warning, undefined);
-    assert.doesNotMatch(
-      resultWithHint(f).hint ?? "",
-      /Fix-review-lite skipped/u
-    );
+    // The note lands before the round-cap refusal and stays durable.
+    const noted = await runPlan(f, "medium", ["--note", noteFile(f)]);
+    assert.equal(noted.exit, 4);
+    assert.equal(await resumeReason(f), "approval-pending");
   } finally {
     f.cleanup();
   }
@@ -5051,12 +5055,12 @@ test("review run on an earlier round the brief cannot render adds a warning and 
   const f = await fixture();
 
   try {
-    await acceptedRoundOne(f);
+    const other = await acceptedRoundOne(f);
     rewriteRound(f, 1, (metadata) => {
       delete metadata["spec"];
     });
 
-    const result = await f.call();
+    const result = await f.call("plan", other);
     assert.equal(result.exit, 0, JSON.stringify(result));
 
     const { owedLite, warning } = runValue(f);
@@ -5091,6 +5095,26 @@ test("a MUST batch that the next round re-reviews owes no lite review in review 
 
   try {
     await seedAcceptedRound(f, 1);
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    assert.equal(await resumeReason(f), "review-required");
+
+    planDelegate(f, CLEAN);
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+
+    const { owedLite, warning } = runValue(f);
+    assert.equal(owedLite, undefined);
+    assert.equal(warning, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a SHOULD batch that the next round re-reviews owes no lite review in review run or status show", async () => {
+  const f = await fixture();
+
+  try {
+    await seedAcceptedRound(f, 1, "SHOULD");
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     assert.equal(await resumeReason(f), "review-required");
 

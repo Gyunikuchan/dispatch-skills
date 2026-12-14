@@ -69,6 +69,8 @@ test("refusal message sanitizer keeps words and redacts the rest", () => {
     ["data.intranet.lan refused", undefined],
     ["Unknown host foo.example.com", "Unknown host <redacted>"],
     ["data.a.b is invalid", undefined],
+    ["record.a.b is invalid", undefined],
+    ["record.key_x is invalid", undefined],
     ["data.paths_x is invalid", undefined],
     ["data.paths9 is invalid", undefined],
     [`data.${"a".repeat(25)} is invalid`, undefined],
@@ -90,6 +92,8 @@ test("refusal message sanitizer keeps words and redacts the rest", () => {
     "data.paths is invalid; expected an array",
     "Field 'data.paths' is invalid.",
     `data.${"a".repeat(24)} is invalid`,
+    "record.key is required",
+    "Field 'record.paths' is invalid.",
   ];
 
   for (const input of kept) {

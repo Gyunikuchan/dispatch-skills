@@ -218,6 +218,8 @@ export interface FindingsValue {
   cause?: RoundCause;
   stepBack?: StepBack;
   confirmations?: RejectionReply[];
+  // Reply parse notices, such as dropped unknown finding keys.
+  warnings?: string[];
   repositoryChanges?: RepositoryChange[];
   repositoryCheck?: RepositoryCheckState;
 }

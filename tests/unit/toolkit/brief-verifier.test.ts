@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import type { JsonObject } from "../../../skills/dispatch/scripts/lib/json.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { appendRecords } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
@@ -13,6 +15,8 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { planSource } from "../../helpers/review-fixture.ts";
+import { recordInput } from "./helpers/ledger-row.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 type Fixture = ReturnType<typeof sessionFixture>;
@@ -248,6 +252,335 @@ test("a re-check refuses --init-assignment because the cycle already holds its a
 
     assert.equal(exit, 1);
     assert.match(out.summary, /assignment\.json already exists/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const LINT_COMMAND =
+  /`node "(?<cli>[^"]+)" lint run "(?<claims>[^"]+)" --session "(?<session>[^"]+)"`/u;
+
+const VALID_CLAIMS = JSON.stringify({
+  rows: [
+    {
+      id: "A1",
+      req: "REQ-1",
+      claim: "first works",
+      grade: "inspected",
+      source: ["src/file.ts:1"],
+    },
+  ],
+  limits: [],
+  concerns: [],
+});
+
+/** Runs `body` while the OS temporary directory holds a space, so every fixture path does. */
+const withSpacedTemp = async (body: () => Promise<void>) => {
+  const names = ["TMPDIR", "TMP", "TEMP"] as const;
+  const saved = names.map((name) => process.env[name]);
+  const spaced = path.join(path.parse(os.tmpdir()).root, "tmp with space");
+
+  for (const name of names) {
+    process.env[name] = spaced;
+  }
+
+  try {
+    await body();
+  } finally {
+    for (const [index, name] of names.entries()) {
+      const value = saved[index];
+
+      if (value === undefined) {
+        Reflect.deleteProperty(process.env, name);
+      } else {
+        process.env[name] = value;
+      }
+    }
+  }
+};
+
+/** Renders the brief, checks its lint command, then runs that command's arguments through the in-process CLI on a valid claims file. */
+const lintAsWritten = async (spaced: boolean) => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    assert.equal(f.session.includes(" "), spaced);
+
+    const { exit, briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    const [brief = ""] = briefs;
+    const { cli, claims, session } = LINT_COMMAND.exec(brief)?.groups ?? {};
+
+    assert.equal(exit, 0);
+    assert.doesNotMatch(brief, /<claims\.json>|<session>/u);
+
+    assert.equal(
+      cli,
+      slash(path.resolve("skills/dispatch/scripts/dispatch.ts"))
+    );
+
+    assert.equal(claims, `${slash(f.session)}/verification/1/claims.json`);
+    assert.equal(session, slash(f.session));
+
+    put(f, "verification/1/claims.json", VALID_CLAIMS);
+    put(f, "verification/1/report.txt", "# Report");
+    f.lines.length = 0;
+
+    const lintExit = await main(
+      ["lint", "run", defined(claims), "--session", defined(session)],
+      f.deps
+    );
+
+    assert.equal(lintExit, 0, f.output().summary);
+  } finally {
+    f.cleanup();
+  }
+};
+
+test("the lint command has no placeholder, quotes its paths and passes as written, also when a path holds a space", async () => {
+  await lintAsWritten(false);
+  await withSpacedTemp(async () => {
+    await lintAsWritten(true);
+  });
+});
+
+test("the brief permits candidate code against disposable repositories and keeps the real-session ban", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const { briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    const [brief = ""] = briefs;
+
+    assert.match(
+      brief,
+      // NOTE: anchor: the verifier brief exception that lets candidate code run against disposable repositories only.
+      /Disposable repositories you create and remove are excepted for records of any authority: run candidate checkout code against them, never the real session\./u
+    );
+    // NOTE: anchor: the verifier brief ban that the exception above narrows.
+    assert.match(brief, /Run no Git write commands or Dispatch toolkit/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const FIX = "f".repeat(40);
+
+const RECHECK_PLAN = planSource().replace(
+  "  - Changes: src/work.ts\n",
+  "  - Changes: src/work.ts\n  - Tests: checks/declared.check.ts\n"
+);
+
+const keyPart = (value: unknown) =>
+  typeof value === "string" || typeof value === "number" ? String(value) : "";
+
+/** An open integration with a proof, one late fix and an open re-check of cycle 1, a bound plan, and a Git stub that answers `diff-tree` with `files` (or fails). */
+const recheckWorld = async (
+  f: Fixture,
+  git: string[] | "fail",
+  { bound = true }: { bound?: boolean } = {}
+) => {
+  const add = async (kind: string, by: string, data: JsonObject) => {
+    await appendRecords(
+      f.session,
+      recordInput({
+        kind,
+        by,
+        key: `${kind}:${keyPart(data["phase"])}:${keyPart(data["cycle"])}`,
+        data,
+      }),
+      f.deps
+    );
+  };
+
+  if (bound) {
+    f.artifact("work.spec.md", SPEC);
+    f.artifact("work.plan.md", RECHECK_PLAN);
+    await add("bind", "orchestrator", {
+      spec: "work.spec.md",
+      plan: "work.plan.md",
+    });
+  }
+
+  await add("integrate", "tool", {
+    phase: "opened",
+    path: ".state/worktrees/integration",
+    branch: "dispatch/test/integration",
+    base: "a".repeat(40),
+    dest: { path: f.root, branch: "main" },
+  });
+
+  await add("integrate", "orchestrator", {
+    phase: "verification",
+    cycle: 1,
+    outcome: "no-op",
+    head: HEAD,
+    reason: "nothing runnable",
+    open: [],
+  });
+
+  await add("integrate", "tool", {
+    phase: "fix",
+    commit: FIX,
+    reason: "late fix",
+  });
+
+  await add("integrate", "orchestrator", {
+    phase: "verification-recheck",
+    cycle: 1,
+    head: FIX,
+    reason: "late fix",
+  });
+
+  const calls: string[][] = [];
+
+  f.deps.run = async (argv) => {
+    await Promise.resolve();
+    calls.push(argv);
+
+    return git === "fail"
+      ? { exit: 128, stdout: "", stderr: "fatal: bad object" }
+      : {
+          exit: 0,
+          stdout: git.map((file) => `${file}\0`).join(""),
+          stderr: "",
+        };
+  };
+
+  return calls;
+};
+
+const recheckValues = (f: Fixture) =>
+  values(f, { assignmentPath: undefined, cycle: "1" });
+
+test("a re-check render lists the declared and conventional test files that its fix commits changed, not other files", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const calls = await recheckWorld(f, [
+      "src/work.ts",
+      "checks/declared.check.ts",
+      "tests/unit/other.test.ts",
+    ]);
+
+    const { exit, briefs } = await render(f, recheckValues(f));
+    const [brief = ""] = briefs;
+
+    assert.equal(exit, 0);
+    assert.ok(
+      brief.includes(
+        // NOTE: anchor: the re-check line that tells the verifier which test files to read.
+        "Re-check: the covered fix commits changed these test files; read them before you grade the claims they cover: `checks/declared.check.ts`, `tests/unit/other.test.ts`."
+      ),
+      brief
+    );
+    assert.equal(brief.includes("src/work.ts"), false);
+    assert.doesNotMatch(brief, /could not list/u);
+
+    for (const argv of calls) {
+      assert.ok(
+        argv.includes("diff-tree") && argv.includes(FIX),
+        argv.join(" ")
+      );
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a re-check whose fix commits changed no test file lists none", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recheckWorld(f, ["src/work.ts"]);
+
+    const { exit, briefs } = await render(f, recheckValues(f));
+
+    assert.equal(exit, 0);
+    assert.doesNotMatch(briefs[0] ?? "", /Re-check: /u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a render that is no re-check runs no Git and lists no test file", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const calls = await recheckWorld(f, ["checks/declared.check.ts"]);
+
+    // A verification that covers the fix closes the re-check.
+    await appendRecords(
+      f.session,
+      recordInput({
+        kind: "integrate",
+        by: "orchestrator",
+        key: "closing",
+        data: {
+          phase: "verification",
+          cycle: 1,
+          outcome: "no-op",
+          head: FIX,
+          reason: "re-checked",
+          open: [],
+          covers: [FIX],
+        },
+      }),
+      f.deps
+    );
+
+    const { exit, briefs } = await render(f, recheckValues(f));
+
+    assert.equal(exit, 0);
+    assert.doesNotMatch(briefs[0] ?? "", /Re-check: /u);
+    assert.equal(calls.length, 0);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a re-check whose Git read fails renders no list and a limit line without refusing", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recheckWorld(f, "fail");
+
+    const { exit, briefs } = await render(f, recheckValues(f));
+    const [brief = ""] = briefs;
+
+    assert.equal(exit, 0);
+    assert.ok(
+      brief.includes(
+        // NOTE: anchor: the re-check limit line that renders when Git cannot list the files.
+        "Re-check: report as a limit that Git could not list the test files of the covered fix commits."
+      ),
+      brief
+    );
+    assert.doesNotMatch(brief, /read them before you grade/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a re-check with no bound plan renders no list, no limit line and no refusal", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const calls = await recheckWorld(f, ["tests/unit/other.test.ts"], {
+      bound: false,
+    });
+
+    const { exit, briefs } = await render(f, recheckValues(f));
+
+    assert.equal(exit, 0);
+    assert.doesNotMatch(briefs[0] ?? "", /Re-check: /u);
+    assert.equal(calls.length, 0);
   } finally {
     f.cleanup();
   }

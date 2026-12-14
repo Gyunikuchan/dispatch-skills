@@ -1,11 +1,11 @@
 # Antigravity
 
 <!-- role: host, child-orchestrator -->
-Launch map explorers, writers, verifiers and reviewers that write a reply file as `TypeName: self`, the only verified type that can write, and research explorers as `TypeName: research`.
+Launch map explorers, writers, verifiers and reviewers that write a reply file as `TypeName: self`, the only verified type that can write, and research explorers as `TypeName: research` (read-only).
 <!-- /role: host, child-orchestrator -->
 
 <!-- role: explorer -->
-Launch each nested map explorer as `TypeName: self` and each nested research explorer as `TypeName: research`.
+Launch each nested map explorer as `TypeName: self` and each nested research explorer as `TypeName: research` (read-only).
 <!-- /role: explorer -->
 
 <!-- role: host, child-orchestrator, explorer -->

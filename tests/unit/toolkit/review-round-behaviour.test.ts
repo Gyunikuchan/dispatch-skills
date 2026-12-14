@@ -1727,6 +1727,71 @@ test("review run leaves contrived low-impact findings out of the adjudicated set
   }
 });
 
+test("review run settles a slot whose reply finding carries an extra key and warns with the key count", async () => {
+  const f = await fixture();
+
+  try {
+    scripted(f, () =>
+      JSON.stringify({
+        status: "FINDINGS",
+        findings: [
+          {
+            ...rated(
+              "reliability",
+              "degrades",
+              "realistic",
+              "§ Work",
+              "Lost update"
+            ),
+            failure_scenario: "Two writers race on the same file",
+          },
+        ],
+      })
+    );
+
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result.output));
+
+    const saved = narrow(
+      f.read(1, "findings.json"),
+      withFields({
+        findings: listOf(withFields({ defect: text })),
+        failed: listOf(anything),
+        warnings: listOf(text),
+      })
+    );
+
+    assert.equal(saved.failed.length, 0);
+
+    assert.deepEqual(
+      saved.findings.map(({ defect }) => defect),
+      ["Lost update Two writers race on the same file"]
+    );
+    assert.ok(saved.warnings.length > 0);
+
+    for (const warning of saved.warnings) {
+      assert.match(
+        warning,
+        /^\S+: 1 unknown finding key dropped; any string value joined its finding's defect$/u
+      );
+      assert.doesNotMatch(warning, /failure_scenario/u);
+    }
+
+    const { warnings } = narrow(
+      result.value,
+      withFields({ warnings: listOf(text) })
+    );
+
+    assert.deepEqual(warnings, saved.warnings);
+    assert.match(
+      result.output.summary,
+      /; warnings: \S+: 1 unknown finding key/u
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("review run keeps a merged group when any duplicate is not contrived low-impact", async () => {
   const f = await fixture();
 

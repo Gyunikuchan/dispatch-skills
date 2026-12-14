@@ -1906,6 +1906,41 @@ test("a stored accepted review ruling without a fix choice is invalid", () => {
   );
 });
 
+const concern = (ruling: string) => ({
+  kind: "ruling",
+  by: "orchestrator",
+  key: `ruling:concern:1:C1:${ruling}`,
+  data: { subject: "concern:1:C1", ruling, rationale: "checked" },
+});
+
+test("a concern ruling takes a ruling value on append and names the allowed values; a stored row keeps any value", () => {
+  for (const ruling of ["rejected", "duplicate", "deferred"]) {
+    assert.doesNotThrow(() => validateRecord(concern(ruling)), ruling);
+  }
+
+  assert.throws(
+    () => validateRecord(concern("accept")),
+    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- assert.throws validator must stay synchronous; an async rewrite would change the assertion contract
+    (error) => {
+      const failure = narrow(error, toolFailure);
+      assert.equal(failure.reason, "invalid-record");
+      assert.match(
+        failure.message,
+        /data\.ruling is invalid; expected one of accepted, rejected, duplicate, deferred/u
+      );
+
+      return true;
+    }
+  );
+
+  assert.doesNotThrow(() =>
+    validateRecord(
+      { ...concern("accept"), seq: 1, at: "2026-01-01T00:00:00.000Z" },
+      true
+    )
+  );
+});
+
 test("one accepted ruling without a fix choice refuses the whole batch and appends nothing", async () => {
   const f = sessionFixture({ memory: true });
 

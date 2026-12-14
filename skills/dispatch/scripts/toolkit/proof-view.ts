@@ -112,22 +112,20 @@ export const storedConcernSubjects = (fold: Fold) =>
 
 const RULING_CHOICES = `${RULINGS.slice(0, -1).join(", ")} or ${RULINGS.at(-1)}`;
 
-/** The warnings for a `concern:` ruling: a subject outside `stored`, and a value outside `RULINGS` (`named` adds the subject, for lists that span subjects). */
-export const concernRulingWarnings = (
+/** The warning for a `concern:` ruling whose subject is outside `stored`. */
+export const danglingConcernWarning = (
   stored: ReadonlySet<string>,
-  subject: string,
-  ruling: unknown,
-  named: boolean
-) => ({
-  unmatched:
-    CONCERN_SUBJECT.parse(subject) !== null && stored.has(subject)
-      ? null
-      : `concern subject ${subject} matches no stored concern`,
-  invalid:
-    typeof ruling === "string" && !isRuling(ruling)
-      ? `concern ruling ${ruling}${named ? ` on ${subject}` : ""} is not ${RULING_CHOICES}`
-      : null,
-});
+  subject: string
+) =>
+  CONCERN_SUBJECT.parse(subject) !== null && stored.has(subject)
+    ? []
+    : [`concern subject ${subject} matches no stored concern`];
+
+/** The warning for a stored `concern:` ruling whose value is outside `RULINGS`; an append refuses that value, so only a stored row reaches it. */
+const invalidConcernRulingWarning = (subject: string, ruling: unknown) =>
+  typeof ruling === "string" && !isRuling(ruling)
+    ? `concern ruling ${ruling} on ${subject} is not ${RULING_CHOICES}`
+    : null;
 
 /** Spec, REQ gap, cycle-row, renumbered-concern and concern-ruling warnings, re-derived from stored fields. */
 const proofWarnings = (
@@ -179,14 +177,10 @@ const proofWarnings = (
       continue;
     }
 
-    const { unmatched, invalid } = concernRulingWarnings(
-      ofAny,
-      subject,
-      ruling.data["ruling"],
-      true
-    );
+    const [unmatched] = danglingConcernWarning(ofAny, subject);
+    const invalid = invalidConcernRulingWarning(subject, ruling.data["ruling"]);
 
-    if (unmatched !== null) {
+    if (unmatched !== undefined) {
       warnings.push(unmatched);
     } else if (invalid !== null && ofKind.has(subject)) {
       warnings.push(invalid);

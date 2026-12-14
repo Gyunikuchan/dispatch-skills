@@ -52,7 +52,7 @@ import type { LockDeps } from "./lock.ts";
 import { present, textValue } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 import { boundPlan } from "./plan-view.ts";
-import { concernRulingWarnings, storedConcernSubjects } from "./proof-view.ts";
+import { danglingConcernWarning, storedConcernSubjects } from "./proof-view.ts";
 import {
   defaultKey,
   isKind,
@@ -363,22 +363,13 @@ type PreparedRecord =
   | { record: RecordInput; key: string; warnings: string[] }
   | { seq: number; deduped: true };
 
-/** Warnings for a `concern:` ruling: no gate reads it, so the append only reports a dangling subject or an unknown value. */
+/** Warnings for a `concern:` ruling: no gate reads it, so the append only reports a dangling subject; the contract already refused an unknown value. */
 const concernWarnings = (fold: Fold, data: RecordInput["data"]) => {
-  const { subject, ruling } = data;
+  const { subject } = data;
 
-  if (!CONCERN_SUBJECT.has(subject)) {
-    return [];
-  }
-
-  const { unmatched, invalid } = concernRulingWarnings(
-    storedConcernSubjects(fold),
-    subject,
-    ruling,
-    false
-  );
-
-  return [unmatched, invalid].filter((warning) => warning !== null);
+  return CONCERN_SUBJECT.has(subject)
+    ? danglingConcernWarning(storedConcernSubjects(fold), subject)
+    : [];
 };
 
 const inspectionRefusal = (why: string) =>

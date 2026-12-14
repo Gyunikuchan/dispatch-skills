@@ -560,7 +560,7 @@ const storeConcern = (
   });
 };
 
-/** Merges carried content, then the claims files, then the corrections file (a same-id row replaces); a retired ID keeps no row, so a re-submitted row is dropped and a repeated retire is silent. */
+/** Merges carried content, then the claims files, then the corrections file (a same-id row replaces); a retired ID keeps no row, so a re-submitted row is dropped and a repeated retire is silent. `reused` names each ID that now holds a different REQ or claim than its carried row; the caller refuses on it. */
 export const assembleTable = (
   carried: ClaimTable,
   documents: readonly ClaimDocument[],
@@ -573,6 +573,7 @@ export const assembleTable = (
   const concerns = [...carried.concerns];
   const retired = new Set(carried.retired);
   const warnings: string[] = [];
+  const reused: string[] = [];
 
   for (const document of [
     ...documents,
@@ -586,9 +587,9 @@ export const assembleTable = (
 
       const prior = carriedRows.get(row.id);
 
-      // NOTE: a reused ID still replaces the carried row; one warning per ID shows that a different claim now holds it.
+      // NOTE: one entry per ID, so a later row of the same ID reports no second reuse.
       if (prior && (prior.req !== row.req || prior.claim !== row.claim)) {
-        warnings.push(
+        reused.push(
           `row ${row.id} replaces a carried row of ${prior.req}: ${prior.claim}`
         );
         carriedRows.delete(row.id);
@@ -640,6 +641,7 @@ export const assembleTable = (
       retired: [...retired].toSorted(),
     },
     warnings,
+    reused,
   };
 };
 

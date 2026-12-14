@@ -114,7 +114,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief explorer": {
     arguments:
-      "brief explorer [<values.json|->] [--json <json>] [--objective <text> --questions <text> [--output-path <path>]] --session <session> --host <platform>",
+      "brief explorer [<values.json|->] [--json <json|->] [--objective <text> --questions <text> [--output-path <path>]] --session <session> --host <platform>",
     handler: renderExplorerBrief,
     hint: false,
   },
@@ -131,7 +131,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief test-cleanup": {
     arguments:
-      "brief test-cleanup [<values.json|->] [--json <json>] [--base <ref> --integration-path <path>] --session <session> --host <platform>",
+      "brief test-cleanup [<values.json|->] [--json <json|->] [--base <ref> --integration-path <path>] --session <session> --host <platform>",
     handler: renderTestCleanupBrief,
   },
   "worktree continue": {
@@ -140,7 +140,7 @@ export const ACTION_CONTRACTS = {
   },
   "worktree commit": {
     arguments:
-      "worktree commit --session <session> [--reason <reason>] [--review-fix <json-file|-> | --review-fix-json <json> | --test-cleanup <json-file|-> | --test-cleanup-json <json> | --helper-cleanup]",
+      "worktree commit --session <session> [--reason <reason>] [--review-fix <json-file|-> | --review-fix-json <json|-> | --test-cleanup <json-file|-> | --test-cleanup-json <json|-> | --helper-cleanup]",
     handler: commit,
   },
   "worktree abort": {
@@ -184,12 +184,12 @@ export const ACTION_CONTRACTS = {
   },
   "brief verifier": {
     arguments:
-      "brief verifier [<values.json|->] [--json <json>] [--init-assignment] --session <session> --host <platform>",
+      "brief verifier [<values.json|->] [--json <json|->] [--init-assignment] --session <session> --host <platform>",
     handler: renderVerifierBrief,
   },
   "ledger append": {
     arguments:
-      "ledger append [<record.json|->] [--json <json>] --session <session> | ledger append - --cleanup skip --session <session>",
+      "ledger append [<record.json|->] [--json <json|->] --session <session> | ledger append - --cleanup skip --session <session>",
     handler: ledgerAppend,
     step: "note",
   },

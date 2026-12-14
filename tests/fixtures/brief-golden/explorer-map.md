@@ -78,7 +78,7 @@ Complete every item; the checklist sets completeness, not search order. For each
 - entry points
 - validation gates each new or changed input crosses
 - callers of each symbol to change
-- callers and impacted tests of each changed shared helper
+- callers and impacted tests of each changed shared helper or symbol
 - saved states, resume paths and callers that read a changed value
 - tests, size ceilings, pin tests and generators that pin or rewrite a changed file
 - docs and references

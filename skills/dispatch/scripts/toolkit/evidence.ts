@@ -5,7 +5,7 @@ import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion } from "./domain/types.ts";
 import { gitPaths, readOnlyEnv } from "./git.ts";
 import type { GitDeps } from "./git.ts";
-import { lateFixes } from "./integration-state.ts";
+import { lateFixes, openingSeq } from "./integration-state.ts";
 import { stringList, stringMap, textValue } from "./narrow.ts";
 import type { Check } from "./plan-view.ts";
 import { isPhase } from "./records.ts";
@@ -296,18 +296,36 @@ export const eligibility = (
       : ("missing" as const),
   }));
 
-export const latestCleanup = (fold: Fold) =>
-  fold.records.findLast((r) => isPhase(r, "integrate", "test-cleanup"));
+/** The cleanup records of the current opening, oldest first; a record of an earlier opening binds nothing. */
+const openingCleanups = (fold: Fold) => {
+  const opening = openingSeq(fold);
 
+  return fold.records.filter(
+    (row) => row.seq > opening && isPhase(row, "integrate", "test-cleanup")
+  );
+};
+
+export const latestCleanup = (fold: Fold) => openingCleanups(fold).at(-1);
+
+/** The binding of every cleanup after the opening: `from` and `fromTree` of the latest, `removed` as the union and each criterion's tree from the latest record that names it. */
 export const cleanupBinding = (fold: Fold) => {
-  const record = latestCleanup(fold);
+  const records = openingCleanups(fold);
+  const latest = records.at(-1);
 
-  return record
+  return latest
     ? {
-        from: textValue(record.data["from"]),
-        fromTree: textValue(record.data["fromTree"]),
-        removed: stringList(record.data["removed"]),
-        trees: stringMap(record.data["trees"] ?? {}),
+        from: textValue(latest.data["from"]),
+        fromTree: textValue(latest.data["fromTree"]),
+        removed: [
+          ...new Set(
+            records.flatMap((record) => stringList(record.data["removed"]))
+          ),
+        ],
+        trees: Object.fromEntries(
+          records.flatMap((record) =>
+            Object.entries(stringMap(record.data["trees"] ?? {}))
+          )
+        ),
       }
     : null;
 };

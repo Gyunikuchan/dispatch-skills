@@ -93,6 +93,7 @@ export const finalizeRound = (input: {
   repositoryCheck?: RepositoryCheckState;
 }) => {
   const confirmations: RejectionReply[] = [];
+  const warnings: string[] = [];
 
   const drafts = input.replies.flatMap((reply) => {
     if (reply.state !== "done") {
@@ -113,6 +114,10 @@ export const finalizeRound = (input: {
     if (!parsed.ok) {
       throw new Error(`Saved report is invalid: ${parsed.failure.detail}`);
     }
+
+    warnings.push(
+      ...(parsed.warnings ?? []).map((warning) => `${reply.slot}: ${warning}`)
+    );
 
     for (const confirmation of parsed.confirmations ?? []) {
       const request = present(
@@ -292,6 +297,7 @@ export const finalizeRound = (input: {
     ),
     confirmations,
     escalations,
+    ...(warnings.length > 0 && { warnings }),
     ...(input.repositoryChanges && {
       repositoryChanges: input.repositoryChanges,
     }),

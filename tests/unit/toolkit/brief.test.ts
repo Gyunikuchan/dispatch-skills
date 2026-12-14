@@ -952,6 +952,51 @@ describe("explorer brief", () => {
     }
   });
 
+  test("explorer brief carries a double-brace token in a question verbatim", async () => {
+    const f = await fixture();
+
+    try {
+      await f.approve();
+
+      const values = {
+        objective: "Find the {{slot}} syntax users.",
+        questions: "- Where does `{{objective}}` appear in templates?",
+      };
+
+      const valuesPath = path.join(f.session, "explorer-braces.json");
+      fs.writeFileSync(valuesPath, JSON.stringify(values));
+      f.lines.length = 0;
+
+      const exit = await main(
+        [
+          "brief",
+          "explorer",
+          valuesPath,
+          "--session",
+          f.session,
+          "--host",
+          "codex",
+        ],
+        f.deps
+      );
+
+      assert.equal(exit, 0, JSON.stringify(f.lines));
+
+      // eslint-disable-next-line typescript/no-unsafe-assignment -- test binds the untyped JSON/fixture surface for assertions; narrowing would not change assertions
+      const value = JSON.parse(
+        fs.readFileSync(defined(f.output().path), "utf-8")
+      );
+
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      const brief = fs.readFileSync(value.briefPath, "utf-8");
+
+      assert.ok(brief.includes(values.objective));
+      assert.ok(brief.includes(values.questions));
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("explorer brief renders the limit, split threshold and utility launch values", async () => {
     const f = await fixture();
     const { skillRoot, orchestrator } = f.deps;
@@ -2199,7 +2244,7 @@ describe("brief test-cleanup lanes", () => {
     }
   });
 
-  test("brief test-cleanup runs file-disjoint lanes in order, relaunches an unfinished lane with a fresh report path and ends with the report list", async () => {
+  test("brief test-cleanup runs file-disjoint lanes in order, relaunches an unfinished lane once with a fresh report path, caps it at 2 attempts and ends with the report list", async () => {
     const f = await openedWithNumstat({
       "tests/a.test.ts": 700,
       "tests/b.test.ts": 500,
@@ -2226,37 +2271,36 @@ describe("brief test-cleanup lanes", () => {
       assert.match(laneBrief, /tests\/a\.test\.ts/u);
       assert.doesNotMatch(laneBrief, /tests\/b\.test\.ts/u);
 
-      const relaunched = await laneStep(f);
-
-      assert.equal(defined(relaunched.lane).attempt, 3);
-      assert.match(
-        defined(relaunched.warnings).join("\n"),
-        /^L1: report .* is unreadable$/mu
-      );
-
-      finishLane(defined(relaunched.lane).reportPath);
-
-      const second = await nextLane(f);
+      // L1 has no report after attempt 2, so it closes as a concern and the same call launches L2.
+      const second = await laneStep(f);
 
       assert.deepEqual(
-        [second.id, second.paths, second.attempt],
-        ["L2", ["tests/b.test.ts"], 4]
+        [
+          defined(second.lane).id,
+          defined(second.lane).paths,
+          defined(second.lane).attempt,
+        ],
+        ["L2", ["tests/b.test.ts"], 3]
       );
 
-      finishLane(second.reportPath);
+      const capped = /^L1: capped after 2 attempts: report .* is unreadable$/mu;
+
+      assert.match(defined(second.warnings).join("\n"), capped);
+
+      finishLane(defined(second.lane).reportPath);
 
       const sweep = await laneStep(f);
       const swept = defined(sweep.lane);
 
       assert.deepEqual(
         [swept.id, swept.kind, swept.paths, swept.attempt],
-        ["sweep", "sweep", [], 5]
+        ["sweep", "sweep", [], 4]
       );
 
       const sweepBrief = fs.readFileSync(defined(sweep.briefPath), "utf-8");
 
-      assert.match(sweepBrief, /L1-3\.report\.md/u);
-      assert.match(sweepBrief, /L2-4\.report\.md/u);
+      assert.match(sweepBrief, /L1-2\.report\.md/u);
+      assert.match(sweepBrief, /L2-3\.report\.md/u);
 
       finishLane(swept.reportPath, ["SC1"]);
 
@@ -2266,10 +2310,11 @@ describe("brief test-cleanup lanes", () => {
       assert.equal(done.briefPath, undefined);
 
       assert.deepEqual(done.reports, [
-        ".state/cleanup/L1-3.report.md",
-        ".state/cleanup/L2-4.report.md",
-        ".state/cleanup/sweep-5.report.md",
+        ".state/cleanup/L1-2.report.md",
+        ".state/cleanup/L2-3.report.md",
+        ".state/cleanup/sweep-4.report.md",
       ]);
+      assert.match(defined(done.warnings).join("\n"), capped);
 
       assert.match(done.summary, /worktree commit --test-cleanup-json/u);
     } finally {

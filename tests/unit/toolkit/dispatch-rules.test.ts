@@ -164,7 +164,12 @@ test("Antigravity maps research explorers to the research type and write-capable
 
   assert.match(
     explorer,
-    /map explorer as `TypeName: self`.*research explorer as `TypeName: research`/u
+    /map explorer as `TypeName: self`.*research explorer as `TypeName: research` \(read-only\)/u
+  );
+
+  assert.match(
+    render("host", { platform: "agy" }),
+    /research explorers as `TypeName: research` \(read-only\)/u
   );
 });
 

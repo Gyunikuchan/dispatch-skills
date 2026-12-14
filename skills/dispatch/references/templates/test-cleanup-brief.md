@@ -24,7 +24,8 @@ Delete, merge or downgrade each test in reach that does not earn its place under
 
 - Judge each test in reach by `## Quality`, starting with `- Prune:`.
 - Judge tests the diff adds or changes, and tests of changed symbols, first. When reach is too large to judge whole, stop after those, report `DONE` and list each unjudged file under concerns: a lane report with another status relaunches the lane with the same reach.
-- When none of a criterion's tests earns its place, delete them all and list the criterion in `removed`. Every other criterion keeps a running test: merges and renames keep every name its `Check:` selects.
+- When none of a criterion's tests earns its place, delete them all and list the criterion in `removed`, unless its `Check:` selects only one test: never remove or weaken that only test, and report a concern instead. Every other criterion keeps a running test: merges and renames keep every name its `Check:` selects.
+- Run every read, search and sweep in `{{integrationPath}}`, not in another checkout or worktree, because those can hold a different tree.
 - Run only edited test files after edits; fix tests you broke and revert deletions you cannot justify.
 - Flag needed production fixes, test-only production helpers, or apparent pre-existing defects under concerns without silently altering production or expected test behavior.
 
@@ -54,5 +55,6 @@ End with one fenced `json` block and nothing after:
 <!-- /mode: diff -->
 <!-- mode: sweep -->
 - `removed`: the authoritative list: criteria whose `Check:` the final tree, with every lane's edits, leaves running no test (`[]` if none). Derive it from the plan and the final tree, not from the lane reports. The toolkit skips their checks and keeps their pre-cleanup evidence, so a wrong entry hides a check; a missed one fails at `check run`.
+- `deleted`/`merged` (sweep): count only the sweep's own edits, because the lane reports already count theirs.
 <!-- /mode: sweep -->
 - `deleted`/`merged`: non-negative integer counts.

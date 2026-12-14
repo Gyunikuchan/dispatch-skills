@@ -1335,7 +1335,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
             )
           );
 
-          // The gates that hold the spec or the design come first; the owed check and the review of a MUST batch precede design approval and the increments.
+          // The gates that hold the spec or the design come first; the owed check and the review of an accepted batch precede design approval and the increments.
           if (
             reason === "spec-confirm-pending" ||
             reason === "state-unreadable"

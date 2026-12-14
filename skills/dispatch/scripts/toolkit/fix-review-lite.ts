@@ -32,7 +32,6 @@ import {
   reviewId,
   syncReviewKeyPrefix,
 } from "./domain/ids.ts";
-import { gatingSeverity, isSeverity } from "./domain/severity.ts";
 import { admission } from "./findings.ts";
 import { gitPaths, gitRaw, readOnlyEnv } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -53,7 +52,6 @@ import type { Fold } from "./records.ts";
 import { isPhase, latest } from "./records.ts";
 import { worktreeSnapshot } from "./review-capture.ts";
 import {
-  acceptedFindings,
   acceptedFixes,
   inputDiff,
   listFiles,
@@ -141,7 +139,7 @@ export interface OwedRound {
 
 export interface OwedRoundResult {
   owed?: OwedRound;
-  /** A round whose accepted MUST fixes the next round reviews, so no lite review is owed. */
+  /** A round whose accepted fixes the next admitted round reviews, so no lite review is owed. */
   followup?: OwedRound;
   warning?: string;
 }
@@ -175,31 +173,25 @@ const boundArtifact = (session: string, fold: Fold) => {
   return undefined;
 };
 
-/** Whether the round holds an accepted fix that gates at MUST and the review admits the round after it, which re-reviews that fix; a round 1 with no saved cap admits nothing, so its fixes stay owed. */
-const reviewedByNextRound = (
-  session: string,
-  fold: Fold,
-  review: string,
-  round: Pick<Round, "findings">
-) => {
-  const mustFix = acceptedFindings(fold.records, review, round.findings).some(
-    ({ finding, history }) =>
-      isSeverity(finding["severity"]) &&
-      gatingSeverity({ ...finding, severity: finding["severity"] }, history) ===
-        "MUST"
-  );
+/** Whether the review admits the round after the fixes' round, which re-reviews every fix of any severity; a round 1 with no saved cap admits nothing, so its fixes stay owed. */
+const reviewedByNextRound = (session: string, fold: Fold, review: string) => {
+  const cap = readRound(
+    reviewRoundDirectory(reviewDirectory(session, review), 1)
+  )?.cap;
 
-  const cap = mustFix
-    ? readRound(reviewRoundDirectory(reviewDirectory(session, review), 1))?.cap
-    : undefined;
+  if (cap === undefined) {
+    return false;
+  }
 
-  return (
-    cap !== undefined &&
-    admission(session, fold, review, cap).budget.state === "allowed"
-  );
+  try {
+    return admission(session, fold, review, cap).budget.state === "allowed";
+  } catch {
+    // NOTE: a round file that cannot be read proves no later round, so the lite review stays owed.
+    return false;
+  }
 };
 
-/** The bound plan or design round whose accepted fixes still lack a lite note: the newest completed round only, since the brief and `--note` address no other. A MUST batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
+/** The bound plan or design round whose accepted fixes still lack a lite note: the newest completed round only, since the brief and `--note` address no other. A batch that the next admitted round reviews comes back as `followup` instead. A round the brief cannot render is not owed and comes back as a warning. */
 export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
   const bound = boundArtifact(session, fold);
 
@@ -241,7 +233,7 @@ export const owedLiteRound = (session: string, fold: Fold): OwedRoundResult => {
 
   const debt = { review, round: round.number };
 
-  return reviewedByNextRound(session, fold, review, round)
+  return reviewedByNextRound(session, fold, review)
     ? { followup: debt }
     : { owed: debt };
 };

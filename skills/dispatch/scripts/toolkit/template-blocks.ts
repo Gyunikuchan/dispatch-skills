@@ -21,9 +21,9 @@ export const fillSlots = (
 export const isRelativeLinkTarget = (target: string) =>
   !/^(?:#|<|[a-zA-Z][a-zA-Z0-9+.-]*:)/u.test(target);
 
-/** Refuses a leftover `{{slot}}` or a relative link. */
-const assertFilled = (label: string, text: string) => {
-  if (/\{\{\w+\}\}/u.test(text)) {
+/** Refuses a leftover `{{slot}}` in `braceText` or a relative link in `text`; the two differ only by verbatim values. */
+const assertFilled = (label: string, text: string, braceText: string) => {
+  if (/\{\{\w+\}\}/u.test(braceText)) {
     throw new ToolError(2, "fault", `Unfilled ${label} brief placeholder`);
   }
 
@@ -71,14 +71,19 @@ const selectBlock = (text: string, marker: string, keep: boolean) =>
 /** One marked block: its marker (a regex fragment) and whether its text stays; blocks apply in list order. */
 type Block = readonly [marker: string, keep: boolean];
 
-/** The one template pipeline: select marked blocks, fill `{{slot}}` values, then refuse an unfilled slot or a relative link. */
+/** The one template pipeline: select marked blocks, fill `{{slot}}` values, then refuse an unfilled slot or a relative link. Values of `verbatimSlots` carry caller text, so the brace scan skips them. */
 export const renderTemplate = (
   label: string,
   text: string,
   {
     blocks = [],
     slots,
-  }: { blocks?: readonly Block[]; slots: Record<string, string> }
+    verbatimSlots = [],
+  }: {
+    blocks?: readonly Block[];
+    slots: Record<string, string>;
+    verbatimSlots?: readonly string[];
+  }
 ) => {
   let selected = text;
 
@@ -87,7 +92,16 @@ export const renderTemplate = (
   }
 
   const filled = fillSlots(label, selected, slots);
-  assertFilled(label, filled);
+
+  const braceText =
+    verbatimSlots.length === 0
+      ? filled
+      : fillSlots(label, selected, {
+          ...slots,
+          ...Object.fromEntries(verbatimSlots.map((name) => [name, ""])),
+        });
+
+  assertFilled(label, filled, braceText);
 
   return filled;
 };

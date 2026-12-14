@@ -1,6 +1,6 @@
 # Runtime verification brief
 
-Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Focus: {{focus}}. Assignment: {{assignment}}. <!-- retired -->Retired claims {{retired}} stay closed; grade and re-emit none of them. <!-- /retired -->Your write scope is evidence under `{{evidenceDir}}`<!-- testEdits --> and gap-filling tests in dedicated test files that test cleanup may edit<!-- /testEdits -->, never the read-only assignment. <!-- no-testEdits -->Edit no tests and add no checks; this overrides any focus text. <!-- /no-testEdits -->Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node {{cliPath}} lint run <claims.json> --session <session>` before returning; disposable repositories you create and remove are excepted for records of any authority, never the real session.
+Work in `{{checkoutPath}}` against base `{{base}}` and governing spec `{{specPath}}`. Focus: {{focus}}. Assignment: {{assignment}}. <!-- retired -->Retired claims {{retired}} stay closed; grade and re-emit none of them. <!-- /retired -->Your write scope is evidence under `{{evidenceDir}}`<!-- testEdits --> and gap-filling tests in dedicated test files that test cleanup may edit<!-- /testEdits -->, never the read-only assignment. <!-- no-testEdits -->Edit no tests and add no checks; this overrides any focus text. <!-- /no-testEdits -->Report changes needed outside this scope as issues or limits. Run no Git write commands or Dispatch toolkit in the checkout or session, except `node "{{cliPath}}" lint run "{{claimsPath}}" --session "{{session}}"` before returning. Disposable repositories you create and remove are excepted for records of any authority: run candidate checkout code against them, never the real session.
 
 ## Objective
 
@@ -8,6 +8,14 @@ Make a best-effort proof that delivered behaviour works at runtime, proportionat
 
 Unless the focus says `checks passed`, find the test command in host rule files or conventions, run it, and report the result as a baseline row graded `tested`, or `failed` with its issue; finding none is a limit. With `checks passed`, do not rerun them: grade the claims they cover `tested` and cite their evidence in `{{checkEvidenceDir}}`{{checkEvidence}}. For a claim on a user-visible surface with screenshot tooling, save an image of each key state as its `evidence`. Report missing capabilities (screenshot tooling, refused evidence writes) as limits; install no tooling.
 
+<!-- recheckTests -->
+Re-check: the covered fix commits changed these test files; read them before you grade the claims they cover: {{recheckTests}}.
+
+<!-- /recheckTests -->
+<!-- recheckLimit -->
+Re-check: report as a limit that Git could not list the test files of the covered fix commits.
+
+<!-- /recheckLimit -->
 Grade each assigned claim under its `id`, `req` and unchanged `claim` text; with `none`, choose claims that cover each spec REQ. Number new rows `A{{cycle}}.<k>`, issues `{{cycle}}:V<k>` and concerns `C<k>`, with `<k>` counting from {{idBase}} within the cycle. Add an extra row with `"added": true` and such an `id`. A concern questions the assignment (claim list, scope, method or outcome)<!-- testEdits --> or proposes a missed check<!-- /testEdits -->; it is not an issue or a limit.
 
 ## Proof standards

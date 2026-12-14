@@ -2305,6 +2305,21 @@ const rewriteRound = (
   fs.writeFileSync(file, JSON.stringify(metadata));
 };
 
+// A round-1 cap of 1 leaves a SHOULD-only batch of round 1 without an admitted round 2, so it is owed.
+const withoutNextRound = (f: Fixture, review = "plan-work.plan") => {
+  const file = path.join(
+    f.session,
+    ".state/reviews",
+    review,
+    "round-1/round.json"
+  );
+
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...readJson(file, jsonObject), cap: 1 })
+  );
+};
+
 const runOther = async (f: Fixture, other: string) =>
   await main(
     [
@@ -2328,11 +2343,31 @@ test("owed lite round: the newest completed round with an accepted ruling and no
 
   try {
     await reviewed(f);
+    withoutNextRound(f);
     assert.deepEqual(owedNow(f), {
       owed: { review: "plan-work.plan", round: 1 },
     });
     await liteNote(f, "plan-work.plan", 1, 2);
     assert.deepEqual(owedNow(f), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a SHOULD-only batch that an admitted round 2 re-reviews is a followup and owes no lite review", async () => {
+  const f = await fixture();
+
+  try {
+    await reviewed(f);
+    assert.deepEqual(owedNow(f), {
+      followup: { review: "plan-work.plan", round: 1 },
+    });
+    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
+
+    withoutNextRound(f);
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 1 },
+    });
   } finally {
     f.cleanup();
   }
@@ -2544,6 +2579,7 @@ test("owed lite round: a bind holding a plan and a design matches the plan", asy
     const planRound = await f.call();
     assert.equal(planRound.exit, 0);
     await accept(f, "plan-work.plan", "R1-F001");
+    withoutNextRound(f);
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     assert.deepEqual(owedNow(f), {
       owed: { review: "plan-work.plan", round: 1 },
@@ -2568,6 +2604,7 @@ test("owed lite round: a design bind owes its newest accepted design round", asy
     const designRound = await f.call("design", design);
     assert.equal(designRound.exit, 0);
     await accept(f, "design-work.design", "R1-F001");
+    withoutNextRound(f, "design-work.design");
     fs.appendFileSync(design, "\n## Fix\nWrites are serialized.\n");
     assert.deepEqual(owedNow(f), {
       owed: { review: "design-work.design", round: 1 },
@@ -2631,6 +2668,7 @@ test("owed lite round: a round whose governed text is unchanged since its input 
     );
 
     // An edit to the governed text makes the check owed again.
+    withoutNextRound(f);
     fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
     assert.deepEqual(owedNow(f), {
       owed: { review: "plan-work.plan", round: 1 },
@@ -2697,6 +2735,7 @@ test("fix-review-lite without a target renders the owed plan round and returns i
 
   try {
     await reviewed(f);
+    withoutNextRound(f);
     put(f, "skills/writer.ts");
     gitStub(f, ["skills/writer.ts"]);
 
@@ -2787,6 +2826,7 @@ test("fix-review-lite without a target owes no sync debt after the integration c
 
   try {
     await reviewed(f);
+    withoutNextRound(f);
     await syncedIntegration(f, true);
     put(f, "skills/writer.ts");
     gitStub(f, ["skills/writer.ts"]);
@@ -3142,6 +3182,7 @@ test("owed lite: code debt comes first, else the bound plan or design round with
 
   try {
     await reviewed(f);
+    withoutNextRound(f);
     assert.deepEqual(owedCode(f), {
       owed: { kind: "plan", review: "plan-work.plan", round: 1 },
     });

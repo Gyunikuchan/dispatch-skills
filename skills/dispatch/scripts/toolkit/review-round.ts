@@ -1975,6 +1975,7 @@ const roundResult = (
   ).length;
 
   const omittedCount = pending.omitted?.length ?? 0;
+  const replyWarnings = pending.warnings ?? [];
 
   const file = reviewFindingsFile(dir);
   let findingsSectionReason: string | undefined;
@@ -2030,7 +2031,9 @@ const roundResult = (
 
   const countsHead = `${warningPrefix}review ${summaryReview}${
     countsAndFiles
-  }${blockedSummary ? `; ${blockedSummary}` : ""}${underfillNote(round)}`;
+  }${blockedSummary ? `; ${blockedSummary}` : ""}${underfillNote(round)}${
+    replyWarnings.length ? `; warnings: ${replyWarnings.join("; ")}` : ""
+  }`;
 
   const suffixes = changedSuffix + checkSuffix;
 
@@ -2056,6 +2059,7 @@ const roundResult = (
       stepBackDue: pending.stepBack !== undefined,
       ...(rulingsFile !== undefined && { rulingsFile }),
       ...warningValue,
+      ...(replyWarnings.length > 0 && { warnings: replyWarnings }),
       ...(ignoredFailureReports.length && { ignoredFailureReports }),
       ...(pending.repositoryChanges && {
         repositoryChanges: pending.repositoryChanges,

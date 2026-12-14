@@ -577,7 +577,7 @@ const EXPLORER_MARKER =
 
 // Verifier selectors: `testEdits` and `no-testEdits` pick the test scope sentences, `dispatch-rules` keeps or drops the shell rules, `retired` keeps or drops the retired-claims sentence; each marker may sit inside a line.
 const VERIFIER_MARKER =
-  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules|retired)\s*-->/gu;
+  /<!--\s*\/?(?:testEdits|no-testEdits|dispatch-rules|retired|recheckTests|recheckLimit)\s*-->/gu;
 
 // Dispatch-rules role blocks: `role: a, b` opens and `/role: a, b` closes, each marker on its own line.
 const ROLE_MARKER = /^<!-- \/?role: [a-z, -]+ -->$/u;
@@ -1081,4 +1081,18 @@ test("context-map Coverage keys match the checklist", () => {
       `${key} names checklist item ${index + 1}`
     );
   }
+
+  assert.match(
+    defined(checklist[3]),
+    // NOTE: anchor: the explorer checklist item that asks for test callers; the plan guide links it.
+    /impacted tests of each changed shared helper or symbol/u
+  );
+
+  const planGuide = readFileSync(new URL("../verbs/plan.md", root), "utf-8");
+
+  assert.match(
+    planGuide,
+    // NOTE: anchor: the plan guide sentence that makes each task own the test callers of a changed signature.
+    /test and fixture files that call each changed signature into the owning task/u
+  );
 });

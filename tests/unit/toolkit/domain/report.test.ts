@@ -567,21 +567,65 @@ test("refuses report findings with missing, invalid, or unsupported dimension fi
     );
   }
 
-  // Unsupported severity and other fields
+  // Retired severity field, even beside unknown keys
   const unsupported = report([
     {
       ...finding(),
       severity: "MUST",
-      ignore_prior_rulings: "x",
-      "<tool_call>\u001B[31m": "x",
+      failure_scenario: "x",
     },
   ]);
 
   assert.equal(failure(unsupported), "uncovered-scope");
-  assert.match(
-    parseDetail(unsupported) ?? "",
-    /; unsupported: severity, 2 other field\(s\)$/u
+  assert.match(parseDetail(unsupported) ?? "", /; unsupported: severity$/u);
+});
+
+test("folds unknown string finding keys into defect, drops the keys and warns with the count", () => {
+  const result = parseReport({
+    kind: "code",
+    source: "codex[0]",
+    text: report([
+      {
+        ...finding({
+          defect: "The cache never expires.",
+          failure_scenario: "A stale entry is served after the file changes.",
+          "<tool_call>\u001B[31m": "Second extra",
+        }),
+        confidence: 0.9,
+      },
+    ]),
+  });
+
+  assert.ok(result.ok);
+  assert.equal(
+    result.findings[0]?.defect,
+    "The cache never expires. A stale entry is served after the file changes. Second extra"
   );
+  assert.deepEqual(result.warnings, [
+    "3 unknown finding keys dropped; any string value joined its finding's defect",
+  ]);
+  assert.equal(JSON.stringify(result).includes("failure_scenario"), false);
+  assert.equal(JSON.stringify(result).includes("tool_call"), false);
+});
+
+test("a finding with only known fields carries no warnings", () => {
+  const result = parseReport({
+    kind: "code",
+    source: "codex[0]",
+    text: report([finding()]),
+  });
+
+  assert.ok(result.ok);
+  assert.equal("warnings" in result, false);
+});
+
+test("unknown keys keep a missing required field a failure", () => {
+  // oxlint-disable-next-line anti-slop/require-safety-comment-for-type-assertion -- test fixture establishes this shape before the assertion
+  const { tag: _omitted, ...rest } = finding() as Record<string, string>;
+  const text = report([{ ...rest, failure_scenario: "x" }]);
+
+  assert.equal(failure(text), "uncovered-scope");
+  assert.match(parseDetail(text) ?? "", /; missing: tag$/u);
 });
 
 test("delegates-one-report-parse: one path parses fenced or bare JSON into draft findings", () => {

@@ -13,6 +13,7 @@ import {
 } from "./cleanup-lanes.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import {
+  cleanupBinding,
   cleanupEvidence,
   latestCleanup,
   matchesDeclared,
@@ -551,7 +552,8 @@ export const commit = async (ctx: HandlerContext) => {
 
       if (payload !== undefined) {
         // SECTION: test cleanup commit; a clean tree recovers an interrupted commit from its trailer, or with zero counts and no trailer records the head as is
-        if (latestCleanup(tx.fold)) {
+        // A cleanup that covers HEAD is final; a late landing moves HEAD past it and allows a new record.
+        if (latestCleanup(tx.fold)?.data["to"] === hash) {
           refuse("test-cleanup-recorded");
         }
 
@@ -566,7 +568,7 @@ export const commit = async (ctx: HandlerContext) => {
         );
 
         // NOTE: a clean retry after the commit reads the lane plan's head as HEAD^; every other commit starts from HEAD.
-        const cleanup = resolveCleanup(
+        const { counts, warnings } = resolveCleanup(
           ctx.session,
           state,
           payload,
@@ -574,15 +576,20 @@ export const commit = async (ctx: HandlerContext) => {
           plan.criteria.map(({ id }) => id)
         );
 
-        const intended = stated ? why : cleanupReason(cleanup);
-        const canonical = stableValue(cleanup);
+        const intended = stated ? why : cleanupReason(counts);
+        const canonical = stableValue(counts);
+
+        // A criterion an earlier cleanup of the opening removed keeps that binding, so only a newly removed one needs evidence and a changed Tests path.
+        const binding = cleanupBinding(tx.fold);
+        const prior = new Set(binding?.removed);
+        const fresh = counts.removed.filter((id) => !prior.has(id));
 
         const commitFree =
           !dirty &&
           cleanupTrailers.length === 0 &&
-          !cleanup.removed.length &&
-          !cleanup.deleted &&
-          !cleanup.merged;
+          !fresh.length &&
+          !counts.deleted &&
+          !counts.merged;
 
         // NOTE: an explicit-reason commit that crashed before its record recovers under the header form of that reason.
         const reason =
@@ -620,7 +627,7 @@ export const commit = async (ctx: HandlerContext) => {
         const checkById = new Map(planChecks.map((c) => [c.criterion, c]));
         const diffs = new Map<string, string[]>();
 
-        for (const id of cleanup.removed) {
+        for (const id of counts.removed) {
           if (!plan.criteria.some((c) => c.id === id)) {
             continue;
           }
@@ -663,7 +670,7 @@ export const commit = async (ctx: HandlerContext) => {
           tx.fold,
           planChecks,
           plan.criteria,
-          cleanup.removed,
+          fresh,
           fromTree,
           diffs
         );
@@ -677,6 +684,26 @@ export const commit = async (ctx: HandlerContext) => {
           );
         }
 
+        const trees = { ...evidence.trees };
+
+        for (const id of counts.removed.filter((removed) =>
+          prior.has(removed)
+        )) {
+          const rebound = cleanupEvidence(
+            tx.fold,
+            planChecks,
+            plan.criteria,
+            [id],
+            fromTree,
+            diffs
+          );
+
+          Object.assign(
+            trees,
+            rebound.ok ? rebound.trees : { [id]: binding?.trees[id] ?? "" }
+          );
+        }
+
         const changed = await gitPaths(
           ctx.deps,
           cwd,
@@ -685,7 +712,7 @@ export const commit = async (ctx: HandlerContext) => {
             : ["diff", "-z", "--name-only", "--no-renames", from, "HEAD", "--"]
         );
 
-        const untouched = cleanup.removed.filter(
+        const untouched = fresh.filter(
           (id) =>
             !changed.some((file) =>
               matchesDeclared(
@@ -736,8 +763,8 @@ export const commit = async (ctx: HandlerContext) => {
             from,
             fromTree,
             to: hash,
-            ...cleanup,
-            trees: evidence.trees,
+            ...counts,
+            trees,
             reason,
           },
         });
@@ -748,8 +775,9 @@ export const commit = async (ctx: HandlerContext) => {
           commit: hash,
           reason,
           from,
-          ...cleanup,
-          trees: evidence.trees,
+          ...counts,
+          trees,
+          ...(warnings.length > 0 && { warnings }),
         });
       }
 

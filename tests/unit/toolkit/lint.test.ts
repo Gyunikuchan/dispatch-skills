@@ -129,7 +129,7 @@ test("lint run arity refusal names usage", async () => {
   assert.match(
     output.summary,
     // NOTE: parity: the lint run contract in contracts.ts emits this usage line that toolkit.md prints.
-    /lint run <artifact> --session <session> \[--edit <fields\.json\|-> \| --json <json>\]/u
+    /lint run <artifact> --session <session> \[--edit <fields\.json\|-> \| --json <json\|->\]/u
   );
 });
 

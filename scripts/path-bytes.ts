@@ -354,34 +354,34 @@ export const SKILL_LINKS = {
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 56_377,
-    workload: 56_377,
-    editableDistinct: 44_830,
-    editableWorkload: 44_830,
+    distinct: 56_372,
+    workload: 56_372,
+    editableDistinct: 44_825,
+    editableWorkload: 44_825,
   },
   review: {
-    distinct: 34_759,
-    workload: 34_759,
-    editableDistinct: 24_909,
-    editableWorkload: 24_909,
+    distinct: 34_754,
+    workload: 34_754,
+    editableDistinct: 24_904,
+    editableWorkload: 24_904,
   },
   verify: {
-    distinct: 23_284,
-    workload: 23_284,
-    editableDistinct: 21_753,
-    editableWorkload: 21_753,
+    distinct: 23_428,
+    workload: 23_428,
+    editableDistinct: 21_897,
+    editableWorkload: 21_897,
   },
   plan: {
-    distinct: 63_813,
-    workload: 63_813,
-    editableDistinct: 48_184,
-    editableWorkload: 48_184,
+    distinct: 63_886,
+    workload: 63_886,
+    editableDistinct: 48_257,
+    editableWorkload: 48_257,
   },
   implement: {
-    distinct: 69_998,
-    workload: 69_998,
-    editableDistinct: 56_033,
-    editableWorkload: 56_033,
+    distinct: 70_389,
+    workload: 70_389,
+    editableDistinct: 56_424,
+    editableWorkload: 56_424,
   },
 };
 
@@ -976,12 +976,12 @@ export const PACK_CEILINGS: readonly PackCeiling[] = [
   // NOTE: the figure carries the design revision, inherited requirements and design context map lines.
   { label: "increment orchestrator brief", portable: 6076 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
-  { label: "explorer brief (pre-spec map)", portable: 8374 },
-  { label: "explorer brief (scope map)", portable: 9199 },
+  { label: "explorer brief (pre-spec map)", portable: 8384 },
+  { label: "explorer brief (scope map)", portable: 9209 },
   { label: "explorer brief (research)", portable: 3644 },
-  { label: "test-cleanup brief", portable: 5747 },
+  { label: "test-cleanup brief", portable: 5989 },
   // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule.
-  { label: "verifier brief", portable: 5690 },
+  { label: "verifier brief", portable: 5761 },
   { label: "fix-review-lite brief", portable: 3879 },
   // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
   { label: "review prompt (code)", portable: 13_988 },

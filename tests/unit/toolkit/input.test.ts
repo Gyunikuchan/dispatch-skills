@@ -392,6 +392,69 @@ describe("unified payload input reader and handlers", () => {
     }
   });
 
+  test("readJsonPayload reads stdin for a bare - in every inline JSON flag but readTextPayload keeps - as text", () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      f.deps.readStdin = () => '\uFEFF{"k":1}';
+
+      for (const flag of ["json", "review-fix-json", "test-cleanup-json"]) {
+        assert.deepEqual(
+          readJsonPayload(makeContext(f, [], { [flag]: "-" }), {
+            inlineFlag: flag,
+            label: "values",
+          }),
+          { k: 1 },
+          flag
+        );
+      }
+
+      f.deps.readStdin = () => "{broken";
+      assert.throws(
+        () =>
+          readJsonPayload(makeContext(f, [], { json: "-" }), {
+            inlineFlag: "json",
+            label: "values",
+          }),
+        {
+          reason: "invalid-input",
+          message: /values from stdin is not valid JSON/u,
+        }
+      );
+
+      delete f.deps.readStdin;
+      assertInvalidInput(() =>
+        readJsonPayload(makeContext(f, [], { json: "-" }), {
+          inlineFlag: "json",
+          label: "values",
+        })
+      );
+
+      f.deps.readStdin = () => {
+        throw new Error("closed");
+      };
+
+      assertInvalidInput(() =>
+        readJsonPayload(makeContext(f, [], { json: "-" }), {
+          inlineFlag: "json",
+          label: "values",
+        })
+      );
+
+      f.deps.readStdin = () => "ignored";
+      assert.equal(
+        readTextPayload(makeContext(f, [], { text: "-" }), {
+          positional: "question",
+          inlineFlag: "text",
+          label: "question",
+        }),
+        "-"
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
   test("readJsonPayload supports file, stdin -, inline json, co-required direct flags, optionality, and conflicts", () => {
     const f = sessionFixture({ memory: true });
 
