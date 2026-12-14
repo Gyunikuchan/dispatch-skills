@@ -48,13 +48,94 @@ const SUITES = {
 export const USAGE =
   "Usage: node scripts/run-tests.ts [--e2e | --file <node --test argument>...]\n";
 
-/** The suite files, largest first: size predicts duration, and the CLI's path order would start the slowest files last and leave them running alone. */
-export const suiteFiles = (patterns: readonly string[]) =>
-  fs
-    .globSync([...patterns])
-    .map((file) => ({ file: path.resolve(file), size: fs.statSync(file).size }))
-    .toSorted((a, b) => b.size - a.size)
+/** Each file's summed test time in the last run that included it, keyed by forward-slash relative path. */
+const DURATIONS_FILE = path.join(
+  "node_modules",
+  ".cache",
+  "test-durations.json"
+);
+
+export type Durations = Readonly<Record<string, number>>;
+
+const durationKey = (file: string) =>
+  path.relative(process.cwd(), file).replaceAll("\\", "/");
+
+/**
+ * Orders suite files slowest first, so no slow file starts last and runs alone: files without a recorded duration lead
+ * by size (a new file may be slow), then recorded files by duration. With no record, size predicts duration.
+ */
+export const orderFiles = (
+  files: readonly { file: string; size: number }[],
+  durations: Durations
+) =>
+  files
+    .map(({ file, size }) => ({ file, size, ms: durations[durationKey(file)] }))
+    .toSorted((a, b) =>
+      a.ms === undefined || b.ms === undefined
+        ? (a.ms === undefined ? 0 : 1) - (b.ms === undefined ? 0 : 1) ||
+          b.size - a.size
+        : b.ms - a.ms
+    )
     .map(({ file }) => file);
+
+const readDurations = (): Durations => {
+  try {
+    const parsed: unknown = JSON.parse(
+      fs.readFileSync(DURATIONS_FILE, "utf-8")
+    );
+
+    return typeof parsed === "object" && parsed !== null
+      ? Object.fromEntries(
+          Object.entries(parsed).filter(
+            (entry): entry is [string, number] => typeof entry[1] === "number"
+          )
+        )
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+/** The suite files in run order (see `orderFiles`). */
+export const suiteFiles = (patterns: readonly string[]) =>
+  orderFiles(
+    fs.globSync([...patterns]).map((file) => ({
+      file: path.resolve(file),
+      size: fs.statSync(file).size,
+    })),
+    readDurations()
+  );
+
+/** Records each file's summed top-level test time from `stream` and merges it into the durations cache when the run ends. */
+const recordDurations = (stream: ReturnType<typeof run>) => {
+  const seen = new Map<string, number>();
+
+  const add = (data: {
+    file?: string;
+    nesting: number;
+    details: { duration_ms: number };
+  }) => {
+    if (data.file !== undefined && data.nesting === 0) {
+      const key = durationKey(data.file);
+
+      seen.set(key, (seen.get(key) ?? 0) + data.details.duration_ms);
+    }
+  };
+
+  stream.on("test:pass", add);
+  stream.on("test:fail", add);
+  stream.on("end", () => {
+    try {
+      fs.mkdirSync(path.dirname(DURATIONS_FILE), { recursive: true });
+      fs.writeFileSync(
+        DURATIONS_FILE,
+        JSON.stringify({ ...readDurations(), ...Object.fromEntries(seen) })
+      );
+    } catch {
+      /* NOTE: the cache only orders the next run; a write failure leaves size order. */
+    }
+  });
+};
 
 /** Runs one suite in-process through `run()`, which keeps the file order that `node --test` would sort. */
 const runSuite = (mode: keyof typeof SUITES) => {
@@ -71,6 +152,7 @@ const runSuite = (mode: keyof typeof SUITES) => {
     execArgv: [...TEST_IMPORTS],
   });
 
+  recordDurations(stream);
   stream.on("test:fail", () => {
     process.exitCode = 1;
   });
@@ -92,6 +174,8 @@ if (
   const [mode, ...rest] = process.argv.slice(2);
 
   if (mode === undefined || (mode === "--e2e" && rest.length === 0)) {
+    // NOTE: as under `node --test --import`, the runner owns the run temp root, so test processes share it (e2e repository snapshots live there).
+    await import("../tests/helpers/isolated-temp.ts");
     runSuite(mode ?? "default");
   } else if (mode === "--file") {
     const e2e = rest.some(isE2eFile);

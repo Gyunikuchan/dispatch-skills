@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { isRecord } from "../../skills/dispatch/scripts/lib/json.ts";
 import { appendRecords } from "../../skills/dispatch/scripts/toolkit/ledger.ts";
 import { defined, narrow, text, withFields } from "../helpers/guards.ts";
+import { snapshot } from "./helpers/repo-snapshot.ts";
 import {
   DELIVER,
   planSource,
@@ -24,25 +25,34 @@ const SYNC_FILES = {
 const SYNC_SKELETON_TEXT =
   "kind sync; raised <n>; confirmed <n>; unhandled mechanism <raised>/<confirmed>; rejected <id: evidence | none>";
 
-// One integrated increment: the writer changes src/file.ts and the integration holds it.
+// One integrated increment: the writer changes src/file.ts and the integration holds it; each call gets its own copy of one build.
+const integratedState = snapshot(
+  "fix-review-lite-sync-increment",
+  async (files: Record<string, string>) => {
+    const r = await toolkitRepo(planSource, files);
+
+    await r.level();
+
+    const made = await r.run(["worktree", "create", "T1"]);
+
+    const writer = path.join(
+      r.session,
+      narrow(made.value, withFields({ path: text })).path
+    );
+
+    fs.mkdirSync(path.join(writer, "src"), { recursive: true });
+    fs.writeFileSync(path.join(writer, "src/file.ts"), "delivered\n");
+
+    const landed = await r.run(["worktree", "land", "T1"]);
+
+    assert.equal(landed.exit, 0, JSON.stringify(landed));
+
+    return { r };
+  }
+);
+
 const integratedRepo = async (files: Record<string, string> = SYNC_FILES) => {
-  const r = await toolkitRepo(planSource, files);
-
-  await r.level();
-
-  const made = await r.run(["worktree", "create", "T1"]);
-
-  const writer = path.join(
-    r.session,
-    narrow(made.value, withFields({ path: text })).path
-  );
-
-  fs.mkdirSync(path.join(writer, "src"), { recursive: true });
-  fs.writeFileSync(path.join(writer, "src/file.ts"), "delivered\n");
-
-  const landed = await r.run(["worktree", "land", "T1"]);
-
-  assert.equal(landed.exit, 0, JSON.stringify(landed));
+  const { r } = await integratedState(files);
 
   return r;
 };

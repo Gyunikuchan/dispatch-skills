@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { defined, narrow } from "../../helpers/guards.ts";
+import { snapshot } from "./repo-snapshot.ts";
 import {
   base,
   createdGuard,
@@ -86,6 +87,22 @@ const cases = {
 
 export type ParallelCase = keyof typeof cases;
 
+// Two sessions that each integrated one increment of `name`; both orders of one case get their own copy of one build.
+const integratedPair = snapshot(
+  "sync-parallel-pair",
+  async (name: ParallelCase) => {
+    const increments = cases[name];
+    const r = await toolkitRepo(parallelPlan, parallelFiles);
+    const twin = await r.second("20261023T0002Z-twin");
+    const start = head(r);
+
+    await incrementOf(r, increments.a);
+    await incrementOf(twin, increments.b);
+
+    return { r, start, twin: path.relative(r.root, twin.session) };
+  }
+);
+
 /** Lands two parallel sessions in both orders for each of `names`; each e2e file takes some cases so no file passes the 60s budget. */
 export const landInEitherOrder = async (names: readonly ParallelCase[]) => {
   const modes = names.flatMap((name) => [`${name}/a-first`, `${name}/b-first`]);
@@ -93,19 +110,19 @@ export const landInEitherOrder = async (names: readonly ParallelCase[]) => {
   await each(modes, async (mode) => {
     const [name = "", order] = mode.split("/");
 
-    const [, increments] = defined(
-      Object.entries(cases).find(([key]) => key === name),
-      "case"
+    const {
+      r,
+      start,
+      twin: folder,
+    } = await integratedPair(
+      defined(
+        names.find((candidate) => candidate === name),
+        "case"
+      )
     );
 
-    const r = await toolkitRepo(parallelPlan, parallelFiles);
-
     try {
-      const twin = await r.second("20261023T0002Z-twin");
-      const start = head(r);
-
-      await incrementOf(r, increments.a);
-      await incrementOf(twin, increments.b);
+      const twin = await r.reopen(folder);
 
       const [first, second] = order === "a-first" ? [r, twin] : [twin, r];
       const landedFirst = await deliver(first);

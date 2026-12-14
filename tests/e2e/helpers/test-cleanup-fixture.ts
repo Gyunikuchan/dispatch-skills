@@ -14,6 +14,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { snapshot } from "./repo-snapshot.ts";
 import { planSource, toolkitRepo } from "./toolkit-repo.ts";
 
 // Shared fixtures of the test-cleanup e2e files: an integration at the checked, landed state and the cleanup payload helpers.
@@ -75,49 +76,59 @@ export const twoCriteriaSource = [
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
 
-export const integrated = async (verify = true, plan = source) => {
-  const r = await toolkitRepo(plan);
+// Each call gets its own copy of one build per argument list.
+const integratedState = snapshot(
+  "test-cleanup-integrated",
+  async (verify: boolean, plan: string) => {
+    const r = await toolkitRepo(plan);
 
-  await r.level();
+    await r.level();
 
-  const made = await r.run(["worktree", "create", "T1"]);
+    const made = await r.run(["worktree", "create", "T1"]);
 
-  assert.equal(made.output.ok, true, JSON.stringify(made));
+    assert.equal(made.output.ok, true, JSON.stringify(made));
 
-  const { path: writerRel } = narrow(made.value, withFields({ path: text }));
+    const { path: writerRel } = narrow(made.value, withFields({ path: text }));
 
-  const writer = path.join(r.session, writerRel);
+    const writer = path.join(r.session, writerRel);
 
-  fs.mkdirSync(path.join(writer, "tests"), { recursive: true });
-  fs.writeFileSync(path.join(writer, target), "step\n");
+    fs.mkdirSync(path.join(writer, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(writer, target), "step\n");
 
-  if (verify) {
-    const landed = await r.run(["worktree", "land", "T1"]);
+    if (verify) {
+      const landed = await r.run(["worktree", "land", "T1"]);
 
-    assert.equal(landed.exit, 0, JSON.stringify(landed.output));
+      assert.equal(landed.exit, 0, JSON.stringify(landed.output));
 
-    const checked = await r.run(["check", "run"]);
+      const checked = await r.run(["check", "run"]);
 
-    assert.equal(checked.output.ok, true);
+      assert.equal(checked.output.ok, true);
 
-    return r;
+      return { r };
+    }
+
+    // Only the submit and integrate steps of `worktree land` run, so the session holds no check evidence.
+    const step = async (handler: typeof submit) => {
+      const result = await r.run(
+        ["worktree", "land", "T1"],
+        undefined,
+        true,
+        undefined,
+        { handler }
+      );
+
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+    };
+
+    await step(submit);
+    await step(integrate);
+
+    return { r };
   }
+);
 
-  // Only the submit and integrate steps of `worktree land` run, so the session holds no check evidence.
-  const step = async (handler: typeof submit) => {
-    const result = await r.run(
-      ["worktree", "land", "T1"],
-      undefined,
-      true,
-      undefined,
-      { handler }
-    );
-
-    assert.equal(result.exit, 0, JSON.stringify(result.output));
-  };
-
-  await step(submit);
-  await step(integrate);
+export const integrated = async (verify = true, plan = source) => {
+  const { r } = await integratedState(verify, plan);
 
   return r;
 };

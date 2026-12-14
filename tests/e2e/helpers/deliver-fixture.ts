@@ -13,6 +13,7 @@ import {
   text,
   withFields,
 } from "../../helpers/guards.ts";
+import { snapshot } from "./repo-snapshot.ts";
 import { planSource, toolkitRepo } from "./toolkit-repo.ts";
 
 export type Repo = Awaited<ReturnType<typeof toolkitRepo>>;
@@ -110,13 +111,14 @@ export const landTask = async (
   return writer;
 };
 
-export const prepared = async () => {
+/** A landed T1 increment; each call gets its own copy of one build. */
+export const prepared = snapshot("deliver-prepared", async () => {
   const r = await toolkitRepo(planSource, base);
 
   const writer = await landTask(r);
 
   return { r, writer };
-};
+});
 
 // Integration fix touching add, edit, delete, mode, binary bytes and both directory/file swaps.
 export const change = async (r: Repo) => {
@@ -145,8 +147,8 @@ export const change = async (r: Repo) => {
   return r.git(["rev-parse", "HEAD"], w);
 };
 
-// A verified integration fix that is ready to deliver.
-export const ready = async () => {
+// A verified integration fix that is ready to deliver; each call gets its own copy of one build.
+export const ready = snapshot("deliver-ready", async () => {
   const { r } = await prepared();
 
   const from = r.git(["rev-parse", "HEAD"]);
@@ -154,7 +156,7 @@ export const ready = async () => {
   const source = await change(r);
 
   return { r, from, source };
-};
+});
 
 export const caller = (r: Repo) => ({
   head: r.git(["rev-parse", "HEAD"]),

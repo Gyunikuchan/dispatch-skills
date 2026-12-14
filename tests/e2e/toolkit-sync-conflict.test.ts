@@ -35,7 +35,8 @@ const conflicted = async () => {
   return { r, to, start };
 };
 
-describe("sync conflict in integration", () => {
+// Each case builds its own repository, so the cases run concurrently.
+describe("sync conflict in integration", { concurrency: true }, () => {
   it("records the conflict paths, leaves the caller unchanged, reports it through resume and completes after resolution", async () => {
     const { r, to, start } = await conflicted();
 

@@ -210,14 +210,11 @@ const getBaseTemplate = () => {
   return baseTemplate;
 };
 
-export const toolkitRepo = async (
-  source = planSource,
-  files: Record<string, string> = {}
-) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
-  const session = path.join(root, "20261023T0000Z-test");
+const SESSION_FOLDER = "20261023T0000Z-test";
 
-  const git = (args: string[], cwd = root) => {
+const gitIn =
+  (root: string) =>
+  (args: string[], cwd = root) => {
     const r = spawnSync("git", args, {
       cwd,
       encoding: "utf-8",
@@ -229,61 +226,60 @@ export const toolkitRepo = async (
     return r.stdout.trim();
   };
 
-  fs.cpSync(getBaseTemplate(), root, { recursive: true });
-
-  if (source !== planSource || Object.keys(files).length > 0) {
-    if (source !== planSource) {
-      fs.writeFileSync(path.join(root, "work.plan.md"), source);
-    }
-
-    for (const [file, content] of Object.entries(files)) {
-      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      fs.writeFileSync(path.join(root, file), content);
-    }
-
-    git(["add", "."]);
-    git(["commit", "--amend", "-m", "base"]);
-  }
-
-  // The spawned toolkit reads this file, so it is a real database, not the in-memory one.
-  fs.mkdirSync(session);
-  createSessionDb(session, {
-    manifest: {
-      schemaVersion: 1,
-      folderName: path.basename(session),
-      sessionId: "test",
-      safeSessionId: "test",
-      repositoryRoot: root,
-    },
-  });
+/** The helpers of the toolkit repository at `root`; `bind` binds and confirms its first session folder, which a restored snapshot already holds. */
+const repoAt = async (root: string, bind: boolean) => {
+  const session = path.join(root, SESSION_FOLDER);
+  const git = gitIn(root);
   const deps: CliDeps = nodeDeps();
   // These tests stub `delegate`, so rosters must not depend on the host sandbox.
   delete deps.sandboxSupported;
 
+  // An empty flag set adds --host only where it is unconditional, so `worktree create --brief` tests can still omit it.
+  const withHost = (args: string[]) => {
+    if (args.includes("--host")) {
+      return args;
+    }
+
+    if (!hostRequired(`${args[0]} ${args[1]}`, {})) {
+      return args;
+    }
+
+    const platform = deps.orchestrator?.platform;
+
+    const host =
+      platform === undefined
+        ? defaultTestHost(deps.skillRoot)
+        : normalizePlatform(platform);
+
+    return [...args, "--host", host];
+  };
+
   // Each session folder binds the same spec and plan and gets its own run helpers.
-  const attach = async (target: string) => {
-    await appendRecords(
-      target,
-      {
-        kind: "bind",
-        by: "orchestrator",
-        key: "bind",
-        data: { spec: "work.spec.md", plan: "work.plan.md" },
-      },
-      deps
-    );
-    const bound = currentHashes(root, latest(foldLedger(target), "bind"));
-    await appendRecords(
-      target,
-      {
-        kind: "confirm",
-        by: "user",
-        quote: "confirmed",
-        key: "confirm",
-        data: { spec: bound.spec },
-      },
-      deps
-    );
+  const attach = async (target: string, seed = true) => {
+    if (seed) {
+      await appendRecords(
+        target,
+        {
+          kind: "bind",
+          by: "orchestrator",
+          key: "bind",
+          data: { spec: "work.spec.md", plan: "work.plan.md" },
+        },
+        deps
+      );
+      const bound = currentHashes(root, latest(foldLedger(target), "bind"));
+      await appendRecords(
+        target,
+        {
+          kind: "confirm",
+          by: "user",
+          quote: "confirmed",
+          key: "confirm",
+          data: { spec: bound.spec },
+        },
+        deps
+      );
+    }
 
     const approve = async () => {
       const hashes = currentHashes(root, latest(foldLedger(target), "bind"));
@@ -343,26 +339,6 @@ export const toolkitRepo = async (
         },
         deps
       );
-
-    // An empty flag set adds --host only where it is unconditional, so `worktree create --brief` tests can still omit it.
-    const withHost = (args: string[]) => {
-      if (args.includes("--host")) {
-        return args;
-      }
-
-      if (!hostRequired(`${args[0]} ${args[1]}`, {})) {
-        return args;
-      }
-
-      const platform = deps.orchestrator?.platform;
-
-      const host =
-        platform === undefined
-          ? defaultTestHost(deps.skillRoot)
-          : normalizePlatform(platform);
-
-      return [...args, "--host", host];
-    };
 
     // Delivery needs a completed review of the integration; a test that saved no round gets a clean one at HEAD.
     const seedReviewed = () => {
@@ -562,7 +538,7 @@ export const toolkitRepo = async (
     };
   };
 
-  const first = await attach(session);
+  const first = await attach(session, bind);
 
   // Opens another session folder in this repository, as `session init --session-id` does.
   const second = async (sessionId: string) => {
@@ -580,17 +556,66 @@ export const toolkitRepo = async (
     return await attach(located["path"]);
   };
 
+  // A restored snapshot gets the helpers of a session folder that its build opened with `second`.
+  const reopen = async (sessionFolder: string) =>
+    await attach(path.join(root, sessionFolder), false);
+
   return {
     root,
     deps,
     git,
     ...first,
     second,
+    reopen,
     cleanup: () => {
       fs.rmSync(root, { recursive: true, force: true });
     },
   };
 };
+
+export const toolkitRepo = async (
+  source = planSource,
+  files: Record<string, string> = {}
+) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "toolkit-git-"));
+  const session = path.join(root, SESSION_FOLDER);
+  const git = gitIn(root);
+
+  fs.cpSync(getBaseTemplate(), root, { recursive: true });
+
+  if (source !== planSource || Object.keys(files).length > 0) {
+    if (source !== planSource) {
+      fs.writeFileSync(path.join(root, "work.plan.md"), source);
+    }
+
+    for (const [file, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), content);
+    }
+
+    git(["add", "."]);
+    git(["commit", "--amend", "-m", "base"]);
+  }
+
+  // The spawned toolkit reads this file, so it is a real database, not the in-memory one.
+  fs.mkdirSync(session);
+  createSessionDb(session, {
+    manifest: {
+      schemaVersion: 1,
+      folderName: path.basename(session),
+      sessionId: "test",
+      safeSessionId: "test",
+      repositoryRoot: root,
+    },
+  });
+
+  return await repoAt(root, true);
+};
+
+export type ToolkitRepo = Awaited<ReturnType<typeof repoAt>>;
+
+/** The helpers of an existing toolkit repository, such as a restored snapshot, without binding its session again. */
+export const openRepo = async (root: string) => await repoAt(root, false);
 
 /** Records one passing evidence row per automated criterion for the integration head tree, as a clean `check run` there leaves it. */
 export const recordPassingChecks = async (r: {

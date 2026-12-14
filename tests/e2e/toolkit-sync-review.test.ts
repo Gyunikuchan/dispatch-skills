@@ -57,7 +57,8 @@ const firstMerge = (r: Repo) => {
   return textValue(data["merge"]);
 };
 
-describe("delivery after a sync", () => {
+// Each case builds its own repository, so the cases run concurrently.
+describe("delivery after a sync", { concurrency: true }, () => {
   it("keeps an inspection ruling through a clean sync unless the caller changed the inspected file", async () => {
     const inspectPlan = planSource.replace(
       '  - Check: `node -e "process.exit(0)"`\n  - Evidence: check',
