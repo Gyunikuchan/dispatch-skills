@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 
-import { parseJson } from "../../../skills/dispatch/scripts/lib/json.ts";
+import {
+  isRecord,
+  parseJson,
+} from "../../../skills/dispatch/scripts/lib/json.ts";
 import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   defined,
@@ -32,6 +35,10 @@ const isCommand = withFields({
 
 const isEvidence = withFields({ commands: listOf(isCommand) });
 
+const isIndex = (value: unknown): value is Record<string, string> =>
+  isRecord(value) &&
+  Object.values(value).every((item) => typeof item === "string");
+
 const evidenceOf = (session: string, evidencePath: string) =>
   narrow(
     parseJson(fs.readFileSync(path.join(session, evidencePath), "utf-8")),
@@ -56,6 +63,54 @@ const evidenceCriteria = (r: Pick<CheckRepo, "session">) =>
   rowsOf(r, "evidence").map((row) =>
     narrow(defined(row.data["criterion"], "criterion"), text)
   );
+
+const indexFile = (r: Pick<CheckRepo, "session">) =>
+  path.join(r.session, ".state/evidence/index.json");
+
+const readIndex = (r: Pick<CheckRepo, "session">) =>
+  narrow(parseJson(fs.readFileSync(indexFile(r), "utf-8")), isIndex);
+
+const evidencePath = (r: CheckRepo, criterion: string) =>
+  narrow(
+    defined(
+      rowsOf(r, "evidence").findLast(
+        (row) => row.data["criterion"] === criterion
+      ),
+      criterion
+    ).data["path"],
+    text
+  );
+
+const refuseIndexFile = (file: unknown) => {
+  if (path.basename(String(file)) === "index.json") {
+    throw Object.assign(new Error("EIO: disk refused the index"), {
+      code: "EIO",
+    });
+  }
+};
+
+// The memory filesystem owns `renameSync` and `rmSync`; the returned restore must run before the fixture cleanup.
+const indexFailure = (removalFails: boolean) => {
+  const realRename = fs.renameSync;
+  const realRemove = fs.rmSync;
+
+  const rename = mock.method(fs, "renameSync", (from: string, to: string) => {
+    refuseIndexFile(to);
+    realRename(from, to);
+  });
+
+  const remove = removalFails
+    ? mock.method(fs, "rmSync", (file: string, options?: fs.RmOptions) => {
+        refuseIndexFile(file);
+        realRemove(file, options);
+      })
+    : null;
+
+  return () => {
+    remove?.mock.restore();
+    rename.mock.restore();
+  };
+};
 
 describe("check run on the Git model", () => {
   test("records selected tree bound evidence, adopts the integration worktree on rerun and reports a dirty tree", async () => {
@@ -128,6 +183,124 @@ describe("check run on the Git model", () => {
     } finally {
       r.cleanup();
     }
+  });
+
+  describe("evidence index", () => {
+    test("lists the latest passing evidence path per criterion, contract included, and refreshes it on each run", async () => {
+      const r = await checkRepo();
+
+      try {
+        await r.run(["check", "run"]);
+
+        assert.deepEqual(readIndex(r), {
+          SC1: evidencePath(r, "SC1"),
+          contract: evidencePath(r, "contract"),
+        });
+
+        const before = readIndex(r);
+        await r.run(["check", "run", "--criteria", "SC1", "--fresh"]);
+
+        const after = readIndex(r);
+
+        assert.notEqual(after["SC1"], before["SC1"]);
+        assert.equal(after["SC1"], evidencePath(r, "SC1"));
+        assert.equal(after["contract"], before["contract"]);
+      } finally {
+        r.cleanup();
+      }
+    });
+
+    test("leaves a criterion out when its latest run failed", async () => {
+      const r = await checkRepo(
+        planSource.replace(
+          'node -e "process.exit(0)"',
+          'node -e "process.exit(7)"'
+        )
+      );
+
+      try {
+        const run = await r.run(["check", "run"]);
+
+        assert.equal(run.output.ok, false);
+        assert.deepEqual(readIndex(r), {
+          contract: evidencePath(r, "contract"),
+        });
+      } finally {
+        r.cleanup();
+      }
+    });
+
+    test("keeps the check result and drops the stale file when the index write fails", async () => {
+      const r = await checkRepo();
+
+      try {
+        await r.run(["check", "run"]);
+        assert.equal(fs.existsSync(indexFile(r)), true);
+
+        const restore = indexFailure(false);
+
+        try {
+          const run = await r.run([
+            "check",
+            "run",
+            "--criteria",
+            "SC1",
+            "--fresh",
+          ]);
+
+          assert.equal(run.exit, 0);
+          assert.equal(run.output.ok, true);
+          assert.equal(rowsOf(r, "evidence").length, 3);
+
+          const { warnings } = narrow(
+            defined(run.value, "value"),
+            withFields({ warnings: listOf(text) })
+          );
+
+          assert.equal(warnings.length, 1);
+          assert.match(run.output.summary, /; 1 warning/u);
+        } finally {
+          restore();
+        }
+
+        assert.equal(fs.existsSync(indexFile(r)), false);
+      } finally {
+        r.cleanup();
+      }
+    });
+
+    test("warns once more when the stale index cannot be removed either", async () => {
+      const r = await checkRepo();
+
+      try {
+        await r.run(["check", "run"]);
+
+        const restore = indexFailure(true);
+
+        try {
+          const run = await r.run([
+            "check",
+            "run",
+            "--criteria",
+            "SC1",
+            "--fresh",
+          ]);
+
+          assert.equal(run.output.ok, true);
+
+          const { warnings } = narrow(
+            defined(run.value, "value"),
+            withFields({ warnings: listOf(text) })
+          );
+
+          assert.equal(warnings.length, 2);
+        } finally {
+          restore();
+        }
+      } finally {
+        r.cleanup();
+      }
+    });
   });
 
   test("records mutation, or stops a criterion at its first failing command", async () => {

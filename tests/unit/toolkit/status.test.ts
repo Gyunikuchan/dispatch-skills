@@ -58,6 +58,7 @@ import {
 } from "./helpers/rejection.ts";
 import {
   leaseNames,
+  patchManifest,
   sessionFixture,
   skipLowApproval,
   writePhasesConfig,
@@ -5136,11 +5137,15 @@ interface DesignOptions {
   approve?: boolean;
 }
 
+const DESIGN_HEAD = "d".repeat(40);
+
 const designFixture = async (
   rows: readonly DesignRow[],
   { confirm = true, approve = true }: DesignOptions = {}
 ) => {
   const f = sessionFixture({ memory: true });
+  // An isolated skill root keeps a maintainer's local diagnostics config from changing the completion reply.
+  f.deps.skillRoot = path.join(f.root, "isolated-skill");
   f.artifact("mission.spec.md", "mission");
   f.artifact("work.design.md", designSource(rows));
 
@@ -5216,7 +5221,34 @@ const designFixture = async (
     });
   };
 
-  return { f, append, hashes, user, mark };
+  // The repository HEAD that completion compares with the `final-integration` record.
+  const atHead = (head: string, exit = 0) => {
+    // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+    f.deps.run = () =>
+      Promise.resolve({
+        exit,
+        stdout: exit === 0 ? `${head}\n` : "",
+        stderr: exit === 0 ? "" : "fatal: not a git repository",
+      });
+  };
+
+  const integrate = async (head: string) => {
+    await append({
+      kind: "integrate",
+      key: `final-integration:${head}`,
+      by: "orchestrator",
+      data: {
+        phase: "final-integration",
+        head,
+        checks: ["npm test"],
+        outcome: "passed",
+      },
+    });
+  };
+
+  atHead(DESIGN_HEAD);
+
+  return { f, append, hashes, user, mark, atHead, integrate };
 };
 
 type DesignFixture = Awaited<ReturnType<typeof designFixture>>;
@@ -5224,7 +5256,7 @@ type DesignFixture = Awaited<ReturnType<typeof designFixture>>;
 const designResume = async ({ f }: DesignFixture) => await resumeCompact(f);
 
 const SEED = (id: string) =>
-  `session seed-increment --design-session <session> --increment ${id} --host <platform>`;
+  `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief`;
 
 const seedEntry = (id: string, state = "ready") => ({
   id,
@@ -5436,12 +5468,12 @@ const SCENARIOS: readonly Scenario[] = [
     expected: {
       next: "inspect",
       reason: "increment-active",
-      action: "brief orchestrator",
+      action: "session seed-increment",
       increments: [
         {
           id: "I01",
           state: "seeded",
-          action: "brief orchestrator --increment I01",
+          action: SEED("I01"),
         },
         { id: "I02", state: "launched", action: "increment" },
       ],
@@ -5477,12 +5509,12 @@ const SCENARIOS: readonly Scenario[] = [
     expected: {
       next: "inspect",
       reason: "increment-active",
-      action: "brief orchestrator",
+      action: "session seed-increment",
       increments: [
         {
           id: "I01",
           state: "seeded",
-          action: "brief orchestrator --increment I01",
+          action: SEED("I01"),
         },
         seedEntry("I02"),
       ],
@@ -5561,7 +5593,12 @@ const SCENARIOS: readonly Scenario[] = [
       ["I01", "completed"],
       ["I02", "completed"],
     ],
-    expected: { next: "done", reason: "design-complete", increments: [] },
+    expected: {
+      next: "continue",
+      reason: "final-integration-pending",
+      action: "ledger append",
+      increments: [],
+    },
   },
 ];
 
@@ -5581,6 +5618,126 @@ for (const scenario of SCENARIOS) {
     }
   });
 }
+
+for (const [host, suffix] of [
+  ["codex", " --parent-model-effort <text>"],
+  ["claude", ""],
+] as const) {
+  test(`a design session on ${host} lists the seed action ${suffix === "" ? "without" : "with"} the effort flag`, async () => {
+    const d = await designFixture([["I01", "none", "Safe"]]);
+
+    try {
+      patchManifest(d.f.session, { host });
+
+      assert.deepEqual(await designResume(d), {
+        ...READY,
+        increments: [
+          { id: "I01", state: "ready", action: `${SEED("I01")}${suffix}` },
+        ],
+      });
+    } finally {
+      d.f.cleanup();
+    }
+  });
+}
+
+const completedDesign = async () => {
+  const d = await designFixture([["I01", "none", "Safe"]]);
+  await d.mark("I01", "completed");
+
+  return d;
+};
+
+test("a completed design is complete once a final-integration record names the current HEAD", async () => {
+  const d = await completedDesign();
+
+  try {
+    await d.integrate(DESIGN_HEAD);
+
+    assert.deepEqual(await designResume(d), {
+      next: "done",
+      reason: "design-complete",
+      increments: [],
+    });
+  } finally {
+    d.f.cleanup();
+  }
+});
+
+test("a final-integration record at an older HEAD leaves the completed design pending", async () => {
+  const d = await completedDesign();
+
+  try {
+    await d.integrate("e".repeat(40));
+
+    assert.deepEqual(await designResume(d), {
+      next: "continue",
+      reason: "final-integration-pending",
+      action: "ledger append",
+      increments: [],
+    });
+
+    await d.integrate(DESIGN_HEAD);
+    d.atHead("f".repeat(40));
+
+    assert.deepEqual(await designResume(d), {
+      next: "continue",
+      reason: "final-integration-pending",
+      action: "ledger append",
+      increments: [],
+    });
+  } finally {
+    d.f.cleanup();
+  }
+});
+
+test("an unreadable HEAD makes a completed design state-unreadable with the Git fault as evidence", async () => {
+  const d = await completedDesign();
+
+  try {
+    d.atHead(DESIGN_HEAD, 128);
+    const reply = await designResume(d);
+
+    assert.equal(reply["next"], "inspect");
+    assert.equal(reply["reason"], "state-unreadable");
+    const { evidence } = reply;
+    assert.ok(typeof evidence === "string");
+    assert.match(evidence, /not a git repository/u);
+  } finally {
+    d.f.cleanup();
+  }
+});
+
+test("design completion names diagnostics render only with diagnostics on", async () => {
+  const d = await completedDesign();
+
+  try {
+    await d.integrate(DESIGN_HEAD);
+
+    assert.equal(
+      Object.hasOwn(await designResume(d), "action"),
+      false,
+      "diagnostics off names no action"
+    );
+
+    const skill = path.join(d.f.root, "diagnostics-skill");
+    fs.mkdirSync(skill, { recursive: true });
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({ diagnostics: true })
+    );
+    d.f.deps.skillRoot = skill;
+
+    assert.deepEqual(await designResume(d), {
+      next: "done",
+      reason: "design-complete",
+      action: "diagnostics render",
+      increments: [],
+    });
+  } finally {
+    d.f.cleanup();
+  }
+});
 
 const gate = (reason: string, action: string) => ({
   next: "inspect",
@@ -5782,7 +5939,7 @@ const seedLiteRound = async (
   f: ReturnType<typeof sessionFixture>,
   review: string,
   artifact: string,
-  { accepted = true, spec = true } = {}
+  { accepted = true, spec = true, severity = "SHOULD" } = {}
 ) => {
   const dir = path.join(f.session, ".state", "reviews", review, "round-1");
   fs.mkdirSync(dir, { recursive: true });
@@ -5808,7 +5965,7 @@ const seedLiteRound = async (
       findings: [
         {
           id: "R1-F001",
-          severity: "SHOULD",
+          severity,
           locus: "§ Work",
           defect: "Defect",
           proposedFix: "Fix",
@@ -6026,6 +6183,116 @@ test("an owed design round routes after spec confirmation and ahead of design ap
   try {
     await seedLiteRound(approved.f, "design-work.design", "work.design.md");
     assert.deepEqual(await designResume(approved), owed);
+  } finally {
+    approved.f.cleanup();
+  }
+});
+
+const REVIEW_ROUTE = {
+  next: "review",
+  reason: "review-required",
+  action: "review run",
+};
+
+test("an accepted MUST plan batch that round 2 re-reviews routes review-required ahead of approval and reports no owed lite round", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await bindPlan(f);
+    await seedLiteRound(f, "plan-work.plan", "work.plan.md", {
+      severity: "MUST",
+    });
+    assert.deepEqual(await resumeCompact(f), REVIEW_ROUTE);
+
+    // The round never owed a lite review, so the status report names none.
+    f.lines.length = 0;
+    assert.equal(
+      await main(["status", "show", "--session", f.session], f.deps),
+      0
+    );
+    assert.equal(
+      readJson(
+        defined(f.output().path),
+        withFields({ owedLite: optional(jsonObject) })
+      ).owedLite,
+      undefined
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("an accepted MUST design batch routes review-required after the spec and design gates that hold it", async () => {
+  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+  const must = { severity: "MUST" } as const;
+
+  const unconfirmed = await designFixture(rows, {
+    confirm: false,
+    approve: false,
+  });
+
+  try {
+    await seedLiteRound(
+      unconfirmed.f,
+      "design-work.design",
+      "work.design.md",
+      must
+    );
+    assert.deepEqual(
+      await designResume(unconfirmed),
+      gate("spec-confirm-pending", "confirm")
+    );
+  } finally {
+    unconfirmed.f.cleanup();
+  }
+
+  const unreadable = await designFixture(rows);
+
+  try {
+    unreadable.f.artifact(
+      "work.design.md",
+      designSource(rows)
+        .replace("| ID | Summary |", "| ID | Priority | Summary |")
+        .replace("| --- | --- |", "| --- | --- | --- |")
+        .replace("| I01 | Step I01 |", "| I01 | 1 | Step I01 |")
+    );
+    await seedLiteRound(
+      unreadable.f,
+      "design-work.design",
+      "work.design.md",
+      must
+    );
+    const view = await designResume(unreadable);
+
+    assert.equal(view["reason"], "state-unreadable");
+  } finally {
+    unreadable.f.cleanup();
+  }
+
+  const unapproved = await designFixture(rows, { approve: false });
+
+  try {
+    await seedLiteRound(
+      unapproved.f,
+      "design-work.design",
+      "work.design.md",
+      must
+    );
+    assert.deepEqual(await designResume(unapproved), REVIEW_ROUTE);
+  } finally {
+    unapproved.f.cleanup();
+  }
+
+  const approved = await designFixture(rows);
+
+  try {
+    await seedLiteRound(
+      approved.f,
+      "design-work.design",
+      "work.design.md",
+      must
+    );
+    assert.deepEqual(await designResume(approved), REVIEW_ROUTE);
   } finally {
     approved.f.cleanup();
   }

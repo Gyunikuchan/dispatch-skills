@@ -1106,7 +1106,11 @@ const seedAcceptedCeiling = async (f: ReviewFixture) => {
   );
 };
 
-const seedAcceptedRound = async (f: ReviewFixture, round: number) => {
+const seedAcceptedRound = async (
+  f: ReviewFixture,
+  round: number,
+  severity: "MUST" | "SHOULD" = "MUST"
+) => {
   const id = `R${round}-F001`;
 
   const ruling = await f.add("ruling", {
@@ -1119,8 +1123,8 @@ const seedAcceptedRound = async (f: ReviewFixture, round: number) => {
   seedCompletedRound(
     f,
     round,
-    [seededFinding(id, "MUST")],
-    JSON.stringify([[id, ruling.seq]]),
+    [seededFinding(id, severity)],
+    severity === "MUST" ? JSON.stringify([[id, ruling.seq]]) : "[]",
     ruling.seq
   );
 };
@@ -4957,7 +4961,7 @@ test("turn target scales with the changed paths but stays within 12 and 32", asy
 
 const acceptedRoundOne = async (f: ReviewFixture) => {
   singlePlanTarget(f);
-  await seedAcceptedRound(f, 1);
+  await seedAcceptedRound(f, 1, "SHOULD");
   fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
   planDelegate(f, CLEAN);
 };
@@ -5065,6 +5069,54 @@ test("review run on an earlier round the brief cannot render adds a warning and 
       )
     );
     assert.match(f.output().summary, /^warning: .*round 1 of/u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+const resumeReason = async (f: ReviewFixture) => {
+  f.lines.length = 0;
+
+  assert.equal(
+    await main(["status", "show", "--resume", "--session", f.session], f.deps),
+    0
+  );
+
+  return readJson(defined(f.output().path), withFields({ reason: text }))
+    .reason;
+};
+
+test("a MUST batch that the next round re-reviews owes no lite review in review run or status show", async () => {
+  const f = await fixture();
+
+  try {
+    await seedAcceptedRound(f, 1);
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    assert.equal(await resumeReason(f), "review-required");
+
+    planDelegate(f, CLEAN);
+    const result = await f.call();
+    assert.equal(result.exit, 0, JSON.stringify(result));
+
+    const { owedLite, warning } = runValue(f);
+    assert.equal(owedLite, undefined);
+    assert.equal(warning, undefined);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a MUST batch past the ceiling still owes its lite review in status show", async () => {
+  const f = await fixture();
+
+  try {
+    await seedAcceptedCeiling(f);
+    fs.appendFileSync(f.plan, "\n## Fix\nChanged.\n");
+    assert.equal(await resumeReason(f), "fix-review-lite-pending");
+    assert.deepEqual(await runPlan(f, "medium"), {
+      exit: 4,
+      reason: "review-ceiling",
+    });
   } finally {
     f.cleanup();
   }

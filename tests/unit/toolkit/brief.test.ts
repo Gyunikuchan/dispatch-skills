@@ -3230,8 +3230,8 @@ const verifierValueCheck = withFields({
   warnings: optional(listOf(text)),
 });
 
-/** Runs `brief verifier` on the given values and flags and returns the exit code, the one output line and, on success, the stored value. */
-const runVerifierValues = async (
+/** Runs `brief verifier` on the given values and flags and returns the exit code and the one output line. */
+const runVerifierCommand = async (
   f: Fixture,
   payload: unknown,
   flags: readonly string[] = []
@@ -3260,7 +3260,16 @@ const runVerifierValues = async (
     f.deps
   );
 
-  const out = f.output();
+  return { exit, out: f.output() };
+};
+
+/** Runs `brief verifier` on the given values and flags and returns the exit code, the one output line and, on success, the stored value. */
+const runVerifierValues = async (
+  f: Fixture,
+  payload: unknown,
+  flags: readonly string[] = []
+) => {
+  const { exit, out } = await runVerifierCommand(f, payload, flags);
 
   return {
     exit,
@@ -4687,6 +4696,8 @@ interface DesignSessionOptions {
   /** Appends the design approval; `allIncrements` adds the opt-in flag to it. */
   approval?: { allIncrements?: boolean } | null;
   level?: string;
+  /** The design text to bind, in place of `incrementDesignSource(rows)`. */
+  source?: string;
 }
 
 /** Binds, confirms and approves a design in `session`; a `mark` appends one `increment` record and creates the folders and walkthrough it names. */
@@ -4694,12 +4705,12 @@ const seedDesignSession = async (
   f: ReturnType<typeof sessionFixture>,
   session: string,
   rows: readonly IncrementRow[],
-  { approval = {}, level = "high" }: DesignSessionOptions = {}
+  { approval = {}, level = "high", source }: DesignSessionOptions = {}
 ) => {
   fs.mkdirSync(f.root, { recursive: true });
   fs.writeFileSync(
     path.join(f.root, "increments.design.md"),
-    incrementDesignSource(rows)
+    source ?? incrementDesignSource(rows)
   );
 
   const append = async (record: {
@@ -4844,20 +4855,13 @@ const runOrchestratorBrief = async (
   f: Fixture,
   args: readonly string[],
   skillRoot = f.deps.skillRoot,
-  hostOs?: NodeJS.Platform
+  hostOs?: NodeJS.Platform,
+  host = "codex"
 ) => {
   f.lines.length = 0;
 
   const exit = await main(
-    [
-      "brief",
-      "orchestrator",
-      ...args,
-      "--session",
-      f.session,
-      "--host",
-      "codex",
-    ],
+    ["brief", "orchestrator", ...args, "--session", f.session, "--host", host],
     hostOs === undefined
       ? { ...f.deps, skillRoot }
       : { ...f.deps, skillRoot, hostOs }
@@ -4971,6 +4975,123 @@ test("brief orchestrator derives every value from the design ledger, the bound d
     assert.doesNotMatch(facts, /- Outcome:|- Observable behavior:/u);
     assert.doesNotMatch(brief, /\{\{\w+\}\}/u);
     assert.doesNotMatch(brief, /\]\(\.\.\//u);
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** `incrementDesignSource` with approach bullets that map REQs to increments, which its default design lacks. */
+const requirementDesign = () =>
+  incrementDesignSource(SAFE_INCREMENTS).replace(
+    "REQ-1 strategy\nWhat.",
+    "- REQ-3 → finish in `I02`\n- REQ-1 → stage in `I01`, `I02`"
+  );
+
+const designRevision = (f: Fixture) =>
+  defined(currentHashes(f.root, latest(foldLedger(f.session), "bind")).design);
+
+test("brief orchestrator names the design revision, the inherited requirements and the design context maps after the paths", async () => {
+  const { f } = await designFixture(
+    SAFE_INCREMENTS,
+    [
+      ["I01", "seeded"],
+      ["I01", "completed"],
+      ["I02", "seeded"],
+    ],
+    { source: requirementDesign() }
+  );
+
+  try {
+    const revision = designRevision(f);
+    const map = (name: string) => path.join(f.session, name);
+
+    const brief1 = await renderedOrchestrator(f, "I02");
+    assert.ok(
+      brief1.includes(
+        `- Paths: src/i02.ts\n- Design revision: ${revision}\n- Inherited requirements: REQ-1, REQ-3\n- Design context maps: none\n`
+      )
+    );
+
+    // A map keyed by the bound design only, then by the spec as well; the spec map comes first.
+    fs.writeFileSync(map("increments.design.context.md"), "design map");
+    const brief2 = await renderedOrchestrator(f, "I02");
+    assert.ok(
+      brief2.includes(
+        `- Design context maps: \`${map("increments.design.context.md")}\`\n`
+      )
+    );
+
+    fs.writeFileSync(map("mission.spec.context.md"), "spec map");
+    fs.writeFileSync(map("other.plan.context.md"), "unrelated map");
+    const brief3 = await renderedOrchestrator(f, "I01");
+    assert.ok(
+      brief3.includes(
+        `- Inherited requirements: REQ-1\n- Design context maps: \`${map("mission.spec.context.md")}\`, \`${map("increments.design.context.md")}\`\n`
+      )
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator names the design revision of a design that needed no approval", async () => {
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]], {
+    approval: null,
+    level: "low",
+  });
+
+  try {
+    skipLowApproval(f);
+
+    const brief4 = await renderedOrchestrator(f, "I01");
+    assert.ok(brief4.includes(`- Design revision: ${designRevision(f)}\n`));
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("brief orchestrator takes the parent model and effort from the host that inherits it and refuses the flag's absence elsewhere", async () => {
+  const { f } = await designFixture(SAFE_INCREMENTS, [["I01", "seeded"]]);
+
+  try {
+    const read = async (args: readonly string[], host: string) => {
+      const run = await runOrchestratorBrief(
+        f,
+        args,
+        f.deps.skillRoot,
+        undefined,
+        host
+      );
+
+      return {
+        run,
+        brief:
+          run.value === undefined
+            ? ""
+            : fs.readFileSync(run.value.briefPath, "utf-8"),
+      };
+    };
+
+    const inherited = await read(["--increment", "I01"], "claude");
+    assert.equal(inherited.run.exit, 0, inherited.run.out.summary);
+    assert.ok(
+      inherited.brief.includes("- Parent model and effort: inherited\n")
+    );
+
+    // A given value still wins on the host that inherits.
+    const given = await read(orchestratorFlags("I01"), "claude");
+    assert.ok(
+      given.brief.includes("- Parent model and effort: claude-sonnet, high\n")
+    );
+
+    for (const host of ["agy", "codex", "copilot", "opencode"]) {
+      // oxlint-disable-next-line eslint/no-await-in-loop -- each host renders against the one design session
+      const { run } = await read(["--increment", "I01"], host);
+
+      assert.equal(run.exit, 1, host);
+      assert.equal(run.out.reason, "invalid-input", host);
+      assert.ok(run.out.summary.includes("--parent-model-effort"), host);
+    }
   } finally {
     f.cleanup();
   }
@@ -5663,6 +5784,27 @@ const runDefaultedVerifier = async (
     flags
   );
 
+/** Runs `brief verifier --init-assignment` with only the values given; on success the stored value holds the scaffold reply. */
+const runScaffold = async (f: Fixture, values: JsonObject = {}) => {
+  const { exit, out } = await runVerifierCommand(
+    f,
+    { focus: "Re-check the proof. No test edits.", ...values },
+    ["--init-assignment"]
+  );
+
+  return {
+    exit,
+    out,
+    value:
+      exit === 0
+        ? readJson(
+            defined(out.path),
+            withFields({ assignmentPath: text, warnings: listOf(text) })
+          )
+        : undefined,
+  };
+};
+
 const assignmentFileOf = (f: Fixture, cycle: number) =>
   path.join(f.session, "verification", String(cycle), "assignment.json");
 
@@ -5886,13 +6028,14 @@ test("verifier values: an assignment path other than the cycle's own file refuse
   }
 });
 
-test("assignment scaffold: one claim per bound REQ in order, written once, and the brief uses the file", async () => {
+test("assignment scaffold: one claim per bound REQ in order, written once with no brief or record, and a later brief uses the file", async () => {
   const f = sessionFixture({ memory: true });
 
   try {
     await openVerifyIntegration(f);
 
-    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const opened = foldLedger(f.session).records.length;
+    const run = await runScaffold(f, {});
     assert.equal(run.exit, 0, run.out.summary);
 
     const expected = {
@@ -5906,28 +6049,43 @@ test("assignment scaffold: one claim per bound REQ in order, written once, and t
     assert.deepEqual(scaffolded(f, 1), expected);
     assert.equal(loadAssignment(assignmentFileOf(f, 1)).problem, undefined);
 
-    const brief = fs.readFileSync(defined(run.value).briefPath, "utf-8");
+    assert.deepEqual(run.value, {
+      assignmentPath: "verification/1/assignment.json",
+      warnings: [],
+    });
+
+    // The scaffold renders no brief and appends no `verification-brief` record.
+    assert.equal(
+      fs.existsSync(path.join(f.session, ".state", "briefs")),
+      false
+    );
+    assert.equal(foldLedger(f.session).records.length, opened);
+
+    const before = fs.readFileSync(assignmentFileOf(f, 1), "utf-8");
+
+    const rendered = await runDefaultedVerifier(f, {
+      assignmentPath: defined(run.value).assignmentPath,
+    });
+
+    assert.equal(rendered.exit, 0, rendered.out.summary);
+
+    const brief = fs.readFileSync(defined(rendered.value).briefPath, "utf-8");
     assert.ok(
       brief.includes(
         `Assignment: \`${slash(fs.realpathSync(assignmentFileOf(f, 1)))}\``
       ),
       brief
     );
-    assert.equal("warnings" in defined(run.value), false);
+    assert.equal(foldLedger(f.session).records.length, opened + 1);
 
     // A second scaffold of the same cycle refuses and keeps the file and the record count.
-    const before = fs.readFileSync(assignmentFileOf(f, 1), "utf-8");
-    const records = foldLedger(f.session).records.length;
-
-    const again = await runDefaultedVerifier(f, { cycle: "1" }, [
-      "--init-assignment",
-    ]);
+    const again = await runScaffold(f, { cycle: "1" });
 
     assert.equal(again.exit, 1);
     assert.equal(again.out.reason, "invalid-input");
     assert.match(again.out.summary, /already exists/u);
     assert.equal(fs.readFileSync(assignmentFileOf(f, 1), "utf-8"), before);
-    assert.equal(foldLedger(f.session).records.length, records);
+    assert.equal(foldLedger(f.session).records.length, opened + 1);
   } finally {
     f.cleanup();
   }
@@ -5942,9 +6100,7 @@ test("assignment scaffold: a spec that cannot be read or has no REQ list refuses
 
     for (const specPath of ["missing.spec.md", plain]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
-      const run = await runDefaultedVerifier(f, { ...base, specPath }, [
-        "--init-assignment",
-      ]);
+      const run = await runScaffold(f, { ...base, specPath });
 
       assert.equal(run.exit, 1, specPath);
       assert.equal(run.out.reason, "invalid-input", specPath);
@@ -5958,7 +6114,7 @@ test("assignment scaffold: a spec that cannot be read or has no REQ list refuses
     }
 
     // Without a spec value or a bind record there is nothing to scaffold from.
-    const none = await runDefaultedVerifier(f, base, ["--init-assignment"]);
+    const none = await runScaffold(f, base);
     assert.equal(none.exit, 1);
     assert.match(none.out.summary, /^Missing value specPath/u);
     assertNothingWrittenOrRecorded(f);
@@ -5990,16 +6146,12 @@ test("assignment scaffold: with no integration open, every stored row of a prior
       { target: "other", spec: BOUND_SPEC, open: ["1:V1", "1:V2"] }
     );
 
-    const run = await runDefaultedVerifier(
-      f,
-      {
-        checkoutPath: "checkout",
-        base: "base",
-        specPath: BOUND_SPEC,
-        cycle: "2",
-      },
-      ["--init-assignment"]
-    );
+    const run = await runScaffold(f, {
+      checkoutPath: "checkout",
+      base: "base",
+      specPath: BOUND_SPEC,
+      cycle: "2",
+    });
 
     assert.equal(run.exit, 0, run.out.summary);
     assert.ok(spec.endsWith(BOUND_SPEC));
@@ -6033,7 +6185,7 @@ test("assignment scaffold: scaffold, verify, scaffold carries the open row for i
   try {
     await openVerifyIntegration(f);
 
-    const first = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const first = await runScaffold(f, {});
     assert.equal(first.exit, 0, first.out.summary);
 
     await recordRows(
@@ -6059,7 +6211,7 @@ test("assignment scaffold: scaffold, verify, scaffold carries the open row for i
       { spec: BOUND_SPEC, open: ["1:V1"] }
     );
 
-    const second = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const second = await runScaffold(f, {});
     assert.equal(second.exit, 0, second.out.summary);
 
     const carried = scaffolded(f, 2);
@@ -6115,7 +6267,7 @@ test("assignment scaffold: the highest stored row, passed and not open, keeps it
       { spec: BOUND_SPEC, open: ["1:V1"] }
     );
 
-    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const run = await runScaffold(f, {});
     assert.equal(run.exit, 0, run.out.summary);
 
     assert.deepEqual(scaffolded(f, 2), {
@@ -6130,7 +6282,7 @@ test("assignment scaffold: the highest stored row, passed and not open, keeps it
         },
       ],
     });
-    assert.equal("warnings" in defined(run.value), false);
+    assert.deepEqual(defined(run.value).warnings, []);
   } finally {
     f.cleanup();
   }
@@ -6182,9 +6334,17 @@ test("retired claims: the scaffold skips a retired id and numbers above it, and 
     // without an assignment the carried retired ids still reach the brief
     assert.ok(briefOf(await runDefaultedVerifier(f)).includes(retiredSentence));
 
-    // the scaffold drops the retired claim and gives the REQ a fresh id above it
-    const scaffold = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
-    assert.ok(briefOf(scaffold).includes(retiredSentence));
+    // the scaffold drops the retired claim and gives the REQ a fresh id above it, and the brief that names it still lists the retired claim
+    const scaffold = await runScaffold(f, {});
+    assert.equal(scaffold.exit, 0, scaffold.out.summary);
+
+    assert.ok(
+      briefOf(
+        await runDefaultedVerifier(f, {
+          assignmentPath: defined(scaffold.value).assignmentPath,
+        })
+      ).includes(retiredSentence)
+    );
 
     assert.deepEqual(scaffolded(f, 3), {
       claims: [
@@ -6215,7 +6375,7 @@ test("assignment scaffold: a passed row of a dropped REQ is uncovered under its 
       { spec: BOUND_SPEC, open: [] }
     );
 
-    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const run = await runScaffold(f, {});
     assert.equal(run.exit, 0, run.out.summary);
 
     assert.deepEqual(scaffolded(f, 2), {
@@ -6293,7 +6453,7 @@ test("assignment scaffold: an increment mints fresh claims for its REQs only and
 
     await bindIncrementScope(f);
 
-    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const run = await runScaffold(f, {});
     assert.equal(run.exit, 0, run.out.summary);
 
     assert.deepEqual(scaffolded(f, 2), {
@@ -6307,7 +6467,7 @@ test("assignment scaffold: an increment mints fresh claims for its REQs only and
         { id: "A5", req: "REQ-3", claim: "REQ-3 is documented" },
       ],
     });
-    assert.equal("warnings" in defined(run.value), false);
+    assert.deepEqual(defined(run.value).warnings, []);
 
     // REQ-4 lies outside the increment and no stored row names it, so the assignment owes it nothing.
     const rerun = await runDefaultedVerifier(f, {
@@ -6329,7 +6489,7 @@ test("assignment scaffold: an increment whose bound design cannot be read scaffo
     await bindIncrementScope(f);
     fs.rmSync(path.join(f.root, "increments.design.md"));
 
-    const run = await runDefaultedVerifier(f, {}, ["--init-assignment"]);
+    const run = await runScaffold(f, {});
     assert.equal(run.exit, 0, run.out.summary);
 
     assert.deepEqual(

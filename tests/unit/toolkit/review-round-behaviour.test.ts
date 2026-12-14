@@ -11,6 +11,7 @@ import {
   appendRecords,
   foldLedger,
 } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import { createReviewCache } from "../../../skills/dispatch/scripts/toolkit/review-round.ts";
 import {
   anything,
   defined,
@@ -257,6 +258,103 @@ test("cli-only rounds run no repository check and carry no baseline", async () =
         "a cli-only supersede carries no baseline"
       );
       await unchecked(f, done.value);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+test("a review cache reuses reads until the ledger moves or a write invalidates them", async () => {
+  const f = await fixture();
+
+  try {
+    const cache = createReviewCache(f.session, "plan-work.plan");
+    const fold = cache.fold();
+    const rejections = cache.rejections();
+
+    assert.equal(cache.fold(), fold, "an unmoved ledger keeps the fold");
+    assert.equal(cache.rejections(), rejections, "and its rejection states");
+
+    const template = path.join(f.directory, "template.md");
+    fs.mkdirSync(f.directory, { recursive: true });
+    fs.writeFileSync(template, "before");
+    assert.equal(cache.template(template), "before");
+    fs.writeFileSync(template, "after");
+    assert.equal(cache.template(template), "before", "a template reads once");
+
+    await f.add("ruling", {
+      subject: "review:plan-work.plan:R1-F001",
+      ruling: "rejected",
+      rationale: "Appended outside the cache",
+    });
+
+    const moved = cache.fold();
+    assert.notEqual(moved, fold, "a moved MAX(seq) refolds");
+    assert.equal(moved.lastSeq, fold.lastSeq + 1);
+    assert.notEqual(cache.rejections(), rejections, "and reloads rejections");
+
+    cache.invalidate();
+    assert.notEqual(cache.fold(), moved, "invalidate refolds without a move");
+    assert.equal(
+      cache.template(template),
+      "before",
+      "invalidate keeps templates"
+    );
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("review rounds see a ruling appended during fan-out and a hook write through the cached ledger", async () => {
+  for (const point of ["fanout:after-slot", "review:after-pending"]) {
+    // oxlint-disable-next-line eslint/no-shadow, eslint/no-await-in-loop -- local fixture binding intentionally mirrors shared name; sequential awaits build and observe fixture state
+    const f = await fixture();
+
+    try {
+      // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+      f.deps.delegate = () =>
+        Promise.resolve({
+          outcome: {
+            status: "ok",
+            text: report("§ Work", "A blocking defect", "MUST"),
+            sessionId: null,
+          },
+          invocations: [],
+        });
+
+      const subject = "review:plan-work.plan:R1-F001";
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const first = await f.call();
+      assert.equal(first.exit, 0, first.output.summary);
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      await f.add("ruling", {
+        subject,
+        ruling: "accepted",
+        fix: "proposed",
+        rationale: "Fix the defect",
+      });
+      fs.appendFileSync(f.plan, "\n## New work\nChanged.\n");
+
+      f.deps.hook = async (name) => {
+        if (name === point) {
+          delete f.deps.hook;
+          await f.add("ruling", {
+            subject,
+            ruling: "accepted",
+            fix: "proposed",
+            rationale: "Second look",
+          });
+        }
+      };
+
+      // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits build and observe fixture state
+      const second = await f.call();
+      assert.equal(second.output.reason, "target-moved", point);
+      assert.equal(
+        fs.existsSync(path.join(f.directory, "round-2/findings.json")),
+        false,
+        `${point}: a moved ruling publishes nothing`
+      );
     } finally {
       f.cleanup();
     }

@@ -12,17 +12,13 @@ import {
   resolveHost,
   validateValues,
   valueForm,
+  warningCount,
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
 import { cliPathFor, forwardSlash } from "./brief-utility.ts";
-import { CHECK_EVIDENCE_REL } from "./check.ts";
-import {
-  nextClaimNumber,
-  readAssignment,
-  storedTable,
-  uncoveredReqs,
-} from "./claim-table.ts";
+import { CHECK_EVIDENCE_REL, evidenceIndex } from "./check.ts";
+import { nextClaimNumber, storedTable, uncoveredReqs } from "./claim-table.ts";
 import type { ClaimRow, ClaimTable } from "./claim-table.ts";
 import { containedSessionPath, sessionRegularFile } from "./contained-path.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -36,7 +32,7 @@ import {
 } from "./integration-state.ts";
 import { appendRecords, foldLedger } from "./ledger.ts";
 import { textValue } from "./narrow.ts";
-import { ToolError } from "./output.ts";
+import { ToolError, capSummary, summaryWithItems } from "./output.ts";
 import { isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
@@ -414,7 +410,22 @@ const verifiedCoverage = (
   };
 };
 
-/** The assignment of one verifier call: the given file, or with `--init-assignment` the scaffold and the file it will write, and the warnings of its coverage; the bound spec is read whenever the assignment parses, so an unreadable spec refuses here. */
+/** The session-relative assignment file of a cycle; a given `assignmentPath` must name exactly it. */
+const boundAssignment = (cycle: string, assignmentPath: string | undefined) => {
+  const bound = assignmentRel(cycleRelOf(cycle));
+
+  if (assignmentPath !== undefined && assignmentPath !== bound) {
+    throw new ToolError(
+      1,
+      "invalid-input",
+      `assignmentPath must be ${bound} for cycle ${cycle}: ${assignmentPath}`
+    );
+  }
+
+  return bound;
+};
+
+/** The assignment of one verifier call: the given file and the warnings of its coverage; the bound spec is read whenever the assignment parses, so an unreadable spec refuses here. */
 const resolveAssignment = (
   ctx: HandlerContext,
   fold: Fold,
@@ -422,63 +433,77 @@ const resolveAssignment = (
   assignmentPath: string | undefined,
   carried: ClaimTable
 ) => {
-  const bound = assignmentRel(cycleRelOf(values.cycle));
-  const init = ctx.values["init-assignment"] === true;
-
   const file =
-    assignmentPath === undefined || init
+    assignmentPath === undefined
       ? undefined
       : (sessionRegularFile(ctx.session, assignmentPath) ??
         refuseAssignment(assignmentPath));
 
-  if (assignmentPath !== undefined && assignmentPath !== bound) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      `assignmentPath must be ${bound} for cycle ${values.cycle}: ${assignmentPath}`
-    );
-  }
-
+  const bound = boundAssignment(values.cycle, assignmentPath);
   const loaded = file === undefined ? undefined : loadAssignment(file);
 
-  const reqIds =
-    init || loaded?.reqs !== undefined
-      ? specReqIds(ctx.manifest.repositoryRoot, values.specPath)
-      : undefined;
+  if (loaded === undefined) {
+    return { assignment: loaded, assignmentFile: file, warnings: [] };
+  }
 
   // NOTE: the spec is unread only when no file parsed, so a loaded assignment here reports its parse problem.
-  if (reqIds === undefined) {
+  if (loaded.reqs === undefined) {
     return {
       assignment: loaded,
       assignmentFile: file,
-      warnings: loaded ? assignmentWarnings(loaded, bound, [], []) : [],
+      warnings: assignmentWarnings(loaded, bound, [], []),
     };
   }
 
+  const reqIds = specReqIds(ctx.manifest.repositoryRoot, values.specPath);
   const { scoped, warnings } = verifiedCoverage(ctx, fold, reqIds);
 
-  if (!init) {
-    return {
-      assignment: loaded,
-      assignmentFile: file,
-      warnings: loaded
-        ? [
-            ...warnings,
-            ...assignmentWarnings(loaded, bound, scoped, carried.rows),
-          ]
-        : warnings,
-    };
-  }
+  return {
+    assignment: loaded,
+    assignmentFile: file,
+    warnings: [
+      ...warnings,
+      ...assignmentWarnings(loaded, bound, scoped, carried.rows),
+    ],
+  };
+};
 
+/** `--init-assignment`: writes the scaffold of the bound spec as the cycle's `assignment.json` and nothing else (no brief, no record), and replies with its session-relative path and the warnings of its coverage; the spec is read first, so an unreadable spec or an existing file refuses before any write. */
+const initAssignment = (
+  ctx: HandlerContext,
+  fold: Fold,
+  values: { cycle: string; specPath: string },
+  assignmentPath: string | undefined,
+  carried: ClaimTable
+) => {
+  const relative = boundAssignment(values.cycle, assignmentPath);
+  const reqIds = specReqIds(ctx.manifest.repositoryRoot, values.specPath);
+  const { scoped, warnings } = verifiedCoverage(ctx, fold, reqIds);
   const scaffold = scaffoldAssignment(reqIds, scoped, carried);
-  const scaffoldFile = scaffoldTarget(ctx.session, values.cycle);
+  const file = scaffoldTarget(ctx.session, values.cycle);
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+
+  // NOTE: `wx` keeps a file that appeared since the check.
+  fs.writeFileSync(file, `${JSON.stringify(scaffold, null, 2)}\n`, {
+    flag: "wx",
+  });
+
+  const allWarnings = [
+    ...warnings,
+    ...cycleWarnings(fold, Number(values.cycle)),
+  ];
 
   return {
-    assignment: readAssignment(Buffer.from(JSON.stringify(scaffold))),
-    assignmentFile: scaffoldFile,
-    warnings,
-    scaffold,
-    scaffoldFile,
+    ok: true,
+    exit: 0,
+    value: { assignmentPath: relative, warnings: allWarnings },
+    summary: capSummary(
+      summaryWithItems(
+        `assignment scaffold written: ${relative}${warningCount(allWarnings)}`,
+        allWarnings
+      )
+    ),
   };
 };
 
@@ -512,13 +537,16 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
   const cycleDir = path.join(evidenceDir, values.cycle);
   const cycleRel = cycleRelOf(values.cycle);
 
+  // NOTE: the scaffold renders no brief and needs no host or config, so it returns before `resolveHost`.
+  if (ctx.values["init-assignment"] === true) {
+    return initAssignment(ctx, fold, values, assignmentPath, carried);
+  }
+
   // Every refusal runs before the first write, so a refusal leaves the session untouched.
   const {
     assignment,
     assignmentFile,
     warnings: assignmentNotes,
-    scaffold,
-    scaffoldFile,
   } = resolveAssignment(ctx, fold, values, assignmentPath, carried);
 
   // An invalid config refuses here, before the lane directories, briefs and launches.
@@ -564,6 +592,13 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   const dispatchRules = dispatchRulesFor(ctx, "verifier", resolved);
 
+  // NOTE: read from the fold, never from `index.json`, so a stale file cannot reach the brief.
+  const checkEvidence = /checks passed/iu.test(values.focus)
+    ? Object.entries(evidenceIndex(fold))
+        .map(([criterion, file]) => `${criterion} ${file}`)
+        .join("; ")
+    : "";
+
   const texts = briefSlots.map((slot) => {
     const blocks = [
       ["dispatch-rules", dispatchRules !== ""],
@@ -590,6 +625,7 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
         idBase: slot.idBase,
         // Session-relative like `evidence` and `claims.json` paths; the check run stores its evidence here.
         checkEvidenceDir: CHECK_EVIDENCE_REL,
+        checkEvidence: checkEvidence === "" ? "" : `: ${checkEvidence}`,
         cliPath: cliPathFor(ctx.deps.skillRoot),
         dispatchRules,
         quality: briefQuality(ctx.deps.skillRoot, "verifier", {
@@ -609,13 +645,6 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
 
   for (const slot of briefSlots) {
     fs.mkdirSync(slot.cycleDir, { recursive: true });
-  }
-
-  // NOTE: `wx` keeps a file that appeared since the check; the scaffold is the only write before the briefs.
-  if (scaffold !== undefined && scaffoldFile !== undefined) {
-    fs.writeFileSync(scaffoldFile, `${JSON.stringify(scaffold, null, 2)}\n`, {
-      flag: "wx",
-    });
   }
 
   const [firstText = "", ...laterTexts] = texts;

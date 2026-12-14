@@ -95,9 +95,8 @@ export const MANIFEST: Record<PathName, PathManifest> = {
       "references/spec-stage.md#artifact-lifecycle": unconditional,
       "references/review-rules.md": unconditional,
       "references/verbs/implement.md": conditional("increment"),
-      [`${TOOLKIT}#brief-orchestrator`]: conditional("child orchestrator"),
-      "references/platforms.md#child-orchestrators":
-        conditional("child orchestrator"),
+      [`${TOOLKIT}#session-seed-increment`]: conditional("child orchestrator"),
+      "references/platforms.md#child-orchestrators": conditional("brief"),
       "references/grounding.md#design-increments": unconditional,
       "references/decision-frame.md#user-gate-boundaries":
         conditional("user gate"),
@@ -355,34 +354,34 @@ export const SKILL_LINKS = {
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 56_022,
-    workload: 56_022,
-    editableDistinct: 44_519,
-    editableWorkload: 44_519,
+    distinct: 56_663,
+    workload: 56_663,
+    editableDistinct: 45_160,
+    editableWorkload: 45_160,
   },
   review: {
-    distinct: 34_933,
-    workload: 34_933,
-    editableDistinct: 25_144,
-    editableWorkload: 25_144,
+    distinct: 34_951,
+    workload: 34_951,
+    editableDistinct: 25_162,
+    editableWorkload: 25_162,
   },
   verify: {
-    distinct: 23_430,
-    workload: 23_430,
-    editableDistinct: 21_960,
-    editableWorkload: 21_960,
+    distinct: 23_482,
+    workload: 23_482,
+    editableDistinct: 22_012,
+    editableWorkload: 22_012,
   },
   plan: {
-    distinct: 64_268,
-    workload: 64_268,
-    editableDistinct: 48_683,
-    editableWorkload: 48_683,
+    distinct: 64_286,
+    workload: 64_286,
+    editableDistinct: 48_701,
+    editableWorkload: 48_701,
   },
   implement: {
-    distinct: 68_221,
-    workload: 68_221,
-    editableDistinct: 54_300,
-    editableWorkload: 54_300,
+    distinct: 68_270,
+    workload: 68_270,
+    editableDistinct: 54_349,
+    editableWorkload: 54_349,
   },
 };
 
@@ -974,7 +973,8 @@ export interface PackCeiling {
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4842 },
   { label: "writer brief", portable: 10_288 },
-  { label: "increment orchestrator brief", portable: 5793 },
+  // NOTE: interim raise of 283 bytes (5,793 to 6,076) for the design revision, inherited requirements and design context map lines; I03 tightens it.
+  { label: "increment orchestrator brief", portable: 6076 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
   // NOTE: the tests item names size ceilings, pin tests and generators; wording trims offset all but 28 bytes of it.
   { label: "explorer brief (pre-spec map)", portable: 8466 },

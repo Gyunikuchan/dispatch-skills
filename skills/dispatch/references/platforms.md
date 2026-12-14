@@ -35,6 +35,6 @@ Teardown is bounded. If required exit evidence or the Windows `taskkill` result 
 
 ## Child orchestrators
 
-Launch a child orchestrator for each ready design increment on every host. Render the child orchestrator brief with [`brief orchestrator`](toolkit.md#brief-orchestrator); a failed action means no brief and no launch. The child follows that brief; the design loop owns the parent side.
+Launch a child orchestrator for each ready design increment on every host. Render the child orchestrator brief with [`session seed-increment --brief`](toolkit.md#session-seed-increment); a `briefRefusal` means no brief and no launch. The child follows that brief; the design loop owns the parent side.
 
 Each host file owns how the child gets the parent's model and effort: by inheritance (Claude Code), or by explicit settings (the other hosts; Antigravity maps only `Model`). The host brief (`<session>/.state/briefs/host.md`, written by `session init` and `session reactivate`) carries that rule. If the host cannot apply the settings or reports a mismatch, report the existing launch blocker with evidence.

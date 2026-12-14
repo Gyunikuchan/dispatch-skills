@@ -207,6 +207,89 @@ test("session seed-increment requires its design session, increment and host and
   );
 });
 
+test("session seed-increment reads --brief as a boolean flag and --parent-model-effort as a valued one", () => {
+  const args = [
+    "session",
+    "seed-increment",
+    "--design-session",
+    "chat",
+    "--increment",
+    "I03",
+    "--host",
+    "claude",
+  ];
+
+  const seed = { "design-session": "chat", increment: "I03", host: "claude" };
+
+  assert.deepEqual(parseSessionCommand([...args, "--brief"]).flags, {
+    ...seed,
+    brief: "true",
+  });
+
+  // A boolean flag consumes no token, so it may sit before another flag.
+  assert.deepEqual(
+    parseSessionCommand([
+      ...args.slice(0, 2),
+      "--brief",
+      ...args.slice(2),
+      "--parent-model-effort",
+      "gpt-5, high",
+    ]).flags,
+    { ...seed, brief: "true", "parent-model-effort": "gpt-5, high" }
+  );
+
+  // The parser leaves the pairing of `--parent-model-effort` with `--brief` to the handler.
+  assert.equal(
+    parseSessionCommand([...args, "--parent-model-effort", "high"]).flags[
+      "parent-model-effort"
+    ],
+    "high"
+  );
+
+  for (const extra of [
+    ["--brief", "true"],
+    ["--brief", "--brief"],
+    ["--parent-model-effort"],
+  ]) {
+    assert.throws(
+      () => parseSessionCommand([...args, ...extra]),
+      isUsage,
+      extra.join(" ")
+    );
+  }
+
+  assert.throws(
+    () => parseSessionCommand([...args, "--brief", "yes"]),
+    /Unexpected argument yes/u
+  );
+});
+
+test("only session seed-increment accepts --brief and --parent-model-effort", () => {
+  const bases = [
+    ["session", "init", "--objective", "x", "--host", "claude"],
+    ["session", "reactivate", "--session-dir", "chat", "--host", "claude"],
+    ["session", "list"],
+    [
+      "session",
+      "controller-capture",
+      "--session-dir",
+      "chat",
+      "--host",
+      "claude",
+    ],
+  ];
+
+  for (const base of bases) {
+    for (const extra of [["--brief"], ["--parent-model-effort", "high"]]) {
+      assert.throws(
+        () => parseSessionCommand([...base, ...extra]),
+        isUsage,
+        `${base[1]} ${extra[0]}`
+      );
+    }
+  }
+});
+
 test("the other session actions reject the list and seed-increment flags", () => {
   const bases = [
     ["session", "init", "--objective", "x", "--host", "claude"],

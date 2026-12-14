@@ -1,13 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { errorMessage, stripBom } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { appendCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import { reviewId } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
+import { readJsonPayload } from "./input.ts";
 import { appendRecords, foldLedger, queryLedger } from "./ledger.ts";
-import { present, textValue } from "./narrow.ts";
+import { textValue } from "./narrow.ts";
 import { summaryWithItems, ToolError } from "./output.ts";
 import type { Fold } from "./records.ts";
 import { refreshFindingsSection, rulingReview } from "./review-findings.ts";
@@ -21,7 +21,6 @@ const warnedSummary = (outcome: string, warnings: string[]) =>
     warnings
   );
 
-// oxlint-disable-next-line eslint/complexity -- ledger-append branches per arg shape, cleanup value, and stdin presence.
 export const ledgerAppend = async ({
   session,
   manifest,
@@ -29,52 +28,19 @@ export const ledgerAppend = async ({
   values,
   deps,
 }: HandlerContext) => {
-  const [source] = args;
-
-  if (args.length !== 1 || source === undefined) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      "ledger append takes one record file or -: ledger append <record.json|-> --session <session>"
-    );
-  }
-
-  const stdin = source === "-";
-
-  if (values["cleanup"] !== undefined && !stdin) {
+  // The checkpoint reads stdin only, so a file or inline source never reaches it.
+  if (values["cleanup"] !== undefined && args[0] !== "-") {
     throw new ToolError(1, "invalid-input", "--cleanup requires stdin");
   }
 
-  const file = stdin ? "" : path.resolve(source);
-  let text: string;
-
-  try {
-    text = stdin
-      ? present(deps.readStdin, "stdin reader")()
-      : fs.readFileSync(file, "utf-8");
-  } catch {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      stdin
-        ? "Cannot read records from stdin"
-        : `Cannot read record file ${file}`
-    );
-  }
-
-  let input: unknown;
-
-  try {
-    input = JSON.parse(stripBom(text));
-  } catch (error) {
-    throw new ToolError(
-      1,
-      "invalid-input",
-      (stdin
-        ? "Records from stdin are not valid JSON: "
-        : `Record file ${file} is not valid JSON: `) + errorMessage(error)
-    );
-  }
+  const input = readJsonPayload(
+    { args, values, deps },
+    {
+      positional: "record.json|-",
+      inlineFlag: "json",
+      label: "ledger append record",
+    }
+  );
 
   if (values["cleanup"] !== undefined) {
     const { result: value, fold: postFold } = await appendCleanupCheckpoint(

@@ -4,6 +4,7 @@ import path from "node:path";
 import { errorMessage, nodeErrorCode, within } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { PhasePolicy } from "../policy/roster.ts";
+import { INHERITS_MODEL_EFFORT } from "./brief-orchestrator.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
 import {
   applicableReviewIds,
@@ -13,6 +14,7 @@ import {
 import { containedSessionPath } from "./contained-path.ts";
 import { deliveryReadiness } from "./delivery-gates.ts";
 import type { DeliveryBlock } from "./delivery-gates.ts";
+import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import {
   INTEGRATION_REVIEW as REVIEW,
@@ -811,8 +813,9 @@ export const RESUME_ROUTES = {
   "design-approval-pending": { next: "inspect", action: "approval" },
   "increment-missing": { next: "continue", action: "session seed-increment" },
   "increment-ready": { next: "continue", action: "session seed-increment" },
-  "increment-active": { next: "inspect", action: "brief orchestrator" },
+  "increment-active": { next: "inspect", action: "session seed-increment" },
   "increment-blocked": { next: "inspect", action: "increment" },
+  "final-integration-pending": { next: "continue", action: "ledger append" },
   "design-complete": { next: "done" },
   // existing reasons: next unchanged
   "state-unreadable": { next: "inspect", action: "status show" },
@@ -880,26 +883,32 @@ const defectEvidence = (defects: readonly LintDefect[]) => {
   );
 };
 
-const SEED_COMMAND = (id: string) =>
-  `session seed-increment --design-session <session> --increment ${id} --host <platform>`;
+/** The seed action; a host that does not inherit the parent's model and effort needs the flag for the brief, so the action names it. */
+const SEED_COMMAND = (id: string, host: string | undefined) =>
+  `session seed-increment --design-session <session> --increment ${id} --host <platform> --brief${
+    host === undefined || INHERITS_MODEL_EFFORT.has(host)
+      ? ""
+      : " --parent-model-effort <text>"
+  }`;
 
 /** The listed entry of an increment that is not `completed` or `waiting`; `waits` names what keeps an unadmitted one back. */
 const incrementEntry = (
   id: string,
   state: IncrementState,
   fold: Fold,
-  waits: string[] | undefined
+  waits: string[] | undefined,
+  host: string | undefined
 ): IncrementEntry[] => {
   if (state === "completed" || state === "waiting") {
     return [];
   }
 
   const action = {
-    seeded: `brief orchestrator --increment ${id}`,
+    seeded: SEED_COMMAND(id, host),
     launched: "increment",
     blocked: "increment",
-    missing: waits ? "wait" : SEED_COMMAND(id),
-    ready: waits ? "wait" : SEED_COMMAND(id),
+    missing: waits ? "wait" : SEED_COMMAND(id, host),
+    ready: waits ? "wait" : SEED_COMMAND(id, host),
   }[state];
 
   return [
@@ -920,7 +929,8 @@ const designResume = (
   repositoryRoot: string,
   fold: Fold,
   bind: LedgerRecord,
-  policy: PhasePolicy | undefined
+  policy: PhasePolicy | undefined,
+  host: string | undefined
 ): DesignView => {
   const { hashes, bytes } = currentSnapshot(repositoryRoot, bind);
 
@@ -968,7 +978,13 @@ const designResume = (
   }
 
   const increments = ids.flatMap((id) =>
-    incrementEntry(id, states.get(id) ?? "waiting", fold, blockedBy.get(id))
+    incrementEntry(
+      id,
+      states.get(id) ?? "waiting",
+      fold,
+      blockedBy.get(id),
+      host
+    )
   );
 
   const reseedable = (state: IncrementState) =>
@@ -1000,6 +1016,36 @@ const designResume = (
       ? "design-complete"
       : "state-unreadable"
   );
+};
+
+/** A design whose increments are all `completed` is complete only once a `final-integration` record names the repository HEAD; with diagnostics on, completion then names `diagnostics render`. */
+const completedDesign = async (
+  { deps, manifest }: SessionScope,
+  fold: Fold,
+  view: DesignView
+): Promise<DesignView> => {
+  if (view.reason !== "design-complete") {
+    return view;
+  }
+
+  const head = await gitOk(deps, manifest.repositoryRoot, [
+    "rev-parse",
+    "HEAD",
+  ]);
+
+  const integrated = fold.records.some(
+    (row) =>
+      isPhase(row, "integrate", "final-integration") &&
+      row.data["head"] === head
+  );
+
+  if (!integrated) {
+    return { ...view, reason: "final-integration-pending" };
+  }
+
+  return diagnosticsOn(deps.skillRoot)
+    ? { ...view, action: "diagnostics render" }
+    : view;
 };
 
 const existingRecoveryPath = (
@@ -1268,7 +1314,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
     if (!opened) {
       const bind = latest(fold, "bind");
-      const { owed } = owedLiteRound(session, fold);
+      const { owed, followup } = owedLiteRound(session, fold);
 
       if (boundPlanPath(fold) === undefined) {
         if (
@@ -1277,19 +1323,31 @@ export const resumeStatus = async (ctx: SessionScope) => {
           typeof bind.data["design"] === "string" &&
           bind.data["design"] !== ""
         ) {
-          const { reason, ...rest } = designResume(
-            manifest.repositoryRoot,
+          const { reason, ...rest } = await completedDesign(
+            ctx,
             fold,
-            bind,
-            ctx.phases["plan-review"]
+            designResume(
+              manifest.repositoryRoot,
+              fold,
+              bind,
+              ctx.phases["plan-review"],
+              manifest.host
+            )
           );
 
-          // The gates that hold the spec or the design come first; the owed check precedes design approval and the increments.
-          return owed &&
-            reason !== "spec-confirm-pending" &&
-            reason !== "state-unreadable"
-            ? result("fix-review-lite-pending", { owedLite: owed })
-            : result(reason, rest);
+          // The gates that hold the spec or the design come first; the owed check and the review of a MUST batch precede design approval and the increments.
+          if (
+            reason === "spec-confirm-pending" ||
+            reason === "state-unreadable"
+          ) {
+            return result(reason, rest);
+          }
+
+          if (owed) {
+            return result("fix-review-lite-pending", { owedLite: owed });
+          }
+
+          return followup ? result("review-required") : result(reason, rest);
         }
 
         return result("plan-pending");
@@ -1297,6 +1355,10 @@ export const resumeStatus = async (ctx: SessionScope) => {
 
       if (owed) {
         return result("fix-review-lite-pending", { owedLite: owed });
+      }
+
+      if (followup) {
+        return result("review-required");
       }
 
       const current = currentHashes(manifest.repositoryRoot, bind);

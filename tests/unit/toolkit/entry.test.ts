@@ -52,6 +52,7 @@ import {
   jsonObject,
   listOf,
   narrow,
+  numeric,
   optional,
   parseJson,
   readJson,
@@ -1797,7 +1798,7 @@ test("status show --resume on a design session lists the ready increment, then r
           id: "I01",
           state: "ready",
           action:
-            "session seed-increment --design-session <session> --increment I01 --host <platform>",
+            "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
         },
       ],
     });
@@ -1807,15 +1808,145 @@ test("status show --resume on a design session lists the ready increment, then r
     assert.deepEqual(await resumed(), {
       next: "inspect",
       reason: "increment-active",
-      action: "brief orchestrator",
+      action: "session seed-increment",
       increments: [
         {
           id: "I01",
           state: "seeded",
-          action: "brief orchestrator --increment I01",
+          action:
+            "session seed-increment --design-session <session> --increment I01 --host <platform> --brief",
         },
       ],
     });
+  } finally {
+    f.cleanup();
+  }
+});
+
+const seedWith = (design: string, host: string, ...more: string[]) => [
+  "seed-increment",
+  "--design-session",
+  design,
+  "--increment",
+  "I01",
+  "--host",
+  host,
+  ...more,
+];
+
+const seedReplyCheck = withFields({
+  path: text,
+  reused: flag,
+  briefPath: optional(text),
+  bytes: optional(numeric),
+  briefRefusal: optional(withFields({ reason: text, message: text })),
+});
+
+test("session seed-increment --brief renders the orchestrator brief for the --host platform and keeps the seed when the render refuses", async () => {
+  const f = sessionFixture();
+  fs.mkdirSync(path.join(f.root, ".git"));
+  fs.writeFileSync(path.join(f.root, "mission.spec.md"), "mission");
+  fs.writeFileSync(path.join(f.root, "work.design.md"), TWO_INCREMENT_DESIGN);
+
+  // The process host differs from `--host`, so only the flag can make the brief inherit the parent's model.
+  const deps = {
+    ...f.deps,
+    cwd: () => f.root,
+    orchestrator: { platform: "codex" as const, model: null },
+  };
+
+  const run = async (args: string[], exit = 0) => {
+    f.lines.length = 0;
+    assert.equal(
+      await entryMain(["session", ...args], deps),
+      exit,
+      f.lines.join("")
+    );
+
+    return f.output();
+  };
+
+  try {
+    const opened = await run([
+      "init",
+      "--objective",
+      "Design the importer",
+      "--session-id",
+      "design-1",
+      "--host",
+      "claude",
+    ]);
+
+    const design = defined(opened.path);
+
+    const append = async (record: Parameters<typeof appendRecords>[1]) =>
+      await appendRecords(design, record, f.deps);
+
+    await append({
+      kind: "bind",
+      key: "bind",
+      by: "tool",
+      data: { spec: "mission.spec.md", design: "work.design.md" },
+    });
+    await append({
+      kind: "level",
+      key: "level",
+      by: "orchestrator",
+      data: { level: "medium" },
+    });
+
+    const hashes = currentHashes(f.root, latest(foldLedger(design), "bind"));
+
+    await append({
+      kind: "confirm",
+      key: "confirm",
+      by: "user",
+      quote: "confirmed",
+      data: { spec: defined(hashes.spec) },
+    });
+    await append({
+      kind: "approval",
+      key: "approval",
+      by: "user",
+      quote: "approved",
+      data: { spec: defined(hashes.spec), design: defined(hashes.design) },
+    });
+
+    // A host that needs the flag leaves the seed durable and names the refusal.
+    const codex = await run(seedWith(design, "codex", "--brief"));
+    assert.equal(codex.ok, true);
+
+    const kept = parseJson(defined(f.lines[0]), seedReplyCheck);
+
+    assert.equal(kept.reused, false);
+    assert.equal(kept.briefPath, undefined);
+    assert.equal(kept.briefRefusal?.reason, "invalid-input");
+    assert.match(defined(kept.briefRefusal).message, /--parent-model-effort/u);
+    assert.equal(
+      foldLedger(design).records.filter((record) => record.kind === "increment")
+        .length,
+      1
+    );
+
+    await run(seedWith(design, "claude", "--brief"));
+
+    const briefed = parseJson(defined(f.lines[0]), seedReplyCheck);
+
+    assert.equal(briefed.reused, true);
+    assert.equal(briefed.path, kept.path);
+    assert.equal(briefed.briefRefusal, undefined);
+
+    const brief = fs.readFileSync(defined(briefed.briefPath), "utf-8");
+
+    assert.equal(Buffer.byteLength(brief), briefed.bytes);
+    assert.ok(brief.includes("- Parent model and effort: inherited\n"), brief);
+
+    await run(seedWith(design, "claude"));
+
+    const plain = parseJson(defined(f.lines[0]), seedReplyCheck);
+
+    assert.equal(plain.reused, true);
+    assert.equal(plain.briefPath, undefined);
   } finally {
     f.cleanup();
   }

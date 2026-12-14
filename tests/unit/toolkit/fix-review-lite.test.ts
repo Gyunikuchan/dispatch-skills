@@ -2338,6 +2338,100 @@ test("owed lite round: the newest completed round with an accepted ruling and no
   }
 });
 
+// A reviewer that rates every finding MUST, so an accepted fix is a MUST batch.
+const mustReviewer = (f: Fixture) => {
+  // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+  f.deps.delegate = () =>
+    Promise.resolve({
+      outcome: {
+        status: "ok",
+        text: findingsReport("§ Work", "Writes are lost", "MUST"),
+        sessionId: null,
+      },
+      invocations: [],
+    });
+};
+
+// Two completed MUST rounds under a round-1 cap, with the round 2 fix accepted: cap 0 puts round 3 past the ceiling of 2, cap 1 puts it above the cap and within the ceiling of 3.
+const secondMustBatch = async (f: Fixture, cap: number) => {
+  mustReviewer(f);
+  await reviewed(f);
+  rewriteRound(f, 1, (metadata) => {
+    metadata["cap"] = cap;
+  });
+  put(f, "skills/writer.ts", "line\n".repeat(40));
+
+  const second = await f.call();
+  assert.equal(second.exit, 0, JSON.stringify(second.output));
+  // The repeated MUST on one unit asks for a step-back outcome before round 2 rulings.
+  await f.add("ruling", {
+    subject: "step-back:plan-work.plan:2",
+    ruling: "patch",
+    rationale: "The unit needs one more patch.",
+  });
+  await accept(f, "plan-work.plan", "R2-F001");
+  fs.appendFileSync(f.plan, "\nSecond fix.\n");
+};
+
+test("owed lite round: a MUST batch that an admitted round 2 re-reviews is a followup and owes no lite review", async () => {
+  const f = await fixture();
+
+  try {
+    mustReviewer(f);
+    await reviewed(f);
+    assert.deepEqual(owedNow(f), {
+      followup: { review: "plan-work.plan", round: 1 },
+    });
+    assert.deepEqual(owedLite(f.session, foldLedger(f.session)), {});
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a MUST batch above the saved cap and within the ceiling is a followup", async () => {
+  const f = await fixture();
+
+  try {
+    await secondMustBatch(f, 1);
+    assert.deepEqual(owedNow(f), {
+      followup: { review: "plan-work.plan", round: 2 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a MUST batch whose next round lies past the ceiling stays owed", async () => {
+  const f = await fixture();
+
+  try {
+    await secondMustBatch(f, 0);
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 2 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("owed lite round: a round 1 with no saved cap keeps its MUST batch owed", async () => {
+  const f = await fixture();
+
+  try {
+    await secondMustBatch(f, 1);
+    assert.deepEqual(owedNow(f), {
+      followup: { review: "plan-work.plan", round: 2 },
+    });
+
+    fs.rmSync(path.join(f.directory, "round-1", "round.json"));
+    assert.deepEqual(owedNow(f), {
+      owed: { review: "plan-work.plan", round: 2 },
+    });
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("owed lite round: only the newest completed round can be owed", async () => {
   const f = await fixture();
 

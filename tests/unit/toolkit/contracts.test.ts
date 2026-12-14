@@ -167,7 +167,11 @@ const sampleField = (
   }
 
   if (field === "outcome") {
-    return "no-op";
+    return phase === "final-integration" ? "passed" : "no-op";
+  }
+
+  if (field === "checks") {
+    return ["npm test"];
   }
 
   if (field === "ruling") {
@@ -216,6 +220,7 @@ const sampleField = (
 const AGENT_APPENDED = [
   "integrate (verification)",
   "integrate (verification-recheck)",
+  "integrate (final-integration)",
   "increment (launched)",
   "increment (completed)",
   "increment (blocked)",
@@ -255,7 +260,7 @@ describe("contracts and help call table", () => {
     const writer = schemas.find((schema) => schema.kind === "writer");
     const integrate = schemas.find((schema) => schema.kind === "integrate");
     assert.ok(writer?.phased === true && writer.phases.length === 3);
-    assert.ok(integrate?.phased === true && integrate.phases.length === 19);
+    assert.ok(integrate?.phased === true && integrate.phases.length === 20);
 
     const increment = schemas.find((schema) => schema.kind === "increment");
     assert.ok(increment?.phased === true);
@@ -575,7 +580,14 @@ describe("contracts and help call table", () => {
   test("routing options name the actions they apply to", () => {
     assert.deepEqual(
       actionsWith((action) => actionContract(action)?.hint === false),
-      ["delegate run", "diagnostics render", "worktree cleanup"]
+      [
+        "brief explorer",
+        "delegate run",
+        "diagnostics render",
+        "doctor run",
+        "ledger query",
+        "worktree cleanup",
+      ]
     );
     assert.deepEqual(
       actionsWith((action) => actionContract(action)?.observe === false),

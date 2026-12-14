@@ -204,6 +204,12 @@ export const ledgerRecords = (db: DatabaseSync) =>
     .all()
     .map((row) => ({ seq: Number(row["seq"]), record: String(row["record"]) }));
 
+/** The newest ledger `seq`, or 0 for an empty ledger; one indexed read tells a cached fold whether the ledger moved. */
+export const lastSeq = (session: string) =>
+  readDb(session, (db) =>
+    Number(db.prepare("SELECT MAX(seq) AS seq FROM ledger").get()?.["seq"] ?? 0)
+  );
+
 export const insertLedgerRows = (
   tx: DatabaseSync,
   rows: readonly SeedRow[]

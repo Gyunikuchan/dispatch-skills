@@ -101,6 +101,40 @@ test("review-prompt.md frame orders static slots before per-round slots", () => 
   );
 });
 
+test("a rendered review prompt lists its per-round sections before the closing Context block", () => {
+  const prompt = reviewPrompt("plan", {
+    skillRoot: path.resolve("skills/dispatch"),
+    spec: { path: "mission.spec.md", hash: `sha256:${"a".repeat(64)}` },
+    artifact: "work.plan.md",
+    scope: "Re-review round 2",
+    turnTarget: 10,
+    round: 2,
+    designContext: "\n\n### Approved technical-design context\nBody.\n",
+    settled: [
+      {
+        id: "R1-F001",
+        locus: "§ Work",
+        defect: "Defect text",
+        ruling: "accepted",
+        reason: "Fixed",
+      },
+    ],
+    interRound: { diff: "a..b", accepted: [] },
+  });
+
+  const headingsAfterTags = [...prompt.matchAll(/^### (?<cap1>.+)$/gmu)]
+    .map((match) => defined(match[1]))
+    .slice(-4);
+
+  assert.deepEqual(headingsAfterTags, [
+    "Approved technical-design context",
+    "Settled in earlier rounds",
+    "Since the previous round",
+    "Context",
+  ]);
+  assert.match(prompt.trimEnd(), /- Advisory Tool Turn Target: 10$/u);
+});
+
 test("fix-review-lite-brief.md puts the bar placeholders above the per-round placeholders", () => {
   const brief = readFileSync(
     new URL("fix-review-lite-brief.md", root),

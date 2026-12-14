@@ -116,6 +116,7 @@ export const ACTION_CONTRACTS = {
     arguments:
       "brief explorer [<values.json|->] [--json <json>] [--objective <text> --questions <text> [--output-path <path>]] --session <session> --host <platform>",
     handler: renderExplorerBrief,
+    hint: false,
   },
   "brief fix-review-lite": {
     arguments:
@@ -125,7 +126,7 @@ export const ACTION_CONTRACTS = {
   },
   "brief orchestrator": {
     arguments:
-      "brief orchestrator --increment <id> --parent-model-effort <text> --session <session> --host <platform>",
+      "brief orchestrator --increment <id> [--parent-model-effort <text>] --session <session> --host <platform>",
     handler: renderOrchestratorBrief,
   },
   "brief test-cleanup": {
@@ -188,7 +189,7 @@ export const ACTION_CONTRACTS = {
   },
   "ledger append": {
     arguments:
-      "ledger append <record.json|-> --session <session> | ledger append - --cleanup skip --session <session>",
+      "ledger append [<record.json|->] [--json <json>] --session <session> | ledger append - --cleanup skip --session <session>",
     handler: ledgerAppend,
     step: "note",
   },
@@ -196,11 +197,13 @@ export const ACTION_CONTRACTS = {
     arguments:
       "ledger query --session <session> [--kind <kind>] [--key <key>] [--since <seq>]",
     handler: ledgerQuery,
+    hint: false,
   },
   "doctor run": {
     arguments:
       "doctor run --session <session> --host <platform> [--level <level>] [--probe]",
     handler: doctorRun,
+    hint: false,
   },
   "status show": {
     arguments: "status show --session <session> [--resume]",
@@ -240,6 +243,9 @@ interface FlagGrammar {
   readonly actions: readonly string[];
 }
 
+/** The value token a grammar names after its flag; none leaves the flag boolean. */
+const FLAG_VALUE = /^(?![\])|]|--|$)\S+/u;
+
 const flagGrammar = (
   contracts: Readonly<
     Record<
@@ -259,7 +265,7 @@ const flagGrammar = (
     )) {
       const flag = String(match.groups?.["flag"]);
       const rest = String(match.groups?.["rest"]).trimStart();
-      const value = /^(?![\])|]|--|$)\S+/u.exec(rest)?.[0];
+      const value = FLAG_VALUE.exec(rest)?.[0];
       const type = value === undefined ? "boolean" : "string";
 
       const multiple =
@@ -393,7 +399,7 @@ export const SESSION_CONTRACTS = {
   list: { arguments: "session list [--limit <n>]", run: listCommand },
   "seed-increment": {
     arguments:
-      "session seed-increment --design-session <dir> --increment <id> --host <platform>",
+      "session seed-increment --design-session <dir> --increment <id> --host <platform> [--brief] [--parent-model-effort <text>]",
     run: seedCommand,
   },
   "controller-capture": {
@@ -411,19 +417,27 @@ export const isSessionAction = (action: string): action is SessionAction =>
 export const SESSION_ACTIONS =
   Object.keys(SESSION_CONTRACTS).filter(isSessionAction);
 
-// Each action requires the flags outside brackets and takes the bracketed ones; every other flag is refused.
+// Each action requires the flags outside brackets and takes the bracketed ones; every other flag is refused. A flag with no value after it in the grammar is boolean.
 const sessionFlags = (grammar: string) => {
   const required: string[] = [];
   const optional: string[] = [];
+  const booleans: string[] = [];
 
-  for (const match of grammar.matchAll(/--(?<flag>[a-z][a-z-]*)\b/gu)) {
+  for (const match of grammar.matchAll(
+    /--(?<flag>[a-z][a-z-]*)\b(?=(?<rest>.*))/gu
+  )) {
+    const flag = String(match.groups?.["flag"]);
     const before = grammar.slice(0, match.index);
     const depth = before.split("[").length - before.split("]").length;
 
-    (depth > 0 ? optional : required).push(String(match.groups?.["flag"]));
+    (depth > 0 ? optional : required).push(flag);
+
+    if (!FLAG_VALUE.test(String(match.groups?.["rest"]).trimStart())) {
+      booleans.push(flag);
+    }
   }
 
-  return { required, optional };
+  return { required, optional, booleans };
 };
 
 const ALL_SESSION_FLAGS = new Set(
@@ -474,8 +488,12 @@ const SESSION_FLAG_RULES = {
   >
 >;
 
-/** Fills `flags` from `--name value` tokens; returns whether a `--` positional marker ended them. */
-const readSessionFlags = (args: string[], flags: Record<string, string>) => {
+/** Fills `flags` from `--name value` tokens, and from a `--name` that `booleans` lists as `"true"`; returns whether a `--` positional marker ended them. */
+const readSessionFlags = (
+  args: string[],
+  flags: Record<string, string>,
+  booleans: readonly string[]
+) => {
   for (let token = args.shift(); token !== undefined; token = args.shift()) {
     if (token === "--") {
       return true;
@@ -489,6 +507,11 @@ const readSessionFlags = (args: string[], flags: Record<string, string>) => {
 
     if (!ALL_SESSION_FLAGS.has(name) || Object.hasOwn(flags, name)) {
       throw usage(`Invalid or repeated flag ${token} for session`);
+    }
+
+    if (booleans.includes(name)) {
+      flags[name] = "true";
+      continue;
     }
 
     const value = args.shift();
@@ -524,9 +547,9 @@ export const parseSessionCommand = (
   }
 
   const flags: Record<string, string> = {};
-  const positional = readSessionFlags(args, flags);
   const contract: SessionContract = SESSION_CONTRACTS[action];
-  const { required, optional } = sessionFlags(contract.arguments);
+  const { required, optional, booleans } = sessionFlags(contract.arguments);
+  const positional = readSessionFlags(args, flags, booleans);
   const allowed = [...required, ...optional];
 
   for (const name of required) {

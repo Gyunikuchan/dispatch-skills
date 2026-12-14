@@ -151,6 +151,39 @@ test("each increment phase accepts exactly its fields and refuses a missing one"
   );
 });
 
+const finalIntegration = (data: JsonObject) => ({
+  kind: "integrate",
+  by: "orchestrator",
+  key: "final-integration",
+  data: { phase: "final-integration", ...data },
+});
+
+test("a final-integration record needs a Git head, a non-empty list of commands and a passed outcome", () => {
+  const valid = {
+    head: INCREMENT_COMMIT,
+    checks: ["npm test", "npm run typecheck"],
+    outcome: "passed",
+  };
+
+  assert.doesNotThrow(() => validateRecord(finalIntegration(valid)));
+
+  for (const [name, data] of Object.entries({
+    "a non-hex head": { ...valid, head: "main" },
+    "a short head": { ...valid, head: "c".repeat(7) },
+    "an empty checks list": { ...valid, checks: [] },
+    "a blank check": { ...valid, checks: ["npm test", "  "] },
+    "a checks string": { ...valid, checks: "npm test" },
+    "a failed outcome": { ...valid, outcome: "failed" },
+    "a missing outcome": { head: valid.head, checks: valid.checks },
+  })) {
+    assert.throws(
+      () => validateRecord(finalIntegration(data)),
+      { reason: "invalid-record" },
+      `${name} is refused`
+    );
+  }
+});
+
 test("an orchestrator or user increment record needs a key of its increment, phase and attempt", () => {
   const { launched } = INCREMENT_PHASES;
   const { key: _key, ...keyless } = incrementRecord(launched);
@@ -1588,7 +1621,7 @@ test("malformed data errors include the kind allowed field withFields within 102
     ],
     [
       "integrate",
-      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,removed,deleted,merged,trees,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
+      "opened(path,branch,base,dest), verification(cycle,outcome?,head,reason,open,report?,artifacts?,dirty?,target?,spec?,claims?,corrections?,covers?), verification-brief(cycle,briefs), verification-recheck(cycle,head,reason), final-integration(head,checks,outcome), helper-cleanup(commit,reason), test-cleanup(from,fromTree,to,removed,deleted,merged,trees,reason?), started(task,candidate), conflict(task,paths), done(task,commit), abandoned(task,candidate,reason), fix(commit,reason,reviewFix?), sync-started(from,to,head), sync-conflict(to,paths), synced(from,to,head,merge,resolved?), deliver-started(dest,from,source), delivered(dest,from,source,noop?), withdrawn(dest,from,source), committed(commit,source,differing?), closed(reason)",
     ],
   ] as const) {
     const expectedSuffix = `; allowed for ${kind}: an object with phase: ${phaseSummary}`;

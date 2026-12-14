@@ -253,6 +253,186 @@ test("a re-check refuses --init-assignment because the cycle already holds its a
   }
 });
 
+/** Appends one check-run `evidence` record for `criterion` with the given exit and session-relative path. */
+const recordEvidence = async (
+  f: Fixture,
+  criterion: string,
+  evidencePath: string,
+  exit = 0,
+  over: { clean?: boolean; after?: string } = {}
+) => {
+  const tree = "b".repeat(40);
+
+  await appendRecords(
+    f.session,
+    {
+      kind: "evidence",
+      by: "tool",
+      key: `evidence:${criterion}:${evidencePath}`,
+      data: {
+        criterion,
+        commandDigest: `sha256:${"c".repeat(64)}`,
+        tree,
+        before: tree,
+        after: tree,
+        clean: true,
+        exit,
+        path: evidencePath,
+        ...over,
+      },
+    },
+    f.deps
+  );
+};
+
+const CHECKS_PASSED_SENTENCE = "cite their evidence in `.state/evidence`";
+
+test("checks passed lists the latest evidence path of each criterion from the ledger", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recordEvidence(f, "SC1", ".state/evidence/one-old.json");
+    await recordEvidence(f, "SC1", ".state/evidence/one-new.json");
+    await recordEvidence(f, "contract", ".state/evidence/contract.json");
+
+    const { exit, briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    assert.equal(exit, 0);
+
+    assert.ok(
+      (briefs[0] ?? "").includes(
+        `${CHECKS_PASSED_SENTENCE}: SC1 .state/evidence/one-new.json; contract .state/evidence/contract.json. For a claim`
+      ),
+      briefs[0]
+    );
+    assert.equal((briefs[0] ?? "").includes("one-old"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a brief without checks passed or without evidence names no evidence file", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const bare = values(f, { assignmentPath: undefined, cycle: "1" });
+    const none = await render(f, bare);
+
+    assert.equal(none.exit, 0);
+    assert.ok(
+      (none.briefs[0] ?? "").includes(`${CHECKS_PASSED_SENTENCE}. For a claim`)
+    );
+
+    await recordEvidence(f, "SC1", ".state/evidence/one.json");
+
+    const other = await render(f, {
+      ...bare,
+      focus: "Re-check the proof. Run the baseline.",
+    });
+
+    assert.equal(other.exit, 0);
+    assert.ok(
+      (other.briefs[0] ?? "").includes(`${CHECKS_PASSED_SENTENCE}. For a claim`)
+    );
+    assert.equal((other.briefs[0] ?? "").includes("one.json"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a stale evidence index file never reaches the brief", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    put(
+      f,
+      ".state/evidence/index.json",
+      JSON.stringify({ SC1: ".state/evidence/stale.json" })
+    );
+
+    await recordEvidence(f, "SC2", ".state/evidence/two.json");
+
+    const { exit, briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    assert.equal(exit, 0);
+    assert.ok(
+      (briefs[0] ?? "").includes(
+        `${CHECKS_PASSED_SENTENCE}: SC2 .state/evidence/two.json. For a claim`
+      ),
+      briefs[0]
+    );
+    assert.equal((briefs[0] ?? "").includes("stale"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a criterion whose latest run is dirty or mutated the tree has no path in the brief", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recordEvidence(f, "SC1", ".state/evidence/one-pass.json");
+    await recordEvidence(f, "SC1", ".state/evidence/one-dirty.json", 0, {
+      clean: false,
+    });
+    await recordEvidence(f, "SC2", ".state/evidence/two-pass.json");
+    await recordEvidence(f, "SC2", ".state/evidence/two-mutated.json", 0, {
+      after: "d".repeat(40),
+    });
+    await recordEvidence(f, "SC3", ".state/evidence/three.json");
+
+    const { exit, briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    assert.equal(exit, 0);
+    assert.ok(
+      (briefs[0] ?? "").includes(
+        `${CHECKS_PASSED_SENTENCE}: SC3 .state/evidence/three.json. For a claim`
+      ),
+      briefs[0]
+    );
+    assert.equal((briefs[0] ?? "").includes("SC1"), false);
+    assert.equal((briefs[0] ?? "").includes("SC2"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("a criterion whose latest run failed has no path in the brief", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    await recordEvidence(f, "SC1", ".state/evidence/one-pass.json");
+    await recordEvidence(f, "SC1", ".state/evidence/one-fail.json", 1);
+    await recordEvidence(f, "SC2", ".state/evidence/two.json");
+
+    const { exit, briefs } = await render(
+      f,
+      values(f, { assignmentPath: undefined, cycle: "1" })
+    );
+
+    assert.equal(exit, 0);
+    assert.ok(
+      (briefs[0] ?? "").includes(
+        `${CHECKS_PASSED_SENTENCE}: SC2 .state/evidence/two.json. For a claim`
+      ),
+      briefs[0]
+    );
+    assert.equal((briefs[0] ?? "").includes("SC1"), false);
+    assert.equal((briefs[0] ?? "").includes("one-pass"), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("a lane continuation takes the next names in its own lane directory only", async () => {
   const f = sessionFixture({ memory: true });
 

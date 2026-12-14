@@ -5,7 +5,6 @@ import { nodeErrorCode } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import { isLevel } from "../lib/level.ts";
 import { defaultReviewKind } from "./artifacts.ts";
-import { loadRejections } from "./confirmations.ts";
 import {
   liteNoteKeyPrefix,
   parseLiteNoteKey,
@@ -41,7 +40,7 @@ import {
   isGitTarget,
   resolveSpec,
 } from "./review-capture.ts";
-import { runReviewRound } from "./review-round.ts";
+import { createReviewCache, runReviewRound } from "./review-round.ts";
 import {
   latestArtifactRound,
   listRounds,
@@ -312,6 +311,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   );
 
   const directory = reviewDirectory(session, review);
+  const cache = createReviewCache(session, review);
   refuseStaleFindings(directory);
 
   // SECTION: --note append
@@ -334,7 +334,8 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
       throw inStep(error, "note");
     }
 
-    fold = foldLedger(session);
+    cache.invalidate();
+    fold = cache.fold();
   }
 
   const gate = levelGate(fold, level);
@@ -368,12 +369,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
   const nativeFailures = ctx.nativeFailures ?? [];
   assertHostNotSandboxed(deps, roster, nativeFailures.length > 0);
 
-  const rejectionStates = () =>
-    loadRejections(session, foldLedger(session), [review]);
-
-  const initialRejections = rejectionStates();
-
-  if (initialRejections.some((state) => state.state === "escalated")) {
+  if (cache.rejections().some((state) => state.state === "escalated")) {
     throw new ToolError(
       4,
       "escalation-open",
@@ -394,6 +390,7 @@ const runReview = async (ctx: HandlerContext, noted: NoteOutcome) => {
     async () =>
       await runReviewRound({
         ctx,
+        cache,
         session,
         manifest,
         deps,

@@ -9,7 +9,11 @@ import {
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
-import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
+import {
+  incompatibleIncrements,
+  incrementRequirements,
+  parseDesign,
+} from "./domain/design.ts";
 import { incrementKeyPrefix } from "./domain/ids.ts";
 import type { HandlerContext } from "./handler.ts";
 import { incrementStates, latestIncrement } from "./increments.ts";
@@ -23,7 +27,11 @@ import {
 import { textValue } from "./narrow.ts";
 import { capSummary, summaryWithItems, ToolError } from "./output.ts";
 import { latest } from "./records.ts";
+import type { LedgerRecord } from "./records.ts";
 import { nextBriefPath, renderTemplate } from "./template-blocks.ts";
+
+/** Hosts whose child orchestrator inherits the parent's model and effort, so the brief needs no `--parent-model-effort`. */
+export const INHERITS_MODEL_EFFORT: ReadonlySet<string> = new Set(["claude"]);
 
 const flagText = (ctx: HandlerContext, flag: string) => {
   const value = ctx.values[flag];
@@ -127,10 +135,24 @@ const incrementBriefSource = (ctx: HandlerContext, id: string) => {
     );
   }
 
-  return { fold, bind, design, row, seeded, states };
+  return { fold, bind, design, row, seeded, states, hashes };
 };
 
 type IncrementBriefSource = ReturnType<typeof incrementBriefSource>;
+
+/** The context maps of the bound spec and design that exist in the design session, as brief text. */
+const designContextMaps = (ctx: HandlerContext, bind: LedgerRecord) => {
+  const maps = ["spec", "design"].flatMap((kind) => {
+    const map = path.join(
+      ctx.session,
+      path.basename(textValue(bind.data[kind])).replace(/\.md$/u, ".context.md")
+    );
+
+    return isReadableFile(map) ? [`\`${map}\``] : [];
+  });
+
+  return maps.join(", ") || "none";
+};
 
 /** The walkthrough of each other completed increment, as brief text; an unreadable file refuses. */
 const priorWalkthroughs = (
@@ -185,14 +207,20 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
     throw new ToolError(
       1,
       "invalid-input",
-      "brief orchestrator takes no values; pass --increment and --parent-model-effort"
+      "brief orchestrator takes no values; pass --increment, and --parent-model-effort where the host does not inherit it"
     );
   }
 
   const id = flagText(ctx, "increment");
-  const parentModelEffort = flagText(ctx, "parent-model-effort");
+
+  const parentModelEffort =
+    ctx.values["parent-model-effort"] === undefined &&
+    INHERITS_MODEL_EFFORT.has(ctx.deps.orchestrator?.platform ?? "")
+      ? "inherited"
+      : flagText(ctx, "parent-model-effort");
+
   const source = incrementBriefSource(ctx, id);
-  const { fold, bind, design, row, seeded } = source;
+  const { fold, bind, design, row, seeded, hashes } = source;
   const { repositoryRoot } = ctx.manifest;
   const walkthroughs = priorWalkthroughs(source, id, repositoryRoot);
   const resolved = resolveHost(ctx);
@@ -208,6 +236,9 @@ export const renderOrchestratorBrief = async (ctx: HandlerContext) => {
   const facts = [
     `- Summary: ${row.summary}`,
     `- Paths: ${row.paths.join(", ")}`,
+    `- Design revision: ${textValue(hashes.design)}`,
+    `- Inherited requirements: ${incrementRequirements(design, id).join(", ") || "none"}`,
+    `- Design context maps: ${designContextMaps(ctx, bind)}`,
     ...(row.behaviour.length > 0
       ? [`- Behaviour: ${row.behaviour.join(" ")}`]
       : []),

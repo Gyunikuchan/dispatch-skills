@@ -7,7 +7,7 @@ import { isNonBlank, isRecord } from "../lib/json.ts";
 import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
-import { parseClaimDocument } from "./claim-table.ts";
+import { parseClaimDocument, readAssignment } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { lintCitations } from "./domain/citations.ts";
 import { lintContextMap } from "./domain/context.ts";
@@ -38,6 +38,11 @@ import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
+import {
+  assignmentRel,
+  cycleRel as cycleDirRel,
+  reportRel,
+} from "./verifier-lanes.ts";
 
 interface BindRecord {
   readonly data: JsonObject;
@@ -508,7 +513,52 @@ const rawEvidence = (bytes: Buffer) => {
   });
 };
 
-/** Read-only claims-file check: the parse gaps and the missing or escaping evidence files, all named in one refusal. */
+/** The rows that disagree with the cycle's assignment: an assigned ID with another `req` or `claim`, or an unassigned ID without `added: true`. An absent assignment checks nothing; an unparsable one is itself a mismatch, because it cannot vouch for any row. */
+const assignmentGaps = (
+  realSession: string,
+  cycle: number,
+  relative: string,
+  rows: readonly { id: string; req: string; claim: string; added?: true }[]
+) => {
+  const assignmentFile = sessionRegularFile(
+    realSession,
+    assignmentRel(cycleDirRel(cycle))
+  );
+
+  if (assignmentFile === undefined) {
+    return [];
+  }
+
+  const { claims, problem } = readAssignment(fs.readFileSync(assignmentFile));
+
+  if (claims === undefined) {
+    return [
+      `${relative} assignment-mismatch: ${assignmentRel(cycleDirRel(cycle))} ${problem ?? "is unusable"}`,
+    ];
+  }
+
+  const assigned = new Map(claims.map((claim) => [claim.id, claim]));
+
+  return rows.flatMap((row) => {
+    const given = assigned.get(row.id);
+
+    if (given === undefined) {
+      return row.added === true
+        ? []
+        : [
+            `${relative} id ${row.id} assignment-mismatch: the assignment does not assign it; add "added": true`,
+          ];
+    }
+
+    return given.req === row.req && given.claim === row.claim
+      ? []
+      : [
+          `${relative} id ${row.id} assignment-mismatch: req and claim must match the assignment (${given.req}: ${given.claim})`,
+        ];
+  });
+};
+
+/** Read-only claims-file check: the parse gaps, the missing or escaping evidence files and the rows that contradict the cycle's assignment, all named in one refusal, and a warning for a report that is absent. */
 export const lintClaims = (
   session: string,
   target: string,
@@ -563,11 +613,26 @@ export const lintClaims = (
     }
   }
 
+  gaps.push(...assignmentGaps(realSession, cycle, relative, rows));
+
   if (gaps.length > 0) {
     refuse(gaps.join("; "));
   }
 
-  return { hash: `sha256:${sha256(bytes)}`, rows: rows.length, cycle };
+  // NOTE: a warning, not an error: a verifier may return a refused report inline for the orchestrator to write.
+  const report = reportRel(relative);
+
+  const warnings =
+    sessionRegularFile(realSession, report) === undefined
+      ? [`report-missing: ${report} is absent; the verifier writes it`]
+      : [];
+
+  return {
+    hash: `sha256:${sha256(bytes)}`,
+    rows: rows.length,
+    cycle,
+    warnings,
+  };
 };
 
 /** Rewrites a plan in place with the two safe normalizations; `locked` names why an approved or reviewed plan must not move. */

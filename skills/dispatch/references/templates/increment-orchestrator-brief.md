@@ -15,7 +15,7 @@
 
 ## Increment instructions
 
-Plan only the assigned increment and implement only its approved pinned plan with the implement verb (`verbs/implement.md` under the fixed controller path above). Pass the increment session above as `--session` on every session-scoped toolkit call; run no `session init` or `session reactivate`, take no design route and create no increment sessions. Write only the increment plan, session and owned worktrees, including toolkit writes for integration and delivery, and land the verified increment as one caller commit. The parent alone owns design and user records, such as `manual-complete` and approvals; request one with `gate-request`. Rule `inspection:SC<n>` yourself under implement step 10.
+Plan only the assigned increment and implement only its approved pinned plan with the implement verb (`verbs/implement.md` under the fixed controller path above). Start your mandatory increment grounding round from the design context maps and inherited requirements above; they never replace it. Pass the increment session above as `--session` on every session-scoped toolkit call; run no `session init` or `session reactivate`, take no design route and create no increment sessions. Write only the increment plan, session and owned worktrees, including toolkit writes for integration and delivery, and land the verified increment as one caller commit. The parent alone owns design and user records, such as `manual-complete` and approvals; request one with `gate-request`. Rule `inspection:SC<n>` yourself under implement step 10.
 
 Return inline and wait at each checkpoint:
 

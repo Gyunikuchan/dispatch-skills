@@ -1816,9 +1816,15 @@ const numbered = (prefix: string, suffix: string, count = 13) =>
 
 const bytes = (value: string) => Buffer.byteLength(value, "utf-8");
 
-/** The lines a full review prompt renders after its `Inter-round diff:` line. */
+/** The lines a full review prompt renders after its `Inter-round diff:` line, up to the next section. */
 const renderedPacket = (prompt: string) => {
-  const section = prompt.slice(prompt.indexOf(SINCE)).trimEnd().split("\n");
+  const from = prompt.slice(prompt.indexOf(SINCE));
+
+  const section = from
+    .slice(0, from.indexOf("\n### ", 1))
+    .trimEnd()
+    .split("\n");
+
   assert.match(section[1] ?? "", /^Inter-round diff: /u);
 
   return section.slice(2);

@@ -45,6 +45,13 @@ import {
 import { CONTEXT_MAP, planSource } from "../../helpers/review-fixture.ts";
 import { patchManifest, sessionFixture } from "./helpers/session.ts";
 
+const inlineNote = (key: string) => ({
+  kind: "note",
+  key,
+  by: "orchestrator",
+  data: { text: key },
+});
+
 describe("toolkit CLI contract", () => {
   test("test cleanup trailer: clips a multiline reason and recovers the interrupted commit", async () => {
     const f = sessionFixture({ memory: true });
@@ -469,7 +476,10 @@ describe("toolkit CLI contract", () => {
         ),
         1
       );
-      assert.match(f.output().summary, /review-fix from .+ is not valid JSON/u);
+      assert.match(
+        f.output().summary,
+        /review-fix from .+ is not valid JSON: .+/u
+      );
       assert.doesNotMatch(f.output().summary, /--review-fix-json/u);
     } finally {
       f.cleanup();
@@ -956,6 +966,111 @@ describe("toolkit CLI contract", () => {
           .map((row) => row.kind),
         ["note"]
       );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("ledger append takes an inline --json record like a file or stdin", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      assert.equal(
+        await main(
+          [
+            "ledger",
+            "append",
+            "--session",
+            f.session,
+            "--json",
+            `\uFEFF${JSON.stringify(inlineNote("inline-note"))}`,
+          ],
+          f.deps
+        ),
+        0
+      );
+      assert.match(f.output().summary, /^seq \d+ appended$/u);
+
+      f.lines.length = 0;
+      assert.equal(
+        await main(
+          [
+            "ledger",
+            "append",
+            "--session",
+            f.session,
+            "--json",
+            JSON.stringify([inlineNote("batch-a"), inlineNote("batch-b")]),
+          ],
+          f.deps
+        ),
+        0
+      );
+      assert.match(f.output().summary, /^2 records \(last seq \d+\)$/u);
+      assert.deepEqual(
+        foldLedger(f.session).records.map((row) => row.key),
+        ["inline-note", "batch-a", "batch-b"]
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("ledger append refuses a conflicting or missing source and appends nothing", async () => {
+    const f = sessionFixture({ memory: true });
+
+    try {
+      const json = JSON.stringify({
+        kind: "note",
+        key: "refused-note",
+        by: "orchestrator",
+        data: { text: "refused" },
+      });
+
+      const file = f.artifact("refused-record.json", json);
+
+      for (const [label, argv, summary] of [
+        [
+          "positional with --json",
+          [file, "--json", json],
+          /accepts only one input form; given: <record\.json\|->, --json/u,
+        ],
+        [
+          "stdin marker with --json",
+          ["-", "--json", json],
+          /accepts only one input form/u,
+        ],
+        ["no source", [], /ledger append record requires input/u],
+        [
+          "--cleanup with --json",
+          ["--json", json, "--cleanup", "skip"],
+          /^--cleanup requires stdin$/u,
+        ],
+        [
+          "--cleanup with a file",
+          [file, "--cleanup", "skip"],
+          /^--cleanup requires stdin$/u,
+        ],
+        [
+          "malformed --json",
+          ["--json", "{bad"],
+          /from --json is not valid JSON: .+/u,
+        ],
+      ] as const) {
+        f.lines.length = 0;
+        assert.equal(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+          await main(["ledger", "append", "--session", f.session, ...argv], {
+            ...f.deps,
+            readStdin: () => json,
+          }),
+          1,
+          label
+        );
+        assert.equal(f.output().reason, "invalid-input", label);
+        assert.match(f.output().summary, summary, label);
+        assert.deepEqual(foldLedger(f.session).records, [], label);
+      }
     } finally {
       f.cleanup();
     }

@@ -67,7 +67,7 @@ import type { SlotOutcome } from "./fanout/state.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { verificationCycles } from "./integration-state.ts";
 import { foldLedger } from "./ledger.ts";
-import { present } from "./narrow.ts";
+import { present, textValue } from "./narrow.ts";
 import { resultFilePattern, ToolError } from "./output.ts";
 import { isAlternativeFix, isPhase, latest } from "./records.ts";
 import type { Fold } from "./records.ts";
@@ -2166,17 +2166,25 @@ const jsonWarningOf = (error: unknown) => {
   return `diagnostics.json not written (${named ? code : "error"})`;
 };
 
+const isRunList = (
+  facts: RunFacts | readonly RunFacts[]
+): facts is readonly RunFacts[] => Array.isArray(facts);
+
 /** Writes the report and its JSON from one render: removes the earlier JSON, writes the report, then writes the JSON. */
 export const writeDiagnosticsPair = (
   session: string,
-  facts: RunFacts,
+  facts: RunFacts | readonly RunFacts[],
   pricer?: Pricer
 ): DiagnosticsWritten => {
   const output = path.join(session, "diagnostics.md");
   const json = path.join(session, "diagnostics.json");
 
   fs.rmSync(json, { force: true });
-  const rendered = renderDiagnostics([facts], pricer);
+
+  const rendered = renderDiagnostics(
+    isRunList(facts) ? facts : [facts],
+    pricer
+  );
 
   writeAtomic(output, rendered.text);
 
@@ -2196,12 +2204,13 @@ export const optionalDiagnostics = (
   session: string,
   fold: Fold,
   outcome: string,
-  host?: HostRenderContext
+  host?: HostRenderContext,
+  siblings: readonly RunFacts[] = []
 ): DiagnosticsWritten | undefined => {
   try {
     return writeDiagnosticsPair(
       session,
-      sessionFacts(session, fold, outcome, host),
+      [sessionFacts(session, fold, outcome, host), ...siblings],
       host && loadPricing(host.deps.skillRoot)
     );
   } catch {
@@ -2274,6 +2283,46 @@ export const retroWarning = (session: string) => {
   return undefined;
 };
 
+/** The facts of each completed increment of a design session, in ledger order; a session that cannot be read adds one warning naming its increment. */
+const incrementRuns = (fold: Fold, { manifest, deps }: HostRenderContext) => {
+  const bound = latest(fold, "bind")?.data["design"];
+
+  if (manifest.increment !== undefined || typeof bound !== "string" || !bound) {
+    return { runs: [], warnings: [] };
+  }
+
+  // A repeated `completed` record replaces the session of its increment and keeps the increment's place.
+  const dirs = new Map<string, string>();
+
+  for (const row of fold.records) {
+    if (isPhase(row, "increment", "completed")) {
+      dirs.set(
+        textValue(row.data["increment"]),
+        path.resolve(manifest.repositoryRoot, textValue(row.data["sessionDir"]))
+      );
+    }
+  }
+
+  const runs: RunFacts[] = [];
+  const warnings: string[] = [];
+
+  for (const [id, dir] of dirs) {
+    try {
+      // NOTE: An increment reads only its own captured host sessions; the design's env session would count its usage again.
+      runs.push(
+        sessionFacts(dir, foldLedger(dir), "rendered", {
+          manifest: readManifest(dir),
+          deps: { ...deps, env: {} },
+        })
+      );
+    } catch {
+      warnings.push(`increment ${id} session unreadable; omitted from report`);
+    }
+  }
+
+  return { runs, warnings };
+};
+
 // NOTE: Render is not captured as a tool observation, so it cannot describe its own run.
 // oxlint-disable-next-line eslint/require-await -- handler signature requires async; render builds synchronously.
 export const diagnosticsRender = async ({
@@ -2299,14 +2348,16 @@ export const diagnosticsRender = async ({
     };
   }
 
+  const fold = foldLedger(session);
+  const host = { manifest, deps };
+  const increments = incrementRuns(fold, host);
+
   const written = optionalDiagnostics(
     session,
-    foldLedger(session),
+    fold,
     "rendered",
-    {
-      manifest,
-      deps,
-    }
+    host,
+    increments.runs
   );
 
   if (written === undefined) {
@@ -2319,7 +2370,11 @@ export const diagnosticsRender = async ({
     };
   }
 
-  const warning = joinWarnings(written.jsonWarning, retroWarning(session));
+  const warning = joinWarnings(
+    written.jsonWarning,
+    retroWarning(session),
+    ...increments.warnings
+  );
 
   return {
     ok: true,
@@ -2328,6 +2383,7 @@ export const diagnosticsRender = async ({
     value: {
       path: written.path,
       ...(warning !== undefined && { warning }),
+      ...(increments.warnings.length > 0 && { warnings: increments.warnings }),
     },
   };
 };

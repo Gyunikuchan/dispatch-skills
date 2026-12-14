@@ -238,7 +238,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       assert.equal(f.output().reason, "invalid-input");
       assert.equal(
         f.output().summary,
-        `Cannot read record file ${path.resolve(file)}`
+        `Cannot read ledger append record file ${file}`
       );
     }
 
@@ -253,7 +253,12 @@ test("ledger bindings preserve rulings queries and input validation", async () =
         1
       );
       assert.equal(f.output().reason, "invalid-input");
-      assert.match(f.output().summary, /ledger append <record\.json\|->/u);
+      assert.match(
+        f.output().summary,
+        extra.length
+          ? /ledger append record accepts at most one record\.json\|- input/u
+          : /ledger append record requires input/u
+      );
     }
 
     fs.writeFileSync(input, "bad");
@@ -267,7 +272,7 @@ test("ledger bindings preserve rulings queries and input validation", async () =
       f
         .output()
         .summary.startsWith(
-          `Record file ${path.resolve(input)} is not valid JSON: `
+          `ledger append record from ${input} is not valid JSON: `
         )
     );
     const corruptSeq = foldLedger(f.session).lastSeq + 1;
@@ -352,8 +357,11 @@ test("stdin ledger appends validate records and preserve atomic batches", async 
     const r = await run(text);
     assert.equal(r.exit, 1, JSON.stringify(text));
     assert.equal(r.reason, "invalid-input");
-    // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
-    assert.match(r.value.message, /^Records from stdin are not valid JSON: /u);
+    assert.match(
+      // eslint-disable-next-line typescript/no-unsafe-member-access, typescript/no-unsafe-argument -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      r.value.message,
+      /^ledger append record from stdin is not valid JSON: .+/u
+    );
     assert.deepEqual(r.records, []);
   }
 
@@ -384,7 +392,10 @@ test("stdin ledger appends validate records and preserve atomic batches", async 
         1
       );
       assert.equal(f.output().reason, "invalid-input");
-      assert.equal(f.output().summary, "Cannot read records from stdin");
+      assert.equal(
+        f.output().summary,
+        "Cannot read ledger append record from stdin"
+      );
       assert.deepEqual(foldLedger(f.session).records, []);
     } finally {
       f.cleanup();

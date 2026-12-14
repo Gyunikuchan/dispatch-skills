@@ -1006,7 +1006,9 @@ export const admission = (
   session: string,
   fold: Fold,
   review: string,
-  cap: number
+  cap: number,
+  /** The review's rejection states when the caller already loaded them for this fold. */
+  loaded?: ReturnType<typeof loadRejections>
 ) => {
   const directory = reviewDirectory(session, review);
   const roundDir = (round: number) => reviewRoundDirectory(directory, round);
@@ -1047,7 +1049,7 @@ export const admission = (
 
   const startSeq = readRound(roundDir(n - 1))?.startSeq ?? 0;
 
-  const rejections = loadRejections(session, fold, [review]);
+  const rejections = loaded ?? loadRejections(session, fold, [review]);
   const pending = rejections.some((state) => state.state === "pending");
 
   const fixed = numbers.some(

@@ -946,7 +946,10 @@ test("call table lists every tool action, record kind and session command with i
   for (const [heading, pattern] of [
     ["delegate run", /<question-file\|->.*--text <text>/u],
     ["brief explorer", /<values\.json\|->.*--json <json>/u],
-    ["brief orchestrator", /--increment <id> --parent-model-effort <text>/u],
+    [
+      "brief orchestrator",
+      /--increment <id> \[--parent-model-effort <text>\]/u,
+    ],
     [
       "brief test-cleanup",
       /<values\.json\|->.*--json <json>.*--base <ref> --integration-path <path>/u,

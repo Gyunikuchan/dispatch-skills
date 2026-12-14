@@ -150,6 +150,69 @@ const ratingLines = ({ claim, rating }: RejectionRequest) =>
       )
     : [];
 
+const CONTEXT_HEADING = "\n### Context";
+const DEFECT_ROW = "  - Defect: ";
+
+const readUtf8 = (file: string) => fs.readFileSync(file, "utf-8");
+
+/** Packet items minus the `Defect:` sub-line of a finding that Settled already shows as an accepted MUST row: that row carries the full defect. */
+const withoutShownDefects = (
+  settled: readonly SettledEntry[],
+  packet: readonly string[]
+) => {
+  const shown = new Set(
+    settled.flatMap((entry) =>
+      "defect" in entry &&
+      entry.ruling === "accepted" &&
+      entry.severity === "MUST" &&
+      settledSection([entry]) !== ""
+        ? [entry.id]
+        : []
+    )
+  );
+
+  return shown.size === 0
+    ? packet
+    : packet.map((item) => {
+        const [first = "", ...rest] = item.split("\n");
+        const id = /^- (?<cap1>\S+)$/u.exec(first)?.[1];
+
+        return id !== undefined && shown.has(id)
+          ? [first, ...rest.filter((row) => !row.startsWith(DEFECT_ROW))].join(
+              "\n"
+            )
+          : item;
+      });
+};
+
+/** The reviewed text sits last: the per-round sections go before the template's closing `### Context` block. An empty `dynamic` leaves the prompt byte-identical. */
+const beforeContext = (prompt: string, dynamic: string) => {
+  if (dynamic === "") {
+    return prompt;
+  }
+
+  const contextAt = prompt.lastIndexOf(CONTEXT_HEADING);
+
+  if (contextAt === -1) {
+    throw new Error("Review template has no ### Context section");
+  }
+
+  return (
+    prompt.slice(0, contextAt).trimEnd() + dynamic + prompt.slice(contextAt)
+  );
+};
+
+const interRoundBlock = (
+  info: InterRound | undefined,
+  settled: readonly SettledEntry[]
+) =>
+  info
+    ? `\n\n${interRoundSection(
+        { ...info, packet: withoutShownDefects(settled, info.packet ?? []) },
+        false
+      )}\n`
+    : "";
+
 export const reviewPrompt = (
   kind: ReviewKind,
   context: {
@@ -167,23 +230,25 @@ export const reviewPrompt = (
     requests?: readonly RejectionRequest[];
     rotation?: number;
     round: number;
+    /** Reads one template file by absolute path; a round passes a memoizing reader so its slots share one read. */
+    readTemplate?: (file: string) => string;
   }
 ) => {
   const directory = path.join(context.skillRoot, "references/templates");
-
-  const read = (name: string) =>
-    fs.readFileSync(path.join(directory, name), "utf-8");
+  const readFile = context.readTemplate ?? readUtf8;
+  const read = (name: string) => readFile(path.join(directory, name));
 
   const kindBlock = read(`review-prompt-${kind}.md`);
   const frameMarkdown = read("review-prompt.md");
 
-  const specStage = fs.readFileSync(
-    path.join(context.skillRoot, "references/spec-stage.md"),
-    "utf-8"
+  const specStage = readFile(
+    path.join(context.skillRoot, "references/spec-stage.md")
   );
 
+  const settledEntries = context.settled ?? [];
+
   const settled = settledSection(
-    context.settled ?? [],
+    settledEntries,
     false,
     new Set(context.interRound?.accepted.map((entry) => entry.id))
   );
@@ -267,16 +332,12 @@ export const reviewPrompt = (
         .join("")}`
     : "";
 
-  const interRound = context.interRound
-    ? `\n\n${interRoundSection(context.interRound, false)}\n`
-    : "";
-
-  return (
-    fillTemplate(template.template, template.variables, values) +
-    settled +
-    interRound +
-    confirmation +
-    (context.designContext ?? "")
+  return beforeContext(
+    fillTemplate(template.template, template.variables, values),
+    (context.designContext ?? "") +
+      settled +
+      interRoundBlock(context.interRound, settledEntries) +
+      confirmation
   );
 };
 

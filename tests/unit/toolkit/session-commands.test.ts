@@ -21,6 +21,7 @@ import { latest } from "../../../skills/dispatch/scripts/toolkit/records.ts";
 import {
   listCommand,
   listSessions,
+  seedCommand,
   seedIncrement,
 } from "../../../skills/dispatch/scripts/toolkit/session-commands.ts";
 import {
@@ -441,6 +442,115 @@ test("seeding follows the plan-review config: zero low targets skip design appro
     for (const r of [medium, low, unconfigured]) {
       r.cleanup();
     }
+  }
+});
+
+/** Runs `session seed-increment` for `I01` with extra flags, as the entry does after parsing. */
+const seedWith = async (r: SeedRepo, host: string, ...flags: string[]) =>
+  await seedCommand({
+    command: parseSessionCommand([
+      "session",
+      "seed-increment",
+      "--design-session",
+      r.design,
+      "--increment",
+      "I01",
+      "--host",
+      host,
+      ...flags,
+    ]),
+    repo: r.root,
+    deps: r.f.deps,
+  });
+
+const designBriefs = (r: SeedRepo) => path.join(r.design, ".state", "briefs");
+
+test("seeding with --brief returns the orchestrator brief and a rerun reuses the session for a fresh brief", async () => {
+  const r = await seedRepo();
+
+  try {
+    const first = await seedWith(r, "claude", "--brief");
+
+    assert.equal(first.ok, true);
+    assert.equal(first.reused, false);
+    assert.equal(first.increment, "I01");
+    assert.equal(
+      first.briefPath,
+      path.join(designBriefs(r), "orchestrator-1.md")
+    );
+    assert.equal(fs.statSync(defined(first.briefPath)).size, first.bytes);
+    assert.equal(first.briefRefusal, undefined);
+
+    const again = await seedWith(r, "claude", "--brief");
+
+    assert.equal(again.ok, true);
+    assert.equal(again.reused, true);
+    assert.equal(again.path, first.path);
+    assert.equal(
+      again.briefPath,
+      path.join(designBriefs(r), "orchestrator-2.md")
+    );
+    assert.equal(seededRecords(r).length, 1);
+
+    const plain = await seedWith(r, "claude");
+
+    assert.equal(plain.reused, true);
+    assert.equal(plain.briefPath, undefined);
+    assert.equal(fs.readdirSync(designBriefs(r)).length, 2);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("a refused brief render keeps the seeded session and a rerun with the missing flag reuses it", async () => {
+  const r = await seedRepo();
+
+  try {
+    const refused = await seedWith(r, "codex", "--brief");
+
+    assert.equal(refused.ok, true);
+    assert.equal(refused.reused, false);
+    assert.equal(refused.briefPath, undefined);
+    assert.equal(refused.briefRefusal?.reason, "invalid-input");
+    assert.match(defined(refused.briefRefusal).message, /parent-model-effort/u);
+    assert.equal(fs.existsSync(designBriefs(r)), false);
+    assert.equal(seededRecords(r).length, 1);
+    assert.equal(readManifest(defined(refused.path)).increment, "I01");
+
+    const fixed = await seedWith(
+      r,
+      "codex",
+      "--brief",
+      "--parent-model-effort",
+      "gpt-5, high"
+    );
+
+    assert.equal(fixed.reused, true);
+    assert.equal(fixed.path, refused.path);
+    assert.equal(fixed.briefRefusal, undefined);
+    assert.ok(
+      fs
+        .readFileSync(defined(fixed.briefPath), "utf-8")
+        .includes("- Parent model and effort: gpt-5, high\n")
+    );
+  } finally {
+    r.cleanup();
+  }
+});
+
+test("--parent-model-effort without --brief refuses usage before it seeds", async () => {
+  const r = await seedRepo();
+
+  try {
+    const before = snapshot(r);
+
+    await assert.rejects(
+      seedWith(r, "claude", "--parent-model-effort", "high"),
+      refusal("usage")
+    );
+    assert.deepEqual(snapshot(r), before);
+  } finally {
+    r.cleanup();
   }
 });
 

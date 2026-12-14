@@ -4,9 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { isRecord } from "../../../skills/dispatch/scripts/lib/json.ts";
 import type { PlatformId } from "../../../skills/dispatch/scripts/lib/platform-registry.ts";
 import { resolvePricing } from "../../../skills/dispatch/scripts/lib/pricing.ts";
-import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import { createSessionDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
+import {
+  canonicalRepositoryRoot,
+  readManifest,
+} from "../../../skills/dispatch/scripts/lib/session.ts";
 import { readDelegateSession } from "../../../skills/dispatch/scripts/lib/usage/delegate.ts";
 import { readHostUsage } from "../../../skills/dispatch/scripts/lib/usage/index.ts";
 import type { HostStage } from "../../../skills/dispatch/scripts/lib/usage/rows.ts";
@@ -31,7 +36,10 @@ import type {
 } from "../../../skills/dispatch/scripts/toolkit/domain/diagnostics-types.ts";
 import { stableValue } from "../../../skills/dispatch/scripts/toolkit/domain/stable-value.ts";
 import type { RoundCausePrimary } from "../../../skills/dispatch/scripts/toolkit/domain/types.ts";
-import { foldLedger } from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
+import {
+  appendRecords,
+  foldLedger,
+} from "../../../skills/dispatch/scripts/toolkit/ledger.ts";
 import {
   checks,
   loadPlan,
@@ -1439,6 +1447,113 @@ test("reserve responder renders beside the failed target slot on the critical-pa
       markdown,
       /\| review-0123456789abcdef \| 1 \| native\[0\] \| [^|]+ \| — \|/u
     );
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** The reply value, which the result file at the reply `path` holds. */
+const resultValue = (file: string | null) => {
+  const value: unknown = JSON.parse(fs.readFileSync(defined(file), "utf-8"));
+
+  assert.ok(isRecord(value));
+
+  return value;
+};
+
+test("a design session render aggregates its completed increment sessions and warns on a missing one", async () => {
+  const f = sessionFixture({ memory: true });
+
+  try {
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    f.deps.skillRoot = skill;
+    f.artifact("mission.spec.md", "# Mission\n");
+    f.artifact("mission.design.md", "# Design\n");
+    fs.mkdirSync(path.join(f.root, "docs"));
+    fs.writeFileSync(path.join(f.root, "docs", "done.md"), "done\n");
+
+    await appendRecords(
+      f.session,
+      {
+        kind: "bind",
+        key: "bind",
+        by: "tool",
+        data: { spec: "mission.spec.md", design: "mission.design.md" },
+      },
+      f.deps
+    );
+
+    const complete = async (id: string, folder: string) => {
+      await appendRecords(
+        f.session,
+        {
+          kind: "increment",
+          key: `increment:${id}:completed:1`,
+          by: "orchestrator",
+          data: {
+            phase: "completed",
+            increment: id,
+            sessionDir: `.scratch/dispatch-skills/${folder}`,
+            commit: "c".repeat(40),
+            walkthrough: "docs/done.md",
+          },
+        },
+        f.deps
+      );
+    };
+
+    const incrementSession = (id: string, folder: string) => {
+      const dir = path.join(f.root, ".scratch", "dispatch-skills", folder);
+      fs.mkdirSync(dir, { recursive: true });
+      createSessionDb(dir, {
+        manifest: {
+          schemaVersion: 1,
+          folderName: folder,
+          sessionId: id,
+          safeSessionId: id,
+          repositoryRoot: canonicalRepositoryRoot(f.root),
+          increment: id,
+        },
+      });
+    };
+
+    incrementSession("I01", "20261023T0001Z-i01");
+    incrementSession("I02", "20261023T0002Z-i02");
+    await complete("I01", "20261023T0001Z-i01");
+    await complete("I02", "20261023T0002Z-i02");
+    await complete("I03", "20261023T0003Z-i03");
+
+    // The result file at the reply `path` holds the reply value.
+    const render = async () => {
+      f.lines.length = 0;
+      assert.equal(
+        await main(["diagnostics", "render", "--session", f.session], f.deps),
+        0
+      );
+
+      return f.output();
+    };
+
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: false });
+    const off = await render();
+    assert.equal(off.summary, "diagnostics off");
+    assert.deepEqual(resultValue(off.path), { path: null });
+    assert.equal(fs.existsSync(path.join(f.session, "diagnostics.md")), false);
+
+    writeJson(path.join(skill, "config.jsonc"), { diagnostics: true });
+    const on = await render();
+
+    const report = fs.readFileSync(
+      path.join(f.session, "diagnostics.md"),
+      "utf-8"
+    );
+
+    assert.match(report, /- Runs: 3 ·/u);
+    assert.deepEqual(resultValue(on.path)["warnings"], [
+      "increment I03 session unreadable; omitted from report",
+    ]);
+    assert.match(on.summary, /increment I03 session unreadable/u);
   } finally {
     f.cleanup();
   }

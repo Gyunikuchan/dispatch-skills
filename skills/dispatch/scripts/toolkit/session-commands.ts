@@ -8,7 +8,7 @@ import { errorMessage } from "../lib/fs-ext.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { isPlatformId, normalizePlatform } from "../lib/platform-registry.ts";
 import type { PlatformId } from "../lib/platform-registry.ts";
-import { hostOsOf } from "../lib/platform.ts";
+import { hostOsOf, orchestratorFor } from "../lib/platform.ts";
 import {
   isQuotaScopeError,
   reprobeDeadCliBreaker,
@@ -37,13 +37,14 @@ import {
   workspaceSessionRoot,
 } from "../lib/session.ts";
 import { H } from "../policy/quota.ts";
+import { renderOrchestratorBrief } from "./brief-orchestrator.ts";
 import { captureController } from "./controller-capture.ts";
 import { diagnosticsOn } from "./diagnostics-capture.ts";
 import { renderDispatchRules } from "./dispatch-rules.ts";
 import { doctorFault, doctorReport } from "./doctor.ts";
 import { incompatibleIncrements, parseDesign } from "./domain/design.ts";
 import { stableValue } from "./domain/stable-value.ts";
-import type { CliDeps, Phases } from "./handler.ts";
+import type { CliDeps, HandlerContext, Phases } from "./handler.ts";
 import { sessionInitHint } from "./hints.ts";
 import { configRootOf, loadPhases } from "./host-config.ts";
 import { incrementStates } from "./increments.ts";
@@ -339,7 +340,12 @@ export const seedIncrement = async ({
     );
   }
 
-  return { path: located.dir, reused: located.reused, increment };
+  return {
+    path: located.dir,
+    reused: located.reused,
+    increment,
+    designSession: design,
+  };
 };
 
 interface SessionRow {
@@ -545,7 +551,21 @@ const writeHostBrief = (session: string, rules: string) => {
   return file;
 };
 
+/** The `session seed-increment` reply; the brief fields appear only with `--brief`, and `briefRefusal` replaces them when the render refuses. */
+export interface SeedReply {
+  ok: true;
+  summary: string;
+  path: string;
+  reused: boolean;
+  increment: string;
+  briefPath?: string;
+  bytes?: number;
+  briefRefusal?: { reason: string; message: string };
+  warnings?: string[];
+}
+
 export type SessionReply =
+  | SeedReply
   | {
       ok: true;
       summary: string;
@@ -654,24 +674,79 @@ export const seedCommand = async ({
   command,
   repo,
   deps,
-}: SessionInput): Promise<SessionReply> => {
+}: SessionInput): Promise<SeedReply> => {
+  const withBrief = command.flags["brief"] === "true";
+  const parentModelEffort = command.flags["parent-model-effort"];
+
+  if (parentModelEffort !== undefined && !withBrief) {
+    throw new ToolError(1, "usage", "--parent-model-effort needs --brief");
+  }
+
+  const host = sessionPlatform(command, "host");
+  const increment = sessionFlag(command, "increment");
+  const phases = loadPhases(configRootOf(deps));
+
   const seeded = await seedIncrement({
     repositoryRoot: repo,
     designSession: sessionFlag(command, "design-session"),
-    increment: sessionFlag(command, "increment"),
-    host: sessionPlatform(command, "host"),
+    increment,
+    host,
     now: new Date(deps.clock()),
     deps,
-    phases: loadPhases(configRootOf(deps)),
+    phases,
   });
 
-  return {
-    ok: true,
+  const reply = {
+    ok: true as const,
     summary: `Increment ${seeded.increment} ${seeded.reused ? "reused" : "seeded"}`,
     path: seeded.path,
     reused: seeded.reused,
     increment: seeded.increment,
   };
+
+  if (!withBrief) {
+    return reply;
+  }
+
+  // The seed is durable by now, so a refused render keeps the session and a rerun reuses it.
+  const context: HandlerContext = {
+    session: seeded.designSession,
+    manifest: readManifest(seeded.designSession),
+    args: [],
+    values: {
+      increment,
+      ...(parentModelEffort !== undefined && {
+        "parent-model-effort": parentModelEffort,
+      }),
+    },
+    deps: {
+      ...deps,
+      orchestrator: orchestratorFor(host, (name) => deps.env[name]),
+    },
+    phases,
+  };
+
+  try {
+    const { value } = await renderOrchestratorBrief(context);
+
+    return {
+      ...reply,
+      summary: `${reply.summary}; orchestrator brief ${value.briefPath} (${value.bytes} bytes)`,
+      briefPath: value.briefPath,
+      bytes: value.bytes,
+      ...(value.warnings && { warnings: value.warnings }),
+    };
+  } catch (error) {
+    if (!(error instanceof ToolError)) {
+      throw error;
+    }
+
+    return {
+      ...reply,
+      summary: `${reply.summary}; no orchestrator brief: ${error.reason}`,
+      briefRefusal: { reason: error.reason, message: error.message },
+    };
+  }
 };
 
 export const captureCommand = async ({

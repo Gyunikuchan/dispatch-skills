@@ -438,8 +438,10 @@ export const lintRun = async (ctx: HandlerContext) => {
 
     return {
       ok: true,
-      value: { kind: "claims", errors: [], warnings: [], ...claims },
-      summary: `claims: ${claims.rows} rows, cycle ${claims.cycle}, 0 errors; ${claims.hash}`,
+      value: { kind: "claims", errors: [], ...claims },
+      summary: `claims: ${claims.rows} rows, cycle ${claims.cycle}, 0 errors${
+        claims.warnings.length > 0 ? `, ${claims.warnings.length} warnings` : ""
+      }; ${claims.hash}`,
       exit: 0,
     };
   }

@@ -169,6 +169,16 @@ const reviewFindings: Rule = shaped(FINDING_LIST, (value, field) => {
   }
 });
 
+const COMMAND_LIST = "a non-empty array of non-blank command strings";
+
+const commandList: Rule = shaped(COMMAND_LIST, (value, field) => {
+  listOf(text, COMMAND_LIST)(value, field);
+
+  if (Array.isArray(value) && value.length === 0) {
+    invalid(field, COMMAND_LIST);
+  }
+});
+
 const isRepositoryPath = (item: unknown) =>
   isNonBlank(item) &&
   safeRelativePath(item) &&
@@ -844,6 +854,14 @@ const LEDGER_KINDS = {
         fields: { cycle: positive, head: git, reason: text },
         author: "agent",
       },
+      "final-integration": {
+        fields: {
+          head: git,
+          checks: commandList,
+          outcome: choice("passed"),
+        },
+        author: "agent",
+      },
       "helper-cleanup": {
         fields: { commit: git, reason: text },
         author: "tool-only",
@@ -1175,7 +1193,7 @@ const phaseData = (
   if (!entry) {
     invalid(
       "data.phase",
-      `one of ${Object.keys(phases).join(", ")}; allowed for ${value.kind}: ${phaseShape}`
+      `one of the phases listed; allowed for ${value.kind}: ${phaseShape}`
     );
   }
 

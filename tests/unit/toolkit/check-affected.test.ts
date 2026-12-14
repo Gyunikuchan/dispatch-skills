@@ -60,14 +60,6 @@ describe("toolkit check --affected", () => {
 
   type Repo = Awaited<ReturnType<typeof checkRepo>>;
 
-  const commitIn = (f: Repo, file: string) => {
-    fs.mkdirSync(path.dirname(path.join(f.integration, file)), {
-      recursive: true,
-    });
-    fs.writeFileSync(path.join(f.integration, file), "changed\n");
-    f.git.commit(f.integration, `change ${file}`);
-  };
-
   const isAffected = withFields({
     checks: listOf(withFields({ criterion: text })),
     affected: withFields({
@@ -129,7 +121,7 @@ describe("toolkit check --affected", () => {
 
     try {
       await f.run(["check", "run"]);
-      commitIn(f, "docs/extra.md");
+      f.commitInIntegration("docs/extra.md");
       fs.rmSync(path.join(f.integration, "docs/extra.md"));
 
       const { run, affected } = await affectedRun(f);
@@ -150,7 +142,7 @@ describe("toolkit check --affected", () => {
 
     try {
       await f.run(["check", "run"]);
-      commitIn(f, "src/other.ts");
+      f.commitInIntegration("src/other.ts");
 
       const { checks, affected } = await affectedRun(f);
 
@@ -170,8 +162,8 @@ describe("toolkit check --affected", () => {
 
     try {
       await f.run(["check", "run"]);
-      commitIn(f, "src/other.ts");
-      commitIn(f, "package.json");
+      f.commitInIntegration("src/other.ts");
+      f.commitInIntegration("package.json");
 
       const first = await affectedRun(f);
 
@@ -245,20 +237,91 @@ describe("toolkit check --affected", () => {
     }
   });
 
-  test("falls back to every check after a criterion reran on a later tree", async () => {
+  test("keeps a second run incremental after a verifier commit and a cleanup commit, never selecting contract", async () => {
     const f = await checkRepo(affectedPlan);
 
     try {
       await f.run(["check", "run"]);
-      commitIn(f, "src/other.ts");
+      f.commitInIntegration("src/other.ts");
+
+      const verifier = await affectedRun(f);
+
+      assert.deepEqual(
+        verifier.checks.map((check) => check.criterion),
+        ["SC2"]
+      );
+
+      f.commitInIntegration("src/file.ts");
+
+      const cleanup = await affectedRun(f);
+
+      assert.deepEqual(
+        cleanup.checks.map((check) => check.criterion),
+        ["SC1"]
+      );
+      assert.equal(cleanup.affected.mode, "subset");
+      assert.deepEqual(cleanup.affected.paths, ["src/file.ts", "src/other.ts"]);
+
+      const settled = await affectedRun(f);
+
+      assert.deepEqual(settled.checks, []);
+      assert.equal(settled.affected.mode, "none");
+      assert.equal(
+        isRecord(settled.run.value) ? settled.run.value["skipped"] : undefined,
+        true
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("runs a criterion that holds no evidence on a clean tree and never reports it unchanged", async () => {
+    const f = await checkRepo(affectedPlan);
+
+    try {
+      await f.run(["check", "run", "--criteria", "SC1,contract"]);
+
       const first = await affectedRun(f);
 
+      assert.deepEqual(
+        first.checks.map((check) => check.criterion),
+        ["SC2"]
+      );
       assert.equal(first.affected.mode, "subset");
+      assert.equal(
+        isRecord(first.run.value) ? first.run.value["skipped"] : undefined,
+        undefined
+      );
 
-      const again = await affectedRun(f);
+      const second = await affectedRun(f);
 
-      assert.equal(again.affected.mode, "all");
-      assert.equal(again.checks.length, 3);
+      assert.equal(second.affected.mode, "none");
+      assert.equal(
+        isRecord(second.run.value) ? second.run.value["skipped"] : undefined,
+        true
+      );
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  test("runs every check when a later path matches no criterion, although a subset run came first", async () => {
+    const f = await checkRepo(affectedPlan);
+
+    try {
+      await f.run(["check", "run"]);
+      f.commitInIntegration("src/other.ts");
+      await affectedRun(f);
+      f.commitInIntegration("package.json");
+
+      const { checks, affected } = await affectedRun(f);
+
+      assert.deepEqual(
+        checks.map((check) => check.criterion),
+        ["SC1", "SC2", "contract"]
+      );
+      assert.equal(affected.mode, "all");
+      assert.match(defined(affected.reason), /package\.json/u);
     } finally {
       f.cleanup();
     }

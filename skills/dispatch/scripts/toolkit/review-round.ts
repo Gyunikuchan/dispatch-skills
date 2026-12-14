@@ -4,6 +4,7 @@ import path from "node:path";
 import { errorMessage, nodeErrorCode } from "../lib/fs-ext.ts";
 import type { Level } from "../lib/level.ts";
 import { renameRetrying, writeAtomic } from "../lib/node-fs-ext.ts";
+import { lastSeq } from "../lib/session-db.ts";
 import type { Manifest } from "../lib/session.ts";
 import type { Pins, Roster } from "../policy/roster.ts";
 import { hasCleanupCheckpoint } from "./cleanup-checkpoint.ts";
@@ -79,7 +80,7 @@ import {
   reviewPrompt,
 } from "./prompts.ts";
 import { ceilingOptions, latest } from "./records.ts";
-import type { LedgerRecord } from "./records.ts";
+import type { Fold, LedgerRecord } from "./records.ts";
 import {
   captureReviewTarget,
   writeReviewerInput,
@@ -187,12 +188,11 @@ const fanoutFingerprint = (dir: string) => {
 
 const reviewWarning = async (
   ctx: HandlerContext,
+  fold: Fold,
   target: string,
   cwd: string,
   head: string
 ) => {
-  const fold = foldLedger(ctx.session);
-
   if (
     target === "worktree" &&
     Boolean(latest(fold, "bind")?.data["plan"]) &&
@@ -226,8 +226,63 @@ const reviewWarning = async (
   return warnings.join("; ");
 };
 
+type Rejections = ReturnType<typeof loadRejections>;
+
+/** One `review run` call's reads. The ledger fold and the rejection states reload once `MAX(seq)` moves or `invalidate()` runs; templates never change during a call. A cached fold is read-only: no caller mutates it or hands it to a ledger write, which folds its own copy. */
+export interface ReviewCache {
+  template: (file: string) => string;
+  fold: () => Fold;
+  rejections: () => Rejections;
+  /** Call after a write that `MAX(seq)` cannot show: a round or findings file, or an await that ran fan-out or a hook. */
+  invalidate: () => void;
+}
+
+export const createReviewCache = (
+  session: string,
+  review: string
+): ReviewCache => {
+  const templates = new Map<string, string>();
+  let folded: Fold | undefined;
+  let rejected: { seq: number; states: Rejections } | undefined;
+
+  const fold = () => {
+    if (folded === undefined || folded.lastSeq !== lastSeq(session)) {
+      folded = foldLedger(session);
+    }
+
+    return folded;
+  };
+
+  return {
+    template: (file) => {
+      const cached = templates.get(file) ?? fs.readFileSync(file, "utf-8");
+      templates.set(file, cached);
+
+      return cached;
+    },
+    fold,
+    rejections: () => {
+      const current = fold();
+
+      if (rejected?.seq !== current.lastSeq) {
+        rejected = {
+          seq: current.lastSeq,
+          states: loadRejections(session, current, [review]),
+        };
+      }
+
+      return rejected.states;
+    },
+    invalidate: () => {
+      folded = undefined;
+      rejected = undefined;
+    },
+  };
+};
+
 interface ReviewRoundEnv {
   ctx: HandlerContext;
+  cache: ReviewCache;
   session: string;
   manifest: Manifest;
   deps: CliDeps;
@@ -282,8 +337,7 @@ const captureTarget = async (env: ReviewRoundEnv) =>
     env.target
   );
 
-const rejectionStates = ({ session, review }: ReviewRoundEnv) =>
-  loadRejections(session, foldLedger(session), [review]);
+const rejectionStates = ({ cache }: ReviewRoundEnv) => cache.rejections();
 
 const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
   cap > 0
@@ -292,8 +346,8 @@ const noReviewer = ({ cap, roster, level }: ReviewRoundEnv) =>
       )}`
     : `Review at ${level} has no reviewers; raise the level to continue`;
 
-const rulingRows = ({ session, review }: ReviewRoundEnv) =>
-  reviewRulings(foldLedger(session).records, review);
+const rulingRows = ({ cache, review }: ReviewRoundEnv) =>
+  reviewRulings(cache.fold().records, review);
 
 const rulingSnapshot = (view: RoundView) =>
   reviewRulingSnapshot(view.env.review, view.prior, rulingRows(view.env));
@@ -336,7 +390,7 @@ const admit = async (env: ReviewRoundEnv) => {
     budget: admitted,
     rounds,
     openCeiling,
-  } = admission(session, foldLedger(session), review, cap);
+  } = admission(session, env.cache.fold(), review, cap, env.cache.rejections());
 
   const n = admitted.nextRound;
 
@@ -561,12 +615,12 @@ const decisiveRound = (
   );
 };
 
-const isRerunRound = ({ env: { session, review }, n }: RoundView) => {
+const isRerunRound = ({ env: { session, review, cache }, n }: RoundView) => {
   if (n <= 1) {
     return false;
   }
 
-  const fold = foldLedger(session);
+  const fold = cache.fold();
 
   if (!repositoryRerunRounds(fold, review).includes(n - 1)) {
     return false;
@@ -600,7 +654,7 @@ const isRerunRound = ({ env: { session, review }, n }: RoundView) => {
 };
 
 const replacement = (view: RoundView, round: Round | null): Replacement => {
-  const { session, review, pins, roster, directory } = view.env;
+  const { session, review, pins, roster, directory, cache } = view.env;
   const { n } = view;
 
   if (pins) {
@@ -639,7 +693,7 @@ const replacement = (view: RoundView, round: Round | null): Replacement => {
     review === INTEGRATION_REVIEW
       ? liveCoverageSlots(
           session,
-          coverageState(session, foldLedger(session), review),
+          coverageState(session, cache.fold(), review),
           review,
           n
         )
@@ -988,7 +1042,7 @@ const startGeneration = async (
     rulingSnapshot: rulingSnapshot(view),
     scope,
     ...(confirmationOnlyRound && { confirmationOnly: true }),
-    startSeq: foldLedger(session).lastSeq,
+    startSeq: view.env.cache.fold().lastSeq,
     spec: captured.spec,
     target: captured.target,
     turnTarget: turnTarget(turnPaths),
@@ -1024,7 +1078,7 @@ const startGeneration = async (
           root: canonical(manifest.repositoryRoot),
           session,
           patch: since.patch,
-          fold: foldLedger(session),
+          fold: view.env.cache.fold(),
           review,
           findings: acceptedSince,
         });
@@ -1041,17 +1095,18 @@ const startGeneration = async (
   });
   writeRoundSnapshots(dir, kind, captured);
   atomic(roundFile, value);
+  view.env.cache.invalidate();
 
   return value;
 };
 
 // The artifact lints against its bound governing artifacts before any snapshot or reviewer launch.
-const assertLint = ({ kind, session, artifact, manifest }: ReviewRoundEnv) => {
+const assertLint = ({ kind, cache, artifact, manifest }: ReviewRoundEnv) => {
   if (!isArtifactReviewKind(kind)) {
     return;
   }
 
-  const fold = foldLedger(session);
+  const fold = cache.fold();
   const bind = latest(fold, "bind");
 
   const { errors } = lintArtifact(artifact, {
@@ -1378,6 +1433,7 @@ const fanOutRound = async (
     directory,
     target,
     requested,
+    cache,
   } = view.env;
 
   const { n, dir, settled } = view;
@@ -1394,7 +1450,7 @@ const fanOutRound = async (
 
   const nativeFailures = ctx.nativeFailures ?? [];
 
-  const bind = latest(foldLedger(session), "bind");
+  const bind = latest(cache.fold(), "bind");
   const requestsBySlot = new Map<string, RejectionRequest[]>();
 
   for (const request of round.requests ?? []) {
@@ -1409,11 +1465,7 @@ const fanOutRound = async (
   const interRound = round.interRound ? { interRound: round.interRound } : {};
 
   // Decisions use the round's own start: a re-entered round keeps the list it first received.
-  const decisions = userDecisions(
-    foldLedger(session).records,
-    review,
-    round.startSeq
-  );
+  const decisions = userDecisions(cache.fold().records, review, round.startSeq);
 
   // A plan or code review attaches the design increment its plan pins; other rounds and unbound plans omit it.
   const read = repositoryReader(manifest.repositoryRoot);
@@ -1468,6 +1520,7 @@ const fanOutRound = async (
       }),
       ...(planPath !== undefined && { planPath }),
       designContext,
+      readTemplate: cache.template,
       settled: [...settled, ...decisions],
       ...interRound,
       requests: requestsBySlot.get(slot.slot) ?? [],
@@ -1515,10 +1568,11 @@ const fanOutRound = async (
   const onFailed = (slot: string, outcome: { cls: string }) => {
     appendAttempt(reviewGenerationDirectory(dir, round.generation), {
       slot,
-      seq: foldLedger(session).lastSeq,
+      seq: cache.fold().lastSeq,
       wholeTarget: isWholeTargetRound(round),
       outcome: outcome.cls,
     });
+    cache.invalidate();
   };
 
   // Fail open: a missing directory only sends each launch to its per-attempt spill file.
@@ -1555,6 +1609,7 @@ const fanOutRound = async (
     deps
   );
 
+  cache.invalidate();
   observeRecovery?.(replies);
 
   const captured =
@@ -1679,7 +1734,7 @@ const settleRound = async (
       absentWorktree,
       deps
     )),
-    asOfSeq: foldLedger(session).lastSeq,
+    asOfSeq: view.env.cache.fold().lastSeq,
   };
 
   // An all-failed open-only or narrowed integration round finalizes as used, so its open slots get a whole-target rerun; a full-roster round keeps its number.
@@ -1742,7 +1797,7 @@ const settleRound = async (
       );
     }
 
-    const plan = loadPlan(foldLedger(session), manifest);
+    const plan = loadPlan(view.env.cache.fold(), manifest);
 
     for (const task of plan.tasks) {
       owners[task.id] = ownedPaths(plan, task.id);
@@ -1761,9 +1816,9 @@ const settleRound = async (
     priorTargets,
     changedSince,
     owners,
-    escalationRecords: foldLedger(session).records.filter(
-      (row) => row.kind === "escalation"
-    ),
+    escalationRecords: view.env.cache
+      .fold()
+      .records.filter((row) => row.kind === "escalation"),
     rulings: rulingRows(view.env),
     kind,
     artifact,
@@ -1814,6 +1869,7 @@ const settleRound = async (
   markUnits(view, round, pending);
   atomic(pendingFile, { ...pending, asOfSeq: checkout.asOfSeq });
   await deps.hook?.("review:after-pending");
+  view.env.cache.invalidate();
 
   return pending;
 };
@@ -1862,6 +1918,7 @@ const publishRound = async (
     }
   });
   await deps.hook?.("review:after-append");
+  view.env.cache.invalidate();
 
   const relativeDir = path.relative(session, dir).split(path.sep).join("/");
 
@@ -1889,6 +1946,7 @@ const publishRound = async (
   }
 
   renameRetrying(pendingFile, reviewFindingsFile(dir));
+  view.env.cache.invalidate();
 
   return { findingsFile, rulingsFile };
 };
@@ -1938,7 +1996,13 @@ const roundResult = (
   );
 
   // Advisory only: reporting a boundary opens no escalation and grants no round.
-  const { budget } = admission(session, foldLedger(session), review, cap);
+  const { budget } = admission(
+    session,
+    view.env.cache.fold(),
+    review,
+    cap,
+    view.env.cache.rejections()
+  );
 
   const changedPaths = (pending.repositoryChanges ?? [])
     .flatMap((entry) => entry.paths)
@@ -2057,7 +2121,13 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
 
   const targetWarning =
     target === "integration" || target === "worktree"
-      ? await reviewWarning(ctx, requested, current.cwd, label(current.target))
+      ? await reviewWarning(
+          ctx,
+          env.cache.fold(),
+          requested,
+          current.cwd,
+          label(current.target)
+        )
       : "";
 
   const view = readRoundView(env, admitted.admitted);
@@ -2098,7 +2168,7 @@ export const runReviewRound = async (env: ReviewRoundEnv) => {
   if (!pending) {
     if (target === "integration") {
       // The plan failing to load after fan-out would throw away every reply, so it refuses first.
-      loadPlan(foldLedger(env.session), env.manifest);
+      loadPlan(env.cache.fold(), env.manifest);
     }
 
     const fanned = await fanOutRound(view, roundState, launch, observeRecovery);

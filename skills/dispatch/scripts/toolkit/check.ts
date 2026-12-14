@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { errorMessage } from "../lib/fs-ext.ts";
 import { sha256 } from "../lib/hash.ts";
 import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
@@ -19,8 +20,8 @@ import { gitPaths, headTree, testedTree } from "./git.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ensureIntegration } from "./integration.ts";
 import { appendRecords, withLedger, foldLedger } from "./ledger.ts";
-import { textValue } from "./narrow.ts";
-import { ToolError } from "./output.ts";
+import { present, textValue } from "./narrow.ts";
+import { summaryWithItems, ToolError } from "./output.ts";
 import { checks, loadPlan, taskCriteria } from "./plan-view.ts";
 import type { Check } from "./plan-view.ts";
 import type { Fold } from "./records.ts";
@@ -65,6 +66,55 @@ const checkEvidenceDir = (session: string) =>
 
 /** Session-relative folder of check evidence, as briefs name it. */
 export const CHECK_EVIDENCE_REL = stateRel(CHECK_EVIDENCE);
+
+const evidenceIndexFile = (session: string) =>
+  path.join(checkEvidenceDir(session), "index.json");
+
+/** The session-relative evidence path of each criterion's latest run, sorted by criterion; a criterion whose latest run failed, ran dirty or changed the tree has no entry, so only a run that can prove a pass is indexed. */
+export const evidenceIndex = (fold: Fold) => {
+  const latestRun = new Map<string, Fold["records"][number]>();
+
+  for (const row of fold.records) {
+    if (row.kind === "evidence") {
+      latestRun.set(textValue(row.data["criterion"]), row);
+    }
+  }
+
+  return Object.fromEntries(
+    [...latestRun]
+      .flatMap(([criterion, row]) =>
+        row.data["exit"] === 0 &&
+        row.data["clean"] === true &&
+        row.data["before"] === row.data["after"]
+          ? [[criterion, textValue(row.data["path"])] as const]
+          : []
+      )
+      .toSorted(([left], [right]) => (left < right ? -1 : 1))
+  );
+};
+
+/** Rewrites the evidence index from `fold`; a failed write drops the file so a stale index never outlives its ledger, and each failure comes back as a warning because the evidence rows already stand. */
+const refreshEvidenceIndex = (session: string, fold: Fold) => {
+  const file = evidenceIndexFile(session);
+
+  try {
+    writeAtomic(file, `${JSON.stringify(evidenceIndex(fold), null, 2)}\n`);
+
+    return [];
+  } catch (error) {
+    const warnings = [`evidence index not written: ${errorMessage(error)}`];
+
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (error_) {
+      warnings.push(
+        `stale evidence index not removed: ${errorMessage(error_)}`
+      );
+    }
+
+    return warnings;
+  }
+};
 
 // SECTION: Command cache layout
 // The cache writer and the reuse reader name these files, so both derive them here.
@@ -255,6 +305,7 @@ interface RunState {
   records: CheckRecord[];
   executed: number;
   reused: number;
+  warnings: string[];
   postFold?: Fold;
 }
 
@@ -496,6 +547,13 @@ const commitCriteria = async (
     state.reused += run.reused;
     state.records.push({ ...evidence, logPath });
   }
+
+  state.warnings.push(
+    ...refreshEvidenceIndex(
+      env.session,
+      present(state.postFold, "the post-append fold")
+    )
+  );
 };
 
 /** Splits the selected criteria, in plan order, into contiguous waves; a one-criterion wave runs sequentially. Only declared `Parallel: yes` criteria whose commands no other selected criterion repeats join a wave, so a shared command keeps its sequential dedup. */
@@ -580,32 +638,11 @@ interface AffectedRun {
   base: string | null;
   paths: string[];
   reason?: string;
-  /** Set when a clean checkout at the base tree holds current passing evidence for every automated criterion. */
+  /** Set when a clean checkout holds current passing evidence for every automated criterion on a tree no declared path of that criterion has changed since. */
   unchanged?: true;
 }
 
-/** The tested tree of the last all-criteria run, or null when it is not a safe base. */
-const affectedBase = (
-  fold: Fold,
-  all: readonly Check[],
-  removed: readonly string[]
-) => {
-  const contract = all.find((check) => check.criterion === "contract");
-  const last = contract && strictEvidence(fold, contract);
-  const tree = last ? textValue(last.data["tree"]) : null;
-
-  // A criterion rerun alone since then sits on another tree, so a diff from the contract tree would hide its later changes.
-  const uniform = all.every(
-    (check) =>
-      skipsCheckEvidence(check) ||
-      removed.includes(check.criterion) ||
-      strictEvidence(fold, check)?.data["tree"] === tree
-  );
-
-  return uniform ? tree : null;
-};
-
-/** Selects the criteria whose declared paths changed since the last all-criteria run; any doubt selects every check. */
+/** Selects the criteria whose declared paths changed since their own latest passing clean evidence tree; any doubt selects every check. */
 const affectedRun = async (
   ctx: HandlerContext,
   plan: ParsedPlan,
@@ -638,11 +675,15 @@ const affectedRun = async (
     reason,
   });
 
-  const tree = affectedBase(fold, all, removed);
+  const contract = all.find((check) => check.criterion === "contract");
+  const last = contract && strictEvidence(fold, contract);
 
-  if (tree === null) {
+  // The contract tree only decides which changed paths no criterion declares; each criterion measures change from its own tree.
+  const base = last ? textValue(last.data["tree"]) : null;
+
+  if (base === null) {
     return everyCheck(
-      "the last contract run is not passing, clean and current for every automated criterion",
+      "the last contract run is not passing, clean and current",
       null
     );
   }
@@ -652,37 +693,73 @@ const affectedRun = async (
   // The tested tree holds uncommitted and untracked work too, so a dirty worktree never reads as unchanged.
   const current = await testedTree(ctx.deps, ctx.session, integration.path);
 
-  const paths = await gitPaths(ctx.deps, integration.path, [
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    tree,
-    current,
-    "--",
-  ]);
+  const changedSince = async (tree: string) =>
+    await gitPaths(ctx.deps, integration.path, [
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "-z",
+      tree,
+      current,
+      "--",
+    ]);
 
-  const { unmatched, ids } = affectedCriteria(paths, plan.criteria);
+  const paths = await changedSince(base);
+  const { unmatched } = affectedCriteria(paths, plan.criteria);
 
   if (unmatched.length > 0) {
     return everyCheck(
       `no criterion declares ${unmatched.join(", ")}`,
-      tree,
+      base,
       paths
     );
   }
 
-  if (paths.length > 0) {
-    return { mode: "subset", ids, base: tree, paths };
+  const owned = plan.criteria.flatMap((criterion) => {
+    const check = present(
+      all.find((row) => row.criterion === criterion.id),
+      `the check of ${criterion.id}`
+    );
+
+    if (skipsCheckEvidence(check) || removed.includes(criterion.id)) {
+      return [];
+    }
+
+    const evidence = strictEvidence(fold, check);
+
+    return [
+      { criterion, tree: evidence ? textValue(evidence.data["tree"]) : null },
+    ];
+  });
+
+  // One diff per distinct evidence tree: criteria that ran together share it.
+  const changed = new Map(
+    await Promise.all(
+      [
+        ...new Set(owned.flatMap(({ tree }) => (tree === null ? [] : [tree]))),
+      ].map(async (tree) => [tree, await changedSince(tree)] as const)
+    )
+  );
+
+  const ids = owned.flatMap(({ criterion, tree }) =>
+    tree === null ||
+    affectedCriteria(present(changed.get(tree), "a diff"), [criterion]).ids
+      .length > 0
+      ? [criterion.id]
+      : []
+  );
+
+  if (ids.length > 0) {
+    return { mode: "subset", ids, base, paths };
   }
 
-  // The tested tree equals the base tree here; only a HEAD at that tree makes the checkout clean.
+  // Every automated criterion holds evidence here, so only a HEAD at the tested tree makes the checkout clean.
   const clean = current === (await headTree(ctx.deps, integration.path));
 
   return {
     mode: "none",
     ids,
-    base: tree,
+    base,
     paths,
     ...(clean && { unchanged: true }),
   };
@@ -716,7 +793,7 @@ const checkRunResult = (
   rerun: readonly string[],
   affected: AffectedRun | null
 ) => {
-  const { records, executed, reused, postFold } = state;
+  const { records, executed, reused, warnings, postFold } = state;
 
   const failed = records.flatMap((r) => (r.exit === 0 ? [] : [r.criterion]));
 
@@ -744,6 +821,11 @@ const checkRunResult = (
     ? `; wave rerun one by one (tree changed) ${rerun.join(",")}`
     : "";
 
+  const warningSuffix =
+    warnings.length > 0
+      ? `; ${warnings.length} warning${warnings.length === 1 ? "" : "s"}`
+      : "";
+
   const affectedSuffix = affected
     ? `; affected ${affected.mode} (${affected.paths.length} paths)${affected.reason === undefined ? "" : `: ${affected.reason}`}${affected.unchanged ? "; unchanged, skipped" : ""}`
     : "";
@@ -752,14 +834,17 @@ const checkRunResult = (
     ok: reason === undefined,
     exit: 0,
     ...(reason && { reason }),
-    summary: checkRunSummary({
-      checks: records.length,
-      executed,
-      failed,
-      mutated,
-      dirty,
-      tail: `${reusedSuffix}${rerunSuffix}${affectedSuffix}`,
-    }),
+    summary: summaryWithItems(
+      checkRunSummary({
+        checks: records.length,
+        executed,
+        failed,
+        mutated,
+        dirty,
+        tail: `${reusedSuffix}${rerunSuffix}${affectedSuffix}${warningSuffix}`,
+      }),
+      warnings
+    ),
     value: {
       checks: records,
       executed,
@@ -768,6 +853,7 @@ const checkRunResult = (
       mutated,
       dirty,
       ...(rerun.length > 0 && { rerun }),
+      ...(warnings.length > 0 && { warnings }),
       ...(affected && {
         affected: {
           mode: affected.mode,
@@ -863,7 +949,7 @@ export const checkRun = async (ctx: HandlerContext) => {
 
   if (affected?.unchanged) {
     return checkRunResult(
-      { records: [], executed: 0, reused: 0 },
+      { records: [], executed: 0, reused: 0, warnings: [] },
       [],
       affected
     );
@@ -943,7 +1029,14 @@ export const checkRun = async (ctx: HandlerContext) => {
   };
 
   fs.mkdirSync(env.directory, { recursive: true });
-  const state: RunState = { records: [], executed: 0, reused: 0 };
+
+  const state: RunState = {
+    records: [],
+    executed: 0,
+    reused: 0,
+    warnings: [],
+  };
+
   const withinRun = new Map<string, ResolvedCommand>();
   const rerun: string[] = [];
 

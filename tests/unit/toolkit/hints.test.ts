@@ -3043,6 +3043,33 @@ describe("stepHint state machine and router hint envelope", () => {
         "Run review — help review run — review run p.plan.md --session <session> --host <platform> [--pins <pins>]"
       );
 
+      // The same post-bind state gives the read-only actions no hint: `hint: false` skips the fold and `currentHashes` before they run.
+      for (const argv of [
+        ["ledger", "query"],
+        ["brief", "explorer", "--host", "codex"],
+        ["doctor", "run", "--host", "codex"],
+      ]) {
+        f.lines.length = 0;
+        assert.equal(
+          // oxlint-disable-next-line eslint/no-await-in-loop -- sequential awaits observe one output line at a time
+          await main([...argv, "--session", f.session], {
+            ...f.deps,
+            // eslint-disable-next-line typescript/promise-function-async -- mock returns a Promise; async would require a no-op await
+            handler: () =>
+              Promise.resolve({
+                ok: true,
+                summary: "done",
+                value: {},
+                exit: 0,
+              }),
+          }),
+          0,
+          argv.join(" ")
+        );
+        assert.equal(f.output().ok, true, argv.join(" "));
+        assert.equal("hint" in f.output(), false, argv.join(" "));
+      }
+
       // Corrupt ledger + explicit --level on doctor run still succeeds (fail-open hint omission); excluded actions also omit without folding
       writeDb(f.session, (tx) => {
         tx.prepare(

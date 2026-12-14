@@ -1905,6 +1905,43 @@ test("reviewPrompt renders MUST rejection confirmation instructions only when re
     ]) {
       assert.ok(prompt.includes(rule), `${kind}: ${rule}`);
     }
+
+    // Every per-round section precedes the Context block that ends the prompt.
+    const crowded = reviewPrompt(kind, {
+      ...reviewContext(kind),
+      round: 2,
+      requests: [request],
+      settled: [
+        {
+          id: "R1-F001",
+          locus: "§ Work",
+          defect: "Defect text",
+          ruling: "accepted",
+          reason: "Fixed",
+        },
+      ],
+      interRound: { diff: "a..b", accepted: [] },
+      designContext: "\n\n### Approved technical-design context\nBody.\n",
+    });
+
+    const order = [
+      "\n### Approved technical-design context\n",
+      "\n### Settled in earlier rounds\n",
+      "\n### Since the previous round\n",
+      "\n### Pending MUST rejection confirmation\n",
+      "\n### Context\n",
+    ].map((heading) => crowded.indexOf(heading));
+
+    assert.ok(!order.includes(-1), `${kind}: every section renders`);
+    assert.deepEqual(
+      order,
+      order.toSorted((left, right) => left - right),
+      `${kind}: section order`
+    );
+    assert.ok(
+      crowded.endsWith(prompt.slice(prompt.indexOf("### Context"))),
+      `${kind}: Context block is last`
+    );
   }
 });
 
@@ -2230,9 +2267,9 @@ test("review prompts: static before volatile — every static line precedes the 
 
     const order = [
       REREVIEW_BLOCK,
-      "### Context",
       "\n### Settled in earlier rounds\n",
       "\n### Since the previous round\n",
+      "### Context",
     ].map((marker) => second.indexOf(marker));
 
     assert.ok(order[0] !== undefined && order[0] >= staticFirst.length);
@@ -2302,6 +2339,50 @@ test("packet: a review prompt differs from one without it only by the lines afte
     );
     assert.equal(packed.replace(`${lines}\n`, ""), plain, kind);
     assert.doesNotMatch(packed, /Check these accepted-finding loci/u);
+  }
+});
+
+const settledRow = (
+  id: string,
+  severity: string,
+  rejectionConfirmed?: boolean
+) => ({
+  ...ACCEPTED_ROW,
+  id,
+  severity,
+  ...(rejectionConfirmed !== undefined && { rejectionConfirmed }),
+});
+
+test("packet: a Defect line repeats only when Settled does not show that finding as an accepted MUST row", () => {
+  const packet = [
+    "Accepted-fix choices since the previous review:",
+    "- R1-F001\n  - Fix choice: alternative\n  - Defect: Shown in full\n  - Alternate fix: other",
+    "- R1-F002\n  - Fix choice: alternative\n  - Defect: Clipped in Settled",
+    "- R1-F003\n  - Fix choice: alternative\n  - Defect: Hidden in Settled",
+  ];
+
+  for (const kind of reviewKinds) {
+    const prompt = reviewPrompt(kind, {
+      ...reviewContext(kind),
+      round: 2,
+      scope: SECOND_ROUND_SCOPE,
+      settled: [
+        settledRow("R1-F001", "MUST"),
+        settledRow("R1-F002", "SHOULD"),
+        settledRow("R1-F003", "MUST", false),
+      ],
+      interRound: { ...ROUND_TWO, packet },
+    });
+
+    assert.ok(
+      prompt.includes(
+        "- R1-F001\n  - Fix choice: alternative\n  - Alternate fix: other\n"
+      ),
+      `${kind}: shown MUST drops its Defect line`
+    );
+    assert.doesNotMatch(prompt, /Defect: Shown in full/u, kind);
+    assert.match(prompt, /Defect: Clipped in Settled/u, kind);
+    assert.match(prompt, /Defect: Hidden in Settled/u, kind);
   }
 });
 
@@ -2413,6 +2494,34 @@ test("plan and design review prompts list the context map path", () => {
 
     assert.ok(
       prompt.includes("- Context Map: .scratch/session/context-map.md"),
+      kind
+    );
+  }
+});
+
+test("reviewPrompt reads every template through the supplied reader and renders the same prompt", () => {
+  for (const kind of reviewKinds) {
+    const reads: string[] = [];
+
+    const through = reviewPrompt(kind, {
+      ...reviewContext(kind),
+      readTemplate: (file) => {
+        reads.push(path.basename(file));
+
+        return readFileSync(file, "utf-8");
+      },
+    });
+
+    assert.equal(through, reviewPrompt(kind, reviewContext(kind)), kind);
+    assert.deepEqual(
+      reads.toSorted(),
+      [
+        `review-prompt-${kind}.md`,
+        "review-prompt.md",
+        "quality-bar.md",
+        "review-severity.md",
+        "spec-stage.md",
+      ].toSorted(),
       kind
     );
   }
@@ -2530,7 +2639,7 @@ test("design context lists the pinned increment's contract and is empty without 
   }
 });
 
-test("review prompts append the design context last and drop the JSON fallback sentence for every kind", () => {
+test("review prompts put the design context before the Context block and drop the JSON fallback sentence for every kind", () => {
   for (const kind of reviewKinds) {
     const context = { ...reviewContext(kind), round: 1 };
     const plain = reviewPrompt(kind, context);
@@ -2540,11 +2649,16 @@ test("review prompts append the design context last and drop the JSON fallback s
       designContext: "\n\n### Approved technical-design context\nBody.\n",
     });
 
+    const contextBlock = plain.slice(plain.indexOf("### Context"));
+
     assert.ok(
-      attached.startsWith(plain),
-      `${kind}: context follows the prompt`
+      attached.includes("Body.\n\n### Context"),
+      `${kind}: design context precedes the Context block`
     );
-    assert.ok(attached.endsWith("Body.\n"), `${kind}: context is last`);
+    assert.ok(
+      attached.endsWith(contextBlock),
+      `${kind}: Context block is last`
+    );
     assert.doesNotMatch(plain, /Approved technical-design context/u, kind);
     assert.doesNotMatch(plain, /If JSON cannot carry a finding/u, kind);
     assert.match(

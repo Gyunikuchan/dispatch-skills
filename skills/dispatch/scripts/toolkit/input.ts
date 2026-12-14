@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { stripBom } from "../lib/fs-ext.ts";
+import { errorMessage, stripBom } from "../lib/fs-ext.ts";
 import { parseJson } from "../lib/json.ts";
 import type { CliDeps, HandlerContext } from "./handler.ts";
 import { ToolError } from "./output.ts";
@@ -265,11 +265,11 @@ export const readJsonPayload = (ctx: PayloadInput, spec: JsonPayloadSpec) => {
 
   try {
     return parseJson(resolved.text);
-  } catch {
+  } catch (error) {
     throw new ToolError(
       1,
       "invalid-input",
-      `${spec.label} from ${resolved.origin} is not valid JSON`
+      `${spec.label} from ${resolved.origin} is not valid JSON: ${errorMessage(error)}`
     );
   }
 };
