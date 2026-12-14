@@ -105,9 +105,13 @@ describe("sync conflict in integration", { concurrency: true }, () => {
       );
       assert.equal(r.git(["show", `${merged}:src/file.ts`]), "resolved");
 
-      // The next call syncs the later commit.
+      // The next call syncs the later commit from the previous target.
       refused(await deliver(r), "checks-required");
-      assert.equal(rows(r, "synced").at(-1)?.data["to"], later);
+
+      const resynced = defined(rows(r, "synced").at(-1), "second sync").data;
+
+      assert.deepEqual([resynced["from"], resynced["to"]], [to, later]);
+      assert.deepEqual(parentsOf(r, integrationHead(r)).slice(2), [later]);
 
       await checked(r);
       await noteSyncReview(r, r.session, merged);
@@ -211,7 +215,7 @@ describe("sync conflict in integration", { concurrency: true }, () => {
 
   it("completes or refuses recovery-blocked on a rerun from each interrupted state", async () => {
     await each(
-      ["after-started", "after-merge", "commit-hook-fails", "merge-refused"],
+      ["after-merge", "commit-hook-fails", "merge-refused"],
       async (mode) => {
         const r = await prepared();
 
@@ -220,14 +224,6 @@ describe("sync conflict in integration", { concurrency: true }, () => {
           const before = integrationHead(r);
           const moved = callerCommit(r, { "other.txt": "changed\n" });
           let caller = callerState(r);
-
-          if (mode === "after-started") {
-            const stopped = await deliver(r, stopAt("sync:after-started"));
-
-            assert.equal(stopped.exit, 2, JSON.stringify(stopped));
-            assert.equal(integrationHead(r), before);
-            assert.equal(rows(r, "synced").length, 0);
-          }
 
           if (mode === "after-merge") {
             const stopped = await deliver(r, stopAt("sync:after-merge"));
@@ -291,19 +287,15 @@ describe("sync conflict in integration", { concurrency: true }, () => {
             assert.equal(rows(r, "synced").length, 0);
             assert.equal(integrationHead(r), before);
 
+            // The rerun merges under the sync that already started.
             fs.rmSync(lock);
-            refused(await deliver(r), "checks-required");
-            assert.equal(rows(r, "sync-started").length, 1);
-            assert.equal(rows(r, "synced").length, 1);
-          }
-
-          if (mode === "after-started") {
             refused(await deliver(r), "checks-required");
             assert.deepEqual(parentsOf(r, integrationHead(r)).slice(1), [
               before,
               moved,
             ]);
             assert.equal(rows(r, "sync-started").length, 1);
+            assert.equal(rows(r, "synced").length, 1);
           }
 
           assert.deepEqual(callerState(r), caller);

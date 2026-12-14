@@ -556,17 +556,12 @@ const repoAt = async (root: string, bind: boolean) => {
     return await attach(located["path"]);
   };
 
-  // A restored snapshot gets the helpers of a session folder that its build opened with `second`.
-  const reopen = async (sessionFolder: string) =>
-    await attach(path.join(root, sessionFolder), false);
-
   return {
     root,
     deps,
     git,
     ...first,
     second,
-    reopen,
     cleanup: () => {
       fs.rmSync(root, { recursive: true, force: true });
     },

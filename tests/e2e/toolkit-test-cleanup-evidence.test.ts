@@ -273,7 +273,8 @@ test("test cleanup commit accepts evidence from an unchanged earlier tree; statu
   }
 });
 
-test("test cleanup commit refuses after a declared, renamed, undeclared or leading-whitespace path changed", async () => {
+// The rule of which changed path makes cleanup evidence stale is unit-tested in evidence.test.ts; these cases keep the Git path shapes.
+test("test cleanup commit refuses after a tests path changed, was renamed, or a leading-whitespace path was added", async () => {
   // SC2 declares foo.ts, so a committed " foo.ts" must stay distinct from it.
   const plan = twoCriteriaSource
     .replace(
@@ -287,33 +288,11 @@ test("test cleanup commit refuses after a declared, renamed, undeclared or leadi
 
   const cases: { label: string; change: (r: Repo) => void }[] = [
     {
-      label: "changes path",
-      change: (r) => {
-        fs.writeFileSync(
-          path.join(r.integration, "src/file.ts"),
-          "changed after check\n"
-        );
-        r.git(["add", "src/file.ts"], r.integration);
-        r.git(["commit", "-m", "change src"], r.integration);
-      },
-    },
-    {
       label: "tests path",
       change: (r) => {
         fs.writeFileSync(path.join(r.integration, target), "edited test\n");
         r.git(["add", target], r.integration);
         r.git(["commit", "-m", "change test"], r.integration);
-      },
-    },
-    {
-      label: "undeclared path",
-      change: (r) => {
-        fs.writeFileSync(
-          path.join(r.integration, "src/undeclared-helper.ts"),
-          "helper\n"
-        );
-        r.git(["add", "src/undeclared-helper.ts"], r.integration);
-        r.git(["commit", "-m", "undeclared helper"], r.integration);
       },
     },
     {

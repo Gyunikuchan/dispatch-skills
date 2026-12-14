@@ -82,42 +82,4 @@ describe("caller sync into integration", () => {
       r.cleanup();
     }
   });
-
-  it("syncs again when the caller moves a second time before landing", async () => {
-    const r = await prepared();
-
-    try {
-      const start = head(r);
-      const first = callerCommit(r, { "other.txt": "one\n" });
-
-      refused(await deliver(r), "checks-required");
-
-      const second = callerCommit(r, { "second.txt": "two\n" });
-
-      refused(await deliver(r), "checks-required");
-
-      assert.deepEqual(
-        rows(r, "synced").map((row) => [row.data["from"], row.data["to"]]),
-        [
-          [start, first],
-          [first, second],
-        ]
-      );
-
-      const merged = integrationHead(r);
-
-      assert.deepEqual(parentsOf(r, merged).slice(2), [second]);
-
-      await checked(r);
-
-      const landed = await deliver(r);
-
-      assert.equal(landed.exit, 0, JSON.stringify(landed));
-      assert.equal(r.git(["rev-parse", "HEAD^"]), second);
-      assert.equal(r.git(["show", "HEAD:other.txt"]), "one");
-      assert.equal(r.git(["show", "HEAD:second.txt"]), "two");
-    } finally {
-      r.cleanup();
-    }
-  });
 });

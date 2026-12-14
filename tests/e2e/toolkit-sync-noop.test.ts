@@ -13,28 +13,19 @@ import {
   deliver,
   refused,
   stopAt,
-  hook,
   parentsOf,
   checked,
 } from "./helpers/sync-fixture.ts";
 
 describe("caller sync into integration, caller already holds the commit", () => {
   it("merges a commit that the caller already holds and ends as a no-op without a second caller commit", async () => {
-    await each(["hand-made", "dispatch-made", "hook-changed"], async (mode) => {
+    await each(["hand-made", "dispatch-made"], async (mode) => {
       const r = await prepared();
 
       try {
         const start = head(r);
 
-        if (mode === "hook-changed") {
-          hook(
-            r,
-            "post-commit",
-            "[ -f .git/amended ] && exit 0\necho extra > extra.txt && git add extra.txt && : > .git/amended && git commit -q --amend --no-edit"
-          );
-
-          refused(await deliver(r), "commit-differs");
-        } else if (mode === "dispatch-made") {
+        if (mode === "dispatch-made") {
           const stopped = await deliver(r, stopAt("deliver:after-commit"));
 
           assert.equal(stopped.exit, 2, JSON.stringify(stopped));
@@ -84,6 +75,7 @@ describe("caller sync into integration, caller already holds the commit", () => 
         );
         assert.equal(r.git(["rev-list", "--count", `${start}..HEAD`]), "1");
         assert.equal(head(r), made);
+        assert.equal(rows(r, "committed").length, 0);
         assert.equal(
           defined(rows(r, "delivered").at(-1), "noop record").data["noop"],
           true

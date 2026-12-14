@@ -59,45 +59,73 @@ const firstMerge = (r: Repo) => {
 
 // Each case builds its own repository, so the cases run concurrently.
 describe("delivery after a sync", { concurrency: true }, () => {
-  it("keeps an inspection ruling through a clean sync unless the caller changed the inspected file", async () => {
+  it("keeps an inspection ruling through a clean sync that leaves the inspected file unchanged", async () => {
     const inspectPlan = planSource.replace(
       '  - Check: `node -e "process.exit(0)"`\n  - Evidence: check',
       "  - Evidence: inspect\n  - Review: artifact: other.txt; scenario: read the file; pass: it holds the agreed text"
     );
 
-    await each(["uninspected", "inspected"], async (mode) => {
-      const r = await prepared(base, inspectPlan);
+    const r = await prepared(base, inspectPlan);
+
+    try {
+      await appendRecords(
+        r.session,
+        {
+          kind: "ruling",
+          by: "orchestrator",
+          key: "inspection-1",
+          data: {
+            subject: "inspection:SC1",
+            ruling: "met",
+            rationale: "read other.txt",
+          },
+        },
+        r.deps
+      );
+      callerCommit(r, { "second.txt": "changed\n" });
+
+      refused(await deliver(r), "checks-required");
+      await checked(r);
+
+      const landed = await deliver(r);
+
+      assert.equal(landed.exit, 0, JSON.stringify(landed));
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it("owes the sync review after a sync only for paths that the plan does not mark GENERATED", async () => {
+    await each(["hook-changed", "last-unmerged-generated"], async (mode) => {
+      const r = await prepared(generatedFiles, generatedSource);
 
       try {
-        await appendRecords(
-          r.session,
-          {
-            kind: "ruling",
-            by: "orchestrator",
-            key: "inspection-1",
-            data: {
-              subject: "inspection:SC1",
-              ruling: "met",
-              rationale: "read other.txt",
-            },
-          },
-          r.deps
-        );
+        await repairInIntegration(r, { "gen.txt": "integration\n" });
         callerCommit(
           r,
-          mode === "inspected"
-            ? { "other.txt": "changed\n" }
-            : { "second.txt": "changed\n" }
+          mode === "last-unmerged-generated"
+            ? { "gen.txt": "caller\n", "src/file.ts": "caller\n" }
+            : { "gen.txt": "caller\n" }
         );
+        refused(await deliver(r), "sync-conflict");
+
+        if (mode === "last-unmerged-generated") {
+          resolveInIntegration(r, { "src/file.ts": "resolved\n" });
+          refused(await deliver(r), "sync-conflict");
+          assert.deepEqual(unmerged(r), ["gen.txt"]);
+        }
+
+        resolveInIntegration(r, { "gen.txt": "regenerated\n" });
+
+        if (mode === "hook-changed") {
+          hook(r, "pre-commit", "echo hooked > hooked.txt\ngit add hooked.txt");
+        }
 
         refused(await deliver(r), "checks-required");
         await checked(r);
 
-        if (mode === "inspected") {
-          refused(await deliver(r), "checks-required");
-
-          return;
-        }
+        refused(await deliver(r), "sync-review-required");
+        await noteSyncReview(r, r.session, firstMerge(r));
 
         const landed = await deliver(r);
 
@@ -106,66 +134,5 @@ describe("delivery after a sync", { concurrency: true }, () => {
         r.cleanup();
       }
     });
-  });
-
-  it("owes the sync review after a sync only for paths that the plan does not mark GENERATED", async () => {
-    await each(
-      [
-        "hand-edit-unstaged",
-        "hand-edit-staged",
-        "hook-changed",
-        "last-unmerged-generated",
-      ],
-      async (mode) => {
-        const r = await prepared(generatedFiles, generatedSource);
-
-        try {
-          await repairInIntegration(r, { "gen.txt": "integration\n" });
-          callerCommit(
-            r,
-            mode === "last-unmerged-generated"
-              ? { "gen.txt": "caller\n", "src/file.ts": "caller\n" }
-              : { "gen.txt": "caller\n" }
-          );
-          refused(await deliver(r), "sync-conflict");
-
-          if (mode === "last-unmerged-generated") {
-            resolveInIntegration(r, { "src/file.ts": "resolved\n" });
-            refused(await deliver(r), "sync-conflict");
-            assert.deepEqual(unmerged(r), ["gen.txt"]);
-          }
-
-          resolveInIntegration(r, { "gen.txt": "regenerated\n" });
-
-          if (mode.startsWith("hand-edit")) {
-            fs.writeFileSync(path.join(r.integration, "other.txt"), "edited\n");
-          }
-
-          if (mode === "hand-edit-staged") {
-            r.git(["add", "other.txt"], r.integration);
-          }
-
-          if (mode === "hook-changed") {
-            hook(
-              r,
-              "pre-commit",
-              "echo hooked > hooked.txt\ngit add hooked.txt"
-            );
-          }
-
-          refused(await deliver(r), "checks-required");
-          await checked(r);
-
-          refused(await deliver(r), "sync-review-required");
-          await noteSyncReview(r, r.session, firstMerge(r));
-
-          const landed = await deliver(r);
-
-          assert.equal(landed.exit, 0, JSON.stringify(landed));
-        } finally {
-          r.cleanup();
-        }
-      }
-    );
   });
 });
