@@ -205,17 +205,32 @@ test("templates: skeletons parse under layered lint", async (t) => {
       source = source
         .replace("REQ-<n>", "REQ-1")
         .split("\n")
-        .map((line) =>
-          /^<\/?(?:details|summary)>/u.test(line)
-            ? line
-            : line.replaceAll(/<[^>]+>/gu, "Concrete behavior")
-        )
+        .map((line) => {
+          if (/^<\/?(?:details|summary)>/u.test(line)) {
+            return line;
+          }
+
+          // NOTE: relation fields take `none` and boundary fields a backticked contract, as the design contract requires.
+          const field =
+            /^- (?<cap1>Parallel with|Conflicts with|Rollback boundary|Affected contracts):/u.exec(
+              line
+            )?.[1];
+
+          if (field === "Parallel with" || field === "Conflicts with") {
+            return `- ${field}: none`;
+          }
+
+          return line.replaceAll(
+            /<[^>]+>/gu,
+            field === undefined ? "Concrete behavior" : "`Concrete behavior`"
+          );
+        })
         .join("\n");
       const parsed = parseDesign(source);
       assert.ok(parsed.ok, JSON.stringify(parsed));
       assert.deepEqual(
         parsed.warnings.filter(({ code }) =>
-          ["missing-section", "section-order", "long-paragraph"].includes(code)
+          ["missing-section", "section-order"].includes(code)
         ),
         []
       );
@@ -233,7 +248,8 @@ test("templates: skeletons parse under layered lint", async (t) => {
         "Affected contracts",
         "Validation",
         "Rollback boundary",
-        "Parallel safety",
+        "Parallel with",
+        "Conflicts with",
         "Grounding leads",
       ]);
       assert.ok(!template.includes("Execution Status"));
@@ -477,7 +493,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
 
       assert.deepEqual(
         result.warnings.filter(({ code }) =>
-          ["missing-section", "section-order", "long-paragraph"].includes(code)
+          ["missing-section", "section-order"].includes(code)
         ),
         []
       );
@@ -519,7 +535,7 @@ test("templates: skeletons parse under layered lint", async (t) => {
     assert.ok(result.ok, JSON.stringify(result));
     assert.deepEqual(
       result.warnings.filter(({ code }) =>
-        ["missing-section", "section-order", "long-paragraph"].includes(code)
+        ["missing-section", "section-order"].includes(code)
       ),
       []
     );
@@ -1026,67 +1042,38 @@ test("review prompt docs state the scope strings the toolkit fills", () => {
   }
 });
 
-const bullets = (section: string) =>
-  section
-    .split("\n")
-    .filter((line) => line.startsWith("- "))
-    .map((line) => line.slice(2));
-
-test("context-map Coverage keys match the checklist", () => {
+test("explorer brief names each high-miss coverage surface and the context map keeps no fixed Coverage keys", () => {
   const contextMap = readFileSync(new URL("context-map.md", root), "utf-8");
   const explorer = readFileSync(new URL("explorer-brief.md", root), "utf-8");
 
   const coverage = defined(
+    defined(explorer.split("\n## Coverage\n")[1]).split(/^## /mu)[0]
+  );
+
+  const surfaces = [
+    /entry points/u,
+    /validation gates/u,
+    /callers of each symbol to change/u,
+    // NOTE: anchor: the surface that asks for test callers; the plan guide links it.
+    /tests and fixtures that call each changed shared helper or symbol/u,
+    /saved states/u,
+    /pin tests/u,
+    /size ceilings/u,
+    /generators/u,
+    /string-keyed sites/u,
+    /platform branches/u,
+  ];
+
+  for (const surface of surfaces) {
+    assert.match(coverage, surface);
+  }
+
+  const mapCoverage = defined(
     defined(contextMap.split("\n## Coverage\n")[1]).split(/^## /mu)[0]
   );
 
-  // Each Coverage bullet is `key: form` or `key | key | ...: (same form)`.
-  const keys = bullets(coverage).flatMap((line) =>
-    defined(line.split(": ")[0])
-      .split(" | ")
-      .map((key) => key.trim())
-  );
-
-  const checklist = bullets(
-    defined(
-      defined(explorer.split("## Coverage checklist\n")[1]).split(/^## /mu)[0]
-    )
-  );
-
-  assert.equal(keys.length, checklist.length);
-  assert.equal(new Set(keys).size, keys.length);
-
-  // One key per checklist item, in checklist order; the key's stem names its item.
-  const stems = [
-    "entry",
-    "validation",
-    "callers",
-    "helper",
-    "saved",
-    "tests",
-    "docs",
-    "config",
-    "generated",
-    "string",
-    "platform",
-  ];
-
-  assert.equal(stems.length, checklist.length);
-
-  for (const [index, key] of keys.entries()) {
-    const stem = defined(stems[index]);
-    assert.ok(key.startsWith(stem), `${key} starts with ${stem}`);
-    assert.ok(
-      defined(checklist[index]).includes(stem),
-      `${key} names checklist item ${index + 1}`
-    );
-  }
-
-  assert.match(
-    defined(checklist[3]),
-    // NOTE: anchor: the explorer checklist item that asks for test callers; the plan guide links it.
-    /impacted tests of each changed shared helper or symbol/u
-  );
+  assert.match(mapCoverage, /<surface/u);
+  assert.doesNotMatch(mapCoverage, /entry-points|helper-callers/u);
 
   const planGuide = readFileSync(new URL("../verbs/plan.md", root), "utf-8");
 

@@ -2,12 +2,12 @@
 // graph row order belongs to the design machine, not here.
 
 import {
+  CODE_SPAN,
   SPEC_PIN_VALUE,
   boxValues,
   documentTitle,
   governedText,
   hasBehaviour,
-  isFillerNote,
   linter,
   lintDocumentShell,
   RESOLUTION_HEADING,
@@ -40,11 +40,10 @@ const lint = linter({
   "unknown-requirement": "defect",
   "unsatisfied-requirement": "defect",
   "unmapped-increment": "defect",
+  "parallel-contract": "defect",
+  "missing-boundary-tokens": "defect",
   "increment-behaviour": "warning",
   "section-order": "warning",
-  "long-paragraph": "warning",
-  "filler-note": "warning",
-  "diagram-missing-summary": "warning",
 });
 
 const BOX_LABELS = ["Parent", "Decide", "Risk", "Increments"];
@@ -75,7 +74,8 @@ const INCREMENT_FIELDS = [
   "Affected contracts",
   "Validation",
   "Rollback boundary",
-  "Parallel safety",
+  "Parallel with",
+  "Conflicts with",
 ];
 
 const sectionBody = (lines: readonly StructuralLine[], heading: string) => {
@@ -335,6 +335,17 @@ export const detailField = (
     ([k]) => k.toLowerCase() === field.toLowerCase()
   )?.[1] ?? "";
 
+/** Backticked spans of a detail field, trimmed: the contract tokens a design-bound plan must restate. */
+export const detailSpans = (
+  details: Record<string, string> | undefined,
+  field: string
+) =>
+  [...detailField(details, field).matchAll(CODE_SPAN)].flatMap((match) => {
+    const span = (match[2] ?? "").trim();
+
+    return span === "" ? [] : [span];
+  });
+
 const incrementCountNote = (value: string, count: number) => {
   if (!/^[1-9]\d*$/u.test(value)) {
     return `Summary Increments value "${value}" must be a positive integer.`;
@@ -345,37 +356,39 @@ const incrementCountNote = (value: string, count: number) => {
     : `Summary Increments ${value} must equal the graph increment count ${count}.`;
 };
 
-const detailFields = (
-  block: IncrementBlock,
-  id: string,
-  defects: LintDefect[]
-) => {
+const detailFields = (block: IncrementBlock) => {
   const fields: Record<string, string> = {};
 
-  for (const { text, line } of block.fields) {
+  for (const { text } of block.fields) {
     const match = /^\s*[-*]\s+(?<cap1>[^:]+):\s*(?<cap2>.*)$/u.exec(text);
 
     if (match?.[1] === undefined || match[1] === "") {
       continue;
     }
 
-    const value = (match[2] ?? "").trim();
-
-    fields[match[1].trim()] = value;
-
-    if (value !== "" && isFillerNote(value)) {
-      defects.push(
-        lint(
-          "filler-note",
-          line,
-          `Increment ${id} field "${text.trim()}" is filler.`
-        )
-      );
-    }
+    fields[match[1].trim()] = (match[2] ?? "").trim();
   }
 
   return fields;
 };
+
+/** A restored or changed contract is a backticked token, so a plan can match it structurally; `Affected contracts: none` needs none. */
+const boundaryTokenDefects = (id: string, fields: Record<string, string>) =>
+  ["Rollback boundary", "Affected contracts"].flatMap((field) => {
+    const value = detailField(fields, field);
+
+    return value === "" ||
+      (field === "Affected contracts" && /^none\.?$/iu.test(value)) ||
+      detailSpans(fields, field).length > 0
+      ? []
+      : [
+          lint(
+            "missing-boundary-tokens",
+            null,
+            `Increment ${id} "${field}" holds no backticked contract; put each restored or changed contract in backticks.`
+          ),
+        ];
+  });
 
 /** Parses and lints a design; any defect-severity diagnostic fails the parse and withholds the design. */
 export const parseDesign = (source: string) => {
@@ -436,7 +449,7 @@ export const parseDesign = (source: string) => {
       );
     }
 
-    const fields = detailFields(block, id, defects);
+    const fields = detailFields(block);
 
     for (const field of INCREMENT_FIELDS) {
       const found = Object.entries(fields).some(
@@ -455,12 +468,19 @@ export const parseDesign = (source: string) => {
       }
     }
 
+    defects.push(...boundaryTokenDefects(id, fields));
     details[id] = fields;
   }
 
   const count = graph.increments.length;
 
-  defects.push(...graph.defects);
+  defects.push(
+    ...graph.defects,
+    ...parallelDefects(
+      graph.increments.map((row) => row.id),
+      details
+    )
+  );
 
   const { defects: blocking, warnings } = lintDocumentShell(
     source,
@@ -620,82 +640,159 @@ export const resolveIncrement = (designText: string, increment: string) => {
   };
 };
 
-// SECTION: Parallel safety
+// SECTION: Parallel contract
 
-const INCREMENT_IN = new RegExp(String.raw`\b${INCREMENT_ID_SOURCE}\b`, "iu");
+const BARE_ID = new RegExp(String.raw`^${INCREMENT_ID_SOURCE}$`, "u");
 
-const SPELLED_RANGE = new RegExp(
-  String.raw`(?<cap1>\b${INCREMENT_ID_SOURCE})\s*(?:\s(?:to|through)\s|[\u2010-\u2012])\s*(?<cap2>${INCREMENT_ID_SOURCE}\b)`,
-  "giu"
-);
+interface Relation {
+  all: boolean;
+  ids: readonly string[];
+}
 
-/** The `Parallel safety` text that clauses and ids are read from: parenthetical spans go first (an unclosed `(` removes nothing); backticked spans without an id go next, so a file name never ends a clause; ids take one case; `to`, `through` and U+2010–U+2012 between two ids become the range dash. */
-const safetyText = (field: string) => {
-  let text = field;
+/** `all` (only where `allowAll`), `none` or bare comma-separated IDs; anything else is null. */
+const parseRelation = (value: string, allowAll: boolean): Relation | null => {
+  const text = value.trim();
 
-  for (let next = ""; next !== text;) {
-    next = text;
-    text = text.replaceAll(/\([^()]*\)/gu, " ");
+  if (text === "none" || (allowAll && text === "all")) {
+    return { all: text === "all", ids: [] };
   }
 
-  return text
-    .replaceAll(/`[^`]*`/gu, (span) => (INCREMENT_IN.test(span) ? span : " "))
-    .replaceAll("`", "")
-    .replaceAll(/\bi(?=\d{2,}\b)/gu, "I")
-    .replaceAll(SPELLED_RANGE, "$1–$2");
+  const ids = text.split(",").map((id) => id.trim());
+
+  return ids.every((id) => BARE_ID.test(id)) ? { all: false, ids } : null;
 };
 
-/** The text of each `unsafe` clause of a `Parallel safety` field. A clause runs to the next `;` or word `safe` or `unaffected`, never to `.`, so an abbreviation cannot hide a later id. */
-const unsafeClauses = (field: string) =>
-  [
-    ...safetyText(field).matchAll(
-      /\bunsafe\b(?<cap1>[^;]*?)(?=;|\bsafe\b|\bunaffected\b|$)/giu
+interface Relations {
+  joins: Relation;
+  conflicts: Relation;
+}
+
+/** An increment's two relations; null while either field is missing or unreadable. */
+const relationsOf = (fields: Record<string, string> | undefined) => {
+  const joins = parseRelation(detailField(fields, "Parallel with"), true);
+  const conflicts = parseRelation(detailField(fields, "Conflicts with"), false);
+
+  return joins === null || conflicts === null ? null : { joins, conflicts };
+};
+
+/** Faults inside one increment's readable relations: unknown or own IDs, `all` beside conflicts, an ID in both fields. */
+const incrementMessages = (
+  id: string,
+  { joins, conflicts }: Relations,
+  ids: readonly string[]
+) => [
+  ...(
+    [
+      ["Parallel with", joins],
+      ["Conflicts with", conflicts],
+    ] as const
+  ).flatMap(([field, relation]) =>
+    relation.ids
+      .filter((named) => named === id || !ids.includes(named))
+      .map((named) =>
+        named === id
+          ? `Increment ${id} "${field}" names itself.`
+          : `Increment ${id} "${field}" names unknown increment ${named}.`
+      )
+  ),
+  ...(joins.all && conflicts.ids.length > 0
+    ? [`Increment ${id} holds "Parallel with: all" beside conflicts.`]
+    : []),
+  ...conflicts.ids
+    .filter((named) => joins.ids.includes(named))
+    .map(
+      (named) =>
+        `Increment ${id} names ${named} in both "Parallel with" and "Conflicts with".`
     ),
-  ].map((match) => match[1] ?? "");
+];
 
-/** Increment ids that the `unsafe` clauses of a `Parallel safety` field name. */
-export const unsafeNamedIncrements = (field: string, ids: readonly string[]) =>
-  new Set(
-    ids.filter((id) =>
-      unsafeClauses(field).some((clause) => namesIncrement(clause, id))
-    )
+/** Each pair must agree: both list each other in `Conflicts with` or neither does, and both admit each other in `Parallel with` or neither does. */
+const pairMessages = (
+  ids: readonly string[],
+  pairs: ReadonlyMap<string, Relations>
+) => {
+  const joins = (from: string, to: string) =>
+    pairs.get(from)?.joins.all === true ||
+    pairs.get(from)?.joins.ids.includes(to) === true;
+
+  const conflicts = (from: string, to: string) =>
+    pairs.get(from)?.conflicts.ids.includes(to) === true;
+
+  return ids.flatMap((left, index) =>
+    ids.slice(index + 1).flatMap((right) => {
+      const pair = `Increments ${left} and ${right}`;
+
+      if (!pairs.has(left) || !pairs.has(right)) {
+        return [];
+      }
+
+      if (conflicts(left, right) !== conflicts(right, left)) {
+        return [
+          `${pair} disagree: only one lists the other in "Conflicts with".`,
+        ];
+      }
+
+      return joins(left, right) === joins(right, left)
+        ? []
+        : [`${pair} disagree: only one lists the other in "Parallel with".`];
+    })
   );
+};
 
-export const startsSafe = (field: string) => /^\s*safe\b/iu.test(field);
+/** Whole-design check of the `Parallel with` and `Conflicts with` fields; a missing field already reports `missing-increment-field`. */
+const parallelDefects = (
+  ids: readonly string[],
+  details: Readonly<Record<string, Record<string, string>>>
+) => {
+  const pairs = new Map<string, Relations>();
+  const messages: string[] = [];
 
-/** The `others` that cannot run beside `id`: either field names the other in an unsafe clause, holds an unsafe clause that names no increment, or names none and is not safe. An increment is never incompatible with itself. */
+  for (const id of ids) {
+    const fields = details[id];
+
+    for (const [field, allowAll] of [
+      ["Parallel with", true],
+      ["Conflicts with", false],
+    ] as const) {
+      const value = detailField(fields, field);
+
+      if (value !== "" && parseRelation(value, allowAll) === null) {
+        messages.push(
+          `Increment ${id} "${field}" must be ${allowAll ? "all, none" : "none"} or bare comma-separated increment IDs, found "${value}".`
+        );
+      }
+    }
+
+    const relations = relationsOf(fields);
+
+    if (relations !== null) {
+      pairs.set(id, relations);
+      messages.push(...incrementMessages(id, relations, ids));
+    }
+  }
+
+  return [...messages, ...pairMessages(ids, pairs)].map((message) =>
+    lint("parallel-contract", null, message)
+  );
+};
+
+/** The `others` that cannot run beside `id`: the pair is compatible only when each side admits the other through `Parallel with` (or `all`) and neither lists the other in `Conflicts with`. A field that cannot be read makes the pair incompatible; an increment is never incompatible with itself. */
 export const incompatibleIncrements = (
   design: Pick<ParsedDesign, "increments" | "details">,
   id: string,
   others: readonly string[]
 ) => {
-  const ids = design.increments.map((row) => row.id);
-
-  const profile = (target: string) => {
-    const field = detailField(design.details[target], "Parallel safety");
-    const named = unsafeNamedIncrements(field, ids);
-
-    return {
-      named,
-      open:
-        unsafeClauses(field).some(
-          (clause) => !ids.some((other) => namesIncrement(clause, other))
-        ) ||
-        (named.size === 0 && !startsSafe(field)),
-    };
-  };
-
-  const mine = profile(id);
-
-  return others.filter((other) => {
-    const theirs = profile(other);
+  const admits = (from: string, to: string) => {
+    const relations = relationsOf(design.details[from]);
 
     return (
-      other !== id &&
-      (mine.open ||
-        theirs.open ||
-        mine.named.has(other) ||
-        theirs.named.has(id))
+      relations !== null &&
+      !relations.conflicts.ids.includes(to) &&
+      (relations.joins.all || relations.joins.ids.includes(to))
     );
-  });
+  };
+
+  return others.filter(
+    (other) => other !== id && !(admits(id, other) && admits(other, id))
+  );
 };

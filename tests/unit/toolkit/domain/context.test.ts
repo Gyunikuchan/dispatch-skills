@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { lintContextMap } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
+import {
+  citedPaths,
+  contextCommit,
+  isValidCommit,
+  lintContextMap,
+} from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
+import type { ContextPathStatus } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
+import { defined } from "../../../helpers/guards.ts";
 
 const MAP = [
   "# Context map: parser",
@@ -41,8 +48,23 @@ const repoFiles = new Map([
   ["src/entry.ts", "export function main() {}\n"],
 ]);
 
-const lint = (source: string) =>
-  lintContextMap(source, { readRepoFile: (ref) => repoFiles.get(ref) ?? null });
+// Every cited path is committed unless a case names another status map.
+const lint = (
+  source: string,
+  pathStatus: ReadonlyMap<string, ContextPathStatus> | null = new Map(
+    citedPaths(source).map((cited) => [cited, "committed"] as const)
+  )
+) =>
+  lintContextMap(source, {
+    readRepoFile: (ref) => repoFiles.get(ref) ?? null,
+    pathStatus,
+  });
+
+const uncommitted = (count: number) =>
+  Array.from({ length: count }, () => "context-uncommitted");
+
+const codes = (result: ReturnType<typeof lint>) =>
+  [...result.defects, ...result.warnings].map((issue) => issue.code);
 
 test("context lint reports bad refs quotes and size", () => {
   const invalid = MAP.replace("`src/parser.ts:1-2`", "`missing.ts:1`")
@@ -148,4 +170,103 @@ test("context lint checks conventions refs and treats the section as optional", 
         issue.message.includes("Conventions")
     )
   );
+});
+
+test("contextCommit and isValidCommit read the metadata line and the 7 to 64 hex rule", () => {
+  assert.equal(contextCommit(MAP), "abcdef0");
+  assert.equal(contextCommit(MAP.replace("> **Commit:** abcdef0\n", "")), null);
+  assert.equal(contextCommit("Commit: abcdef0\n"), null);
+
+  for (const [commit, valid] of [
+    ["abcdef0", true],
+    ["ABCDEF0", true],
+    ["a".repeat(64), true],
+    ["abcdef", false],
+    ["a".repeat(65), false],
+    ["abcdefg", false],
+    ["--exec=x", false],
+    [null, false],
+  ] as const) {
+    assert.equal(isValidCommit(commit), valid, String(commit));
+  }
+});
+
+test("citedPaths lists each safe cited path once in POSIX form", () => {
+  assert.deepEqual(citedPaths(MAP), ["src/parser.ts", "src/entry.ts"]);
+
+  const odd = MAP.replace("`src/parser.ts:1-2`", "`src\\parser.ts:1-2`")
+    .replace('`src/entry.ts:1` — "export', '`./src//entry.ts:1` — "export')
+    .replace(
+      "- Dynamic dispatch",
+      "- Dynamic dispatch `../outside.ts:1` `C:\\x.ts:1`"
+    );
+
+  assert.deepEqual(citedPaths(odd), ["src/parser.ts", "src/entry.ts"]);
+});
+
+test("context lint reads a backslash citation as its POSIX path", () => {
+  const backslash = MAP.replaceAll("`src/parser.ts", "`src\\parser.ts");
+  const result = lint(backslash);
+  assert.deepEqual(result.defects, []);
+  assert.equal(result.ok, true);
+});
+
+test("context lint fails closed on the Commit and each unclean citation", () => {
+  assert.deepEqual(codes(lint(MAP)), []);
+
+  const missing = lint(MAP.replace("> **Commit:** abcdef0\n", ""));
+  assert.deepEqual(codes(missing), ["context-commit"]);
+  assert.equal(missing.defects[0]?.line, null);
+
+  // An unresolved Commit classifies nothing, so no path reads as uncommitted.
+  assert.deepEqual(codes(lint(MAP, null)), ["context-commit"]);
+
+  assert.deepEqual(codes(lint(MAP.replace("abcdef0", "zz"), new Map())), [
+    "context-commit",
+  ]);
+
+  // A cited path that the status map lacks fails closed, once per entry.
+  assert.deepEqual(codes(lint(MAP, new Map())), uncommitted(6));
+
+  const dirty = new Map<string, ContextPathStatus>([
+    ["src/parser.ts", "uncommitted"],
+    ["src/entry.ts", "committed"],
+  ]);
+
+  const result = lint(MAP, dirty);
+  assert.deepEqual(codes(result), uncommitted(4));
+  assert.match(defined(result.defects[0]).message, /src\/parser\.ts/u);
+  assert.doesNotMatch(defined(result.defects[0]).message, /src\/entry\.ts/u);
+
+  // The marker clears the entry that carries it and no other.
+  const one = MAP.replace("- Parser — ", "- Parser (uncommitted) — ");
+  assert.deepEqual(codes(lint(one, dirty)), uncommitted(3));
+
+  const all = MAP.replaceAll(
+    /^(?<entry>- .*src\/parser\.ts.*)$/gmu,
+    "$<entry> (uncommitted)"
+  );
+
+  assert.deepEqual(codes(lint(all, dirty)), []);
+});
+
+test("a missing file keeps context-ref-missing with or without the marker", () => {
+  const gone = MAP.replace(
+    "- Parser helper: `src/parser.ts`",
+    "- Parser helper: `src/gone.ts`"
+  );
+
+  const marked = gone.replace("`src/gone.ts`", "`src/gone.ts` (uncommitted)");
+
+  for (const source of [gone, marked]) {
+    const result = lint(
+      source,
+      new Map([
+        ["src/parser.ts", "committed"],
+        ["src/entry.ts", "committed"],
+      ])
+    );
+
+    assert.deepEqual(codes(result), ["context-ref-missing"]);
+  }
 });

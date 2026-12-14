@@ -24,6 +24,7 @@ import {
   withFields,
 } from "../../helpers/guards.ts";
 import type { JsonObject } from "../../helpers/guards.ts";
+import { gitModel } from "./helpers/git-model.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
 const scoped = sessionFixture({ memory: true });
@@ -174,7 +175,13 @@ describe("lint severity", () => {
 
       fs.mkdirSync(path.join(scoped.root, "src"), { recursive: true });
       fs.writeFileSync(path.join(scoped.root, "src", "file.ts"), "File\n");
-      const context = await lint("withFields.context.md", CONTEXT_MAP);
+      const git = gitModel([".scratch"]);
+      scoped.deps.run = git.run;
+
+      const context = await lint(
+        "withFields.context.md",
+        CONTEXT_MAP.replace("abcdef0", git.commit(scoped.root))
+      );
 
       assert.equal(a.exit, 0);
       assert.deepEqual(a.result.errors, []);
@@ -331,7 +338,8 @@ const specOf = (count: number) =>
   ].join("\n");
 
 const BEHAVIOUR = "`lint run` fails closed on broken artifacts";
-const ROLLBACK = "Revert the landed commit";
+const ROLLBACK = "Revert the `landed commit`";
+const AFFECTED = "`lint output`";
 
 const incrementBlock = (id: string, scope: string) => [
   `### ${id}`,
@@ -341,10 +349,11 @@ const incrementBlock = (id: string, scope: string) => [
   "",
   `- Scope: ${scope}`,
   "- Non-scope: other modules",
-  "- Affected contracts: lint output",
+  `- Affected contracts: ${AFFECTED}`,
   "- Validation: node --test",
   `- Rollback boundary: ${ROLLBACK}`,
-  "- Parallel safety: unsafe beside others",
+  "- Parallel with: none",
+  "- Conflicts with: none",
   "</details>",
   "",
 ];
@@ -431,7 +440,7 @@ const planOf = ({
   design,
   parent = "x.design.md",
   traced = true,
-  inherited = `Behaviour: ${BEHAVIOUR}. Rollback boundary: ${ROLLBACK}.`,
+  inherited = "Fails closed; reverting restores the landed commit and the lint output.",
 }: PlanOptions) =>
   [
     "# Increment plan",
@@ -648,7 +657,7 @@ describe("governing traceability", () => {
     assert.deepEqual(codesOf(missing.errors), ["design-traceability"]);
   });
 
-  test("a bound increment plan must cover each visible design behaviour bullet and the rollback boundary", (t) => {
+  test("a bound increment plan must carry each backticked rollback and affected contract span in natural wording", (t) => {
     const f = traceFixture(t);
     const design = designOf({ approach: APPROACH });
     f.artifact("x.design.md", design);
@@ -660,33 +669,66 @@ describe("governing traceability", () => {
         bound
       );
 
+    const messages = (name: string, inherited: string) =>
+      lintInheriting(name, inherited).errors.map((item) => [
+        item.code,
+        item.message,
+      ]);
+
     assert.deepEqual(
-      lintInheriting("ok.plan.md", `${BEHAVIOUR}; rollback ${ROLLBACK}.`)
-        .errors,
+      lintInheriting(
+        "ok.plan.md",
+        "Gate output changes; the LANDED COMMIT and Lint Output come back on revert."
+      ).errors,
       []
     );
 
+    assert.deepEqual(messages("rollback.plan.md", "Lint output only."), [
+      [
+        "design-traceability",
+        "Inherited contract must cover Rollback boundary: `landed commit`.",
+      ],
+    ]);
+
     assert.deepEqual(
-      lintInheriting("behaviour.plan.md", `Rollback ${ROLLBACK}.`).errors.map(
-        (item) => [item.code, item.message]
-      ),
+      messages("affected.plan.md", "Restores the landed commit."),
       [
         [
           "design-traceability",
-          `Inherited contract must cover Behaviour: ${BEHAVIOUR.replaceAll("`", "")}.`,
+          "Inherited contract must cover Affected contracts: `lint output`.",
         ],
       ]
     );
 
     assert.deepEqual(
-      lintInheriting("rollback.plan.md", BEHAVIOUR).errors.map(
-        (item) => item.message
-      ),
-      [`Inherited contract must cover Rollback boundary: ${ROLLBACK}.`]
+      messages("summary.plan.md", "").map(([, message]) => message),
+      [
+        "Increment ID and inherited contract must summarize I01 after its ID.",
+        "Inherited contract must cover Rollback boundary: `landed commit`.",
+        "Inherited contract must cover Affected contracts: `lint output`.",
+      ]
     );
   });
 
-  test("an unsummarized mermaid block warns on a spec, design and plan without blocking", (t) => {
+  test("a design whose rollback boundary holds no backticked contract is blocked", (t) => {
+    const f = traceFixture(t);
+
+    const bare = designOf({ approach: APPROACH }).replace(
+      ROLLBACK,
+      "Revert the landed commit"
+    );
+
+    const result = lintArtifact(f.artifact("bare.design.md", bare), {
+      repositoryRoot: f.root,
+    });
+
+    assert.deepEqual(
+      [...new Set(codesOf(result.errors))],
+      ["missing-boundary-tokens"]
+    );
+  });
+
+  test("a mermaid block without a Text summary emits no diagram finding on a spec, design or plan", (t) => {
     const f = traceFixture(t);
     const diagram = "\n```mermaid\nflowchart LR\n  A --> B\n```\n";
     const design = designOf({ approach: APPROACH });
@@ -711,14 +753,10 @@ describe("governing traceability", () => {
 
     for (const result of results) {
       assert.deepEqual(
-        result.errors.filter((item) => item.code === "diagram-missing-summary"),
+        [...result.errors, ...result.warnings].filter(
+          (item) => item.code === "diagram-missing-summary"
+        ),
         []
-      );
-      assert.deepEqual(
-        result.warnings
-          .filter((item) => item.code === "diagram-missing-summary")
-          .map((item) => item.severity),
-        ["warning"]
       );
     }
   });

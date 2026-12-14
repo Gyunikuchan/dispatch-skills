@@ -172,7 +172,7 @@ test("spec lint reports invalid IDs, missing acceptance, and malformed headings 
   assert.ok(foundDec.includes("malformed-id"), foundDec.join(","));
 });
 
-test("spec human layout: At a Glance is required first and long paragraphs warn", () => {
+test("spec human layout: At a Glance is required first and long paragraphs do not warn", () => {
   const missing = parseSpec(spec({ "At a Glance": null }));
   assert.ok(missing.ok);
   assert.ok(
@@ -198,29 +198,17 @@ test("spec human layout: At a Glance is required first and long paragraphs warn"
       (item) => item.code === "section-order" && item.severity === "warning"
     )
   );
-  const source = spec({ Background: new Array(61).fill("word").join(" ") });
-  const long = parseSpec(source);
-  assert.ok(long.ok);
-  assert.deepEqual(
-    long.warnings
-      .filter((item) => item.code === "long-paragraph")
-      .map((item) => [item.line, item.severity]),
-    [
-      [
-        source.split("\n").findIndex((line) => line.startsWith("word ")) + 1,
-        "warning",
-      ],
-    ]
+
+  const long = parseSpec(
+    spec({ Background: new Array(61).fill("word").join(" ") })
   );
+
+  assert.ok(long.ok);
+  assert.deepEqual(long.warnings, []);
   assert.deepEqual(defined(long.spec).reqIds, ["REQ-1", "REQ-2"]);
 });
 
-const warningLines = (source: string, code: string) =>
-  parseSpec(source)
-    .warnings.filter((item) => item.code === code)
-    .map((item) => [item.line, item.severity]);
-
-test("spec parser enforces fresh-reader order, labeled details, and diagram summaries", () => {
+test("spec parser enforces fresh-reader order, labeled details, and unsummarized diagrams", () => {
   assert.deepEqual(codes(spec()), []);
 
   const legacy = [
@@ -281,148 +269,8 @@ test("spec parser enforces fresh-reader order, labeled details, and diagram summ
   const glance =
     "- **Outcome:** Specs explain the work.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
 
-  const source = spec({ "At a Glance": glance });
-  const result = parseSpec(source);
-  const opener = source.split("\n").indexOf("```mermaid") + 1;
+  const result = parseSpec(spec({ "At a Glance": glance }));
 
   assert.ok(result.ok);
-
-  assert.deepEqual(
-    result.warnings.map(({ code, severity, line }) => [code, severity, line]),
-    [["diagram-missing-summary", "warning", opener]]
-  );
-
-  assert.deepEqual(
-    codes(
-      spec({
-        "At a Glance": `${glance}\n\nText summary: A leads to B.`,
-      })
-    ),
-    []
-  );
-});
-
-test("diagram-missing-summary warns per unsummarized mermaid block and skips non-mermaid fences", () => {
-  const first = spec({ "At a Glance": "MARK" }).split("\n").indexOf("MARK") + 1;
-
-  const missing = (...body: string[]) =>
-    warningLines(
-      spec({ "At a Glance": body.join("\n") }),
-      "diagram-missing-summary"
-    );
-
-  const at = (index: number) => [first + index, "warning"];
-
-  // Pair each never-happens case below with this one that happens.
-  assert.deepEqual(
-    missing("```mermaid", "flowchart LR", "  A --> B", "```", "", "Next."),
-    [at(0)]
-  );
-
-  assert.deepEqual(
-    missing(
-      "```mermaid",
-      "graph",
-      "```",
-      "Text summary: ok.",
-      "",
-      "```mermaid",
-      "graph",
-      "```",
-      "",
-      "Plain text.",
-      "```mermaid",
-      "graph",
-      "```",
-      "Text summary:"
-    ),
-    [at(5), at(10)]
-  );
-
-  assert.deepEqual(
-    missing("```mermaid", "graph", "```", "", "", "text summary: later."),
-    []
-  );
-
-  assert.deepEqual(missing("```Mermaid title", "graph", "```", "x"), [at(0)]);
-  assert.deepEqual(missing("~~~mermaid", "graph", "~~~", "x"), [at(0)]);
-  assert.deepEqual(
-    missing("~~~mermaid", "graph", "~~~", "Text summary: ok."),
-    []
-  );
-
-  assert.deepEqual(
-    missing("```mermaid", "graph", "<details>", "```", "<details>"),
-    [at(0)]
-  );
-
-  assert.deepEqual(
-    missing("```mermaid", "graph", "```", "```json", "{}", "```"),
-    [at(0)]
-  );
-
-  // A tilde line does not close a backtick fence, and a shorter backtick run does not close a longer one.
-  assert.deepEqual(
-    missing(
-      "```mermaid",
-      "graph",
-      "~~~",
-      "Text summary: swallowed.",
-      "```",
-      "Text summary: real."
-    ),
-    []
-  );
-
-  assert.deepEqual(
-    missing(
-      "````mermaid",
-      "graph",
-      "```",
-      "Text summary: swallowed.",
-      "````",
-      "Text summary: real."
-    ),
-    []
-  );
-
-  assert.deepEqual(
-    missing("```mermaid", "graph", "~~~", "Text summary: swallowed."),
-    [at(0)]
-  );
-
-  assert.deepEqual(
-    missing("````mermaid", "graph", "```", "Text summary: swallowed."),
-    [at(0)]
-  );
-
-  // Outer fences of other languages swallow nested mermaid examples whole.
-  assert.deepEqual(
-    missing("````markdown", "```mermaid", "graph", "```", "````"),
-    []
-  );
-
-  assert.deepEqual(missing("~~~text", "```mermaid", "graph", "```", "~~~"), []);
-  assert.deepEqual(missing("```mermaid", "graph", "```"), [at(0)]);
-
-  // Commented-out fences and non-mermaid blocks never warn.
-  assert.deepEqual(missing("<!--", "```mermaid", "graph", "```", "-->"), []);
-
-  assert.deepEqual(
-    missing(
-      "```json",
-      "{}",
-      "```",
-      "```diff",
-      "+x",
-      "```",
-      "```",
-      "plain",
-      "```",
-      "```mermaidx",
-      "a",
-      "```"
-    ),
-    []
-  );
+  assert.deepEqual(result.warnings, []);
 });

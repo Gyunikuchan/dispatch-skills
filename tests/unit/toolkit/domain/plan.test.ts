@@ -88,7 +88,6 @@ test("presentation and traceability findings are warnings while structural findi
   for (const code of [
     "missing-summary-box",
     "summary-label",
-    "filler-note",
     "section-order",
     "missing-satisfies",
     "unknown-requirement",
@@ -452,7 +451,7 @@ test("design traceability returns structured blocking defects with the offending
     path: "docs/x.design.md",
     revision: `sha256:${"b".repeat(64)}`,
     increment: "I01",
-    contract: { "Rollback boundary": "Revert the helper" },
+    contract: { "Rollback boundary": ["Revert the helper"] },
     paths: ["src/fetch.ts"],
   });
 
@@ -1347,40 +1346,14 @@ test("grouped delete headings share one comma and note grammar", () => {
     [splitMessage("GENERATED", "src/fetch.ts, docs/api.md")]
   );
 
-  // Repeated sibling notes hint grouping for deletes and name the file otherwise.
-  const dupDelete = PLAN.replace(
+  // Repeated, copied and stock change notes are no finding.
+  const repeated = PLAN.replace(
     "- Inputs: src/fetch.ts\n",
-    `- Inputs: src/fetch.ts\n#### [DELETE] src/old-a.ts\n${DELETE_NOTE}\n#### [DELETE] src/old-b.ts\n${DELETE_NOTE}\n`
+    `- Inputs: src/fetch.ts\n#### [DELETE] src/old-a.ts\n${DELETE_NOTE}\n#### [DELETE] src/old-b.ts\n${DELETE_NOTE}\n#### [MODIFY] src/other.ts\n- Changes: same\n`
   );
 
-  assert.deepEqual(
-    defectsOf(dupDelete, "filler-note").map((item) => item.message),
-    new Array(2).fill(
-      'Change note "remove the obsolete retry shims." repeats a sibling note; say what changes in this file; group these [DELETE] paths under one heading.'
-    )
-  );
-
-  const sibling = PLAN.replace(
-    "- Inputs: src/fetch.ts\n",
-    "- Inputs: src/fetch.ts\n#### [MODIFY] src/other.ts\n- Changes: add a retry counter to fetchWithRetry.\n"
-  );
-
-  assert.deepEqual(
-    defectsOf(sibling, "filler-note").map((item) => item.message),
-    new Array(2).fill(
-      'Change note "add a retry counter to fetchWithRetry." repeats a sibling note; say what changes in this file.'
-    )
-  );
-
-  const filler = PLAN.replace(
-    "- Inputs: src/fetch.ts\n",
-    "- Inputs: src/fetch.ts\n#### [MODIFY] src/other.ts\n- Changes: same\n"
-  );
-
-  assert.deepEqual(
-    defectsOf(filler, "filler-note").map((item) => item.message),
-    ['Change note "same" is filler; say what changes in this file.']
-  );
+  assert.deepEqual(defectsOf(repeated, "filler-note"), []);
+  assert.ok(parsePlan(repeated).ok);
 });
 
 // SECTION: Cross-task overlap
@@ -2836,29 +2809,19 @@ test("plan parser handles reordered sections, folded worker specs, manual verifi
   assert.ok(misplacedResult.ok, JSON.stringify(misplacedResult));
   assert.deepEqual(misplacedResult.plan.seams, ["tests/fetch.test.ts"]);
 
-  // Each mermaid block needs an adjacent summary.
+  // A mermaid block without a summary is no finding.
   const unsummarized = foldedPlan(GLANCE_DIAGRAM.slice(0, 4)).replace(
     "- Fetch stops after three attempts.\n",
     "- Fetch stops after three attempts.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n"
   );
 
-  const lines = unsummarized.split("\n");
   const unsummarizedResult = parsePlan(unsummarized);
   assert.ok(unsummarizedResult.ok, JSON.stringify(unsummarizedResult));
   assert.deepEqual(
-    unsummarizedResult.warnings.map(({ code, severity, line }) => [
-      code,
-      severity,
-      line,
-    ]),
-    [
-      ["diagram-missing-summary", "warning", lines.indexOf("```mermaid") + 1],
-      [
-        "diagram-missing-summary",
-        "warning",
-        lines.lastIndexOf("```mermaid") + 1,
-      ],
-    ]
+    unsummarizedResult.warnings.filter(
+      ({ code }) => code === "diagram-missing-summary"
+    ),
+    []
   );
 });
 

@@ -20,8 +20,7 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ## Coverage
 
-- entry-points: `path:line`[, …] | not covered — <reason>
-- validation-gates | callers | helper-callers | saved-states | tests | docs | config | generated | string-keys | platform-branches: (same form)
+- <surface the change can reach>: `path:line`[, …] | not covered — <reason>
 
 ## Precedent
 
@@ -45,7 +44,8 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 - Every backticked ref is a repository-relative file path with forward slashes and optional `:line` or `:start-end`; never a bare filename, bare `:line`, directory or non-path token. Map, Flow, Invariant, Surprise and Conventions entries need line refs. Coverage and Precedent may use path-only refs.
 - Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
-- Commit is optional; when present, use a bare 7–64-character hexadecimal SHA.
+- Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it.
+- Append `(uncommitted)` to an entry citing a path not committed and clean at Commit; it stops only `context-uncommitted`, not `context-ref-missing`.
 - Use plain text before the — separator in Precedent and Conventions entries, including symbol names and dotted helpers; reserve backticks for repository refs.
 - Conventions is optional and does not produce plan-coverage warnings.
 - Mark consumers found only by text search with `(text-only)`.

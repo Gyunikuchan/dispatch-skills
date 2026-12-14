@@ -71,23 +71,18 @@ Mark consumers found only by text search as `(text-only)`.
 
 List unresolved dynamic dispatch under `Not covered`.
 
-## Coverage checklist
+## Coverage
 
-Complete every item; the checklist sets completeness, not search order. For each item, give refs or `Not covered — <reason>`:
+Cover each surface the change can break, with no entry for one it cannot reach. Coverage sets completeness, not search order. Give each surface's refs, or `Not covered — <reason>`. High-miss surfaces:
 
-- entry points
-- validation gates each new or changed input crosses
-- callers of each symbol to change
-- callers and impacted tests of each changed shared helper or symbol
-- saved states, resume paths and callers that read a changed value
+- entry points and the validation gates each new or changed input crosses
+- callers of each symbol to change, and tests and fixtures that call each changed shared helper or symbol
+- saved states, resume paths, configs and schemas that read a changed value
 - tests, size ceilings, pin tests and generators that pin or rewrite a changed file
-- docs and references
-- config and schema
-- generated artifacts
-- string-keyed sites
+- docs, references, generated artifacts and string-keyed sites
 - platform branches
 
-For a template or prompt edit, trace its renderer and generated consumers; cite them in the `callers` and `generated` coverage entries.
+For a template or prompt edit, trace its renderer and generated consumers into Coverage.
 
 For reuse candidates (helpers, utilities and types) and host conventions the change must follow, add `reuse:` or `style:` entries to `Conventions`. For each changed predicate or contract with parallel implementations, add a `parallel:` entry naming each. Each `Precedent` entry states what to copy in one clause and lists every file it touches: code, tests, docs, samples, generated artifacts and string-keyed sites. Under `Surprises`, report material facts the objective or questions missed or contradict.
 
@@ -97,9 +92,9 @@ Use the embedded context map template below, including its source commit and too
 
 Keep this map within 16,384 UTF-8 bytes: `lint run` warns above it and fails above 32,768. Compress wording while retaining every entry and `Not covered` item.
 
-When inspecting a file for a pre-spec map (`Commit: <sha>`), resolve any symlinked path with `realpath` and require the result inside the repository root. Check the cited path and its resolved target path: `git ls-tree <sha> -- <path>` lists the path and `git diff --name-only <sha> -- <path>` is empty. Mark any untracked, ignored, out-of-repository symlink or dirty cited path `(uncommitted)`.
+Run no `realpath`, `git ls-tree` or `git diff`: `lint run` checks each cited path against `Commit:`. The lead appends `(uncommitted)` to each entry that its `lint run` on the consolidated map reports as `context-uncommitted`, then reruns it.
 
-For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. Carry forward an entry from the spec-phase map only when its recorded `Commit: <sha>` is present and every cited and resolved target path passes the cited-path check above; otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
+For a scope round, use the confirmed spec's REQs and DECs as the baseline, then answer any related or unrelated planning questions the caller adds. The caller provides the confirmed spec path and the spec-phase map path when it exists. Read the spec and map; if the map is absent, use the spec alone. The caller also provides the findings of a fresh `lint run` on the spec-phase map; carry forward an entry only when no finding names it and it has no `(uncommitted)` marker, otherwise re-read the file. Dedicate the search budget to thorough discovery of refined `REQ`s, `DEC`s, local seams, callers, invariants and `Not covered` items. Write the full scope map to the phase path for its phase.
 
 When you nest and the change touches a shared contract, schema or predicate with consumers in several areas, assign one nested explorer the objective and the covered paths, not the findings, to report surfaces absent from them.
 
@@ -132,8 +127,7 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 ## Coverage
 
-- entry-points: `path:line`[, …] | not covered — <reason>
-- validation-gates | callers | helper-callers | saved-states | tests | docs | config | generated | string-keys | platform-branches: (same form)
+- <surface the change can reach>: `path:line`[, …] | not covered — <reason>
 
 ## Precedent
 
@@ -157,7 +151,8 @@ This is a claims artifact, not governing authority. Verify each claim you rely o
 
 - Every backticked ref is a repository-relative file path with forward slashes and optional `:line` or `:start-end`; never a bare filename, bare `:line`, directory or non-path token. Map, Flow, Invariant, Surprise and Conventions entries need line refs. Coverage and Precedent may use path-only refs.
 - Quote invariant source text verbatim inside double quotes. Lint compares whitespace-normalised text within the cited range.
-- Commit is optional; when present, use a bare 7–64-character hexadecimal SHA.
+- Commit is required: a bare 7–64-character hexadecimal SHA of a commit in this repository; `lint run` checks each cited path against it.
+- Append `(uncommitted)` to an entry citing a path not committed and clean at Commit; it stops only `context-uncommitted`, not `context-ref-missing`.
 - Use plain text before the — separator in Precedent and Conventions entries, including symbol names and dotted helpers; reserve backticks for repository refs.
 - Conventions is optional and does not produce plan-coverage warnings.
 - Mark consumers found only by text search with `(text-only)`.

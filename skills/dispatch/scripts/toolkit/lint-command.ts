@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isRecord } from "../lib/json.ts";
 import { readManifest } from "../lib/session.ts";
+import { artifactKind } from "./artifacts.ts";
 import { briefSummary } from "./brief-shared.ts";
 import { reviewId } from "./domain/ids.ts";
 import { stableValue } from "./domain/stable-value.ts";
@@ -10,7 +11,13 @@ import { renderFixReviewLiteBrief } from "./fix-review-lite.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import { foldLedger, withLedger } from "./ledger.ts";
-import { fixPlan, isClaimsTarget, lintArtifact, lintClaims } from "./lint.ts";
+import {
+  fixPlan,
+  isClaimsTarget,
+  lintArtifact,
+  lintClaims,
+  lintContextMapFile,
+} from "./lint.ts";
 import type { LockDeps } from "./lock.ts";
 import { textValue } from "./narrow.ts";
 import { inStep, stepPrefix, summaryWithItems, ToolError } from "./output.ts";
@@ -86,14 +93,6 @@ const appendLintEdit = async (
     }
 
     const { kind: artifact, hash: after } = value;
-
-    if (!artifact || artifact === "context") {
-      throw new ToolError(
-        1,
-        "invalid-input",
-        "--edit cannot record a context map"
-      );
-    }
 
     const binding: unknown = latest(tx.fold, "bind")?.data[artifact];
 
@@ -465,6 +464,7 @@ export const lintRun = async (ctx: HandlerContext) => {
   }
 
   const artifactPath = path.resolve(target);
+  const isContext = artifactKind(artifactPath) === "context";
 
   let checked: Awaited<ReturnType<typeof appendLintEdit>> & {
     fixed?: string[];
@@ -472,12 +472,24 @@ export const lintRun = async (ctx: HandlerContext) => {
 
   try {
     if (editFields) {
+      if (isContext) {
+        throw new ToolError(
+          1,
+          "invalid-input",
+          "--edit cannot record a context map"
+        );
+      }
+
       checked = await appendLintEdit(session, artifactPath, editFields, deps);
     } else if (fix) {
       checked = await lintFixed(ctx, artifactPath);
     } else {
+      const { repositoryRoot } = manifest;
+
       checked = {
-        value: lintBound(session, artifactPath, manifest.repositoryRoot),
+        value: isContext
+          ? await lintContextMapFile(deps, artifactPath, repositoryRoot)
+          : lintBound(session, artifactPath, repositoryRoot),
       };
     }
   } catch (error) {

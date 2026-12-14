@@ -571,7 +571,6 @@ test("plan field notes document each plan lint code", () => {
     "criterion-task-changes",
     "criterion-check-tests",
     "task-map-title",
-    "diagram-missing-summary",
   ]) {
     assert.ok(fieldNotes.includes(code), code);
   }

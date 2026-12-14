@@ -8,11 +8,21 @@ import type { JsonObject } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { artifactHash, artifactKind } from "./artifacts.ts";
 import { parseClaimDocument, readAssignment } from "./claim-table.ts";
-import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
-import { lintCitations } from "./domain/citations.ts";
-import { lintContextMap } from "./domain/context.ts";
 import {
-  detailField,
+  repositoryFile,
+  repositoryReader,
+  sessionRegularFile,
+} from "./contained-path.ts";
+import { lintCitations } from "./domain/citations.ts";
+import {
+  citedPaths,
+  contextCommit,
+  isValidCommit,
+  lintContextMap,
+} from "./domain/context.ts";
+import type { ContextPathStatus } from "./domain/context.ts";
+import {
+  detailSpans,
   resolveIncrement,
   parseDesign,
   parseIncrementGraph,
@@ -41,6 +51,8 @@ import {
 } from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
+import { git, gitFault, gitPaths, readOnlyEnv } from "./git.ts";
+import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
 import {
   assignmentRel,
@@ -60,6 +72,8 @@ interface LintArtifactOptions {
   };
   /** The latest `bind` record: governing paths it names resolve first and block when unreadable. */
   bind?: BindRecord;
+  /** A context map's path statuses, or null when `Commit:` is unresolved; absent classifies no path, so every citation fails. */
+  contextPathStatus?: ReadonlyMap<string, ContextPathStatus> | null;
 }
 
 // NOTE: an unreadable pin warns once; a silent skip would look like a pass.
@@ -210,31 +224,23 @@ const specRequirementIds = (governing: Governing, found: Findings) => {
   return null;
 };
 
-const plain = (value: string) => value.replaceAll("`", "").trim();
-
-/** Rebuilds the plan binding from the governing design; `behaviour` holds the increment's visible bullets and `contract` its Rollback boundary. */
+/** Rebuilds the plan binding from the governing design; `contract` holds the backticked spans of `Rollback boundary` and `Affected contracts`. */
 const designBinding = (
   designPath: string,
   designSource: string,
   design: ParsedDesign,
   increment: string
-): DesignBinding => {
-  const rollback = plain(
-    detailField(design.details[increment], "Rollback boundary")
-  );
-
-  return {
-    path: designPath,
-    revision: artifactHash("design", designSource),
-    increment,
-    behaviour: (
-      design.increments.find((row) => row.id === increment)?.behaviour ?? []
-    )
-      .map(plain)
-      .filter(Boolean),
-    contract: rollback === "" ? {} : { "Rollback boundary": rollback },
-  };
-};
+): DesignBinding => ({
+  path: designPath,
+  revision: artifactHash("design", designSource),
+  increment,
+  contract: Object.fromEntries(
+    ["Rollback boundary", "Affected contracts"].map((field) => [
+      field,
+      detailSpans(design.details[increment], field),
+    ])
+  ),
+});
 
 /** Checks an increment plan against the REQs its governing design scopes to it and the design's inherited contract. */
 const incrementPlanFindings = (
@@ -415,8 +421,11 @@ export const lintArtifact = (
       );
     }
 
+    const { contextPathStatus = new Map() } = options;
+
     const result = lintContextMap(source, {
       readRepoFile: repositoryReader(options.repositoryRoot),
+      pathStatus: contextPathStatus,
     });
 
     return {
@@ -453,6 +462,72 @@ export const lintArtifact = (
   const warnings = [...result.warnings, ...governing.warnings];
 
   return { kind, hash, errors, warnings };
+};
+
+// SECTION: Context maps
+
+/** Lints a context map and classifies each cited path against its `Commit:` through Git; an unresolved `Commit:` classifies none. */
+export const lintContextMapFile = async (
+  deps: GitDeps,
+  file: string,
+  repositoryRoot: string
+) => {
+  const source = readCallerFile(file) ?? "";
+  const commit = contextCommit(source);
+
+  const lintWith = (contextPathStatus: Map<string, ContextPathStatus> | null) =>
+    lintArtifact(file, { repositoryRoot, contextPathStatus });
+
+  if (!isValidCommit(commit)) {
+    return lintWith(new Map());
+  }
+
+  const verify = ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`];
+  const resolved = await git(deps, repositoryRoot, verify, readOnlyEnv());
+
+  if (resolved.exit !== 0 && resolved.exit !== 1) {
+    throw gitFault(verify, repositoryRoot, resolved);
+  }
+
+  const cited = citedPaths(source);
+
+  if (resolved.exit === 1 || cited.length === 0) {
+    return lintWith(resolved.exit === 1 ? null : new Map());
+  }
+
+  const sha = resolved.stdout.trim();
+
+  const read = async (...args: string[]) =>
+    new Set(await gitPaths(deps, repositoryRoot, args, readOnlyEnv()));
+
+  const [tree, changed] = await Promise.all([
+    read("ls-tree", "-r", "--name-only", "-z", sha),
+    read("diff", "--name-only", "--no-renames", "-z", sha, "--"),
+  ]);
+
+  const realRoot = fs.realpathSync(repositoryRoot);
+
+  // A tree entry above the path is a committed directory symlink, which makes the path resident.
+  const committed = (form: string) => {
+    const chain = form
+      .split("/")
+      .map((_, end, parts) => parts.slice(0, end + 1).join("/"));
+
+    return (
+      chain.some((at) => tree.has(at)) && !chain.some((at) => changed.has(at))
+    );
+  };
+
+  const status = (at: string): ContextPathStatus => {
+    const real = repositoryFile(repositoryRoot, at);
+
+    return real !== undefined &&
+      [at, toPosixPath(path.relative(realRoot, real))].every(committed)
+      ? "committed"
+      : "uncommitted";
+  };
+
+  return lintWith(new Map(cited.map((at) => [at, status(at)])));
 };
 
 // SECTION: Claims files

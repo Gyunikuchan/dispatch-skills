@@ -298,8 +298,8 @@ test("a child seeded from a design session resumes from its own session database
   f.artifact(
     "increments.design.md",
     incrementDesignSource([
-      ["I01", "none", "Safe"],
-      ["I02", "I01", "Safe"],
+      ["I01", "none", "I02", "none"],
+      ["I02", "I01", "I01", "none"],
     ])
   );
 

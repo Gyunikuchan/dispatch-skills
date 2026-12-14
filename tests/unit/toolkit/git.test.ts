@@ -374,6 +374,7 @@ describe("Git spawn failure", () => {
 describe("Git idempotent reads added for contention", () => {
   for (const args of [
     ["rev-list", "--count", "HEAD"],
+    ["ls-tree", "-r", "--name-only", "-z", "HEAD"],
     ["diff-tree", "--no-commit-id", "-r", "HEAD"],
     ["patch-id", "--stable"],
     ["diff-files", "--quiet"],

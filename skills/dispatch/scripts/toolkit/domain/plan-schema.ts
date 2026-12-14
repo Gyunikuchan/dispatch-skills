@@ -69,7 +69,6 @@ const PLAN_SEVERITIES = {
   "governing-missing": "defect",
   "design-traceability": "defect",
   "scoped-requirement-missing": "defect",
-  "long-paragraph": "warning",
   placeholder: "warning",
   "ambiguous-command": "warning",
   "automated-tests-unavailable": "warning",
@@ -79,7 +78,6 @@ const PLAN_SEVERITIES = {
   "missing-seams": "warning",
   "missing-summary-box": "warning",
   "summary-label": "warning",
-  "filler-note": "warning",
   "section-order": "warning",
   "missing-satisfies": "warning",
   "unknown-requirement": "warning",
@@ -100,7 +98,6 @@ const PLAN_SEVERITIES = {
   cycle: "warning",
   "generated-inputs": "warning",
   "glance-restates-task-map": "warning",
-  "diagram-missing-summary": "warning",
 } as const;
 
 export const lint = linter(PLAN_SEVERITIES);

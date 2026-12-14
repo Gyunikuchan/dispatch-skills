@@ -41,7 +41,7 @@ Reject decorative, stale and duplicate visuals. A visual that repeats visible pr
 
 - Quote a label that holds parentheses, brackets, colons or quotes: `Cache["Cache (new)"]`. Leave HTML tags out of labels.
 - Use one direction (`flowchart LR` or `TD`) and let layout carry order; no styling that carries meaning alone.
-- Put a `Text summary:` line on the next non-blank line after each `mermaid` block. `lint run` warns `diagram-missing-summary` when it is missing. Tables and code or data blocks need none.
+- Put a `Text summary:` line on the next non-blank line after each `mermaid` block. Tables and code or data blocks need none.
 - Keep explanatory text adjacent to the visual.
 
 ## Pair visuals with collapsed detail

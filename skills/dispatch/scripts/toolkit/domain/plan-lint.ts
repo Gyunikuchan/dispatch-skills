@@ -1,5 +1,4 @@
 import { defined } from "./defined.ts";
-import { isFillerNote } from "./document-lint.ts";
 import { TASK_ID_SOURCE } from "./ids.ts";
 import {
   cellSpans,
@@ -8,7 +7,7 @@ import {
   structuralLines,
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
-import { CHANGE_NOTE, lint, PLAN_HEADINGS } from "./plan-schema.ts";
+import { lint, PLAN_HEADINGS } from "./plan-schema.ts";
 import { toPosixPath } from "./relative-path.ts";
 import type {
   ChangeAction,
@@ -235,66 +234,6 @@ export const lintCoveredByCriteria = (
         "automated-tests-unavailable",
         line,
         "Covered by criteria names criterion Check commands as the automated tests, but no criterion has a Check."
-      )
-    );
-  }
-};
-
-export const lintNotes = (
-  lines: readonly StructuralLine[],
-  out: LintDefect[]
-) => {
-  const [range] = sectionRanges(lines, PLAN_HEADINGS.changes);
-
-  if (!range) {
-    return;
-  }
-
-  let current: string | null = null;
-
-  const notes = taskStructuralView(lines)
-    .slice(range.start + 1, range.end)
-    .flatMap((entry) => {
-      current = ACTION_HEADING.exec(entry.text)?.[1] ?? current;
-
-      const note = CHANGE_NOTE.exec(entry.text)?.[1]?.trim();
-
-      return note !== undefined && note !== ""
-        ? [{ note, line: entry.line, action: current }]
-        : [];
-    });
-
-  for (const [index, { note, line, action }] of notes.entries()) {
-    const siblings = notes.filter((_item, other) => other !== index);
-    const intrinsic = isFillerNote(note);
-
-    if (
-      !intrinsic &&
-      !isFillerNote(
-        note,
-        siblings.map((item) => item.note)
-      )
-    ) {
-      continue;
-    }
-
-    // A note shared by separate [DELETE] entries belongs on one grouped heading.
-    const grouping =
-      action === "DELETE" &&
-      !intrinsic &&
-      isFillerNote(
-        note,
-        siblings
-          .filter((item) => item.action === "DELETE")
-          .map((item) => item.note)
-      );
-
-    const reason = intrinsic ? "is filler" : "repeats a sibling note";
-    out.push(
-      lint(
-        "filler-note",
-        line,
-        `Change note "${note}" ${reason}; say what changes in this file${grouping ? "; group these [DELETE] paths under one heading" : ""}.`
       )
     );
   }

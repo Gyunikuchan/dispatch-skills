@@ -353,11 +353,12 @@ export const SKILL_LINKS = {
 
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
+  // NOTE: the design template restates the structured parallel fields and boundary-token rule, so the figure rises by that edit net of the grounding trim.
   design: {
-    distinct: 56_372,
-    workload: 56_372,
-    editableDistinct: 44_825,
-    editableWorkload: 44_825,
+    distinct: 56_736,
+    workload: 56_736,
+    editableDistinct: 45_189,
+    editableWorkload: 45_189,
   },
   review: {
     distinct: 34_754,
@@ -372,16 +373,16 @@ export const BASELINE: Record<PathName, Figures> = {
     editableWorkload: 21_897,
   },
   plan: {
-    distinct: 63_886,
-    workload: 63_886,
-    editableDistinct: 48_257,
-    editableWorkload: 48_257,
+    distinct: 63_883,
+    workload: 63_883,
+    editableDistinct: 48_254,
+    editableWorkload: 48_254,
   },
   implement: {
-    distinct: 70_389,
-    workload: 70_389,
-    editableDistinct: 56_424,
-    editableWorkload: 56_424,
+    distinct: 70_214,
+    workload: 70_214,
+    editableDistinct: 56_249,
+    editableWorkload: 56_249,
   },
 };
 
@@ -973,11 +974,11 @@ export interface PackCeiling {
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4842 },
   { label: "writer brief", portable: 5700 },
-  // NOTE: the figure carries the design revision, inherited requirements and design context map lines.
-  { label: "increment orchestrator brief", portable: 6076 },
-  // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
-  { label: "explorer brief (pre-spec map)", portable: 8384 },
-  { label: "explorer brief (scope map)", portable: 9209 },
+  // NOTE: the figure carries the design revision, inherited requirements, design context map lines and the structured `Parallel with` and `Conflicts with` fields.
+  { label: "increment orchestrator brief", portable: 6109 },
+  // NOTE: the startup-cost nesting rule replaced the fixed shard floor; principle-based coverage and lint-owned Git checks replaced the checklist and the per-path commands.
+  { label: "explorer brief (pre-spec map)", portable: 8326 },
+  { label: "explorer brief (scope map)", portable: 9152 },
   { label: "explorer brief (research)", portable: 3644 },
   { label: "test-cleanup brief", portable: 5989 },
   // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule.

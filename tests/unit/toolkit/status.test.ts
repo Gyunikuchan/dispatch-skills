@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
+import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import {
   writeDb,
   writeManifestBody,
@@ -13,8 +15,6 @@ import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import {
   incompatibleIncrements,
   parseDesign,
-  startsSafe,
-  unsafeNamedIncrements,
 } from "../../../skills/dispatch/scripts/toolkit/domain/design.ts";
 import {
   generatedPaths,
@@ -4946,185 +4946,82 @@ test("status show lists a preserved inspection as inspected and a changed one as
 
 // SECTION: design-session resume
 
-type DesignRow = readonly [id: string, prerequisites: string, safety: string];
-
-/** A design that `parseDesign` accepts; each row sets one increment's prerequisites and `Parallel safety` field. */
 const designSource = (
-  rows: readonly DesignRow[],
+  rows: readonly IncrementRow[],
   strategy = "REQ-1 strategy"
-) =>
-  [
-    "# Importer design",
-    "",
-    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
-    "> **Decide:** none",
-    "> **Risk:** med — touches ingestion",
-    `> **Increments:** ${rows.length}`,
-    "",
-    "## At a Glance",
-    "- Stage the importer.",
-    "",
-    "## Approach",
-    strategy,
-    "What.",
-    "",
-    "## Architecture & Boundaries",
-    "How.",
-    "",
-    "## Alternatives & Decisions",
-    "Chosen.",
-    "",
-    "## Risks, Security & Operations",
-    "Risks.",
-    "",
-    "## Increment Dependency Graph",
-    "| ID | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- |",
-    ...rows.map(
-      ([id, prerequisites]) =>
-        `| ${id} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
-    ),
-    "",
-    "## Increment Details",
-    ...rows.flatMap(([id, , safety]) => [
-      `### ${id} Step`,
-      `- ${id} behaviour is implemented.`,
-      "<details>",
-      "<summary>Increment contract</summary>",
-      "",
-      `- Scope: src/${id.toLowerCase()}.ts`,
-      "- Non-scope: other modules",
-      `- Affected contracts: ${id} contract`,
-      `- Validation: node --test ${id}`,
-      `- Rollback boundary: revert ${id}`,
-      `- Parallel safety: ${safety}`,
-      "</details>",
-      "",
-    ]),
-    "## Final Integration",
-    "Run everything.",
-    "",
-    "## Review Findings & Resolutions",
-    "*No reviews conducted yet.*",
-    "",
-  ].join("\n");
+) => incrementDesignSource(rows).replace("REQ-1 strategy", strategy);
 
-const parsedDesign = (rows: readonly DesignRow[]) => {
+const parsedDesign = (rows: readonly IncrementRow[]) => {
   const parsed = parseDesign(designSource(rows));
   assert.equal(parsed.ok, true, "the design fixture lints clean");
 
   return defined(parsed.ok ? parsed.design : null);
 };
 
-const SAFETY_UNIVERSE = ["I01", "I02", "I03", "I04", "I05", "I06"];
-
-test("an unsafe clause names the increments before the next semicolon outside parentheses", () => {
-  const rows: readonly (readonly [string, string[], boolean])[] = [
-    [
-      "Unsafe beside `I02`–`I04`; touches shared `cli.ts` and I05 files",
-      ["I02", "I03", "I04"],
-      false,
-    ],
-    ["Unsafe beside I02 (see I03) and I04", ["I02", "I04"], false],
-    ["Unsafe beside I02, e.g. I03", ["I02", "I03"], false],
-    ["Unsafe beside I02. Shares files with I05", ["I02", "I05"], false],
-    ["Unsafe beside I02 (unclosed I03", ["I02", "I03"], false],
-    ["Unsafe beside I02; I03 is safe", ["I02"], false],
-    ["unsafe beside (shared cli.ts) I04", ["I04"], false],
-    ["Unsafe beside I02 but unaffected by I03", ["I02"], false],
-    ["Unsafe beside I02 but safe for I03", ["I02"], false],
-    ["Unsafe beside I02 on `safe-json.ts` and I04", ["I02", "I04"], false],
-    ["Unsafe beside I02 on `a;b.ts` and I04", ["I02", "I04"], false],
-    ["unsafe beside i04", ["I04"], false],
-    ["Unsafe beside I02 and i04", ["I02", "I04"], false],
-    ["Unsafe beside I02 to I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02 through I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02 TO I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02 Through I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02\u2011I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02-I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02 - I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02\u2014I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02\u2010I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I02\u2012I04", ["I02", "I03", "I04"], false],
-    ["Unsafe beside I03 (see (x); y) and I04", ["I03", "I04"], false],
-    ["Unsafe beside I02 (see I03 and I05", ["I02", "I03", "I05"], false],
-    ["Safe", [], true],
-    ["safe; no shared paths", [], true],
-    ["Safe; shares nothing with I02", [], true],
-  ];
-
-  for (const [field, named, safe] of rows) {
-    assert.deepEqual(
-      unsafeNamedIncrements(field, SAFETY_UNIVERSE),
-      new Set(named),
-      field
-    );
-    assert.equal(startsSafe(field), safe, field);
-  }
-});
-
-test("increments are incompatible when either field names the other in an unsafe clause or names no increment", () => {
-  const parenthetical = parsedDesign([
-    ["I01", "none", "Safe"],
-    ["I02", "none", "Unsafe beside I05 (see I03)"],
-    ["I03", "none", "Unsafe beside I05 (see I02)"],
-    ["I04", "none", "unsafe beside others"],
-    ["I05", "none", "Safe"],
-    ["I06", "none", "Serial after I02"],
+test("increments are compatible only when each side admits the other and neither lists a conflict", () => {
+  const design = parsedDesign([
+    ["I01", "none", "I02, I03, I04", "none"],
+    ["I02", "none", "I01, I03", "I04"],
+    ["I03", "none", "I01, I02, I04", "none"],
+    ["I04", "none", "I01, I03", "I02"],
+    ["I05", "none", "none", "none"],
   ]);
 
   const incompatible = incompatibleIncrements;
-  // A name inside parentheses names no one, so the pair stays compatible in both orders.
-  assert.deepEqual(incompatible(parenthetical, "I02", ["I03"]), []);
-  assert.deepEqual(incompatible(parenthetical, "I03", ["I02"]), []);
-  // A field that names an increment in an unsafe clause is incompatible with it from either side.
-  assert.deepEqual(incompatible(parenthetical, "I02", ["I05"]), ["I05"]);
-  assert.deepEqual(incompatible(parenthetical, "I05", ["I02"]), ["I02"]);
-  // A field that is neither safe nor naming is incompatible with every other increment.
-  assert.deepEqual(incompatible(parenthetical, "I04", ["I01", "I05"]), [
+  const all = ["I01", "I02", "I03", "I04", "I05"];
+
+  assert.deepEqual(incompatible(design, "I01", all), ["I05"]);
+  assert.deepEqual(incompatible(design, "I02", all), ["I04", "I05"]);
+  assert.deepEqual(incompatible(design, "I03", all), ["I05"]);
+  assert.deepEqual(incompatible(design, "I04", all), ["I02", "I05"]);
+  // An increment that admits none excludes every other, from either side.
+  assert.deepEqual(incompatible(design, "I05", all), [
     "I01",
-    "I05",
-  ]);
-  assert.deepEqual(incompatible(parenthetical, "I01", ["I04"]), ["I04"]);
-  assert.deepEqual(incompatible(parenthetical, "I01", ["I05"]), []);
-  // Without a safe prefix, a field that names no increment is open although it holds no unsafe word.
-  assert.deepEqual(incompatible(parenthetical, "I06", ["I01"]), ["I01"]);
-  assert.deepEqual(incompatible(parenthetical, "I01", ["I06"]), ["I06"]);
-
-  // A safe start does not hide an unsafe clause that names no increment.
-  const mixed = parsedDesign([
-    ["I01", "none", "Safe alone; unsafe beside others"],
-    ["I02", "none", "Safe"],
-    ["I03", "none", "Safe"],
-    [
-      "I04",
-      "none",
-      "Unsafe beside I02; unsafe with any increment editing cli.ts",
-    ],
-  ]);
-
-  assert.deepEqual(incompatible(mixed, "I01", ["I02", "I03"]), ["I02", "I03"]);
-  assert.deepEqual(incompatible(mixed, "I02", ["I01", "I03"]), ["I01"]);
-  // A named clause does not hide a sibling unsafe clause that names no increment.
-  assert.deepEqual(incompatible(mixed, "I04", ["I03"]), ["I03"]);
-  assert.deepEqual(incompatible(mixed, "I03", ["I04"]), ["I04"]);
-
-  const abbreviated = parsedDesign([
-    ["I01", "none", "Safe"],
-    ["I02", "none", "Unsafe beside I05, e.g. I03"],
-    ["I03", "none", "Safe"],
-    ["I04", "none", "Safe"],
-    ["I05", "none", "Safe"],
-  ]);
-
-  // `e.g.` does not end the clause, so I03 is named although I03's own field is safe.
-  assert.deepEqual(incompatible(abbreviated, "I02", ["I03"]), ["I03"]);
-  assert.deepEqual(incompatible(abbreviated, "I03", ["I02"]), ["I02"]);
-  assert.deepEqual(incompatible(abbreviated, "I02", ["I05", "I03", "I04"]), [
-    "I05",
+    "I02",
     "I03",
+    "I04",
   ]);
+  assert.deepEqual(incompatible(design, "I05", ["I03"]), ["I03"]);
+  assert.deepEqual(incompatible(design, "I03", ["I05"]), ["I05"]);
+
+  const everyone = parsedDesign([
+    ["I01", "none", "all", "none"],
+    ["I02", "none", "all", "none"],
+  ]);
+
+  assert.deepEqual(incompatible(everyone, "I01", ["I02"]), []);
+});
+
+const relations = (joins: string, conflicts: string) => ({
+  "Parallel with": joins,
+  "Conflicts with": conflicts,
+});
+
+test("a field that is missing, malformed or a legacy Parallel safety line makes the pair incompatible", () => {
+  const design = {
+    increments: [],
+    details: {
+      I01: relations("all", "none"),
+      I02: relations("all", "none"),
+      I03: { "Parallel with": "all" },
+      I04: relations("soon", "none"),
+      I05: relations("all", "all"),
+      I06: { "Parallel safety": "Safe" },
+      I07: relations("I01, I02", "none"),
+    },
+  };
+
+  const incompatible = incompatibleIncrements;
+  const others = ["I02", "I03", "I04", "I05", "I06", "I07"];
+
+  assert.deepEqual(incompatible(design, "I01", others), [
+    "I03",
+    "I04",
+    "I05",
+    "I06",
+  ]);
+  assert.deepEqual(incompatible(design, "I03", ["I01"]), ["I01"]);
+  assert.deepEqual(incompatible(design, "I09", ["I01"]), ["I01"]);
 });
 
 const COMMIT = "c".repeat(40);
@@ -5140,7 +5037,7 @@ interface DesignOptions {
 const DESIGN_HEAD = "d".repeat(40);
 
 const designFixture = async (
-  rows: readonly DesignRow[],
+  rows: readonly IncrementRow[],
   { confirm = true, approve = true }: DesignOptions = {}
 ) => {
   const f = sessionFixture({ memory: true });
@@ -5285,27 +5182,27 @@ type Mark = readonly [
 
 interface Scenario {
   name: string;
-  rows: readonly DesignRow[];
+  rows: readonly IncrementRow[];
   marks?: readonly Mark[];
   expected: JsonObject;
 }
 
 const SCENARIOS: readonly Scenario[] = [
   {
-    name: "capitalized safe fields admit every ready increment and a dependent waits",
+    name: "all-admitting fields admit every ready increment and a dependent waits",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Safe"],
-      ["I03", "I01", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "none", "all", "none"],
+      ["I03", "I01", "all", "none"],
     ],
     expected: { ...READY, increments: [seedEntry("I01"), seedEntry("I02")] },
   },
   {
-    name: "an unsafe single id makes the named increment wait",
+    name: "a listed conflict makes the named increment wait",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Unsafe beside I03"],
-      ["I03", "none", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "none", "I01", "I03"],
+      ["I03", "none", "I01", "I02"],
     ],
     expected: {
       ...READY,
@@ -5317,13 +5214,13 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    name: "an unsafe range makes every increment in it wait",
+    name: "several listed conflicts make each named increment wait",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Unsafe beside `I03`–`I04`; shares `cli.ts`"],
-      ["I03", "none", "Safe"],
-      ["I04", "none", "Safe"],
-      ["I05", "none", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "none", "I01, I05", "I03, I04"],
+      ["I03", "none", "I01, I04, I05", "I02"],
+      ["I04", "none", "I01, I03, I05", "I02"],
+      ["I05", "none", "all", "none"],
     ],
     expected: {
       ...READY,
@@ -5337,11 +5234,11 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    name: "an unrelated increment is admitted beside an unsafe pair",
+    name: "an unrelated increment is admitted beside a conflicting pair",
     rows: [
-      ["I01", "none", "Unsafe beside I02"],
-      ["I02", "none", "Unsafe beside I01"],
-      ["I03", "none", "Safe"],
+      ["I01", "none", "I03", "I02"],
+      ["I02", "none", "I03", "I01"],
+      ["I03", "none", "all", "none"],
     ],
     expected: {
       ...READY,
@@ -5353,51 +5250,17 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    name: "an increment named only after a semicolon stays compatible",
+    name: "a Parallel with that omits a ready increment makes it wait",
     rows: [
-      ["I01", "none", "Unsafe beside I02; I03 is safe"],
-      ["I02", "none", "Safe"],
-      ["I03", "none", "Safe"],
+      ["I01", "none", "I02", "none"],
+      ["I02", "none", "I01, I03", "none"],
+      ["I03", "none", "I02", "none"],
     ],
     expected: {
       ...READY,
       increments: [
         seedEntry("I01"),
-        waitEntry("I02", ["I01"]),
-        seedEntry("I03"),
-      ],
-    },
-  },
-  {
-    name: "a parenthetical id is not named but a later id is",
-    rows: [
-      ["I01", "none", "Unsafe beside I02 (see I03) and I04"],
-      ["I02", "none", "Safe"],
-      ["I03", "none", "Safe"],
-      ["I04", "none", "Safe"],
-    ],
-    expected: {
-      ...READY,
-      increments: [
-        seedEntry("I01"),
-        waitEntry("I02", ["I01"]),
-        seedEntry("I03"),
-        waitEntry("I04", ["I01"]),
-      ],
-    },
-  },
-  {
-    name: "an abbreviation does not end the unsafe clause",
-    rows: [
-      ["I01", "none", "Unsafe beside I02, e.g. I03"],
-      ["I02", "none", "Safe"],
-      ["I03", "none", "Safe"],
-    ],
-    expected: {
-      ...READY,
-      increments: [
-        seedEntry("I01"),
-        waitEntry("I02", ["I01"]),
+        seedEntry("I02"),
         waitEntry("I03", ["I01"]),
       ],
     },
@@ -5405,8 +5268,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a blocked increment never suppresses a ready one",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "none", "all", "none"],
     ],
     marks: [["I01", "blocked"]],
     expected: {
@@ -5425,8 +5288,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "an active increment and a compatible ready one are listed together",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "none", "all", "none"],
     ],
     marks: [["I01", "launched"]],
     expected: {
@@ -5438,11 +5301,11 @@ const SCENARIOS: readonly Scenario[] = [
     },
   },
   {
-    name: "a ready increment unsafe beside the active one leaves the design active",
+    name: "a ready increment in conflict with the active one leaves the design active",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Unsafe beside I01"],
-      ["I03", "I01", "Safe"],
+      ["I01", "none", "I03", "I02"],
+      ["I02", "none", "I03", "I01"],
+      ["I03", "I01", "all", "none"],
     ],
     marks: [["I01", "launched"]],
     expected: {
@@ -5458,8 +5321,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a seeded increment routes to its orchestrator brief beside a launched one",
     rows: [
-      ["I01", "none", "Unsafe beside I02"],
-      ["I02", "none", "Unsafe beside I01"],
+      ["I01", "none", "none", "I02"],
+      ["I02", "none", "none", "I01"],
     ],
     marks: [
       ["I01", "seeded"],
@@ -5482,8 +5345,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "two missing increments that exclude each other admit the first",
     rows: [
-      ["I01", "none", "unsafe beside others"],
-      ["I02", "none", "unsafe beside others"],
+      ["I01", "none", "none", "I02"],
+      ["I02", "none", "none", "I01"],
     ],
     marks: [
       ["I01", "seeded", false],
@@ -5502,8 +5365,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a seeded increment outranks a ready one",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "none", "all", "none"],
     ],
     marks: [["I01", "seeded"]],
     expected: {
@@ -5523,8 +5386,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a parent takeover of a blocked increment keeps an incompatible one waiting",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Unsafe beside I01"],
+      ["I01", "none", "none", "I02"],
+      ["I02", "none", "none", "I01"],
     ],
     marks: [
       ["I01", "blocked"],
@@ -5543,8 +5406,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a completed takeover releases the incompatible increment",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "none", "Unsafe beside I01"],
+      ["I01", "none", "none", "I02"],
+      ["I02", "none", "none", "I01"],
     ],
     marks: [
       ["I01", "blocked"],
@@ -5556,8 +5419,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a blocked increment alone needs a user decision",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "I01", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "I01", "all", "none"],
     ],
     marks: [["I01", "blocked"]],
     expected: {
@@ -5577,8 +5440,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a completed prerequisite readies its dependent",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "I01", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "I01", "all", "none"],
     ],
     marks: [["I01", "completed"]],
     expected: { ...READY, increments: [seedEntry("I02")] },
@@ -5586,8 +5449,8 @@ const SCENARIOS: readonly Scenario[] = [
   {
     name: "a design with every increment completed is complete",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "I01", "Safe"],
+      ["I01", "none", "all", "none"],
+      ["I02", "I01", "all", "none"],
     ],
     marks: [
       ["I01", "completed"],
@@ -5624,7 +5487,7 @@ for (const [host, suffix] of [
   ["claude", ""],
 ] as const) {
   test(`a design session on ${host} lists the seed action ${suffix === "" ? "without" : "with"} the effort flag`, async () => {
-    const d = await designFixture([["I01", "none", "Safe"]]);
+    const d = await designFixture([["I01", "none", "all", "none"]]);
 
     try {
       patchManifest(d.f.session, { host });
@@ -5642,7 +5505,7 @@ for (const [host, suffix] of [
 }
 
 const completedDesign = async () => {
-  const d = await designFixture([["I01", "none", "Safe"]]);
+  const d = await designFixture([["I01", "none", "all", "none"]]);
   await d.mark("I01", "completed");
 
   return d;
@@ -5747,7 +5610,7 @@ const gate = (reason: string, action: string) => ({
 });
 
 test("a design session resumes through its gates before any increment", async () => {
-  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
 
   const unconfirmed = await designFixture(rows, {
     confirm: false,
@@ -5845,7 +5708,7 @@ test("a design session resumes through its gates before any increment", async ()
 });
 
 test("a design session at medium skips approval only for a zero plan-review targets entry at medium", async () => {
-  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
 
   for (const [targets, approval] of [
     [{ medium: 0 }, false],
@@ -5883,7 +5746,7 @@ test("a design session at medium skips approval only for a zero plan-review targ
 });
 
 test("an increment session bound to a design without a plan still routes to plan-pending", async () => {
-  const d = await designFixture([["I01", "none", "Safe"]]);
+  const d = await designFixture([["I01", "none", "all", "none"]]);
 
   try {
     const manifest = { ...readManifest(d.f.session), increment: "I01" };
@@ -5903,10 +5766,10 @@ test("an increment session bound to a design without a plan still routes to plan
 });
 
 test("a legacy Priority graph header resumes as state-unreadable with the graph-header defect as evidence", async () => {
-  const d = await designFixture([["I01", "none", "Safe"]]);
+  const d = await designFixture([["I01", "none", "all", "none"]]);
 
   try {
-    const legacy = designSource([["I01", "none", "Safe"]])
+    const legacy = designSource([["I01", "none", "all", "none"]])
       .replace("| ID | Summary |", "| ID | Priority | Summary |")
       .replace("| --- | --- |", "| --- | --- | --- |")
       .replace("| I01 | Step I01 |", "| I01 | 1 | Step I01 |");
@@ -6142,7 +6005,7 @@ test("status show reports the owed lite round", async () => {
 });
 
 test("an owed design round routes after spec confirmation and ahead of design approval", async () => {
-  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
 
   const owed = {
     ...LITE_ROUTE,
@@ -6223,7 +6086,7 @@ test("an accepted MUST plan batch that round 2 re-reviews routes review-required
 });
 
 test("an accepted MUST design batch routes review-required after the spec and design gates that hold it", async () => {
-  const rows: readonly DesignRow[] = [["I01", "none", "Safe"]];
+  const rows: readonly IncrementRow[] = [["I01", "none", "all", "none"]];
   const must = { severity: "MUST" } as const;
 
   const unconfirmed = await designFixture(rows, {

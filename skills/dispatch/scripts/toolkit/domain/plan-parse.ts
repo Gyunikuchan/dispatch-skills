@@ -38,7 +38,6 @@ import {
   lintAutomatedDuplicates,
   lintCoveredByCriteria,
   lintGlanceRestatesTaskMap,
-  lintNotes,
   normalizePlanPath,
   planPathKey,
   splitTaskMapRow,
@@ -154,7 +153,6 @@ export const parsePlan = (source: string): PlanResult => {
   const overlapWarnings = lintTasks(tasks, changes, criteria, out);
   lintAutomatedDuplicates(verification, criteria, out);
   lintCoveredByCriteria(covered, criteria, out);
-  lintNotes(lines, out);
 
   if (!sectionRanges(lines, PLAN_HEADINGS.glance).length) {
     out.push(

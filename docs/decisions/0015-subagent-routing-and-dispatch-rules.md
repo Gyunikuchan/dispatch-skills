@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-04
-- **Updated**: 2026-12-14
+- **Updated**: 2026-12-15
 - **Audience**: Maintainers
 - **Absorbs**: ADR 0022 (single-sourced delegation brief)
 
@@ -40,7 +40,7 @@ The orchestrator acts as the user's deputy ([ADR 0012](0012-orchestrator-user-de
 
 Each design increment runs in its own parent-owned session through a child orchestrator on every supported host ([child orchestrators](../../skills/dispatch/references/platforms.md#child-orchestrators)). Only `claude` child orchestrators inherit the parent's model and effort; every other host documents no inheritance, so the parent passes `--parent-model-effort <text>` and the child launches with those settings (Antigravity maps only `Model`). There is no capability handshake: a child that cannot launch agents returns `blocked`, and the parent runs that increment itself. The parent keeps the design session, user gates, every `by: "user"` record and deviation rulings; the increment session lands its own caller commit.
 
-The parent derives each launch instead of assembling it. `session seed-increment` creates or reuses the increment session from the design session, and `brief orchestrator --increment <id>` (adding `--parent-model-effort <text>` on a host that does not inherit) writes the child brief from the design ledger and `parseDesign`; the parent passes no brief values. The parent appends `increment` records for the launch, the landed commit and walkthrough, and a block. Ready increments run as parallel child orchestrators only when their `Parallel safety` fields allow it: `status show --resume` admits an increment beside the active ones, and both the seed and brief steps refuse `increment-unsafe` otherwise. `worktree deliver` serializes the caller commits ([ADR 0013](0013-toolkit-and-ledger.md)). A blocked increment waits for the user and never holds back an unrelated increment.
+The parent derives each launch instead of assembling it. `session seed-increment` creates or reuses the increment session from the design session, and `brief orchestrator --increment <id>` (adding `--parent-model-effort <text>` on a host that does not inherit) writes the child brief from the design ledger and `parseDesign`; the parent passes no brief values. The parent appends `increment` records for the launch, the landed commit and walkthrough, and a block. Ready increments run as parallel child orchestrators only when their `Parallel with` and `Conflicts with` fields allow it (each admits the other and neither lists the other): `status show --resume` admits an increment beside the active ones, and both the seed and brief steps refuse `increment-unsafe` otherwise. `worktree deliver` serializes the caller commits ([ADR 0013](0013-toolkit-and-ledger.md)). A blocked increment waits for the user and never holds back an unrelated increment.
 
 ### Same-platform reasoning voices as native subagents
 

@@ -14,9 +14,7 @@ Launch one map explorer per grounding phase. You may launch research explorers a
 
 ## Scope round
 
-After `confirm` and before authoring a standalone plan or any design, ground the confirmed scope with the same launch, explorer brief and Coverage checklist. Start with questions from the confirmed spec's REQs and DECs, then any other question the orchestrator needs to plan or design. Give the explorer the governing spec path and its `<session>/<slug>.spec.context.md` map path. A later phase launches a fresh map explorer when the earlier one exceeded the limit; otherwise (including an unknown token count) the host continues the retained live explorer when it can. If the spec-phase map does not exist, ground from the spec alone.
-
-At pre-spec capture, apply the cited-path check in the [explorer brief](templates/explorer-brief.md#map-budget-and-output) and mark a failing path `(uncommitted)` in `<slug>.spec.context.md`.
+After `confirm` and before authoring a standalone plan or any design, ground the confirmed scope with the same launch and explorer brief. Start with questions from the confirmed spec's REQs and DECs, then any other question the orchestrator needs to plan or design. Give the explorer the governing spec path, its `<session>/<slug>.spec.context.md` map path and that map's fresh `lint run` findings. A later phase launches a fresh map explorer when the earlier one exceeded the limit; otherwise (including an unknown token count) the host continues the retained live explorer when it can. If the spec-phase map does not exist, ground from the spec alone.
 
 The Scope Round explorer carries forward an entry from `<session>/<slug>.spec.context.md` without re-reading it only when it meets the [explorer brief's scope-round rule](templates/explorer-brief.md#map-budget-and-output); otherwise it must re-read and re-verify the source or record it under `Not covered`. Spend the exploration budget on code-level discovery of refined `REQ`s, `DEC`s, planning-altitude test seams, callers and parallel implementations.
 
@@ -28,7 +26,7 @@ Before authoring each design increment plan, ground that increment with the same
 
 ## Check and recover
 
-Before using a map, run orchestrator `lint run` only when the explorer did not report a passing `lint run` or after the orchestrator edits the map. Relaunch a failed, timed-out or lint-failing explorer once with the error and any lint result. For a size error, ask it to compress wording while retaining every entry and `Not covered` item. If no map survives the retry, self-ground under [Publish](#publish).
+Before spec bind or downstream authoring, every context map needs a passing `lint run` on its current bytes: run it unless the explorer reported a pass on those bytes. Lint checks each cited path against `Commit:` (the lead marks each `context-uncommitted` entry `(uncommitted)`), so explorers run no `realpath` or Git. Relaunch a failed, timed-out or lint-failing explorer once with the error and any lint result. For a size error, ask it to compress wording while retaining every entry and `Not covered` item. If no map survives the retry, self-ground under [Publish](#publish).
 
 Plan and design authors whose verb guide takes context-map items take them from the spec-phase map and scope delta (the current phase map when either is absent) and apply these checks.
 
@@ -48,4 +46,4 @@ An explorer keeps its [write boundary](templates/dispatch-rules.md#write-boundar
 
 Save the initial map as `<session>/<slug>.spec.context.md`. Save a scope-round map as `<session>/<slug>.plan.context.md` or `<session>/<slug>.design.context.md`, matching the artifact it grounds.
 
-When no map survives recovery or the host has no launch tool, self-ground with the same questions, Coverage checklist, source refs, load-bearing checks and Surprise handling; save the result at the path for its phase.
+When no map survives recovery or the host has no launch tool, self-ground with the same questions, coverage, source refs, load-bearing checks and Surprise handling; save the result at the path for its phase.

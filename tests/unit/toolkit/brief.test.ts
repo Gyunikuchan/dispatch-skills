@@ -4842,9 +4842,9 @@ test("verifier lanes: write-concurrency 1 still refuses two lanes that name one 
 
 // SECTION: orchestrator brief
 const SAFE_INCREMENTS: readonly IncrementRow[] = [
-  ["I01", "none", "Safe"],
-  ["I02", "I01", "Safe"],
-  ["I03", "I02", "Safe"],
+  ["I01", "none", "all", "none"],
+  ["I02", "I01", "all", "none"],
+  ["I03", "I02", "all", "none"],
 ];
 
 const GIT_COMMIT = "c".repeat(40);
@@ -5126,7 +5126,8 @@ test("brief orchestrator derives every value from the design ledger, the bound d
       "- Paths: src/i02.ts",
       "- Behaviour: I02 behaviour is implemented.",
       "- Scope: src/i02.ts",
-      "- Parallel safety: Safe",
+      "- Parallel with: all",
+      "- Conflicts with: none",
       "- Note: Keep the parser pure",
     ]) {
       assert.ok(facts.includes(`${fact}\n`), fact);
@@ -5493,11 +5494,11 @@ test("brief orchestrator refuses an unusable request and writes no brief", async
 
 // The ledger order below differs from the graph order, so a refusal that lists ids in ledger order fails.
 const UNSAFE_INCREMENTS: readonly IncrementRow[] = [
-  ["I01", "none", "Safe"],
-  ["I02", "none", "Unsafe beside I03"],
-  ["I03", "none", "Safe"],
-  ["I04", "none", "unsafe beside `I03` (shares cli.ts); I01 is unaffected"],
-  ["I05", "none", "Safe"],
+  ["I01", "none", "all", "none"],
+  ["I02", "none", "I01, I04, I05", "I03"],
+  ["I03", "none", "I01, I05", "I02, I04"],
+  ["I04", "none", "I01, I02, I05", "I03"],
+  ["I05", "none", "all", "none"],
 ];
 
 test("brief orchestrator refuses increment-unsafe beside exactly the incompatible active increments in graph order", async () => {
@@ -6572,8 +6573,8 @@ test("assignment scaffold: a passed row of a dropped REQ is uncovered under its 
 /** Turns the fixture session into the session of increment `I01`, which the bound design scopes to REQ-1 and REQ-2 of a four-REQ spec. */
 const bindIncrementScope = async (f: Fixture) => {
   const design = incrementDesignSource([
-    ["I01", "none", "Safe"],
-    ["I02", "I01", "Safe"],
+    ["I01", "none", "I02", "none"],
+    ["I02", "I01", "I01", "none"],
   ]).replace(
     "REQ-1 strategy\nWhat.",
     "- REQ-1, REQ-2 → Load rows in `I01`.\n- REQ-3, REQ-4 → Persist rows in `I02`."

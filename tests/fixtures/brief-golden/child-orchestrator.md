@@ -11,16 +11,17 @@
 - Increment facts:
 - Summary: Step I02
 - Paths: src/i02.ts
-- Design revision: sha256:79d0f2a1a4d28d7c7455655ca229eeb7b563c620171c409ff3c840ff691f6bba
+- Design revision: sha256:cc1fa5b18d08573bacfd3ae5511729b39b7c244b2f55f8efce273504ec73bbbf
 - Inherited requirements: none
 - Design context maps: none
 - Behaviour: I02 behaviour is implemented.
 - Scope: src/i02.ts
 - Non-scope: other modules
-- Affected contracts: I02 contract
+- Affected contracts: `I02 contract`
 - Validation: node --test I02
-- Rollback boundary: revert I02
-- Parallel safety: Safe
+- Rollback boundary: revert `I02 contract`
+- Parallel with: I01
+- Conflicts with: none
 - Note: Keep the fixture state pure.
 
 ## Launch

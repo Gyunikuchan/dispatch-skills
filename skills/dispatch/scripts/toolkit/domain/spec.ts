@@ -35,8 +35,6 @@ const SPEC_SEVERITIES = {
   "id-sequence": "warning",
   "missing-acceptance": "warning",
   "duplicate-section": "warning",
-  "long-paragraph": "warning",
-  "diagram-missing-summary": "warning",
 } as const;
 
 type SpecCode = keyof typeof SPEC_SEVERITIES;

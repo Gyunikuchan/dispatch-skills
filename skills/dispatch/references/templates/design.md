@@ -60,10 +60,11 @@ _Failure modes, security, observability, migration, rollout, rollback._
 
 - Scope: <what this increment changes>
 - Non-scope: <excluded>
-- Affected contracts: <interfaces, schemas, or none>
+- Affected contracts: <each changed interface or schema in backticks, or none>
 - Validation: <completion proof>
-- Rollback boundary: <what reverting restores>
-- Parallel safety: <safe or unsafe beside which increments, and why>
+- Rollback boundary: <each contract that reverting restores, in backticks>
+- Parallel with: <all, none, or bare increment IDs such as I02, I03>
+- Conflicts with: <none, or bare increment IDs such as I02, I03>
 - Grounding leads: <leads or questions for increment grounding; omit when none>
 
 </details>
@@ -86,7 +87,7 @@ _No reviews conducted yet._
 - Risks and rollback: when material, explain reversibility, affected consumers and effects that persist after rollback.
 - Box: exact labels in order; `Increments` equals the graph row count; never live status.
 - Increment Dependency Graph: row order sets scheduling; write `Paths` as concise module or area prefixes (`skills/dispatch/references/`), not file lists.
-- Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets that contain only a file count or placeholder. Keep the required contract fields in the `Increment contract` block.
+- Increment Details: one high-level H3 per graph ID. The visible behaviour bullets are the single home for the increment's outcome and behaviour; the `increment-behaviour` warning reports missing bullets and bullets that contain only a file count or placeholder. Keep the required contract fields in the `Increment contract` block. A child plan must restate every backticked contract of `Rollback boundary` and `Affected contracts`. Two increments run in parallel only when each lists the other in `Parallel with` (or holds `all`) and neither lists the other in `Conflicts with`.
 - Grounding leads are optional. Record user preferences in the spec as a REQ, DEC or Constraint and architectural choices as AD entries. Phrase tentative hints for future increments as questions or leads. Omit unverified `path:line` citations.
 - Review Findings & Resolutions: machine-managed under [review rules](../review-rules.md); excluded from governed content.
 

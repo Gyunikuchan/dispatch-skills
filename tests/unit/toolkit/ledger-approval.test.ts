@@ -969,7 +969,7 @@ const delegatedPlan = (design: string) =>
     "",
     "## Technical-Design Traceability",
     `- Approved revision: \`${artifactHash("design", design)}\``,
-    "- Increment ID and inherited contract: I01 — Behaviour: I01 keeps work recoverable. Rollback boundary: Revert the commit.",
+    "- Increment ID and inherited contract: I01 — keeps work recoverable; reverting restores the commit.",
     "- Prerequisite evidence: none",
     "- Acceptance mapping: src/work.ts → SC1",
     "",

@@ -572,9 +572,8 @@ export interface DesignBinding {
   path: string;
   revision: string;
   increment: string;
-  /** Visible increment behaviour bullets the plan's inherited contract must cover. */
-  behaviour?: readonly string[];
-  contract: Readonly<Record<string, string>>;
+  /** Backticked contract spans per design field that the plan's inherited contract must carry. */
+  contract: Readonly<Record<string, readonly string[]>>;
   paths?: readonly string[];
 }
 
@@ -609,21 +608,25 @@ const approvedTraceDefects = (
         `Increment ID and inherited contract must name ${binding.increment}.`
       )
     );
+  } else if (
+    inherited.slice(binding.increment.length).replace(/^[\s:—–-]+/u, "") === ""
+  ) {
+    defects.push(
+      traceDefect(
+        `Increment ID and inherited contract must summarize ${binding.increment} after its ID.`
+      )
+    );
   }
 
-  for (const bullet of binding.behaviour ?? []) {
-    if (!inherited.includes(bullet)) {
-      defects.push(
-        traceDefect(`Inherited contract must cover Behaviour: ${bullet}.`)
-      );
-    }
-  }
+  const lowered = inherited.toLowerCase();
 
-  for (const [key, expected] of Object.entries(binding.contract)) {
-    if (!inherited.includes(expected)) {
-      defects.push(
-        traceDefect(`Inherited contract must cover ${key}: ${expected}.`)
-      );
+  for (const [key, spans] of Object.entries(binding.contract)) {
+    for (const span of spans) {
+      if (!lowered.includes(span.toLowerCase())) {
+        defects.push(
+          traceDefect(`Inherited contract must cover ${key}: \`${span}\`.`)
+        );
+      }
     }
   }
 

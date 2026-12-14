@@ -90,10 +90,11 @@ const DESIGN = [
   "",
   "- Scope: none",
   "- Non-scope: other modules",
-  "- Affected contracts: file output",
+  "- Affected contracts: `file output`",
   "- Validation: node --test",
-  "- Rollback boundary: Revert the landed commit",
-  "- Parallel safety: unsafe beside others",
+  "- Rollback boundary: Revert the `landed commit`",
+  "- Parallel with: none",
+  "- Conflicts with: none",
   "</details>",
   "",
   "## Final Integration",
@@ -589,7 +590,7 @@ test("lint edit refusals leave the ledger without edits", async (t) => {
 
   const contextRefusal = await run(fields, context);
   assert.equal(contextRefusal.reason, "invalid-input");
-  assert.match(contextRefusal.summary, /context map/u);
+  assert.match(contextRefusal.summary, /--edit cannot record a context map/u);
   const runResult6 = await run({ ...fields, extra: true });
 
   assert.equal(runResult6.reason, "invalid-input");

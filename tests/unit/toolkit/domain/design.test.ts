@@ -25,17 +25,22 @@ const hasDefects = (
 ): result is ReturnType<typeof parseDesign> & { defects: LintDefect[] } =>
   "defects" in result;
 
-const detail = (id: string) => `### ${id} Step
+const detail = (
+  id: string,
+  joins = "none",
+  conflicts = "none"
+) => `### ${id} Step
 - ${id} behaviour is implemented.
 <details>
 <summary>Increment contract</summary>
 
 - Scope: src/${id}.ts
 - Non-scope: other modules
-- Affected contracts: ${id} contract
+- Affected contracts: \`${id} contract\`
 - Validation: node --test ${id}
-- Rollback boundary: revert ${id}
-- Parallel safety: unsafe beside others
+- Rollback boundary: revert \`${id} contract\`
+- Parallel with: ${joins}
+- Conflicts with: ${conflicts}
 </details>
 `;
 
@@ -141,7 +146,7 @@ test("design increments parse behaviour bullets and warn on missing or file-coun
 });
 
 test("design notices warn without blocking while structural findings block", () => {
-  // Optional grounding leads parse; filler leads warn.
+  // Optional grounding leads parse.
   assert.deepEqual(designResult.warnings, []);
   assert.equal(design.details["I01"]?.["Grounding leads"], undefined);
   const lead = "Can the importer reuse the existing CSV reader?";
@@ -155,7 +160,7 @@ test("design notices warn without blocking while structural findings block", () 
   assert.ok(result.ok, JSON.stringify(result));
   assert.deepEqual(result.warnings, []);
   assert.equal(result.design.details["I01"]?.["Grounding leads"], lead);
-  assert.deepEqual(codes(withLead.replace(lead, "n/a")), ["filler-note"]);
+  assert.deepEqual(codes(withLead.replace(lead, "n/a")), []);
 
   // Summary-box and Approach findings block.
   const presented = parseDesign(
@@ -176,7 +181,7 @@ test("design notices warn without blocking while structural findings block", () 
     ]
   );
 
-  // At a Glance is required: its absence blocks while order and long paragraphs warn.
+  // At a Glance is required: its absence blocks while order warns.
   const glance = "## At a Glance\n- Stage the importer.\n\n";
   const missing = parseDesign(DESIGN.replace(glance, ""));
   assert.equal(missing.ok, false);
@@ -204,24 +209,13 @@ test("design notices warn without blocking while structural findings block", () 
     )
   );
 
-  const source = DESIGN.replace(
-    "What.",
-    `\n${new Array(61).fill("word").join(" ")}`
+  // A long paragraph is no finding.
+  const long = parseDesign(
+    DESIGN.replace("What.", `\n${new Array(61).fill("word").join(" ")}`)
   );
 
-  const long = parseDesign(source);
   assert.ok(long.ok);
-  assert.deepEqual(
-    long.warnings
-      .filter((item) => item.code === "long-paragraph")
-      .map((item) => [item.line, item.severity]),
-    [
-      [
-        source.split("\n").findIndex((line) => line.startsWith("word ")) + 1,
-        "warning",
-      ],
-    ]
-  );
+  assert.deepEqual(long.warnings, []);
   assert.deepEqual(long.design.increments, design.increments);
   assert.ok(long.design.governedText.includes(glance.trim()));
   assert.ok(
@@ -272,9 +266,9 @@ test("design: graph cycles are rejected", () => {
     ).includes("summary-label")
   );
   assert.ok(
-    codes(DESIGN.replace("- Rollback boundary: revert I02\n", "")).includes(
-      "missing-increment-field"
-    )
+    codes(
+      DESIGN.replace("- Rollback boundary: revert `I02 contract`\n", "")
+    ).includes("missing-increment-field")
   );
   assert.ok(
     codes(DESIGN.replace("## Final Integration\n", "## Finale\n")).includes(
@@ -373,7 +367,7 @@ const binding = {
   path: "importer.design.md",
   revision: hash,
   increment: "I01",
-  contract: { "Rollback boundary": "Revert the first increment" },
+  contract: { "Rollback boundary": ["Revert the first increment"] },
   paths: ["src/a.ts"],
 };
 
@@ -473,7 +467,7 @@ test("template traceability binds Parent path, revision, increment, contract and
     { ...binding, path: "other.design.md" },
     { ...binding, revision: `sha256:${"b".repeat(64)}` },
     { ...binding, increment: "I02" },
-    { ...binding, contract: { "Rollback boundary": "Revert everything" } },
+    { ...binding, contract: { "Rollback boundary": ["Revert everything"] } },
     { ...binding, paths: ["src/b.ts"] },
   ]) {
     const found = validateDesignTraceability(plan, other);
@@ -702,7 +696,7 @@ test("a design omitting a governing requirement from Approach is unsatisfied", (
   );
 });
 
-test("design parser validates six-field increment contract, reordered sections, and diagram summaries", () => {
+test("design parser validates the seven-field increment contract and reordered sections, and ignores diagram summaries", () => {
   assert.ok(parseDesign(DESIGN).ok);
   assert.deepEqual(designResult.warnings, []);
 
@@ -712,7 +706,8 @@ test("design parser validates six-field increment contract, reordered sections, 
     "Affected contracts",
     "Validation",
     "Rollback boundary",
-    "Parallel safety",
+    "Parallel with",
+    "Conflicts with",
   ]);
 
   // The folded labeled wrapper never leaks into visible behaviour.
@@ -726,7 +721,8 @@ test("design parser validates six-field increment contract, reordered sections, 
     "Affected contracts",
     "Validation",
     "Rollback boundary",
-    "Parallel safety",
+    "Parallel with",
+    "Conflicts with",
   ]) {
     const source = DESIGN.replace(new RegExp(`^- ${field}: .*\n`, "mu"), "");
     const result = parseDesign(source);
@@ -756,32 +752,11 @@ test("design parser validates six-field increment contract, reordered sections, 
     "- Stage the importer.\n\n```mermaid\nflowchart LR\n  A --> B\n```";
 
   const unsummarized = DESIGN.replace("- Stage the importer.", glance);
-  const result = parseDesign(unsummarized);
 
-  assert.ok(result.ok);
-  assert.deepEqual(
-    result.warnings.map(({ code, severity, line }) => [code, severity, line]),
-    [
-      [
-        "diagram-missing-summary",
-        "warning",
-        unsummarized.split("\n").indexOf("```mermaid") + 1,
-      ],
-    ]
-  );
-
-  assert.deepEqual(
-    codes(
-      unsummarized.replace(
-        "  A --> B\n```",
-        "  A --> B\n```\nText summary: A leads to B."
-      )
-    ),
-    []
-  );
+  assert.deepEqual(codes(unsummarized), []);
 });
 
-test("design traceability checks each visible increment behaviour bullet and the rollback contract", () => {
+test("design traceability needs every backticked contract span and a summary after the increment ID, in any wording and case", () => {
   const traced = (inherited: string) =>
     makePlan({
       box: { Parent: `\`${binding.path}\` · I01` },
@@ -796,41 +771,266 @@ test("design traceability checks each visible increment behaviour bullet and the
 
   const bound = {
     ...binding,
-    behaviour: ["Files compare by content", "Delivery stays atomic"],
-    contract: { "Rollback boundary": "Revert the commit" },
+    contract: {
+      "Rollback boundary": ["compareFiles", "Delivery.commit"],
+      "Affected contracts": ["lint run"],
+    },
   };
 
+  const found = (inherited: string) =>
+    validateDesignTraceability(traced(inherited), bound);
+
+  const messages = (inherited: string) =>
+    found(inherited).map((item) => item.message);
+
   assert.deepEqual(
-    validateDesignTraceability(
-      traced(
-        "I01 — Files compare by content; Delivery stays atomic. Rollback: Revert the commit"
-      ),
-      bound
+    messages(
+      "I01 — Reverting restores COMPAREFILES and delivery.COMMIT; the lint run output stays."
     ),
     []
   );
 
-  const drifted = validateDesignTraceability(
-    traced("I01 — Files compare by content. Rollback: Revert the commit"),
-    bound
+  assert.deepEqual(
+    found("I01 — Reverting restores compareFiles and the lint run output.").map(
+      ({ code, severity, message }) => ({ code, severity, message })
+    ),
+    [
+      {
+        code: "design-traceability",
+        severity: "defect",
+        message:
+          "Inherited contract must cover Rollback boundary: `Delivery.commit`.",
+      },
+    ]
   );
 
-  assert.deepEqual(
-    drifted.map((item) => [item.code, item.severity, item.message]),
+  assert.deepEqual(messages("I01 — compareFiles and Delivery.commit return."), [
+    "Inherited contract must cover Affected contracts: `lint run`.",
+  ]);
+
+  assert.deepEqual(messages("I01"), [
+    "Increment ID and inherited contract must summarize I01 after its ID.",
+    "Inherited contract must cover Rollback boundary: `compareFiles`.",
+    "Inherited contract must cover Rollback boundary: `Delivery.commit`.",
+    "Inherited contract must cover Affected contracts: `lint run`.",
+  ]);
+});
+
+const designDefects = (source: string) => {
+  const result = parseDesign(source);
+
+  return hasDefects(result)
+    ? result.defects.map(({ code, severity, message }) => ({
+        code,
+        severity,
+        message,
+      }))
+    : [];
+};
+
+/** `DESIGN` with the two increments' `Parallel with` and `Conflicts with` values. */
+const withRelations = (
+  first: readonly [string, string],
+  second: readonly [string, string]
+) =>
+  DESIGN.replace(detail("I01"), detail("I01", ...first)).replace(
+    detail("I02"),
+    detail("I02", ...second)
+  );
+
+test("parallel-contract accepts agreeing pairs and ignores a legacy Parallel safety line", () => {
+  for (const [first, second] of [
     [
-      [
-        "design-traceability",
-        "defect",
-        "Inherited contract must cover Behaviour: Delivery stays atomic.",
-      ],
+      ["none", "none"],
+      ["none", "none"],
+    ],
+    [
+      ["I02", "none"],
+      ["I01", "none"],
+    ],
+    [
+      ["all", "none"],
+      ["all", "none"],
+    ],
+    [
+      ["I02", "none"],
+      ["all", "none"],
+    ],
+    [
+      ["none", "I02"],
+      ["none", "I01"],
+    ],
+  ] as const) {
+    assert.deepEqual(designDefects(withRelations(first, second)), []);
+    assert.ok(parseDesign(withRelations(first, second)).ok);
+  }
+
+  const legacy = parseDesign(
+    DESIGN.replace(
+      "- Parallel with: none",
+      "- Parallel safety: Safe\n- Parallel with: none"
+    )
+  );
+
+  assert.ok(legacy.ok, JSON.stringify(legacy));
+  assert.equal(legacy.design.details["I01"]?.["Parallel safety"], "Safe");
+});
+
+test("parallel-contract rejects malformed, unknown, self, contradictory and asymmetric values", () => {
+  const cases: readonly [
+    string,
+    readonly [string, string],
+    readonly [string, string],
+    RegExp,
+  ][] = [
+    [
+      "prose",
+      ["safe", "none"],
+      ["none", "none"],
+      /"Parallel with" must be all, none or bare/u,
+    ],
+    [
+      "backticked ID",
+      ["`I02`", "none"],
+      ["none", "none"],
+      /"Parallel with" must be/u,
+    ],
+    [
+      "trailing comma",
+      ["I02,", "none"],
+      ["I01", "none"],
+      /"Parallel with" must be/u,
+    ],
+    [
+      "all in conflicts",
+      ["none", "all"],
+      ["none", "none"],
+      /"Conflicts with" must be none or bare/u,
+    ],
+    [
+      "mixed all",
+      ["all, I02", "none"],
+      ["none", "none"],
+      /"Parallel with" must be/u,
+    ],
+    [
+      "unknown ID",
+      ["I09", "none"],
+      ["none", "none"],
+      /names unknown increment I09/u,
+    ],
+    [
+      "self in parallel",
+      ["I01", "none"],
+      ["none", "none"],
+      /"Parallel with" names itself/u,
+    ],
+    [
+      "self in conflicts",
+      ["none", "I01"],
+      ["none", "none"],
+      /"Conflicts with" names itself/u,
+    ],
+    [
+      "all with conflicts",
+      ["all", "I02"],
+      ["none", "I01"],
+      /"Parallel with: all" beside conflicts/u,
+    ],
+    ["ID in both", ["I02", "I02"], ["I01", "I01"], /names I02 in both/u],
+    [
+      "asymmetric parallel",
+      ["I02", "none"],
+      ["none", "none"],
+      /disagree: only one lists the other in "Parallel with"/u,
+    ],
+    [
+      "all against none",
+      ["all", "none"],
+      ["none", "none"],
+      /disagree: only one lists the other in "Parallel with"/u,
+    ],
+    [
+      "asymmetric conflict",
+      ["none", "I02"],
+      ["none", "none"],
+      /disagree: only one lists the other in "Conflicts with"/u,
+    ],
+    [
+      "conflict beside parallel",
+      ["none", "I02"],
+      ["I01", "I01"],
+      /names I01 in both|contradict/u,
+    ],
+  ];
+
+  for (const [label, first, second, message] of cases) {
+    const defects = designDefects(withRelations(first, second));
+
+    assert.ok(defects.length > 0, label);
+    assert.ok(
+      defects.every(
+        ({ code, severity }) =>
+          code === "parallel-contract" && severity === "defect"
+      ),
+      label
+    );
+    assert.ok(
+      defects.some((item) => message.test(item.message)),
+      `${label}: ${JSON.stringify(defects)}`
+    );
+    assert.equal(parseDesign(withRelations(first, second)).ok, false, label);
+  }
+});
+
+test("missing-boundary-tokens blocks a token-free Rollback boundary or Affected contracts but not Affected contracts none", () => {
+  assert.deepEqual(
+    designDefects(
+      DESIGN.replace(
+        "- Rollback boundary: revert `I01 contract`",
+        "- Rollback boundary: revert I01"
+      )
+    ),
+    [
+      {
+        code: "missing-boundary-tokens",
+        severity: "defect",
+        message:
+          'Increment I01 "Rollback boundary" holds no backticked contract; put each restored or changed contract in backticks.',
+      },
     ]
   );
 
   assert.deepEqual(
-    validateDesignTraceability(
-      traced("I01 — Files compare by content; Delivery stays atomic."),
-      bound
-    ).map((item) => item.message),
-    ["Inherited contract must cover Rollback boundary: Revert the commit."]
+    designDefects(
+      DESIGN.replace(
+        "- Affected contracts: `I02 contract`",
+        "- Affected contracts: I02 contract"
+      )
+    ).map((item) => item.code),
+    ["missing-boundary-tokens"]
+  );
+
+  for (const none of ["none", "None."]) {
+    assert.deepEqual(
+      designDefects(
+        DESIGN.replace(
+          "- Affected contracts: `I02 contract`",
+          `- Affected contracts: ${none}`
+        )
+      ),
+      [],
+      none
+    );
+  }
+
+  assert.deepEqual(
+    designDefects(
+      DESIGN.replace(
+        "- Rollback boundary: revert `I01 contract`",
+        "- Rollback boundary: none"
+      )
+    ).map((item) => item.code),
+    ["missing-boundary-tokens"]
   );
 });

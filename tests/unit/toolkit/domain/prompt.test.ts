@@ -2587,7 +2587,7 @@ test("design context lists the pinned increment's contract and is empty without 
   assert.match(section, /Increment I01 of `strategy\.design\.md`/u);
   assert.match(section, /- Behaviour: I01 keeps work recoverable\.\n/u);
   assert.match(section, /- Validation: node --test\n/u);
-  assert.match(section, /- Rollback boundary: Revert the commit/u);
+  assert.match(section, /- Rollback boundary: Revert the `commit`/u);
   assert.doesNotMatch(section, /- Outcome:|Observable behavior/u);
 
   // Several visible bullets join into one Behaviour row.

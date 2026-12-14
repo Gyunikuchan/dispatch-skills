@@ -8,9 +8,7 @@ Notes that explain a lint code. Read when that lint code is reported.
 
 - Task behaviour: put one or more observable bullets first in the task, before its optional visual and the `Worker spec & file changes` block that holds `Constraints:` and `Overlap:`. The `task-behaviour` warning reports missing bullets and bullets containing only a file count or placeholder; place useful section visuals after the bullets under the [visual-aid guide](../artifact-readability.md).
 
-- Diagram summary: a `mermaid` block whose next non-blank line is not `Text summary: <text>` is a `diagram-missing-summary` warning.
-
-- Traceability: with a design-bound plan, `Increment ID and inherited contract` must contain each visible increment behaviour bullet and the `Rollback boundary` text verbatim, backticks ignored; a missing one is a `design-traceability` defect.
+- Traceability: with a design-bound plan, `Increment ID and inherited contract` must contain each backticked span of the increment's `Rollback boundary` and `Affected contracts`, case and backticks ignored; a missing span is a `design-traceability` defect.
 
 - Check: list only this criterion's tests. Select by literal behavior title with the project runner's filter (e.g. `npx jest tests/a.test.ts -t "<title>"`, `pytest tests/test_a.py -k "<name>"`) and fail on zero selected tests. A title-filtered Check does not cover its file; also run each filtered file unfiltered in another Check or under Automated Tests. A Check that names test-like paths but none of the criterion's runnable Tests is a `criterion-check-tests` warning; aggregate Checks such as `npm test` are exempt. A broad or slow required gate belongs in a criterion Check command. A Check command or test file name that contains a criterion or finding ID is a `plan-id-in-test-name` warning.
 

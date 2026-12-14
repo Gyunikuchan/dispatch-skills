@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-29
-- **Updated**: 2026-12-04
+- **Updated**: 2026-12-15
 - **Audience**: Maintainers
 
 ## Context
@@ -20,6 +20,8 @@ For `plan`, `design` and `implement` runs that author a plan or design, Dispatch
 Dispatch defines two explorer kinds (map and research). Each platform has one utility configuration entry with a required token limit. Each grounding phase uses one map explorer; independent topics use parallel research explorers. An explorer that the orchestrator or a child orchestrator launches is a lead and may nest one level; leads nest when the expected reading exceeds 75% of the platform token limit (the split margin `brief explorer` renders), and a nested explorer launches nothing. Launch text comes from the [dispatch-rules template](../../skills/dispatch/references/templates/dispatch-rules.md) ([ADR 0015](0015-subagent-routing-and-dispatch-rules.md)). Gaps route to a follow-up to the lead or a research explorer. Map replies carry only path, lint status and counts, with a delta for scope rounds that have a spec-phase baseline. Follow-ups answer inline with cited sources. General explorer routing outside grounding follows [ADR 0015](0015-subagent-routing-and-dispatch-rules.md). The operational sequence lives in the [spec stage reference](../../skills/dispatch/references/spec-stage.md).
 
 An explicit run level stays in force. Otherwise, Dispatch proposes and records a level after it authors and lints the plan or design, before the first review. The review uses that level; the user confirms a proposed level with artifact approval after review. For a design, record the level before design review and carry it to increment plans. Review or implementation may raise it to `high` and record the change in the ledger, but it never decreases mid-run. `xhigh` and `max` remain user-selected. The level rubric and resolution order live in the [configuration guide](../../skills/dispatch/references/readme/configuration.md#understand-levels-and-pins).
+
+All three grounding rounds (pre-spec, the post-confirm Scope Round and per-increment design grounding) stay mandatory. The user reviewed a proposal to cut ceremony and decided to keep the multiple rounds because they have proven very useful in use; this ADR records that empirical confirmation as the reason, so a later cost cut starts from the rounds and trims only their mechanical overhead. Two cuts follow. Explorers cover each surface the change can break (consumers and callers, tests, pins, size ceilings and generators, saved states and configs, platform branches) with no fixed checklist and no entry for an irrelevant surface. `lint run` owns the Git check on cited paths: it compares each against the map's required `Commit:` and fails a map until each path that is not committed and clean carries `(uncommitted)`, so explorers run no `realpath`, `git ls-tree` or `git diff`, and a passing `lint run` on a map's current bytes gates spec bind and downstream authoring.
 
 Pre-spec grounding and the post-confirm Scope Round stay separate stages, as do Spec and Plan. Spec refinement introduces requirements and decisions whose repository impact needs rigorous code-level verification before planning, so the Scope Round never collapses into spec authoring. Carrying forward only verified unchanged baseline entries keeps the map complete while freeing the explorer budget for new requirements, local seams, callers and `Not covered` items.
 

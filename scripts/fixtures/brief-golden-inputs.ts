@@ -72,10 +72,11 @@ const PLAN = [
 export type IncrementRow = readonly [
   id: string,
   prerequisites: string,
-  safety: string,
+  parallelWith: string,
+  conflictsWith: string,
 ];
 
-/** A design that `parseDesign` accepts; each row sets one increment's prerequisites and `Parallel safety` field. */
+/** A design that `parseDesign` accepts; each row sets one increment's prerequisites and `Parallel with` and `Conflicts with` fields. */
 export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
   [
     "# Importer design",
@@ -110,7 +111,7 @@ export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
     ),
     "",
     "## Increment Details",
-    ...rows.flatMap(([id, , safety]) => [
+    ...rows.flatMap(([id, , parallelWith, conflictsWith]) => [
       `### ${id} Step`,
       `- ${id} behaviour is implemented.`,
       "<details>",
@@ -118,10 +119,11 @@ export const incrementDesignSource = (rows: readonly IncrementRow[]) =>
       "",
       `- Scope: src/${id.toLowerCase()}.ts`,
       "- Non-scope: other modules",
-      `- Affected contracts: ${id} contract`,
+      `- Affected contracts: \`${id} contract\``,
       `- Validation: node --test ${id}`,
-      `- Rollback boundary: revert ${id}`,
-      `- Parallel safety: ${safety}`,
+      `- Rollback boundary: revert \`${id} contract\``,
+      `- Parallel with: ${parallelWith}`,
+      `- Conflicts with: ${conflictsWith}`,
       "</details>",
       "",
     ]),
@@ -177,8 +179,8 @@ export const BRIEF_GOLDEN_INPUTS = {
     parentModelEffort: "claude-sonnet, high",
     designFile: "fixture-increments.design.md",
     rows: [
-      ["I01", "none", "Safe"],
-      ["I02", "I01", "Safe"],
+      ["I01", "none", "I02", "none"],
+      ["I02", "I01", "I01", "none"],
     ] satisfies readonly IncrementRow[],
     walkthroughFile: "docs/i01.walkthrough.md",
     note: "Keep the fixture state pure.",

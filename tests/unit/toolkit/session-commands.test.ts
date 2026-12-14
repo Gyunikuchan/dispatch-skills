@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+import { incrementDesignSource } from "../../../scripts/fixtures/brief-golden-inputs.ts";
+import type { IncrementRow } from "../../../scripts/fixtures/brief-golden-inputs.ts";
 import { writeDb } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import {
   canonicalRepositoryRoot,
@@ -36,74 +38,15 @@ import {
 import type { JsonObject } from "../../helpers/guards.ts";
 import { sessionFixture } from "./helpers/session.ts";
 
-type Row = readonly [id: string, prerequisites: string, safety: string];
-
-const designSource = (rows: readonly Row[]) =>
-  [
-    "# Importer design",
-    "",
-    `> **Parent:** \`mission.spec.md\` · sha256:${"a".repeat(64)}`,
-    "> **Decide:** none",
-    "> **Risk:** med — touches ingestion",
-    `> **Increments:** ${rows.length}`,
-    "",
-    "## At a Glance",
-    "- Stage the importer.",
-    "",
-    "## Approach",
-    "REQ-1 strategy",
-    "What.",
-    "",
-    "## Architecture & Boundaries",
-    "How.",
-    "",
-    "## Alternatives & Decisions",
-    "Chosen.",
-    "",
-    "## Risks, Security & Operations",
-    "Risks.",
-    "",
-    "## Increment Dependency Graph",
-    "| ID | Summary | Prerequisites | Paths |",
-    "| --- | --- | --- | --- |",
-    ...rows.map(
-      ([id, prerequisites]) =>
-        `| ${id} | Step ${id} | ${prerequisites} | src/${id.toLowerCase()}.ts |`
-    ),
-    "",
-    "## Increment Details",
-    ...rows.flatMap(([id, , safety]) => [
-      `### ${id} Step`,
-      `- ${id} behaviour is implemented.`,
-      "<details>",
-      "<summary>Increment contract</summary>",
-      "",
-      `- Scope: src/${id.toLowerCase()}.ts`,
-      "- Non-scope: other modules",
-      `- Affected contracts: ${id} contract`,
-      `- Validation: node --test ${id}`,
-      `- Rollback boundary: revert ${id}`,
-      `- Parallel safety: ${safety}`,
-      "</details>",
-      "",
-    ]),
-    "## Final Integration",
-    "Run everything.",
-    "",
-    "## Review Findings & Resolutions",
-    "*No reviews conducted yet.*",
-    "",
-  ].join("\n");
-
 const NOW = new Date("2026-12-08T10:00:00.000Z");
 const LATER = new Date("2026-12-08T10:07:00.000Z");
 const HOST = "claude";
 const COMMIT = "c".repeat(40);
 
-const SAFE_ROWS: readonly Row[] = [
-  ["I01", "none", "Safe"],
-  ["I02", "I01", "Safe"],
-  ["I03", "none", "Safe"],
+const SAFE_ROWS: readonly IncrementRow[] = [
+  ["I01", "none", "all", "none"],
+  ["I02", "I01", "all", "none"],
+  ["I03", "none", "all", "none"],
 ];
 
 const tree = (dir: string): string[] =>
@@ -136,7 +79,7 @@ interface RepoOptions {
 
 /** A temporary repository with a bound, confirmed and approved design session. */
 const seedRepo = async (
-  rows: readonly Row[] = SAFE_ROWS,
+  rows: readonly IncrementRow[] = SAFE_ROWS,
   { approve = true, level = "medium" }: RepoOptions = {}
 ) => {
   const f = sessionFixture();
@@ -147,7 +90,10 @@ const seedRepo = async (
 
   fs.mkdirSync(path.join(root, ".git"));
   fs.writeFileSync(path.join(root, "mission.spec.md"), "mission");
-  fs.writeFileSync(path.join(root, "work.design.md"), designSource(rows));
+  fs.writeFileSync(
+    path.join(root, "work.design.md"),
+    incrementDesignSource(rows)
+  );
 
   const design = initSession({
     repositoryRoot: root,
@@ -352,8 +298,8 @@ test("each refused seed writes nothing", async () => {
   const gated = await seedRepo(SAFE_ROWS);
 
   const unsafe = await seedRepo([
-    ["I01", "none", "Safe"],
-    ["I02", "none", "Unsafe beside I01"],
+    ["I01", "none", "none", "I02"],
+    ["I02", "none", "none", "I01"],
   ]);
 
   const foreign = await seedRepo();
@@ -556,15 +502,15 @@ test("--parent-model-effort without --brief refuses usage before it seeds", asyn
 
 test("a rerun on a seeded increment reuses it although its own field excludes every other increment", async () => {
   const blanket = await seedRepo([
-    ["I01", "none", "unsafe beside others"],
-    ["I02", "none", "Safe"],
+    ["I01", "none", "none", "I02"],
+    ["I02", "none", "none", "I01"],
   ]);
 
   const covering = await seedRepo([
-    ["I01", "none", "Safe"],
-    ["I02", "none", "Safe"],
-    ["I03", "none", "Unsafe beside I02–I04"],
-    ["I04", "none", "Safe"],
+    ["I01", "none", "all", "none"],
+    ["I02", "none", "I01, I04", "I03"],
+    ["I03", "none", "I01", "I02, I04"],
+    ["I04", "none", "I01, I02", "I03"],
   ]);
 
   try {
@@ -586,8 +532,8 @@ test("a rerun on a seeded increment reuses it although its own field excludes ev
 
 test("a missing increment is reseeded into a new folder and the new directory is recorded", async () => {
   const r = await seedRepo([
-    ["I01", "none", "unsafe beside others"],
-    ["I02", "none", "Safe"],
+    ["I01", "none", "none", "I02"],
+    ["I02", "none", "none", "I01"],
   ]);
 
   try {

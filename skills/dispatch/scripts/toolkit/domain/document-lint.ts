@@ -1,10 +1,5 @@
 import { FINDING_ID_SOURCE } from "./ids.ts";
-import {
-  closesFence,
-  isDetailWrapper,
-  openingFence,
-  withoutSections,
-} from "./markdown-structure.ts";
+import { withoutSections } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 
 export const RESOLUTION_TITLE = "Review Findings & Resolutions";
@@ -55,50 +50,9 @@ const partitionFindings = (found: readonly LintDefect[]) => ({
   warnings: found.filter((item) => item.severity === "warning"),
 });
 
-type ProseCode = "long-paragraph" | "section-order" | "diagram-missing-summary";
+type ProseCode = "section-order";
 
 type BoxCode = "missing-summary-box" | "summary-label";
-
-const LONG_PARAGRAPH_WORDS = 60;
-
-/** Count prose only; structural boundaries also stop a preceding paragraph. */
-const lintLongParagraphs = (lines: readonly StructuralLine[]) => {
-  const out: { line: number; words: number }[] = [];
-  let paragraph: { line: number; words: number } | null = null;
-
-  const finish = () => {
-    if (paragraph && paragraph.words > LONG_PARAGRAPH_WORDS) {
-      out.push(paragraph);
-    }
-
-    paragraph = null;
-  };
-
-  for (const entry of lines) {
-    const { text } = entry;
-
-    if (
-      !text.trim() ||
-      /^(?:#{1,6}\s|\s*(?:[-*+]\s|\d+[.)]\s|\|))/u.test(text) ||
-      isDetailWrapper(text)
-    ) {
-      finish();
-      continue;
-    }
-
-    if (!paragraph && /^\s/u.test(text)) {
-      continue;
-    }
-
-    paragraph ??= { line: entry.line, words: 0 };
-
-    paragraph.words += text.trim().split(/\s+/u).length;
-  }
-
-  finish();
-
-  return out;
-};
 
 /** Each present `order` heading must follow every earlier-listed present heading; absent and unlisted `##` sections are ignored. */
 const lintSectionOrder = (
@@ -128,73 +82,6 @@ const lintSectionOrder = (
     } else {
       latest = { rank, heading };
     }
-  }
-
-  return out;
-};
-
-const MERMAID_INFO = /^mermaid(?:\s|$)/iu;
-const TEXT_SUMMARY = /^Text summary:\s*\S/iu;
-
-/** Index of the fence line that closes `fence`, or -1. */
-const findCloser = (
-  lines: readonly StructuralLine[],
-  from: number,
-  fence: Parameters<typeof closesFence>[1]
-) =>
-  lines.findIndex(
-    (entry, offset) =>
-      offset >= from && entry.fenced && closesFence(entry.original, fence)
-  );
-
-/** True when the first non-blank line after `closer` is a non-empty `Text summary:`. */
-const hasTextSummary = (lines: readonly StructuralLine[], closer: number) => {
-  if (closer === -1) {
-    return false;
-  }
-
-  const next = lines
-    .slice(closer + 1)
-    .find((entry) => entry.fenced || entry.text.trim() !== "");
-
-  return (
-    next !== undefined && !next.fenced && TEXT_SUMMARY.test(next.text.trim())
-  );
-};
-
-/** Warns on each outer `mermaid` fence lacking a `Text summary:` line next; other outer fences are skipped whole, so nested examples never count. */
-const lintMermaidSummaries = (
-  lines: readonly StructuralLine[],
-  lint: Linter<ProseCode>
-) => {
-  const out: LintDefect[] = [];
-  let index = 0;
-
-  while (index < lines.length) {
-    const opener = lines[index];
-
-    const fence =
-      opener?.fenced === true ? openingFence(opener.original) : null;
-
-    index += 1;
-
-    if (opener === undefined || fence === null) {
-      continue;
-    }
-
-    const closer = findCloser(lines, index, fence);
-
-    if (MERMAID_INFO.test(fence.info) && !hasTextSummary(lines, closer)) {
-      out.push(
-        lint(
-          "diagram-missing-summary",
-          opener.line,
-          'Add a "Text summary: <one sentence>" line directly after this mermaid diagram.'
-        )
-      );
-    }
-
-    index = closer === -1 ? lines.length : closer + 1;
   }
 
   return out;
@@ -456,20 +343,7 @@ export const lintDocumentShell = (
 ) => {
   const out = [...found];
 
-  for (const { line, words } of lintLongParagraphs(lines)) {
-    out.push(
-      schema.lint(
-        "long-paragraph",
-        line,
-        `Prose paragraph has ${words} words; use bullets or shorten it to ${LONG_PARAGRAPH_WORDS} words.`
-      )
-    );
-  }
-
-  out.push(
-    ...lintSectionOrder(lines, schema.sectionOrder, schema.lint),
-    ...lintMermaidSummaries(lines, schema.lint)
-  );
+  out.push(...lintSectionOrder(lines, schema.sectionOrder, schema.lint));
 
   if (schema.box) {
     out.push(...lintSummaryBox(source, schema.box, schema.lint));
@@ -481,7 +355,8 @@ export const lintDocumentShell = (
 // SECTION: Filler notes
 
 // CommonMark spans close on a backtick run of the opener's exact length.
-const CODE_SPAN = /(?<!`)(?<cap1>`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
+export const CODE_SPAN =
+  /(?<!`)(?<cap1>`+)(?!`)(?<cap2>[\s\S]*?)(?<!`)\1(?!`)/gu;
 
 const FILLER = new Set([
   "same",

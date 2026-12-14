@@ -49,6 +49,7 @@ const IDEMPOTENT_READS = new Set([
   "rev-parse",
   "diff",
   "ls-files",
+  "ls-tree",
   "cat-file",
   "merge-base",
   "show",

@@ -1010,6 +1010,44 @@ export const scenarios: readonly Scenario[] = [
     ],
   },
   {
+    name: "a commit's tree and the paths changed since it, as a citation check reads them",
+    steps: [
+      write("keep.txt", "keep\n"),
+      write("src.txt", "same\n"),
+      commit("c1", "one"),
+      git(["rev-parse", "--verify", "--quiet", "<c1>^{commit}"], {
+        stdout: "<c1>\n",
+      }),
+      git(["rev-parse", "--verify", "--quiet", "<c1:7>^{commit}"], {
+        stdout: "<c1>\n",
+      }),
+      git(["rev-parse", "--verify", "--quiet", `${ABSENT}^{commit}`], no()),
+      git(["ls-tree", "-r", "--name-only", "-z", "<c1>"], {
+        stdout: "keep.txt\0src.txt\0",
+      }),
+      git(["diff", "--name-only", "--no-renames", "-z", "<c1>", "--"], {
+        stdout: "",
+      }),
+      // An unstaged rename lists its source only: the untracked destination is in neither Git source.
+      { remove: "main/src.txt" },
+      write("dst.txt", "same\n"),
+      git(["diff", "--name-only", "--no-renames", "-z", "<c1>", "--"], {
+        stdout: "src.txt\0",
+      }),
+      write("keep.txt", "edited\n"),
+      git(["diff", "--name-only", "--no-renames", "-z", "<c1>", "--"], {
+        stdout: "keep.txt\0src.txt\0",
+      }),
+      commit("c2", "two"),
+      git(["ls-tree", "-r", "--name-only", "-z", "<c1>"], {
+        stdout: "keep.txt\0src.txt\0",
+      }),
+      git(["ls-tree", "-r", "--name-only", "-z", "<c2>"], {
+        stdout: "dst.txt\0keep.txt\0",
+      }),
+    ],
+  },
+  {
     name: "rev-list walks commit ranges",
     steps: [
       ...threeCommits,

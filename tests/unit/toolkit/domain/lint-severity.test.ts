@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { lintCitations } from "../../../../skills/dispatch/scripts/toolkit/domain/citations.ts";
 import { lintContextMap } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
+import type { ContextPathStatus } from "../../../../skills/dispatch/scripts/toolkit/domain/context.ts";
 import {
   parseDesign,
   validateApproachRequirements,
@@ -77,16 +78,13 @@ const PLAN_SEVERITIES: Readonly<Record<PlanCode, Severity>> = {
   "criterion-tests-path": "warning",
   cycle: "warning",
   "design-traceability": "defect",
-  "diagram-missing-summary": "warning",
   "duplicate-change-path": "defect",
   "duplicate-id": "defect",
-  "filler-note": "warning",
   "generated-command": "warning",
   "generated-inputs": "warning",
   "glance-restates-task-map": "warning",
   "governing-missing": "defect",
   "invalid-change-path": "defect",
-  "long-paragraph": "warning",
   "missing-prerequisite": "warning",
   "missing-satisfies": "warning",
   "missing-seams": "warning",
@@ -135,10 +133,11 @@ const detail = (id: string) => `### ${id}
 
 - Scope: src/${id}.ts
 - Non-scope: other modules
-- Affected contracts: ${id} contract
+- Affected contracts: \`${id} contract\`
 - Validation: node --test ${id}
-- Rollback boundary: revert ${id}
-- Parallel safety: unsafe beside others
+- Rollback boundary: revert \`${id} contract\`
+- Parallel with: none
+- Conflicts with: none
 </details>
 `;
 
@@ -177,7 +176,6 @@ ${detail("I02")}
 Run everything.
 `;
 
-const LONG = `${"word ".repeat(61).trim()}\n`;
 const ROW_2 = "| I02 | Loader | I01 | src/load.ts |";
 
 const DESIGN_CASES: readonly [string, string, Severity][] = [
@@ -200,12 +198,6 @@ const DESIGN_CASES: readonly [string, string, Severity][] = [
     "warning",
   ],
   [
-    "diagram-missing-summary",
-    DESIGN.replace("How.", "How.\n\n```mermaid\ngraph TD\n```\n"),
-    "warning",
-  ],
-  ["long-paragraph", DESIGN.replace("How.", LONG), "warning"],
-  [
     "missing-requirement-ref",
     DESIGN.replace("- REQ-1 → parse", "- parse"),
     "defect",
@@ -217,9 +209,14 @@ const DESIGN_CASES: readonly [string, string, Severity][] = [
     "warning",
   ],
   [
-    "filler-note",
-    DESIGN.replace("- Non-scope: other modules", "- Non-scope: same"),
-    "warning",
+    "parallel-contract",
+    DESIGN.replace("- Parallel with: none", "- Parallel with: I02"),
+    "defect",
+  ],
+  [
+    "missing-boundary-tokens",
+    DESIGN.replace("revert `I01 contract`", "revert I01"),
+    "defect",
   ],
   [
     "missing-increment-field",
@@ -306,13 +303,6 @@ const SPEC_CASES: readonly [string, string, string, Severity][] = [
     spec()
       .replace("## Background\nFacts.\n", "")
       .replace("## Constraints", "## Background\nFacts.\n\n## Constraints"),
-    "warning",
-  ],
-  ["long", "long-paragraph", spec({ Background: LONG }), "warning"],
-  [
-    "mermaid",
-    "diagram-missing-summary",
-    spec({ Background: "```mermaid\ngraph TD\n```\n" }),
     "warning",
   ],
   [
@@ -479,8 +469,11 @@ test("citation and context-map codes keep their severity", () => {
     "",
   ].join("\n");
 
-  const context = (source: string) => {
-    const result = lintContextMap(source, { readRepoFile: read });
+  const context = (source: string, status: ContextPathStatus = "committed") => {
+    const result = lintContextMap(source, {
+      readRepoFile: read,
+      pathStatus: new Map([["src/a.ts", status]]),
+    });
 
     return [...result.defects, ...result.warnings];
   };
@@ -523,4 +516,11 @@ test("citation and context-map codes keep their severity", () => {
   for (const [code, source, severity] of cases) {
     assertSeverity("context", context(source), code, severity);
   }
+
+  assertSeverity(
+    "context",
+    context(MAP, "uncommitted"),
+    "context-uncommitted",
+    "defect"
+  );
 });

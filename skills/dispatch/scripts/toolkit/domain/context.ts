@@ -1,8 +1,15 @@
+import path from "node:path";
+
 import { defined } from "./defined.ts";
 import { linter } from "./document-lint.ts";
 import type { LintDefect } from "./document-lint.ts";
 import { sectionRanges, structuralLines } from "./markdown-structure.ts";
-import { lineCount, LINE_REF, safeRelativePath } from "./relative-path.ts";
+import {
+  lineCount,
+  LINE_REF,
+  safeRelativePath,
+  toPosixPath,
+} from "./relative-path.ts";
 
 const CONTEXT_SECTIONS = [
   "Map",
@@ -23,13 +30,6 @@ export const DEFAULT_MAP_BUDGET = 16_384;
 /** Research explorer inline reply size limit rendered into the explorer brief. */
 export const DEFAULT_RESEARCH_REPLY_LIMIT = 8192;
 
-interface ParsedContextMap {
-  title: string | null;
-  commit: string | null;
-  tool: string | null;
-  sections: Record<ContextSection, string[]>;
-}
-
 const lint = linter({
   "context-ref-unsafe": "defect",
   "context-ref-missing": "defect",
@@ -37,14 +37,20 @@ const lint = linter({
   "context-quote-missing": "warning",
   "context-quote-mismatch": "defect",
   "context-commit": "defect",
+  "context-uncommitted": "defect",
   "context-missing-section": "warning",
   "context-missing-ref": "warning",
   "context-size": "defect",
   "context-size-warning": "warning",
 });
 
+/** Whether a cited path is committed and clean at the map's `Commit:`. */
+export type ContextPathStatus = "committed" | "uncommitted";
+
 interface ContextLintOptions {
   readRepoFile: (relativePath: string) => string | null;
+  /** Status per cited path; `null` when Git cannot resolve `Commit:`. */
+  pathStatus: ReadonlyMap<string, ContextPathStatus> | null;
 }
 
 interface ContextReference {
@@ -53,6 +59,8 @@ interface ContextReference {
   end: number | null;
 }
 
+const MARKER = "(uncommitted)";
+
 const REQUIRED_LINE_SECTIONS = new Set<ContextSection>([
   "Map",
   "Flows",
@@ -60,8 +68,6 @@ const REQUIRED_LINE_SECTIONS = new Set<ContextSection>([
   "Conventions",
   "Surprises",
 ]);
-
-const OPTIONAL_SECTIONS = new Set<ContextSection>(["Conventions"]);
 
 const entries = (
   lines: ReturnType<typeof structuralLines>,
@@ -72,63 +78,21 @@ const entries = (
     .filter((entry) => entry.text.trim())
     .map((entry) => ({ line: entry.line, text: entry.text.trim() }));
 
-const metadata = (
-  lines: ReturnType<typeof structuralLines>,
-  label: "Commit" | "Tool"
-) => {
-  const marker = new RegExp(`^>\\s*\\*\\*${label}:\\*\\*\\s*(.*?)\\s*$`, "u");
+const COMMIT = /^>\s*\*\*Commit:\*\*\s*(?<cap1>.*?)\s*$/u;
 
-  return (
-    lines
-      .map((entry) => marker.exec(entry.original)?.[1]?.trim() ?? null)
-      .find((value) => value !== null) ?? null
-  );
-};
-
-const isValidCommit = (commit: string | null): commit is string =>
+export const isValidCommit = (commit: string | null): commit is string =>
   commit !== null && /^[0-9a-f]{7,64}$/iu.test(commit);
 
-/** Parses the metadata and each section's entry texts. */
-const parseContextMap = (source: string) => {
-  const lines = structuralLines(source);
+/** The map's `Commit:` value, or null when absent. */
+export const contextCommit = (source: string) =>
+  structuralLines(source)
+    .map((entry) => COMMIT.exec(entry.original)?.[1]?.trim() ?? null)
+    .find((value) => value !== null) ?? null;
 
-  const texts = (section: ContextSection) =>
-    entries(lines, section).map((entry) => entry.text);
-
-  const sections: ParsedContextMap["sections"] = {
-    Map: texts("Map"),
-    Flows: texts("Flows"),
-    Invariants: texts("Invariants"),
-    Coverage: texts("Coverage"),
-    Precedent: texts("Precedent"),
-    Conventions: texts("Conventions"),
-    Surprises: texts("Surprises"),
-    "Not covered": texts("Not covered"),
-  };
-
-  const title =
-    lines
-      .map(
-        (entry) =>
-          /^#\s+Context map:\s*(?<cap1>.*?)\s*$/iu
-            .exec(entry.text)?.[1]
-            ?.trim() ?? null
-      )
-      .find((value) => value !== null) ?? null;
-
-  const commit = metadata(lines, "Commit");
-  const tool = metadata(lines, "Tool");
-
-  return { title, commit, tool, sections };
-};
-
-const pathOnlyReference: (
+const pathOnlyReference = (
   value: string,
-  allowBare?: boolean
-) => { path: string; start: number | null; end: number | null } | null = (
-  value,
   allowBare = false
-) => {
+): ContextReference | null => {
   const ref = value.trim();
   const withLines = LINE_REF.exec(ref);
 
@@ -154,7 +118,10 @@ const inlineReferences = (text: string, allowBare: boolean) =>
   [...text.matchAll(/`(?<cap1>[^`]+)`/gu)].flatMap((match) => {
     const ref = pathOnlyReference(defined(match[1]), allowBare);
 
-    return ref ? [ref] : [];
+    // A backslash citation reads as its POSIX form, so Git and the file checks see one path.
+    return ref
+      ? [{ ...ref, path: path.posix.normalize(toPosixPath(ref.path)) }]
+      : [];
   });
 
 const quoteFrom = (text: string) => {
@@ -178,6 +145,21 @@ const normalizeWhitespace = (value: string) =>
 
 const sectionReferences = (section: ContextSection, entry: string) =>
   inlineReferences(entry, section === "Coverage" || section === "Precedent");
+
+/** Every safe path that the map cites, once each. */
+export const citedPaths = (source: string) => {
+  const lines = structuralLines(source);
+
+  return [
+    ...new Set(
+      CONTEXT_SECTIONS.flatMap((section) =>
+        entries(lines, section).flatMap((entry) =>
+          sectionReferences(section, entry.text).map((ref) => ref.path)
+        )
+      ).filter(safeRelativePath)
+    ),
+  ];
+};
 
 type AddIssue = (...args: Parameters<typeof lint>) => void;
 
@@ -310,10 +292,10 @@ const missingRefRequirement = (
   return `${section} entry needs a backticked ${requirement}.`;
 };
 
-/** Checks map refs and invariant quotes through the caller's repository reader. */
+/** Checks map refs, invariant quotes and each cited path's Git status through the caller's readers. */
 export const lintContextMap = (source: string, options: ContextLintOptions) => {
   const lines = structuralLines(source);
-  const map = parseContextMap(source);
+  const commit = contextCommit(source);
   const defects: LintDefect[] = [];
   const warnings: LintDefect[] = [];
 
@@ -323,15 +305,18 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
     (issue.severity === "defect" ? defects : warnings).push(issue);
   };
 
-  if (map.commit !== null && !isValidCommit(map.commit)) {
-    const line =
-      lines.find((entry) => /^>\s*\*\*Commit:\*/u.test(entry.original))?.line ??
-      null;
+  const commitLine =
+    lines.find((entry) => COMMIT.test(entry.original))?.line ?? null;
 
+  const { pathStatus } = options;
+
+  if (!isValidCommit(commit) || pathStatus === null) {
     add(
       "context-commit",
-      line,
-      "Commit must be a bare hexadecimal revision from 7 to 64 characters."
+      commitLine,
+      isValidCommit(commit)
+        ? `Commit ${commit} does not resolve to a commit in this repository.`
+        : "Commit must be a bare hexadecimal revision from 7 to 64 characters."
     );
   }
 
@@ -341,7 +326,7 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
     const sectionRangesForName = sectionRanges(lines, `## ${section}`);
 
     if (!sectionRangesForName.length) {
-      if (!OPTIONAL_SECTIONS.has(section)) {
+      if (section !== "Conventions") {
         add(
           "context-missing-section",
           null,
@@ -368,6 +353,26 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
       if (section === "Invariants") {
         checkInvariantQuote(entry.text, entry.line, checked, add);
       }
+
+      // A missing file already reports `context-ref-missing`, so it adds no second defect.
+      const unclean =
+        isValidCommit(commit) &&
+        pathStatus !== null &&
+        !entry.text.includes(MARKER)
+          ? checked.filter(
+              (item) =>
+                item.content !== null &&
+                pathStatus.get(item.ref.path) !== "committed"
+            )
+          : [];
+
+      if (unclean.length > 0) {
+        add(
+          "context-uncommitted",
+          entry.line,
+          `Not committed and clean at Commit ${commit}: ${[...new Set(unclean.map((item) => item.ref.path))].join(", ")}; cite a committed path or add ${MARKER} to this entry.`
+        );
+      }
     }
   }
 
@@ -388,5 +393,5 @@ export const lintContextMap = (source: string, options: ContextLintOptions) => {
     );
   }
 
-  return { ok: defects.length === 0, defects, warnings, map };
+  return { ok: defects.length === 0, defects, warnings };
 };
