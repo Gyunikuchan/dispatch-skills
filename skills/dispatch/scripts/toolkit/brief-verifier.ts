@@ -16,11 +16,12 @@ import {
   writeBrief,
   templatesDir,
 } from "./brief-shared.ts";
-import { cliPathFor, forwardSlash } from "./brief-utility.ts";
+import { cliPathFor } from "./brief-utility.ts";
 import { CHECK_EVIDENCE_REL, evidenceIndex } from "./check.ts";
 import { nextClaimNumber, storedTable, uncoveredReqs } from "./claim-table.ts";
 import type { ClaimRow, ClaimTable } from "./claim-table.ts";
 import { containedSessionPath, sessionRegularFile } from "./contained-path.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
 import { readJsonPayload } from "./input.ts";
 import {
@@ -307,7 +308,7 @@ const verifierDefaults = (
 
   if (opened) {
     try {
-      checkoutPath = forwardSlash(
+      checkoutPath = toPosixPath(
         containedSessionPath(ctx.session, textValue(opened.data["path"]))
       );
     } catch {
@@ -615,10 +616,10 @@ export const renderVerifierBrief = async (ctx: HandlerContext) => {
         assignment:
           assignmentFile === undefined
             ? "none"
-            : `\`${forwardSlash(assignmentFile)}\``,
+            : `\`${toPosixPath(assignmentFile)}\``,
         retired: carried.retired.map((id) => `\`${id}\``).join(", "),
-        evidenceDir: forwardSlash(slot.evidenceDir),
-        cycleDir: forwardSlash(slot.cycleDir),
+        evidenceDir: toPosixPath(slot.evidenceDir),
+        cycleDir: toPosixPath(slot.cycleDir),
         cycleRel: slot.cycleRel,
         reportFile: reportName(slot.run),
         claimsFile: claimsName(slot.run),

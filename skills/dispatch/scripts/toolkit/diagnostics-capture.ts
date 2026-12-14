@@ -47,6 +47,7 @@ import {
 } from "./domain/diagnostics-types.ts";
 import type { RunFacts } from "./domain/diagnostics-types.ts";
 import { SLOT_LABEL_SOURCE } from "./domain/ids.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { CliDeps, HandlerResult } from "./handler.ts";
 import { present } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -298,9 +299,7 @@ export const observeTool = (
     const launch = (role: LaunchRole, launchFile: string) => {
       launches.push({
         role,
-        file: launchDigest(
-          path.relative(session, launchFile).split(path.sep).join("/")
-        ),
+        file: launchDigest(toPosixPath(path.relative(session, launchFile))),
       });
       facts.launches = launches;
       persist();

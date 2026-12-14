@@ -61,3 +61,6 @@ export const LINE_REF = /^(?<cap1>.+):(?<cap2>\d+)(?:-(?<cap3>\d+))?$/u;
 /** Lines of a file as an editor numbers them; a final newline adds no line. */
 export const lineCount = (content: string) =>
   content === "" ? 0 : content.replace(/\r?\n$/u, "").split(/\r?\n/u).length;
+
+/** A path with every backslash turned to `/`: tool output reads the same on every OS, and authored plan paths may use `\` on any OS. */
+export const toPosixPath = (value: string) => value.replaceAll("\\", "/");

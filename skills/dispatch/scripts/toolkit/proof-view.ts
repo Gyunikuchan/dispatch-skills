@@ -3,6 +3,7 @@
 import { storedTable } from "./claim-table.ts";
 import type { ClaimRow, LimitEntry } from "./claim-table.ts";
 import { CONCERN_SUBJECT, concernSubject } from "./domain/ids.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { isRuling, RULINGS } from "./domain/severity.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -223,7 +224,7 @@ export const pendingBriefWarnings = (
 /** The report paths beside the lane claims files of a record, one per claims file. */
 const laneReports = (record: LedgerRecord) =>
   strings(record.data, "claims").flatMap((file) => {
-    const normal = file.replaceAll("\\", "/");
+    const normal = toPosixPath(file);
 
     return laneGroup(normal) === "" ? [] : [reportRel(normal)];
   });

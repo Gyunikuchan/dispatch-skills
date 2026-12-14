@@ -9,6 +9,7 @@ import {
   RESOLUTION_TITLE,
 } from "./domain/document-lint.ts";
 import { headingSlug } from "./domain/markdown-structure.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import {
   cell,
   line,
@@ -665,9 +666,12 @@ export const renderWalkthrough = (view: WalkthroughView, fromDir = ".") => {
   ).length;
 
   const href = (artifact: string) =>
-    path
-      .relative(fromDir, path.resolve(view.repositoryRoot ?? fromDir, artifact))
-      .replaceAll("\\", "/");
+    toPosixPath(
+      path.relative(
+        fromDir,
+        path.resolve(view.repositoryRoot ?? fromDir, artifact)
+      )
+    );
 
   const planHref = href(view.planPath);
 

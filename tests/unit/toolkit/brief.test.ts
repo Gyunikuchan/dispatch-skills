@@ -16,13 +16,16 @@ import {
 } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import type { SeedRow } from "../../../skills/dispatch/scripts/lib/session-db.ts";
 import { readManifest } from "../../../skills/dispatch/scripts/lib/session.ts";
+import {
+  specScope,
+  WHOLE_SPEC_MAX_BYTES,
+} from "../../../skills/dispatch/scripts/toolkit/brief.ts";
 import { main } from "../../../skills/dispatch/scripts/toolkit/cli.ts";
 import { taskMarkdown } from "../../../skills/dispatch/scripts/toolkit/domain/plan-views.ts";
 import {
   parsePlan,
   selectTaskBrief,
 } from "../../../skills/dispatch/scripts/toolkit/domain/plan.ts";
-import { qualityCriteria } from "../../../skills/dispatch/scripts/toolkit/domain/prompt.ts";
 import {
   appendRecords,
   currentHashes,
@@ -406,9 +409,7 @@ describe("writer brief", () => {
         const brief = fs.readFileSync(result.value.path, "utf-8");
 
         const addresses = {
-          spec: /Read the governing spec whole: `(?<g3>[^`]+)`/u.exec(
-            brief
-          )?.[1],
+          spec: /Governing spec: `(?<g3>[^`]+)`/u.exec(brief)?.[1],
           plan: /Governing plan: `(?<g4>[^`]+)`/u.exec(brief)?.[1],
           design: design
             ? /Governing design: `(?<g5>[^`]+)`/u.exec(brief)?.[1]
@@ -553,21 +554,58 @@ describe("writer brief", () => {
       const brief = fs.readFileSync(result.value.path, "utf-8");
       const quality = getQuality(f.deps.skillRoot);
 
-      const specStage = fs.readFileSync(
-        path.join(f.deps.skillRoot, "references/spec-stage.md"),
-        "utf-8"
+      const [checklist = "", pointer = ""] = defined(
+        brief.split("\n## Quality\n\n")[1]
+      ).split("\n\nFor any judgement");
+
+      assert.ok(Buffer.byteLength(checklist) <= 1800);
+
+      for (const rule of [
+        "Precedence:",
+        "Fix bar:",
+        "Proportionality:",
+        "Reuse order:",
+        "Safe DRY:",
+        "Names carry",
+        "Intent:",
+        "Correctness:",
+        "Reliability:",
+        "Security:",
+        "Performance:",
+        "Compatibility:",
+        "Usability:",
+        "Writer focus:",
+        "Evidence:",
+        "Git write commands",
+      ]) {
+        assert.ok(checklist.includes(rule), rule);
+      }
+
+      const barPath = slash(
+        path.join(f.deps.skillRoot, "references/templates/quality-bar.md")
       );
 
-      const writerQuality = qualityCriteria(quality, "writer", 0, specStage);
-      assert.equal(brief.split(`## Quality\n\n${writerQuality}`).length - 1, 1);
-      assert.doesNotMatch(writerQuality, /^- Prune:/mu);
-      assert.ok(writerQuality.includes("document layers ("));
+      assert.ok(pointer.includes(`\`${barPath}\``));
+      assert.ok(pointer.includes("`## shared`, `## code` and `## testing`"));
+      assert.ok(pointer.includes("neither `all` nor `writer`"));
+      assert.ok(fs.existsSync(barPath));
 
-      const codeBody = defined(
-        defined(quality.split("## code\n")[1]).split("\n## ")[0]
-      ).trim();
+      // NOTE: the pointer replaces the embedded bar, so no bar bullet appears in the brief.
+      assert.ok(
+        !brief.includes(
+          defined(
+            quality
+              .split("\n")
+              .find((line) => line.startsWith("- Proportionality:"))
+          )
+        )
+      );
 
-      assert.ok(writerQuality.includes(codeBody));
+      assert.ok(
+        brief.includes(
+          `(governed hash ${defined(f.hashes.spec)}); read it whole. These`
+        )
+      );
 
       // oxlint-disable-next-line eslint/no-shadow -- local fixture binding intentionally mirrors shared name
       for (const text of [
@@ -619,6 +657,85 @@ describe("writer brief", () => {
       // eslint-disable-next-line typescript/no-unsafe-member-access -- test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
       assert.equal(result.value.bytes, Buffer.byteLength(brief));
     } finally {
+      f.cleanup();
+    }
+  });
+
+  test("a spec above the whole-read size scopes the writer to its constraints, non-goals and the sorted REQ and DEC IDs the task cites", () => {
+    const task = [
+      "Preserve DEC-3, REQ-2 and DEC-3.",
+      "Satisfies: REQ-10, REQ-2",
+    ];
+
+    assert.equal(
+      specScope(WHOLE_SPEC_MAX_BYTES + 1, ...task),
+      "read its `## Constraints`, `## Non-goals` and the sections of DEC-3, REQ-2, REQ-10; read it whole when the change reaches behaviour another REQ or DEC governs"
+    );
+    assert.equal(specScope(WHOLE_SPEC_MAX_BYTES, ...task), "read it whole");
+    assert.equal(
+      specScope(WHOLE_SPEC_MAX_BYTES + 1, "No cited IDs."),
+      "read it whole"
+    );
+  });
+
+  test("the spec line reads a spec of at most the whole-read size whole and scopes a larger one to the sections the task cites", async () => {
+    const cited = PLAN.replace(
+      "- Constraints: Preserve the first invariant.",
+      "- Constraints: Preserve the first invariant of DEC-3, REQ-2 and DEC-3."
+    )
+      .replace(
+        "- [SC1] First works\n",
+        "- [SC1] First works\n  - Satisfies: REQ-10, REQ-2\n"
+      )
+      .replace(
+        "- [SC2] Second works\n",
+        "- [SC2] Second works\n  - Satisfies: REQ-7\n"
+      )
+      .replace(
+        "- Purpose: Private second detail.",
+        "- Purpose: Private second detail of DEC-9."
+      );
+
+    const f = await fixture(false, cited);
+    const specFile = path.join(f.root, "mission.spec.md");
+    const small = fs.readFileSync(specFile, "utf-8");
+
+    try {
+      await f.approve();
+      await f.launch();
+      const result = await f.call();
+      assert.equal(result.exit, 0, JSON.stringify(result.output));
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions; test reads the untyped JSON/fixture surface under assertion; narrowing would not change assertions
+      const brief = fs.readFileSync(result.value.path, "utf-8");
+
+      assert.ok(brief.includes("; read it whole. These"));
+      assert.doesNotMatch(brief, /sections of (?:REQ|DEC)-/u);
+
+      // NOTE: the shared spec is padded past the limit, then confirmed and approved again.
+      fs.writeFileSync(
+        specFile,
+        `${small}${"x".repeat(WHOLE_SPEC_MAX_BYTES)}\n`
+      );
+      const bind = latest(foldLedger(f.session), "bind");
+      const padded = currentHashes(f.root, bind);
+      await f.add(
+        "confirm",
+        { spec: defined(padded.spec) },
+        { by: "user", quote: "Approved" }
+      );
+      await f.add("approval", padded, { by: "user", quote: "Approved" });
+      const scoped = await f.call();
+      assert.equal(scoped.exit, 0, JSON.stringify(scoped.output));
+      // eslint-disable-next-line typescript/no-unsafe-argument, typescript/no-unsafe-member-access -- test forwards the untyped fixture value under assertion; narrowing would not change assertions
+      const large = fs.readFileSync(scoped.value.path, "utf-8");
+
+      assert.ok(
+        large.includes(
+          "; read its `## Constraints`, `## Non-goals` and the sections of DEC-3, REQ-2, REQ-10; read it whole when"
+        )
+      );
+    } finally {
+      fs.writeFileSync(specFile, small);
       f.cleanup();
     }
   });
@@ -1230,6 +1347,9 @@ describe("explorer map brief selection", () => {
       assert.doesNotMatch(brief, /<!--/u);
       assert.match(brief, LEAD_SENTENCE);
       assert.match(brief, /16,384/u);
+      // NOTE: gate: context.ts warns above the map budget and fails above twice the default.
+      assert.match(brief, /warns above it and fails above 32,768/u);
+      assert.match(brief, /lint run "[^"]+" --session "[^"]+"/u);
     } finally {
       f.cleanup();
     }
@@ -5628,9 +5748,9 @@ test("brief verifier carries test scope only for testEdits true, whatever the fo
   }
 });
 
-/** The CLI path that a brief's `node <cli> lint run` command names. */
+/** The CLI path that a brief's `node <cli> lint run` command names, with any double quotes dropped. */
 const lintCliOf = (brief: string) =>
-  defined(/`node (?<cli>\S+) lint run /u.exec(brief)?.groups?.["cli"]);
+  defined(/`node "?(?<cli>[^"\s]+)"? lint run /u.exec(brief)?.groups?.["cli"]);
 
 test("verifier and explorer briefs name the same forward-slash CLI path for lint", async () => {
   const f = sessionFixture({ memory: true });

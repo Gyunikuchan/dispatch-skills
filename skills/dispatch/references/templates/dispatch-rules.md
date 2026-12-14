@@ -26,11 +26,13 @@ Only a child orchestrator inherits its tier.
 {{utilityLaunch}}
 <!-- /role: child-orchestrator, explorer -->
 
-<!-- role: host, child-orchestrator, explorer -->
-Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
-<!-- /role: host, child-orchestrator, explorer -->
+<!-- role: explorer -->
+Launch each nested map explorer as write-capable, because it writes its partial map, and each nested research explorer read-only, because it replies inline.
+<!-- /role: explorer -->
 
 <!-- role: host, child-orchestrator -->
+Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
+
 If the host cannot apply the launch or configured models run out, report a blocker with retained evidence; do not launch without it.
 <!-- /role: host, child-orchestrator -->
 

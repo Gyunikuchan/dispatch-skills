@@ -13,6 +13,7 @@ import { reactivateSession, readManifest } from "../lib/session.ts";
 import { containedSessionPath } from "./contained-path.ts";
 import { doctorReport } from "./doctor.ts";
 import { isGitObjectId } from "./domain/ids.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { git, gitFault, gitOk, gitRaw } from "./git.ts";
 import type { GitDeps } from "./git.ts";
 import { ToolError } from "./output.ts";
@@ -23,8 +24,6 @@ const SKILL_TREE = "skills/dispatch";
 const REGULAR_MODES = new Set(["100644", "100755"]);
 
 const refusal = (message: string) => new ToolError(2, "fault", message);
-
-const asPosix = (file: string) => file.split(path.sep).join("/");
 
 const resolveCommit = async (deps: GitDeps, root: string, ref: string) => {
   // NOTE: a leading `-` would read as a Git option.
@@ -202,7 +201,7 @@ export const captureController = async ({
         "core.autocrlf=false",
         "checkout-index",
         "-a",
-        `--prefix=${asPosix(staging)}/`,
+        `--prefix=${toPosixPath(staging)}/`,
       ],
       env
     );

@@ -19,7 +19,7 @@ Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon), such as one part of a very large topic. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon). Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
@@ -33,7 +33,7 @@ Launch each subagent as its `launchAs` line states: if one fails, continue it or
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
+Launch each nested map explorer as write-capable, because it writes its partial map, and each nested research explorer read-only, because it replies inline.
 
 ## Await and continue
 
@@ -95,7 +95,7 @@ For reuse candidates (helpers, utilities and types) and host conventions the cha
 
 Use the embedded context map template below, including its source commit and tool fields. Write only your assigned map (`<repo>/fixture.context.md`), except host tool caches or indexes; edit no other file. A nested explorer writes its assigned partial map in `<session>`.
 
-Keep this map within 16,384 UTF-8 bytes. If it exceeds the budget, compress wording while retaining every entry and `Not covered` item.
+Keep this map within 16,384 UTF-8 bytes: `lint run` warns above it and fails above 32,768. Compress wording while retaining every entry and `Not covered` item.
 
 When inspecting a file for a pre-spec map (`Commit: <sha>`), resolve any symlinked path with `realpath` and require the result inside the repository root. Check the cited path and its resolved target path: `git ls-tree <sha> -- <path>` lists the path and `git diff --name-only <sha> -- <path>` is empty. Mark any untracked, ignored, out-of-repository symlink or dirty cited path `(uncommitted)`.
 
@@ -105,7 +105,7 @@ When you nest and the change touches a shared contract, schema or predicate with
 
 Assign each nested explorer a partial map path in the session directory `<session>`. Consolidate the partial maps into the one phase map at `<repo>/fixture.context.md`; keep partial maps as evidence.
 
-After the lead writes the consolidated map at `<repo>/fixture.context.md`, run `node <skill-root>/scripts/dispatch.ts lint run <repo>/fixture.context.md --session <session>` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
+After the lead writes the consolidated map at `<repo>/fixture.context.md`, run `node "<skill-root>/scripts/dispatch.ts" lint run "<repo>/fixture.context.md" --session "<session>"` and fix every reported defect before returning. Reply only with its path, lint status, counts of `Surprises` and `Not covered` entries, and any expected overrun. Nested map explorers reply only with their assigned partial-map path and counts, and run no map lint.
 When the spec-phase map exists, also add to the reply the entries added, corrected and removed and new `Surprises`; “no material delta” is valid.
 
 ## Context map template

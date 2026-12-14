@@ -116,6 +116,58 @@ test("each role keeps only the rule blocks tagged for it", () => {
   assert.doesNotMatch(child, /Child orchestrator \(/u);
 });
 
+test("the explorer render states nested explorer launches and no writer, verifier or reviewer launch text on every platform", () => {
+  const platforms: PlatformId[] = [
+    "claude",
+    "opencode",
+    "codex",
+    "agy",
+    "copilot",
+  ];
+
+  // NOTE: anchor: role-block markers split the launch rule; the host and child orchestrator keep the full sentence and the explorer gets one rule per nested explorer kind.
+  const nestedMap = /nested map explorer as write-capable/u;
+  const nestedResearch = /nested research explorer read-only/u;
+  const orchestratorLaunch = /Launch map explorers, writers/u;
+
+  for (const platform of [null, ...platforms]) {
+    const explorer = render("explorer", { platform });
+
+    assert.match(explorer, nestedMap, String(platform));
+    assert.match(explorer, nestedResearch, String(platform));
+    assert.doesNotMatch(
+      explorer,
+      /writers|verifiers|reviewers/u,
+      String(platform)
+    );
+    assert.doesNotMatch(explorer, orchestratorLaunch, String(platform));
+
+    for (const role of ["host", "child-orchestrator"] as const) {
+      assert.match(render(role, { platform }), orchestratorLaunch, role);
+      assert.doesNotMatch(render(role, { platform }), nestedMap, role);
+    }
+  }
+});
+
+test("Antigravity maps research explorers to the research type and write-capable roles to self", () => {
+  for (const role of ROLES) {
+    const text = render(role, { platform: "agy" });
+
+    assert.match(text, /TypeName: research/u, role);
+    assert.match(text, /TypeName: self/u, role);
+    assert.match(text, /map only `Model`/u, role);
+  }
+
+  assert.doesNotMatch(render("host", { platform: "claude" }), /TypeName/u);
+
+  const explorer = render("explorer", { platform: "agy" });
+
+  assert.match(
+    explorer,
+    /map explorer as `TypeName: self`.*research explorer as `TypeName: research`/u
+  );
+});
+
 test("the child orchestrator gets no generic no-launch-tool fallback", () => {
   // NOTE: anchor: role-block markers give the child orchestrator its own blocked sentence in place of the fallback the other roles share.
   const fallback = /no tool to launch a subagent/u;

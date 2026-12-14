@@ -354,34 +354,34 @@ export const SKILL_LINKS = {
 // NOTE: current-head ceilings of the per-verb reading (the `after` model), each equal to its measured figure; git history records each reset, and a change that moves a figure re-measures and resets it in the same commit.
 export const BASELINE: Record<PathName, Figures> = {
   design: {
-    distinct: 56_663,
-    workload: 56_663,
-    editableDistinct: 45_160,
-    editableWorkload: 45_160,
+    distinct: 56_377,
+    workload: 56_377,
+    editableDistinct: 44_830,
+    editableWorkload: 44_830,
   },
   review: {
-    distinct: 34_951,
-    workload: 34_951,
-    editableDistinct: 25_162,
-    editableWorkload: 25_162,
+    distinct: 34_759,
+    workload: 34_759,
+    editableDistinct: 24_909,
+    editableWorkload: 24_909,
   },
   verify: {
-    distinct: 23_482,
-    workload: 23_482,
-    editableDistinct: 22_012,
-    editableWorkload: 22_012,
+    distinct: 23_284,
+    workload: 23_284,
+    editableDistinct: 21_753,
+    editableWorkload: 21_753,
   },
   plan: {
-    distinct: 64_286,
-    workload: 64_286,
-    editableDistinct: 48_701,
-    editableWorkload: 48_701,
+    distinct: 63_813,
+    workload: 63_813,
+    editableDistinct: 48_184,
+    editableWorkload: 48_184,
   },
   implement: {
-    distinct: 68_270,
-    workload: 68_270,
-    editableDistinct: 54_349,
-    editableWorkload: 54_349,
+    distinct: 69_998,
+    workload: 69_998,
+    editableDistinct: 56_033,
+    editableWorkload: 56_033,
   },
 };
 
@@ -972,21 +972,20 @@ export interface PackCeiling {
 /** The only actor-pack byte ceilings: `--report` renders each row for the Claude host on win32 with diagnostics off and fails on growth. */
 export const PACK_CEILINGS: readonly PackCeiling[] = [
   { label: "host brief", portable: 4842 },
-  { label: "writer brief", portable: 10_288 },
-  // NOTE: interim raise of 283 bytes (5,793 to 6,076) for the design revision, inherited requirements and design context map lines; I03 tightens it.
+  { label: "writer brief", portable: 5700 },
+  // NOTE: the figure carries the design revision, inherited requirements and design context map lines.
   { label: "increment orchestrator brief", portable: 6076 },
   // NOTE: the startup-cost nesting rule replaced the fixed shard floor.
-  // NOTE: the tests item names size ceilings, pin tests and generators; wording trims offset all but 28 bytes of it.
-  { label: "explorer brief (pre-spec map)", portable: 8466 },
-  { label: "explorer brief (scope map)", portable: 9291 },
-  { label: "explorer brief (research)", portable: 3766 },
+  { label: "explorer brief (pre-spec map)", portable: 8374 },
+  { label: "explorer brief (scope map)", portable: 9199 },
+  { label: "explorer brief (research)", portable: 3644 },
   { label: "test-cleanup brief", portable: 5747 },
   // NOTE: the lint command names the CLI, the disposable-repository exception covers records of any authority, the durable-test clause and the grade-field keys rule.
-  { label: "verifier brief", portable: 5717 },
+  { label: "verifier brief", portable: 5690 },
   { label: "fix-review-lite brief", portable: 3879 },
-  // NOTE: the fixture renders no cleanup record, so this ceiling is its measured 13,883 plus 135 bytes: the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
-  { label: "review prompt (code)", portable: 14_018 },
-  // NOTE: interim raises of 119 bytes (plan, 15,733 to 15,852) and 105 bytes (design, 11,317 to 11,422): round-1 prompts keep the `Pre-registration` line; I03 tightens them.
+  // NOTE: the fixture renders no cleanup record, so a real render adds the 133-byte cleanup-commit line with a 12-hex commit and its 2-byte blank-line separator.
+  { label: "review prompt (code)", portable: 13_988 },
+  // NOTE: round-1 prompts keep the `Pre-registration` line, which holds plan at 15,852 bytes and design at 11,422.
   { label: "review prompt (plan)", portable: 15_852 },
   { label: "review prompt (design)", portable: 11_422 },
 ];

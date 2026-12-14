@@ -15,6 +15,7 @@ import {
   stepBackSubject,
 } from "./domain/ids.ts";
 import { sectionRanges, structuralLines } from "./domain/markdown-structure.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { isFindingOrigin } from "./domain/report.ts";
 import { cell, line } from "./domain/sanitize.ts";
 import {
@@ -275,8 +276,7 @@ export const renderFindingsSection = (
       : path.resolve(fromDir, round.path);
 
     const relative =
-      path.relative(fromDir, target).split(path.sep).join("/") ||
-      path.basename(target);
+      toPosixPath(path.relative(fromDir, target)) || path.basename(target);
 
     const link = encodeURI(relative)
       .replaceAll("(", "%28")

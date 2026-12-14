@@ -1,9 +1,15 @@
 import { loadCandidateConfig, validateConfig } from "../lib/config.ts";
 import type { loadConfig } from "../lib/config.ts";
+import { isLevel } from "../lib/level.ts";
 import { normalizePlatform } from "../lib/platform-registry.ts";
-import { resolveUtility } from "../policy/roster.ts";
+import { launchLine } from "../lib/platform.ts";
+import {
+  resolveLevel,
+  resolveSubagent,
+  resolveUtility,
+} from "../policy/roster.ts";
 import type { CliDeps, Phases } from "./handler.ts";
-import { isPhaseTable, isUtilityTable } from "./narrow.ts";
+import { isCodingTable, isPhaseTable, isUtilityTable } from "./narrow.ts";
 import { ToolError } from "./output.ts";
 
 type Config = ReturnType<typeof loadConfig>["config"];
@@ -74,4 +80,30 @@ export const utilityEntry = (
   }
 
   return utilityEntries(config)[normalizePlatform(host)];
+};
+
+/** The host's `coding` launch line at `level`; undefined when the config, host or level entry does not resolve. */
+export const codingLaunchAt = (
+  configRoot: string,
+  host: string,
+  level: unknown
+) => {
+  const section: unknown = loadValidated(configRoot).config?.["coding"];
+
+  const levels = isCodingTable(section)
+    ? Object.entries(section).find(
+        ([platform]) => normalizePlatform(platform) === normalizePlatform(host)
+      )?.[1]
+    : undefined;
+
+  const entry = isLevel(level) ? resolveLevel(levels, level) : undefined;
+
+  if (entry === undefined) {
+    // oxlint-disable-next-line unicorn/no-useless-undefined -- explicit undefined keeps consistent-return satisfied across the unresolved and launch branches.
+    return undefined;
+  }
+
+  const { models, effort } = resolveSubagent(entry);
+
+  return launchLine(models, effort);
 };

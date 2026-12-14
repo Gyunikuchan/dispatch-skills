@@ -1,7 +1,15 @@
 # Antigravity
 
+<!-- role: host, child-orchestrator -->
+Launch map explorers, writers, verifiers and reviewers that write a reply file as `TypeName: self`, the only verified type that can write, and research explorers as `TypeName: research`.
+<!-- /role: host, child-orchestrator -->
+
+<!-- role: explorer -->
+Launch each nested map explorer as `TypeName: self` and each nested research explorer as `TypeName: research`.
+<!-- /role: explorer -->
+
 <!-- role: host, child-orchestrator, explorer -->
-Launch each subagent as `TypeName: self`, the only verified type that can write. Antigravity subagents map only `Model`, with no effort control: set `Model` to the closest available model to each configured model and ignore its effort.
+Antigravity subagents map only `Model`, with no effort control: set `Model` to the closest available model to each configured model and ignore its effort.
 <!-- /role: host, child-orchestrator, explorer -->
 
 <!-- role: host -->

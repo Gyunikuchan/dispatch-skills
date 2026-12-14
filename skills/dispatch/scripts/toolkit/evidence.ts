@@ -1,5 +1,6 @@
 import { inspectionSubject } from "./domain/ids.ts";
 import { isTestPath, TEST_SUPPORT_PATH } from "./domain/plan-lint.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { skipsToolEvidence } from "./domain/types.ts";
 import type { PlanCriterion } from "./domain/types.ts";
 import { gitPaths, readOnlyEnv } from "./git.ts";
@@ -84,7 +85,7 @@ export const strictEvidence = (fold: Fold, check: Check) => {
 };
 
 const normalizePath = (value: string) =>
-  value.replaceAll("\\", "/").replace(/^\.\//u, "").replace(/\/+$/u, "");
+  toPosixPath(value).replace(/^\.\//u, "").replace(/\/+$/u, "");
 
 export const matchesDeclared = (
   diffPath: string,

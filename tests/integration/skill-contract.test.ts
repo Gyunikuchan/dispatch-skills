@@ -607,7 +607,7 @@ test("explorer brief marks scope-round rules as a selectable block and keeps its
   // Every map render keeps the lead's lint run.
   assert.ok(
     kept("phase: scope").includes(
-      "lint run {{outputPath}} --session {{session}}"
+      'lint run "{{outputPath}}" --session "{{session}}"'
     )
   );
 });
@@ -1128,9 +1128,9 @@ test("session init stdout and SKILL.md resume wording name sessionIdSource", () 
   assert.match(skill, /sessionIdSource/u);
 });
 
-/** The backticked spans of the sentence that opens with `lead:` and ends at the next full stop followed by a space. */
-const indexSpans = (skill: string, lead: string) => {
-  const start = skill.indexOf(`${lead}: `);
+/** The backticked spans of the sentence that opens with `Actions: ` and ends at the next full stop followed by a space. */
+const actionSpans = (skill: string) => {
+  const start = skill.indexOf("Actions: ");
   const sentence = skill.slice(start, skill.indexOf(". ", start));
 
   return [...sentence.matchAll(/`(?<span>[^`]+)`/gu)].map((match) =>
@@ -1138,11 +1138,11 @@ const indexSpans = (skill: string, lead: string) => {
   );
 };
 
-test("SKILL.md action index names every contract action and session action", () => {
+test("SKILL.md action list names every contract action and session action", () => {
   const skill = read(`${root}SKILL.md`);
 
   // `tool a|b` stands for `tool a` and `tool b`.
-  const named = indexSpans(skill, "Actions").flatMap((span) => {
+  const named = actionSpans(skill).flatMap((span) => {
     const space = span.indexOf(" ");
 
     return span
@@ -1160,28 +1160,7 @@ test("SKILL.md action index names every contract action and session action", () 
   );
 });
 
-test("SKILL.md action index names every non-phased record kind and each agent-appended phase", () => {
-  const skill = read(`${root}SKILL.md`);
-
-  const expected = renderCallTable()
-    .split("\n")
-    .flatMap((line) => {
-      const cell = /^\| record \| (?<name>[^|]+?) \|/u.exec(line)?.groups?.[
-        "name"
-      ];
-
-      return cell === undefined ? [] : cell.replace(")", "").split(" (");
-    });
-
-  assert.ok(expected.includes("verification-recheck"));
-  assert.deepEqual(
-    [...new Set(indexSpans(skill, "Records"))].toSorted(byDefaultOrder),
-    [...new Set(expected)].toSorted(byDefaultOrder)
-  );
-  assert.ok(!skill.includes("`writer`"), "tool-only writer phases stay out");
-});
-
-test("SKILL.md action index keeps help on demand and after a refusal", () => {
+test("SKILL.md keeps help on demand and after a refusal", () => {
   const skill = read(`${root}SKILL.md`);
 
   assert.match(skill, /`help <action\|kind>`[^.]*uncertain/u);

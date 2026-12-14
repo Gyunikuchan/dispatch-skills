@@ -8,6 +8,7 @@ import { isRecord } from "../lib/json.ts";
 import { writeAtomic } from "../lib/node-fs-ext.ts";
 import { statePath, stateRel } from "../lib/session-paths.ts";
 import { settleBounded } from "../lib/settle-bounded.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { stableValue } from "./domain/stable-value.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
@@ -54,7 +55,7 @@ const runShell = async (deps: CliDeps, command: string, cwd: string) =>
     : deps.run(["sh", "-c", command], { cwd }));
 
 const toRelPath = (base: string, target: string) =>
-  path.relative(base, target).split(path.sep).join("/");
+  toPosixPath(path.relative(base, target));
 
 // SECTION: Evidence layout
 // The check run stores its evidence here; the verifier brief names the same folder.

@@ -29,7 +29,7 @@ import type {
   Phases,
 } from "./handler.ts";
 import { stepHint } from "./hints.ts";
-import { configRootOf, loadPhases } from "./host-config.ts";
+import { codingLaunchAt, configRootOf, loadPhases } from "./host-config.ts";
 import { currentHashes, foldLedger } from "./ledger.ts";
 import {
   printReply,
@@ -346,6 +346,14 @@ export const main = async (argv: string[], deps: CliDeps) => {
           session,
           manifest,
           phases,
+          codingLaunch: (level) =>
+            resolvedDeps.orchestrator
+              ? codingLaunchAt(
+                  configRootOf(resolvedDeps),
+                  resolvedDeps.orchestrator.platform,
+                  level
+                )
+              : undefined,
         });
       } catch {
         // A hint fault after the durable write must not fail the call.

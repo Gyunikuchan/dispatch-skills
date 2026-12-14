@@ -28,6 +28,7 @@ import {
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parsePlan } from "./domain/plan.ts";
 import type { Settled } from "./domain/prompt.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { isUnresolvedLocus, parseReport } from "./domain/report.ts";
 import {
   effectiveSeverity,
@@ -1920,7 +1921,7 @@ const publishRound = async (
   await deps.hook?.("review:after-append");
   view.env.cache.invalidate();
 
-  const relativeDir = path.relative(session, dir).split(path.sep).join("/");
+  const relativeDir = toPosixPath(path.relative(session, dir));
 
   const findingsFile = `${relativeDir}/findings.md`;
 

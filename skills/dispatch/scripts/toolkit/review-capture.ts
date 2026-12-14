@@ -9,6 +9,7 @@ import { artifactHash } from "./artifacts.ts";
 import { governedText } from "./domain/document-lint.ts";
 import { isArtifactReviewKind } from "./domain/ids.ts";
 import { parsePlan, selectTaskBrief, taskMarkdown } from "./domain/plan.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { ReviewKind } from "./domain/types.ts";
 import { git, gitOk, gitPaths, withTempIndex } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -173,10 +174,9 @@ export const worktreeSnapshot = async (
 ) => {
   const base = await resolveRevision(deps, cwd, "HEAD");
 
-  const relative = path
-    .relative(fs.realpathSync(cwd), fs.realpathSync(session))
-    .split(path.sep)
-    .join("/");
+  const relative = toPosixPath(
+    path.relative(fs.realpathSync(cwd), fs.realpathSync(session))
+  );
 
   const inside =
     relative !== ".." &&

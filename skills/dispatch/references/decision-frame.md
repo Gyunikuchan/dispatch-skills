@@ -10,7 +10,9 @@ Other user gates are changed intent or settled decisions, a suspected user mista
 
 A REQ deviation is an orchestrator ruling, not a gate, when it keeps the REQ's stated outcome, is the smallest measured fix and is reversible: append a `ruling` with subject `deviation:REQ-<n>`; edit no spec text. `focus` is replace-only ([0-5 bullets](toolkit.md#focus)): re-record the full set and visual with the deviation, merging into the closest bullet at five.
 
-A gate that implies a spec or plan edit shows its summary and resulting hash, so one quote covers the decision, `confirm` and `approval`. Unless a gate above applies, an edit that follows from intent the user stated, with no trade-off they have not weighed, is a cited, reported `non-intent` edit, since their words decided it. Ask when an edit trades one user ask against another or intent reads more than one way.
+- A gate that implies a spec or plan edit shows its summary and new hash, so one quote covers the decision, `confirm` and `approval`.
+- An edit that follows from stated intent, with no unweighed trade-off and no gate above applying, is a cited, reported `non-intent` edit, since their words decided it.
+- An edit that trades one user ask against another, or where intent reads more than one way, goes to the user.
 
 ## Templates by trigger
 

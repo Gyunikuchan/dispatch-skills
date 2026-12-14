@@ -11,6 +11,7 @@ import {
 import { isNonBlank } from "../lib/json.ts";
 import { hostOsOf } from "../lib/platform.ts";
 import { SESSION_WORKTREES } from "../lib/session-paths.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import {
   git,
   gitCommonDir,
@@ -211,7 +212,7 @@ const worktreeControl = async (
       );
     }
 
-    link = `gitdir: ${path.relative(linkCwd, admin).replaceAll("\\", "/")}\n`;
+    link = `gitdir: ${toPosixPath(path.relative(linkCwd, admin))}\n`;
     fs.writeFileSync(file, link, { flag: "wx" });
   } else {
     const linked = /^gitdir:\s*(?<cap1>.+?)\s*$/mu.exec(link)?.[1];
@@ -406,7 +407,7 @@ export const cleanup = async (ctx: HandlerContext) => {
 
         const recoveryPath =
           typeof row.recoveryPath === "string"
-            ? path.relative(ctx.session, row.recoveryPath).replaceAll("\\", "/")
+            ? toPosixPath(path.relative(ctx.session, row.recoveryPath))
             : undefined;
 
         const message = capSummary(

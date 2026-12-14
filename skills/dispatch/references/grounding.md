@@ -8,7 +8,7 @@ Grounding maps the landscape around the planned decision (constraints, consumers
 
 Dispatch defines two explorer kinds: the map explorer (outputs a linted map file) and the research explorer (returns an inline cited reply within the size limit).
 
-Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` without `--level` after a config or level change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions`, and `outputPath`.
+Launch every map explorer on the session doctor's `utility` entry (from `session init` or `session reactivate`, or `doctor run` without `--level` after a config or level change), including scope round, design increment, retry and replacement. General explorer use follows [routing](../SKILL.md#routing). Send the question-driven [explorer brief](templates/explorer-brief.md), whose per-map budget the toolkit renders from `DEFAULT_MAP_BUDGET`. Render it with the [`brief explorer`](toolkit.md#brief-explorer) action from a values file holding `objective`, `questions` and `outputPath`, or from the direct `--objective`, `--questions` and `--output-path` flags.
 
 Launch one map explorer per grounding phase. You may launch research explorers alongside the map explorer under routing. Follow [native slot rules](platforms.md#native-slots) and [launch](templates/dispatch-rules.md#launch).
 
@@ -28,11 +28,17 @@ Before authoring each design increment plan, ground that increment with the same
 
 ## Check and recover
 
-Before using a map, run orchestrator `lint run` only when the explorer did not report a passing `lint run` or after the orchestrator edits the map. Relaunch a failed, timed-out or lint-failing explorer once with the error and any lint result. For a size error, ask it to compress wording while retaining every entry and `Not covered` item. If no map survives the retry, use the self-grounding checklist under Publish.
+Before using a map, run orchestrator `lint run` only when the explorer did not report a passing `lint run` or after the orchestrator edits the map. Relaunch a failed, timed-out or lint-failing explorer once with the error and any lint result. For a size error, ask it to compress wording while retaining every entry and `Not covered` item. If no map survives the retry, self-ground under [Publish](#publish).
 
-Plan and design authors whose verb guide takes items from the context maps take them from the spec-phase map and scope delta (the current phase map when either is absent) and apply these checks.
+Plan and design authors whose verb guide takes context-map items take them from the spec-phase map and scope delta (the current phase map when either is absent) and apply these checks.
 
-Treat maps as claims, not authority. Read only needed map sections once, never the whole scope map. Keep `Not covered` items open until checked. When checking a claim, read its cited range; read a whole file only when a decision depends on wording the map did not capture. Verify each load-bearing claim at source before relying on it; for a changed contract, sweep its callers (code-graph index when present, else search), then text-search each print site that prints, parses or documents its output. Verify each `Surprise` at its ref before reporting it. When the orchestrator verifies at source that a map claim is wrong, including errors reported by reviewers, writers or explorers, the orchestrator verifies and rules in every case: it corrects and re-lints small corrections itself in every map still read downstream, and assigns a utility worker to edit and re-lint each affected map from its verified list when re-verification reading exceeds the routing offload threshold, before the next downstream launch. Then resolve a verified `Surprise` before planning, cite it in a spec, or add it to the governing spec's `## Open Questions`.
+Treat maps as claims, not authority:
+
+- Read only needed map sections once, never the whole scope map. Keep `Not covered` items open until checked.
+- Read a checked claim's cited range; read a whole file only when a decision hinges on wording the map omits.
+- Verify each load-bearing claim at source before relying on it. For a changed contract, sweep its callers (code-graph index if present, else search), then text-search each site that prints, parses or documents its output.
+- Verify each `Surprise` at its ref before reporting it; resolve a verified one before planning, cite it in a spec, or add it to the governing spec's `## Open Questions`.
+- When the orchestrator verifies at source that a map claim is wrong, including errors reported by reviewers, writers or explorers, it rules in every case. Before the next downstream launch, it corrects and re-lints small corrections itself in every map still read downstream, and when re-verification reading exceeds the routing offload threshold assigns a utility worker to edit and re-lint each affected map from its verified list.
 
 After the first map of a phase, check it once for gaps: `Not covered` items, verified `Surprises`, `(text-only)` or unresolved-dispatch consumers of a changed contract, and a map size warning. A gap that could change a REQ, DEC, scope or blast radius goes to the lead explorer as a follow-up question (a research explorer when the topic is new) when its reading exceeds the routing offload threshold; read smaller gaps inline. Remaining gaps stay in `Not covered` or the spec's Open Questions.
 

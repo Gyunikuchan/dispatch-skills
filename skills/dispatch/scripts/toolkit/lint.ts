@@ -34,7 +34,11 @@ import {
   parsePlan,
   validateSpecTraceability,
 } from "./domain/plan.ts";
-import { HTTPS_LINK, isEvidencePath } from "./domain/relative-path.ts";
+import {
+  HTTPS_LINK,
+  isEvidencePath,
+  toPosixPath,
+} from "./domain/relative-path.ts";
 import { parseSpec } from "./domain/spec.ts";
 import type { LintDefect, ParsedDesign, ParsedPlan } from "./domain/types.ts";
 import { ToolError } from "./output.ts";
@@ -580,7 +584,7 @@ export const lintClaims = (
     return refuse(`claims file is missing or unreadable: ${target}`);
   }
 
-  const relative = path.relative(realSession, real).split(path.sep).join("/");
+  const relative = toPosixPath(path.relative(realSession, real));
 
   if (!within(realSession, real) || relative === "") {
     refuse(`claims file must be inside the session: ${target}`);

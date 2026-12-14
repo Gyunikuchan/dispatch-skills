@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { errorMessage, nodeErrorCode, strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { atomic, readFanoutState } from "./fanout/state.ts";
 import { git, splitPaths } from "./git.ts";
 import type { GitDeps } from "./git.ts";
@@ -189,7 +190,7 @@ const sessionPrefix = (cwd: string, sessionRoot: string) => {
     return undefined;
   }
 
-  return path.relative(from, to).split(path.sep).join("/");
+  return toPosixPath(path.relative(from, to));
 };
 
 const excludedBySession = (relPath: string, prefix: string | undefined) => {

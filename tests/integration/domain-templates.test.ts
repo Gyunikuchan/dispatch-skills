@@ -923,6 +923,26 @@ test("review prompts offer shared family tags each defined by a quality-bar bull
   assert.doesNotMatch(defined(frameTags[0]), /^- `/mu);
 });
 
+test("templates: writer brief declares exactly the placeholders the toolkit fills", () => {
+  const brief = readFileSync(new URL("writer-brief.md", root), "utf-8");
+  assert.deepEqual([...new Set(brief.match(/\{\{\w+\}\}/gu))].toSorted(), [
+    "{{contracts}}",
+    "{{criteria}}",
+    "{{design}}",
+    "{{planHash}}",
+    "{{planPath}}",
+    "{{qualityBarPath}}",
+    "{{reportPath}}",
+    "{{section}}",
+    "{{shared}}",
+    "{{specHash}}",
+    "{{specPath}}",
+    "{{specScope}}",
+    "{{task}}",
+    "{{worktree}}",
+  ]);
+});
+
 test("templates: test cleanup brief keeps the placeholders the orchestrator fills and the report block", () => {
   const brief = readFileSync(new URL("test-cleanup-brief.md", root), "utf-8");
   assert.deepEqual([...new Set(brief.match(/\{\{\w+\}\}/gu))].toSorted(), [

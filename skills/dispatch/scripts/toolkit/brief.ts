@@ -8,7 +8,6 @@ import { normalizePlatform } from "../lib/platform-registry.ts";
 import { statePath } from "../lib/session-paths.ts";
 import { resolveLevel, resolveSubagent } from "../policy/roster.ts";
 import {
-  briefQuality,
   briefSummary,
   launchValues,
   prepareBriefDirectory,
@@ -23,6 +22,7 @@ import {
   taskParts,
   writerPlanContext,
 } from "./domain/plan.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { HandlerContext } from "./handler.ts";
 import type { readHostConfig } from "./host-config.ts";
 import { currentSnapshot, gate, selectedLevel, withLedger } from "./ledger.ts";
@@ -69,6 +69,22 @@ const writerReportFile = (
   task: string,
   launch: number | undefined
 ) => statePath(session, "briefs", `${task}-${launch}.report.md`);
+
+const SPEC_ID = /\b(?:REQ|DEC)-\d+\b/gu;
+
+/** A governing spec of at most this many file bytes is read whole, because a scoped read of a small spec saves less than its section lookups cost. */
+export const WHOLE_SPEC_MAX_BYTES = 16_384;
+
+/** How the writer reads the spec: whole when its file is at most `WHOLE_SPEC_MAX_BYTES` or the task cites no REQ or DEC ID, else its constraints, non-goals and the sections of the cited IDs. */
+export const specScope = (specBytes: number, ...taskText: string[]) => {
+  const ids = [...new Set(taskText.join("\n").match(SPEC_ID))].toSorted(
+    (a, b) => a.localeCompare(b, "en", { numeric: true })
+  );
+
+  return specBytes <= WHOLE_SPEC_MAX_BYTES || ids.length === 0
+    ? "read it whole"
+    : `read its \`## Constraints\`, \`## Non-goals\` and the sections of ${ids.join(", ")}; read it whole when the change reaches behaviour another REQ or DEC governs`;
+};
 
 /** The launch-independent gates of `brief render`; `worktree create --brief` runs them before it creates anything. */
 const writerBriefGates = (fold: Fold, ctx: HandlerContext, task: string) => {
@@ -161,15 +177,16 @@ export const renderBrief = async (ctx: HandlerContext) => {
   const reportPath = writerReportFile(ctx.session, task, launch.launch);
 
   const templates = templatesDir(ctx.deps.skillRoot);
-  const quality = briefQuality(ctx.deps.skillRoot, "writer");
+
+  const specPath = path.resolve(
+    ctx.manifest.repositoryRoot,
+    textValue(bind.data["spec"])
+  );
 
   const slots = {
     task,
     worktree,
-    specPath: path.resolve(
-      ctx.manifest.repositoryRoot,
-      textValue(bind.data["spec"])
-    ),
+    specPath,
     specHash: textValue(snapshot.hashes.spec),
     planPath: path.resolve(
       ctx.manifest.repositoryRoot,
@@ -186,7 +203,8 @@ export const renderBrief = async (ctx: HandlerContext) => {
     shared: writerPlanContext(parsed.plan, selected.task.id),
     section,
     criteria,
-    quality,
+    specScope: specScope(fs.statSync(specPath).size, section, criteria),
+    qualityBarPath: toPosixPath(path.join(templates, "quality-bar.md")),
     reportPath,
     contracts: present(
       checks(parsed.plan).find((check) => check.criterion === "contract"),

@@ -30,9 +30,9 @@ flowchart TD
     Request(["👤 /dispatch implement"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
     Ground --> Spec["📄 Spec<br/>✋ you confirm"]
     Spec --> Scope{"Multi-increment?"}
-    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (medium+)"]
+    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (unless config skips it)"]
     Scope -->|No| Plan
-    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
+    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (unless config skips it)"]
     Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
     Checks --> Verify["🧪 Runtime verification<br/>(verifier adds missed tests)"]

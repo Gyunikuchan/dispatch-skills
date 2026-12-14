@@ -382,6 +382,46 @@ describe("toolkit import boundary", () => {
   });
 });
 
+// A conversion to `/` written inline: `.split(<x>.sep).join("/")`, `.replaceAll(<x>.sep, "/")` or `.replaceAll("\\", "/")`, across line breaks.
+const INLINE_SLASH_CONVERSION =
+  /\.split\(\s*[\w.]+\.sep\s*\)\s*\.join\(\s*["']\/["']\s*\)|\.replaceAll\(\s*(?:[\w.]+\.sep|"\\\\"|'\\\\')\s*,\s*["']\/["']\s*\)/u;
+
+test("toolkit code converts paths to forward slashes only through toPosixPath", () => {
+  const scriptsRoot = path.join(OVERLAY_ROOT, "skills/dispatch/scripts");
+
+  const offenders = scanOverlay(scriptsRoot)
+    .filter(
+      (entry) =>
+        entry.path.startsWith("toolkit/") &&
+        entry.path !== "toolkit/domain/relative-path.ts" &&
+        INLINE_SLASH_CONVERSION.test(entry.text)
+    )
+    .map((entry) => entry.path);
+
+  assert.deepEqual(offenders, []);
+});
+
+test("the inline slash conversion pattern matches every spelling, including a multi-line chain", () => {
+  for (const text of [
+    'path.relative(a, b).split(path.sep).join("/")',
+    "x.split( mod.sep ).join('/')",
+    'x.replaceAll(mod.sep, "/")',
+    'x.replaceAll("\\\\", "/")',
+    'const relative = path\n    .relative(cwd, session)\n    .split(path.sep)\n    .join("/");',
+  ]) {
+    assert.match(text, INLINE_SLASH_CONVERSION, text);
+  }
+
+  for (const text of [
+    "toPosixPath(path.relative(a, b))",
+    "x.split(path.sep).map(String)",
+    'x.replaceAll("\\\\", "-")',
+    'x.split("/").join("/")',
+  ]) {
+    assert.doesNotMatch(text, INLINE_SLASH_CONVERSION, text);
+  }
+});
+
 test("policy may import only the pure shared lib modules, and those stay pure", () => {
   for (const specifier of ["../lib/platform-registry.ts", "../lib/level.ts"]) {
     assert.deepEqual(

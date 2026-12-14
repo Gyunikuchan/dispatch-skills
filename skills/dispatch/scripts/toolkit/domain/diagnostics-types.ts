@@ -522,12 +522,12 @@ export interface Finding {
   sources: FindingSources;
 }
 
-// NOTE: 1886 is the measured CRLF size of references/diagnostics.md with the instruction-clarity triggers, contradiction rule and category themes.
+// NOTE: 1844 is the measured CRLF size of references/diagnostics.md with the instruction-clarity triggers, contradiction rule and category themes.
 export const DIAGNOSTIC_LIMITS = {
   observations: 20,
   fieldBytes: 512,
   reportBytes: 131_072,
-  instructionBytes: 1886,
+  instructionBytes: 1844,
 } as const;
 
 // NOTE: Each list cap holds for the whole report, whatever its run count, so the fixed part of a report stays under reportBytes.

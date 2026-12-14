@@ -4,6 +4,7 @@ import { CRITERION_ID_SOURCE, isCriterionId } from "./ids.ts";
 import type { AuthoredTaskRow, Criterion, DraftTask } from "./plan-draft.ts";
 import { planPathKey, PROSE_PLACEHOLDER } from "./plan-lint.ts";
 import { lint } from "./plan-schema.ts";
+import { toPosixPath } from "./relative-path.ts";
 import { skipsToolEvidence } from "./types.ts";
 import type {
   LintDefect,
@@ -490,7 +491,7 @@ const lintTaskCriteria = (
 };
 
 const normalizeScopePath = (value: string) =>
-  value.replaceAll("\\", "/").replace(/^\.\//u, "");
+  toPosixPath(value).replace(/^\.\//u, "");
 
 // SECTION: Increment and spec traceability
 

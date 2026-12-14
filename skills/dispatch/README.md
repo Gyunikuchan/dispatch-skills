@@ -76,9 +76,9 @@ flowchart TD
     Request(["👤 /dispatch implement"]) --> Ground["🔍 Ground the codebase<br/>(explorers)"]
     Ground --> Spec["📄 Spec<br/>✋ you confirm"]
     Spec --> Scope{"Multi-increment?"}
-    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (medium+)"]
+    Scope -->|Yes| Design["🗺️ Design + multi-platform review<br/>✋ you approve (unless config skips it)"]
     Scope -->|No| Plan
-    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (medium+)"]
+    Design --> Plan["📝 Plan + multi-platform review<br/>✋ you approve (unless config skips it)"]
     Plan --> Tasks["🧩 Writers in isolated worktrees<br/>(🟢 checks pass)"]
     Tasks --> Checks["✅ Plan checks"]
     Checks --> Verify["🧪 Runtime verification<br/>(verifier adds missed tests)"]
@@ -101,7 +101,7 @@ flowchart TD
 ### When Dispatch asks you
 
 - **Spec:** you confirm it before any plan or design is written.
-- **Plan or design:** you approve it before coding starts, at `medium` and above. At `low`, Dispatch continues and shows it at the end.
+- **Plan or design:** you approve it before coding starts, unless your configuration sets the level's `plan-review` target to `0` (the sample does for `low`). Then Dispatch continues and shows it at the end.
 - **Review-only criteria:** checks the plan leaves to human judgement wait for your decision.
 - **Big decisions:** a change of intent, deleting existing code, or a risky check (for example one that touches an external service).
 

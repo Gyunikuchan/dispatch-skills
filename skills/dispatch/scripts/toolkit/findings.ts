@@ -17,6 +17,7 @@ import {
   INTEGRATION_REVIEW,
 } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import {
   collectFindings,
   identityKey,
@@ -463,7 +464,7 @@ export const findingUnits = (input: {
         return "unresolved";
       }
 
-      const key = file.replaceAll("\\", "/");
+      const key = toPosixPath(file);
 
       return finding.symbol === undefined ? key : `${key}::${finding.symbol}`;
     }

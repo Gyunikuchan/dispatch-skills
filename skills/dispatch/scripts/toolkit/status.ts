@@ -21,7 +21,7 @@ import {
   isGitObjectId,
   isSlotLabel,
 } from "./domain/ids.ts";
-import { safeRelativePath } from "./domain/relative-path.ts";
+import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 import {
   effectiveSeverity,
   findingRulings,
@@ -1704,7 +1704,7 @@ export const resumeStatus = async (ctx: SessionScope) => {
           const reply =
             typeof slot.replyPath === "string" &&
             path.isAbsolute(slot.replyPath)
-              ? path.relative(session, slot.replyPath).split(path.sep).join("/")
+              ? toPosixPath(path.relative(session, slot.replyPath))
               : "";
 
           const parent = `${generation}/${REPLIES_DIR}`;

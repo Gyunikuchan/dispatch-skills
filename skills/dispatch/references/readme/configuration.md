@@ -72,7 +72,7 @@ Each entry in a platform's `targets` list is a separate voice. A model array ins
 
 The optional `phases` setting controls how many independent targets review a change and how many review rounds they can take. The `plan-review` policy is used for both design and plan reviews; `code-review` controls code reviews. Without a policy, standalone reviews use one target and one round.
 
-The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. The sample sets `low` to `0`. A repo that relied on the removed fixed `low` skip adds `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
+The plan approval gate follows the same policy: a level whose `plan-review` targets entry is `0` skips it; every other level, including `low` without an entry, needs it. A zero never cascades to higher levels, so a sparse `{ "low": 0 }` leaves the rest at the default. Code review skips only a level with zero `rounds` or `targets`. The sample sets `low` to `0`. A repo that relied on the removed fixed `low` skip adds `"phases": { "plan-review": { "targets": { "low": 0 } } }`.
 
 Start with the sample's defaults. Increase breadth or rounds when the work needs more scrutiny, and keep review settings proportional to the change.
 
@@ -92,7 +92,7 @@ One `session init` call prints the session `path`, the `hostRules` (your host's 
 | `integrity`, `ledger` | Skill file integrity and whether the session ledger reads cleanly |
 | `config` | Active configuration path, `problems` and `warnings` |
 | `level` | Session level (`medium` until a level is recorded) |
-| `coding`, `codingByLevel` | Host coding-tier launch at the session level and at every level |
+| `coding` | Host coding-tier launch at the session level (a level change returns the new launch as its hint; `doctor run` adds `codingByLevel`, every level) |
 | `utility` | Host `utility` entry with `contextLimit` and `launchAs` |
 | `reasoning` | Each pinnable reasoning platform: configured levels, target count and sandbox |
 
@@ -139,7 +139,7 @@ Use the strongest available model for the orchestrator, because cheap explorers 
 - **`utility`:** Define one `{ model, effort?, "context-limit": <tokens> }` entry for your host platform, plus any other platform you run Dispatch from (level-independent; `context-limit` is a required positive integer, e.g. `150000` for `claude`, `300000` for others). Without a valid entry for the host platform, Doctor reports a missing-entry blocker; when the host has no launch tool, the host agent reads the code itself. Independent topics can run in parallel, and retained agents can be continued for related follow-ups ([routing](../../SKILL.md#routing)).
 
 - `"write-concurrency"` bounds active task writers and lane verifiers in one wave. Lower it below `5` when your host platform cannot run that many native subagents at once. It is an admission limit, not a capacity check.
-- Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` and child orchestrator briefs at session start and applies them at its final handoff; with diagnostics off, none load. The host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
+- Set `"diagnostics": true` to write a shareable `diagnostics.md` retrospective at report completion or a verb's final handoff. It uses session review results and host retro notes. With diagnostics on, every verb receives the diagnostics and retro instructions in `hostRules` and child orchestrator briefs at session start and applies them at its final handoff (a design report also covers each completed increment session); with diagnostics off, none load. The host agent merges its notes itself and launches no subagent. Missing measurements remain unavailable. The report is not uploaded automatically. See [Optional session diagnostics](concepts.md#optional-session-diagnostics); cost estimates use the [`pricing` override](#override-rates-for-cost-estimates).
 
 ## Override rates for cost estimates
 

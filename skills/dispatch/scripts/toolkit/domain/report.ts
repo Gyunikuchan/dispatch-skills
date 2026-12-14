@@ -5,6 +5,7 @@ import type { JsonObject, JsonValue } from "../../lib/json.ts";
 import { isNonBlank, isRecord } from "../../lib/json.ts";
 import { findingId } from "./ids.ts";
 import { REQUIRED_RULES_BY_CONSUMER } from "./prompt.ts";
+import { toPosixPath } from "./relative-path.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { IMPACTS, TRIGGERS, severityOf } from "./severity.ts";
 import type {
@@ -980,9 +981,7 @@ const sameLocation = (
 
   if (left && right) {
     const fold = (file: string) =>
-      caseInsensitive
-        ? file.replaceAll("\\", "/").toLowerCase()
-        : file.replaceAll("\\", "/");
+      caseInsensitive ? toPosixPath(file).toLowerCase() : toPosixPath(file);
 
     return (
       fold(left[1] ?? "") === fold(right[1] ?? "") &&

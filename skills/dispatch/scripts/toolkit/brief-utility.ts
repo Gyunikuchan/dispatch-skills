@@ -21,6 +21,7 @@ import {
   DEFAULT_MAP_BUDGET,
   DEFAULT_RESEARCH_REPLY_LIMIT,
 } from "./domain/context.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { cleanupRequiredPaths } from "./evidence.ts";
 import { changedPaths, git } from "./git.ts";
 import type { HandlerContext } from "./handler.ts";
@@ -32,12 +33,9 @@ import { loadPlan } from "./plan-view.ts";
 import { latest } from "./records.ts";
 import { renderTemplate } from "./template-blocks.ts";
 
-/** Tool-derived paths render with `/` so the brief reads the same on every OS. */
-export const forwardSlash = (value: string) => value.split(path.sep).join("/");
-
 /** The Dispatch CLI that rendered a brief, which verifier and explorer agents run for lint; `node` accepts the forward-slash form in PowerShell and POSIX shells alike. */
 export const cliPathFor = (skillRoot: string) =>
-  forwardSlash(path.join(skillRoot, "scripts", "dispatch.ts"));
+  toPosixPath(path.join(skillRoot, "scripts", "dispatch.ts"));
 
 /** Which explorer render a values object selects: `outputPath` selects a map, and a `.spec.context.md` map has no spec to scope against. */
 const explorerRender = (values: { outputPath?: string }) =>

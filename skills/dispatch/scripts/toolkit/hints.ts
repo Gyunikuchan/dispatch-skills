@@ -3,6 +3,7 @@ import path from "node:path";
 import { strictlyWithin } from "../lib/fs-ext.ts";
 import { isRecord } from "../lib/json.ts";
 import type { Manifest } from "../lib/session.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import { skipsCheckEvidence, strictEvidence } from "./evidence.ts";
 import type { Phases } from "./handler.ts";
 import {
@@ -29,6 +30,8 @@ export interface StepHintInput {
   session?: string;
   manifest?: Manifest;
   phases: Phases;
+  /** The host's `coding` launch line at a level; absent or undefined omits the level-change hint. */
+  codingLaunch?: (level: unknown) => string | undefined;
 }
 
 const formatHint = (text: string) =>
@@ -95,7 +98,7 @@ export const sessionInitHint = (reused: boolean) =>
 // A brief outside the session or beyond the hint bound renders as its placeholder.
 const briefInSession = (session: string | undefined, briefPath: string) =>
   session !== undefined && strictlyWithin(session, briefPath)
-    ? path.relative(session, briefPath).replaceAll("\\", "/")
+    ? toPosixPath(path.relative(session, briefPath))
     : "";
 
 const worktreeCreateHint = (value: unknown, session: string | undefined) => {
@@ -230,6 +233,7 @@ export const stepHint = ({
   session,
   manifest,
   phases,
+  codingLaunch,
 }: StepHintInput) => {
   // Row 1: failed calls and native-pending pauses omit hints.
   if (!result.ok || result.reason === "native-pending") {
@@ -250,9 +254,27 @@ export const stepHint = ({
     return undefined;
   }
 
-  // Row 4b: a new user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet.
   const last = fold.records.at(-1);
   const deduped = isRecord(result.value) && result.value["deduped"] === true;
+
+  // Row 4a: a level change names the coding tier at the new level, since `session init` prints no per-level table.
+  if (action === "ledger append" && !deduped && last?.kind === "level") {
+    const { level } = last.data;
+
+    const previous = fold.records.findLast(
+      (record) => record.kind === "level" && record.seq < last.seq
+    );
+
+    const launch =
+      previous?.data["level"] === level ? undefined : codingLaunch?.(level);
+
+    if (launch !== undefined) {
+      // oxlint-disable-next-line typescript/no-base-to-string -- the level record data is a schema-validated scalar.
+      return formatHint(`Coding tier at ${String(level)} — ${launch}`);
+    }
+  }
+
+  // Row 4b: a new user confirm before any bind starts the Scope Round; it reads no artifact hash, since a confirmed spec has no bind yet.
   const bind = latest(fold, "bind");
 
   if (

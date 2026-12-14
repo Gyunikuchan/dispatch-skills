@@ -498,15 +498,17 @@ const DEFAULT_LIST_LIMIT = 20;
 const GENERATED_ID_WARNING =
   "Session id is random, so a later init without --session-id starts a new session; pass --session-id or set the host chat id to reuse this one.";
 
-/** The host-scoped doctor without a liveness probe; a throw becomes a fallback report so the session path still returns. */
+/** The host-scoped doctor without a liveness probe or the per-level coding table (`doctor run` gives it after a level change); a throw becomes a fallback report so the session path still returns. */
 const sessionDoctor = (session: string, host: PlatformId, deps: CliDeps) => {
   try {
-    return doctorReport({
+    const { codingByLevel: _levels, ...report } = doctorReport({
       session,
       skillRoot: deps.skillRoot,
       host,
       ...(deps.sandboxSupported && { sandboxSupported: deps.sandboxSupported }),
     });
+
+    return report;
   } catch (error) {
     return doctorFault(error);
   }

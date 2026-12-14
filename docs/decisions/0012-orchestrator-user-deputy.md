@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-10-18
-- **Updated**: 2026-12-03
+- **Updated**: 2026-12-14
 - **Audience**: Maintainers
 
 ## Context
@@ -21,7 +21,7 @@ After approval the orchestrator decides in-scope calls and reports each ruling i
 
 User authorization records contain actual user words. Autonomous technical adjudication does not authorize invented approvals or changes to the user's intent.
 
-At design approval the user may approve all increments at once, recorded as one user-quoted `note` in the design session. With that opt-in the parent appends each increment plan's approval tuple with the opt-in quote after reading the plan against its design increment; without it each plan at medium and above still needs its own user tuple. See [approval](../../skills/dispatch/references/spec-stage.md#approval).
+At design approval the user may approve all increments at once, recorded as `approval.data.allIncrements: true` on the design approval, with the user's quote. With that opt-in the parent appends each increment plan's approval tuple as `by: "orchestrator"` with `delegatedFrom` and the opt-in quote after reading the plan against its design increment; without it each plan still needs its own user tuple, except at a level whose `plan-review` targets entry is `0`, where the plan gate is skipped. See [approval](../../skills/dispatch/references/spec-stage.md#approval).
 
 The parent adjudicates every deviation from the design increment, whether raised by the child, found in the parent's plan read or accepted in review. A deviation request is not a fault. The parent accepts a deviation that keeps user intent and settled decisions, records it as a design edit in both sessions and reports it without blocking; declines with an in-scope route when the increment can be met without it; and takes to the user, before ruling or implementing, any change of intent or settled decision, any disagreement or uncertainty about intent or trade-offs, or any other [user gate](../../skills/dispatch/references/decision-frame.md#user-gate-boundaries). A deviation the parent and every reviewer miss is implemented; the toolkit checks paths, not behaviour. See [the design loop](../../skills/dispatch/references/verbs/design.md#implement-an-approved-design).
 

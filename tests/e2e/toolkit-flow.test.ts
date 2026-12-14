@@ -286,7 +286,7 @@ describe("toolkit session flow", () => {
       );
 
       const kinds = [
-        ["spec", "Read the governing spec whole"],
+        ["spec", "Governing spec"],
         ["plan", "Governing plan"],
         ["design", "Governing design"],
       ] as const;

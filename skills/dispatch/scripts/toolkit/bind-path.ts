@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { safeRelativePath } from "./domain/relative-path.ts";
+import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 
 type Realpath = (file: string) => string;
 
@@ -85,7 +85,7 @@ export const normalizeBindPath = (
     return { reason: "its form differs from the repository root's form" };
   }
 
-  const lexical = path.posix.normalize(given.replaceAll("\\", "/"));
+  const lexical = path.posix.normalize(toPosixPath(given));
 
   if (!absolute && !safeRelativePath(lexical)) {
     return { reason: "it is not a plain repository-relative path" };
@@ -108,7 +108,7 @@ export const normalizeBindPath = (
   const relative =
     target === undefined
       ? undefined
-      : mod.relative(canonicalRoot, target).replaceAll(mod.sep, "/");
+      : toPosixPath(mod.relative(canonicalRoot, target));
 
   // `safeRelativePath` also enforces segment-boundary containment: a path outside the root relates through `..` or a drive.
   if (relative !== undefined && safeRelativePath(relative)) {

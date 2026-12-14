@@ -21,6 +21,7 @@ import {
   sessionInitHint,
   stepHint,
 } from "../../../skills/dispatch/scripts/toolkit/hints.ts";
+import { codingLaunchAt } from "../../../skills/dispatch/scripts/toolkit/host-config.ts";
 import {
   appendRecords,
   currentHashes,
@@ -3417,5 +3418,110 @@ describe("sessionInitHint", () => {
       sessionInitHint(true),
       "Resume session — help status show — status show --resume --session <session>"
     );
+  });
+});
+
+const highLaunch = (level: unknown) =>
+  level === "high" ? "launch: model w3, effort high" : undefined;
+
+const levelHint = (records: LedgerRecord[], deduped = false) =>
+  stepHint({
+    phases: {},
+    fold: makeFold(...records),
+    current: baseHashes,
+    action: "ledger append",
+    result: okResult({ seq: records.at(-1)?.seq, deduped }),
+    codingLaunch: highLaunch,
+  });
+
+describe("level-change coding hint", () => {
+  test("a fresh level change names the coding launch line at the new level", () => {
+    assert.equal(
+      levelHint([
+        rec(1, "level", { level: "medium" }),
+        rec(2, "level", { level: "high" }),
+      ]),
+      "Coding tier at high — launch: model w3, effort high"
+    );
+  });
+
+  test("a repeated level, a deduped append or an unresolved launch line gives no level hint", () => {
+    assert.equal(
+      levelHint([
+        rec(1, "level", { level: "high" }),
+        rec(2, "level", { level: "high" }),
+      ]),
+      undefined
+    );
+    assert.equal(
+      levelHint([rec(1, "level", { level: "high" })], true),
+      undefined
+    );
+    assert.equal(levelHint([rec(1, "level", { level: "low" })]), undefined);
+  });
+
+  test("codingLaunchAt resolves the host coding entry at the level, gives undefined for an unknown host or level, and a level change append returns it as the hint", async () => {
+    const f = sessionFixture();
+
+    try {
+      fs.writeFileSync(
+        path.join(f.root, "config.jsonc"),
+        JSON.stringify({
+          utility: { claude: { model: "u", "context-limit": 200_000 } },
+          coding: {
+            claude: {
+              low: { model: "w1" },
+              high: { model: ["w3", "w4"], effort: "high" },
+            },
+          },
+          reasoning: { claude: { targets: [{ low: { model: "r" } }] } },
+        })
+      );
+
+      assert.equal(
+        codingLaunchAt(f.root, "claude", "high"),
+        "launch: model w3, effort high, else w4"
+      );
+      assert.equal(
+        codingLaunchAt(f.root, "claude", "medium"),
+        "launch: model w1, no effort set"
+      );
+      assert.equal(codingLaunchAt(f.root, "codex", "high"), undefined);
+      assert.equal(codingLaunchAt(f.root, "claude", "huge"), undefined);
+
+      f.deps.configRoot = f.root;
+      f.deps.orchestrator = { platform: "claude", model: null };
+
+      const append = async (level: string) => {
+        const file = f.artifact(
+          `level-${level}.json`,
+          JSON.stringify({
+            kind: "level",
+            by: "orchestrator",
+            key: `level-${level}`,
+            data: { level },
+          })
+        );
+
+        f.lines.length = 0;
+        assert.equal(
+          await main(
+            ["ledger", "append", file, "--session", f.session],
+            f.deps
+          ),
+          0
+        );
+
+        return f.output().hint;
+      };
+
+      await append("low");
+      assert.equal(
+        await append("high"),
+        "Coding tier at high — launch: model w3, effort high, else w4"
+      );
+    } finally {
+      f.cleanup();
+    }
   });
 });

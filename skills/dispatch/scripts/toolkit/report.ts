@@ -17,6 +17,7 @@ import {
 import { CEILING_ID, INTEGRATION_REVIEW } from "./domain/ids.ts";
 import { structuralLines } from "./domain/markdown-structure.ts";
 import { parseGlance } from "./domain/plan.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { ParsedPlan } from "./domain/types.ts";
 import {
   cleanupBinding,
@@ -466,7 +467,7 @@ const materialize = async (ctx: HandlerContext, snapshot: Snapshot) => {
     }
 
     for (const change of parseNameStatus(result.stdout)) {
-      const relative = change.path.replaceAll("\\", "/");
+      const relative = toPosixPath(change.path);
 
       const owners = snapshot.plan.tasks
         .filter((task) => ownedPaths(snapshot.plan, task.id).includes(relative))
@@ -759,10 +760,7 @@ const publishReport = (
 
   const counts = criterionStatusCounts(facts.statuses);
 
-  const relative = path
-    .relative(ctx.session, walkthroughPath)
-    .split(path.sep)
-    .join("/");
+  const relative = toPosixPath(path.relative(ctx.session, walkthroughPath));
 
   const deviations = facts.view.edits.length + facts.view.unplannedPaths.length;
   const summary = `walkthrough ${relative}; SC verified ${counts.verified}${counts.inspected > 0 ? `, inspected ${counts.inspected}` : ""}, manual ${counts.manual}, waived ${counts.waived}, missing ${counts.missing}; deviations ${deviations}; user records ${facts.view.userRecords.length}`;
@@ -954,10 +952,7 @@ export const reportComplete = async (ctx: HandlerContext) => {
       reason: captured.refusal.reason,
       summary: captured.refusal.message,
       value: {
-        path: path
-          .relative(ctx.session, walkthroughPath)
-          .split(path.sep)
-          .join("/"),
+        path: toPosixPath(path.relative(ctx.session, walkthroughPath)),
         statuses: snapshot.statuses,
         reviewFixes: snapshot.reviewFixes,
         reason: captured.refusal.reason,

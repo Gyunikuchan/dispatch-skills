@@ -58,8 +58,8 @@ test("toolkit stays within the structural size budgets", () => {
     0
   );
 
-  // NOTE: a raise needs a reason in the handoff; git history records each raise. The latest raise, net 589 lines (77,041 to 77,630), covers the final-integration completion gate, design diagnostics aggregation, seeding with an orchestrator brief, per-criterion affected checks with the evidence index, verifier evidence and claims lint, the final-batch lite skip, the review round caches and the code review fixes (corrupt assignment refusal, clean-run evidence index, per-host seed action, JSON parse detail); I03 tightens it.
-  const driverLocBudget = 77_630;
+  // NOTE: a raise needs a reason in the handoff; git history records each raise. The retained I01 and I02 raise, net 589 lines (77,041 to 77,630), covers the final-integration completion gate, design diagnostics aggregation, seeding with an orchestrator brief, per-criterion affected checks with the evidence index, verifier evidence and claims lint, the final-batch lite skip, the review round caches and the code review fixes; the I03 raise, net 93 lines (77,630 to 77,723), covers the `toPosixPath` helper with its imports, the writer brief spec scope with its whole-spec size limit, and the level-change coding hint.
+  const driverLocBudget = 77_723;
   assert.ok(
     lines <= driverLocBudget,
     `driver TS LOC ${lines} exceeds ${driverLocBudget} budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
@@ -68,25 +68,22 @@ test("toolkit stays within the structural size budgets", () => {
     KINDS.length <= 15,
     `ledger kinds ${KINDS.length} exceeds 15 budget. Cut or consolidate first without squashing or stripping comments; a genuine new behaviour or rule may raise the budget with the reason reported in the handoff; duplicates never justify a raise.`
   );
-  // NOTE: interim raise of 21 bytes (7,054 to 7,075) for the `SKILL.md` ledger records entry that names the final-integration record; I03 tightens it.
   const bytes = fs.statSync(path.join(root, "skills/dispatch/SKILL.md")).size;
   assert.ok(
-    bytes <= 7075,
-    `SKILL.md bytes ${bytes} exceeds 7075 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
+    bytes <= 6836,
+    `SKILL.md bytes ${bytes} exceeds 6836 budget. Move branch-specific detail to references first; a genuine rule that every branch needs may raise the budget with the reason reported in the handoff, per AGENTS.md Documentation Standards; duplicates never justify a raise.`
   );
   const hostRulesBytes = dispatchRulesBytes("host");
   // NOTE: `hostRules` (printed by `session init` and `session reactivate`, copied to host.md) is the host-role dispatch-rules render, so every run reads it at cold start. The budget measures its largest render (every host on win32, diagnostics off, links stripped of the skill root); diagnostics-on text loads only when enabled.
   assert.ok(
-    hostRulesBytes <= 4817,
-    `hostRules ${hostRulesBytes} bytes exceed the 4817 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
+    hostRulesBytes <= 4816,
+    `hostRules ${hostRulesBytes} bytes exceed the 4816 budget. Move rules that only some hosts or branches need to the host files or references first; duplicates never justify a raise.`
   );
 });
 
-// NOTE: interim raise of 431 bytes (32,027 to 32,458), measured on the implement `Deliver and clean up` step: 410 bytes for the `worktree deliver` section growth of the criteria, owed-round and focus gate rules, and 21 bytes for the `SKILL.md` records entry; I03 tightens it.
-const STEP_BUDGET = 32_458;
+const STEP_BUDGET = 31_657;
 
-// NOTE: interim raise of 132 bytes (24,960 to 25,092): 114 bytes for the `review-rules.md` growth of the review tag, severity and report rules, and 18 bytes net for the 21-byte `SKILL.md` records entry less the 3-byte shorter `review-rules.md` fix and final-round rules; I03 tightens it.
-const PLAN_AUTHORING_BUDGET = 25_092;
+const PLAN_AUTHORING_BUDGET = 24_652;
 
 // Byte size of a whole reference file, or of the section under an anchor heading.
 const sectionBytes = (file: string, anchor: string | null) => {

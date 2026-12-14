@@ -6,7 +6,7 @@ Use for design, plan, implement and every review kind. The [spec template](templ
 
 ## Resolve and author
 
-Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-author). Confirmed specs proceed to the [scope round](grounding.md#scope-round) for standalone plans and designs.
+Spec authoring follows the [authoring sequence](spec-authoring.md#resolve-and-author).
 
 ## Approval
 
@@ -26,10 +26,10 @@ Use for a design or plan. [Lint](toolkit.md#lint-run) it and resolve parse-criti
 
 Spec owns intent, REQ acceptance, constraints and user DECs. Optional Design owns architectural strategy and ADs. Plan owns tactics, tasks, interfaces and verification. Implementation owns routine writer choices. Walkthrough owns delivered behavior, evidence, deviations and findings. Cite upstream IDs instead of restating their layer.
 
-Authors, reviewers and writers read the whole governing spec. Writers also read shared plan context, their task, criteria and verification commands. Host rules govern first; the quality bar orders the rest.
+Authors and reviewers read the whole governing spec. Writers read a spec of at most 16,384 B whole and a larger one in the sections their brief names, plus the plan context, task, criteria and checks it names. Host rules govern first; the quality bar orders the rest.
 
 ## Revision protocol
 
-An intent edit requires a recorded user quote; record the decision in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. Clarifications and edits that follow from stated intent (Decision Frame [rule](decision-frame.md#user-gate-boundaries)) are orchestrator `non-intent` edits. Follow the [toolkit edit contract](toolkit.md#edit) for hashes, diffs, rationale and pre-bind revision order.
+Record an intent edit ([user gate](decision-frame.md#user-gate-boundaries)) with the user's quote in the spec, a new `confirm` for the revised spec hash and, where applicable, a new approval tuple. Clarifications and edits that follow from stated intent are orchestrator `non-intent` edits under that rule. Follow the [toolkit edit contract](toolkit.md#edit) for hashes, diffs, rationale and pre-bind revision order.
 
 Bind spec/design before recording design revisions; when a plan exists, bind the complete spec/plan/design set. Edit canonical artifacts in place and append an `edit` ledger record for each revision that admits a validated bound edit chain; a confirmed standalone spec revision that cannot uses the [note fallback](toolkit.md#note), which grants no edit or approval authority. Continue with unaffected writers and notify the rest under the implementation rules. Preserve candidates, live handles, evidence and review history. Update dependent intent references and verification obligations before next use; report changes in walkthrough deviations.

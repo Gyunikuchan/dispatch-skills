@@ -17,7 +17,7 @@ Token limit for this host: 150,000 tokens. Split threshold: 112,500 tokens.
 
 Work solo by default. Split only when expected reading exceeds the split threshold. Estimate expected reading in files and bytes using ~4 bytes per token (about 20 KB or ~5 files per ~5k tokens).
 
-After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon), such as one part of a very large topic. Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
+After recon, hand off only an independent sub-topic (no other shard reads its files) that saves more reading than a nested explorer's startup cost (brief, rules, recon). Use the fewest nested explorers that bring the remaining work under the split threshold, at most four.
 
 If no independent sub-topic qualifies, coherent single-topic work stays solo past the limit: finish it whole and report the expected overrun (tokens above the limit) in your reply.
 
@@ -31,7 +31,7 @@ Launch each subagent as its `launchAs` line states: if one fails, continue it or
 
 Utility tier for this host — launch: model claude-haiku-5-5, effort medium.
 
-Launch map explorers, writers, verifiers and native reviewers writing a reply file as write-capable and research explorers read-only: a read-only launch cannot write its output; a write-capable research explorer can edit unreviewed files.
+Launch each nested map explorer as write-capable, because it writes its partial map, and each nested research explorer read-only, because it replies inline.
 
 ## Await and continue
 

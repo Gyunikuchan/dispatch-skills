@@ -16,6 +16,7 @@ import {
   reviewId,
 } from "./domain/ids.ts";
 import type { InterRound } from "./domain/prompt.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 import type { ConfirmationDecision } from "./domain/report.ts";
 import {
   findingRulings,
@@ -132,7 +133,7 @@ export const reviewRoundEntries = (
     .toSorted((left, right) => left.number - right.number);
 
 export const reviewPointer = (session: string, file: string) =>
-  path.relative(session, file).split(path.sep).join("/");
+  toPosixPath(path.relative(session, file));
 
 // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- callers instantiate T explicitly (readStoredJson<Round>); the parameter is load-bearing.
 export const readStoredJson = <T>(file: string) => {

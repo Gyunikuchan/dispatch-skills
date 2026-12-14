@@ -7,7 +7,7 @@ import { STATE_DIR } from "../lib/session-paths.ts";
 import { findSensitiveMatch } from "../platforms/sensitive-paths.ts";
 import { addedCitations, safePathspec } from "./domain/fix-review-lite.ts";
 import type { Citation } from "./domain/fix-review-lite.ts";
-import { safeRelativePath } from "./domain/relative-path.ts";
+import { safeRelativePath, toPosixPath } from "./domain/relative-path.ts";
 import { line } from "./domain/sanitize.ts";
 import { currentSeverity, findingRulings } from "./domain/severity.ts";
 import { git, gitPaths } from "./git.ts";
@@ -16,8 +16,6 @@ import { present, strings, textValue } from "./narrow.ts";
 import { clipBytes } from "./output.ts";
 import { isAlternativeFix } from "./records.ts";
 import type { Fold } from "./records.ts";
-
-const toPosix = (file: string) => file.split(path.sep).join("/");
 
 // Reviewer and path text must not add placeholders or relative links, which renderTemplate refuses.
 export const safeText = (value: string) =>
@@ -49,8 +47,8 @@ const subLine = (text: string, limit: number) =>
 
 /** Where this session sits in the repository; the sessions root counts only when it is inside. */
 export const packetScope = (root: string, session: string) => {
-  const sessionRel = toPosix(path.relative(root, session));
-  const rootRel = toPosix(path.relative(root, path.dirname(session)));
+  const sessionRel = toPosixPath(path.relative(root, session));
+  const rootRel = toPosixPath(path.relative(root, path.dirname(session)));
 
   const inside = strictlyWithin(root, path.dirname(session));
 

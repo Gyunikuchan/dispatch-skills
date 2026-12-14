@@ -1,4 +1,5 @@
 import { isNonBlank, isRecord } from "../lib/json.ts";
+import { toPosixPath } from "./domain/relative-path.ts";
 // Pure lane rules for `brief verifier`: cycle layout, parse, shared-resource refusal, launch waves, warnings and lane focus.
 
 // SECTION: Cycle layout
@@ -45,7 +46,7 @@ const LANE_GROUP = new RegExp(
 
 /** The lane directory of a claims file, `verification/<cycle>/lane-<n>`; every other path belongs to the single-brief group (empty string). */
 export const laneGroup = (file: string) =>
-  LANE_GROUP.exec(file.replaceAll("\\", "/"))?.[0] ?? "";
+  LANE_GROUP.exec(toPosixPath(file))?.[0] ?? "";
 
 // SECTION: Lane rules
 

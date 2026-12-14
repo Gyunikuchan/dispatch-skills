@@ -1001,7 +1001,6 @@ test("session commands embed the host doctor and print host rules and name the h
       "utility",
       "sandboxRemoved",
       "writeConcurrency",
-      "codingByLevel",
       "reasoning",
     ]);
     assert.deepEqual(
@@ -1023,6 +1022,87 @@ test("session commands embed the host doctor and print host rules and name the h
     assert.equal(active.path, created.path);
     assert.equal(active.summary, "Session reactivate complete");
     assert.equal(active.instructions, recoveryInstructions(active.path));
+  } finally {
+    f.cleanup();
+  }
+});
+
+/** `stdout` with each raw, JSON-escaped and forward-slash form of the path `value` replaced by `token`. */
+const maskPath = (stdout: string, value: string, token: string) => {
+  let masked = stdout;
+
+  for (const form of [
+    value,
+    JSON.stringify(value).slice(1, -1),
+    value.replaceAll("\\", "/"),
+  ]) {
+    masked = masked.replaceAll(form, token);
+  }
+
+  return masked;
+};
+
+// NOTE: the baseline is the `session init` stdout size at commit 86443f2a, measured with session and root paths masked and JSON-escaped backslash pairs read as `/`, so it holds on every OS.
+const COLD_START_BASELINE = 6431;
+
+test("session init stdout stays below the pre-enhancement cold-start size", async () => {
+  const f = sessionFixture();
+
+  try {
+    fs.mkdirSync(path.join(f.root, ".git"));
+    const skill = path.join(f.root, "skill");
+    fs.mkdirSync(skill);
+    copyDispatchRulesSources(skill, f.deps.skillRoot);
+
+    fs.writeFileSync(
+      path.join(skill, "config.jsonc"),
+      JSON.stringify({
+        diagnostics: false,
+        utility: { claude: { model: "u-claude", "context-limit": 200_000 } },
+        coding: {
+          claude: {
+            low: { model: "w1" },
+            medium: { model: "w2" },
+            high: { model: "w3" },
+            xhigh: { model: "w4" },
+            max: { model: "w5" },
+          },
+        },
+        reasoning: { claude: { targets: [{ low: { model: "r" } }] } },
+      })
+    );
+
+    const deps = {
+      ...f.deps,
+      skillRoot: skill,
+      hostOs: "linux" as const,
+      cwd: () => f.root,
+    };
+
+    assert.equal(
+      await entryMain(
+        ["session", "init", "--objective", "cold-start", "--host", "claude"],
+        deps
+      ),
+      0
+    );
+
+    const stdout = defined(f.lines[0]);
+    const { path: session } = parseJson(stdout, sessionReplyCheck);
+
+    const root = path.resolve(session, "..", "..", "..");
+
+    const masked = maskPath(
+      maskPath(maskPath(stdout, session, "<SESSION>"), root, "<ROOT>"),
+      f.root,
+      "<ROOT>"
+    ).replaceAll("\\\\", "/");
+
+    assert.ok(!masked.includes(".scratch"), masked);
+    assert.ok(
+      Buffer.byteLength(masked) < COLD_START_BASELINE,
+      `cold-start stdout is ${Buffer.byteLength(masked)} B`
+    );
   } finally {
     f.cleanup();
   }

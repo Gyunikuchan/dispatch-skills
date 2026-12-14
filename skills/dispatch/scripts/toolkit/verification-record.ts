@@ -16,7 +16,7 @@ import {
 import type { ClaimDocument, ClaimRow, ClaimTable } from "./claim-table.ts";
 import { repositoryReader, sessionRegularFile } from "./contained-path.ts";
 import { resolveIncrement } from "./domain/design.ts";
-import { HTTPS_LINK } from "./domain/relative-path.ts";
+import { HTTPS_LINK, toPosixPath } from "./domain/relative-path.ts";
 import { openingSeq } from "./integration-state.ts";
 import { present, strings } from "./narrow.ts";
 import { ToolError } from "./output.ts";
@@ -280,7 +280,7 @@ const silentLaneClaims = (
     const laneDir = laneRel(cycleRel, index + 1);
 
     const returned = claimPaths.some((claim) =>
-      claim.replaceAll("\\", "/").startsWith(`${laneDir}/`)
+      toPosixPath(claim).startsWith(`${laneDir}/`)
     );
 
     // `brief verifier` creates the lane directory, so an absent one marks a lane that never launched.

@@ -9,6 +9,7 @@ import {
 } from "./markdown-structure.ts";
 import type { StructuralLine } from "./markdown-structure.ts";
 import { CHANGE_NOTE, lint, PLAN_HEADINGS } from "./plan-schema.ts";
+import { toPosixPath } from "./relative-path.ts";
 import type {
   ChangeAction,
   LintDefect,
@@ -321,7 +322,7 @@ export const checkPathTokens = (command: string) =>
   (command.match(/(?:"[^"]*"|'[^']*'|\S)+/gu) ?? []).map((token) => {
     const value = unquote(unquote(token).replace(/^--[^=\s]+=/u, ""));
 
-    return value.replaceAll("\\", "/").replace(/^\.\//u, "");
+    return toPosixPath(value).replace(/^\.\//u, "");
   });
 
 // SECTION: Plan fixes
